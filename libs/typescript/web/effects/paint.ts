@@ -42,7 +42,7 @@ const gradient = (kind: 'linear' | 'radial' | 'conic', geometry: string, { stops
     const [space = interpolation] = interpolation.split(' ');
     const stopList = stops.flatMap((stop, index) => {
         const previous = eased ? stops[index - 1] : undefined;
-        return [...(previous === undefined ? [] : easeStops(previous, stop, interpolation)), stop.at === undefined ? Stop.toCss(stop) : `${Stop.toCss(stop)} ${Quantity.toPercentage(stop.at)}`];
+        return [...(previous === undefined ? [] : easeStops(previous, stop, interpolation)), stop.position === undefined ? Stop.toCss(stop) : `${Stop.toCss(stop)} ${Quantity.toPercentage(stop.position)}`];
     });
     const image = `${repeat ? 'repeating-' : ''}${kind}-gradient(${geometry} in ${eased ? space : interpolation}, ${stopList.join(', ')})`;
     return tile === undefined ? image : `${image} calc(${Quantity.toCss(tile.x ?? 0)} * ${tile.width}${tile.unit}) calc(${Quantity.toCss(tile.y ?? 0)} * ${tile.height}${tile.unit}) / ${tile.width}${tile.unit} ${tile.height}${tile.unit}`;
@@ -51,7 +51,7 @@ const gradient = (kind: 'linear' | 'radial' | 'conic', geometry: string, { stops
 const Paint = Object.assign(Kinds, {
     Stop,
     blurExtent: (deviation: number): number => deviation * Math.sqrt(2 * Math.log(LEVELS / 2)),
-    edges: ({ x = 0, y = 0 }: { readonly x?: number; readonly y?: number }) => {
+    fadeEdges: ({ x = 0, y = 0 }: { readonly x?: number; readonly y?: number }) => {
         const color = { toCss: () => '#000' };
         return [
             { angle: 90, fade: x },
@@ -63,10 +63,10 @@ const Paint = Object.assign(Kinds, {
                     angle,
                     eased: true,
                     stops: [
-                        { color, alpha: 0, at: 0 },
-                        { color, at: fade },
-                        { color, at: 1 - fade },
-                        { color, alpha: 0, at: 1 },
+                        { color, alpha: 0, position: 0 },
+                        { color, position: fade },
+                        { color, position: 1 - fade },
+                        { color, alpha: 0, position: 1 },
                     ],
                 }),
             );

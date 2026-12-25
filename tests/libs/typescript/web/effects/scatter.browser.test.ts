@@ -105,7 +105,7 @@ it.live(
 it.live(
     'shows a mark between its appearance and its end alone',
     Effect.fnUntraced(function* () {
-        const { drawing } = yield* mountScatter({ count: 1, appear: 0.5, fade: 0.25 }, '');
+        const { drawing } = yield* mountScatter({ count: 1, fadeIn: 0.5, fadeOut: 0.25 }, '');
         const mark = drawing.querySelector('i');
         const seen = [0, 0.25, 0.6, 0.875, 1].map((phase) => {
             drawing.style.setProperty('--phase', `${phase}`);

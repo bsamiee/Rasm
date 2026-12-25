@@ -163,7 +163,7 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.Nu
                         yield* Queue.offer(messages, yield* heard(look));
                         return { works: !paused, behind: false };
                     });
-                    return yield* Pacing.frames(tier, Pacing.restyled(canvas), () => draw);
+                    return yield* Pacing.frames(tier, Pacing.styleChanges(canvas), () => draw);
                 }),
             ).pipe(Stream.changes);
         };
@@ -182,7 +182,7 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.Nu
             Stream.changesWith((one, other) => Equal.equals(one.at, other.at)),
             Stream.mapEffect(({ at, look }) => Effect.andThen(Ref.set(pointed, at), heard(look))),
         );
-        return Stream.mergeAll<typeof Message.Type, never, never>([Pacing.whileSeen(canvas, drawn, play), moved, reread], { concurrency: 'unbounded' });
+        return Stream.mergeAll<typeof Message.Type, never, never>([Pacing.playWhileVisible(canvas, drawn, play), moved, reread], { concurrency: 'unbounded' });
     }).pipe(Effect.orDie, Stream.unwrap),
 );
 

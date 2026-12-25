@@ -16,29 +16,29 @@ const fields = {
     opacity: Quantity.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
     bleed: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
     mask: Schema.Union([Paint, Pattern, SvgFilter]).pipe(Schema.Array, Schema.withConstructorDefault(Effect.succeed([]))),
-    combine: Schema.Literals(['add', 'intersect', 'exclude', 'subtract']).pipe(Schema.withConstructorDefault(Effect.succeed('intersect'))),
+    maskComposite: Schema.Literals(['add', 'intersect', 'exclude', 'subtract']).pipe(Schema.withConstructorDefault(Effect.succeed('intersect'))),
 };
 
 const Glow = Schema.Struct({ blur: Schema.Finite, saturation: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))), opacity: Quantity.pipe(Schema.withConstructorDefault(Effect.succeed(1))) });
 
-const Along = Schema.Struct({ size: Schema.Finite, at: Quantity });
+const Beam = Schema.Struct({ size: Schema.Finite, position: Quantity });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const cut = ({ mask, combine }: Pick<Schema.Struct.Type<typeof fields>, 'mask' | 'combine'>, first: readonly string[] = []): Html.Style => {
-    const layers = [...first, ...mask.map((shape) => `${Predicate.hasProperty(shape, 'toCss') ? shape.toCss() : Paint.toCss(shape)} ${combine}`)];
+const cut = ({ mask, maskComposite }: Pick<Schema.Struct.Type<typeof fields>, 'mask' | 'maskComposite'>, first: readonly string[] = []): Html.Style => {
+    const layers = [...first, ...mask.map((shape) => `${Predicate.hasProperty(shape, 'toCss') ? shape.toCss() : Paint.toCss(shape)} ${maskComposite}`)];
     return layers.length > 0 ? { mask: layers.join(', ') } : {};
 };
 
 const Decoration = {
     fields,
     Glow,
-    Along,
+    Beam,
     cut,
     extent: ({ bleed, glow }: { readonly bleed: number; readonly glow?: typeof Glow.Type }): number => Math.max(bleed, Paint.blurExtent(glow?.blur ?? 0)),
     withGlow: <Msg, R>(h: Pick<Html.Tags<Msg>, 'span'>, glow: typeof Glow.Type | undefined, shape: View.Content<Msg, R>) => [glow !== undefined && h.span.style({ filter: `blur(${glow.blur}px) saturate(${glow.saturation})`, opacity: `calc(${Quantity.toCss(glow.opacity)})` }).children(shape), shape] as const,
-    light: <Msg>(h: Pick<Html.Tags<Msg>, 'span'>, paint: readonly (typeof Paint.Type)[], { size, at }: typeof Along.Type, offsetPath: string) =>
-        h.span.style({ background: paint.map(Paint.toCss).join(', '), inlineSize: `${size}px`, aspectRatio: '1', inset: 'auto', offsetPath, offsetDistance: Quantity.toPercentage(at) }),
+    light: <Msg>(h: Pick<Html.Tags<Msg>, 'span'>, paint: readonly (typeof Paint.Type)[], { size, position }: typeof Beam.Type, offsetPath: string) =>
+        h.span.style({ background: paint.map(Paint.toCss).join(', '), inlineSize: `${size}px`, aspectRatio: '1', inset: 'auto', offsetPath, offsetDistance: Quantity.toPercentage(position) }),
     view: <Msg, C extends View.Children<Msg>>(h: Pick<Html.Tags<Msg>, 'span'>, operation: string, { phase, entrance, stack, blend, opacity, bleed, ...cuts }: Schema.Struct.Type<typeof fields>, style: Html.Style, content: C) =>
         h.span
             .attrs({ inert: '', 'data-effect': operation, 'data-stack': stack, 'data-entrance': entrance ? '' : undefined })

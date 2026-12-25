@@ -7,13 +7,13 @@ import { Quantity } from '#/quantity';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const along = Schema.optionalKey(Decoration.Along);
+const beam = Schema.optionalKey(Decoration.Beam);
 
-const Area = UiSchema.TaggedEnum({ Box: { along }, Text: {}, Border: { width: Schema.Finite, along } });
+const Area = UiSchema.TaggedEnum({ Box: { beam }, Text: {}, Border: { width: Schema.Finite, beam } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const paintStyle = ({ paint, area, ...cuts }: Pick<PaintLayer, 'paint' | 'area' | 'mask' | 'combine'>): Html.Style => {
+const paintStyle = ({ paint, area, ...cuts }: Pick<PaintLayer, 'paint' | 'area' | 'mask' | 'maskComposite'>): Html.Style => {
     const images = paint.map(Paint.toCss);
     return {
         ...Area.match(area, {
@@ -25,7 +25,7 @@ const paintStyle = ({ paint, area, ...cuts }: Pick<PaintLayer, 'paint' | 'area' 
     };
 };
 
-const bands = ({ blur, saturation, toward }: NonNullable<PaintLayer['backdrop']>, cuts: Pick<PaintLayer, 'mask' | 'combine'>): readonly Html.Style[] => {
+const bands = ({ blur, saturation, toward }: NonNullable<PaintLayer['backdrop']>, cuts: Pick<PaintLayer, 'mask' | 'maskComposite'>): readonly Html.Style[] => {
     const count = toward === undefined ? 1 : Math.max(1, Math.ceil(Math.log2(blur)));
     const edge = (step: number) => `${(step * 100) / (count + 1)}%`;
     return Array.makeBy(count, (index) => {
@@ -45,14 +45,14 @@ class PaintLayer extends Schema.Opaque<PaintLayer>()(
 ) {
     static readonly Area = Area;
 
-    static style(options: Pick<(typeof PaintLayer)['~type.make.in'], 'paint' | 'area' | 'mask' | 'combine'>): Html.Style {
+    static style(options: Pick<(typeof PaintLayer)['~type.make.in'], 'paint' | 'area' | 'mask' | 'maskComposite'>): Html.Style {
         return paintStyle(PaintLayer.make(options, { disableChecks: true }));
     }
 
     static view<Msg, const Content extends View.Children<Msg> = []>(h: Pick<Html.Tags<Msg>, 'span'>, options: (typeof PaintLayer)['~type.make.in'], ...content: Content) {
         const paintLayer = PaintLayer.make(options, { disableChecks: true });
         const { paint, area, glow, backdrop, opacity, blend } = paintLayer;
-        const light = Area.guards.Text(area) ? undefined : area.along;
+        const light = Area.guards.Text(area) ? undefined : area.beam;
         const ring = Area.guards.Border(area) && { padding: `${area.width}px`, mask: 'linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0)' };
         const shape =
             light === undefined

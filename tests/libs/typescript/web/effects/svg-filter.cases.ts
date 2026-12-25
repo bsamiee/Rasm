@@ -20,7 +20,7 @@ const SvgFilterCases = Case.make(Dots, {
     unchanged: { props: { filter: SvgFilter.make({}), gap: 8 } },
     joined: { props: { filter: SvgFilter.make({ blur: 10, alpha: { gain: 18, bias: -7 } }), gap: 8 } },
     haloed: { props: { filter: SvgFilter.make({ blur: 14, saturation: 3, combine: { _tag: 'Behind' }, bleed: 0.5 }), gap: 40 } },
-    outlined: { props: { filter: SvgFilter.make({ grow: 6, combine: { _tag: 'Around' }, bleed: 0.2 }), gap: 40 } },
+    outlined: { props: { filter: SvgFilter.make({ morphologyRadius: 6, combine: { _tag: 'Around' }, bleed: 0.2 }), gap: 40 } },
     displaced: { props: { filter: SvgFilter.make({ input: { _tag: 'Turbulence', frequency: { x: 0.02, y: 0.06 }, octaves: 2 }, combine: { _tag: 'Displace', distance: 24 } }), gap: 20 } },
 });
 

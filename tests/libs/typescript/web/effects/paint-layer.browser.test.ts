@@ -97,7 +97,7 @@ it.live.each([
     },
     {
         name: 'the place of the border a phase has reached',
-        layer: { paint: [red], area: PaintLayer.Area.Border({ width: 10, along: { size: 40, at: { follows: 'phase', from: 0, to: 0.5 } } }) },
+        layer: { paint: [red], area: PaintLayer.Area.Border({ width: 10, beam: { size: 40, position: { follows: 'phase', from: 0, to: 0.5 } } }) },
         signals: '--phase: 0.5',
         inked: [
             [280, 4],
@@ -124,7 +124,7 @@ it.live.each([
     },
     {
         name: 'where the pointer is',
-        layer: { paint: [Paint.Radial({ center: { x: { follows: 'pointer-x', from: 0, to: 1 }, y: 0.25 }, radius: { pixels: 30 }, stops: [{ color: 'accent-fill' }, { color: 'accent-fill', at: 0.9 }, { color: 'accent-fill', alpha: 0, at: 0.9 }] })] },
+        layer: { paint: [Paint.Radial({ center: { x: { follows: 'pointer-x', from: 0, to: 1 }, y: 0.25 }, radius: { pixels: 30 }, stops: [{ color: 'accent-fill' }, { color: 'accent-fill', position: 0.9 }, { color: 'accent-fill', alpha: 0, position: 0.9 }] })] },
         signals: '--pointer-x: -0.5',
         inked: [
             [80, 64],
@@ -137,7 +137,7 @@ it.live.each([
     },
     {
         name: 'a fade toward two sides',
-        layer: { paint: [red], mask: Paint.edges({ x: 0.25 }) },
+        layer: { paint: [red], mask: Paint.fadeEdges({ x: 0.25 }) },
         signals: '',
         inked: [
             [81, 4],
@@ -297,7 +297,7 @@ it.live.each((['oklab', 'oklch', 'oklch longer hue', 'oklch increasing hue', 'ok
         ] as const;
         const color = (css: string) => ({ toCss: () => css });
         const eased = yield* attachElement('div');
-        const image = Paint.toCss(Paint.Linear({ angle: 90, interpolation, eased: true, stops: [{ color: color(parts[0].from) }, { color: color(parts[1].from) }, { color: color(parts[2].from), at: 0.5 }, { color: color(parts[2].to) }] }));
+        const image = Paint.toCss(Paint.Linear({ angle: 90, interpolation, eased: true, stops: [{ color: color(parts[0].from) }, { color: color(parts[1].from) }, { color: color(parts[2].from), position: 0.5 }, { color: color(parts[2].to) }] }));
         eased.setAttribute('style', `inline-size: 320px; block-size: 4px; background: ${image}`);
         const mixed = yield* attachElement('div');
         mixed.setAttribute('style', 'display: flex; inline-size: 320px; block-size: 4px');

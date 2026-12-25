@@ -21,7 +21,7 @@ const Surface = Html.component({ name: 'PaintLayer', props: Schema.Struct({ laye
 });
 
 const pointer = { x: { follows: 'pointer-x', from: 0, to: 1 }, y: { follows: 'pointer-y', from: 0, to: 1 } } as const;
-const grid = Pattern.make({ cell: { width: 28, height: 28 }, mark: { _tag: 'Outline', data: 'M-14 -14H14M-14 -14V14' }, stroke: { width: 1 } });
+const grid = Pattern.make({ cell: { width: 28, height: 28 }, mark: { _tag: 'Path', data: 'M-14 -14H14M-14 -14V14' }, stroke: { width: 1 } });
 const grain = SvgFilter.make({ input: { _tag: 'Turbulence', frequency: { x: 0.8, y: 0.8 }, octaves: 3 }, alpha: { gain: 3, bias: -1.2 } });
 const props = { text: 'Harbour Library', radius: 24 };
 
@@ -46,7 +46,11 @@ const PaintLayerCases = Case.make(Surface, {
         props: {
             ...props,
             layers: [
-                PaintLayer.make({ paint: [Paint.Radial({ center: { x: 0.5, y: 0.5 }, radius: { x: 0.5, y: 0.5 }, stops: [{ color: 'accent-fill' }, { color: 'accent-fill', alpha: 0 }] })], area: PaintLayer.Area.Border({ width: 3, along: { size: 90, at: { follows: 'phase', from: 0, to: 1 } } }), phase: 'infinite' }),
+                PaintLayer.make({
+                    paint: [Paint.Radial({ center: { x: 0.5, y: 0.5 }, radius: { x: 0.5, y: 0.5 }, stops: [{ color: 'accent-fill' }, { color: 'accent-fill', alpha: 0 }] })],
+                    area: PaintLayer.Area.Border({ width: 3, beam: { size: 90, position: { follows: 'phase', from: 0, to: 1 } } }),
+                    phase: 'infinite',
+                }),
             ],
         },
     },
@@ -82,10 +86,10 @@ const PaintLayerCases = Case.make(Surface, {
                             angle: 90,
                             repeat: true,
                             stops: [
-                                { color: 'neutral-text', at: 0 },
-                                { color: 'neutral-text', at: 0.02 },
-                                { color: 'canvas', at: 0.02 },
-                                { color: 'canvas', at: 0.04 },
+                                { color: 'neutral-text', position: 0 },
+                                { color: 'neutral-text', position: 0.02 },
+                                { color: 'canvas', position: 0.02 },
+                                { color: 'canvas', position: 0.04 },
                             ],
                         }),
                     ],

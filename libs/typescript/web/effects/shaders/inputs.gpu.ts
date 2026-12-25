@@ -12,8 +12,8 @@ const layout = tgpu.bindGroupLayout({ frameValues: { uniform: Stage.uniforms({ e
 const position = tgpu.privateVar(d.vec2f);
 
 const frame = <const Name extends string>(name: Name) => {
-    const held = tgpu.bindGroupLayout(Record.singleton(name, texture));
-    return tgpu.accessor(d.texture2d(d.f32), () => held.$[name]);
+    const textureLayout = tgpu.bindGroupLayout(Record.singleton(name, texture));
+    return tgpu.accessor(d.texture2d(d.f32), () => textureLayout.$[name]);
 };
 
 const drawn = <const Name extends string>(name: Name) => {
@@ -59,20 +59,20 @@ const drawn = <const Name extends string>(name: Name) => {
 const picture = <const Name extends string>(name: Name) => {
     const image = frame(`${name}Frame`);
     const placed = `${name}Place` as const;
-    const held = tgpu.bindGroupLayout(Record.singleton(placed, { uniform: d.vec4f }));
-    const place = tgpu.accessor(d.vec4f, () => held.$[placed]);
+    const placeLayout = tgpu.bindGroupLayout(Record.singleton(placed, { uniform: d.vec4f }));
+    const place = tgpu.accessor(d.vec4f, () => placeLayout.$[placed]);
     return (uv: d.v2f, level: number) => {
         'use gpu';
         const seat = place.$;
-        const at = uv.sub(seat.xy).div(seat.zw);
+        const offset = uv.sub(seat.xy).div(seat.zw);
         const fills = std.step(seat.xy, d.vec2f(1e-3)).mul(std.step(d.vec2f(1 - 1e-3), seat.xy.add(seat.zw)));
-        const outside = std.max(std.abs(at.sub(0.5)).sub(0.5), d.vec2f()).mul(d.vec2f(1).sub(fills));
+        const outside = std.max(std.abs(offset.sub(0.5)).sub(0.5), d.vec2f()).mul(d.vec2f(1).sub(fills));
         const shrunk = std.log2(d.f32(std.textureDimensions(image.$).x) / (seat.z * layout.$.frameValues.extent.x));
-        return std.textureSampleLevel(image.$, layout.$.linear, at, level + std.max(shrunk, 0)).mul(1 - std.step(1e-6, outside.x + outside.y));
+        return std.textureSampleLevel(image.$, layout.$.linear, offset, level + std.max(shrunk, 0)).mul(1 - std.step(1e-6, outside.x + outside.y));
     };
 };
 
-const Site = {
+const ShaderInputs = {
     position,
     light: tgpu.privateVar(d.f32),
     lift: tgpu.privateVar(d.f32),
@@ -80,7 +80,7 @@ const Site = {
         'use gpu';
         return d.vec2f(layout.$.frameValues.extent);
     },
-    box: () => {
+    cssSize: () => {
         'use gpu';
         return d.vec2f(layout.$.frameValues.box);
     },
@@ -100,7 +100,7 @@ const Site = {
         'use gpu';
         return layout.$.frameValues.step;
     },
-    count: () => {
+    recordCount: () => {
         'use gpu';
         return layout.$.frameValues.count;
     },
@@ -114,8 +114,8 @@ const Site = {
     },
     hairline: (width: number, footprint: number) => {
         'use gpu';
-        const held = std.max(width, footprint);
-        return d.vec2f(held, width / held);
+        const visibleWidth = std.max(width, footprint);
+        return d.vec2f(visibleWidth, width / visibleWidth);
     },
     stripes: (coordinate: number, slope: number, width: number) => {
         'use gpu';
@@ -132,9 +132,9 @@ const Site = {
         const angle = std.radians(degrees);
         return d.vec2f(p.x * std.cos(angle) + p.y * std.sin(angle), p.y * std.cos(angle) - p.x * std.sin(angle));
     },
-    shade: (at: number, row: number) => {
+    rampColor: (stop: number, row: number) => {
         'use gpu';
-        return std.textureSampleLevel(layout.$.rampRows, layout.$.linear, d.vec2f(std.saturate(at), row), d.f32(0));
+        return std.textureSampleLevel(layout.$.rampRows, layout.$.linear, d.vec2f(std.saturate(stop), row), d.f32(0));
     },
     luminance: (color: d.v3f) => {
         'use gpu';
@@ -174,4 +174,4 @@ const Site = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Site };
+export { ShaderInputs };

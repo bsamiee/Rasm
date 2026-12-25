@@ -29,7 +29,7 @@ const pressure = Stream.callback<typeof Pressure.Type>((queue) =>
                         );
                     }),
             ),
-            (held) => Effect.sync(() => held.disconnect()),
+            (activeObserver) => Effect.sync(() => activeObserver.disconnect()),
         );
         yield* Effect.tryPromise({ try: () => observer.observe('cpu'), catch: (error) => new Cause.UnknownError(error) });
     }).pipe(Effect.ignore),
@@ -53,7 +53,7 @@ const ratios = Effect.map(HtmlSubscription.MediaQueries, ({ listen }) => {
 const Pacing = {
     Tiers,
 
-    whileSeen: Effect.fnUntraced(function* <Scene extends { readonly margin: string }, A, E, R>(
+    playWhileVisible: Effect.fnUntraced(function* <Scene extends { readonly margin: string }, A, E, R>(
         element: Element,
         scenes: Stream.Stream<Scene>,
         play: (scene: Scene, box: { readonly width: number; readonly height: number; readonly ratio: number }, tier: Tier & { readonly slow: Effect.Effect<void> }) => Stream.Stream<A, E, R>,
@@ -81,13 +81,13 @@ const Pacing = {
         ).pipe(Stream.switchMap(([scene, box, seen, tier, ratio]) => (seen && box.width > 0 && box.height > 0 ? play(scene, { ...box, ratio }, { ...tier, slow }) : Stream.empty)));
     }, Stream.unwrap),
 
-    restyled: (element: Element) => {
+    styleChanges: (element: Element) => {
         const transitions = Stream.merge(Stream.fromEventListener<TransitionEvent>(element, 'transitionrun'), Stream.fromEventListener<TransitionEvent>(element, 'transitionend')).pipe(Stream.filter(({ propertyName }) => propertyName.startsWith('--')));
         const animations = Stream.fromEventListener<AnimationEvent>(element.ownerDocument, 'animationstart', { capture: true }).pipe(Stream.filter(({ target }) => target instanceof Element && target.contains(element)));
         return Stream.merge(transitions, animations).pipe(Stream.map(Function.constVoid));
     },
 
-    animated: (element: Element): boolean => Array.unfold(element.parentElement, (at) => Option.map(Option.fromNullishOr(at), (held) => [held, held.parentElement] as const)).some((held) => held.getAnimations().some(({ playState }) => playState === 'running')),
+    animated: (element: Element): boolean => Array.unfold(element.parentElement, (next) => Option.map(Option.fromNullishOr(next), (ancestor) => [ancestor, ancestor.parentElement] as const)).some((ancestor) => ancestor.getAnimations().some(({ playState }) => playState === 'running')),
 
     presented: (video: HTMLVideoElement) =>
         Stream.callback<number>(
@@ -111,7 +111,7 @@ const Pacing = {
         const { listen } = yield* HtmlSubscription.AnimationFrames;
         const due = yield* Latch.make(true);
         const rested = { seen: Option.none<number>(), drawn: Option.none<number>(), pace: Number.POSITIVE_INFINITY };
-        const held = yield* Ref.make(rested);
+        const pacingState = yield* Ref.make(rested);
         const late = yield* Ref.make(0);
         const frame = Effect.callback<number>((resume) => {
             const stop = listen((time) => {
@@ -128,16 +128,16 @@ const Pacing = {
             const share = yield* Ref.updateAndGet(late, (before) => before + (missed - before) * Math.min(delta, 1));
             yield* share > 0.5 ? Effect.andThen(Ref.set(late, 0), slow) : Effect.void;
             const goes = works && rate > 0;
-            yield* Ref.set(held, goes ? { seen: Option.some(time), drawn: Option.some(time), pace: gap } : rested);
+            yield* Ref.set(pacingState, goes ? { seen: Option.some(time), drawn: Option.some(time), pace: gap } : rested);
             yield* goes ? due.open : Effect.void;
         });
         const tick = Effect.gen(function* () {
             yield* due.await;
             const time = yield* frame;
-            const before = yield* Ref.get(held);
+            const before = yield* Ref.get(pacingState);
             const since = Option.match({ onNone: () => Number.POSITIVE_INFINITY, onSome: (earlier: number) => time - earlier });
             const gap = since(before.drawn);
-            yield* gap + since(before.seen) / 2 < 1000 / rate ? Ref.set(held, { ...before, seen: Option.some(time) }) : drawn(time, gap, before.pace);
+            yield* gap + since(before.seen) / 2 < 1000 / rate ? Ref.set(pacingState, { ...before, seen: Option.some(time) }) : drawn(time, gap, before.pace);
         });
         return yield* Effect.raceFirst(
             Effect.andThen(

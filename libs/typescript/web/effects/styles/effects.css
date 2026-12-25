@@ -92,7 +92,7 @@
         inline-size: calc(var(--scatter-size, 8) * 1px);
         opacity: calc(
             var(--scatter-peak, 1) * min(1, 1 + sign(var(--scatter-run)), 1 + sign(1 - var(--scatter-run))) *
-                min(1 - max(0, var(--scatter-appear, 0) - var(--scatter-age)) / (var(--scatter-appear, 0) + 1 - sign(var(--scatter-appear, 0))), 1 - max(0, var(--scatter-fade, 0) + var(--scatter-age) - 1) / (var(--scatter-fade, 0) + 1 - sign(var(--scatter-fade, 0))))
+                min(1 - max(0, var(--scatter-fade-in, 0) - var(--scatter-age)) / (var(--scatter-fade-in, 0) + 1 - sign(var(--scatter-fade-in, 0))), 1 - max(0, var(--scatter-fade-out, 0) + var(--scatter-age) - 1) / (var(--scatter-fade-out, 0) + 1 - sign(var(--scatter-fade-out, 0))))
         );
         transform: rotateX(calc(var(--scatter-tumble, 0) * var(--scatter-age) * 1deg)) scale(calc((1 - var(--scatter-shrink, 0) * var(--scatter-age)) * (1 + var(--scatter-swell, 0) * sin(180deg * var(--scatter-age)))));
         rotate: calc((var(--scatter-rotation, 0) + var(--scatter-spin, 0) * var(--scatter-age) + var(--scatter-sway, 0) * sin(360deg * var(--scatter-age))) * 1deg);

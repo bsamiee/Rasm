@@ -34,7 +34,7 @@ const corner = [0.25, 0.25] as const;
 
 const until = (test: () => boolean) => Effect.sync(test).pipe(Effect.repeat({ until: Boolean, schedule: Schedule.spaced('16 millis') }), Effect.timeout('10 seconds'), Effect.orDie);
 
-const unhurried = Layer.succeed(Pacing.Tiers)(Record.map({ nominal: 0, fair: 0, serious: 0, critical: 0 }, () => ({ rate: Number.POSITIVE_INFINITY, scale: 1 })));
+const unlimitedRates = Layer.succeed(Pacing.Tiers)(Record.map({ nominal: 0, fair: 0, serious: 0, critical: 0 }, () => ({ rate: Number.POSITIVE_INFINITY, scale: 1 })));
 
 const split = (left: string, right: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='320' height='256'><rect width='160' height='256' fill='${left}'/><rect x='160' width='160' height='256' fill='${right}'/></svg>`)}`;
 
@@ -78,7 +78,7 @@ const settled = (page: Element) => Effect.andThen(picture(page), rests);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: true })((test) => {
+layer(Layer.merge(RenderingContext.layer, unlimitedRates), { excludeTestServices: true })((test) => {
     test.effect.each(
         Record.keys(ShaderCases)
             .filter((state) => state !== 'pointerRipples')
@@ -221,7 +221,7 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
         'blends the colors of as many points as it is given',
         Effect.fnUntraced(function* () {
             const look = { program: ColorPoints, ramp: [[{ color: 'accent-fill' }, { color: 'success-fill' }]], params: { falloff: 40 } } as const;
-            const { at } = yield* picture(yield* shown({ ...look, records: [{ at: [0.1, 0.5] }, { at: [0.9, 0.5] }] }));
+            const { at } = yield* picture(yield* shown({ ...look, records: [{ position: [0.1, 0.5] }, { position: [0.9, 0.5] }] }));
             assert.deepStrictEqual(
                 [at(4, 60), at(315, 60)],
                 [
@@ -229,7 +229,7 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
                     [0, 255, 0, 255],
                 ],
             );
-            const { colors } = yield* picture(yield* shown({ ...look, records: [{ at: [0.1, 0.5] }] }));
+            const { colors } = yield* picture(yield* shown({ ...look, records: [{ position: [0.1, 0.5] }] }));
             assert.strictEqual(colors.size, 1);
         }),
     );
@@ -271,7 +271,7 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
     test.effect(
         'lights what lies under a fixed point of a wide box',
         Effect.fnUntraced(function* () {
-            const { peak } = yield* picture(yield* shown({ ramp: gray, params: { contrast: 0, bias: -0.3 }, influence: { at: corner, presence: 1, radius: 0.2, light: 2, life: 0.4 } }));
+            const { peak } = yield* picture(yield* shown({ ramp: gray, params: { contrast: 0, bias: -0.3 }, influence: { position: corner, presence: 1, radius: 0.2, light: 2, life: 0.4 } }));
             assert.closeTo(peak.x, 80, 4);
             assert.closeTo(peak.y, 64, 4);
         }),
@@ -280,7 +280,7 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
     test.effect(
         'leaves a light where a point has been, which fades until nothing moves',
         Effect.fnUntraced(function* () {
-            const page = yield* shown({ ramp: gray, params: { contrast: 0, bias: -0.4 }, influence: { at: [{ follows: '--place', from: 0.1, to: 0.9 }, 0.5], presence: 1, radius: 0.1, light: 6, life: 0.15 } });
+            const page = yield* shown({ ramp: gray, params: { contrast: 0, bias: -0.4 }, influence: { position: [{ follows: '--place', from: 0.1, to: 0.9 }, 0.5], presence: 1, radius: 0.1, light: 6, life: 0.15 } });
             const { at: before } = yield* picture(page);
             const dark = before(160, 128)[0] ?? 0;
             page.style.setProperty('--place', '1');
@@ -313,7 +313,7 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
             const reached = yield* Effect.forEach(
                 [{ rate: 60 }, { rate: 20 }, { program: { ...Ripples, passes: Ripples.passes.map((pass) => ({ ...pass, rate: 30 })) } }],
                 Effect.fnUntraced(function* (look) {
-                    const page = yield* shown({ program: Ripples, ...look, ramp: gray, params: { at: [{ follows: '--place', from: 0.4, to: 0.6 }, 0.5], force: 0.6 } });
+                    const page = yield* shown({ program: Ripples, ...look, ramp: gray, params: { position: [{ follows: '--place', from: 0.4, to: 0.6 }, 0.5], force: 0.6 } });
                     const spread = Effect.map(picture(page), ({ lit }) => lit.filter(({ y, red }) => y === 128 && Math.abs(red - (lit[0]?.red ?? 0)) > 6).reduce((most, { x }) => Math.max(most, x), 0));
                     yield* Effect.repeat(
                         Effect.andThen(
@@ -376,7 +376,7 @@ layer(Layer.merge(RenderingContext.layer, unhurried), { excludeTestServices: tru
     test.effect(
         'fills a box longer than the machine can draw',
         Effect.fnUntraced(function* () {
-            const page = yield* shown({ ramp: flat, density: 1 }, [], 'section { block-size: 40000px !important }');
+            const page = yield* shown({ ramp: flat, maxPixelRatio: 1 }, [], 'section { block-size: 40000px !important }');
             const canvas = yield* Effect.fromNullishOr(page.querySelector('canvas'));
             yield* until(() => 'drawn' in canvas.dataset);
             const painter = yield* Effect.fromNullishOr(canvas.getContext('2d'));

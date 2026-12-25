@@ -1,6 +1,6 @@
 import { type TgpuFragmentFn, d, std, tgpu } from 'typegpu';
 import { Domain } from '#/shaders/domain.gpu';
-import { Site } from '#/shaders/site.gpu';
+import { ShaderInputs } from '#/shaders/inputs.gpu';
 import { Stage } from '#/shaders/stage.gpu';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,7 +16,7 @@ interface Pass<Params extends Values> {
     readonly steps?: number | 'halving';
     readonly rate?: number;
     readonly initial?: readonly [number, number, number, number];
-    readonly levels?: boolean;
+    readonly hasMipmaps?: boolean;
 }
 
 interface Setup<Params extends Values, Each extends Values> {
@@ -38,10 +38,10 @@ const still = (pixel: d.v2f) => {
 
 const influenced = (pixel: d.v2f) => {
     'use gpu';
-    const influence = Site.influence.smooth(Site.uv(d.vec2f()), 0);
+    const influence = ShaderInputs.influence.smooth(ShaderInputs.uv(d.vec2f()), 0);
     const place = Domain.place(pixel, influence.xy);
-    Site.light.$ = place.z * (1 + influence.z);
-    Site.lift.$ = place.z * influence.w;
+    ShaderInputs.light.$ = place.z * (1 + influence.z);
+    ShaderInputs.lift.$ = place.z * influence.w;
     return place.xy;
 };
 
@@ -51,12 +51,12 @@ const define = <Params extends Values, Each extends Values>({ params, moves = nu
     const print = (draw: Draw<Params, d.v4f>): string => {
         const main: TgpuFragmentFn = tgpu.fragmentFn({ in: { pixel: d.builtin.position }, out: d.vec4f })(({ pixel }) => {
             'use gpu';
-            Site.position.$ = d.vec2f(pixel.xy);
+            ShaderInputs.position.$ = d.vec2f(pixel.xy);
             return draw(place(pixel.xy), layout.$.paramValues, layout.$.beforeValues);
         });
         return Stage.fragment(main);
     };
-    return { params, moves, settles, domain: { ...Domain.params, ...domain }, record: { ...record }, quality, colored, passes: passes.map(({ draw, scale = 1, across = 0, steps = 1, rate = 0, initial = [0, 0, 0, 0], levels = false }) => ({ fragment: print(draw), scale, across, steps, rate, initial, levels })) };
+    return { params, moves, settles, domain: { ...Domain.params, ...domain }, record: { ...record }, quality, colored, passes: passes.map(({ draw, scale = 1, across = 0, steps = 1, rate = 0, initial = [0, 0, 0, 0], hasMipmaps = false }) => ({ fragment: print(draw), scale, across, steps, rate, initial, hasMipmaps })) };
 };
 
 const Program = {
@@ -81,7 +81,7 @@ const Program = {
                         draw: (p, params, before) => {
                             'use gpu';
                             const value = draw(p, params, before);
-                            const bright = value.x * Site.light.$ + Site.lift.$;
+                            const bright = value.x * ShaderInputs.light.$ + ShaderInputs.lift.$;
                             const glowing = std.max(bright, 0);
                             return d.vec4f(bright, value.y, glowing * value.y, glowing);
                         },
@@ -100,7 +100,7 @@ const Program = {
                     {
                         draw: (p, params, before) => {
                             'use gpu';
-                            return draw(p, params, before).mul(std.saturate(Site.light.$ + Site.lift.$));
+                            return draw(p, params, before).mul(std.saturate(ShaderInputs.light.$ + ShaderInputs.lift.$));
                         },
                     },
                 ],

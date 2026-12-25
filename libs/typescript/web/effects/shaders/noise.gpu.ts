@@ -1,7 +1,7 @@
 import { d } from 'typegpu';
+import { ShaderInputs } from '#/shaders/inputs.gpu';
 import { Program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
-import { Site } from '#/shaders/site.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -12,9 +12,9 @@ const Noise = Program.field({
     quality: 0.6,
     draw: (p, params) => {
         'use gpu';
-        const at = d.vec3f(p.add(params.drift.mul(Site.time())), Site.time() * params.evolution);
-        const height = Random.fractal(at, params.octaves, params.gain, params.lacunarity, params.ridge);
-        return d.vec2f((height - 0.5) * params.contrast + 0.5 + params.bias, 0.5 + 0.5 * Random.gradient(at.mul(0.5).add(19.2)));
+        const point = d.vec3f(p.add(params.drift.mul(ShaderInputs.time())), ShaderInputs.time() * params.evolution);
+        const height = Random.fractalNoise(point, params.octaves, params.gain, params.lacunarity, params.ridge);
+        return d.vec2f((height - 0.5) * params.contrast + 0.5 + params.bias, 0.5 + 0.5 * Random.gradientNoise(point.mul(0.5).add(19.2)));
     },
 });
 

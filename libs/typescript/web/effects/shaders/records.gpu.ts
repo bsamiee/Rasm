@@ -1,17 +1,17 @@
 import { Record } from 'effect';
 import { tgpu } from 'typegpu';
-import { Site } from '#/shaders/site.gpu';
+import { ShaderInputs } from '#/shaders/inputs.gpu';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Records = {
-    of: <const Each extends Readonly<globalThis.Record<string, number | readonly [number, number]>>>(each: Each) => ({
-        each,
+    of: <const Each extends Readonly<globalThis.Record<string, number | readonly [number, number]>>>(defaults: Each) => ({
+        defaults,
         read: tgpu.comptime((key: keyof Each & string) => {
-            const column = Record.keys(each).indexOf(key);
+            const column = Record.keys(defaults).indexOf(key);
             return (index: number) => {
                 'use gpu';
-                return Site.record(index, column);
+                return ShaderInputs.record(index, column);
             };
         }),
     }),

@@ -1,9 +1,9 @@
 import { d, std } from 'typegpu';
 import { Domain } from '#/shaders/domain.gpu';
 import { Front } from '#/shaders/front.gpu';
+import { ShaderInputs } from '#/shaders/inputs.gpu';
 import { Program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
-import { Site } from '#/shaders/site.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -12,10 +12,10 @@ const Dissolve = Program.color({
     draw: (p, params) => {
         'use gpu';
         const uv = Domain.share(p);
-        const order = Front.order(d.vec2f(uv.x, 1 - uv.y), params.origin, params.along, Random.fractal(d.vec3f(p.mul(params.frequency), 0), params.octaves, 0.5, 2, 0), params.scatter);
+        const order = Front.order(d.vec2f(uv.x, 1 - uv.y), params.origin, params.along, Random.fractalNoise(d.vec3f(p.mul(params.frequency), 0), params.octaves, 0.5, 2, 0), params.scatter);
         const shown = Front.crossed(order, params.progress, params.softness);
-        const mixed = std.mix(Site.pictures[0](uv, 0), Site.pictures[1](uv, 0), shown);
-        const light = Site.linear(Site.shade(shown, 0)).mul(params.burn * Front.crest(order, params.progress, params.softness, params.burnWidth));
+        const mixed = std.mix(ShaderInputs.pictures[0](uv, 0), ShaderInputs.pictures[1](uv, 0), shown);
+        const light = ShaderInputs.linear(ShaderInputs.rampColor(shown, 0)).mul(params.burn * Front.crest(order, params.progress, params.softness, params.burnWidth));
         return mixed.mul(1 - light.a).add(light);
     },
 });

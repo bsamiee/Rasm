@@ -4,7 +4,7 @@ import { ToneMap } from '#/programs/tone-map';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CLOSING = { fragment: ToneMap.fragment, scale: 1, across: 0, steps: 1, rate: 0, initial: [0, 0, 0, 0], levels: false } as const;
+const CLOSING = { fragment: ToneMap.fragment, scale: 1, across: 0, steps: 1, rate: 0, initial: [0, 0, 0, 0], hasMipmaps: false } as const;
 
 const WHOLE = [0, 0, 1, 1] as const;
 
@@ -17,7 +17,7 @@ interface Pass {
     readonly steps: number | 'halving';
     readonly rate: number;
     readonly initial: readonly [number, number, number, number];
-    readonly levels: boolean;
+    readonly hasMipmaps: boolean;
     readonly cells?: readonly [width: number, height: number];
 }
 
@@ -64,7 +64,7 @@ const reads = ({ uniformSetters }: ProgramInfo, given: Values): Values => Record
 
 const open = Effect.gen(function* () {
     const canvas = new OffscreenCanvas(1, 1);
-    const gl = yield* Effect.acquireRelease(Effect.fromNullishOr(canvas.getContext('webgl2', { antialias: false, depth: false, powerPreference: 'low-power' })), (held) => Effect.sync(() => held.getExtension('WEBGL_lose_context')?.loseContext()));
+    const gl = yield* Effect.acquireRelease(Effect.fromNullishOr(canvas.getContext('webgl2', { antialias: false, depth: false, powerPreference: 'low-power' })), (context) => Effect.sync(() => context.getExtension('WEBGL_lose_context')?.loseContext()));
     yield* Effect.fromNullishOr(gl.getExtension('EXT_color_buffer_half_float') ?? gl.getExtension('EXT_color_buffer_float'));
     const colorSpace: PredefinedColorSpace = matchMedia('(color-gamut: p3)').matches ? 'display-p3' : 'srgb';
     Object.assign(gl, { drawingBufferColorSpace: colorSpace, unpackColorSpace: colorSpace });
@@ -132,10 +132,10 @@ const open = Effect.gen(function* () {
         gl.generateMipmap(gl.TEXTURE_2D);
     };
 
-    const target = ({ initial, levels }: Pick<Pass, 'initial' | 'levels'>, [width, height]: readonly [number, number]) =>
+    const target = ({ initial, hasMipmaps }: Pick<Pass, 'initial' | 'hasMipmaps'>, [width, height]: readonly [number, number]) =>
         Effect.acquireRelease(
             Effect.sync(() => {
-                const texture = createTexture(gl, { internalFormat: gl.RGBA16F, width, height, min: levels ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR, mag: gl.LINEAR, wrap: gl.CLAMP_TO_EDGE, auto: false });
+                const texture = createTexture(gl, { internalFormat: gl.RGBA16F, width, height, min: hasMipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR, mag: gl.LINEAR, wrap: gl.CLAMP_TO_EDGE, auto: false });
                 const info = createFramebufferInfo(gl, [{ attachment: texture }], width, height);
                 gl.clearBufferfv(gl.COLOR, 0, initial);
                 return { info, texture };
@@ -157,12 +157,12 @@ const open = Effect.gen(function* () {
     };
 
     const stage = Effect.fnUntraced(function* (pass: Pass, { width, height }: { readonly width: number; readonly height: number }) {
-        const { scale, across, steps, rate, levels, fragment, cells } = pass;
+        const { scale, across, steps, rate, hasMipmaps, fragment, cells } = pass;
         const program = yield* Cache.get(programs, fragment);
         const share = across === 0 ? scale : Math.min(1, across / Math.min(width, height));
         const size = cells === undefined ? ([Math.max(1, Math.round(width * share)), Math.max(1, Math.round(height * share))] as const) : ([Math.ceil(width / cells[0]), Math.ceil(height / cells[1])] as const);
         const feeds = 'previousFrame' in program.uniformSetters;
-        const evolves = feeds && steps !== 'halving';
+        const hasFeedback = feeds && steps !== 'halving';
         const spread = offsets(steps, size);
         const last = yield* target(pass, size);
         const next = feeds ? yield* target(pass, size) : last;
@@ -178,7 +178,7 @@ const open = Effect.gen(function* () {
             const owed = before.owed + delta;
             const each = rate > 0 ? 1 / rate : delta;
             const times = rate > 0 && before.version > 0 ? Math.floor(owed / each) : 1;
-            const works = times > 0 && (stirred || (evolves && delta > 0 && idle < settles));
+            const works = times > 0 && (stirred || (hasFeedback && delta > 0 && idle < settles));
             const rounds = works ? Array.makeBy(times, (round) => ({ ...own, ...named('before', between(before.params, params, round / times)), ...named('param', between(before.params, params, (round + 1) / times)) })) : [];
             const pair = rounds
                 .flatMap((values) => spread.map((step) => ({ ...values, 'frameValues.step': step })))
@@ -187,10 +187,10 @@ const open = Effect.gen(function* () {
                     paint(program, { ...values, 'frameValues.extent': size, 'frameValues.delta': each, previousFrame: targets.last.texture });
                     return { last: targets.next, next: targets.last };
                 }, before);
-            Array.fromNullishOr(works && levels ? pair.last.texture : null).forEach(leveled);
+            Array.fromNullishOr(works && hasMipmaps ? pair.last.texture : null).forEach(leveled);
             const version = before.version + Number(works);
             MutableRef.set(held, { ...before, ...(works && { seen, params }), last: pair.last, next: pair.next, version, idle, owed: works ? Math.max(owed - times * each, 0) : Math.min(owed, each) });
-            return { works: stirred || (evolves && idle < settles), image: { texture: pair.last.texture, version } };
+            return { works: stirred || (hasFeedback && idle < settles), image: { texture: pair.last.texture, version } };
         };
     });
 
@@ -211,8 +211,8 @@ const open = Effect.gen(function* () {
     };
 
     const shown = (painter: CanvasRenderingContext2D, { width, height }: ReturnType<typeof fitted>, program: ProgramInfo, given: Values): WebGLSync | null => {
-        const { canvas: into } = painter;
-        Object.assign(into, (into.width !== width || into.height !== height) && { width, height });
+        const { canvas: visibleCanvas } = painter;
+        Object.assign(visibleCanvas, (visibleCanvas.width !== width || visibleCanvas.height !== height) && { width, height });
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, width, height);
         paint(program, { ...given, 'frameValues.extent': [width, height] });

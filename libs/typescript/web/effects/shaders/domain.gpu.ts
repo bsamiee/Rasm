@@ -1,6 +1,6 @@
 import { d, std, tgpu } from 'typegpu';
+import { ShaderInputs } from '#/shaders/inputs.gpu';
 import { Random } from '#/shaders/random.gpu';
-import { Site } from '#/shaders/site.gpu';
 import { Stage } from '#/shaders/stage.gpu';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -13,8 +13,8 @@ const layout = tgpu.bindGroupLayout({ domainValues: { uniform: Stage.uniforms(PA
 
 const seat = (share: d.v2f) => {
     'use gpu';
-    const extent = Site.extent();
-    const bleed = Site.bleed() * (extent.x / Site.box().x);
+    const extent = ShaderInputs.extent();
+    const bleed = ShaderInputs.bleed() * (extent.x / ShaderInputs.cssSize().x);
     return d
         .vec2f(share.x, 1 - share.y)
         .mul(extent.sub(2 * bleed))
@@ -23,15 +23,15 @@ const seat = (share: d.v2f) => {
 
 const shorter = () => {
     'use gpu';
-    const extent = Site.extent();
-    return std.min(extent.x, extent.y) - 2 * Site.bleed() * (extent.x / Site.box().x);
+    const extent = ShaderInputs.extent();
+    return std.min(extent.x, extent.y) - 2 * ShaderInputs.bleed() * (extent.x / ShaderInputs.cssSize().x);
 };
 
 const units = () => {
     'use gpu';
     const space = layout.$.domainValues;
-    const box = Site.box();
-    return space.scale * std.select(1, (std.min(box.x, box.y) - 2 * Site.bleed()) / std.max(space.pitch, 1e-4), space.pitch > 0);
+    const box = ShaderInputs.cssSize();
+    return space.scale * std.select(1, (std.min(box.x, box.y) - 2 * ShaderInputs.bleed()) / std.max(space.pitch, 1e-4), space.pitch > 0);
 };
 
 const flat = (pixel: d.v2f, moved: d.v2f) => {
@@ -51,9 +51,9 @@ const flat = (pixel: d.v2f, moved: d.v2f) => {
     const level = d.vec2f(std.dot(ray, across), std.dot(ray, along));
     const plane = level.add(space.bend.mul(level.y * level.y));
     const reach = std.log(std.max(std.length(plane), 1e-6));
-    const wound = d.vec2f(Site.bearing(plane) + space.twist * reach, reach);
+    const wound = d.vec2f(ShaderInputs.bearing(plane) + space.twist * reach, reach);
     const lit = std.select(std.smoothstep(0, std.max(space.horizon, 1e-4), fall), 1, std.abs(space.tilt.x) + std.abs(space.tilt.y) === 0);
-    return d.vec3f(Site.rotate(std.select(plane, wound, space.polar > 0.5), space.rotation).mul(units()), lit);
+    return d.vec3f(ShaderInputs.rotate(std.select(plane, wound, space.polar > 0.5), space.rotation).mul(units()), lit);
 };
 
 const Domain = {
@@ -71,15 +71,15 @@ const Domain = {
         let bent = d.vec2f(place.xy);
         if (space.warp > 0) {
             for (let round = 0; round < d.i32(std.ceil(space.warpRounds)); round += 1) {
-                const at = d.vec3f(bent.mul(space.warpScale), Site.time() * space.warpSpeed + d.f32(round) * 7.3);
-                bent = place.xy.add(d.vec2f(Random.gradient(at.add(d.vec3f(4.1, 1.7, 0))), Random.gradient(at.add(d.vec3f(8.3, 2.8, 0)))).mul(space.warp * std.saturate(space.warpRounds - d.f32(round))));
+                const warpPoint = d.vec3f(bent.mul(space.warpScale), ShaderInputs.time() * space.warpSpeed + d.f32(round) * 7.3);
+                bent = place.xy.add(d.vec2f(Random.gradientNoise(warpPoint.add(d.vec3f(4.1, 1.7, 0))), Random.gradientNoise(warpPoint.add(d.vec3f(8.3, 2.8, 0)))).mul(space.warp * std.saturate(space.warpRounds - d.f32(round))));
             }
         }
         return d.vec3f(bent, place.z);
     },
     share: (p: d.v2f) => {
         'use gpu';
-        return p.mul(shorter()).add(seat(layout.$.domainValues.center)).div(Site.extent());
+        return p.mul(shorter()).add(seat(layout.$.domainValues.center)).div(ShaderInputs.extent());
     },
 } as const;
 

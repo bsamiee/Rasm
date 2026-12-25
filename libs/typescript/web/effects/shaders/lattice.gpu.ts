@@ -1,7 +1,7 @@
 import { d, std } from 'typegpu';
+import { ShaderInputs } from '#/shaders/inputs.gpu';
 import { Program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
-import { Site } from '#/shaders/site.gpu';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -48,24 +48,24 @@ const Lattice = Program.field({
         'use gpu';
         let light = d.f32(0);
         let tint = d.f32(0);
-        const footprint = Site.footprint(p);
+        const footprint = ShaderInputs.footprint(p);
         for (let layer = 0; layer < d.i32(params.layers); layer += 1) {
-            const at = d.f32(layer);
-            const spread = 1 + at * params.depth;
+            const index = d.f32(layer);
+            const spread = 1 + index * params.depth;
             const site = nearest(
                 p
-                    .sub(params.velocity.mul(Site.time() / spread))
+                    .sub(params.velocity.mul(ShaderInputs.time() / spread))
                     .mul(spread)
-                    .add(at * 17.3),
+                    .add(index * 17.3),
                 params.sides,
             );
-            const chance = Random.scramble(d.vec3f(site.zw, at));
-            const beat = Site.time() * params.rate + chance.z * 7;
-            const now = Random.scramble(d.vec3f(site.zw, std.floor(beat) + 31)).x;
-            const next = Random.scramble(d.vec3f(site.zw, std.floor(beat) + 32)).x;
-            const level = std.mix(1, std.mix(now, next, std.smoothstep(0, 1, std.fract(beat))), params.flicker);
+            const chance = Random.hash(d.vec3f(site.zw, index));
+            const beat = ShaderInputs.time() * params.rate + chance.z * 7;
+            const currentLevel = Random.hash(d.vec3f(site.zw, std.floor(beat) + 31)).x;
+            const next = Random.hash(d.vec3f(site.zw, std.floor(beat) + 32)).x;
+            const level = std.mix(1, std.mix(currentLevel, next, std.smoothstep(0, 1, std.fract(beat))), params.flicker);
             const edge = std.max(params.softness * params.size, footprint * spread);
-            const wave = std.mix(1, 0.5 + 0.5 * std.cos(std.length(site.zw) * 0.6 - Site.time() * 4), params.pulse);
+            const wave = std.mix(1, 0.5 + 0.5 * std.cos(std.length(site.zw) * 0.6 - ShaderInputs.time() * 4), params.pulse);
             const off = std.length(site.xy.sub(chance.xy.sub(0.5).mul(params.jitter * (1 - params.size))));
             const border = inset(site.xy, params.sides);
             const dot = params.dots * (1 - std.smoothstep(params.size * 0.5 - edge, params.size * 0.5 + edge, off));

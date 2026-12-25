@@ -29,7 +29,7 @@ const Settings = Schema.Record(Schema.String, Schema.Union([Quantity, Pair]));
 
 const Values = Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Tuple([Schema.Finite, Schema.Finite])]));
 
-const Pass = Schema.Struct({ fragment: Schema.String, scale: Schema.Finite, across: Schema.Finite, steps: Schema.Union([Schema.Finite, Schema.Literal('halving')]), rate: Schema.Finite, initial: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]), levels: Schema.Boolean });
+const Pass = Schema.Struct({ fragment: Schema.String, scale: Schema.Finite, across: Schema.Finite, steps: Schema.Union([Schema.Finite, Schema.Literal('halving')]), rate: Schema.Finite, initial: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]), hasMipmaps: Schema.Boolean });
 
 const Program = Schema.Struct({ params: Values, domain: Values, record: Values, moves: Schema.NullOr(Schema.Array(Schema.String)), settles: Schema.Finite, quality: Schema.Finite, colored: Schema.Boolean, passes: Schema.Array(Pass) });
 
@@ -58,12 +58,12 @@ const fields = {
     speed: Quantity.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
     start: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(8))),
     rate: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(60))),
-    density: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(2))),
+    maxPixelRatio: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(2))),
     margin: Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed('100px'))),
 };
 
 const Scene = Schema.Struct({
-    form: Schema.Struct({ ...Struct.pick(fields, ['rate', 'density', 'margin', 'bleed']), influence: Schema.Finite, layers: Schema.Struct({ ...Struct.pick(Program.fields, ['passes']), cell: Schema.Finite, aspect: Schema.Finite }).pipe(Schema.Array) }),
+    form: Schema.Struct({ ...Struct.pick(fields, ['rate', 'maxPixelRatio', 'margin', 'bleed']), influence: Schema.Finite, layers: Schema.Struct({ ...Struct.pick(Program.fields, ['passes']), cell: Schema.Finite, aspect: Schema.Finite }).pipe(Schema.Array) }),
     look: Schema.Struct({
         ...Struct.pick(fields, ['speed', 'start']),
         influence: Settings,
@@ -73,22 +73,22 @@ const Scene = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const mixed = (stops: readonly { readonly at: number; readonly color: string }[], at: number): string => {
-    const index = stops.findLastIndex((stop) => stop.at <= at);
-    const { [Math.max(index, 0)]: from = { at: 0, color: 'transparent' }, [index + 1]: to = from } = stops;
-    return `color-mix(in oklab, ${to.color} ${100 * Number.clamp((at - from.at) / (to.at - from.at) || 0, { minimum: 0, maximum: 1 })}%, ${from.color})`;
+const mixStops = (stops: readonly { readonly position: number; readonly color: string }[], position: number): string => {
+    const index = stops.findLastIndex((stop) => stop.position <= position);
+    const { [Math.max(index, 0)]: from = { position: 0, color: 'transparent' }, [index + 1]: to = from } = stops;
+    return `color-mix(in oklab, ${to.color} ${100 * Number.clamp((position - from.position) / (to.position - from.position) || 0, { minimum: 0, maximum: 1 })}%, ${from.color})`;
 };
 
-const ramped = (painter: OffscreenCanvasRenderingContext2D, colors: readonly string[], places: readonly (readonly number[])[]): OffscreenCanvas => {
-    const [, rows] = Array.mapAccum(places, 0, (from, row) => [from + row.length, row.map((at, index) => ({ at, color: colors[from + index] ?? 'transparent' }))]);
+const drawRamp = (painter: OffscreenCanvasRenderingContext2D, colors: readonly string[], places: readonly (readonly number[])[]): OffscreenCanvas => {
+    const [, rows] = Array.mapAccum(places, 0, (from, row) => [from + row.length, row.map((position, index) => ({ position, color: colors[from + index] ?? 'transparent' }))]);
     Object.assign(painter.canvas, { height: places.length });
     rows.forEach((stops, row) => {
-        Array.makeBy(STEPS + 1, (shade) => Object.assign(painter, { fillStyle: mixed(stops, shade / STEPS) }).fillRect(shade, row, 1, 1));
+        Array.makeBy(STEPS + 1, (shade) => Object.assign(painter, { fillStyle: mixStops(stops, shade / STEPS) }).fillRect(shade, row, 1, 1));
     });
     return painter.canvas;
 };
 
-const given = (values: Record.ReadonlyRecord<string, (typeof Settings.Type)[string] | undefined>): typeof Settings.Type => Record.filter(values, Predicate.isNotUndefined);
+const omitUndefined = (values: Record.ReadonlyRecord<string, (typeof Settings.Type)[string] | undefined>): typeof Settings.Type => Record.filter(values, Predicate.isNotUndefined);
 
 const measured = (picture: Picture): readonly [width: number, height: number] =>
     Match.value(picture).pipe(
@@ -157,7 +157,7 @@ const drawn = (
             'frameValues.time': flows ? start + seconds : start,
             'frameValues.count': records.length,
         },
-        ramp: { content: { colors, places }, paint: () => ramped(painter, colors, places) },
+        ramp: { content: { colors, places }, paint: () => drawRamp(painter, colors, places) },
         records: records.map((record) => Object.values(read(record, signals)).flatMap((value) => (Predicate.isNumber(value) ? [value, 0] : value))),
     };
 };
@@ -203,11 +203,11 @@ const Draw = Mount.make('Shader', { args: Scene }, (canvas: HTMLCanvasElement, {
         const attached = Effect.gen(function* () {
             const rendering = yield* RcRef.get(shared);
             const play = Effect.fnUntraced(function* (
-                { influence, layers, bleed, density, rate }: (typeof Scene.Type)['form'],
+                { influence, layers, bleed, maxPixelRatio, rate }: (typeof Scene.Type)['form'],
                 { ratio: pixels, ...box }: { readonly width: number; readonly height: number; readonly ratio: number },
                 tier: { readonly rate: number; readonly scale: number; readonly slow: Effect.Effect<void> },
             ) {
-                const ratio = Math.min(pixels, density) * tier.scale;
+                const ratio = Math.min(pixels, maxPixelRatio) * tier.scale;
                 const painted = yield* rendering.surface({
                     influence: influence > 0 ? Influence.passes.map((pass) => ({ ...pass, across: influence })) : [],
                     layers: layers.map(({ passes, cell, aspect }) => passes.map((pass, index) => (cell > 1 && index === passes.length - 1 && pass.across === 0 ? { ...pass, cells: [Math.max(1, Math.round(cell * ratio)), Math.max(1, Math.round(cell * aspect * ratio))] as const } : pass))),
@@ -244,17 +244,17 @@ const Draw = Mount.make('Shader', { args: Scene }, (canvas: HTMLCanvasElement, {
                     return { works: !paused && (works || presses.length > 0 || (flow !== 0 && shown.some(({ goes }) => goes)) || Pacing.animated(canvas)), behind };
                 });
                 const waits = Effect.succeed({ works: false, behind: false });
-                const wakes = Pacing.restyled(canvas).pipe(Stream.merge(looks), Stream.merge(media.changes));
-                return Stream.fromEffect(Pacing.frames({ ...tier, rate: Math.min(rate, tier.rate) }, wakes, (time, gap) => Effect.flatMap(Ref.get(media.held), ({ complete }) => (complete ? paint(time, gap) : waits))));
+                const redrawSignals = Pacing.styleChanges(canvas).pipe(Stream.merge(looks), Stream.merge(media.changes));
+                return Stream.fromEffect(Pacing.frames({ ...tier, rate: Math.min(rate, tier.rate) }, redrawSignals, (time, gap) => Effect.flatMap(Ref.get(media.held), ({ complete }) => (complete ? paint(time, gap) : waits))));
             }, Stream.unwrap);
             const forms = Stream.map(changes, ({ form }) => form).pipe(Stream.changes);
-            yield* Pacing.whileSeen(canvas, forms, play).pipe(Stream.runDrain, Effect.raceFirst(rendering.lost));
+            yield* Pacing.playWhileVisible(canvas, forms, play).pipe(Stream.runDrain, Effect.raceFirst(rendering.lost));
         });
         return yield* attached.pipe(Effect.scoped, Effect.forever);
     }).pipe(Effect.orElseSucceed(() => Component.noop)),
 );
 
-const layered = <const Drawn extends typeof Program.Type>({ params = {}, records = [], ...rest }: Given<(typeof Layer)['~type.make.in'], Drawn>): typeof Layer.Type => Layer.make({ ...rest, params: given({ ...params }), records: records.map((row) => given({ ...row })) }, { disableChecks: true });
+const layered = <const Drawn extends typeof Program.Type>({ params = {}, records = [], ...rest }: Given<(typeof Layer)['~type.make.in'], Drawn>): typeof Layer.Type => Layer.make({ ...rest, params: omitUndefined({ ...params }), records: records.map((row) => omitUndefined({ ...row })) }, { disableChecks: true });
 
 class Shader extends Schema.Opaque<Shader>()(Schema.Struct(fields)) {
     static readonly layer = layered;
@@ -264,7 +264,7 @@ class Shader extends Schema.Opaque<Shader>()(Schema.Struct(fields)) {
         const layers = [first, ...over].map(({ ramp = [[]], ...layer }) => ({ ...layer, ramp }));
         const stirring = influence && {
             ...Influence.params,
-            at: [
+            position: [
                 { follows: 'pointer-x', from: 0, to: 1 },
                 { follows: 'pointer-y', from: 0, to: 1 },
             ] as const,
@@ -287,10 +287,10 @@ class Shader extends Schema.Opaque<Shader>()(Schema.Struct(fields)) {
                 .onMount(
                     Draw({
                         form: {
-                            ...Struct.pick(first, ['rate', 'density', 'margin', 'bleed']),
+                            ...Struct.pick(first, ['rate', 'maxPixelRatio', 'margin', 'bleed']),
                             influence: stirring === undefined ? 0 : Math.ceil(4 / Number.clamp(least(stirring.radius), { minimum: 1 / 64, maximum: least(stirring.ringWidth) })),
                             layers: layers.map(({ program, quality = program.quality, toneMap }) => ({
-                                passes: program.passes.map((pass, index) => ({ ...pass, scale: pass.scale * quality, levels: pass.levels || (index === program.passes.length - 1 && toneMap.halo !== undefined) })),
+                                passes: program.passes.map((pass, index) => ({ ...pass, scale: pass.scale * quality, hasMipmaps: pass.hasMipmaps || (index === program.passes.length - 1 && toneMap.halo !== undefined) })),
                                 cell: Predicate.isNumber(toneMap.size) && (toneMap.angle ?? 0) === 0 ? toneMap.size : 1,
                                 aspect: Predicate.isNumber(toneMap.aspect) ? toneMap.aspect : 1,
                             })),
@@ -303,7 +303,7 @@ class Shader extends Schema.Opaque<Shader>()(Schema.Struct(fields)) {
                                 domain: { ...program.domain, ...domain },
                                 toneMap: { ...ToneMap.params, ...(program.colored && { knee: 1 }), ...toneMap, screen: ToneMap.screens.indexOf(toneMap.screen ?? 'none') },
                                 records: records.map((record) => ({ ...program.record, ...record })),
-                                places: ramp.map((row) => row.map(({ at }, place) => at ?? place / Math.max(1, row.length - 1))),
+                                places: ramp.map((row) => row.map(({ position }, place) => position ?? place / Math.max(1, row.length - 1))),
                                 ...Struct.pick(program, ['moves', 'settles', 'colored']),
                             })),
                         },

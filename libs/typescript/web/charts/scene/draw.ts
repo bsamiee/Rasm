@@ -151,14 +151,14 @@ const definitions = <M>(h: Html.H<M>, { gradients, nodes }: ChartScene, series: 
     return h.defs.children(
         ...series.legend.flatMap(({ color }, slot) =>
             Array.fromNullishOr(patterns[slot % patterns.length]).map((pattern) => {
-                const { width, height, rotation, outline: d, sites, stroke } = pattern.tile();
+                const { width, height, rotation, path, sites, stroke } = pattern.tile();
                 const readable = Number.clamp(thinnest / TILES / Math.max(width, height), { minimum: 1 / (stroke?.width ?? 2), maximum: 1 });
                 const mark = stroke === undefined ? { fill: background } : { fill: 'none', stroke: background, 'stroke-width': `${stroke.width}`, 'stroke-dasharray': stroke.dashes?.join(' ') };
                 return h.pattern
                     .key(`pattern-${slot}`)
                     .id(`${scope}pattern-${slot}`)
                     .attrs({ ...digits({ width, height }), patternUnits: 'userSpaceOnUse', patternTransform: `rotate(${rotation})${readable === 1 ? '' : ` scale(${Number.round(readable, 3)})`}` })
-                    .children(h.rect.attrs({ ...digits({ width, height }), fill: color }), ...sites.map(([x, y], site) => h.path.key(`${site}`).attrs({ ...mark, d, transform: `translate(${x} ${y})` })));
+                    .children(h.rect.attrs({ ...digits({ width, height }), fill: color }), ...sites.map(([x, y], site) => h.path.key(`${site}`).attrs({ ...mark, d: path, transform: `translate(${x} ${y})` })));
             }),
         ),
         ...[...faded, ...gradients].map(({ id, stops, type, ...ends }) => {

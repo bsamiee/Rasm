@@ -19,8 +19,8 @@ const halves = [
     Paint.Linear({
         angle: 90,
         stops: [
-            { color: 'accent-fill', alpha: 0.5, at: 0.5 },
-            { color: 'success-fill', alpha: 0.5, at: 0.5 },
+            { color: 'accent-fill', alpha: 0.5, position: 0.5 },
+            { color: 'success-fill', alpha: 0.5, position: 0.5 },
         ],
     }),
 ] as const;
@@ -59,7 +59,7 @@ it.live.each([
 it.live(
     'covers a line that is not drawn yet, from its end',
     Effect.fnUntraced(function* () {
-        const { at } = yield* pixelsOf(yield* mountConnector({ ...ends, drawn: 0.5 }, { x: 220, y: 100 }, { x: 20, y: 100 }));
+        const { at } = yield* pixelsOf(yield* mountConnector({ ...ends, drawnShare: 0.5 }, { x: 220, y: 100 }, { x: 20, y: 100 }));
         assert.deepStrictEqual(
             [at(200, 120), at(100, 120)],
             [
@@ -74,7 +74,7 @@ it.live(
     'runs a light of one length along the line, wherever it is steep',
     Effect.fnUntraced(function* () {
         const lit = Effect.fnUntraced(function* (share: number) {
-            const { every } = yield* pixelsOf(yield* mountConnector({ ...ends, along: { size: 40, at: share } }, { x: 20, y: 20 }, { x: 220, y: 180 }));
+            const { every } = yield* pixelsOf(yield* mountConnector({ ...ends, beam: { size: 40, at: share } }, { x: 20, y: 20 }, { x: 220, y: 180 }));
             return every(1).filter(([red, green]) => red === 255 && green === 0).length;
         }, Effect.scoped);
         const [flat = 0, steep = 0] = yield* Effect.forEach([0.15, 0.5], lit);

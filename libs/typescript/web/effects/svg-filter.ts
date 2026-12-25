@@ -17,7 +17,7 @@ class SvgFilter extends Schema.Class<SvgFilter, { readonly brand: unique symbol 
     blur: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
     saturation: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
     alpha: Schema.Struct({ gain: Schema.Finite, bias: Schema.Finite }).pipe(Schema.withConstructorDefault(Effect.succeed({ gain: 1, bias: 0 }))),
-    grow: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
+    morphologyRadius: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
     combine: Combine.pipe(Schema.withConstructorDefault(Effect.succeed({ _tag: 'Replace' }))),
     bleed: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0.1))),
     tile: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(128))),
@@ -34,7 +34,7 @@ class SvgFilter extends Schema.Class<SvgFilter, { readonly brand: unique symbol 
     }
 
     #node(id: string): SvgNode {
-        const { input, blur, saturation, alpha, grow, combine, bleed } = this;
+        const { input, blur, saturation, alpha, morphologyRadius, combine, bleed } = this;
         const source = Input.match(input, {
             Graphic: () => ({ in: 'SourceGraphic', nodes: [] }),
             Turbulence: ({ frequency, octaves, seed, type }) => ({ in: 'input', nodes: [{ name: 'feTurbulence', attributes: { type, baseFrequency: `${frequency.x} ${frequency.y}`, numOctaves: octaves, seed, stitchTiles: 'stitch', result: 'input' } }] }),
@@ -45,8 +45,8 @@ class SvgFilter extends Schema.Class<SvgFilter, { readonly brand: unique symbol 
             attributes: { id, x: -bleed, y: -bleed, width: 1 + 2 * bleed, height: 1 + 2 * bleed, 'color-interpolation-filters': 'sRGB' },
             children: [
                 ...source.nodes,
-                ...(grow === 0 ? [] : [{ name: 'feMorphology', attributes: { in: source.in, operator: grow < 0 ? 'erode' : 'dilate', radius: Math.abs(grow), result: 'grown' } }]),
-                { name: 'feGaussianBlur', attributes: { in: grow === 0 ? source.in : 'grown', stdDeviation: blur } },
+                ...(morphologyRadius === 0 ? [] : [{ name: 'feMorphology', attributes: { in: source.in, operator: morphologyRadius < 0 ? 'erode' : 'dilate', radius: Math.abs(morphologyRadius), result: 'grown' } }]),
+                { name: 'feGaussianBlur', attributes: { in: morphologyRadius === 0 ? source.in : 'grown', stdDeviation: blur } },
                 { name: 'feColorMatrix', attributes: { type: 'saturate', values: saturation } },
                 { name: 'feComponentTransfer', attributes: { result: 'made' }, children: [{ name: 'feFuncA', attributes: { type: 'linear', slope: alpha.gain, intercept: alpha.bias } }] },
                 ...Combine.match(combine, {

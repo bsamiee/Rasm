@@ -2,7 +2,7 @@ import { d, std } from 'typegpu';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const scramble = (cell: d.v3f) => {
+const hash = (cell: d.v3f) => {
     'use gpu';
     let v = d.vec3u(d.vec3i(cell)).mul(1_664_525).add(1_013_904_223);
     v = d.vec3u(v.x + v.y * v.z, v.y, v.z);
@@ -17,10 +17,10 @@ const scramble = (cell: d.v3f) => {
 
 const slope = (cell: d.v3f, from: d.v3f, corner: d.v3f) => {
     'use gpu';
-    return std.dot(scramble(cell.add(corner)).mul(2).sub(1), from.sub(corner));
+    return std.dot(hash(cell.add(corner)).mul(2).sub(1), from.sub(corner));
 };
 
-const gradient = (p: d.v3f) => {
+const gradientNoise = (p: d.v3f) => {
     'use gpu';
     const cell = std.floor(p);
     const f = std.fract(p);
@@ -34,22 +34,22 @@ const gradient = (p: d.v3f) => {
 };
 
 const Random = {
-    scramble,
-    gradient,
-    fractal: (p: d.v3f, octaves: number, gain: number, lacunarity: number, ridge: number) => {
+    hash,
+    gradientNoise,
+    fractalNoise: (p: d.v3f, octaves: number, gain: number, lacunarity: number, ridge: number) => {
         'use gpu';
         let sum = d.f32(0);
         let weight = d.f32(0);
         let amplitude = d.f32(1);
-        let at = d.vec3f(p);
+        let point = d.vec3f(p);
         for (let octave = 0; octave < d.i32(std.ceil(octaves)); octave += 1) {
             const share = amplitude * std.saturate(octaves - d.f32(octave));
-            const height = gradient(at);
+            const height = gradientNoise(point);
             sum += share * std.mix(height * 0.8 + 0.5, 1 - std.abs(height) * 2, ridge);
             weight += share;
             amplitude *= gain;
-            at = d
-                .vec3f(at.x * 0.8 - at.y * 0.6, at.x * 0.6 + at.y * 0.8, at.z)
+            point = d
+                .vec3f(point.x * 0.8 - point.y * 0.6, point.x * 0.6 + point.y * 0.8, point.z)
                 .mul(lacunarity)
                 .add(11.7);
         }

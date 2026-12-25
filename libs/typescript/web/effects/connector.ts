@@ -26,14 +26,14 @@ class Connector extends Schema.Opaque<Connector>()(
         width: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(2))),
         dashes: Schema.optionalKey(Schema.NonEmptyArray(Schema.Finite)),
         paint: Schema.NonEmptyArray(Paint),
-        drawn: Quantity.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
-        along: Schema.optionalKey(Decoration.Along),
+        drawnShare: Quantity.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
+        beam: Schema.optionalKey(Decoration.Beam),
         glow: Schema.optionalKey(Decoration.Glow),
     }),
 ) {
     static view<Msg>(h: Pick<Html.Tags<Msg>, 'span'>, options: (typeof Connector)['~type.make.in']) {
         const connector = Connector.make(options, { disableChecks: true });
-        const { from, to, axis, bend, width, dashes, paint, drawn, along, glow } = connector;
+        const { from, to, axis, bend, width, dashes, paint, drawnShare, beam, glow } = connector;
         const room = Math.ceil(width + Decoration.extent(connector));
         const alongAxis = <Side>(main: Side, cross: Side) => (axis === 'x' ? [main, cross] : [cross, main]);
         const startControl = alongAxis(bend / 2, 0);
@@ -42,8 +42,8 @@ class Connector extends Schema.Opaque<Connector>()(
         const inner = { viewBox: '0 0 1 1', preserveAspectRatio: 'none', style: `position:absolute;inset:${room}px;width:calc(100% - ${2 * room}px);height:calc(100% - ${2 * room}px);min-width:.1px;min-height:.1px;overflow:visible` };
         const mask = SvgNode.image({}, { name: 'foreignObject', attributes: { width: '100%', height: '100%' }, children: [{ name: 'svg', attributes: inner, children: [{ name: 'path', attributes: path }] }] });
         const place = (point: readonly number[]) => point.map((share) => `calc(${room}px + ${share} * (100% - ${2 * room}px))`).join(' ');
-        const shape = along === undefined ? h.span.style({ mask, background: paint.map(Paint.toCss).join(', ') }) : h.span.style({ mask }).children(Decoration.light(h, paint, along, `shape(from ${place([0, 0])}, curve to ${place([1, 1])} with ${place(startControl)} / ${place(endControl)})`));
-        const clipPath = `inset(0 ${alongAxis(`calc((1 - ${Quantity.toCss(drawn)}) * 100%)`, '0').join(' ')} 0)`;
+        const shape = beam === undefined ? h.span.style({ mask, background: paint.map(Paint.toCss).join(', ') }) : h.span.style({ mask }).children(Decoration.light(h, paint, beam, `shape(from ${place([0, 0])}, curve to ${place([1, 1])} with ${place(startControl)} / ${place(endControl)})`));
+        const clipPath = `inset(0 ${alongAxis(`calc((1 - ${Quantity.toCss(drawnShare)}) * 100%)`, '0').join(' ')} 0)`;
         const anchorOffset = (side: 'x' | 'y', { anchor, offset, ...end }: typeof End.Type, inward: 1 | -1) => `(anchor(${anchor} ${end[side] * 100}%) + ${inward * offset[side]}px)`;
         const nearEdge = (side: 'x' | 'y', end: typeof End.Type) => `calc${anchorOffset(side, end, 1)}`;
         const farEdge = (side: 'x' | 'y', before: typeof End.Type, end: typeof End.Type, level: number) => `calc(${anchorOffset(side, end, -1)} - ${room}px * clamp(-1, 2 * sign(${anchorOffset(side, before, -1)} - ${anchorOffset(side, end, -1)}) + ${level}, 1))`;
