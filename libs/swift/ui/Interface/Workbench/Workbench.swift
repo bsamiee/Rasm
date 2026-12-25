@@ -1,4 +1,4 @@
-public import AppKit
+internal import AppKit
 internal import ConcurrencyExtras
 internal import Encoding
 public import Foundation
@@ -107,12 +107,9 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     private var canSplit: @MainActor (Pane, SplitPlacement) -> Bool = { _, _ in true }
     private var standard: (tree: SplitTree<Pane>, visibilityID: (Pane) -> CommandID?)?
     private var steps: (undo: (@MainActor () -> Void)?, redo: (@MainActor () -> Void)?)?
-    private var top: [NSViewController] = []
-    private var bottom: [NSViewController] = []
 
     @Environment(OverlayController.self) private var overlays: OverlayController?
     @Environment(\.motionPolicy) private var motionPolicy
-    @Environment(\.renderActivity) private var renderActivity
     @Environment(\.commandScopeDepth) private var commandScopeDepth
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.theme) private var theme
@@ -159,13 +156,6 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         return workbench
     }
 
-    public func accessories(top: [NSViewController] = [], bottom: [NSViewController] = []) -> Self {
-        var workbench = self
-        workbench.top = top
-        workbench.bottom = bottom
-        return workbench
-    }
-
     // --- [PRESENTATION]
 
     public var body: some View {
@@ -187,8 +177,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         let shown = desired.replacingTree(admission.apply(desired.tree))
         let (tree, active) = (shown.tree, shown.activePane)
         let host = WorkbenchRepresentable(
-            tree: tree, activePane: active, motionPolicy: motionPolicy, renderActivity: renderActivity, motion: theme.motion, metrics: metrics, initialSize: theme.panels.fallbackSize, sizes: sizes,
-            top: top, bottom: bottom, window: window, onTreeChanged: { next in commit(next) }, onFocusChanged: { pane in activate(pane) },
+            tree: tree, activePane: active, sizes: sizes, hostsTabs: steps != nil, window: window, onTreeChanged: { next in commit(next) }, onFocusChanged: { pane in activate(pane) },
             content: { pane in paneView(pane, entries: entries, tree: tree, isActive: active == pane) })
         let commandTarget = active.flatMap { entries[$0] == nil ? nil : $0 }
         return host.commands(LocalizedStringResource("Panels", bundle: .module)) { commands(tree: tree, active: commandTarget, entries: entries) }.onChange(of: admission) { _, admission in

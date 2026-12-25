@@ -10,40 +10,47 @@ public import SwiftUI
 
 @MainActor private final class WorkbenchTabMounts {
     @MainActor final class Mount {
-        let view: NSHostingView<ScopedHostedContent<Subview>>
+        let view: NSHostingView<HostedContent<Subview>>
         weak var responder: NSView?
         weak var slot: WorkbenchTabSlotView?
 
-        init(content: ScopedHostedContent<Subview>) {
+        init(_ content: HostedContent<Subview>) {
             view = NSHostingView(rootView: content)
             view.sizingOptions = []
-            view.translatesAutoresizingMaskIntoConstraints = false
+            view.autoresizingMask = [.width, .height]
         }
     }
 
-    private static let maximumDetachedHosts = 6
-
+    var detachedLimit = 0
     private var hosts: OrderedDictionary<UUID, Mount> = [:]
     private(set) var preferredFocus: UUID?
 
-    func host(for id: UUID, content: ScopedHostedContent<Subview>) -> Mount {
+    func host(for id: UUID, content: Subview, environment: EnvironmentValues, transaction: Transaction) -> Mount {
         switch hosts.index(forKey: id) {
         case let index?:
             let existing = hosts.values[index]
             hosts.moveSubrange(index...index, to: hosts.count)
-            existing.view.rootView = content
+            existing.view.update(content, environment: environment, transaction: transaction)
             return existing
         case nil:
-            let host = Mount(content: content)
+            let host = Mount(HostedContent(content, environment: environment))
             hosts[id] = host
             pruneDetached(keeping: [id])
             return host
         }
     }
 
+    func bridge(_ options: NSHostingSceneBridgingOptions, from mount: Mount) {
+        hosts.values.filter { other in other !== mount && !other.view.sceneBridgingOptions.isEmpty }.forEach { other in other.view.sceneBridgingOptions = [] }
+        switch mount.view.sceneBridgingOptions == options {
+        case false: mount.view.sceneBridgingOptions = options
+        case true: ()
+        }
+    }
+
     func pruneDetached(keeping active: Set<UUID>) {
         let detached = hosts.elements.compactMap { id, mount in mount.slot == nil && !active.contains(id) ? id : nil }
-        let overflow = max(0, detached.count - Self.maximumDetachedHosts)
+        let overflow = max(0, detached.count - detachedLimit)
         detached.prefix(overflow).forEach { id in hosts.removeValue(forKey: id) }
     }
 
@@ -67,7 +74,6 @@ public import SwiftUI
 @MainActor final class WorkbenchTabSlotView: NSView {
     private var host: WorkbenchTabMounts.Mount?
     private var inheritsFocus = false
-    private var constraintsToHost: [NSLayoutConstraint] = []
     private var focusTask: Task<Void, Never>?
     private var onFocus: (@MainActor () -> Void)?
 
@@ -80,15 +86,10 @@ public import SwiftUI
             detach()
             next.slot?.detach()
             inheritsFocus = hadFocus
-            let child = next.view
-            addSubview(child)
+            next.view.frame = bounds
+            addSubview(next.view)
             host = next
             next.slot = self
-            constraintsToHost = [
-                child.leadingAnchor.constraint(equalTo: leadingAnchor), child.trailingAnchor.constraint(equalTo: trailingAnchor), child.topAnchor.constraint(equalTo: topAnchor),
-                child.bottomAnchor.constraint(equalTo: bottomAnchor)
-            ]
-            NSLayoutConstraint.activate(constraintsToHost)
         case true: ()
         }
         requestFocus(onFocus)
@@ -143,11 +144,10 @@ public import SwiftUI
             default: break
             }
             host.view.removeFromSuperview()
+            host.view.sceneBridgingOptions = []
             host.slot = nil
         case nil: break
         }
-        NSLayoutConstraint.deactivate(constraintsToHost)
-        constraintsToHost = []
         host = nil
         inheritsFocus = false
         onFocus = nil
@@ -163,10 +163,17 @@ private struct WorkbenchTabSlot: NSViewRepresentable {
     func makeNSView(context _: Context) -> WorkbenchTabSlotView { WorkbenchTabSlotView() }
 
     func updateNSView(_ view: WorkbenchTabSlotView, context: Context) {
-        let host = mounts.host(for: id, content: ScopedHostedContent(content: content, environment: context.environment))
+        var environment = context.environment
+        environment.workbenchSceneBridging = []
+        mounts.detachedLimit = environment.workbenchRetainedTabs
+        let host = mounts.host(for: id, content: content, environment: environment, transaction: context.transaction)
         let wantsFocus = activates && mounts.preferredFocus == id
         let onFocus: @MainActor () -> Void = { [weak mounts] in mounts?.resolveFocus(id) }
         view.mount(host, onFocus: wantsFocus ? onFocus : nil)
+        switch activates {
+        case true: mounts.bridge(context.environment.workbenchSceneBridging, from: host)
+        case false: ()
+        }
     }
 
     static func dismantleNSView(_ view: WorkbenchTabSlotView, coordinator _: Void) { view.detach() }
