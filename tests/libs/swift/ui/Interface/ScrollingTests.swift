@@ -84,7 +84,7 @@ struct ScrollingTests {
         host.layoutSubtreeIfNeeded()
         page.answer(10)
         _ = await Observations { feed.loading == nil }.contains(true)
-        #expect(feed.pages == [10])
+        withExtendedLifetime(host) { #expect(feed.pages == [10]) }
     }
 
     @MainActor @Test(.timeLimit(.minutes(1))) func aPageOfTheListBeforeARefreshIsDropped() async throws {
@@ -99,7 +99,7 @@ struct ScrollingTests {
         old.answer(10)
         new.answer(20)
         _ = await Observations { feed.loading == nil }.contains(true)
-        #expect(feed.pages == [20])
+        withExtendedLifetime(host) { #expect(feed.pages == [20]) }
     }
 
     @Test(arguments: [(600, -52, 0, 0), (600, -112, 60, 0), (600, 320, 0, 0), (600, 350, 0, 30), (100, -52, 0, 0), (100, -72, 20, 0), (100, -32, 0, 20)] as [(CGFloat, CGFloat, CGFloat, CGFloat)])
