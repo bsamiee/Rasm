@@ -157,10 +157,10 @@ internal import Testing
         queue.stopObservingPressure()
     }
 
-    private func makeTestPixelBuffer() throws -> sending CVPixelBuffer {
+    private func makeTestPixelBuffer(_ format: OSType = kCVPixelFormatType_32BGRA) throws -> sending CVPixelBuffer {
         var pixelBuffer: CVPixelBuffer?
         let attributes: [CFString: Any] = [kCVPixelBufferMetalCompatibilityKey: true, kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any]]
-        let status = unsafe CVPixelBufferCreate(kCFAllocatorDefault, 16, 16, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &pixelBuffer)
+        let status = unsafe CVPixelBufferCreate(kCFAllocatorDefault, 16, 16, format, attributes as CFDictionary, &pixelBuffer)
         expectNoDifference(status, kCVReturnSuccess)
         return try #require(pixelBuffer)
     }
@@ -228,5 +228,14 @@ internal import Testing
         let surfaceTexture = try queue.makeTexture(from: surface, pixelFormat: .rgba16Float)
         expectNoDifference(surfaceTexture.width, 8)
         expectNoDifference(surfaceTexture.height, 8)
+    }
+
+    @Test func readsEveryPlaneOfAVideoSurface() throws {
+        let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
+        let surface = try #require(CVPixelBufferGetIOSurface(makeTestPixelBuffer(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange))?.takeUnretainedValue())
+        let planes = try (0..<2).map { plane in try queue.makeTexture(from: surface, planeIndex: plane, usage: .shaderRead) }
+        expectNoDifference(planes.map(\.pixelFormat), [.r8Unorm, .rg8Unorm])
+        expectNoDifference(planes.map(\.width), [16, 8])
+        #expect(throws: RenderingError.unmet(.parameters)) { _ = try queue.makeTexture(from: surface, planeIndex: 2, usage: .shaderRead) }
     }
 }

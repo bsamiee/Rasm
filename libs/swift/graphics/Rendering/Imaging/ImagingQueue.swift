@@ -289,15 +289,19 @@ public final class ImagingQueue: Sendable {
         try makeTexture(width: width, height: height, pixelFormat: colorContract.pixelFormat(for: role), usage: usage, storageMode: storageMode, surface: nil)
     }
 
-    public func makeTexture(from surface: IOSurfaceRef, pixelFormat: MTLPixelFormat? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]) throws(RenderingError) -> any MTLTexture {
-        let (width, height) =
-            IOSurfaceGetPlaneCount(surface) > 0 ? (IOSurfaceGetWidthOfPlane(surface, 0), IOSurfaceGetHeightOfPlane(surface, 0)) : (IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface))
-        let format = pixelFormat ?? metalFormat(for: IOSurfaceGetPixelFormat(surface), plane: 0) ?? colorContract.pixelFormat(for: .working)
-        return try makeTexture(width: width, height: height, pixelFormat: format, usage: usage, storageMode: .shared, surface: surface)
+    public func makeTexture(
+        from surface: IOSurfaceRef, pixelFormat: MTLPixelFormat? = nil, planeIndex: Int = 0, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+    ) throws(RenderingError) -> any MTLTexture {
+        let planes = IOSurfaceGetPlaneCount(surface)
+        try RenderingError.require((0..<max(planes, 1)).contains(planeIndex), .parameters)
+        let (width, height) = planes > 0 ? (IOSurfaceGetWidthOfPlane(surface, planeIndex), IOSurfaceGetHeightOfPlane(surface, planeIndex)) : (IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface))
+        let format = pixelFormat ?? metalFormat(for: IOSurfaceGetPixelFormat(surface), plane: planeIndex) ?? colorContract.pixelFormat(for: .working)
+        return try makeTexture(width: width, height: height, pixelFormat: format, usage: usage, storageMode: .shared, surface: surface, planeIndex: planeIndex)
     }
 
-    private func makeTexture(width: Int, height: Int, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, storageMode: MTLStorageMode, surface: IOSurfaceRef?) throws(RenderingError) -> any MTLTexture
-    {
+    private func makeTexture(
+        width: Int, height: Int, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, storageMode: MTLStorageMode, surface: IOSurfaceRef?, planeIndex: Int = 0
+    ) throws(RenderingError) -> any MTLTexture {
         let limit = device.maximumTexture2DExtent
         try RenderingError.require(width > 0 && height > 0, .parameters)
         try RenderingError.require(max(width, height) <= limit, .capacity(max(width, height), limit: limit))
@@ -306,7 +310,7 @@ public final class ImagingQueue: Sendable {
         descriptor.usage = usage
         let texture: (any MTLTexture)? =
             switch surface {
-            case let surface?: device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0)
+            case let surface?: device.makeTexture(descriptor: descriptor, iosurface: surface, plane: planeIndex)
             case nil: device.makeTexture(descriptor: descriptor)
             }
         return switch texture {
