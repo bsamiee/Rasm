@@ -26,7 +26,7 @@ const claude = (cwd: string, ...args: readonly string[]) => Effect.map(run(['cla
 
 const install = executor(
     Schema.Struct({ marketplace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative marketplace file listing the plugin' })) }).annotate({ description: 'Installs a Claude Code plugin through claude plugin install, then replaces the installed files with the build' }),
-    function* ({ marketplace, __unparsed__ }, { host, project, root, sources }) {
+    function* ({ marketplace, __unparsed__ }, { host, project, root, sources, nxJsonConfiguration }) {
         const [fs, path, files] = yield* Effect.all([FileSystem.FileSystem, Path.Path, sources]);
         const manifest = yield* Effect.fromOption(
             Array.findFirst(Array.sortWith(files, String.length, Order.Number), (file) => posix.join(Manifest.root(file), Manifest.file) === file),
@@ -61,7 +61,7 @@ const install = executor(
                 yield* Console.log(`installed: ${folder} as ${pluginId} in ${target}`);
             }),
             Effect.gen(function* () {
-                const held = path.join(root, NxWorkspace.cacheRoot(root), 'claude-code', name);
+                const held = path.join(root, NxWorkspace.cacheRoot(root, nxJsonConfiguration), 'claude-code', name);
                 yield* deliver([[staged, held]]);
                 return Option.match(catalog, {
                     onNone: () => ({ command: ['sh', '-c', PLACED, 'sh', held, name, ...__unparsed__] }),

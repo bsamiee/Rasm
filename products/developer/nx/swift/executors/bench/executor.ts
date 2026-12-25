@@ -116,9 +116,9 @@ const bench = benchmarkExecutor(
         },
         thresholds: { alpha: 0.01, instructionMinDeltaRatio: 0.01, noiseFloorNs: 50, allocTolerance: 0.01 },
     },
-    function* ({ packagePath, mode, target, executable, __unparsed__: words }, { root, project }) {
+    function* ({ packagePath, mode, target, executable, __unparsed__: words }, { root, project, nxJsonConfiguration }) {
         const cwd = join(root, packagePath);
-        const scratch = resolve(root, SwiftPackage.scratch(NxWorkspace.cacheRoot(root), packagePath));
+        const scratch = resolve(root, SwiftPackage.scratch(NxWorkspace.cacheRoot(root, nxJsonConfiguration), packagePath));
         const execute = Effect.fnUntraced(function* (argv: readonly [string, ...string[]], directory: string, environment: Record.ReadonlyRecord<string, string> & { readonly BENCHMARK_MODE: string }) {
             const handle = yield* spawn(argv, { cwd: directory, env: yield* runSanitized.env(environment), stdin: 'inherit' });
             const lines = (stream: typeof handle.stdout, echo: (line: string) => Effect.Effect<void>) => stream.pipe(Stream.decodeText, Stream.splitLines, Stream.tap(echo), Stream.runCollect);

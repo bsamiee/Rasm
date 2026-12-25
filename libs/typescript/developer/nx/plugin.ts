@@ -727,7 +727,7 @@ const Plugin = Object.assign(
             const cachePrefix = NxWorkspace.dataDirectory(workspaceRoot, NxWorkspace.slug(pluginName));
             const envGen = getDaemonClientEnvGeneration();
             const cachePath = `${cachePrefix}.hash`;
-            const host = { cores: memory().cores, parallel: NxWorkspace.parallel(), cacheRoot: NxWorkspace.cacheRoot(workspaceRoot) };
+            const host = { cores: memory().cores, parallel: NxWorkspace.parallel(), cacheRoot: NxWorkspace.cacheRoot(workspaceRoot, context.nxJsonConfiguration) };
             const digestCache = new PluginCache<typeof DigestEntry.Encoded>(`${cachePrefix}-digest.hash`);
             const home = NxWorkspace.findManifest(spec.module);
             const portable = (at: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, at), NxWorkspace.isWorkspacePath), () => at);
