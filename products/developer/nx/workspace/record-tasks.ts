@@ -7,7 +7,7 @@ import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Telemetry } from '@rasm/telemetry/telemetry';
-import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
+import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
 import { CommandLine } from 'effect/process';
 import { computeWallClockMs } from 'nx/src/utils/perf-report';
 
@@ -176,7 +176,9 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
             yield* Array.match(returned, {
                 onEmpty: () => Effect.void,
                 onNonEmpty: (held) => {
-                    const { ciInstall } = getPackageManagerCommand(detectPackageManager(workspaceRoot), workspaceRoot);
+                    const manager = detectPackageManager(workspaceRoot);
+                    const { ciInstall } = getPackageManagerCommand(manager, workspaceRoot);
+                    const prepared = manager === 'pnpm' ? `{ pnpm --config.verify-deps-before-run=error exec true >/dev/null 2>&1 || ${ciInstall}; }` : ciInstall;
                     const names = Record.keys(nodes);
                     const edges = Record.values(dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
                     const selected = Array.intersection(Reach(names, edges).reach(held.map(Struct.get('project')), 'incoming'), rows.map(Struct.get('project')));
@@ -187,7 +189,7 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
                     const { tokens } = parseArgs({ args: rest, options: { exclude: { type: 'string' } }, strict: false, tokens: true });
                     const stated = new Set(tokens.flatMap((token) => (token.kind === 'option' && token.name === 'exclude' ? Array.range(token.index, token.index + globalThis.Number(token.inlineValue === false)) : [])));
                     const call = SELECTING.has(verb) ? [...excluded.slice(0, 1).map(() => `--exclude=${excluded.join()}`), ...rest.filter((_, index) => !stated.has(index))] : rest;
-                    return Effect.fromResult(CommandLine.join(['nx', verb, ...call])).pipe(Effect.flatMap((line) => hand(`${ciInstall} && ${line}`)));
+                    return Effect.fromResult(CommandLine.join(['nx', verb, ...call])).pipe(Effect.flatMap((line) => hand(`${prepared} && ${line}`)));
                 },
             });
             yield* Effect.when(hand('false'), Effect.succeed(listed.some(Struct.get('requested')) && sent.length === 0 && !ran));
@@ -196,6 +198,7 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
 });
 
 const exporter = Telemetry.layer({ resource: { serviceName: 'nx', serviceVersion: typeof nxVersion === 'string' ? nxVersion : undefined }, loggers: [] }).pipe(
+    Layer.provide(Layer.succeed(Logger.CurrentLoggers, new Set())),
     Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_TIMEOUT: '500' }))),
     Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta' }), { asPrimary: true })),
 );
