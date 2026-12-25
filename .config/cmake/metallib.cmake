@@ -125,9 +125,7 @@ function(target_metallib target)
         file(GLOB program CONFIGURE_DEPENDS "${folder}/listing.*" "${folder}/*.jq")
         add_custom_command(
             OUTPUT "${listing}"
-            COMMAND
-                "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "INTERFACE_DIGEST=${library_DIGEST}" "LISTING_DIGEST=${own}/digest" "${folder}/listing.sh" "${listing}"
-                "${CMAKE_SOURCE_DIR}/libs/cpp" ${published}
+            COMMAND "${CMAKE_COMMAND}" -E env "INTERFACE_DIGEST=${library_DIGEST}" "LISTING_DIGEST=${own}/digest" "${folder}/listing.sh" "${listing}" "${CMAKE_SOURCE_DIR}/libs/cpp" ${published}
             DEPENDS ${published} ${records} ${documents} ${library_DIGEST} "${own}/digest" ${program}
             VERBATIM
         )

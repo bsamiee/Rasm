@@ -9,7 +9,7 @@ shift 2
 folder=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
-compiler=("${CC:-clang}" -x c -std=c2y -w "-I${include}" "-I${work}")
+compiler=(clang -x c -std=c2y -w "-I${include}" "-I${work}")
 filter=(jq -L "${folder}")
 
 # --- [DECLARATIONS] ---------------------------------------------------------------------

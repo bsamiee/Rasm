@@ -14,9 +14,7 @@ function(document_test name presets want)
     file(CONFIGURE OUTPUT "${folder}/specimen.json" CONTENT "{\"specimen_ground\": ${presets}}\n" @ONLY)
     add_test(
         NAME "${PROJECT_NAME}::${name}"
-        COMMAND
-            "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "${bash}" "${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials/listing.sh" /dev/stdout "${CMAKE_SOURCE_DIR}/libs/cpp"
-            "${folder}/specimen.metal"
+        COMMAND "${bash}" "${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials/listing.sh" /dev/stdout "${CMAKE_SOURCE_DIR}/libs/cpp" "${folder}/specimen.metal"
     )
     set_tests_properties("${PROJECT_NAME}::${name}" PROPERTIES PASS_REGULAR_EXPRESSION "${want}" TIMEOUT 20)
 endfunction()

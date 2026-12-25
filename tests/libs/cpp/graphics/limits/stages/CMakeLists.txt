@@ -30,7 +30,7 @@ foreach(source IN LISTS stages)
     add_custom_command(
         OUTPUT "${rows}" "${cases}"
         BYPRODUCTS "${listing}"
-        COMMAND "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "${bash}" "${materials}/listing.sh" "${listing}" "${libraries}" "${source}"
+        COMMAND "${bash}" "${materials}/listing.sh" "${listing}" "${libraries}" "${source}"
         COMMAND "${jq}" -r --argjson cases false -f "${CMAKE_CURRENT_SOURCE_DIR}/controls.jq" "${listing}" > "${rows}"
         COMMAND "${jq}" -r --argjson cases true -f "${CMAKE_CURRENT_SOURCE_DIR}/controls.jq" "${listing}" > "${cases}"
         DEPENDS "${source}" controls.jq ${listers} ${records}
