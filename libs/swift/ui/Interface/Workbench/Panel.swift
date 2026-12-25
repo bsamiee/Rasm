@@ -101,8 +101,10 @@ struct PanelLabel: View {
 
     var body: some View {
         HStack(spacing: spacing ?? theme.spacing.xs) {
-            panel.isBusy ? ProgressView().controlSize(.mini).accessibilityLabel(Text("In progress", bundle: .module)) : nil
-            panel.isBusy ? nil : panel.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
+            switch panel.isBusy {
+            case true: ProgressView().controlSize(.mini).accessibilityLabel(Text("In progress", bundle: .module))
+            case false: panel.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
+            }
             Text(panel.title).italic(isPreview).lineLimit(1).truncationMode(.middle).helpWhenTruncated(Text(panel.title))
             panel.detail.map { detail in Text(detail).monospacedDigit().foregroundStyle(theme.colors.secondary).lineLimit(1).layoutPriority(1) }
             panel.isDirty ? Image(systemName: "circle.fill").font(.system(size: theme.controls.dirtyIndicatorSize)).accessibilityLabel(Text("Unsaved Changes", bundle: .module)) : nil

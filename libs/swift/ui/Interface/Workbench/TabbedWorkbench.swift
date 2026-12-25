@@ -381,37 +381,37 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let isTabActive = isSelected && isActivePane && appearsActive
         let tabShape = metrics.tabCornerRadius.map { radius in ConcentricRectangle(corners: .fixed(radius), isUniform: true) } ?? theme.surfaceShape(.control)
         let inset = metrics.tabHorizontalPadding ?? theme.spacing.sm
+        let (pin, trailing, onClose): (Image?, CGFloat, (@MainActor () -> Void)?) =
+            pinned ? (Image(systemName: "pin.fill"), inset, nil) : (nil, (metrics.tabContentSpacing ?? theme.spacing.sm) + theme.spacing.xl, { Task { await close(tab.id) } })
+        let (traits, fill): (AccessibilityTraits, SwiftUI::Color) =
+            isSelected ? (.isSelected, theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity)) : ([], .clear)
         let label = HStack(spacing: metrics.tabLabelSpacing ?? theme.spacing.xs) {
             PanelLabel(panel: panel, spacing: metrics.tabLabelSpacing, isPreview: tab.kind == .preview)
-            pinned ? Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module)) : nil
-        }.padding(.leading, inset).padding(.trailing, pinned ? inset : (metrics.tabContentSpacing ?? theme.spacing.sm) + theme.spacing.xl).padding(
-            .vertical, metrics.tabVerticalPadding ?? theme.spacing.xs
-        ).contentShape(tabShape)
+            pin.map { $0.accessibilityLabel(Text("Pinned", bundle: .module)) }
+        }.padding(.leading, inset).padding(.trailing, trailing).padding(.vertical, metrics.tabVerticalPadding ?? theme.spacing.xs).contentShape(tabShape)
         let button = Button {
             select(tab.id, in: pane)
         } label: {
             label
         }.buttonStyle(.plain).focused($focusedTabControl, equals: .tab(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: tabShape).simultaneousGesture(
             TapGesture(count: 2).onEnded { layout = layout.settingKind(.regular, of: tab.id, in: pane) }, isEnabled: tab.kind == .preview
-        ).accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityActions { pinned ? nil : Button(closeTitle) { Task { await close(tab.id) } } }
-        let closeButton = Button {
-            Task { await close(tab.id) }
-        } label: {
-            Image(systemName: "xmark").accessibilityLabel(Text(closeTitle)).frame(width: theme.spacing.xl).frame(maxHeight: .infinity).contentShape(.rect)
-        }.buttonStyle(.plain).focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: isCloseFocused, tier: .pill).disabled(closing.contains(tab.id))
-        return button.modifier(TabCloseOverlay(isEngaged: isSelected || isFocused || isCloseFocused, close: pinned ? nil : closeButton)).font(theme.typography.caption).foregroundStyle(
+        ).accessibilityAddTraits(traits).accessibilityActions { onClose.map { Button(closeTitle, action: $0) } }
+        let closeButton = onClose.map { action in
+            Button(action: action) { Image(systemName: "xmark").accessibilityLabel(Text(closeTitle)).frame(width: theme.spacing.xl).frame(maxHeight: .infinity).contentShape(.rect) }.buttonStyle(
+                .plain
+            ).focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: isCloseFocused, tier: .pill).disabled(closing.contains(tab.id))
+        }
+        return button.modifier(TabCloseOverlay(isEngaged: isSelected || isFocused || isCloseFocused, close: closeButton)).font(theme.typography.caption).foregroundStyle(
             isTabActive ? theme.colors.primary : theme.colors.secondary
-        ).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).background(
-            isSelected ? theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity) : .clear, in: tabShape
-        ).contextMenu { tabMenu(tab, in: pane, group: group, pinned: pinned) }
+        ).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).background(fill, in: tabShape).contextMenu { tabMenu(tab, in: pane, group: group, onClose: onClose) }
     }
 
-    @ContentBuilder private func tabMenu(_ tab: WorkbenchTab<Document>, in pane: Pane, group: WorkbenchTabGroup<Document>, pinned: Bool) -> some View {
+    @ContentBuilder private func tabMenu(_ tab: WorkbenchTab<Document>, in pane: Pane, group: WorkbenchTabGroup<Document>, onClose: (@MainActor () -> Void)?) -> some View {
         let others = group.closable(besides: tab.id)
         let following = group.closable(besides: tab.id, following: true)
         let panes = layout.window.tree.leaves.filter { $0 != pane }
         let placements = newPane == nil ? [] : Edge.allCases.filter { permitsSplit(pane, $0) }
-        pinned ? nil : Button(LocalizedStringResource("Close Tab", bundle: .module)) { Task { await close(tab.id) } }
+        onClose.map { Button(LocalizedStringResource("Close Tab", bundle: .module), action: $0) }
         others.isEmpty ? nil : Button(LocalizedStringResource("Close Other Tabs", bundle: .module)) { Task { await close(others[...]) } }
         following.isEmpty ? nil : Button(LocalizedStringResource("Close Tabs to the Right", bundle: .module)) { Task { await close(following[...]) } }
         Divider()

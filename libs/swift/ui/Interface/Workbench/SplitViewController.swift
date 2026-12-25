@@ -153,6 +153,8 @@ private final class WorkbenchNodeSplitController: NSSplitViewController {
         splitViewItems.first.map { first in .init(extent: first.viewController.view.frame.size[keyPath: axis.lanes.length], collapsedIndex: splitViewItems.firstIndex(where: \.isCollapsed)) }
     }
 
+    func prefer(_ ratio: Double) { zip(splitViewItems, [ratio, 1 - ratio]).forEach { item, share in item.preferredThicknessFraction = share } }
+
     func position(at ratio: Double, collapsing branch: Int?) {
         let first = splitViewItems[0]
         let second = splitViewItems[1]
@@ -599,7 +601,10 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
             controller.divider.style = dividerStyle
             zip(controller.splitViewItems, [split.first, split.second]).forEach { item, child in
                 update(item, for: child)
-                (item.viewController as? WorkbenchNodeSplitController).map { nested in updateBranches(nested, in: child) } ?? ()
+                switch item.viewController {
+                case let nested as WorkbenchNodeSplitController: updateBranches(nested, in: child)
+                default: break
+                }
             }
         case .empty, .leaf: break
         }

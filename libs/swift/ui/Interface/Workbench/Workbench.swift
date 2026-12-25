@@ -197,13 +197,14 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     private func commands(tree: SplitTree<Pane>, active activePane: Pane?, entries: OrderedDictionary<Pane, Subview>) -> [Command] {
         let panel = activePane.flatMap { entries[$0]?.containerValues.workbenchPanel }
         let canClose = activePane.map { panel?.isPinned != true && !closing.contains($0) } ?? false
-        let zoomed = tree.zoomedPane != nil
-        let zoomTitle: LocalizedStringResource = zoomed ? LocalizedStringResource("Restore Panel Layout", bundle: .module) : LocalizedStringResource("Zoom Panel", bundle: .module)
-
-        let mirrored = layoutDirection == .rightToLeft
+        let zoom: (title: LocalizedStringResource, systemImage: String, pane: Pane?) =
+            tree.zoomedPane == nil
+            ? (LocalizedStringResource("Zoom Panel", bundle: .module), "arrow.up.left.and.arrow.down.right", activePane)
+            : (LocalizedStringResource("Restore Panel Layout", bundle: .module), "arrow.down.right.and.arrow.up.left", nil)
+        let (left, right): (MoveCommandDirection, MoveCommandDirection) = layoutDirection == .rightToLeft ? (.right, .left) : (.left, .right)
         let extensions: [(id: CommandID, title: LocalizedStringResource, key: KeyEquivalent, direction: MoveCommandDirection)] = [
-            ("interface.workbench.extend-left", LocalizedStringResource("Extend Panel Left", bundle: .module), .leftArrow, mirrored ? .right : .left),
-            ("interface.workbench.extend-right", LocalizedStringResource("Extend Panel Right", bundle: .module), .rightArrow, mirrored ? .left : .right),
+            ("interface.workbench.extend-left", LocalizedStringResource("Extend Panel Left", bundle: .module), .leftArrow, left),
+            ("interface.workbench.extend-right", LocalizedStringResource("Extend Panel Right", bundle: .module), .rightArrow, right),
             ("interface.workbench.extend-up", LocalizedStringResource("Extend Panel Up", bundle: .module), .upArrow, .up),
             ("interface.workbench.extend-down", LocalizedStringResource("Extend Panel Down", bundle: .module), .downArrow, .down)
         ]
@@ -226,10 +227,8 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                     case nil: break
                     }
                 }.targeting(activePane),
-                Command(
-                    "interface.workbench.zoom", zoomTitle, systemImage: zoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                    isEnabled: activePane != nil && tree.count > 1
-                ) { commit(layout.tree.settingZoom(zoomed ? nil : activePane)) }.targeting(activePane),
+                Command("interface.workbench.zoom", zoom.title, systemImage: zoom.systemImage, isEnabled: activePane != nil && tree.count > 1) { commit(layout.tree.settingZoom(zoom.pane)) }.targeting(
+                    activePane),
                 Command("interface.workbench.equalize", LocalizedStringResource("Equalize Panels", bundle: .module), systemImage: "rectangle.split.2x1", isEnabled: tree != tree.equalized()) {
                     animated { commit(layout.tree.equalized()) }
                 }, Command("interface.workbench.undo-layout", LocalizedStringResource("Undo Layout Change", bundle: .module), systemImage: "arrow.uturn.backward", isEnabled: undo != nil) { undo?() },
@@ -253,8 +252,10 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                     let panel = child.containerValues.workbenchPanel
                     let title = String(localized: panel?.title ?? "\(String(describing: pane))")
                     let hides = visible.contains(pane)
-                    let label: LocalizedStringResource = hides ? LocalizedStringResource("Hide \(title)", bundle: .module) : LocalizedStringResource("Show \(title)", bundle: .module)
-                    let enabled = hides ? panel?.isPinned != true && !closing.contains(pane) : panes.contains(pane) || canInsert
+                    let (label, enabled): (LocalizedStringResource, Bool) =
+                        hides
+                        ? (LocalizedStringResource("Hide \(title)", bundle: .module), panel?.isPinned != true && !closing.contains(pane))
+                        : (LocalizedStringResource("Show \(title)", bundle: .module), panes.contains(pane) || canInsert)
                     return visibilityID(pane).map { id in
                         Command(id, label, systemImage: panel?.systemImage, isEnabled: enabled) {
                             switch hides {
@@ -388,8 +389,10 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
                 .focused($isHeaderFocused).focusEffectDisabled().focusVisibleRing(isFocused: isHeaderFocused).draggable(SplitDropPayload<Pane>.self) { drag() }.dragConfiguration(.movesWithinApp)
                 .onDragSessionUpdated { session in isDragging.commit(session.isUnderway(after: isDragging.wrappedValue)) }
 
-            panel.isPinned ? Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module)) : nil
-            panel.isPinned ? nil : Button(action: onClose) { Image(systemName: "xmark").accessibilityLabel(Text(closeTitle)) }.buttonStyle(.borderless).help(Text(closeTitle))
+            switch panel.isPinned {
+            case true: Image(systemName: "pin.fill").accessibilityLabel(Text("Pinned", bundle: .module))
+            case false: Button(action: onClose) { Image(systemName: "xmark").accessibilityLabel(Text(closeTitle)) }.buttonStyle(.borderless).help(Text(closeTitle))
+            }
         }.font(theme.typography.caption).padding(.horizontal, metrics.headerHorizontalPadding ?? theme.spacing.sm).padding(.vertical, metrics.headerVerticalPadding ?? theme.spacing.xs).surface(
             .material(.bar), in: Rectangle()
         ).foregroundStyle(isHeaderActive ? theme.colors.primary : theme.colors.secondary).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).contextMenu {
