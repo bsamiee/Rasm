@@ -30,3 +30,27 @@ internal import Testing
     expectNoDifference(reason.wrappedValue, .escape)
     expectNoDifference(phase.wrappedValue, .presented)
 }
+
+@Test func aMissingValueReadsItsStandInAndAnEmptyOneIsLeftOut() {
+    var note: String?
+    expectNoDifference(note[default: "Untitled"], "Untitled")
+    note[default: "Untitled"] = "Plan"
+    expectNoDifference(note, "Plan")
+    note[omitting: ""] = ""
+    expectNoDifference(note, nil)
+}
+
+@Test func anEndOfARangePushesTheOtherAlong() {
+    var range = 2...5
+    range.start = 9
+    expectNoDifference(range, 9...9)
+    range.end = 4
+    expectNoDifference(range, 4...4)
+}
+
+@Test(arguments: [(-3, 0), (4, 4), (12, 10)]) func aLimitedValueStaysWithinItsLimits(written: Int, stored: Int) {
+    var value = 5
+    value[within: 0...10] = written
+    expectNoDifference(value, stored)
+    expectNoDifference(written[within: 0...10], stored)
+}

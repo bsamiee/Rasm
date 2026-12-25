@@ -51,6 +51,49 @@ extension Binding {
     public subscript<Enum: CasePathable>(case path: CaseKeyPath<Enum, Void>) -> Binding<Bool> where Value == Enum? { self[dynamicMember: \.[holds: path]] }
 }
 
+extension Optional where Wrapped: Hashable {
+    public subscript(default fallback: Wrapped) -> Wrapped {
+        get { self ?? fallback }
+        set { self = newValue }
+    }
+
+    public subscript(omitting empty: Wrapped) -> Wrapped {
+        get { self ?? empty }
+        set { self = newValue == empty ? nil : newValue }
+    }
+
+    public subscript(equals member: Wrapped) -> Bool {
+        get { self == member }
+        set { self = newValue ? member : self == member ? nil : self }
+    }
+}
+
+extension Set {
+    public subscript(contains member: Element) -> Bool {
+        get { contains(member) }
+        set { formSymmetricDifference(contains(member) == newValue ? [] : [member]) }
+    }
+}
+
+extension ClosedRange {
+    public var start: Bound {
+        get { lowerBound }
+        set { self = newValue...Swift.max(newValue, upperBound) }
+    }
+
+    public var end: Bound {
+        get { upperBound }
+        set { self = Swift.min(newValue, lowerBound)...newValue }
+    }
+}
+
+extension Comparable where Self: Hashable {
+    public subscript(within limits: ClosedRange<Self>) -> Self {
+        get { min(max(self, limits.lowerBound), limits.upperBound) }
+        set { self = min(max(newValue, limits.lowerBound), limits.upperBound) }
+    }
+}
+
 extension CasePathable {
     fileprivate subscript<Member>(case path: CaseKeyPath<Self, Member>, last last: LastValue<Member>) -> Member {
         get { self[case: path] ?? last.value }

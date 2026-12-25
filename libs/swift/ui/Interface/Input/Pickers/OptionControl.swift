@@ -365,7 +365,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
     }
 
     private func list(searchable: Bool, maxHeight: CGFloat?, dismiss: Bool, showsTokens: Bool = true) -> some View {
-        let query = Binding(get: { draft ?? "" }, set: { draft = $0 })
+        let query = $draft[default: ""]
         let matches = matching(query.wrappedValue)
         let available = bulkOptionIDs(matching: matches)
         let bulk = selection.bulkSelection(in: available, isFiltered: matches != nil)

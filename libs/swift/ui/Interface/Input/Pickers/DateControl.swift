@@ -211,21 +211,9 @@ public struct DateControl: View {
             switch selection {
             case .single(let date): nativeDatePicker(title, selection: date, components: components)
             case .range(let range):
-                let lower = Binding(
-                    get: { range.wrappedValue.lowerBound },
-                    set: { date, transaction in
-                        let current = range.wrappedValue
-                        range.transaction(transaction).wrappedValue = date...max(date, current.upperBound)
-                    })
-                let upper = Binding(
-                    get: { range.wrappedValue.upperBound },
-                    set: { date, transaction in
-                        let current = range.wrappedValue
-                        range.transaction(transaction).wrappedValue = min(date, current.lowerBound)...date
-                    })
                 VStack(alignment: .leading, spacing: theme.spacing.xs) {
-                    nativeDatePicker(LocalizedStringResource("Start Date", bundle: .module), selection: lower, components: components)
-                    nativeDatePicker(LocalizedStringResource("End Date", bundle: .module), selection: upper, components: components)
+                    nativeDatePicker(LocalizedStringResource("Start Date", bundle: .module), selection: range.start, components: components)
+                    nativeDatePicker(LocalizedStringResource("End Date", bundle: .module), selection: range.end, components: components)
                 }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
             }
         }
@@ -236,11 +224,7 @@ public struct DateControl: View {
     private func nativeDatePicker(_ title: LocalizedStringResource, selection: Binding<Date>, components: DatePickerComponents) -> some View {
         Group {
             switch bounds {
-            case let bounds?:
-                let bounded = Binding(
-                    get: { min(max(selection.wrappedValue, bounds.lowerBound), bounds.upperBound) },
-                    set: { date, transaction in selection.transaction(transaction).wrappedValue = min(max(date, bounds.lowerBound), bounds.upperBound) })
-                DatePicker(selection: bounded, in: bounds, displayedComponents: components) { Text(title) }
+            case let bounds?: DatePicker(selection: selection[within: bounds], in: bounds, displayedComponents: components) { Text(title) }
             case nil: DatePicker(selection: selection, displayedComponents: components) { Text(title) }
             }
         }.datePickerStyle(.compact).environment(\.calendar, selectionCalendar).environment(\.locale, locale)

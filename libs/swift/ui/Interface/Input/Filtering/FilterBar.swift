@@ -76,7 +76,6 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
         let value = criterion.wrappedValue
         let summary = value.condition.summary(of: field.map { Text($0.title) } ?? Text("Unavailable filter", bundle: .module), options: field?.kind.options(in: locale) ?? [])
         let (tone, appearance): (SolvedColorScheme.Role, BadgeAppearance) = value.isEnabled ? (.accent, .subtle) : (.secondary, .outline)
-        let isPresented = Binding(get: { editing == value.id }, set: { editing = $0 ? value.id : nil })
         return HStack(spacing: theme.spacing.xxs) {
             Button {
                 editing = value.id
@@ -89,7 +88,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
                 case false: IconButton(Text("Remove \(summary)", bundle: .module), systemImage: "xmark") { query.criteria.remove(id: value.id) }
                 }
             }.imageScale(.small).foregroundStyle(.theme(.muted))
-        }.popover(isPresented: isPresented, arrowEdge: .bottom) {
+        }.popover(isPresented: $editing[equals: value.id], arrowEdge: .bottom) {
             field.map { field in FilterEditor(criterion: criterion, title: field.title, kind: field.kind, today: today).frame(minWidth: theme.filterBar.editorMinWidth).padding(theme.spacing.sm) }
         }
     }

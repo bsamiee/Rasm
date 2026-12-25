@@ -69,12 +69,3 @@ public struct OutlineRows<Item: Identifiable, Row: View>: View where Item.ID: Se
         onMove?(moved, ReorderDifference<Item.ID, Item.ID?>.Destination(position: anchor.map { .before($0.id) } ?? .end, collectionID: parent))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Set {
-    public subscript(contains member: Element) -> Bool {
-        get { contains(member) }
-        set { formSymmetricDifference(contains(member) == newValue ? [] : [member]) }
-    }
-}
