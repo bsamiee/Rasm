@@ -84,6 +84,16 @@ private struct RefusingButtons: View {
         progress.setCounts { done, whole in (done, whole) = (completed, total) }
         #expect(progress.determinateFraction == drawn)
     }
+
+    @Test func aPaceRestsBeforeTheEndOfWorkThatTakesLonger() async {
+        let progress = ProgressManager(totalCount: nil)
+        let clock = HeldClock()
+        let started = clock.now
+        await progress.advance(over: .seconds(8), clock: clock)
+        #expect(progress.determinateFraction == 0.85)
+        #expect(started.duration(to: clock.now) == .milliseconds(6800))
+    }
+
     @Test(arguments: ["form", "button", "group"]) func theNearestHandlerAloneHearsAFailedAction(handler: String) {
         let run = ActionRun()
         var heard: [String] = []

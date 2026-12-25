@@ -1,3 +1,5 @@
+internal import AsyncAlgorithms
+internal import Concurrency
 public import Foundation
 public import Observation
 
@@ -106,6 +108,11 @@ extension ProgressManager {
     public var determinateFraction: Double? { isIndeterminate || !fractionCompleted.isFinite ? nil : min(1, max(0, fractionCompleted)) }
 
     public var latestStatusMessage: String? { summary(of: \.statusMessage).compactMap(\.self).last }
+
+    public func advance(over estimate: Duration, through fraction: Double = 0.85, clock: some Clock<Duration> = SuspendingClock()) async {
+        setCounts { completed, total in (completed, total) = (0, 100) }
+        await AsyncTimerSequence(interval: estimate / 100, clock: clock).prefix(Int(min(1, max(0, fraction)) * 100)).forEach { _ in complete(count: 1) }
+    }
 }
 
 extension ProgressManager.Properties {
