@@ -16,14 +16,13 @@ struct Refusal: CancellableError, Equatable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct DeferredTests {
-    @Test func deliversTheFirstOutcomeToEarlyAndLateWaiters() async throws {
+    @Test func theFirstOutcomeReachesEveryWaiterEarlyOrLate() async {
         let deferred = Deferred<Int, Refusal>()
         let early = (0..<2).map { _ in Task.immediate { await deferred.outcome() } }
-        #expect(deferred.resolve(7))
-        #expect(!deferred.resolve(with: .failure(Refusal(field: "second"))))
-        #expect(await early[0].value == .success(7))
-        #expect(await early[1].value == .success(7))
-        #expect(await deferred.outcome() == .success(7))
+        let accepted = [deferred.resolve(7), deferred.resolve(with: .failure(Refusal(field: "second")))]
+        let outcomes = [await early[0].value, await early[1].value, await deferred.outcome()]
+        expectNoDifference(accepted, [true, false])
+        expectNoDifference(outcomes, [.success(7), .success(7), .success(7)])
     }
 
     @Test func cancellingOneWaiterLeavesTheOthersWaiting() async throws {
