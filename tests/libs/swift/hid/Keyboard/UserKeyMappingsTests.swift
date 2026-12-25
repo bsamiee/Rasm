@@ -38,6 +38,31 @@ struct UserKeyMappingsTests {
         expectNoDifference(refusal[case: \.malformedMapping], capsLock)
         expectNoDifference(try UserKeyMappings.destinations(of: [rightControl], in: entries), [rightControl: [f19]])
     }
+    @Test func tellsAnotherWritersChangeFromARefusal() throws {
+        let changes = [capsLock: UserKeyMappings.Change(expected: [escape], replacement: [f18])]
+        let foreign = [entry(0x7_0000_0004, 0x7_0000_0005)]
+        let outcome = { (reads: [[NSDictionary]], accepted: Bool) in
+            var (remaining, written) = (reads[...], [[NSDictionary]]())
+            let result = Result { () throws(KeyboardError) in
+                try UserKeyMappings.apply(
+                    changes, read: { remaining.removeFirst() },
+                    write: { entries in
+                        written.append(entries)
+                        return accepted
+                    })
+            }
+            return (result: result, written: written)
+        }
+        let edited = try UserKeyMappings.entries(mapped, applying: changes)
+        let (applied, before) = (outcome([mapped, mapped, edited], true), outcome([mapped, mapped + foreign], true))
+        #expect(throws: Never.self) { try applied.result.get() }
+        expectNoDifference(applied.written, [edited])
+        expectNoDifference(#expect(throws: KeyboardError.self) { try before.result.get() }?[case: \.mappingConflict], HIDUsage(mapping: 0x7_0000_0004))
+        expectNoDifference(before.written, [])
+        expectNoDifference(#expect(throws: KeyboardError.self) { try outcome([mapped, mapped, mapped], true).result.get() }?.is(\.mappingConflict), true)
+        expectNoDifference(#expect(throws: KeyboardError.self) { try outcome([mapped, mapped], false).result.get() }?.is(\.mappingRefused), true)
+    }
+
     @Test(arguments: [UInt64(0x7_0000_0039), 0x1_0007_0000_0039, 0x7_0001_0039]) func readsAUsageWhosePageAndIdentifierFit(mapping: UInt64) {
         expectNoDifference(HIDUsage(mapping: mapping), mapping == capsLock.mapping ? capsLock : nil)
     }

@@ -54,7 +54,11 @@ extension CGEventFlags {
 
     public var modifiers: Set<Modifier> { Set(Modifier.allCases.filter { modifier in contains(modifier.flag) }) }
 
-    var carbon: UInt32 { UInt32(modifiers.reduce(contains(.maskAlphaShift) ? alphaLock : 0) { bits, modifier in bits | modifier.carbon.written }) }
+    public func isDisjoint(with modifiers: Set<Modifier>) -> Bool { !modifiers.contains { modifier in contains(modifier.flag) } }
+
+    var carbon: UInt32 { UInt32(Modifier.allCases.reduce(contains(.maskAlphaShift) ? alphaLock : 0) { bits, modifier in contains(modifier.flag) ? bits | modifier.carbon.written : bits }) }
+
+    var layoutState: UInt32 { carbon >> 8 & 0xFF }
 }
 
 extension NSEvent.ModifierFlags { public init(_ flags: CGEventFlags) { self.init(rawValue: UInt(flags.rawValue)) } }

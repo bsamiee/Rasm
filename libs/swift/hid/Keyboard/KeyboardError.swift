@@ -13,7 +13,7 @@ public import Encoding
     case sharingConflict(SystemShortcut)
     case keyboards
     case keyboard(UInt64)
-    case mappingConflict(HIDUsage)
+    case mappingConflict(HIDUsage?)
     case malformedMapping(HIDUsage?)
     case mappingRefused
 }
@@ -24,6 +24,7 @@ extension KeyboardError {
         let status = call(&output)
         return switch (output, status) {
         case (let value?, noErr): value
+        case (nil, noErr): throw failure(OSStatus(paramErr))
         case (_, let status): throw failure(status)
         }
     }

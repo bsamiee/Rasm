@@ -41,6 +41,16 @@ struct ShortcutTests {
         stored: String, capsLock: Bool
     ) throws { expectNoDifference(try JSONDecoder().decode(SystemShortcut.self, from: Data(stored.utf8)), SystemShortcut(keyCode: 4, modifiers: [.command, .option], capsLock: capsLock)) }
 
+    @Test func listsTheShortcutsTheSystemHasEnabled() throws {
+        let entry = { (enabled: Bool, code: Int?, modifiers: Int?) -> [String: Any] in
+            [kHISymbolicHotKeyEnabled: enabled, kHISymbolicHotKeyCode: code, kHISymbolicHotKeyModifiers: modifiers].compactMapValues(\.self)
+        }
+        let readable = [entry(true, kVK_Tab, cmdKey), entry(false, nil, nil)]
+        expectNoDifference(try SystemShortcut.reserved(in: readable as CFArray), [SystemShortcut(keyCode: CGKeyCode(kVK_Tab), modifiers: [.command])])
+        #expect(throws: KeyboardError.self) { try SystemShortcut.reserved(in: (readable + [entry(true, nil, shiftKey)]) as CFArray) }
+        #expect(throws: KeyboardError.self) { try SystemShortcut.reserved(in: ["unreadable"] as CFArray) }
+    }
+
     @Test @MainActor func hotKeysStaySuspendedUntilEverySuspensionEnds() {
         withExtendedLifetime(GlobalHotKey.Suspension()) {
             withExtendedLifetime(GlobalHotKey.Suspension()) { #expect(GlobalHotKey.isSuspended) }

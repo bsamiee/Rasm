@@ -52,24 +52,23 @@ public struct KeyboardLayout: Equatable, Sendable {
         let data: Data
         let keyboardType: CGEventSourceKeyboardType
 
-        func read(_ key: CGKeyCode, _ flags: CGEventFlags, after pending: UInt32 = 0, action: Int = kUCKeyActionDown, options: Int = 0) -> Translation? {
+        func read(_ key: CGKeyCode, _ state: UInt32, after pending: UInt32 = 0, action: Int = kUCKeyActionDown, options: Int = 0) -> Translation? {
             withUnsafeTemporaryAllocation(of: UniChar.self, capacity: 255) { units in
-                var (state, length) = (pending, 0)
+                var (next, length) = (pending, 0)
                 let status = unsafe data.withUnsafeBytes { bytes in
                     unsafe UCKeyTranslate(
-                        bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self), key, UInt16(action), flags.carbon >> 8 & 0xFF, keyboardType, OptionBits(options), &state, units.count,
-                        &length, units.baseAddress)
+                        bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self), key, UInt16(action), state, keyboardType, OptionBits(options), &next, units.count, &length, units.baseAddress
+                    )
                 }
-                let typed = unsafe Translation(text: String(decoding: units.prefix(length), as: UTF16.self), deadKey: UInt16(truncatingIfNeeded: state) == 0 ? nil : DeadKey(map: self, state: state))
+                let typed = unsafe Translation(text: String(decoding: units.prefix(length), as: UTF16.self), deadKey: UInt16(truncatingIfNeeded: next) == 0 ? nil : DeadKey(map: self, state: next))
                 return status == noErr && typed.stroke != nil ? typed : nil
             }
         }
 
-        func legend(for key: CGKeyCode, _ flags: CGEventFlags) -> String? { read(key, flags, action: kUCKeyActionDisplay, options: kUCKeyTranslateNoDeadKeysMask)?.text }
+        func legend(for key: CGKeyCode, _ state: UInt32) -> String? { read(key, state, action: kUCKeyActionDisplay, options: kUCKeyTranslateNoDeadKeysMask)?.text }
 
-        func input(for key: CGKeyCode, _ flags: CGEventFlags, moving moves: [Set<Modifier>: [CGKeyCode: CGKeyCode]]) -> (key: CGKeyCode, flags: CGEventFlags) {
-            let moved = flags.contains(.maskAlphaShift) ? nil : moves[flags.modifiers.subtracting([.function])]?[key]
-            return moved.map { key in (key, flags.subtracting(.maskCommand)) } ?? (key, flags)
+        func input(for key: CGKeyCode, _ state: UInt32, moving moves: [UInt32: [CGKeyCode: CGKeyCode]]) -> (key: CGKeyCode, state: UInt32) {
+            moves[state]?[key].map { moved in (moved, state & ~CGEventFlags.maskCommand.layoutState) } ?? (key, state)
         }
     }
 
@@ -78,7 +77,7 @@ public struct KeyboardLayout: Equatable, Sendable {
     private static let keys: Range<CGKeyCode> = 0..<128
 
     private let map: Map
-    private let moves: [Set<Modifier>: [CGKeyCode: CGKeyCode]]
+    private let moves: [UInt32: [CGKeyCode: CGKeyCode]]
     private let standard: [Character: [Stroke]]
     private let command: [Character: [Stroke]]
     public private(set) var source: InputSource?
@@ -87,28 +86,28 @@ public struct KeyboardLayout: Equatable, Sendable {
     @unsafe public init(data: Data, keyboardType: CGEventSourceKeyboardType) { self.init(Map(data: data, keyboardType: keyboardType)) }
 
     private init(_ map: Map) {
-        let (plain, commanded) = (Self.legends(on: map, []), Self.legends(on: map, .maskCommand))
+        let command = CGEventFlags.maskCommand.layoutState
+        let (plain, commanded) = (Self.legends(on: map, 0), Self.legends(on: map, command))
         let typing = Dictionary(grouping: plain, by: \.value)
         let positions = commanded.filter { key, text in text != plain[key] }.compactMapValues { text in typing[text].flatMap { keys in keys.count == 1 ? keys[0].key : nil } }
-        let shared: [Set<Modifier>] = [[.command, .shift], [.command, .option], [.command, .shift, .option]].filter { held in
-            Self.keys.allSatisfy { key in map.read(key, CGEventFlags(held)) == map.read(key, .maskCommand) }
+        let shared = [[.maskShift], [.maskAlternate], [.maskShift, .maskAlternate]].map { (held: CGEventFlags) in command | held.layoutState }.filter { state in
+            Self.keys.allSatisfy { key in map.read(key, state) == map.read(key, command) }
         }
-        (self.map, moves) = (map, Dictionary(uniqueKeysWithValues: shared.map { held in (held, positions) }))
-        (standard, command) = (Self.strokes(on: map, [], moving: moves), Self.strokes(on: map, .maskCommand, moving: moves))
+        (self.map, moves) = (map, Dictionary(uniqueKeysWithValues: shared.map { state in (state, positions) }))
+        (standard, self.command) = (Self.strokes(on: map, 0, moving: moves), Self.strokes(on: map, command, moving: moves))
     }
 
-    private static func legends(on map: Map, _ flags: CGEventFlags) -> [CGKeyCode: String] {
-        Dictionary(uniqueKeysWithValues: keys.compactMap { key in map.legend(for: key, flags).map { text in (key, text) } })
+    private static func legends(on map: Map, _ state: UInt32) -> [CGKeyCode: String] {
+        Dictionary(uniqueKeysWithValues: keys.compactMap { key in map.legend(for: key, state).map { text in (key, text) } })
     }
 
-    private static func strokes(on map: Map, _ layer: CGEventFlags, moving moves: [Set<Modifier>: [CGKeyCode: CGKeyCode]]) -> [Character: [Stroke]] {
-        let inputs = product([Modifier.shift, .option].combinations(ofCount: 0...), keys).map { held, key in
-            (stroke: Stroke(code: key, flags: CGEventFlags(held.map(\.key.flag))), read: map.input(for: key, layer.union(CGEventFlags(held.map(\.flag))), moving: moves))
-        }
+    private static func strokes(on map: Map, _ layer: UInt32, moving moves: [UInt32: [CGKeyCode: CGKeyCode]]) -> [Character: [Stroke]] {
+        let columns = [Modifier.shift, .option].combinations(ofCount: 0...).map { held in (flags: CGEventFlags(held.map(\.key.flag)), state: layer | CGEventFlags(held.map(\.flag)).layoutState) }
+        let inputs = product(columns, keys).map { column, key in (stroke: Stroke(code: key, flags: column.flags), read: map.input(for: key, column.state, moving: moves)) }
         let levels = sequence(state: (open: [(state: UInt32.zero, strokes: [Stroke]())], seen: Set<UInt32>())) { walk -> [(typed: Translation, strokes: [Stroke])]? in
             let hits = walk.open.flatMap { prefix in
                 inputs.compactMap { input in
-                    map.read(input.read.key, input.read.flags, after: prefix.state).map { typed in
+                    map.read(input.read.key, input.read.state, after: prefix.state).map { typed in
                         (typed: typed, strokes: prefix.strokes + [Stroke(code: input.stroke.code, flags: input.stroke.flags, text: typed.stroke)])
                     }
                 }
@@ -129,13 +128,13 @@ public struct KeyboardLayout: Equatable, Sendable {
     // --- [TRANSLATION]
 
     public func translate(_ keyCode: CGKeyCode, flags: CGEventFlags = [], after deadKey: DeadKey? = nil) -> Translation? {
-        let input = map.input(for: keyCode, flags, moving: moves)
-        return map.read(input.key, input.flags, after: deadKey.flatMap { pending in pending.map == map ? pending.state : nil } ?? 0)
+        let input = map.input(for: keyCode, flags.layoutState, moving: moves)
+        return map.read(input.key, input.state, after: deadKey.flatMap { pending in pending.map == map ? pending.state : nil } ?? 0)
     }
 
     public func legend(for keyCode: CGKeyCode, flags: CGEventFlags = []) -> String? {
-        let input = map.input(for: keyCode, flags, moving: moves)
-        return map.legend(for: input.key, input.flags)
+        let input = map.input(for: keyCode, flags.layoutState, moving: moves)
+        return map.legend(for: input.key, input.state)
     }
 
     public func strokes(typing character: Character, holding modifiers: Set<Modifier> = []) -> [Stroke]? {

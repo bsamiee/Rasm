@@ -53,12 +53,25 @@ public enum UserKeyMappings: Hashable, Sendable {
 
     public func apply(_ changes: [HIDUsage: Change]) throws(KeyboardError) {
         let property = try property()
-        let current = try Self.entries(in: property.read())
-        let edited = try Self.entries(current, applying: changes)
-        let accepted = edited == current || property.write(edited as CFArray)
-        switch (accepted, try Self.entries(in: property.read()) == edited) {
-        case (true, true): ()
-        default: throw .mappingRefused
+        try Self.apply(changes, read: { () throws(KeyboardError) in try Self.entries(in: property.read()) }, write: { entries in property.write(entries as CFArray) })
+    }
+
+    static func apply(_ changes: [HIDUsage: Change], read: () throws(KeyboardError) -> [NSDictionary], write: ([NSDictionary]) -> Bool) throws(KeyboardError) {
+        let current = try read()
+        let edited = try entries(current, applying: changes)
+        try expect(current, read)
+        switch edited == current || write(edited) {
+        case true: ()
+        case false: throw .mappingRefused
+        }
+        try expect(edited, read)
+    }
+
+    private static func expect(_ expected: [NSDictionary], _ read: () throws(KeyboardError) -> [NSDictionary]) throws(KeyboardError) {
+        let changed = try read().difference(from: expected)
+        switch changed.first {
+        case .insert(_, let entry, _)?, .remove(_, let entry, _)?: throw .mappingConflict(usage(sourceKey, in: entry))
+        case nil: ()
         }
     }
 
