@@ -123,8 +123,8 @@ internal enum FinishingSuite {
         }
 
         [1_024, 8_192].forEach { dots in
-            registerEffect("FinishingStipple.encode", tags: ["dots": "\(dots)"], evolves: true) { _ throws(RenderingError) in
-                try FinishingStipple(dotCount: dots, radius: 1...4, rounds: 4, ink: .black, paper: .white, seed: 9)
+            registerEffect("FinishingEffect.Stipple.encode", tags: ["dots": "\(dots)"], evolves: true) { _ in
+                FinishingEffect.Stipple(dotCount: dots, radius: 1...4, rounds: 4, ink: .black, paper: .white, seed: 9)
             }
         }
 

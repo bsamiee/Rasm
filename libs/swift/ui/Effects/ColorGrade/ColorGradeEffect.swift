@@ -46,7 +46,7 @@ public enum ColorGradeEffect: Sendable {
         public var onset: CGFloat = 0.65
 
         public func draw(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            EffectDraw(ColorFunction.gamut, GamutGradeRecord(gain: SIMD4(gain, 1), gamma: gamma.held(0.25...4), compression: gamutCompress.held(0...1), onset: onset.held(0...0.999)))
+            EffectDraw(ColorFunction.gamut, GamutGradeRecord(gain: SIMD4(gain, 1), gamma: held(gamma, 0.25...4), compression: held(gamutCompress, 0...1), onset: held(onset, 0...0.999)))
         }
     }
 
@@ -57,7 +57,7 @@ public enum ColorGradeEffect: Sendable {
         public var preserveHue: CGFloat = 0.35
 
         public func draw(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = ToneShapeRecord(lift: Float(shadowLift), gamma: midtoneGamma.held(0.25...4), gain: highlightGain.held(0.25...3), hueKept: preserveHue.held(0...1))
+            let record = ToneShapeRecord(lift: Float(shadowLift), gamma: held(midtoneGamma, 0.25...4), gain: held(highlightGain, 0.25...3), hueKept: held(preserveHue, 0...1))
             return shadowLift == 0 && midtoneGamma == 1 && highlightGain == 1 ? .unchanged : EffectDraw(ColorFunction.shape, record)
         }
     }
@@ -124,7 +124,7 @@ public enum ColorGradeEffect: Sendable {
 
         private func drawn(linear: Bool) -> EffectDraw {
             let draw = { (kind: FormationCurve, payload: Data, gain: Float) in
-                let record = ToneMapRecord(exposure: exp2(exposureEV.held(-24...24)) * gain, amount: mixAmount.held(0...1), bias: bias * gain, curve: kind, linear: linear ? 1 : 0)
+                let record = ToneMapRecord(exposure: exp2(held(exposureEV, -24...24)) * gain, amount: held(mixAmount, 0...1), bias: bias * gain, curve: kind, linear: linear ? 1 : 0)
                 return EffectDraw(ColorFunction.tone, record, payload: payload)
             }
             switch curve {
@@ -155,7 +155,7 @@ public enum ColorGradeEffect: Sendable {
         public func draw(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = ClarityRecord(
                 tone: SIMD4(shadows?.lowerBound ?? -.infinity, shadows?.upperBound ?? -.infinity, highlights?.lowerBound ?? .infinity, highlights?.upperBound ?? .infinity),
-                radius: radius.isFinite ? Float(max(0, radius)) : 0, amount: clarity.held(-1...2), spatialSigma: spatialSigma > .ulpOfOne ? spatialSigma : .ulpOfOne,
+                radius: radius.isFinite ? Float(max(0, radius)) : 0, amount: held(clarity, -1...2), spatialSigma: spatialSigma > .ulpOfOne ? spatialSigma : .ulpOfOne,
                 rangeSigma: rangeSigmaStops > .ulpOfOne ? rangeSigmaStops : .ulpOfOne)
             return EffectDraw(ColorFunction.clarity, record, reach: .square(record.radius))
         }
@@ -178,7 +178,7 @@ public enum ColorGradeEffect: Sendable {
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = ColorMixerRecord(
-                hue: Float(targetHue), saturation: saturationShift.held(-1...2), luminance: Float(luminanceShift), tint: tintColor == nil ? 0 : tintAmount.held(0...1),
+                hue: Float(targetHue), saturation: held(saturationShift, -1...2), luminance: Float(luminanceShift), tint: tintColor == nil ? 0 : held(tintAmount, 0...1),
                 width: Float(width.radians / (2 * .pi)), softness: Float(softness.radians / (2 * .pi)), chroma: SIMD2(chroma.lowerBound, chroma.upperBound), linear: transfer == .linear ? 1 : 0)
             let tint = tintColor.map(context.resolveRGBA) ?? .zero
             return saturationShift == 0 && luminanceShift == 0 && record.tint == 0 ? .unchanged : EffectDraw(ColorFunction.mixer, record, colors: [tint])
@@ -206,7 +206,7 @@ public enum ColorGradeEffect: Sendable {
 
         public func draw(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let span = lightness.upperBound - lightness.lowerBound
-            let record = GradientGradeRecord(amount: mixAmount.held(0...1), stops: stops, lightness: SIMD2(lightness.lowerBound, lightness.upperBound))
+            let record = GradientGradeRecord(amount: held(mixAmount, 0...1), stops: stops, lightness: SIMD2(lightness.lowerBound, lightness.upperBound))
             return stops > 0 && mixAmount > 0 && span.isNormal && span > 0 ? EffectDraw(ColorFunction.gradient, record, payload: payload) : .unchanged
         }
     }
@@ -236,7 +236,7 @@ public enum ColorGradeEffect: Sendable {
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = VignetteRecord(
-                center: SIMD2(Float(center.x), Float(center.y)), strength: strength.held(0...1), roundness: roundness.held(0.25...2), reach: Float(max(0, reach)), highlights: highlights.held(0...1))
+                center: SIMD2(Float(center.x), Float(center.y)), strength: held(strength, 0...1), roundness: held(roundness, 0.25...2), reach: Float(max(0, reach)), highlights: held(highlights, 0...1))
             return EffectDraw(ColorFunction.vignette, record, colors: [context.resolveRGBA(color)])
         }
     }
@@ -256,8 +256,8 @@ public enum ColorGradeEffect: Sendable {
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = ChromaKeyRecord(
-                tolerance: tolerance.held(0...1), softness: softness.held(0...1), chroma: SIMD2(chroma.lowerBound, chroma.upperBound), spill: spill.held(0...1), spillWidth: spillWidth.held(0...1),
-                spillSoftness: spillSoftness.held(0...1))
+                tolerance: held(tolerance, 0...1), softness: held(softness, 0...1), chroma: SIMD2(chroma.lowerBound, chroma.upperBound), spill: held(spill, 0...1), spillWidth: held(spillWidth, 0...1),
+                spillSoftness: held(spillSoftness, 0...1))
             return EffectDraw(ColorFunction.chromaKey, record, colors: [context.resolveRGBA(keyColor)])
         }
     }
@@ -279,7 +279,7 @@ public enum ColorGradeEffect: Sendable {
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let radius = mode == .edgeContour && Float(contourRadius).isFinite ? Float(max(0, contourRadius)) : 0
-            let record = MatteRecord(threshold: threshold.held(0...1), softness: softness.held(0...1), hasBackground: background == nil ? 0 : 1, contourRadius: radius)
+            let record = MatteRecord(threshold: held(threshold, 0...1), softness: held(softness, 0...1), hasBackground: background == nil ? 0 : 1, contourRadius: radius)
             return EffectDraw(
                 mode == .threshold ? ColorFunction.threshold : .contour, record,
                 colors: [context.resolveColor(foreground, fallback: \.primaryInk), context.resolveColor(background, fallback: \.canvas)], reach: .square(radius * Float(context.pixelLength)))

@@ -65,7 +65,7 @@ struct EffectsOracleTests {
         expectNoDifference(EffectBudget(maxBlurTaps: .max).maxBlurTaps, 256)
         expectNoDifference(waves, 64)
         expectNoDifference(studio, 256)
-        #expect(throws: RenderingError.unmet(.capacity(255, limit: 64))) { try FinishingStipple(dotCount: 10, radius: 1...2, rounds: 255, ink: .black, paper: .white) }
+        #expect(throws: RenderingError.unmet(.capacity(255, limit: 64))) { try FinishingEffect.Stipple(dotCount: 10, radius: 1...2, rounds: 255, ink: .black, paper: .white).validate() }
     }
 
     @Test(arguments: [(256, 256), (1_920, 1_080), (3_840, 2_160), (16_384, 16_384)]) func aSolverStaysWithinOneShortCommand(_ width: Int, _ height: Int) {
