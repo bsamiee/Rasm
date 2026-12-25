@@ -20,6 +20,7 @@ private struct SurfaceDisplaySignature: Equatable, Sendable {
     let presentsWithTransaction: Bool
     let ringDepth: RingDepth
     let contentsGravity: CALayerContentsGravity
+    let isOpaque: Bool
 }
 
 private struct PreparationKey: Equatable, Sendable {
@@ -181,6 +182,8 @@ private struct SurfaceHostState: Sendable {
         let width = hostState.drawnSize.width
         return context.withTime(context.time, pixelLength: width > 0 ? bounds.width / width : nil, headroom: Float(headroom))
     }
+
+    private var shownConfiguration: MetalSurfaceConfiguration { configuration.with { shown in shown.pixels = hostState.pixels } }
 
     private var headroom: CGFloat {
         switch hostState.displaySignature?.dynamicRange {
@@ -452,7 +455,7 @@ private struct SurfaceHostState: Sendable {
             layer.name = configuration.label
             let resolvedCapabilities = device.map { SurfaceCapabilities(device: $0, screen: unsafe window?.screen) }
             capabilities = resolvedCapabilities
-            let effectivePixels = resolvedCapabilities?.resolvedPixels(for: configuration.pixels) ?? configuration.pixels
+            let effectivePixels = resolvedCapabilities?.resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque) ?? configuration.pixels
             let upscales = configuration.upscaling == .spatial && content.program.form == .passes && device.map(MTLFXSpatialScalerDescriptor.supportsMetal4FX) == true
             let access = upscales ? .shaderReadWrite : configuration.drawableAccess
             hostState.pixels = effectivePixels
@@ -466,7 +469,7 @@ private struct SurfaceHostState: Sendable {
                 SurfaceDisplaySignature(
                     deviceID: resolvedDevice.registryID, pixelFormat: effectivePixels.drawablePixelFormat, colorSpace: effectivePixels.drawableColorSpace, dynamicRange: dynamicRange,
                     headroom: headroom, drawableAccess: access, presentsWithTransaction: configuration.presentsWithTransaction, ringDepth: configuration.ringDepth,
-                    contentsGravity: configuration.contentsGravity)
+                    contentsGravity: configuration.contentsGravity, isOpaque: configuration.isOpaque)
             }
             let changed = hostState.displaySignature != nextSignature
             (changed ? layer : nil).map { layer in
@@ -482,6 +485,7 @@ private struct SurfaceHostState: Sendable {
                 layer.framebufferOnly = access == .renderAttachment
                 layer.maximumDrawableCount = configuration.ringDepth.rawValue
                 layer.contentsGravity = configuration.contentsGravity
+                layer.isOpaque = configuration.isOpaque
                 CATransaction.commit()
                 hostState.displaySignature = nextSignature
             }
@@ -698,7 +702,7 @@ private struct SurfaceHostState: Sendable {
     private func syncBackgroundRunner(program: MetalSurfaceProgram<State>.Background, execution: MetalSurfaceExecutionPolicy, invalidatingFrame: Bool, invalidatingPresentation: Bool) {
         let snapshot = BackgroundRenderSnapshot(
             state: content.state, cadence: content.cadence, program: program, execution: execution, context: drawableContext, budget: budget, renderActivity: renderActivity,
-            configuration: configuration, visibleExtent: canSubmit ? hostState.drawableSize : nil, drawnExtent: hostState.drawnSize, pixels: hostState.pixels, prepared: prepared,
+            configuration: shownConfiguration, visibleExtent: canSubmit ? hostState.drawableSize : nil, drawnExtent: hostState.drawnSize, pixels: hostState.pixels, prepared: prepared,
             nominalInterval: nominalFrameInterval, observePresentation: presentationObserver())
         let playback = playback
         switch (background, metalLayer, frameRing) {
@@ -774,7 +778,7 @@ private struct SurfaceHostState: Sendable {
             case _
             where clock.admits(presentation: tick.presentation, configuration: configuration, pacing: cadence == .display ? pacing : nil) && (cadence == .display || hostState.demand.needsFrame):
                 let attempt = SurfaceAttempt(generation: hostState.generation, revision: hostState.demand.revision, content: requests.content, begun: CACurrentMediaTime())
-                let (content, configuration) = (content, configuration)
+                let (content, configuration) = (content, shownConfiguration)
                 hostState.encoding = attempt
                 hostState.waitingForCapacity = false
                 displayLink?.isPaused = cadence != .display

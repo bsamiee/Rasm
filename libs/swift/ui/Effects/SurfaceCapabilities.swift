@@ -121,14 +121,17 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
 
     public var supportsInteractiveMetalSurface: Bool { supportsMetal4 }
 
-    public func resolvedPixels(for requested: PixelContract) -> PixelContract {
-        let format: MTLPixelFormat = requested.drawablePixelFormat == .rgba32Float ? .rgba16Float : requested.drawablePixelFormat
+    public func resolvedPixels(for requested: PixelContract, isOpaque: Bool = false) -> PixelContract {
         let range: DynamicRangeMode =
             switch (requested.dynamicRange, display.supportsExtendedDynamicRange) {
             case (.edr(let headroom), true): .edr(headroom: min(max(1.0, headroom), display.potentialEDRHeadroom))
             case (.edr, false), (.sdr, _): .sdr
             }
-        return PixelContract(drawablePixelFormat: format, colorSpace: requested.drawableColorSpace, dynamicRange: range)
+        return switch (requested.drawablePixelFormat, requested.dynamicRange.isExtended && !range.isExtended && isOpaque) {
+        case (.rgba16Float, true): PixelContract(dynamicRange: range, prefersDisplayP3: requested.prefersDisplayP3, isOpaque: isOpaque)
+        case (.rgba32Float, _): PixelContract(drawablePixelFormat: .rgba16Float, colorSpace: requested.drawableColorSpace, dynamicRange: range)
+        case (let format, _): PixelContract(drawablePixelFormat: format, colorSpace: requested.drawableColorSpace, dynamicRange: range)
+        }
     }
 
     public func preferredDynamicRange(for requested: PixelContract, preference: SurfaceDynamicRange?, budget: EffectBudget, isFocused: Bool = true) -> SurfaceDynamicRange {

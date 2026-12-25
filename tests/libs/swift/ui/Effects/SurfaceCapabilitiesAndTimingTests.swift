@@ -23,6 +23,8 @@ struct SurfaceCapabilitiesAndTimingTests {
         let resolvedPixels = capabilities.resolvedPixels(for: requestedPixels)
         expectNoDifference(resolvedPixels.drawablePixelFormat, .rgba16Float)
         expectNoDifference(resolvedPixels.dynamicRange, .sdr)
+        expectNoDifference(capabilities.resolvedPixels(for: .edr, isOpaque: true), PixelContract(drawablePixelFormat: .bgr10a2Unorm, colorSpace: .displayP3, dynamicRange: .sdr))
+        expectNoDifference(capabilities.resolvedPixels(for: .edr).drawablePixelFormat, .rgba16Float)
         expectNoDifference(capabilities.preferredDynamicRange(for: requestedPixels, preference: nil, budget: .full), .standard)
         expectNoDifference(capabilities.resolvedHeadroom(for: requestedPixels, dynamicRange: .standard), 1.0)
 

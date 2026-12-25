@@ -45,6 +45,7 @@ public import Rendering
     public var hiddenRetention: Duration? = .seconds(10)
     public var minimumResolution: Double = 0.5
     public var upscaling: Upscaling = .compositor
+    public var isOpaque: Bool = false
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 

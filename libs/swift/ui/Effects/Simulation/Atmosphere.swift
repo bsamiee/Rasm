@@ -166,8 +166,8 @@ private let terrestrialRadius: Float = 6360
     }
 
     @MainActor public func view(table: Lookup, configuration: MetalSurfaceConfiguration = .init()) -> some View {
-        MetalSurface(configuration: configuration.with { $0.drawableAccess = .shaderReadWrite }, cadence: .demand) { graph, drawable, _, _, _, _ throws(RenderingError) in
-            try encode(table, to: drawable.texture, into: &graph, colorSpace: configuration.pixels.drawableColorSpace)
+        MetalSurface(configuration: configuration.with { $0.drawableAccess = .shaderReadWrite }, cadence: .demand) { graph, drawable, _, _, context, _ throws(RenderingError) in
+            try encode(table, to: drawable.texture, into: &graph, colorSpace: context.destination)
         }
     }
 }
