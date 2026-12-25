@@ -5,7 +5,7 @@ import type { Instrumentation } from '@opentelemetry/browser-api';
 import { LoggerProvider, type LogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { NoopSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { BrowserTelemetry } from '@rasm/telemetry/browser';
-import { ConfigProvider, Context, Effect, Exit, Fiber, Formatter, Function, Logger, Metric, MutableRef, Queue, References, Scope } from 'effect';
+import { ConfigProvider, Context, Effect, Exit, Fiber, Formatter, Function, Layer, Logger, Metric, MutableRef, Queue, References, Scope } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
@@ -59,8 +59,8 @@ const recorded = Effect.fnUntraced(function* () {
     return { calls, instrumentation, processor };
 });
 
-const installed = (options: Partial<Parameters<typeof BrowserTelemetry.make>[0]>) =>
-    BrowserTelemetry.make({ resource: { serviceName: 'shop' }, sinks: [], setGlobals: false, session: false, document: false, instrumentations: false, traces: false, metrics: false, ...options }).pipe(Effect.map(Context.get(BrowserTelemetry)));
+const installed = (options: Partial<Parameters<typeof BrowserTelemetry.layer>[0]>) =>
+    BrowserTelemetry.layer({ resource: { serviceName: 'shop' }, sinks: [], setGlobals: false, session: false, document: false, instrumentations: false, traces: false, metrics: false, ...options }).pipe(Layer.build, Effect.map(Context.get(BrowserTelemetry)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

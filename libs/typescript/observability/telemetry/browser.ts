@@ -5,7 +5,7 @@ import type { LogsConfig, RootConfig, TracesConfig } from '@opentelemetry/browse
 import type { LocationDocumentProviderConfig } from '@opentelemetry/browser-sdk/document';
 import type { SessionIdGenerator, SessionStore } from '@opentelemetry/browser-sdk/session';
 import { LoggerProvider } from '@opentelemetry/sdk-logs';
-import { Array, Cause, Context, Duration, Effect, Fiber, FiberHandle, Function, Latch, Layer, Logger, Metric, Option, Predicate, Record, Result, type Scope, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Fiber, FiberHandle, Function, Latch, Layer, Logger, Metric, Option, Predicate, Record, Result, Stream, String, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, Url } from 'effect/http';
 import { OtlpExporter, OtlpMetrics, OtlpSerialization } from 'effect/observability';
 import { LogRecord } from '#/logs/record';
@@ -32,10 +32,13 @@ interface BrowserOptions extends Pick<RootConfig, 'setGlobals' | 'logLevel' | 'b
 }
 
 class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enable: Effect.Effect<void>; readonly disable: Effect.Effect<void>; readonly flush: Effect.Effect<void>; readonly sessionId: Effect.Effect<Option.Option<string>> }>()('@rasm/telemetry/browser/BrowserTelemetry') {
-    static readonly make = Effect.fnUntraced(function* (options: BrowserOptions): Effect.fn.Return<Context.Context<BrowserTelemetry>, never, Scope.Scope> {
-        const exporters = Effect.suspend(() => UndefinedOr.match(globalThis.document, { onUndefined: () => Effect.succeed(Layer.succeed(BrowserTelemetry, { enable: Effect.void, disable: Effect.void, flush: Effect.void, sessionId: Effect.succeedNone })), onDefined: (page) => startTelemetry(page, options) }));
-        return yield* Layer.build(LogRecord.layer(Layer.unwrap(exporters), { ...options, sinks: options.sinks ?? [Logger.consolePrettyBrowser()] }));
-    });
+    static readonly layer = (options: BrowserOptions): Layer.Layer<BrowserTelemetry> =>
+        Effect.suspend(() =>
+            UndefinedOr.match(globalThis.document, {
+                onUndefined: () => Effect.succeed(Layer.succeed(BrowserTelemetry, { enable: Effect.void, disable: Effect.void, flush: Effect.void, sessionId: Effect.succeedNone })),
+                onDefined: (page) => startTelemetry(page, options),
+            }),
+        ).pipe(Layer.unwrap, (exporters) => LogRecord.layer(exporters, { ...options, sinks: options.sinks ?? [Logger.consolePrettyBrowser()] }));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
