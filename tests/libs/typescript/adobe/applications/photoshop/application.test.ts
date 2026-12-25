@@ -5,15 +5,16 @@ import { Photoshop } from '@rasm/photoshop/application';
 import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
 import type { File } from 'adobe:uxp';
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from 'effect';
+import { Assert } from 'effect/testing';
 import { vi } from 'vitest';
 import { FakePhotoshop } from '#/fake-photoshop';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WRITTEN = fakeHostObject<File>({ isEntry: true, url: 'file:///plugin/temp/proof.png', nativePath: '/plugin/temp/proof.png' });
+const OUTPUT_FILE = fakeHostObject<File>({ isEntry: true, url: 'file:///plugin/temp/proof.png', nativePath: '/plugin/temp/proof.png' });
 
-const nest = ({ app }: FakePhotoshop['Service'], document: InstanceType<FakePhotoshop['Service']['app']['Document']>) => {
+const nestLayers = ({ app }: FakePhotoshop['Service'], document: InstanceType<FakePhotoshop['Service']['app']['Document']>) => {
     const group = new app.Layer(12, document);
     const inner = new app.Layer(27, document, group);
     const target = new app.Layer(63, document, inner);
@@ -35,7 +36,7 @@ FakePhotoshop.suite('Photoshop', (it) => {
         Effect.fnUntraced(function* () {
             const { action } = yield* FakePhotoshop;
             action.batchPlay.mockResolvedValue([{ value: 7 }, { _obj: 'error', result: -25_920, message: 'Operation unavailable' }]);
-            const failed = yield* Effect.flip(Photoshop.play([{ _obj: 'get' }, { _obj: 'delete' }]));
+            const failed = yield* Effect.flip(Photoshop.batchPlay([{ _obj: 'get' }, { _obj: 'delete' }]));
             assert.instanceOf(failed, ObjectModelError);
             assert.deepStrictEqual([failed.reason._tag, failed.subject], ['Refused', 'delete']);
         }),
@@ -69,37 +70,77 @@ FakePhotoshop.suite('Photoshop', (it) => {
             const { core } = yield* FakePhotoshop;
             const ran = yield* Deferred.make<void>();
             core.executeAsModal.mockRejectedValue({ number });
-            const failed = yield* Effect.flip(Photoshop.modal('Reorder layers', () => Deferred.succeed(ran, undefined)));
+            const failed = yield* Effect.flip(Photoshop.executeAsModal('Reorder layers', () => Deferred.succeed(ran, undefined)));
             assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.number, yield* Deferred.isDone(ran)], [reason, 'Reorder layers', Option.some(number), false]);
         }),
     );
 
     it.effect(
-        'interrupts a running modal body when Photoshop cancels it, and releases what the body held',
+        'ends a change the user cancels as cancelled, once its body has let go of what it held, and keeps no edit of it',
         Effect.fnUntraced(function* () {
-            const { context } = yield* FakePhotoshop;
+            const { cancel, document } = yield* FakePhotoshop;
             const [started, released] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-            const running = yield* Photoshop.modal('Draw path', () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never), Effect.ensuring(Deferred.succeed(released, undefined)))).pipe(Effect.forkScoped);
+            const release = Effect.andThen(
+                Effect.promise(() => Promise.resolve()),
+                Deferred.succeed(released, undefined),
+            );
+            const running = yield* Photoshop.commit('Draw path', Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never), Effect.ensuring(release))).pipe(Effect.flip, Effect.forkScoped);
             yield* Deferred.await(started);
-            context.onCancel();
-            const exit = yield* Fiber.await(running);
-            assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
-            assert.isTrue(yield* Deferred.isDone(released));
+            cancel();
+            const failed = yield* Fiber.join(running);
+            assert.instanceOf(failed, ObjectModelError);
+            assert.deepStrictEqual([failed.reason._tag, failed.subject, yield* Deferred.isDone(released), document.historyStates], ['Cancelled', 'Draw path', true, []]);
+        }),
+    );
+
+    it.effect(
+        'returns an interrupted caller only after its body has let go of what it held',
+        Effect.fnUntraced(function* () {
+            const { document } = yield* FakePhotoshop;
+            const [started, releasing, held, returned] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>(), Deferred.make<void>(), Deferred.make<void>()]);
+            const release = Effect.andThen(Deferred.succeed(releasing, undefined), Deferred.await(held));
+            const running = yield* Photoshop.commit('Draw path', Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never), Effect.ensuring(release))).pipe(Effect.forkScoped);
+            yield* Deferred.await(started);
+            const interrupting = yield* Fiber.interrupt(running).pipe(Effect.andThen(Deferred.succeed(returned, undefined)), Effect.forkScoped);
+            yield* Deferred.await(releasing);
+            yield* Effect.repeat(Effect.yieldNow, { times: 50 });
+            assert.isFalse(yield* Deferred.isDone(returned));
+            yield* Deferred.succeed(held, undefined);
+            yield* Fiber.join(interrupting);
+            Assert.hasInterruptsOnly(yield* Fiber.await(running));
+            assert.isEmpty(document.historyStates);
         }),
     );
 
     it.effect.each([
-        { commit: true, outcome: Exit.succeed('complete') },
-        { commit: false, outcome: Exit.fail('rollback') },
+        { openEdit: undefined, ended: [] },
+        { openEdit: 'commit', ended: [[true]] },
+        { openEdit: 'cancel', ended: [[false]] },
+    ] as const)(
+        'enters a modal scope with the open edit of a person ended by $openEdit',
+        Effect.fnUntraced(function* ({ openEdit, ended }) {
+            const { core } = yield* FakePhotoshop;
+            const seen = yield* Photoshop.executeAsModal('Crop', () => Effect.sync(() => [...core.endModalToolState.mock.calls]), { ...(openEdit !== undefined && { openEdit }), timeOut: 7 });
+            assert.deepStrictEqual<readonly unknown[]>(seen, ended);
+            assert.deepStrictEqual(core.executeAsModal.mock.lastCall?.[1], { commandName: 'Crop', timeOut: 7 });
+        }),
+    );
+
+    it.effect.each([
+        { outcome: Exit.succeed('complete'), states: ['Change image'] },
+        { outcome: Exit.fail('rollback'), states: [] },
     ])(
-        'suspends history on every document and resumes it with commit=$commit on the documents still open',
-        Effect.fnUntraced(function* ({ commit, outcome }) {
-            const { app, action, context } = yield* FakePhotoshop;
-            app.documents.push(new app.Document(82));
-            action.validateReference.mockImplementation(Schema.is(Schema.Struct({ _ref: Schema.Literal('document'), _id: Schema.Literal(41) })));
-            assert.deepStrictEqual(yield* Effect.exit(Photoshop.modal('Change image', (held) => Photoshop.history('Change image', held, outcome))), outcome);
-            assert.sameDeepMembers(context.hostControl.suspendHistory.mock.calls, [[{ documentID: 41, name: 'Change image' }], [{ documentID: 82, name: 'Change image' }]]);
-            assert.deepStrictEqual(context.hostControl.resumeHistory.mock.calls, [[{ historySuspensionID: 1041 }, commit]]);
+        'leaves $states in the history of each document still open after a change ends as $outcome',
+        Effect.fnUntraced(function* ({ outcome, states }) {
+            const { app, action, document } = yield* FakePhotoshop;
+            const second = new app.Document(82);
+            app.documents.push(second, new app.Document(93));
+            action.validateReference.mockImplementation(Schema.is(Schema.Struct({ _ref: Schema.Literal('document'), _id: Schema.Literals([41, 82]) })));
+            assert.deepStrictEqual(yield* Effect.exit(Photoshop.commit('Change image', outcome)), outcome);
+            assert.deepStrictEqual(
+                [document, second].map(({ historyStates }) => historyStates.map(({ name }) => name)),
+                [states, states],
+            );
         }),
     );
 
@@ -163,12 +204,12 @@ FakePhotoshop.suite('Photoshop', (it) => {
         'reads the pixels of $target scaled as asked, and releases the image data Photoshop holds',
         Effect.fnUntraced(function* ({ target, source }) {
             const photoshop = yield* FakePhotoshop;
-            nest(photoshop, photoshop.document);
+            nestLayers(photoshop, photoshop.document);
             const dispose = vi.fn<() => void>();
             const data = new Uint8Array([9, 8, 7]);
             const bounds = { left: 0, top: 0, right: 1, bottom: 1 };
             photoshop.imaging.getPixels.mockResolvedValue({ imageData: { width: 1, height: 1, components: 3, colorProfile: 'sRGB', getData: () => Promise.resolve(data), dispose }, sourceBounds: bounds, level: 2 });
-            assert.deepStrictEqual(yield* Photoshop.pixels(yield* Specifier.parse(target), { targetSize: { height: 1 } }), { data, width: 1, height: 1, components: 3, colorProfile: 'sRGB', bounds, level: 2 });
+            assert.deepStrictEqual(yield* Photoshop.getPixels(yield* Specifier.parse(target), { targetSize: { height: 1 } }), { data, width: 1, height: 1, components: 3, colorProfile: 'sRGB', bounds, level: 2 });
             assert.deepStrictEqual(photoshop.imaging.getPixels.mock.calls, [[{ targetSize: { height: 1 }, ...source }]]);
             assert.strictEqual(dispose.mock.calls.length, 1);
         }),
@@ -181,19 +222,19 @@ FakePhotoshop.suite('Photoshop', (it) => {
         'crops and isolates a nested layer in a PNG duplicate for $target, or keeps the whole document',
         Effect.fnUntraced(function* ({ target, visible, crop }) {
             const photoshop = yield* FakePhotoshop;
-            const source = nest(photoshop, photoshop.document);
+            const source = nestLayers(photoshop, photoshop.document);
             const duplicate = new photoshop.app.Document(209);
-            const copied = nest(photoshop, duplicate);
+            const copied = nestLayers(photoshop, duplicate);
             photoshop.document.duplicate.mockResolvedValue(duplicate);
-            yield* Photoshop.render(yield* Specifier.parse(target), WRITTEN, { compression: 9 });
+            yield* Photoshop.render(yield* Specifier.parse(target), OUTPUT_FILE, { compression: 9 });
             assert.deepStrictEqual(
                 copied.map((item) => item.visible),
                 visible,
             );
             assert.isTrue(source.every((item) => item.visible));
             assert.deepStrictEqual<readonly unknown[]>(duplicate.crop.mock.calls, crop);
-            assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[WRITTEN, { compression: 9 }, true]]);
-            assert.deepStrictEqual(photoshop.context.hostControl.registerAutoCloseDocument.mock.calls, [[duplicate.id]]);
+            assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[OUTPUT_FILE, { compression: 9 }, true]]);
+            assert.deepStrictEqual(photoshop.hostControl.registerAutoCloseDocument.mock.calls, [[duplicate.id]]);
             assert.isEmpty(photoshop.document.saveAs.png.mock.calls);
         }),
     );
@@ -204,8 +245,8 @@ FakePhotoshop.suite('Photoshop', (it) => {
             const photoshop = yield* FakePhotoshop;
             const duplicate = new photoshop.app.Document(209);
             photoshop.document.duplicate.mockResolvedValue(duplicate);
-            photoshop.context.hostControl.registerAutoCloseDocument.mockRejectedValue(new Error('no modal ownership'));
-            const failed = yield* Effect.flip(Photoshop.render(yield* Specifier.parse('/document[@id=41]'), WRITTEN));
+            photoshop.hostControl.registerAutoCloseDocument.mockRejectedValue(new Error('no modal ownership'));
+            const failed = yield* Effect.flip(Photoshop.render(yield* Specifier.parse('/document[@id=41]'), OUTPUT_FILE));
             assert.instanceOf(failed, ObjectModelError);
             assert.strictEqual(failed.reason._tag, 'Refused');
             assert.strictEqual(duplicate.closeWithoutSaving.mock.calls.length, 1);
@@ -244,10 +285,10 @@ layer(Layer.merge(FakePhotoshop.host, fakeUxpHost), { buildPerTest: true })('Pho
         Effect.fnUntraced(function* () {
             const { ready, emit } = yield* FakePhotoshop;
             yield* Effect.gen(function* () {
-                const { notifications, operations } = yield* Photoshop;
+                const { notifications, modalOperations } = yield* Photoshop;
                 const observed = yield* Queue.unbounded<readonly string[]>();
                 yield* notifications.pipe(
-                    Stream.runForEach(() => Effect.flatMap(operations, (held) => Queue.offer(observed, held.toSorted()))),
+                    Stream.runForEach(() => Effect.flatMap(modalOperations, (held) => Queue.offer(observed, held.toSorted()))),
                     Effect.forkScoped({ startImmediately: true }),
                 );
                 yield* ready;
@@ -257,7 +298,7 @@ layer(Layer.merge(FakePhotoshop.host, fakeUxpHost), { buildPerTest: true })('Pho
                         { event: 'toolModalStateChanged', descriptor: { level: 2, kind: { _enum: 'tool', _value: 'Paint' }, title: 'Ignored' }, held: ['Paint', 'Transform'] },
                         { event: 'modalStateChanged', descriptor: { level: 'invalid', title: 'Malformed' }, held: ['Paint', 'Transform'] },
                         { event: 'modalStateChanged', descriptor: { level: 0, title: 'Transform' }, held: ['Paint'] },
-                        { event: 'toolModalStateChanged', descriptor: { level: 0, kind: { _enum: 'tool', _value: 'Paint' } }, held: [] },
+                        { event: 'toolModalStateChanged', descriptor: { level: 0 }, held: [] },
                     ],
                     Effect.fnUntraced(function* ({ event, descriptor, held }) {
                         emit(event, descriptor);

@@ -20,7 +20,7 @@ const PhotoshopInterface = InterfaceSource.toolbar({
     current: Effect.map(Photoshop.activeTool, Struct.pick(['id', 'label'])),
     select: Photoshop.selectTool,
     changes: Stream.unwrap(Photoshop.useSync(Struct.get('notifications'))),
-    pointer: Effect.map(Photoshop.use(Struct.get('operations')), (operations) => ({ operations })),
+    pointer: Effect.map(Photoshop.use(Struct.get('modalOperations')), (operations) => ({ operations })),
     options: {
         describe: (at: typeof InterfaceDescription.LocatorPath.Type) =>
             Effect.flatMap(PhotoshopTool.active, (tool) => tool.options()).pipe(
