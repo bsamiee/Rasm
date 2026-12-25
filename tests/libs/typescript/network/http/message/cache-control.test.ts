@@ -1,6 +1,10 @@
 import { assert, it } from '@effect/vitest';
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { Duration, Result, Schema } from 'effect';
+import { Array, Duration, Result, Schema, SchemaIssue } from 'effect';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -8,6 +12,8 @@ it.each<{ readonly header: string; readonly directives: CacheControl }>([
     { header: 'PUBLIC, Max-Age=3600, stale-while-revalidate=30, immutable, no-cache="Set-Cookie, authorization"', directives: { public: true, 'max-age': Duration.seconds(3600), 'stale-while-revalidate': Duration.seconds(30), immutable: true, 'no-cache': ['set-cookie', 'authorization'] } },
     { header: 'max-age="60", s-maxage=0', directives: { 'max-age': Duration.seconds(60), 's-maxage': Duration.zero } },
     { header: 'private, community="UCI"', directives: { private: true } },
+    { header: 'max-stale, min-fresh=30, only-if-cached', directives: { 'max-stale': true, 'min-fresh': Duration.seconds(30), 'only-if-cached': true } },
+    { header: 'max-stale=600', directives: { 'max-stale': Duration.minutes(10) } },
 ])('decodes $header', ({ header, directives }) => {
     assert.deepStrictEqual(Schema.decodeSync(CacheControl)(header), directives);
 });
@@ -28,6 +34,14 @@ it.each([
     assert.strictEqual(CacheControl.isShared(Schema.decodeSync(CacheControl)(header)), shared);
 });
 
-it.each(['max-age=-1', 'max-age=1.5', 'max-age="soon"', 'max-age', '=60'])('refuses %s', (header) => {
-    assert.isTrue(Result.isFailure(Schema.decodeResult(CacheControl)(header)));
+it.each([
+    { header: 'max-age=-1', broken: ['max-age'] },
+    { header: 'public, s-maxage=1.5', broken: ['s-maxage'] },
+    { header: 'max-age="soon", stale-if-error', broken: ['max-age', 'stale-if-error'] },
+    { header: 'no-store=1', broken: ['no-store'] },
+    { header: 'private="set cookie"', broken: ['private'] },
+    { header: '=60', broken: [] },
+])('refuses $header for its directives $broken', ({ header, broken }) => {
+    const { issue } = Schema.decodeResult(CacheControl)(header, { errors: 'all' }).pipe(Result.flip, Result.getOrThrow);
+    assert.deepStrictEqual(Array.dedupe(formatIssue(issue).issues.flatMap(({ path = [] }) => path.slice(0, 1))), broken);
 });

@@ -1,10 +1,7 @@
 import { Effect, Option, Record, Result, Schema, String } from 'effect';
 import { Headers, HttpMethod, HttpMiddleware, HttpServerRequest, Url } from 'effect/http';
+import { defaultField } from '#/default-field';
 import { HttpSecurityError } from '#/errors';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const safeMethods = Effect.succeed(['GET', 'HEAD', 'OPTIONS', 'TRACE'] as const);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,9 +9,9 @@ const Site = Schema.Literals(['same-origin', 'same-site', 'cross-site', 'none'])
 const FetchMetadata = Schema.Struct({ origin: Schema.OptionFromOptionalKey(Schema.String), 'sec-fetch-site': Schema.OptionFromOptionalKey(Site) });
 
 class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique symbol }>('OriginPolicy')({
-    trustedOrigins: Schema.NonEmptyString.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
-    allowSameSite: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)), Schema.withConstructorDefault(Effect.succeed(false))),
-    safeMethods: Schema.Literals([...HttpMethod.all]).pipe(Schema.Array, Schema.withDecodingDefaultKey(safeMethods), Schema.withConstructorDefault(safeMethods)),
+    trustedOrigins: defaultField(Schema.Array(Schema.NonEmptyString), []),
+    allowSameSite: defaultField(Schema.Boolean, false),
+    safeMethods: defaultField(Schema.Array(Schema.Literals([...HttpMethod.all])), ['GET', 'HEAD', 'OPTIONS', 'TRACE']),
     hosts: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
 }) {
     readonly #trusted: ReadonlySet<string> = new Set(this.trustedOrigins.map(canonical));

@@ -3,10 +3,8 @@ import { parseDictionary, serializeDictionary, Token } from 'structured-headers'
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Delta = Schema.Union([Schema.Natural, Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.numberFromString))]).pipe(
-    Schema.decodeTo(Schema.Duration, SchemaTransformation.transform({ decode: Duration.seconds, encode: flow(Duration.toSeconds, Math.floor) })),
-    Schema.optionalKey,
-);
+const Seconds = Schema.Union([Schema.Natural, Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.numberFromString))]).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.transform({ decode: Duration.seconds, encode: flow(Duration.toSeconds, Math.floor) })));
+const Delta = Schema.optionalKey(Seconds);
 const Flag = Schema.Literal(true).pipe(Schema.optionalKey);
 const Argument = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean]);
 const Qualified = Schema.Union([Schema.Literal(true), Schema.String.pipe(Schema.decodeTo(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+\-.^`\|~]+$/v))), SchemaTransformation.transform({ decode: flow(String.split(','), Array.map(String.trim)), encode: (names) => names.join(', ') })))]).pipe(
@@ -31,7 +29,24 @@ class CacheControl extends Schema.Opaque<CacheControl>()(
             }),
         ),
         Schema.decodeTo(
-            Schema.Struct({ public: Flag, private: Qualified, 'max-age': Delta, 's-maxage': Delta, 'stale-while-revalidate': Delta, 'stale-if-error': Delta, 'no-cache': Qualified, 'no-store': Flag, 'no-transform': Flag, 'must-revalidate': Flag, 'proxy-revalidate': Flag, 'must-understand': Flag, immutable: Flag }),
+            Schema.Struct({
+                public: Flag,
+                private: Qualified,
+                'max-age': Delta,
+                's-maxage': Delta,
+                'stale-while-revalidate': Delta,
+                'stale-if-error': Delta,
+                'no-cache': Qualified,
+                'no-store': Flag,
+                'no-transform': Flag,
+                'must-revalidate': Flag,
+                'proxy-revalidate': Flag,
+                'must-understand': Flag,
+                immutable: Flag,
+                'max-stale': Schema.optionalKey(Schema.Union([Schema.Literal(true), Seconds])),
+                'min-fresh': Delta,
+                'only-if-cached': Flag,
+            }),
         ),
     ),
 ) {

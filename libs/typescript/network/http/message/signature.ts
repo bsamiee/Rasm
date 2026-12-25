@@ -3,6 +3,7 @@ import { CryptoError, Digest, KeyFormat, Mac, Signature } from 'effect/crypto';
 import { Headers, type HttpClientError, HttpClientRequest, type HttpClientResponse, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { component, componentIdentity, createSignature, isSignatureError, type MessageDescriptor, type RequestDescriptor, type SignatureError, type SignatureErrorCode, type VerifiedSignature, verifySignature } from 'http-message-sig';
 import { isValidKeyStr, parseDictionary, serializeDictionary } from 'structured-headers';
+import { defaultField } from '#/default-field';
 import { HttpSecurityError } from '#/errors';
 import { bodyBytes } from '#/message/body-bytes';
 
@@ -48,12 +49,8 @@ const Key = Data.taggedEnum<Key>();
 class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: unique symbol }>('MessageSignature')({
     algorithm: Schema.Literals([...Record.keys(signatureAlgorithms), 'hmac-sha256']),
     label: Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'RFC 8941 dictionary key' })).pipe(Schema.optionalKey),
-    components: Schema.Union([Schema.String, Schema.Struct({ name: Schema.String, parameters: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])) })]).pipe(
-        Schema.Array,
-        Schema.withDecodingDefaultKey(Effect.succeed(['@method', '@target-uri'])),
-        Schema.withConstructorDefault(Effect.succeed(['@method', '@target-uri'])),
-    ),
-    contentDigest: Schema.Literals([...Record.keys(digestAlgorithms), false]).pipe(Schema.withDecodingDefaultKey(Effect.succeed('sha-256' as const)), Schema.withConstructorDefault(Effect.succeed('sha-256' as const))),
+    components: defaultField(Schema.Array(Schema.Union([Schema.String, Schema.Struct({ name: Schema.String, parameters: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])) })])), ['@method', '@target-uri']),
+    contentDigest: defaultField(Schema.Literals([...Record.keys(digestAlgorithms), false]), 'sha-256'),
     tag: Schema.String.pipe(Schema.optionalKey),
     expires: Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMaximum: true })).pipe(Schema.optionalKey),
 }) {

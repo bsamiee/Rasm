@@ -3,6 +3,7 @@ import { SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { Headers, HttpEffect, HttpMiddleware, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { type InnerList, isValidKeyStr, serializeBoolean, serializeDictionary, Token } from 'structured-headers';
+import { defaultField } from '#/default-field';
 import { CacheControl } from '#/message/cache-control';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -18,10 +19,6 @@ const Sources = Schema.String.check(Schema.isPattern(/^[[!-~]--[,;]]+$/v)).pipe(
 const Nonce = Schema.String.check(Schema.isPattern(/^[\w+\-\/]+={0,2}$/v)).pipe(Schema.brand('Nonce'));
 const DictionaryKey = Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'RFC 8941 dictionary key' }));
 const AllowlistKeyword = Schema.Literals(['self', '*']);
-const defaultField = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: NoInfer<S['Encoded'] & S['~type.make.in']>) => {
-    const fallback = Effect.succeed(value);
-    return schema.pipe(Schema.withDecodingDefaultKey(fallback), Schema.withConstructorDefault(fallback));
-};
 
 const ContentSecurity = Schema.Struct({
     ...Struct.Record(
