@@ -8,8 +8,6 @@ import { track } from '#/track';
 
 const shake: Record.ReadonlyRecord<string, number> = { mouse: 4, pen: 8, touch: 8 };
 
-const unselectable = ['user-select', '-webkit-user-select'];
-
 const pans = { inline: ['pan-y'], block: ['pan-x'], dominant: [] };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -216,16 +214,14 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
             onFlush: (press, { disabled }) => (disabled === true && 'down' in press ? stop(press, 'disabled') : undefined),
             onElapsed: (press) => (Press.$is('Down')(press) && press.waits ? start(node, press) : undefined),
             clear: () => {
-                [...unselectable, 'touch-action'].forEach((name) => {
+                ['-moz-user-select', 'touch-action'].forEach((name) => {
                     node.style.removeProperty(name);
                 });
             },
             draw: (press, before, now) => {
                 const [captured, freed] = [press, before].map((state) => (Press.$is('Moving')(state) ? state.down.pointerId : undefined));
                 node.style.setProperty('touch-action', now.disabled === true || now.hold !== undefined ? null : touchAction(now));
-                unselectable.forEach((name) => {
-                    node.style.setProperty(name, 'down' in press ? 'none' : null);
-                });
+                node.style.setProperty('-moz-user-select', 'down' in press ? 'none' : null);
                 node.toggleAttribute('data-dragging', captured !== undefined);
                 UndefinedOr.map(captured !== freed && freed !== undefined && node.hasPointerCapture(freed) ? freed : undefined, (id) => node.releasePointerCapture(id));
                 UndefinedOr.map(captured === freed ? undefined : captured, (id) => node.setPointerCapture(id));
