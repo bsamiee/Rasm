@@ -67,7 +67,7 @@ it.effect(
 it.effect(
     'puts a refusal on the row it was sent for after a row above it went, and says what no field shows',
     Effect.fnUntraced(function* () {
-        const { type, press, expectStatus, expectInvalid, expectValue, respond } = yield* open('submit');
+        const { type, press, expectStatus, expectInvalid, expectValue, respond, play } = yield* open('submit');
         yield* type('Code Lines 2', 'TAKEN');
         yield* press('Save');
         yield* press('Remove Lines 1');
@@ -75,6 +75,51 @@ it.effect(
         yield* expectValue('Code Lines 1', 'TAKEN');
         yield* expectInvalid('Code Lines 1');
         yield* expectStatus('Status', 'failed');
+        yield* play.expect(button('Lines · Out of stock')).toExist();
+    }, Effect.provide(services)),
+);
+
+it.effect(
+    'drops a refusal whose row is gone, also where a new row took its place',
+    Effect.fnUntraced(function* () {
+        const { type, press, expectStatus, respond } = yield* open('submit');
+        yield* type('Code Lines 2', 'TAKEN');
+        yield* press('Save');
+        yield* press('Remove Lines 2');
+        yield* press('Add');
+        yield* type('Code Lines 2', 'NEW');
+        yield* respond(Deferred.fail(new RefusedError({ path: ['lines', 1, 'code'], message: 'Out of stock' })));
+        yield* expectStatus('Status', 'edited');
+    }, Effect.provide(services)),
+);
+
+it.effect(
+    'drops a refusal with the choice it was made for, and keeps the text of that choice',
+    Effect.fnUntraced(function* () {
+        const { type, press, expectStatus, expectValue, respond, play } = yield* open('submit');
+        yield* press('Card');
+        yield* type('Number', '4111');
+        yield* press('Save');
+        yield* respond(Deferred.fail(new RefusedError({ path: ['payment', 'number'], message: 'Declined' })));
+        yield* expectStatus('Status', 'failed');
+        yield* press('Cash');
+        yield* expectStatus('Status', 'edited');
+        yield* press('Card');
+        yield* expectValue('Number', '4111');
+        yield* play.expect(button('Payment · Declined')).toBeAbsent();
+    }, Effect.provide(services)),
+);
+
+it.effect(
+    'hands its draft to the page, which puts an earlier one back',
+    Effect.fnUntraced(function* () {
+        const { type, press, expectStatus, expectValue } = yield* open('submit');
+        yield* type('Customer', 'Eve');
+        yield* type('City', 'Rome');
+        yield* press('Undo');
+        yield* expectValue('Customer', 'Eve');
+        yield* expectValue('City', 'Paris');
+        yield* expectStatus('Status', 'edited');
     }, Effect.provide(services)),
 );
 
@@ -94,10 +139,15 @@ it.effect(
 it.effect(
     'saves by itself in a form that commits each field, sends what came during a save after it, and returns a refused one to the stored text',
     Effect.fnUntraced(function* () {
-        const { press, respond, expectStatus, play } = yield* open('field');
+        const { press, respond, expectStatus, expectValue, play } = yield* open('field');
+        yield* press('Remove Lines 1');
+        yield* respond(Deferred.fail(new RefusedError({ path: ['lines'], message: 'Keep two' })));
+        yield* expectValue('Code Lines 1', 'A');
+        yield* expectValue('Code Lines 2', 'B');
+        yield* expectStatus('Status', 'failed');
         yield* press('Remove Lines 1');
         yield* press('Add');
-        assert.lengthOf(MutableRef.get(Server.sent), 1);
+        assert.lengthOf(MutableRef.get(Server.sent), 2);
         yield* expectStatus('Status', 'saving');
         yield* respond(Deferred.fail(new RefusedError({ path: ['lines'], message: 'Keep two' })));
         yield* play.expect(button('Remove Lines 2')).toExist();

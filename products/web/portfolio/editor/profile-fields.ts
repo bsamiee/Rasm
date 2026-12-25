@@ -2,7 +2,7 @@ import { Session } from '@rasm/web-hosting/auth/session';
 import { InputErrorSummary } from '@rasm/web-ui/input/error-summary';
 import { InputText } from '@rasm/web-ui/input/text';
 import type { Localized } from '@rasm/web-ui/localization';
-import { Option, Record, type SchemaIssue } from 'effect';
+import { Record, type StandardSchema } from 'effect';
 import type { Renderer } from 'effect/ui';
 import { Button } from 'effect/ui/kit';
 import { PlacementFields } from '#/editor/placement-fields';
@@ -26,7 +26,7 @@ const ProfileFields = <Msg>(
     options: {
         readonly portfolio: Portfolio;
         readonly assets: typeof Asset.Library.Service;
-        readonly issue: Option.Option<SchemaIssue.Issue>;
+        readonly issues: readonly StandardSchema.StandardSchemaV1.Issue[];
         readonly heroHeadingRef: Renderer.Ref<HTMLHeadingElement>;
         readonly onField: (name: typeof EditorState.ProfileField.Type, value: string) => Msg;
         readonly onHero: (placement: typeof Placement.Type | undefined) => Msg;
@@ -34,11 +34,11 @@ const ProfileFields = <Msg>(
         readonly onSignOut: Msg | undefined;
     },
 ) => {
-    const { portfolio, assets, issue, heroHeadingRef, onField, onHero, onChooseHero, onSignOut } = options;
+    const { portfolio, assets, issues, heroHeadingRef, onField, onHero, onChooseHero, onSignOut } = options;
     return [
         ...Record.collect(profileFields, (name, row) => {
             const path = [name];
-            return InputText(h, { key: `profile-${name}`, ...row, name, path, value: portfolio[name] ?? '', errors: Option.match(issue, { onNone: () => [], onSome: (current) => InputErrorSummary.at(current, path) }), onUpdate: (value) => onField(name, value) });
+            return InputText(h, { key: `profile-${name}`, ...row, name, path, value: portfolio[name] ?? '', errors: InputErrorSummary.at(issues, path), onUpdate: (value) => onField(name, value) });
         }),
         h.h3.ref(heroHeadingRef).attr('tabindex', '-1').children('Hero'),
         portfolio.hero === undefined

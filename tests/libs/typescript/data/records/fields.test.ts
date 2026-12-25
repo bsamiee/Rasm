@@ -200,6 +200,10 @@ it.each([
 ] as const)('offers $options for $name, and reads each as the value it stands for', ({ name, options, answers }) => {
     assert.deepInclude(fields[name].control, { options: options.map((value) => ({ value, title: value })) });
     assert.deepStrictEqual(
+        fields[name].options,
+        options.map((value) => ({ value, label: value })),
+    );
+    assert.deepStrictEqual(
         answers.map((answer) => read(name, answer)),
         answers.map((answer) => Result.succeed(answer)),
     );

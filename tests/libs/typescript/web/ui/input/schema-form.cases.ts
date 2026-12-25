@@ -1,3 +1,4 @@
+import { InputErrorSummary } from '@rasm/web-ui/input/error-summary';
 import { InputField } from '@rasm/web-ui/input/field';
 import { SchemaForm } from '@rasm/web-ui/input/schema-form';
 import { Deferred, Effect, Layer, MutableRef, Option, Schema } from 'effect';
@@ -11,15 +12,18 @@ import { Case } from 'effect/ui/testing';
 
 const Line = Schema.Struct({ code: Schema.String.check(Schema.isNonEmpty({ message: 'Enter a code' })), note: Schema.optionalKey(Schema.String) });
 
-const Order = Schema.Struct({ customer: Schema.String.check(Schema.isNonEmpty({ message: 'Enter a name' })), address: Schema.Struct({ city: Schema.String, street: Schema.String }), lines: Schema.Array(Line).check(Schema.isMinLength(1), Schema.isMaxLength(3)) });
+const Order = Schema.Struct({
+    customer: Schema.String.check(Schema.isNonEmpty({ message: 'Enter a name' })),
+    address: Schema.Struct({ city: Schema.String, street: Schema.String }),
+    lines: Schema.Array(Line).check(Schema.isMinLength(1), Schema.isMaxLength(3)),
+    payment: Schema.optionalKey(Schema.TaggedUnion({ Card: { number: Schema.String }, Cash: {} })),
+});
 
 type Order = typeof Order.Type;
 
 class RefusedError extends Schema.TaggedError<RefusedError, { readonly brand: unique symbol }>()('RefusedError', { path: Schema.Array(Schema.Union([Schema.String, Schema.Finite])), message: Schema.String }) {}
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const isRefused = Schema.is(RefusedError);
 
 const stored: Order = { customer: 'Ada', address: { city: 'Paris', street: 'Rue 1' }, lines: [{ code: 'A' }, { code: 'B' }] };
 
@@ -52,21 +56,25 @@ const OrderForm = SchemaForm.of(Order, (h, form) => [
             .children(drawText(h, { ...field.fields.code, label: `Code ${field.label}` }), drawAction(h, remove, `Remove ${field.label}`), drawAction(h, earlier, `Raise ${field.label}`)),
     ),
     drawAction(h, form.fields.lines.add),
+    Button(h, { onPress: form.fields.payment.tag.onCommit('Card') }).children('Card'),
+    Button(h, { onPress: form.fields.payment.tag.onCommit('Cash') }).children('Cash'),
+    form.fields.payment.cases.Card === undefined ? undefined : drawText(h, form.fields.payment.cases.Card.fields.number),
     drawAction(h, form.submit),
     drawAction(h, form.reset),
     h.output.attr('aria-label', 'Status').children(form.status),
-    h.output.attr('aria-label', 'Problem').children(form.summary.message ?? ''),
+    InputErrorSummary(h, { props: { issues: form.issues, autofocus: false }, onEmit: { Selected: ({ path }) => form.focus(path) } }),
 ]);
 
-const Message = UiSchema.TaggedEnum({ Loaded: { value: Schema.toType(Order) } });
+const Message = UiSchema.TaggedEnum({ Loaded: { value: Schema.toType(Order) }, Drafted: { draft: OrderForm.Draft }, Undone: {} });
 
-const Page = Html.component({ name: 'Page', props: Schema.Struct({ commit: Schema.Literals(['submit', 'field']), title: Schema.optional(Schema.String) }), model: Schema.Struct({ value: Schema.toType(Order) }), message: Message }).make({
-    init: () => ({ value: Server.stored }),
-    update: { Loaded: ($, { value }) => $.set({ value }) },
-    view: (h, { value }) =>
+const Page = Html.component({ name: 'Page', props: Schema.Struct({ commit: Schema.Literals(['submit', 'field']), title: Schema.optional(Schema.String) }), model: Schema.Struct({ value: Schema.toType(Order), drafts: Schema.Array(OrderForm.Draft) }), message: Message }).make({
+    init: () => ({ value: Server.stored, drafts: [] }),
+    update: { Loaded: ($, { value }) => $.evolve({ value }), Drafted: ($, { draft }) => $.evolve({ drafts: [...$.model.drafts, draft] }), Undone: ($) => $.evolve({ drafts: $.model.drafts.slice(0, 1) }) },
+    view: (h, { value, drafts }) =>
         h.main(
-            OrderForm(h, { value, title: h.props.title, commit: h.props.commit, save: (change) => SaveOrder.make({ value: change.value, changed: Object.keys(change.changed) }), toErrors: (error) => (isRefused(error) ? { fields: [{ path: error.path, message: error.message }] } : {}) }),
+            OrderForm(h, { value, draft: drafts.at(-1), onDraft: (draft) => Message.Drafted({ draft }), title: h.props.title, commit: h.props.commit, save: (change) => SaveOrder.make({ value: change.value, changed: Object.keys(change.changed) }), toIssues: (error) => [error] }),
             Button(h, { onPress: Message.Loaded({ value: { ...value, customer: 'Ada Lovelace' } }) }).children('Load'),
+            Button(h, { onPress: Message.Undone() }).children('Undo'),
         ),
 });
 

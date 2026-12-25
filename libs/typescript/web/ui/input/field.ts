@@ -1,5 +1,5 @@
 import type { RecordFields } from '@rasm/records/fields';
-import { Array, Effect, Formatter, Option, Predicate, type Record, Schema } from 'effect';
+import { Array, Effect, Formatter, Option, Predicate, Schema } from 'effect';
 import { Command, Component, Renderer, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Field, FieldProps } from 'effect/ui/kit';
@@ -23,7 +23,7 @@ interface InputField<Value, Msg, R = never> extends ListItem<Msg, R>, StyleOptio
     readonly onCommit?: ((value: Value) => Msg) | undefined;
     readonly onClear?: Msg | undefined;
     readonly onBlur?: Msg | undefined;
-    readonly definition?: RecordFields<Record.ReadonlyRecord<string, unknown>>[string] | undefined;
+    readonly definition?: RecordFields[string] | undefined;
 }
 
 interface Frame<Msg, R> extends Omit<InputField<unknown, Msg, R>, 'value' | 'onUpdate' | 'onCommit' | 'onClear'> {

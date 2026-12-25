@@ -9,14 +9,11 @@ import { InputDate } from '#/input/date';
 import { InputField } from '#/input/field';
 import { InputFile } from '#/input/file';
 import { InputNumber } from '#/input/number';
-import { schemaOptions } from '#/input/schema-options';
 import { InputSelect } from '#/input/select';
 import { InputText } from '#/input/text';
 import type { Localized } from '#/localization';
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Description = RecordFields<Record.ReadonlyRecord<string, unknown>>[string];
 
 interface RowAction<Msg> {
     readonly id: string;
@@ -25,7 +22,7 @@ interface RowAction<Msg> {
 }
 
 interface SchemaInput<Msg> extends InputField<unknown, Msg> {
-    readonly definition: Description;
+    readonly definition: RecordFields[string];
     readonly precision?: 'day' | 'minute' | 'second' | undefined;
     readonly timeZone?: DateTime.TimeZone | undefined;
     readonly options?: readonly { readonly value: unknown; readonly label: string }[] | undefined;
@@ -38,7 +35,7 @@ interface SchemaInput<Msg> extends InputField<unknown, Msg> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const createParser = ({ text: codec }: Description) => {
+const createParser = ({ text: codec }: RecordFields[string]) => {
     const decode = Schema.decodeUnknownOption(codec);
     const encode = (value: unknown) => Option.filter(Schema.encodeUnknownOption(codec)(value), Predicate.isString);
     return {
@@ -73,7 +70,7 @@ const drawGroup = <Msg>(h: Localized<Msg>, { value: _value, onUpdate: _onUpdate,
     InputField(h, { ...field, labelElement: 'legend', filled: content.length > 0 }, (control) => decorate(control.group(h.div), 'stack').children(...content));
 
 const SchemaInput = <Msg>(h: Localized<Msg>, field: SchemaInput<Msg>): View.Input<Msg> => {
-    const { definition, precision = 'minute', timeZone, options = schemaOptions(definition) ?? [], fields = {}, tag, cases = {}, rows = [], add, value, onUpdate, onCommit, ...frame } = field;
+    const { definition, precision = 'minute', timeZone, options = definition.options, fields = {}, tag, cases = {}, rows = [], add, value, onUpdate, onCommit, ...frame } = field;
     const parser = createParser(definition);
     const drawText = () => InputText(h, { ...frame, value: parser.format(value), onUpdate: onUpdate && ((text) => onUpdate(parser.parseUnfinished(text))), onCommit: onCommit && ((text) => onCommit(parser.parse(text))) });
     const drawFields = (entries: Record.ReadonlyRecord<string, SchemaInput<Msg>>) => Record.values(entries).map((entry) => SchemaInput(h, entry));
@@ -100,8 +97,8 @@ const SchemaInput = <Msg>(h: Localized<Msg>, field: SchemaInput<Msg>): View.Inpu
         }),
         Match.tag('Flag', () => InputCheckbox(h, { ...frame, value: Predicate.isBoolean(value) ? value : null, onUpdate, onCommit })),
         Match.tag('File', () => drawFiles([value], false, ([file]) => file)),
-        Match.tag('Choice', () => InputSelect(h, { ...frame, options: options.map((option, index) => ({ ...option, id: `${index}` })), value, onUpdate, onCommit })),
-        Match.tag('Choices', () => InputChoice(h, { ...frame, options: options.map((option, index) => ({ ...option, id: `${index}` })), multiple: true, value: Predicate.isIterable(value) ? [...value] : [], onUpdate, onCommit })),
+        Match.tag('Choice', () => InputSelect(h, { ...frame, options, value, onUpdate, onCommit })),
+        Match.tag('Choices', () => InputChoice(h, { ...frame, options, multiple: true, value: Predicate.isIterable(value) ? [...value] : [], onUpdate, onCommit })),
         Match.tag('Record', () => drawGroup(h, { ...field, required: false }, drawFields(fields))),
         Match.tag('Union', () =>
             h.div.key(field.key ?? field.label).children(

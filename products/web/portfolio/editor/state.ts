@@ -16,17 +16,7 @@ const EDITS = 'portfolio/draft';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const RequestError = Schema.TaggedUnion({
-    SchemaError: { issue: Schema.declare(SchemaIssue.isIssue, { expected: 'SchemaIssue' }) },
-    PreconditionFailed: { revision: Api.Refusal.cases.PreconditionFailed.fields.revision },
-    UploadRefused: {},
-    Unauthorized: {},
-    Forbidden: {},
-    NotFound: {},
-    Conflict: {},
-    ServiceUnavailable: {},
-    HttpClientError: {},
-});
+const RequestError = Schema.TaggedUnion({ SchemaError: Schema.StandardSchemaV1FailureResult.fields, PreconditionFailed: { revision: Api.Refusal.cases.PreconditionFailed.fields.revision }, UploadRefused: {}, Unauthorized: {}, Forbidden: {}, NotFound: {}, Conflict: {}, ServiceUnavailable: {}, HttpClientError: {} });
 
 const Remote = <F extends Schema.Struct.Fields>(loaded: F) => UiSchema.TaggedEnum({ Loading: {}, Loaded: loaded, Failed: { error: RequestError } });
 
@@ -71,16 +61,11 @@ const DiscardUploadOutcome = Schema.TaggedUnion({ Discarded: { upload: Api.Incom
 
 const client = HttpApiClient.make(Api);
 
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+
 const toRequestError = Match.type<(typeof Api extends HttpApi.HttpApi<string, infer Groups> ? HttpApiEndpoint.Errors<HttpApiGroup.Endpoints<Groups>> : never) | HttpClientError.HttpClientError | Schema.SchemaError>().pipe(
-    Match.tag('SchemaError', ({ issue }) => RequestError.cases.SchemaError.make({ issue })),
-    Match.tag('PlacementConflict', ({ placements }) =>
-        RequestError.cases.SchemaError.make({
-            issue: new SchemaIssue.Composite(
-                Portfolio.Stored.ast,
-                Array.map(placements, ({ path }) => new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ message: 'File missing from library or of another type. Remove its placement or upload it again' }))),
-            ),
-        }),
-    ),
+    Match.tag('SchemaError', ({ issue }) => RequestError.cases.SchemaError.make(formatIssue(issue))),
+    Match.tag('PlacementConflict', ({ placements }) => RequestError.cases.SchemaError.make({ issues: placements.map(({ path }) => ({ path, message: 'File missing from library or of another type. Remove its placement or upload it again' })) })),
     Match.tag('PreconditionFailed', (refusal) => refusal),
     Match.orElse(({ _tag }) => ({ _tag })),
 );
@@ -168,7 +153,7 @@ const EditorState = {
             );
             const decodedPortfolio = yield* Effect.provideService(decodePortfolio(portfolio), Asset.Library, draft.assets).pipe(Effect.result);
             return Result.match(decodedPortfolio, {
-                onFailure: ({ issue }) => RestoredEdits.make({ draft, conflict: RequestError.cases.SchemaError.make({ issue }) }),
+                onFailure: ({ issue }) => RestoredEdits.make({ draft, conflict: RequestError.cases.SchemaError.make(formatIssue(issue)) }),
                 onSuccess: (restoredPortfolio) => (Equal.equals(restoredPortfolio, draft.saved) ? null : RestoredEdits.make({ draft: { ...draft, portfolio: restoredPortfolio, revision }, conflict: revision === draft.revision ? null : RequestError.cases.PreconditionFailed.make({ revision: draft.revision }) })),
             });
         }).pipe(Effect.orElseSucceed(() => null)),

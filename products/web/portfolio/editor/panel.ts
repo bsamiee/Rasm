@@ -663,7 +663,7 @@ const EditorPanel = Component.provide(
                                                                             ...ProfileFields(h, {
                                                                                 portfolio: draft.portfolio,
                                                                                 assets: draft.assets,
-                                                                                issue: Option.fromNullOr(model.saveError).pipe(Option.map(Struct.get('error')), Option.filter(EditorState.RequestError.guards.SchemaError), Option.map(Struct.get('issue'))),
+                                                                                issues: model.saveError !== null && EditorState.RequestError.guards.SchemaError(model.saveError.error) ? model.saveError.error.issues : [],
                                                                                 heroHeadingRef: HeroHeadingRef,
                                                                                 onField: (name, value) => EditorMessage.UpdatedProfileField({ name, value }),
                                                                                 onHero: (placement) => EditorMessage.SetHero({ placement: placement ?? null }),

@@ -26,7 +26,15 @@ type Control = Data.TaggedEnum<{
 const Control = Data.taggedEnum<Control>();
 
 type RecordFields<Row = Record.ReadonlyRecord<string, unknown>> = {
-    readonly [K in keyof Row & string]-?: { readonly name: K; readonly title: string; readonly description: string | undefined; readonly required: boolean; readonly control: Control; readonly text: Schema.Codec<Row[K], Schema.StringTree> };
+    readonly [K in keyof Row & string]-?: {
+        readonly name: K;
+        readonly title: string;
+        readonly description: string | undefined;
+        readonly required: boolean;
+        readonly control: Control;
+        readonly options: readonly { readonly value: unknown; readonly label: string }[];
+        readonly text: Schema.Codec<Row[K], Schema.StringTree>;
+    };
 };
 
 interface Texts {
@@ -204,6 +212,12 @@ const describeField = <K extends string>(name: K, ast: SchemaAST.AST, { title = 
     get control() {
         const { control } = readNode(ast);
         return 'options' in control ? { ...control, options: control.options.map((option) => ({ ...option, title: options[option.value] ?? option.title })) } : control;
+    },
+    get options() {
+        const { control, text } = this;
+        const decode = Schema.decodeUnknownOption(text);
+        const read = (value: string): readonly unknown[] => Option.toArray(decode(control._tag === 'Choices' ? [value] : value)).flatMap((decoded) => (control._tag === 'Choices' && Predicate.isIterable(decoded) ? [...decoded] : [decoded]));
+        return 'options' in control ? control.options.flatMap(({ value, title: label }) => read(value).map((option) => ({ value: option, label }))) : [];
     },
     get text() {
         return makeText(ast);

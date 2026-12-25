@@ -1,5 +1,5 @@
 import { translate } from '@rasm/intl/translate';
-import { Array, Equal, Function, Option, Predicate, Schema, SchemaIssue, Struct } from 'effect';
+import { Array, Equal, Predicate, Schema, Struct } from 'effect';
 import { Component, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { decorate } from '#/decorate';
@@ -13,6 +13,8 @@ const Root = Html.ref('InputErrorSummary', 'div');
 
 const Path = Schema.Array(Schema.PropertyKey);
 
+const Issues = Schema.Array(Schema.Struct({ ...Schema.StandardSchemaV1FailureResult.fields.issues.value.fields, label: Schema.optional(Schema.String) }));
+
 const Message = UiSchema.TaggedEnum({ Shown: {}, Selected: { path: Path } });
 
 const Events = UiSchema.TaggedEnum({ Selected: { path: Path } });
@@ -25,50 +27,38 @@ const texts = translate(
     { ar: { problem: 'توجد مشكلة', issue: ({ path, message }) => `${path}: ${message}`, pathSeparator: ' › ' }, fa: { problem: 'مشکلی پیش آمده است', issue: ({ path, message }) => `${path}: ${message}`, pathSeparator: ' › ' } },
 );
 
-const formatter = SchemaIssue.makeFormatterStandardSchemaV1();
-
-const lines = Function.memoize((issue: SchemaIssue.Issue): readonly { readonly path: readonly PropertyKey[]; readonly message: string }[] =>
-    Array.dedupe(formatter(issue).issues.map(({ path = [], message }) => ({ path: path.map((segment) => (Predicate.hasProperty(segment, 'key') ? segment.key : segment)), message }))),
-);
+const normalizeIssues = (issues: typeof Issues.Type) => Array.dedupe(issues.map(({ path = [], ...issue }) => ({ ...issue, path: path.map((segment) => (Predicate.hasProperty(segment, 'key') ? segment.key : segment)) })));
 
 const InputErrorSummary = Object.assign(
-    Html.component({
-        name: 'InputErrorSummary',
-        props: Schema.Struct({ issue: Schema.Option(Schema.declare(SchemaIssue.isIssue, { expected: 'SchemaIssue' })), heading: Schema.optional(Schema.String) }),
-        model: Schema.Null,
-        message: Message,
-        events: Events,
-        reads: { locale: { provider: LocaleProvider, optional: true } },
-    }).make({
-        init: ($) => Option.match($.props.issue, { onNone: () => null, onSome: () => $.set(null).run(HtmlCommand.focus(Root, () => Component.noop)) }),
+    Html.component({ name: 'InputErrorSummary', props: Schema.Struct({ issues: Issues, heading: Schema.optional(Schema.String), autofocus: Schema.optional(Schema.Boolean) }), model: Schema.Null, message: Message, events: Events, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+        init: ($) => ($.props.issues.length === 0 || $.props.autofocus === false ? null : $.set(null).run(HtmlCommand.focus(Root, () => Component.noop))),
         update: { Shown: ($) => $.run(HtmlCommand.focus(Root, () => Component.noop)), Selected: ($, { path }) => $.emit(Events.Selected({ path })) },
-        onPropsChange: (props, previous) => (Option.isSome(props.issue) && !Equal.equals(props.issue, previous.issue) ? Message.Shown() : undefined),
+        onPropsChange: ({ issues, autofocus = true }, previous) => (autofocus && issues.length > 0 && !Equal.equals(issues, previous.issues) ? Message.Shown() : undefined),
         view: (h) => {
             const messages = texts(h.reads.locale);
+            const issues = normalizeIssues(h.props.issues);
             return decorate(h.div, 'card', { tone: 'danger', variant: 'soft' })
                 .ref(Root)
-                .attrs({ role: 'alert', tabindex: '-1', hidden: Option.match(h.props.issue, { onNone: () => '', onSome: () => undefined }) })
+                .attrs({ role: 'alert', tabindex: '-1', hidden: issues.length === 0 ? '' : undefined })
                 .children(
-                    Option.map(h.props.issue, (issue) => [
-                        h.h2(h.props.heading ?? messages.problem),
-                        decorate(h.ul, 'stack', { gap: '2xs' }).children(
-                            lines(issue).map(({ path, message }, index) => {
-                                const segments = path.map((segment) => globalThis.String(segment));
-                                const text = Array.isReadonlyArrayNonEmpty(segments) ? messages.issue({ path: segments.join(messages.pathSeparator), message }) : message;
-                                return h.li.key(`${segments.join('.')}:${index}`).children(
-                                    decorate(h.button.attr('type', 'button').on('click', Message.Selected({ path })), 'button', { variant: 'ghost', tone: 'danger' }).children(text),
-                                );
-                            }),
-                        ),
-                    ]).pipe(Option.getOrUndefined),
+                    Array.match(issues, {
+                        onEmpty: () => undefined,
+                        onNonEmpty: (shown) => [
+                            h.h2(h.props.heading ?? messages.problem),
+                            decorate(h.ul, 'stack', { gap: '2xs' }).children(
+                                shown.map(({ path, message, label = path.map(globalThis.String).join(messages.pathSeparator) }, index) =>
+                                    h.li.key(`${path.map(globalThis.String).join('.')}:${index}`).children(decorate(h.button.attr('type', 'button').on('click', Message.Selected({ path })), 'button', { variant: 'ghost', tone: 'danger' }).children(label === '' ? message : messages.issue({ path: label, message }))),
+                                ),
+                            ),
+                        ],
+                    }),
                 );
         },
     }),
     {
-        lines,
-        at: (issue: SchemaIssue.Issue, path: readonly PropertyKey[]): readonly string[] =>
-            lines(issue)
-                .filter((line) => Equal.equals(line.path, path))
+        at: (issues: typeof Issues.Type, path: readonly PropertyKey[]): readonly string[] =>
+            normalizeIssues(issues)
+                .filter((issue) => Equal.equals(issue.path, path))
                 .map(Struct.get('message')),
     },
 );
