@@ -4,8 +4,8 @@ import { Database } from '@rasm/database/database';
 import { DatabaseError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
 import type { SqlDialect } from '@rasm/database/sql-dialect';
-import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Fiber, Option, Order, Result, Schema, Stream, Struct } from 'effect';
-import { SqlClient, SqlResolver } from 'effect/sql';
+import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Fiber, Number, Option, Order, Ref, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
+import { SqlClient, SqlResolver, Statement } from 'effect/sql';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -97,6 +97,26 @@ const relationalCases = {
                 assert.deepStrictEqual(yield* events.select({ id: Array.map(batch, Struct.get('id')) }, { order: ['at'] }), batch);
             }),
         );
+        it.effect(
+            'plans many tables in as many statements as one, and decodes each selected row once',
+            Effect.fnUntraced(function* () {
+                const decoded = yield* Ref.make(0);
+                const counted = Schema.String.pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transformEffect({ decode: (text) => Effect.as(Ref.update(decoded, Number.increment), text), encode: Effect.succeed })));
+                const sent = Effect.fnUntraced(function* (database: Database) {
+                    const statements = yield* Ref.make(0);
+                    yield* Effect.provideService(database.plan(), Statement.CurrentTransformer, (statement) => Effect.as(Ref.update(statements, Number.increment), statement));
+                    return yield* Ref.get(statements);
+                });
+                const sheets = Array.makeBy(12, (index) => Table.make(`sheets_${index}`, { id: Schema.Int, code: counted }));
+                yield* Database.make({ tables: sheets }).reconcile();
+                assert.strictEqual(yield* sent(Database.make({ tables: sheets })), yield* sent(Database.make({ tables: [Array.headNonEmpty(sheets)] })));
+                const rows = Array.makeBy(40, (id) => ({ id, code: `C-${id}` }));
+                yield* Array.headNonEmpty(sheets).insert(rows);
+                yield* Ref.set(decoded, 0);
+                assert.lengthOf(yield* Array.headNonEmpty(sheets).select({}), rows.length);
+                assert.strictEqual(yield* Ref.get(decoded), rows.length);
+            }),
+        );
         it.effect.each([
             { label: 'extend and retype a column to another storage type', extended: Array.make(parents, annotated), retyped: Array.make(parents, ranked), findings: [{ table: 'children', columns: ['rank'], option: 'retype' }], settled: [Array.make(parents, ranked)] },
             { label: 'extend and change only a column check', extended: Array.make(annotatedParent, children), retyped: Array.make(checkedParent, children), findings: [{ table: 'parents', columns: ['label'], option: 'retype' }], settled: [Array.make(annotatedParent, children), Array.make(checkedParent, children)] },
@@ -169,7 +189,7 @@ const relationalCases = {
                         bytes: Uint8Array.of(0, 0xff, 0),
                         at: DateTime.toDateUtc(DateTime.makeUnsafe('2026-10-17T12:00:00.123Z')),
                         flag: true,
-                        ratio: -Number.MAX_VALUE,
+                        ratio: -Number.Number.MAX_VALUE,
                         code: '😀😀',
                         note: Option.some('kept'),
                     },
@@ -177,11 +197,11 @@ const relationalCases = {
                         id: ids[1],
                         count: int64.minimum,
                         amount: BigDecimal.fromStringUnsafe('-0.000000000000000001'),
-                        body: { camelKey: -Number.MIN_VALUE, label: '' },
+                        body: { camelKey: -Number.Number.MIN_VALUE, label: '' },
                         bytes: new Uint8Array(),
                         at: DateTime.toDateUtc(DateTime.makeUnsafe('1969-07-20T20:17:40.500Z')),
                         flag: false,
-                        ratio: Number.MIN_VALUE,
+                        ratio: Number.Number.MIN_VALUE,
                         code: '',
                         note: Option.none(),
                     },
