@@ -9,8 +9,8 @@ import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
 import { Button, Dismissal, Input, Toggle, ToggleGroup, Toolbar } from 'effect/ui/kit';
 import { ChevronDown, ChevronUp, Download, Hand, Highlighter, type IconNode, Minus, PenLine, Plus, RotateCw, Search, Type } from 'lucide';
-import { AnnotationEditorType, AnnotationMode, getPdfFilenameFromUrl } from 'pdfjs-dist';
-import { DownloadManager, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs';
+import { AnnotationEditorType, AnnotationMode, getPdfFilenameFromUrl } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { DownloadManager, ScrollMode, SpreadMode } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
 import { PdfError } from '#/errors';
 import { Pdfjs } from '#/viewer/pdfjs';
 

@@ -152,12 +152,38 @@ portfolio('moves focus past the header by the skip link', ENGINES, async ({ page
     await expect(page.getByRole('region', { name: 'Projects and studies' })).toBeFocused();
 });
 
-portfolio('keeps the page whole in a browser without the Navigation API', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
-    await page.addInitScript(() => Object.defineProperty(globalThis, 'navigation', { value: undefined }));
+portfolio('keeps the page whole, its links working and its drawings open without what Safari 18.2 and Firefox 133 lack', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
+    await page.addInitScript(() => {
+        const late: readonly (readonly [object, readonly string[]])[] = [
+            [globalThis, ['navigation', 'CloseWatcher', 'cookieStore', 'scheduler', 'Temporal', 'DisposableStack', 'AsyncDisposableStack', 'SuppressedError']],
+            [Document.prototype, ['startViewTransition', 'moveBefore']],
+            [Element.prototype, ['moveBefore']],
+            [DocumentFragment.prototype, ['moveBefore']],
+            [Iterator.prototype, ['drop', 'every', 'filter', 'find', 'flatMap', 'forEach', 'map', 'reduce', 'some', 'take', 'toArray']],
+            [Map.prototype, ['getOrInsert', 'getOrInsertComputed']],
+            [WeakMap.prototype, ['getOrInsert', 'getOrInsertComputed']],
+            [Intl, ['DurationFormat']],
+            [Promise, ['try']],
+            [Error, ['captureStackTrace']],
+            [Math, ['sumPrecise']],
+        ];
+        late.forEach(([holder, names]) => names.forEach((name) => {
+            Reflect.deleteProperty(holder, name);
+        }));
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/?project=${projects.quay}`);
+    expect(await page.evaluate(() => ['navigation' in globalThis, 'toArray' in Iterator.prototype, 'try' in Promise])).toStrictEqual([false, false, false]);
     await expect(page.getByRole('radiogroup', { name: 'Appearance' })).toBeAttached();
     await expect(page.getByRole('heading', { level: 3 })).toHaveText(['Harbour Library', 'Timber Joints', 'Quay Pavilion', 'Tide Archive']);
     await expect(page.getByRole('heading', { name: 'Quay Pavilion' })).toBeInViewport();
+    await page.getByRole('button', { name: 'Expand drawing-set.pdf · Sheet 1 of 1' }).click();
+    const viewer = page.getByRole('dialog', { name: 'drawing-set.pdf' });
+    await expect(viewer.getByText('Harbour section', { exact: true })).toBeVisible();
+    await viewer.getByRole('button', { name: 'Close' }).click();
+    await index(page).getByRole('link', { name: 'Harbour Library' }).click();
+    await expect(page.getByRole('heading', { name: 'Harbour Library' })).toBeFocused();
+    await expect(page).toHaveURL(`/?project=${projects.harbour}`);
 });
 
 portfolio('says which chapter failed in its own place, keeps the others, and still leads to it from the index', { tag: ['@engines', '@webkit'] }, async ({ page }) => {

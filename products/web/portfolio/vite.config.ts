@@ -29,6 +29,7 @@ export default defineConfig({
                     output: {
                         codeSplitting: {
                             groups: [
+                                { name: 'pdfjs', test: /[\/\\]node_modules[\/\\]pdfjs-dist[\/\\]legacy[\/\\]build[\/\\]/v },
                                 { name: 'effect', tags: ['$initial'], test: /[\/\\]node_modules[\/\\]effect[\/\\]dist[\/\\](?!ui[\/\\])/v },
                                 { name: 'packages', tags: ['$initial'], test: /[\/\\]node_modules[\/\\]/v },
                             ],
