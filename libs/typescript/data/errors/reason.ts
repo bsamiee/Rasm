@@ -5,7 +5,7 @@ import { Array, ByteSize, Duration, ErrorReporter, Filter, Formatter, Function, 
 type Attribute = string | number | boolean;
 
 class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique symbol }>('ReasonError')({ reason: Schema.Struct({ _tag: Schema.String }), subject: Schema.String, cause: Schema.optionalKey(Schema.Defect()), message: Schema.String }) {
-    declare readonly ['constructor']: typeof ReasonError;
+    declare protected readonly ['constructor']: typeof ReasonError;
     static readonly severity: Partial<Record.ReadonlyRecord<string, LogLevel.Severity>> = {};
     static readonly describe: (value: unknown) => string | undefined = Function.constUndefined;
 
