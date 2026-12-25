@@ -1,5 +1,6 @@
 internal import Foundation
 internal import Rendering
+internal import Tagged
 internal import Testing
 
 @testable internal import Effects

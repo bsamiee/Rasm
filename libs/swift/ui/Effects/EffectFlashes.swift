@@ -1,3 +1,5 @@
+internal import CoreGraphics
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Effect { public var withoutFlashes: Self { self } }

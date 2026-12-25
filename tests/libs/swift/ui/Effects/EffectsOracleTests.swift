@@ -58,8 +58,8 @@ struct EffectsOracleTests {
 
     @Test func aCountOfACallerStaysWithinOneFrame() throws {
         let wave = WarpEffect.waveEquation(WarpEffect.Wave(count: .max), rate: 1).draw(in: CGSize(width: 100, height: 100), context: .idle, budget: .full)
-        let waves = wave.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: WaveParameters.self).count }
-        let studio = MaterialLighting(samples: .max).studio(in: .idle).withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: FinishStudioRecord.self).samples }
+        let waves = unsafe wave.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: WaveParameters.self).count }
+        let studio = unsafe MaterialLighting(samples: .max).studio(in: .idle).withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: FinishStudioRecord.self).samples }
         expectNoDifference(EffectBudget(maxBlurTaps: .max).maxBlurTaps, 256)
         expectNoDifference(waves, 64)
         expectNoDifference(studio, 256)
@@ -94,7 +94,7 @@ struct EffectsOracleTests {
         let budget = EffectBudget(sampleScale: sampleScale)
         let blur = BlurEffect.gaussian(radius: radius, sigma: sigma)
         let size = CGSize(width: 100, height: 100)
-        let drawn = blur.draw(in: size, context: .idle, budget: budget).record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: GaussianBlurRecord.self) }
+        let drawn = unsafe blur.draw(in: size, context: .idle, budget: budget).record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: GaussianBlurRecord.self) }
         let system: CGFloat? =
             switch blur.inlinePass(in: size, context: .idle, budget: budget) {
             case .gaussianBlur(let radius): radius

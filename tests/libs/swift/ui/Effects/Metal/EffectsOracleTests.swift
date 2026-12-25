@@ -48,7 +48,7 @@ struct EffectsOracleTests {
         let chart = try device.output(.rgba8, 12, 6)
         let output = try device.output(.rgba8, chart.width, chart.height)
         let half = SIMD2<Float>(0.5, 1)
-        let nodes: [ChartVisualization.TreemapNode] = [
+        let nodes: [ChartVisualization.TreemapNode] = try [
             .init(normalizedRegion: .init(minimum: .zero, extent: half), color: SIMD4(1, 0, 0, 1)), .init(normalizedRegion: .init(minimum: SIMD2(0.5, 0), extent: half), color: SIMD4(0, 1, 0, 1))
         ]
         let rasterization = Pass.Rasterization(scissor: MTLScissorRect(x: 2, y: 1, width: chart.width - 4, height: chart.height - 2))
