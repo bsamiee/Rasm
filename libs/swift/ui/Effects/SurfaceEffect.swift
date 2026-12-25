@@ -82,6 +82,7 @@ public protocol Effect: Sendable {
     var drivers: EffectDriver { get }
     var authoredColors: Set<Color> { get }
     var degradesOnReduceTransparency: Bool { get }
+    var withoutFlashes: Self { get }
 }
 
 public protocol SurfaceEffect: Effect, Equatable { func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] }
@@ -141,6 +142,8 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
             hasFiniteAnimations: allEffects.contains { $0 is any FiniteSurfaceEffect }, allClockEffectsAreFinite: !allClock.isEmpty && allClock.allSatisfy { $0 is any FiniteSurfaceEffect },
             reducedTransparencyAllClockEffectsAreFinite: !reducedClock.isEmpty && reducedClock.allSatisfy { $0 is any FiniteSurfaceEffect })
     }
+
+    func map(_ change: (any SurfaceEffect) -> any SurfaceEffect) -> Self { Self(entries.map { entry in (change(entry.effect), entry.key) }) }
 
     public var drivers: EffectDriver { metadata.drivers }
     public var authoredColors: Set<Color> { metadata.authoredColors }
@@ -368,7 +371,7 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
     public let degradesOnReduceTransparency: Bool
     private let duration: Double
     private let initialHasClockDriver: Bool
-    private let chain: @Sendable (Double) -> EffectChain
+    private var chain: @Sendable (Double) -> EffectChain
 
     public init<Value: Sendable>(
         input: Input, initialValue: Value, start: Double = 0, plays: Double = .infinity, @EffectChain effects: @escaping @Sendable (Value) -> EffectChain,
@@ -389,6 +392,12 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.input, lhs.start, lhs.plays, lhs.duration) == (rhs.input, rhs.start, rhs.plays, rhs.duration) }
+
+    public var withoutFlashes: Self {
+        var steady = self
+        steady.chain = { [chain] time in chain(time).withoutFlashes }
+        return steady
+    }
 
     internal func animationWindows(in _: CGSize, budget _: EffectBudget) -> [Range<Double>]? {
         let end = start + duration * plays

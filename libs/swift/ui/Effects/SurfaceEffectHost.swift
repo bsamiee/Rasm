@@ -71,6 +71,7 @@ struct SurfaceEffectClock: Equatable, Sendable {
 private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     var policy = EffectPolicy()
     @Environment(\.isEnabled) private var inputEnabled
+    @Environment(\.accessibilityDimFlashingLights) private var dimsFlashes
     @Environment(\.suppressesPointerHover) private var suppressesHover
     @Environment(\.surfaceInteractionChannel) private var inheritedChannel
     @Environment(\.surfaceEffectContext) private var colors
@@ -94,7 +95,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let budget = policy.budget(isVisible: visible)
         let active = isEnabled && budget.permitsShaders
         let motionAllowed = active && visible && policy.motion.permitsMotion && !budget.isPaused
-        let effect = ripple == nil ? self.effect : EffectChain.buildExpression(WarpEffect.ripple(waves: motionAllowed ? waves : []))
+        let effect = ripple == nil ? (dimsFlashes ? self.effect.withoutFlashes : self.effect) : EffectChain.buildExpression(WarpEffect.ripple(waves: motionAllowed ? waves : []))
         let rendersEffect = active && (ripple == nil || (motionAllowed && !waves.isEmpty))
         let requested = effect.drivers(context: colors, budget: budget).union(drivers)
         let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: surfaceSize, context: colors, budget: budget)
