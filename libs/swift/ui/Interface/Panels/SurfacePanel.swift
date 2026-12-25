@@ -99,6 +99,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         let heldHeight: CGFloat? = box.profile.sizing == .tallest ? .infinity : nil
         let clip = notch.map { AnyShape($0) } ?? (drawsSurface && customGlass == nil ? AnyShape(surfaceOutline) : AnyShape(Rectangle()))
         let isPinnable = box.profile.allowsPinning
+        let hidesStrip = box.notchBehavior?.hidesStrip == true && !box.notchKeepsContentVisible
         let takesKey = box.profile.allowsKeyWindow && box.profile.takesKeyOnPresentation
         let rooted = WindowRoot(overlays: overlays) { panelContent.grounded(on: notch.map { _ in AdaptiveColor(theme.surface.notch.compactFill) }).environment(\.isOnGlass, isGlass) }.frame(
             maxHeight: heldHeight, alignment: .top
@@ -112,13 +113,13 @@ private struct SurfacePanelRootView<Content: View>: View {
             default: EmptyView()
             }
         }
-        return rooted.clipShape(clip).contentShape(containerShape).gesture(WindowDragGesture(), isEnabled: isPinnable).allowsWindowActivationEvents(isPinnable ? true : nil).containerShape(
-            containerShape
-        ).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).transformEnvironment(\.appearsActive) { isActive in
-            isActive = isActive || !takesKey
-        }.onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(\.windowObserver, windowObserver).modifier(
-            WindowStateBridge(observer: windowObserver)
-        ).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, isPinnable ? pin : nil).onChange(of: direction) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
+        return rooted.clipShape(clip).opacity(hidesStrip ? 0 : 1).contentShape(containerShape).gesture(WindowDragGesture(), isEnabled: isPinnable).allowsWindowActivationEvents(isPinnable ? true : nil)
+            .containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).transformEnvironment(\.appearsActive)
+        { isActive in isActive = isActive || !takesKey }.onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(
+            \.windowObserver, windowObserver
+        ).modifier(WindowStateBridge(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, isPinnable ? pin : nil).onChange(of: direction) { _, _ in
+            onDirectionChange()
+        }.inheritedWindowScope(scope)
     }
 
     private var panelContent: some View {

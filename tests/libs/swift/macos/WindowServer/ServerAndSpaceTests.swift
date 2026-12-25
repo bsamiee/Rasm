@@ -457,4 +457,9 @@ struct ServerAndSpaceTests {
         expectNoDifference(previous.spaceID, 2)
         await #expect(throws: WindowServerError.refused) { try await connection.switchSpace(to: .space(3), settlingWithin: .zero) }
     }
+
+    @Test(arguments: [(1, false), (2, true), (nil, false)] as [(UInt64?, Bool)]) func aDisplayIsInFullScreenWhileItsFullScreenSpaceIsInFront(current: UInt64?, isFullScreen: Bool) {
+        let display = ManagedDisplayRecord(displayUUID: UUID(), spaces: [SpaceRecord(id: 1), SpaceRecord(id: 2, rawType: 4)], currentSpaceID: current)
+        #expect(display.showsFullScreenSpace == isFullScreen)
+    }
 }

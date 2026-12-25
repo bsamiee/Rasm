@@ -198,6 +198,7 @@ public struct NotchExteriorShadowModifier: ViewModifier {
     public private(set) var geometry: NotchGeometry
     private(set) var lastDisplayError: DesktopError?
     private var hover = NotchHover()
+    public var hidesStrip = false
 
     @ObservationIgnored public var hoverSlop: CGFloat
     @ObservationIgnored public var pressDelay: Duration

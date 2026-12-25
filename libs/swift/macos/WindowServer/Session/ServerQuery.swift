@@ -213,6 +213,8 @@ public struct SpaceRecord: Hashable, Sendable, Identifiable {
         }
     }
 
+    public var showsFullScreenSpace: Bool { spaces.first { $0.id == currentSpaceID }?.isFullscreen == true }
+
     public var managedSpaceIDs: [UInt64] { spaces.compactMap { $0.isManaged && $0.id != 0 ? $0.id : nil } }
 
     func spaceID(for target: NativeSpaceTarget) -> UInt64? {

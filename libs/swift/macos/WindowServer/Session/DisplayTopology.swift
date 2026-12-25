@@ -12,6 +12,7 @@ public struct DisplayTopology: Equatable, Sendable {
     public let spacesByDisplay: [UUID: UInt64]
     public let activeDisplayID: Display.ID?
     public internal(set) var managedSpaces: [UUID: [UInt64]] = [:]
+    public internal(set) var fullScreenDisplays: Set<UUID> = []
 
     public static func changes(on connection: ServerConnection) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {
         let (quartz, session) = (try Display.reconfigurations(), try LoginSession.changes())
@@ -32,7 +33,9 @@ public struct DisplayTopology: Equatable, Sendable {
                         }
                     return record.map { (area.uuid, $0) }
                 }, uniquingKeysWith: { first, _ in first })
-            return Self(displays: areas, spacesByDisplay: surfaces.compactMapValues(\.currentSpaceID), activeDisplayID: selected, managedSpaces: surfaces.mapValues(\.managedSpaceIDs))
+            return Self(
+                displays: areas, spacesByDisplay: surfaces.compactMapValues(\.currentSpaceID), activeDisplayID: selected, managedSpaces: surfaces.mapValues(\.managedSpaceIDs),
+                fullScreenDisplays: Set(surfaces.filter { _, record in record.showsFullScreenSpace }.keys))
         }
     }
 
