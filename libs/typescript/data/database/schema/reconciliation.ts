@@ -5,7 +5,7 @@ import type { Database } from '#/database';
 import { DatabaseError } from '#/errors';
 import { Column } from '#/schema/column';
 import type { ObjectIdentity } from '#/schema/object-identity';
-import type { Table } from '#/schema/table';
+import type { TableDefinition } from '#/schema/table-definition';
 import type { SqlDialect } from '#/sql-dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,7 +18,7 @@ interface ObservedTable {
 }
 type DdlCompiler = SqlDialect['Service']['ddl'];
 type Plan = Effect.Success<ReturnType<SqlDialect['Service']['plan']>>;
-type TableIndex = ReturnType<NonNullable<DdlCompiler['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<Table['indexes'][number]> };
+type TableIndex = ReturnType<NonNullable<DdlCompiler['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<TableDefinition['indexes'][number]> };
 type CompiledTable = Effect.Success<ReturnType<typeof Reconciliation.compile>>['tables'][number];
 type MatchedTable<L extends ObservedTable> = ReturnType<typeof diffTable<L>>;
 
@@ -26,11 +26,11 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
     static readonly #isPopulated = SqlSchema.findOne({ Request: Schema.String, Result: Schema.Struct({ populated: Schema.BooleanFromBit }), execute: (name) => SqlClient.SqlClient.use((sql) => sql`SELECT EXISTS (SELECT 1 FROM ${sql(name)}) AS populated`) });
     static readonly literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
     static readonly digest = (text: string): Effect.Effect<string> => Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text))).pipe(Effect.provide(Digest.layerWebCrypto));
-    static readonly validate = (driver: string, ddl: DdlCompiler, { tables }: Database) =>
+    static readonly validate = (driver: string, ddl: DdlCompiler, { tables }: ReturnType<Database['define']>) =>
         DatabaseError.refuse('Unsupported', driver, [
             ...Record.values(Array.groupBy(tables, Struct.get('name'))).map((group) => ({ table: group[0].name, option: 'tables' as const, columns: group.length > 1 ? group.flatMap(Struct.get('key')) : [], detail: 'belong to two tables of one name' })),
             ...tables.flatMap((table) => {
-                const all = Record.values(table.columns);
+                const all = table.columns;
                 const linked = new Set(Iterator.concat(table.key, table.references.flatMap(Struct.get('columns'))));
                 const computed = all.flatMap(({ generated }) => Option.toArray(Option.filter(generated, Column.Generated.$is('Where'))));
                 const conditions = Map.groupBy([...table.indexes, ...computed].flatMap(Struct.get('where')), Struct.get('column'));
@@ -52,9 +52,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                     { option: 'fields', columns: named(({ refusals }) => refusals.includes('mixed')), detail: 'mix types one column stores apart' },
                     {
                         option: 'defaults',
-                        columns: named(
-                            ({ name, schema, refusals, default: defaultValue }) => refusals.includes('invalid') || [...Option.toArray(defaultValue), ...(conditions.get(name) ?? []).flatMap(({ values }) => Option.getOrElse(values, Array.empty))].some((value) => Option.isNone(Schema.decodeOption(schema)(value))),
-                        ),
+                        columns: named(({ name, schema, default: defaultValue }) => [...Option.toArray(defaultValue), ...(conditions.get(name) ?? []).flatMap(({ values }) => Option.getOrElse(values, Array.empty))].some((value) => Option.isNone(Schema.decodeOption(schema)(value)))),
                         detail: 'or conditions hold a value their field refuses',
                     },
                     { option: 'generated', columns: named(({ name, generated }) => Option.isSome(generated) && linked.has(name)), detail: 'belong to a key or reference' },
@@ -68,23 +66,22 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                 return refused.map((refusal) => ({ table: table.name, ...refusal }));
             }),
         ]);
-    static readonly compile = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, ddl: DdlCompiler, database: Database) {
+    static readonly compile = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, ddl: DdlCompiler, database: ReturnType<Database['define']>) {
         const identifier = ddl.identifier ?? Array.join('_');
         const quoted = (name: string): Statement.Fragment => sql`${sql(name)}`;
         const tables = yield* Effect.forEach(
             database.tables,
             Effect.fnUntraced(function* (declared) {
-                const entries = Record.values(declared.columns);
+                const entries = declared.columns;
                 const table = quoted(declared.name);
-                const columnsByName = Record.fromIterableBy(entries, Struct.get('name'));
                 const formatGenerated = (entry: Column): Option.Option<Statement.Fragment> => Option.map(entry.generated, Column.Generated.$match({ Path: (spec) => ddl.generatedExpression(sql, entry, spec), Where: ({ where }) => sql.join(' AND ', false)(where.map(formatPredicate)) }));
-                const resolveOperand = (name: string): Statement.Fragment => Option.match(Option.all([Option.fromUndefinedOr(ddl.indexExpression), Option.flatMap(Record.get(columnsByName, name), formatGenerated)]), { onNone: () => quoted(name), onSome: ([format, expression]) => format(sql, expression) });
-                const formatPredicate = ({ column, negated, values }: Table['indexes'][number]['where'][number]): Statement.Fragment => {
+                const resolveOperand = (name: string): Statement.Fragment => Option.match(Option.all([Option.fromUndefinedOr(ddl.indexExpression), Option.flatMap(declared.column(name), formatGenerated)]), { onNone: () => quoted(name), onSome: ([format, expression]) => format(sql, expression) });
+                const formatPredicate = ({ column, negated, values }: TableDefinition['indexes'][number]['where'][number]): Statement.Fragment => {
                     const operand = resolveOperand(column);
                     return Option.match(values, {
                         onNone: () => sql.join(' ', false)([operand, negated ? 'IS NOT NULL' : 'IS NULL']),
                         onSome: (allowed) => {
-                            const constants = Option.toArray(Record.get(columnsByName, column)).flatMap((entry) => allowed.map((value) => ddl.constant(entry, value)));
+                            const constants = Option.toArray(declared.column(column)).flatMap((entry) => allowed.map((value) => ddl.constant(entry, value)));
                             const membership = sql`${operand} IN (${sql.literal(constants.join(', '))})`;
                             return negated ? sql`(${membership}) IS NOT TRUE` : membership;
                         },
@@ -155,7 +152,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                                 const name = identifier([declared.name, ...parts]);
                                 const covering = ddl.covering?.(sql, index) ?? { keys: [], clause: [] };
                                 const columns = keys.map(({ column, casefold }) => {
-                                    const opclass = Option.toArray(Option.flatMapNullishOr(Record.get(columnsByName, column), ({ kind }) => ddl.opclass?.(method, kind))).flatMap(Option.toArray);
+                                    const opclass = Option.toArray(Option.flatMapNullishOr(declared.column(column), ({ kind }) => ddl.opclass?.(method, kind))).flatMap(Option.toArray);
                                     return { text: sql.join(' ', false)([casefold ? ddl.casefold(sql, column) : resolveOperand(column), ...opclass.map(Struct.get('name'))]), extensions: opclass.flatMap(Struct.get('extensions')) };
                                 });
                                 const keyList = sql.csv([...columns.map(Struct.get('text')), ...covering.keys]);
@@ -212,7 +209,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
     readonly #undeclaredTables: readonly L[];
     readonly #byLiveName: ReadonlyMap<string, MatchedTable<L>>;
 
-    private constructor({ sql, ddl, database, tables, identifier }: { readonly sql: SqlClient.SqlClient; readonly ddl: DdlCompiler; readonly database: Database; readonly tables: readonly CompiledTable[]; readonly identifier: (parts: readonly string[]) => string }, observed: readonly L[]) {
+    private constructor({ sql, ddl, database, tables, identifier }: { readonly sql: SqlClient.SqlClient; readonly ddl: DdlCompiler; readonly database: ReturnType<Database['define']>; readonly tables: readonly CompiledTable[]; readonly identifier: (parts: readonly string[]) => string }, observed: readonly L[]) {
         this.#sql = sql;
         this.#ddl = ddl;
         const located = matchLive(observed, { retired: database.retired, declared: tables, nameOf: ({ declared }) => declared.name });

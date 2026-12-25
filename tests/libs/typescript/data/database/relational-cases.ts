@@ -4,7 +4,7 @@ import { Database } from '@rasm/database/database';
 import { DatabaseError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
 import type { SqlDialect } from '@rasm/database/sql-dialect';
-import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Fiber, Number, Option, Order, Ref, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
+import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Equal, Fiber, Number, Option, Order, Predicate, Record, Ref, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
 import { SqlClient, SqlResolver, Statement } from 'effect/sql';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -58,7 +58,71 @@ const accounts = Table.make(
 const notes = Table.make('notes', { id: Schema.Int, title: Schema.String, body: Schema.String }, { fulltext: { columns: ['title', 'body'], tokenizer: Table.Tokenizer.Words({ configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61 remove_diacritics 2' }) } });
 const fragments = Table.make('fragments', notes.schema.fields, { fulltext: { columns: ['title', 'body'], tokenizer: Table.Tokenizer.Trigram() } });
 
+const Member = Schema.Struct({ id: Schema.Literals(['a', 'b', 'c', 'd', 'e', 'f']), team: Schema.NullOr(Schema.Literals(['x', 'y'])), level: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })) });
+const members = Table.make('members', Member.fields);
+const Offered = Schema.NonEmptyArray(Member).check(Schema.isMaxLength(4));
+const Where = Schema.Struct({
+    team: Schema.optionalKey(Schema.Struct({ listed: Schema.NonEmptyArray(Member.fields.team).check(Schema.isMaxLength(2)), negated: Schema.Boolean })),
+    level: Schema.optionalKey(Schema.Struct({ listed: Schema.NonEmptyArray(Member.fields.level).check(Schema.isMaxLength(2)), negated: Schema.Boolean, least: Member.fields.level })),
+});
+const Ordered = Schema.Array(Schema.Union([Schema.Literals(['id', 'level']), Schema.Struct({ descending: Schema.Literals(['id', 'level']) })])).check(Schema.isMaxLength(2));
+const Position = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }));
+const Step = Schema.TaggedUnion({
+    Upsert: { offered: Offered, keep: Schema.Array(Schema.Literals(['team', 'level'])).check(Schema.isMaxLength(2)) },
+    Ensure: { offered: Offered },
+    Update: { where: Where, patch: Schema.Struct({ team: Schema.optionalKey(Member.fields.team), level: Member.fields.level }) },
+    Delete: { where: Where },
+    Select: { where: Where, order: Ordered, limit: Position, offset: Position, per: Schema.Boolean },
+    Rest: { where: Where, order: Ordered, offset: Position },
+});
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const orders = { id: Order.mapInput(Order.String, ({ id }: typeof Member.Type) => id), level: Order.mapInput(Order.Number, ({ level }: typeof Member.Type) => level) };
+const byId = Array.sort(orders.id);
+const inOrder = (order: typeof Ordered.Type) => Array.sort(Order.combineAll([...order.map((entry) => (Predicate.isString(entry) ? orders[entry] : Order.flip(orders[entry.descending]))), orders.id]));
+const selection = ({ team, level }: typeof Where.Type) => ({ ...(team && { team: team.negated ? { not: team.listed } : team.listed }), ...(level && { level: level.negated ? { not: level.listed, gte: level.least } : level.listed }) });
+const matching =
+    ({ team, level }: typeof Where.Type) =>
+    (row: typeof Member.Type) =>
+        (team === undefined || team.listed.includes(row.team) !== team.negated) && (level === undefined || (level.negated ? !level.listed.includes(row.level) && row.level >= level.least : level.listed.includes(row.level)));
+const taken = (step: typeof Step.Type, held: readonly (typeof Member.Type)[]) => {
+    const stored = new Map(held.map((row) => [row.id, row]));
+    const settle = (rows: readonly (typeof Member.Type)[], answer: unknown) => ({ answer, held: byId(new Map([...stored, ...rows.map((row) => [row.id, row] as const)]).values()) });
+    return Step.match(step, {
+        Upsert: ({ offered, keep }) => {
+            const changed = offered.filter((row) => !Equal.equals(Struct.omit({ ...row, ...stored.get(row.id) }, keep), Struct.omit(row, keep)) || !stored.has(row.id));
+            return settle(
+                changed.map((row) => ({ ...row, ...Struct.pick({ ...row, ...stored.get(row.id) }, keep) })),
+                byId(changed).map((row) => ({ row, inserted: !stored.has(row.id) })),
+            );
+        },
+        Ensure: ({ offered }) =>
+            settle(
+                offered.filter(({ id }) => !stored.has(id)),
+                byId(offered.map((row) => stored.get(row.id) ?? row)),
+            ),
+        Update: ({ where, patch }) => {
+            const changed = held.filter(matching(where)).map((row) => ({ ...row, ...patch }));
+            return settle(changed, changed);
+        },
+        Delete: ({ where }) => ({ answer: held.filter(matching(where)), held: held.filter((row) => !matching(where)(row)) }),
+        Select: ({ where, order, limit, offset, per }) => {
+            const found = inOrder(order)(held.filter(matching(where)));
+            const groups = per ? Record.values(Array.groupBy(found, ({ level }) => `${level}`)) : [found];
+            return { answer: groups.flatMap((group) => group.slice(offset, offset + limit)), held };
+        },
+        Rest: ({ where, order, offset }) => ({ answer: inOrder(order)(held.filter(matching(where))).slice(offset), held }),
+    });
+};
+const run = Step.match({
+    Upsert: ({ offered, keep }) => Effect.map(members.upsert(offered, { keep }), Array.sort(Order.mapInput(orders.id, ({ row }: { readonly row: typeof Member.Type }) => row))),
+    Ensure: ({ offered }) => members.ensure(offered),
+    Update: ({ where, patch }) => Effect.map(members.update(selection(where), patch), byId),
+    Delete: ({ where }) => Effect.map(members.delete(selection(where)), byId),
+    Select: ({ where, order, limit, offset, per }) => members.select(selection(where), per ? { order, limit, offset, per: 'level' } : { order, limit, offset }),
+    Rest: ({ where, order, offset }) => Stream.runCollect(members.stream(selection(where), { order, offset })),
+});
 
 const named = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
 const pending = (database: Database) => Effect.map(database.plan(), Struct.pick(['statements', 'concurrent']));
@@ -210,6 +274,26 @@ const relationalCases = {
                 yield* values.insert(limits);
                 assertEquals(yield* values.select({ count: [int64.minimum, int64.maximum] }, { order: ['id'] }), limits);
             }),
+        );
+        it.effect.prop(
+            'answers and stores what a plain list does, after any writes and reads',
+            { start: Schema.Record(Member.fields.id, Member.mapFields(Struct.omit(['id']))), steps: Schema.Array(Step).check(Schema.isMaxLength(6)) },
+            Effect.fnUntraced(function* ({ start, steps }) {
+                const seeded = Record.collect(start, (id, row) => ({ ...row, id }));
+                yield* Database.make({ tables: [members] }).reconcile();
+                yield* members.delete({});
+                yield* Effect.forEach(Array.chunksOf(seeded, seeded.length), (rows) => members.insert(rows), { discard: true });
+                yield* Effect.reduce(
+                    steps.map((step) => ('offered' in step ? { ...step, offered: Array.dedupeWith(step.offered, (left, right) => left.id === right.id) } : step)),
+                    (): readonly (typeof Member.Type)[] => byId(seeded),
+                    Effect.fnUntraced(function* (before, step) {
+                        const { answer, held } = taken(step, before);
+                        assert.deepStrictEqual<unknown>({ answer: yield* run(step), held: yield* members.select({}, { order: ['id'] }), total: yield* members.count() }, { answer, held, total: held.length });
+                        return held;
+                    }),
+                );
+            }),
+            { arbitrary: { runs: 40 } },
         );
         it.effect.prop(
             'returns every generated row unchanged after insert',
@@ -432,6 +516,24 @@ const relationalCases = {
                 yield* Database.make({ tables: [notes, fragments] }).reconcile();
                 yield* table.insert(written);
                 assert.deepStrictEqual(yield* table.search({ text, limit: written.length }).pipe(Effect.map(Array.map(({ row }) => row.title))), titles);
+            }),
+        );
+        it.effect(
+            'searches among the rows a condition leaves',
+            Effect.fnUntraced(function* () {
+                yield* Database.make({ tables: [notes, fragments] }).reconcile();
+                yield* notes.insert(written);
+                yield* fragments.insert(written);
+                const found = Effect.map(Array.map(({ row }: { readonly row: { readonly id: number } }) => row.id));
+                assert.deepStrictEqual(
+                    yield* Effect.all({
+                        fragments: Effect.map(fragments.search({ text: 'a', limit: written.length, where: { id: { gt: 1 } } }).pipe(found), Array.sort(Order.Number)),
+                        longer: fragments.search({ text: 'fra', limit: written.length, where: { title: { not: 'Timber frame' } } }).pipe(found),
+                        words: notes.search({ text: 'vaults', limit: written.length, where: { id: [1, 2] } }).pipe(found),
+                        elsewhere: notes.search({ text: 'vaults', limit: written.length, where: { id: { not: 1 } } }).pipe(found),
+                    }),
+                    { fragments: [2, 3], longer: [], words: [1], elsewhere: [] },
+                );
             }),
         );
         it.effect(

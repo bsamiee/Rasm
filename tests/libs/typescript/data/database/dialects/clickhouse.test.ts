@@ -75,6 +75,7 @@ const metrics = Table.make('metricEvents', {
     points: Schema.Struct({ name: Schema.String, score: Schema.Finite }).pipe(Schema.Array, Schema.fromJsonString),
     note: Schema.NullOr(Schema.String),
 });
+const plans = Table.make('plans', { id: Table.Uuid, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })), plan: Schema.String }, { generated: { plan: { from: 'body', path: ['plan'] } } });
 class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/clickhouse.test/Server') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -365,6 +366,16 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                     },
                     { inserted: metricBatch, fetched: Option.some(second), byBytes: [1], byTags: [1], streamed: metricBatch },
                 );
+            }),
+        );
+
+        it.effect(
+            'returns the computed columns of the rows it inserts',
+            Effect.fnUntraced(function* () {
+                yield* Database.make({ tables: [plans] }).reconcile();
+                const offered = Array.map(['pro', 'free'] as const, (plan, index) => ({ id: `01900000-0000-7000-8000-00000000000${index}`, body: { plan } }));
+                const inserted = offered.map((row) => ({ ...row, plan: row.body.plan }));
+                assert.deepStrictEqual({ inserted: yield* plans.insert(offered), stored: yield* plans.select({}, { order: ['id'] }) }, { inserted, stored: inserted });
             }),
         );
 

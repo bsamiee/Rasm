@@ -40,8 +40,8 @@ const Interned = Schema.Struct({ conditions: Schema.Array(Condition), ...Schema.
         }),
     }),
 );
-const applications = Table.make('applications', { bundle: Schema.String, language: Schema.String, body: Schema.fromJsonString(InterfaceMap.Application) }, { key: ['bundle', 'language'], previousSchemas: { body: [] } });
-const containers = Table.make('containers', { ...Struct.pick(applications.schema.fields, ['bundle', 'language']), locator: InterfaceElement.Locator, body: Schema.fromJsonString(Interned) }, { key: ['bundle', 'language', 'locator'], previousSchemas: { body: [] } });
+const applications = Table.make('applications', { bundle: Schema.String, language: Schema.String, body: Schema.fromJsonString(InterfaceMap.Application) }, { key: ['bundle', 'language'], unreadable: 'delete' });
+const containers = Table.make('containers', { ...Struct.pick(applications.schema.fields, ['bundle', 'language']), locator: InterfaceElement.Locator, body: Schema.fromJsonString(Interned) }, { key: ['bundle', 'language', 'locator'], unreadable: 'delete' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

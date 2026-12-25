@@ -1,5 +1,4 @@
-import { Array, Data, Filter, Function, Match, Option, Predicate, Record, Schema, SchemaAST, SchemaRepresentation, Struct, Tuple } from 'effect';
-import { Statement } from 'effect/sql';
+import { Array, Data, Function, Match, Option, Predicate, Record, Schema, SchemaAST, SchemaRepresentation, Tuple } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,6 +14,15 @@ const asciiIds: ReadonlySet<string> = new Set(
         SchemaRepresentation.isStringBigIntReviver,
     ].map(({ id }) => id),
 );
+const boundedIds: ReadonlySet<string> = new Set([SchemaRepresentation.isIntReviver.id, SchemaRepresentation.isFiniteReviver.id]);
+const storage = { text: 'string', uuid: 'string', json: 'string', instant: 'string', decimal: 'string', integer: 'number', real: 'number', boolean: 'number', blob: 'bytes' } as const;
+const parsed: ReadonlySet<Kind> = new Set(['instant', 'decimal', 'integer', 'real']);
+const declared: ReadonlyMap<string, Kind> = new Map([
+    [SchemaRepresentation.DateReviver.id, 'instant'],
+    [SchemaRepresentation.DateTimeUtcReviver.id, 'instant'],
+    [SchemaRepresentation.BigDecimalReviver.id, 'decimal'],
+    [SchemaRepresentation.Uint8ArrayReviver.id, 'blob'],
+]);
 const casing = { lower: SchemaRepresentation.isLowercasedReviver, upper: SchemaRepresentation.isUppercasedReviver };
 const ranges = {
     number: [SchemaRepresentation.isGreaterThanReviver, SchemaRepresentation.isGreaterThanOrEqualToReviver, SchemaRepresentation.isLessThanReviver, SchemaRepresentation.isLessThanOrEqualToReviver, SchemaRepresentation.isBetweenReviver],
@@ -26,23 +34,24 @@ const ranges = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Kind = keyof typeof storage;
 type ColumnSchema = Schema.ConstraintCodec<unknown, string | number | Uint8Array | ArrayBuffer | readonly number[] | null>;
 type Generated = Data.TaggedEnum<{
     Path: { readonly from: string; readonly path: Array.NonEmptyReadonlyArray<string>; readonly jsonPath: string };
     Where: { readonly where: readonly { readonly column: string; readonly negated: boolean; readonly values: Option.Option<Array.NonEmptyReadonlyArray<string | number>> }[] };
 }>;
-type Collection = Data.TaggedEnum<{ Scalar: { readonly kind: keyof typeof kinds }; Array: { readonly element: Collection }; Map: { readonly value: Collection }; Structs: { readonly members: Record.ReadonlyRecord<string, Collection> } }>;
+type Collection = Data.TaggedEnum<{ Scalar: { readonly kind: Kind }; Array: { readonly element: Collection }; Map: { readonly value: Collection }; Structs: { readonly members: Record.ReadonlyRecord<string, Collection> } }>;
 type Limit = number | bigint | Date;
 type Range = Pick<SchemaRepresentation.FilterReviver<Partial<Record.ReadonlyRecord<'minimum' | 'maximum' | 'minCodePoints' | 'maxCodePoints' | 'minLength' | 'maxLength', Limit | undefined> & Record.ReadonlyRecord<'exclusiveMinimum' | 'exclusiveMaximum', Limit | true | undefined>>>, 'id' | 'payloadSchema'>;
 
 class Column extends Data.Class<{
     readonly name: string;
     readonly schema: ColumnSchema;
-    readonly kind: keyof typeof kinds;
+    readonly kind: Kind;
     readonly collection: Option.Option<Collection>;
     readonly stringEncoded: boolean;
     readonly ascii: boolean;
-    readonly refusals: readonly ('mixed' | 'unbounded' | 'invalid')[];
+    readonly refusals: readonly ('mixed' | 'unbounded')[];
     readonly nullable: boolean;
     readonly literals: readonly (string | number)[];
     readonly bounds: readonly Data.TaggedEnum<{ Compare: { readonly op: '>' | '>=' | '<' | '<='; readonly value: Limit; readonly subject: 'value' | 'codePoints' }; MultipleOf: { readonly divisor: number }; Cased: { readonly case: keyof typeof casing } }>[];
@@ -55,72 +64,33 @@ class Column extends Data.Class<{
     static readonly Generated = Data.taggedEnum<Generated>();
     static readonly Collection = Data.taggedEnum<Collection>();
     static readonly Bound = Data.taggedEnum<Column['bounds'][number]>();
-    static readonly make = (
-        name: string,
-        schema: ColumnSchema,
-        options: { readonly default?: Exclude<ColumnSchema['Encoded'], Uint8Array | ArrayBuffer | readonly number[]> | undefined; readonly generated?: Generated | undefined; readonly renamedFrom?: string | undefined; readonly generation?: number | undefined; readonly retype?: boolean | undefined } = {},
-    ) => {
-        const [nulls, values] = Array.partition(represent(schema.ast), Filter.tagged<SchemaRepresentation.Representation>()('Null'));
-        const nullable = Array.isReadonlyArrayNonEmpty(nulls);
-        const typed = represent(SchemaAST.toType(schema.ast));
-        const decoded = single(typed).pipe(
-            Option.filterMap(Filter.tagged<SchemaRepresentation.Representation>()('Declaration')),
-            Option.filter(({ representation }) => nullable && representation?.id === SchemaRepresentation.OptionReviver.id),
-            Option.flatMap(({ typeParameters }) => single(typeParameters)),
-            Option.match({ onNone: () => (nullable ? typed.filter((node) => node._tag !== 'Null') : typed), onSome: flatten }),
-        );
-        const value = single(values);
-        const decodedValue = single(decoded);
-        const encodedChecks = Option.toArray(value).flatMap(checks);
-        const decodedChecks = Option.toArray(decodedValue).flatMap(checks);
-        const json = Option.exists(value, kinds.json);
-        const strings = !json && Array.isReadonlyArrayNonEmpty(values) && values.every(kinds.text);
-        const stringBigInts = strings && decoded.every(Predicate.isTagged('BigInt'));
-        const stringEncoded = stringBigInts || (strings && decoded.every(kinds.real));
-        const boolean = Array.isReadonlyArrayNonEmpty(decoded) && decoded.every(kinds.boolean);
-        const groups = values.map(enumerated);
-        const literals = (boolean ? Option.none() : Option.all(groups)).pipe(
-            Option.map((members) => Array.dedupe(members.flat().filter(Predicate.or(Predicate.isString, Predicate.isNumber)))),
-            Option.getOrElse(Array.empty),
-        );
-        const numbers = (stringEncoded ? decoded : values).filter(kinds.real);
+    static readonly infer = (schema: ColumnSchema) => {
+        const written = represent(schema.ast);
+        const values = written.filter(({ _tag }) => _tag !== 'Null');
+        const nullable = values.length < written.length;
+        const decoded = represent(SchemaAST.toType(schema.ast)).flatMap((node) => (nullable && node._tag === 'Declaration' && node.representation?.id === SchemaRepresentation.OptionReviver.id ? node.typeParameters.flatMap(flatten) : [node].filter(({ _tag }) => !nullable || _tag !== 'Null')));
+        const stored = unify(values);
+        const described = unify(decoded);
+        const free = stored !== 'json' && Array.isReadonlyArrayNonEmpty(values) && values.every(Predicate.isTagged('String'));
+        const kind = (free && parsed.has(described)) || (stored === 'integer' && described === 'boolean') ? described : stored;
+        const stringEncoded = free && storage[kind] === 'number';
+        const encodedChecks = Option.toArray(single(values)).flatMap(checks);
+        const decodedChecks = Option.toArray(single(decoded)).flatMap(checks);
         const numberChecks = stringEncoded ? decodedChecks : encodedChecks;
-        const memberNumbers = Array.getSomes(groups).flat().filter(Predicate.isNumber);
-        const numeric = Array.isReadonlyArrayNonEmpty(numbers) || (Array.isReadonlyArrayNonEmpty(literals) && literals.every(Predicate.isNumber));
-        const textual = Option.exists(value, kinds.text);
-        const primitives = new Set(values.flatMap(primitiveKinds));
-        const conditions = {
-            json,
-            instant: textual && Option.exists(decodedValue, kinds.instant),
-            decimal: textual && Option.exists(decodedValue, kinds.decimal),
-            uuid: Option.exists(value, kinds.uuid),
-            boolean,
-            integer: stringBigInts || (numeric && numbers.every(kinds.integer) && memberNumbers.every(Number.isSafeInteger)),
-            real: numeric,
-            blob: values.some(kinds.blob) && primitives.size === 1,
+        const ascii = Array.isReadonlyArrayNonEmpty(values) && values.every((node) => (node._tag === 'String' ? checks(node).some(({ id }) => asciiIds.has(id)) : Array.isReadonlyArrayNonEmpty(members(node)) && members(node).every(isAsciiText)));
+        const refusals = {
+            mixed: new Set(values.flatMap(identify).map((held) => storage[held])).size > 1,
+            unbounded: (stringEncoded ? decoded : values).some((node) => members(node).some((member) => Predicate.isNumber(member) && !Number.isFinite(member)) || (node._tag === 'Number' && !checks(node).some(({ id }) => boundedIds.has(id)))),
         };
-        const kind = Record.keys(conditions).find((candidate) => conditions[candidate]) ?? 'text';
-        const ascii = Array.isReadonlyArrayNonEmpty(values) && values.every((node) => (kinds.text(node) && checks(node).some(({ id }) => asciiIds.has(id))) || Option.exists(enumerated(node), (members) => Array.isReadonlyArrayNonEmpty(members) && members.every(isAsciiText)));
-        const defaultValue = Match.value(options.default).pipe(
-            Match.when(Predicate.isString, Function.identity<string>),
-            Match.when(isFinite, (finite) => (finite === 0 ? 0 : finite)),
-            Match.option,
-        );
-        const flags = {
-            mixed: primitives.size > 1,
-            unbounded: !numbers.every((node) => kinds.integer(node) || checks(node).some(({ id }) => id === SchemaRepresentation.isFiniteReviver.id)) || !memberNumbers.every(Number.isFinite),
-            invalid: options.default !== undefined && (options.default !== null || !nullable) && Option.isNone(defaultValue),
-        };
-        return new Column({
-            name,
+        return {
             schema,
             kind,
-            collection: (json ? decodedValue : Option.none()).pipe(Option.flatMap(collection), Option.filter(Predicate.not(Column.Collection.$is('Scalar')))),
+            collection: (kind === 'json' ? single(decoded) : Option.none()).pipe(Option.flatMap(collection), Option.filter(Predicate.not(Column.Collection.$is('Scalar')))),
             stringEncoded,
             ascii,
-            refusals: Record.keys(flags).filter((refusal) => flags[refusal]),
+            refusals: Record.keys(refusals).filter((refusal) => refusals[refusal]),
             nullable,
-            literals,
+            literals: kind !== 'boolean' && values.every((node) => Array.isReadonlyArrayNonEmpty(members(node))) ? Array.dedupe(values.flatMap(members).filter(Predicate.or(Predicate.isString, Predicate.isNumber))) : [],
             bounds: Array.dedupe([
                 ...Match.value(kind).pipe(
                     Match.withReturnType<readonly Column['bounds'][number][]>(),
@@ -140,48 +110,52 @@ class Column extends Data.Class<{
                     .filter((key) => encodedChecks.some(({ id }) => id === casing[key].id))
                     .map((key) => Column.Bound.Cased({ case: key })),
             ]),
-            default: defaultValue,
-            generated: Option.fromUndefinedOr(options.generated),
-            renamedFrom: Option.fromUndefinedOr(options.renamedFrom),
-            generation: options.generation ?? 0,
-            retype: options.retype ?? false,
-        });
+        };
     };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isAsciiText = Schema.is(Schema.String.check(Schema.isAscii()));
-const isFinite = Schema.is(Schema.Finite);
 const isLimit = Predicate.or(Predicate.isNumber, Predicate.or(Predicate.isBigInt, Predicate.isDate));
 
 const flatten = (node: SchemaRepresentation.Representation): readonly SchemaRepresentation.Representation[] => (node._tag === 'Union' ? node.types.flatMap(flatten) : [node]);
 const represent = (ast: SchemaAST.AST) => flatten(SchemaRepresentation.toRepresentation(ast, { referencePolicy: Function.constUndefined }).representation);
 const single = <A>(nodes: readonly A[]) => Option.liftPredicate(nodes, Predicate.isTupleOf(1)).pipe(Option.map(Array.headNonEmpty));
 const checks = (node: SchemaRepresentation.Representation | SchemaRepresentation.Check): readonly SchemaRepresentation.RepresentationAnnotation[] => ('checks' in node ? node.checks.flatMap((check: SchemaRepresentation.Check) => [...Array.fromNullishOr(check.representation), ...checks(check)]) : []);
-const kinds = {
-    json: (node) => node._tag === 'String' && node.content?.mediaType === 'application/json',
-    instant: (node) => node._tag === 'Declaration' && [SchemaRepresentation.DateReviver, SchemaRepresentation.DateTimeUtcReviver].some(({ id }) => id === node.representation?.id),
-    decimal: (node) => node._tag === 'Declaration' && node.representation?.id === SchemaRepresentation.BigDecimalReviver.id,
-    uuid: (node) => node._tag === 'String' && checks(node).some(({ id }) => id === SchemaRepresentation.isUUIDReviver.id),
-    boolean: Predicate.isTagged('Boolean'),
-    integer: (node) => node._tag === 'BigInt' || (node._tag === 'Number' && checks(node).some(({ id }) => id === SchemaRepresentation.isIntReviver.id)),
-    real: Predicate.isTagged('Number'),
-    blob: (node) => node._tag === 'Declaration' && node.representation?.id === SchemaRepresentation.Uint8ArrayReviver.id,
-    text: Predicate.isTagged('String'),
-} satisfies Record.ReadonlyRecord<string, (node: SchemaRepresentation.Representation) => boolean>;
-const enumerated = Match.type<SchemaRepresentation.Representation>().pipe(
+const members = Match.type<SchemaRepresentation.Representation>().pipe(
+    Match.withReturnType<readonly SchemaAST.LiteralValue[]>(),
     Match.tag('Literal', ({ literal }) => [literal]),
     Match.tag('Enum', ({ enums }) => enums.map(Tuple.get(1))),
-    Match.option,
+    Match.orElse(() => []),
 );
-const primitiveKinds = Match.type<SchemaRepresentation.Representation>().pipe(
-    Match.withReturnType<readonly (Statement.PrimitiveKind | SchemaRepresentation.Representation['_tag'])[]>(),
-    Match.tag('String', 'TemplateLiteral', () => ['string']),
-    Match.tag('Number', () => ['number']),
-    Match.whenOr(kinds.blob, { _tag: 'Declaration', annotations: { expected: ArrayBuffer.name } }, { _tag: 'Arrays', elements: Array.isReadonlyArrayEmpty, rest: (rest: readonly SchemaRepresentation.Representation[]) => Option.exists(single(rest), kinds.integer) }, () => ['Uint8Array']),
-    Match.orElse((node) => Option.match(enumerated(node), { onNone: () => [node._tag], onSome: Array.map(Statement.primitiveKind) })),
+const identify = Match.type<SchemaRepresentation.Representation>().pipe(
+    Match.withReturnType<readonly Kind[]>(),
+    Match.when({ _tag: 'String', content: { mediaType: 'application/json' } }, () => ['json']),
+    Match.tag('String', (node) => [checks(node).some(({ id }) => id === SchemaRepresentation.isUUIDReviver.id) ? 'uuid' : 'text']),
+    Match.tag('Number', (node) => [checks(node).some(({ id }) => id === SchemaRepresentation.isIntReviver.id) ? 'integer' : 'real']),
+    Match.tag('TemplateLiteral', () => ['text']),
+    Match.tag('BigInt', () => ['integer']),
+    Match.tag('Boolean', () => ['boolean']),
+    Match.whenOr({ _tag: 'Declaration', annotations: { expected: ArrayBuffer.name } }, { _tag: 'Arrays', elements: Array.isReadonlyArrayEmpty }, () => ['blob']),
+    Match.tag('Declaration', ({ representation }) => Array.fromNullishOr(representation).flatMap(({ id }) => Array.fromNullishOr(declared.get(id)))),
+    Match.orElse((node) =>
+        members(node).map((member) =>
+            Match.value(member).pipe(
+                Match.withReturnType<Kind>(),
+                Match.when(Number.isSafeInteger, () => 'integer'),
+                Match.when(Predicate.isNumber, () => 'real'),
+                Match.orElse(() => 'text'),
+            ),
+        ),
+    ),
 );
+const unify = (nodes: readonly SchemaRepresentation.Representation[]) => {
+    const bigints = nodes.filter(Predicate.isTagged('BigInt')).length;
+    const found = bigints === 0 || bigints === nodes.length ? Array.dedupe(nodes.flatMap(identify)) : [];
+    const numeric = Array.isReadonlyArrayNonEmpty(found) && found.every((kind) => kind === 'integer' || kind === 'real');
+    return Option.getOrElse(single(found), (): Kind => (numeric ? 'real' : 'text'));
+};
 const payloads = <P>(annotations: readonly SchemaRepresentation.RepresentationAnnotation[], { id, payloadSchema }: Pick<SchemaRepresentation.FilterReviver<P>, 'id' | 'payloadSchema'>): readonly P[] =>
     annotations.filter((annotation) => annotation.id === id).flatMap(({ payload }) => Option.toArray(Schema.decodeOption(Schema.toCodecJson(payloadSchema))(payload)));
 const compare = (annotations: readonly SchemaRepresentation.RepresentationAnnotation[], revivers: readonly Range[], subject: 'value' | 'codePoints') =>
@@ -211,7 +185,8 @@ const collection = (node: SchemaRepresentation.Representation): Option.Option<Co
                 Option.map((value) => Column.Collection.Map({ value })),
             ),
         ),
-        Match.orElse((leaf) => Record.findFirst(Struct.omit(kinds, ['json', 'blob']), (matches) => matches(leaf)).pipe(Option.map(([kind]) => Column.Collection.Scalar({ kind })))),
+        Match.tag('String', 'Number', 'BigInt', 'Boolean', 'Declaration', (leaf) => Option.map(Array.head(identify(leaf).filter((kind) => kind !== 'blob')), (kind) => Column.Collection.Scalar({ kind: kind === 'json' ? 'text' : kind }))),
+        Match.orElse(() => Option.none()),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
