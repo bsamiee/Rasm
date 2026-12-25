@@ -279,6 +279,7 @@ Commands:
 - `nx test-host <Target>MetalTests` -> runs GPU cases uncached through plan `Rasm-Package-Metal`
 - `nx test-host DarwinExportsVisionTests` -> runs text and document recognition uncached
 - Runs of a test plan end after 600 seconds, as one blocked test holds its whole suite, and sanitizer runs end by the allowance of each test
+- Runs whose test process ends early start again with each test alone, which names the test, fails the check and keeps every other result
 - `nx check <container>` -> analyzes each scheme, then runs the `check` of each Swift module
 - `nx build <App>` / `nx archive <App>` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
 - `nx install <App>` -> stages an app and symbols using intermediates in `.artifacts/swift/<App>/installation/<scheme>/<configuration>`
