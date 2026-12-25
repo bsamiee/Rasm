@@ -71,7 +71,7 @@ it.effect.each([
     },
     {
         name: 'a turned lattice',
-        pattern: { cell: { width: 50, height: 20 }, mark: { _tag: 'Outline', data: 'M-25 0H25' }, stroke: { width: 6 }, turn: 90 },
+        pattern: { cell: { width: 50, height: 20 }, mark: { _tag: 'Outline', data: 'M-25 0H25' }, stroke: { width: 6 }, rotation: 90 },
         inked: [
             [10, 45],
             [30, 100],

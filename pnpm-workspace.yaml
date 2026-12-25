@@ -53,6 +53,7 @@ catalog:
     postcss: 8.5.35
     tsdown: 0.23.12
     unplugin-macros: 0.23.6
+    unplugin-typegpu: 0.12.9 # Reads `'use gpu'` functions as Node loads them, so a generator can resolve them
     vite: 8.4.6
 
     # --- [CHARTS]
@@ -175,7 +176,12 @@ catalog:
     # --- [GRAPHICS]
 
     '@google/model-viewer': 4.4.0
+    '@typegpu/color': 0.12.2 # Conversions between RGB and OKLab as shader functions
+    '@typegpu/gl': 0.12.11 # GLSL ES 3.0 generator for shader functions written in TypeGPU
+    '@typegpu/sdf': 0.12.2 # Distance fields of lines, boxes and smooth unions as shader functions
     three: 0.188.0
+    twgl.js: 7.0.6 # WebGL 2 programs linked in the background, nested uniforms, textures and framebuffers
+    typegpu: 0.12.12 # Typed shader functions in TypeScript, resolved to WGSL or GLSL
 
     # --- [HOSTING]
 
@@ -478,6 +484,7 @@ catalogs:
         '@pulumi/docker-build': ^0.1.0-0
         '@pulumi/pulumi': ^3.284.0-0
         '@tanstack/charts': ^1.6.1
+        '@typegpu/gl': ^0.12.11
         '@types/chrome': ^0.3.10
         '@types/node': ^26.6.12
         '@types/photoshop': ^27.11.0
@@ -512,6 +519,7 @@ catalogs:
         tinybench: ^6.2.6
         tsrs: ^7.1.0
         types-for-adobe: ^7.2.6
+        typegpu: ^0.12.12
         vite: ^8.4.6
         vitest: ^5.1.2 || ^5.2.0-0
 

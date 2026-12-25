@@ -1,4 +1,4 @@
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, matchesGlob, relative, resolve } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { readCachedProjectGraph, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, globWithWorkspaceContext, readNxJsonFromDisk } from '@nx/devkit/internal';
@@ -103,6 +103,11 @@ const configuration = Effect.gen(function* () {
             Effect.map((texts) => new Set(Array.getSomes(texts).flatMap((text) => ts.preProcessFile(text).importedFiles.flatMap(({ fileName }) => Array.fromNullishOr(PACKAGE.exec(fileName)?.groups?.['name']))))),
         );
     const sources = Array.groupBy(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/*.{ts,tsx,mts,cts}'])), workspaceOf);
+    const generatorEntries = projects.flatMap(({ data }) => {
+        const folders = (data.targets?.['codegen']?.inputs ?? []).filter(Predicate.isString).map((input) => input.replace('{workspaceRoot}/', ''));
+        const entry = folders.filter((folder) => folder.endsWith('/**/*') && sources[data.root]?.some((file) => matchesGlob(file, folder)) === true).map((folder) => `${NxWorkspace.relativize(data.root, folder)}.ts`);
+        return Array.isReadonlyArrayNonEmpty(entry) ? [[data.root, { entry }] as const] : [];
+    });
     const dependencyIgnores = yield* Effect.filterMapEffect(
         Record.toEntries(Array.groupBy(projects, ({ data }) => workspaceOf(data.root))),
         ([workspace, nodes]) => {
@@ -169,7 +174,7 @@ const configuration = Effect.gen(function* () {
                 'tests/support/typescript/bench': { entry: ['browser-provider.ts', 'provider.config.ts'] },
             },
             Record.map(
-                Array.groupBy([...claudeEntries, ...chromeEntries, ...hostingEntries, ...scriptEntries, ...dependencyIgnores, ...benchmarkProjects, ...moduleEntries], ([root]) => root),
+                Array.groupBy([...claudeEntries, ...chromeEntries, ...hostingEntries, ...scriptEntries, ...generatorEntries, ...dependencyIgnores, ...benchmarkProjects, ...moduleEntries], ([root]) => root),
                 (rows) => Array.reduce(rows, {}, (workspace: WorkspaceProjectConfig, [, derived]) => mergeWorkspace(workspace, derived)),
             ),
             mergeWorkspace,

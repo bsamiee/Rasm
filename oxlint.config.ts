@@ -314,7 +314,7 @@ export default defineConfig({
             rules: { 'import/no-anonymous-default-export': 'off', 'import/no-default-export': 'off' },
         },
         { files: ['**/web/media/view/*.ts'], rules: { 'no-param-reassign': ['error', { props: true, ignorePropertyModificationsFor: ['node'] }] } },
-        { files: ['**/shaders/*.ts'], rules: { 'logical-assignment-operators': 'off', 'no-useless-assignment': 'off', 'operator-assignment': 'off', 'prefer-destructuring': 'off', 'unicorn/prefer-ternary': 'off' } },
+        { files: ['**/*.gpu.ts'], rules: { 'logical-assignment-operators': 'off', 'no-useless-assignment': 'off', 'operator-assignment': 'off', 'prefer-destructuring': 'off', 'unicorn/prefer-ternary': 'off' } },
         { files: ['**/premierepro/**/*.ts'], jsPlugins: ['@adobe/eslint-plugin-premierepro'], rules: Object.fromEntries(Object.entries(premierepro.rules).flatMap(([name, rule]) => (rule.meta.docs?.requiresTypeChecking === true ? [] : [[`@adobe/premierepro/${name}`, 'error']]))) },
         {
             files: ['**/*.es5.ts'],

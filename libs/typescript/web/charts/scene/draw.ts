@@ -56,12 +56,12 @@ const drawNode = <M>(h: Html.H<M>, node: SceneNode, scope: string, series: Scene
 const definitions = <M>(h: Html.H<M>, { colors, gradients }: ChartScene, { patterns, background }: ChartTheme, scope: string) =>
     h.defs.children(
         ...Array.zip(colors.domain, patterns).map(([key, pattern], index) => {
-            const { width, height, turn, outline: d, sites, stroke } = pattern.tile();
+            const { width, height, rotation, outline: d, sites, stroke } = pattern.tile();
             const mark = stroke === undefined ? { fill: background } : { fill: 'none', stroke: background, 'stroke-width': `${stroke.width}`, 'stroke-dasharray': stroke.dashes?.join(' ') };
             return h.pattern
                 .key(`pattern-${index}`)
                 .id(`${scope}pattern-${index}`)
-                .attrs({ ...digits({ width, height }), patternUnits: 'userSpaceOnUse', patternTransform: `rotate(${turn})` })
+                .attrs({ ...digits({ width, height }), patternUnits: 'userSpaceOnUse', patternTransform: `rotate(${rotation})` })
                 .children(h.rect.attrs({ ...digits({ width, height }), fill: colors.map(key) }), ...sites.map(([x, y], site) => h.path.key(`${site}`).attrs({ ...mark, d, transform: `translate(${x} ${y})` })));
         }),
         ...gradients.map(({ id, stops, type, ...ends }) => {

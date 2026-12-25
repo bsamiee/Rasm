@@ -1,0 +1,37 @@
+import { d, std } from 'typegpu';
+import { Program } from '#/shaders/program.gpu';
+import { Random } from '#/shaders/random.gpu';
+import { Site } from '#/shaders/site.gpu';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Cells = Program.field({
+    params: { jitter: 1, speed: 0.12, body: 1, sharpness: 1.4, variation: 0.6, lines: 0, edge: 0.05 },
+    domain: { scale: 5 },
+    quality: 0.8,
+    draw: (p, params) => {
+        'use gpu';
+        const cell = std.floor(p);
+        let near = d.f32(8);
+        let next = d.f32(8);
+        let tint = d.f32(0);
+        for (let neighbor = 0; neighbor < 9; neighbor += 1) {
+            const at = d.f32(neighbor);
+            const site = cell.add(d.vec2f(at - std.floor(at / 3) * 3 - 1, std.floor(at / 3) - 1));
+            const chance = Random.scramble(d.vec3f(site, 3));
+            const turn = Math.PI * 2 * (chance.xy.x + Site.time() * params.speed * (0.5 + chance.z));
+            const seat = d.vec2f(0.5 + 0.5 * params.jitter * std.cos(turn) * chance.y, 0.5 + 0.5 * params.jitter * std.sin(turn) * chance.z);
+            const off = std.length(site.add(seat).sub(p));
+            next = std.min(next, std.max(near, off));
+            tint = std.select(tint, chance.z, off < near);
+            near = std.min(near, off);
+        }
+        const body = params.body * std.pow(std.saturate(1 - near), params.sharpness) * std.mix(1, tint, params.variation);
+        const line = params.lines * (1 - std.smoothstep(params.edge, params.edge + Site.footprint(p) * 1.5, next - near));
+        return d.vec2f(std.max(body, line), tint);
+    },
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Cells };

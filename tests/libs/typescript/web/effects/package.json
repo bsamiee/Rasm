@@ -3,10 +3,14 @@
     "private": true,
     "description": "@rasm/web-effects suites for the drawing of patterns, fills, filters, scattered marks, connectors and shader fields",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@rasm/testing": "workspace:*",
         "@rasm/web-effects": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
         "effect": "catalog:",
         "vitest": "catalog:"
     }

@@ -68,7 +68,7 @@ Published libraries expose their source modules directly in the workspace.
 - Release tooling owns `version`. Private projects set `private: true` and omit the release version and tarball allowlist
 - Write a specific `description` without an opening article or trailing period
 - Sort public subpaths with `./package.json` last. Nx and lint plugins expose their entry at `.`. Omit legacy `main`, `module` and top-level `types`
-- Map each public module to its source with runtime suffixes (`.node.ts`, `.es5.ts`, `.worker.ts`) where applicable
+- Map each public module to its source with runtime suffixes (`.node.ts`, `.es5.ts`, `.worker.ts`, `.gpu.ts`) where applicable
 - List specific export conditions such as `workerd` before `default`
 - Add `imports` only for paths the package uses. Internal `#/` imports omit `.ts` and keep asset extensions (`.json`, `.css`, `.svg`)
 - `@rasm/vite/workspace` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
