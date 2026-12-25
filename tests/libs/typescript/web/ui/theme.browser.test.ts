@@ -44,14 +44,14 @@ it.effect.each([
 );
 
 it.effect(
-    'adds a density to the height of each size without falling under the least target, and scales the room of its region alone',
+    'adds a density to the height of each size without falling under the least target, and scales the space of its region alone',
     Effect.fnUntraced(function* () {
         yield* attachTheme({});
-        const at = yield* attachMarkup("<section part='card' data-density='compact'><button part='button' data-size='xs'></button><i part='m'></i></section><section part='stack'></section>");
-        const room = (part: string) => lengthOf(at(part), '--space-m');
+        const findPart = yield* attachMarkup("<section part='card' data-density='compact'><button part='button' data-size='xs'></button><i part='m'></i></section><section part='stack'></section>");
+        const spaceOf = (part: string) => lengthOf(findPart(part), '--space-m');
 
-        assert.deepStrictEqual([lengthOf(at('button'), '--control-size'), lengthOf(at('m'), '--control-size')], [24, 32]);
-        assert.approximately(room('card') / room('stack'), 0.75, 0.01);
+        assert.deepStrictEqual([lengthOf(findPart('button'), '--control-size'), lengthOf(findPart('m'), '--control-size')], [24, 32]);
+        assert.approximately(spaceOf('card') / spaceOf('stack'), 0.75, 0.01);
     }),
 );
 
@@ -61,9 +61,9 @@ it.effect(
     'keeps the paint of a surface off the parts inside it, and lets an option beat what a part rests in',
     Effect.fnUntraced(function* () {
         yield* attachTheme({ parts: { hero: { variant: 'glass' } } });
-        const at = yield* attachMarkup("<section part='card'><p part='title'></p><button part='button' data-variant='ghost'></button></section><section part='hero' data-variant='panel'></section>");
+        const findPart = yield* attachMarkup("<section part='card'><p part='title'></p><button part='button' data-variant='ghost'></button></section><section part='hero' data-variant='panel'></section>");
         const paint = (part: string) => {
-            const { backgroundColor, borderTopWidth, backdropFilter } = getComputedStyle(at(part));
+            const { backgroundColor, borderTopWidth, backdropFilter } = getComputedStyle(findPart(part));
             return { backgroundColor, borderTopWidth, backdropFilter };
         };
         const bare = { backgroundColor: 'rgba(0, 0, 0, 0)', borderTopWidth: '0px', backdropFilter: 'none' };
@@ -81,7 +81,7 @@ it.effect(
         yield* attachTheme({});
         const card = "<article part='card' data-variant='elevated' data-tone='danger'><b part='badge'></b></article>";
         const [light, dark] = yield* Effect.all([attachMarkup(card), attachMarkup(`<div data-scheme='dark'>${card}</div>`)]);
-        const look = (at: typeof light) => [getComputedStyle(at('card')).backgroundColor, getComputedStyle(at('badge')).color];
+        const look = (findPart: typeof light) => [getComputedStyle(findPart('card')).backgroundColor, getComputedStyle(findPart('badge')).color];
         yield* attachElement('style', { textContent: ':root { color-scheme: dark; }' });
         const whole = look(light);
 
@@ -93,13 +93,13 @@ it.effect(
     'turns glass opaque for a person who asks for more contrast',
     Effect.fnUntraced(function* () {
         yield* attachTheme({ material: { backdrops: ['black', 'white'] } });
-        const at = yield* attachMarkup("<div part='card' data-variant='glass'></div><div part='stack' data-variant='elevated'></div>");
-        const glass = getComputedStyle(at('card'));
+        const findPart = yield* attachMarkup("<div part='card' data-variant='glass'></div><div part='stack' data-variant='elevated'></div>");
+        const glass = getComputedStyle(findPart('card'));
         assert.match(glass.backdropFilter, /^blur\(24px\)/v);
 
         yield* emulateMedia({ contrast: 'more' });
 
-        assert.deepStrictEqual([glass.backdropFilter, glass.backgroundImage, glass.backgroundColor], ['none', 'none', getComputedStyle(at('stack')).backgroundColor]);
+        assert.deepStrictEqual([glass.backdropFilter, glass.backgroundImage, glass.backgroundColor], ['none', 'none', getComputedStyle(findPart('stack')).backgroundColor]);
     }),
 );
 

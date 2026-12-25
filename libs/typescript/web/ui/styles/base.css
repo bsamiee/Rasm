@@ -35,6 +35,8 @@
 /* --- [STATES] ----------------------------------------------------------------------- */
 
 @layer states {
+    [data-overflow-hidden] { display: none; }
+
     :where([part]:is(button:not([role='checkbox'], [role='radio'], [role='switch']), a, summary, [role='option'], [role^='menuitem'], [role='tab'], [role='treeitem'])) {
         cursor: default;
         transition: color var(--motion-effects-fast), background-color var(--motion-effects-fast), border-color var(--motion-effects-fast);

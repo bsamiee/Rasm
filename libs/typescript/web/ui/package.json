@@ -15,7 +15,10 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./announcer": "./announcer.ts",
         "./appearance/preference": "./appearance/preference.ts",
+        "./appearance/theme-document": "./appearance/theme-document.ts",
+        "./appearance/theme-editor": "./appearance/theme-editor.ts",
         "./collection/action-menu": "./collection/action-menu.ts",
         "./collection/focus-strip": "./collection/focus-strip.ts",
         "./collection/listbox": "./collection/listbox.ts",
@@ -38,6 +41,7 @@
         "./navigation/app-shell": "./navigation/app-shell.ts",
         "./navigation/section-nav": "./navigation/section-nav.ts",
         "./navigation/skip-link": "./navigation/skip-link.ts",
+        "./overflow": "./overflow.ts",
         "./overlay/dialog": "./overlay/dialog.ts",
         "./overlay/host": "./overlay/host.ts",
         "./overlays/toasts": "./overlays/toasts.ts",

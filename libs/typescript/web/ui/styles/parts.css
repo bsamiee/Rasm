@@ -113,6 +113,10 @@
         &[data-justify='between'] { justify-content: space-between; }
     }
 
+    [data-overflow-lines='balanced'] { max-inline-size: var(--overflow-size, none); }
+
+    [data-overflow-lines='equal'] > * { inline-size: var(--overflow-size, auto); }
+
     [part~='page'] {
         display: grid;
         gap: var(--space-l);
