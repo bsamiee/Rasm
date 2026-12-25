@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
-import { availableParallelism } from 'node:os';
+import operatingSystem from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -70,7 +70,6 @@ const CONFIG_EXTENSIONS = ['js', 'mjs', 'ts', 'cjs', 'mts', 'cts'];
 const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
 const graphs = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof createGraphMemory>>>();
 const NX_RUN = 'nx:run-commands';
-const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
 const RELEASE_PUBLISH = 'nx-release-publish';
 const LAUNCH = `${NxWorkspace.library.name}/launch`;
@@ -157,7 +156,7 @@ const decodeSingleCommand = Schema.decodeUnknownOption(Schema.Struct({ ...Surrou
 
 const createGraphMemory = (root?: string) => ({
     root,
-    cores: availableParallelism(),
+    cores: operatingSystem.availableParallelism(),
     hashes: new Map<string, string | null>(),
     realpaths: new Map<string, string>(),
     globs: new Map<string, string>(),
@@ -538,7 +537,8 @@ const makePluginContext = <Options>(
     const resolveOutput = (template: string, root: string, projectName?: string) => NxWorkspace.normalizeRoot(interpolate(normalizePath(template).replace(/^\/+/v, ''), { workspaceRoot: '.', projectRoot: NxWorkspace.normalizeRoot(root), projectName: projectName ?? readProjectName(root) })).replace(/^\/+/v, '');
     const codegen = targetName('codegen');
     const realRoot = realpathMemo(workspaceRoot);
-    const platformInput = 'platform' in (context.nxJsonConfiguration.namedInputs ?? {}) ? ('platform' as const) : PLATFORM_INPUT;
+    const platform = `${process.platform}${process.arch}`;
+    const platformInput = { runtime: `echo ${platform}` };
     return {
         ...context,
         options,
@@ -634,6 +634,7 @@ const makePluginContext = <Options>(
         glob: (globs: readonly string[], exclude: readonly string[] = []) =>
             Effect.forEach(globs, (p) => Effect.tryPromise({ try: () => globWithWorkspaceContext(workspaceRoot, [p, ...exclude.map((i) => (i.startsWith('!') ? i : `!${i}`))]), catch: (c) => new Cause.UnknownError(c, `workspace glob ${p}`) }), { concurrency: 'unbounded' }),
         platformInput,
+        browserInputs: [...('browser' in (context.nxJsonConfiguration.namedInputs ?? {}) ? ['browser'] : []), process.platform === 'linux' ? platformInput : { runtime: `echo ${platform} ${operatingSystem.release()}` }],
         pack: (root: string, a: { readonly name: string; readonly outputPath: string; readonly projectName?: string; readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }): TargetRow => {
             const folder = resolveOutput(a.outputPath, root, a.projectName);
             const inp = inputOf(root);
@@ -764,7 +765,7 @@ const Plugin = Object.assign(
             const current = digest === loadedDigests.getOrInsertComputed(workspaceRoot, () => digest);
             const { namedInputs = {}, cli } = context.nxJsonConfiguration;
             const code = hashObject({ digest, namedInputs, manager: [cli?.packageManager ?? null, ...LOCKFILES.filter((file) => existsSync(join(workspaceRoot, file)))] });
-            const slot = hashObject([dependencyKey(workspaceRoot, raw), host]);
+            const slot = hashObject([dependencyKey(workspaceRoot, raw), host, process.version, process.platform, process.arch, ...(process.platform === 'linux' ? [] : [operatingSystem.release()])]);
             const prior = Array.fromNullishOr(new PluginCache<StoredNodes>(cachePath).get(slot)).find((entry) => current && entry.code === code);
             const wanted = new Set(files);
             const stored = prior?.groups.flatMap(({ environment, nodes }) => nodes.map((entry) => ({ ...entry, environment }))) ?? [];

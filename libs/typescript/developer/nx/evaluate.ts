@@ -30,7 +30,7 @@ const toEvaluateError = (cause: unknown): typeof EvaluateError.Type => (Error.is
 
 const spawnWorker = Effect.acquireRelease(
     Effect.sync(() => {
-        const worker = new Worker(new URL(import.meta.url), { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning', '--experimental-import-meta-resolve'].join(' ') } });
+        const worker = new Worker(new URL(import.meta.url), { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning'].join(' ') } });
         worker.on('error', Function.constVoid);
         worker.unref();
         return worker;
