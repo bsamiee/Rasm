@@ -83,12 +83,16 @@ private func words(in name: String) -> String {
     }.joined()
 }
 
+private func stated(by error: any Error) -> String? {
+    let isFoundation = type(of: error) is NSError.Type || error is any CustomNSError
+    return (error as? any LocalizedError)?.errorDescription ?? (isFoundation ? error.localizedDescription : nil)
+}
+
 func message(of error: any Error) -> String {
     switch error {
     case let failure as any DomainError: failure.errorDescription ?? failure.reason.description
     default:
-        ((error as? any LocalizedError)?.errorDescription ?? (type(of: error) is NSError.Type || error is any CustomNSError ? error.localizedDescription : nil)).map { stated in
-            [stated, (error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " ")
-        } ?? String(describing: error)
+        stated(by: error).map { stated in [stated, (error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " ") }
+            ?? String(describing: error)
     }
 }
