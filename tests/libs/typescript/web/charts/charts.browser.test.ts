@@ -53,7 +53,7 @@ it.effect(
         const strokeOf = Effect.fnUntraced(function* () {
             const { container } = yield* drawChart(StackedBarCases.sales);
             return Number.parseFloat(getComputedStyle(yield* Effect.fromNullishOr(container.querySelector('.ts-chart__axes line'))).strokeWidth);
-        });
+        }, Effect.scoped);
         const usual = yield* strokeOf();
         yield* emulateMedia({ contrast: 'more' });
 

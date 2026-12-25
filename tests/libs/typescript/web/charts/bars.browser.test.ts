@@ -39,12 +39,13 @@ it.effect(
 it.effect(
     'keeps bars of a date axis as wide as a day allows when two rows are a millisecond apart',
     Effect.fnUntraced(function* () {
-        const widthsOf = ({ marks }: { readonly marks: () => readonly { readonly tag: string; readonly width: number }[] }) =>
-            marks()
-                .filter(({ tag }) => tag === 'rect')
-                .map(({ width }) => width);
-        const [expected = 0] = yield* Effect.map(drawChart(CandlesCases.autumn), widthsOf);
-        const corrected = yield* Effect.map(drawChart(CandlesCases.corrected), widthsOf);
+        const widthsIn = (state: (typeof CandlesCases)['autumn' | 'corrected']) =>
+            drawChart(state).pipe(
+                Effect.map(({ marks }) => marks().flatMap(({ tag, width }) => (tag === 'rect' ? [width] : []))),
+                Effect.scoped,
+            );
+        const [expected = 0] = yield* widthsIn(CandlesCases.autumn);
+        const corrected = yield* widthsIn(CandlesCases.corrected);
 
         assert.isAbove(expected, 5);
         corrected.forEach((width) => assert.approximately(width, expected, 0.5));

@@ -27,6 +27,7 @@ const listed = (element: Element) =>
         .map(([x, y = 0, began = 0, ended = 0, strength = 0]) => ({ at: [Number.round(x, 2), Number.round(y, 2)], began, ended, strength }));
 
 const open = Effect.fnUntraced(function* (state: (typeof PressesCases)[keyof typeof PressesCases]) {
+    yield* TestClock.adjust('0 millis');
     yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
     const opened = yield* openCase(state);
     yield* Effect.addFinalizer(() => opened.point({ keys: '[/MouseLeft]' }));

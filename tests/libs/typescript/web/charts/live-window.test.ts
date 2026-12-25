@@ -17,7 +17,7 @@ const Readings = chart({
     name: 'Readings',
     data: Schema.Struct({ rows: Schema.Array(Schema.Struct({ at: Schema.Date, value: Schema.Finite })) }),
     feed: ({ rows }) => ({ rows, x: 'at', y: 'value', window: '60 seconds', trend: {} }),
-    definition: (_data, _environment, { x, y, rows }) => defineChart({ marks: [lineY(rows, { x: 'at', y: 'value' })], scales: { x: { scale: scaleUtc().domain(x), axis: false }, y: { scale: scaleLinear().domain(y), axis: false } }, focus: 'nearest-x' }),
+    definition: (_data, _environment, { x, y, rows }) => defineChart({ marks: [lineY(rows, { x: 'at', y: 'value', key: ({ at }) => at.getTime() })], scales: { x: { scale: scaleUtc().domain(x), axis: false }, y: { scale: scaleLinear().domain(y), axis: false } }, focus: 'nearest-x' }),
 });
 
 const locale = new Intl.Locale('en-GB');
