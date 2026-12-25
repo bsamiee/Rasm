@@ -52,9 +52,7 @@ final class MetalFXResources: Sendable {
         try RenderingError.require(all(layout.input .<= layout.output), .parameters)
         let key = SpatialKey(layout: layout, mode: mode)
         return try spatialScalers.withLock { cache throws(RenderingError) in
-            switch cache.touch(key) {
-            case let cached?: return cached
-            case nil:
+            try cache.value(forKey: key) { () throws(RenderingError) in
                 let descriptor = MTLFXSpatialScalerDescriptor()
                 descriptor.colorTextureFormat = layout.inputFormat
                 descriptor.outputTextureFormat = layout.outputFormat
@@ -63,10 +61,8 @@ final class MetalFXResources: Sendable {
                 descriptor.outputWidth = layout.output.x
                 descriptor.outputHeight = layout.output.y
                 descriptor.colorProcessingMode = mode
-                switch descriptor.makeSpatialScaler(device: device, compiler: try compiler(for: device)) {
-                case let scaler?:
-                    cache.insert(scaler, forKey: key)
-                    return scaler
+                return switch descriptor.makeSpatialScaler(device: device, compiler: try compiler(for: device)) {
+                case let scaler?: scaler
                 case nil: throw .unavailable(.spatialScaler)
                 }
             }

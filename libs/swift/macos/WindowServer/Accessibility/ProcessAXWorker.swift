@@ -365,7 +365,7 @@ package final class ProcessAXWorker: Sendable {
     }
 
     private func decodeElement(_ element: AXUIElement, requesting request: AXElementRequest) throws(WindowServerError) -> AXElementRead {
-        let known = state.withLock { held in held.live?.facts.touch(element) }
+        let known = state.withLock { held in held.live?.facts.value(forKey: element) }
         let read = element.snapshot(requesting: request, known: known)
         switch read.facts {
         case let facts?: state.withLock { held in held.live?.facts[element] = facts }

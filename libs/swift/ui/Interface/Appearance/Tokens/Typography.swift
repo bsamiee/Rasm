@@ -166,14 +166,7 @@ public struct Typography: Codable, Hashable, Sendable {
     }
 
     private func resolvedRoleFonts() -> [Role: Font] {
-        Self.resolvedFontCache.withLock { cache in
-            cache.touch(self)
-                ?? {
-                    let resolved = Dictionary(uniqueKeysWithValues: Role.allCases.map { role in (role, buildFont(for: role, inheriting: nil)) })
-                    cache[self] = resolved
-                    return resolved
-                }()
-        }
+        Self.resolvedFontCache.withLock { cache in cache.value(forKey: self) { Dictionary(uniqueKeysWithValues: Role.allCases.map { role in (role, buildFont(for: role, inheriting: nil)) }) } }
     }
 
     private func buildFont(for role: Role, inheriting inherited: Font?) -> Font {
@@ -198,13 +191,10 @@ public struct Typography: Codable, Hashable, Sendable {
             postScriptName.isEmpty
             ? nil
             : validatedFontCache.withLock { cache in
-                cache.touch(postScriptName)
-                    ?? {
-                        let candidate = CTFontCreateWithName(postScriptName as CFString, 0, nil)
-                        let result = (matches: CTFontCopyPostScriptName(candidate) as String == postScriptName, fixedPitch: CTFontGetSymbolicTraits(candidate).contains(.traitMonoSpace))
-                        cache[postScriptName] = result
-                        return result
-                    }()
+                cache.value(forKey: postScriptName) {
+                    let candidate = CTFontCreateWithName(postScriptName as CFString, 0, nil)
+                    return (matches: CTFontCopyPostScriptName(candidate) as String == postScriptName, fixedPitch: CTFontGetSymbolicTraits(candidate).contains(.traitMonoSpace))
+                }
             }
         return validation.flatMap { result in result.matches && (role != .code || result.fixedPitch) ? postScriptName : nil }
     }
@@ -220,13 +210,10 @@ public struct Typography: Codable, Hashable, Sendable {
     private static func measured(_ font: Font, in context: Font.Context) -> (capHeight: CGFloat, lineHeight: CGFloat) {
         let key = Measured(font: font, context: context)
         return measuredFontCache.withLock { cache in
-            cache.touch(key)
-                ?? {
-                    let resolved = font.resolve(in: context).ctFont
-                    let result = (capHeight: VerticalTextMetrics.capHeight(of: resolved), lineHeight: CTFontGetAscent(resolved) + CTFontGetDescent(resolved))
-                    cache[key] = result
-                    return result
-                }()
+            cache.value(forKey: key) {
+                let resolved = font.resolve(in: context).ctFont
+                return (capHeight: VerticalTextMetrics.capHeight(of: resolved), lineHeight: CTFontGetAscent(resolved) + CTFontGetDescent(resolved))
+            }
         }
     }
 }

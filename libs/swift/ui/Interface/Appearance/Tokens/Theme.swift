@@ -104,7 +104,7 @@ public struct Theme: Equatable, Sendable {
 
         func resolved(for palette: ResolvedPalette, appearance: ResolvedAppearance) -> ResolvedTheme {
             let key = ResolutionKey(paletteRevision: palette.revision, appearance: appearance)
-            return resolvedCache.withLock { cache in cache.touch(key) }
+            return resolvedCache.withLock { cache in cache.value(forKey: key) }
                 ?? {
                     let channel = { (role: Palette.Role) in palette[role].linearDisplayP3SIMD4 }
                     let validPixelLength = appearance.pixelLength.isFinite && appearance.pixelLength > 0 ? appearance.pixelLength : 1.0

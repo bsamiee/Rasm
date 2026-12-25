@@ -148,7 +148,7 @@ public actor SoundEffectPlayer {
     }
 
     private func loadBuffer(for source: SoundSource) throws(InterfaceError) -> AVReadOnlyAudioPCMBuffer {
-        switch buffers?.touch(source) {
+        switch buffers?.value(forKey: source) {
         case let buffer?: return buffer
         case nil:
             let buffer = try readBuffer(for: source)

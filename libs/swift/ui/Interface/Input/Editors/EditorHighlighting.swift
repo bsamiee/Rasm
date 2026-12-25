@@ -59,7 +59,7 @@ internal import Foundation
         case (let key?, false) where request != key:
             task.take()?.cancel()
             let previous = exchange(&request, with: key)
-            switch cache.touch(key) {
+            switch cache.value(forKey: key) {
             case let cached?:
                 publish(cached)
                 onChange()

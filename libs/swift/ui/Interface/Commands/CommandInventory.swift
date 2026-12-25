@@ -127,18 +127,15 @@ struct CommandInventory: Sendable {
 
         func candidates(for commands: IdentifiedArrayOf<Command>, locale: Locale) -> [CommandID: SearchableCandidate] {
             storage.withLock { cache in
-                cache.touch(locale)
-                    ?? {
-                        let built = Dictionary(
-                            uniqueKeysWithValues: commands.map { command in
-                                let display = command.presentation
-                                let title = display.title.resolved(in: locale)
-                                let subtitle = display.subtitle?.resolved(in: locale)
-                                return (command.id, SearchableCandidate(title: title, keywords: display.keywords, subtitle: subtitle))
-                            })
-                        cache[locale] = built
-                        return built
-                    }()
+                cache.value(forKey: locale) {
+                    Dictionary(
+                        uniqueKeysWithValues: commands.map { command in
+                            let display = command.presentation
+                            let title = display.title.resolved(in: locale)
+                            let subtitle = display.subtitle?.resolved(in: locale)
+                            return (command.id, SearchableCandidate(title: title, keywords: display.keywords, subtitle: subtitle))
+                        })
+                }
             }
         }
     }

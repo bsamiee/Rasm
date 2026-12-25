@@ -97,7 +97,7 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
     public func image(for spec: StatusItemGlyphSpec, barHeight: CGFloat? = nil) -> NSImage {
         let thickness = barHeight ?? spec.pointHeight
         let size = spec.usesDefaultSize && thickness > 0 && thickness < spec.pointHeight ? CGSize(width: spec.pointWidth * (thickness / spec.pointHeight), height: thickness) : spec.pointSize
-        return switch (spec.artwork, cache.touch(spec)) {
+        return switch (spec.artwork, cache.value(forKey: spec)) {
         case (.image?, _): render(spec, at: size)
         case (_, let image?) where image.size == size: image
         default:

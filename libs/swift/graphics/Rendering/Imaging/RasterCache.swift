@@ -453,16 +453,12 @@ public final class RasterCache: Sendable {
         }
 
         mutating func touch(_ key: RasterCacheKey, at now: Duration, pinning: Bool = false) -> (any MTLTexture)? {
-            let frame = currentFrame
-            return entries[key.tier]?.touch(
-                key,
-                updating: { existing in
-                    var entry = existing
-                    entry.lastFrame = frame
-                    entry.lastElapsed = now
-                    entry.pinned = entry.pinned || pinning
-                    return entry
-                })?.texture
+            entries[key.tier]?[key].map { existing in
+                var entry = existing
+                (entry.lastFrame, entry.lastElapsed, entry.pinned) = (currentFrame, now, entry.pinned || pinning)
+                entries[key.tier]?[key] = entry
+                return entry.texture
+            }
         }
 
         mutating func insert(_ texture: any MTLTexture, for key: RasterCacheKey, pinned: Bool, at now: Duration) {

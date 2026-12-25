@@ -173,7 +173,7 @@ public actor FileIconCache {
 
     private func resolve(_ request: FileIconRequest, revision: FileRevision? = nil) async -> SymbolSource {
         let key = CacheKey(request: request, revision: revision)
-        switch (entries.touch(key), pending[key]) {
+        switch (entries.value(forKey: key), pending[key]) {
         case (let cached?, _): return cached.source
         case (nil, let load?): return await load.value.source
         case (nil, nil):

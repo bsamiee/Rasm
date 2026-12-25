@@ -129,8 +129,7 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
         let position = Int(index)
         let nextGeneration = slots[position].generation &+ 1
         slots[position].generation = nextGeneration
-        slots[position].nextFree = nextGeneration == .max ? nil : freeHead
-        freeHead = nextGeneration == .max ? freeHead : index
+        (slots[position].nextFree, freeHead) = nextGeneration == .max ? (nil, freeHead) : (freeHead, index)
     }
 }
 

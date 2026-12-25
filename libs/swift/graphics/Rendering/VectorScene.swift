@@ -228,12 +228,7 @@ actor VectorPreparation {
             switch last {
             case let held? where held.tiles === scene.tiles: (vertices, spans, clips) = (held.buffers.points, held.buffers.clipSpans, held.buffers.clips)
             default:
-                switch points.touch(scene.points) {
-                case let held?: vertices = held
-                case nil:
-                    vertices = try device.buffer(copying: scene.points.span, label: "VectorPoints")
-                    points.insert(vertices, forKey: scene.points)
-                }
+                vertices = try points.value(forKey: scene.points) { () throws(RenderingError) in try device.buffer(copying: scene.points.span, label: "VectorPoints") }
                 spans = try device.buffer(copying: scene.spans.span, label: "VectorClipSpans")
                 clips = try device.buffer(copying: scene.clips.span, label: "VectorClips")
             }
@@ -249,16 +244,11 @@ actor VectorPreparation {
     func binned(for scene: VectorScene, library: PipelineLibrary, owner: FrameHistory) async throws(RenderingError) -> VectorSceneBuffers {
         let geometry = try raster(for: scene)
         let tiles: VectorTileBuffers
-        switch bins.touch(scene.tiles) {
+        switch bins.value(forKey: scene.tiles) {
         case let cached?: tiles = cached
         case nil:
             let pipeline = try await library.computePipeline(functionName: "vector_tile_bins", reflection: PipelineLibrary.bindingReflection)
-            switch bins.touch(scene.tiles) {
-            case let cached?: tiles = cached
-            case nil:
-                tiles = try scene.tiles.build(uniforms: geometry.uniforms, pipeline: pipeline)
-                bins.insert(tiles, forKey: scene.tiles)
-            }
+            tiles = try bins.value(forKey: scene.tiles) { () throws(RenderingError) in try scene.tiles.build(uniforms: geometry.uniforms, pipeline: pipeline) }
         }
         return VectorSceneBuffers(geometry: geometry, tiles: tiles, scene: scene, owner: owner)
     }

@@ -21,7 +21,7 @@ private struct MarkdownNode: Identifiable, Sendable {
     let text: AttributedString
     let children: [Self]
 
-    static func cached(_ source: String) -> [Self]? { cache.withLock { store in store.touch(source) } }
+    static func cached(_ source: String) -> [Self]? { cache.withLock { store in store.value(forKey: source) } }
 
     @concurrent static func parse(_ source: String) async -> [Self] {
         switch cached(source) {
