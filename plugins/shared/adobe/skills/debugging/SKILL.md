@@ -24,7 +24,7 @@ Host-specific development gates:
 - `app_prefs.json` sits under `~/Library/Application Support/Adobe/Adobe UXP Developer Tool/`
 - Premiere Pro Beta requires `ThirdPartyUseStage` enabled in its Debug Database, else `require("premierepro")` throws in console with no log entry
 - Media Encoder accepts development loads in Beta alone; release builds close the developer socket with code 1008
-- `rg EnableThirdPartyUXP "<app folder>/AIFeatures.cfg"` prints `enabled="1"` where Illustrator accepts development loads
+- Illustrator accepts development loads under `EnableThirdPartyUXP`, on in Beta 31.1.0 without `AIFeatures.cfg`, though that build launches no loaded plugin
 
 ## [02]-[SERVICE]
 

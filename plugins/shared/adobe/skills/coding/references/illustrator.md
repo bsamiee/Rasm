@@ -4,10 +4,11 @@ Illustrator loads UXP plugins under a feature flag and runs ExtendScript through
 
 ## [01]-[UXP_LOADING]
 
-- UXP developer mode loads plugins once `AIFeatures.cfg` beside the app sets `EnableThirdPartyUXP` (`enabled="1"`, `configurableInRelease="1"`)
+- Beta 31.1.0 enables `EnableThirdPartyUXP` itself, and builds without it take `<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>` in `AIFeatures.cfg` beside the app
+- Beta 31.1.0 of 23 December 2026 registers a UXP developer mode load and never launches it, so `load` times out for every plugin and scripts run through `do javascript` alone
 - `UXPExtensionPath.json` beside the app lists folders scanned as `<folder>/<plugin>/manifest.json`; Illustrator reads no `PluginsInfo` registry
 - Scanned plugins run no `main` at startup, and a third-party `main` runs on a UXP developer mode load alone
-- Commands always list under Window > Extensions, including commands setting `hostUIContext.hideFromMenu`
+- Commands list under Window > Extensions once their plugin launches, including commands setting `hostUIContext.hideFromMenu`
 - `uxp.host` throws on first read and holds no members afterward; `app.path` names the folder holding bundle `app.name`
 
 ## [02]-[UXP_DOM]

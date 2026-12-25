@@ -10,6 +10,8 @@ describe('ShortcutNotation', () => {
         { notation: 'Cmd+Opt++', key: '+', modifiers: ['command', 'option'] },
         { notation: '+', key: '+', modifiers: [] },
         { notation: 'Num +', key: 0x45, modifiers: [] },
+        { notation: 'Cmd+#Keyboard_Num *', key: 0x43, modifiers: ['command'] },
+        { notation: 'Cmd+#Keyboard_Num .', key: 0x41, modifiers: ['command'] },
         { notation: 'F12', key: 'f12', modifiers: [] },
     ] as const)('reads $notation as $key held with $modifiers', ({ notation, key, modifiers }) => {
         assert.deepStrictEqual(Schema.decodeSync(ShortcutNotation)(notation), { key, modifiers });
