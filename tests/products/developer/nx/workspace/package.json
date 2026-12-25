@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-workspace",
     "private": true,
-    "description": "@rasm/nx-workspace suites over the root clean and upgrade targets and its cache reset hook",
+    "description": "@rasm/nx-workspace suites over the root clean and upgrade targets and its hook resetting the cache and exporting telemetry",
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",

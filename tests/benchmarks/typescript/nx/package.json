@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench-nx",
     "private": true,
-    "description": "Benchmarks of the Nx graph, affected, sync, cache, batch executors, conformance rules, and hk lanes",
+    "description": "Benchmarks of the Nx graph, affected, sync, cache, batch executors, conformance rules, and hk checks",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

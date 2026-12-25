@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-uxp",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin for Adobe UXP plugins: .ccx packaging, atomic per-user install, timer-free UXP Developer Tools live reload, and versioning",
+    "description": "Nx plugin for Adobe UXP plugins: .ccx packaging, atomic per-user install, timer-free UXP Developer Tools live reload, and versioning",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",

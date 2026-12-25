@@ -36,7 +36,7 @@ Shared tools and package selection belong to the workspace root.
 |  [05]   | `catalog:workers` | Patch range           | Stable Vitest releases supported by the Cloudflare pool       |
 
 - Default catalog entries pin versions. The `peers` catalog holds ranges. `catalogMode: strict` enforces catalog use on `pnpm add`
-- Aliases replaced by a workspace package use `workspace:<package>@*` while keeping original import names
+- Workspace packages replacing a published one are imported by their own name. An alias (`workspace:<package>@*`) stays only while another package imports the old name, as a published alias installs a second copy with state of its own
 - `pnpm pack` and `pnpm publish` resolve catalog and workspace specifiers for consumers
 - Runtime imports go in `dependencies`, and peers the package imports repeat in `devDependencies`
 - Packages declare as peers the consumer packages their declarations or Nx targets need

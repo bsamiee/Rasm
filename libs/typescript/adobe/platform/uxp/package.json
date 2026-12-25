@@ -29,8 +29,8 @@
         "./secure-storage": "./secure-storage.ts",
         "./serve.node": "./serve.node.ts",
         "./spectrum": "./spectrum.ts",
-        "./vite.node": "./vite.node.ts",
         "./tsconfig.base.json": "./tsconfig.base.json",
+        "./vite.node": "./vite.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

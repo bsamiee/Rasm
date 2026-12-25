@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-chrome",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin for Chrome Manifest V3 extensions: packaging, unpacked install, Developer Dashboard deploy, versioning, and Chrome Web Store publishing",
+    "description": "Nx plugin for Chrome Manifest V3 extensions: packaging, unpacked install, Developer Dashboard deploy, versioning, and Chrome Web Store publishing",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",

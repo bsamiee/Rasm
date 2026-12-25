@@ -13,7 +13,6 @@ packages:
 
 catalogMode: strict
 minimumReleaseAge: 0 # Allows pnpm to select same-day prereleases during resolution
-modulesCacheMaxAge: 0 # Reclaims orphaned packages from the modules directory on install
 saveExact: true
 verifyDepsBeforeRun: error
 virtualStoreType: global # One copy of each package per machine, linked into every checkout
@@ -66,7 +65,6 @@ catalog:
 
     '@effect/chat-discord': 4.2.2
     '@effect/chat-slack': 4.2.2
-    '@effect/chat-teams': 4.2.2
     '@effect/chat-telegram': 4.2.2
     '@effect/chat-whatsapp': 4.2.2
     dfx: 1.1.2
@@ -119,7 +117,6 @@ catalog:
     '@myriaddreamin/typst-ts-node-compiler': 0.8.0-rc4 # Typst 0.15.1 typesetting to tagged PDF, PDF/A, and PDF/UA-1 on Node
     '@neslinesli93/qpdf-wasm': 0.3.1 # qpdf linearization and structural check on Node and in browsers
     '@u1f992/gs-wasm': 0.5.0 # Ghostscript separations, trapping, and pdfwrite distilling on Node and in browsers
-    asn1js: 4.1.0 # ASN.1 structures used by the signature fixtures
     kura-pdf: 1.4.1 # PDF/X and PDF/A conversion and preflight
     kura-pdf-wasm: 1.4.1
     mupdf: 1.28.6 # PDF painted object walk and bounds
@@ -127,7 +124,7 @@ catalog:
     onnxruntime-web: 1.33.0-dev.20261112-74f861c52 # ONNX Runtime on WebAssembly and WebGPU running the PaddleOCR models in browsers and workers
     papersizes-guide: 1.1.1 # Named paper formats with their standards
     pdfjs-dist: 6.5.438
-    pdfnative: 1.9.0 # PDF/X-4 check, page boxes, printer marks
+    pdfnative: 1.9.0 # Page boxes and printer marks
     pkijs: 4.0.1 # CMS signature and RFC 3161 timestamp verification with certificate path building
     playwright-core: 1.67.0-alpha-2026-12-24 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
     ppu-paddle-ocr: 6.12.0 # PaddleOCR page orientation, layout, tables, formulas, and script readers recognizing scanned pages
@@ -249,7 +246,7 @@ catalog:
     '@csstools/selector-resolve-nested': 4.0.2 # Spec-compliant CSS Nesting selector resolution
     '@csstools/stylelint-no-invalid-at-import-rules-when-bundling': 5.0.0
     '@double-great/stylelint-a11y': 3.8.4 # Stylelint accessibility rules for focus, reduced motion, and readable typography
-    '@e18e/eslint-plugin': 0.8.1
+    '@e18e/eslint-plugin': 0.9.0-pre.0
     '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown': 4.0.0
     '@oxlint/plugins': 1.99.0
     '@projectwallace/stylelint-plugin': 1.1.1
@@ -442,7 +439,6 @@ catalogs:
         '@confluentinc/schemaregistry': ^1.11.0
         '@effect/chat-discord': ^4.2.2
         '@effect/chat-slack': ^4.2.2
-        '@effect/chat-teams': ^4.2.2
         '@effect/chat-telegram': ^4.2.2
         '@effect/chat-whatsapp': ^4.2.2
         '@effect/opentelemetry': ^4.2.2
@@ -459,7 +455,6 @@ catalogs:
         '@effect/sql-sqlite-node': ^4.2.2
         '@effect/sql-sqlite-wasm': ^4.2.2
         '@effect/ui-opentui': ^4.2.2
-        '@effect/vitest': ^4.2.2
         '@electric-sql/pglite': ^0.6.4
         '@google-cloud/storage': ^9.1.0
         '@google/model-viewer': ^4.4.0
@@ -584,10 +579,6 @@ packageExtensions:
 
 dangerouslyAllowAllBuilds: true
 permissions:
-    '@pulumi/docker':
-        build: false
-    '@pulumi/docker-build':
-        build: false
     core-js:
         build: false
     cpu-features:
