@@ -174,20 +174,21 @@ struct Displacement {
 // --- [SHADING]
 
 struct Ripple {
-    uint count;
+    shader_ripple record;
 
     auto moved(const Layer_site at, const float share) const -> half4 {
         const float2 position = at.site.position - at.site.bounds.xy;
         const auto waves = at.site.items<shader_ripple_wave>();
         const auto waved = [&](const shader_ripple_wave wave) {
             const float2 delta = position - wave.origin;
-            const float lag = metal::fast::length(delta) - wave.speed * wave.elapsed;
-            const float ring = metal::fast::exp(-metal::abs(lag) * wave.decay);
-            const auto [crest, slope] = bearing(lag * wave.frequency);
-            return ring * float3(safe_normalize(delta) * (wave.amplitude * slope), wave.crest * metal::max(crest, 0.0F));
+            const float behind = wave.speed * wave.elapsed - metal::fast::length(delta);
+            const float height = behind > 0.0F ? metal::fast::exp(-behind * wave.decay) * metal::fast::sin(behind * wave.frequency) : 0.0F;
+            return float3(safe_normalize(delta) * (-wave.amplitude * height), wave.crest * metal::max(height, 0.0F));
         };
+        const uint count = metal::min(record.count, uint(shader_ripple_wave_limit));
         const float3 ripple = fold(0U, count, 1U, float3(0.0F), [&](const uint index, const float3 sum) { return sum + waved(waves[index]); });
-        const half4 color = reframed<metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp>(at, at.site.position - ripple.xy, share);
+        const half4 color =
+            record.pinned != 0U ? reframed<metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp>(at, at.site.position - ripple.xy, share) : at.sample(at.site.position - share * ripple.xy);
         return screen_surface(color, half3(half(share * ripple.z)));
     }
 

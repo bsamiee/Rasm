@@ -151,6 +151,7 @@ Tags:
     # --- [WARPING]
 
     - { Name: shader_sort_metric, SwiftName: SortMetric, EnumKind: CFClosedEnum }
+    - { Name: shader_ripple, SwiftName: RippleRecord }
     - { Name: shader_ripple_wave, SwiftName: RippleWaveRecord }
     - { Name: shader_heat_haze, SwiftName: HeatHazeRecord }
     - { Name: shader_lens_warp, SwiftName: LensWarpRecord }
@@ -827,6 +828,7 @@ Enumerators:
     # --- [WARPING]
 
     - { Name: shader_sort_line_limit, SwiftName: PixelSortRecord.maximumLineLength }
+    - { Name: shader_ripple_wave_limit, SwiftName: RippleRecord.maximumWaveCount }
 
     # --- [COLOR]
 

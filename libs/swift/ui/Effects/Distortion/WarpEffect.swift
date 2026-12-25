@@ -1,6 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
-public import Foundation
+internal import Foundation
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
@@ -38,37 +38,7 @@ internal enum WarpFunction: String, EffectFunction {
     var moves: Bool { self != .emboss }
 }
 
-public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
-    public struct RippleWave: Hashable, Sendable {
-        fileprivate let origin: SIMD2<Float>
-        fileprivate let start: Double
-        fileprivate let amplitude: Float
-        fileprivate let frequency: Float
-        fileprivate let speed: Float
-        fileprivate let decay: Float
-        fileprivate let damping: Double
-        fileprivate let crest: Float?
-        let lifetime: Range<Double>?
-
-        public init(
-            origin: CGPoint = .zero, startTime: TimeInterval = 0, amplitude: CGFloat = 8, frequency: CGFloat = 0.08, speed: CGFloat = 240, decay: CGFloat = 0.015, damping: Double = 0.9,
-            crest: CGFloat? = nil, minimumDisplacement: CGFloat = 1 / 256
-        ) {
-            self.origin = SIMD2(Float(origin.x), Float(origin.y))
-            start = startTime
-            self.amplitude = Float(amplitude)
-            self.frequency = Float(max(0.001, frequency))
-            self.speed = Float(max(1, speed))
-            self.decay = Float(max(0, decay))
-            self.damping = damping
-            self.crest = crest.map { min(1, max(0, Float($0))) }
-            let end = startTime + log(Double(abs(self.amplitude)) / minimumDisplacement) / damping
-            lifetime =
-                startTime.isFinite && end.isFinite && end > startTime && damping > 0 && self.origin.x.isFinite && self.origin.y.isFinite && self.frequency.isFinite && self.speed.isFinite
-                    && self.decay.isFinite ? startTime..<end : nil
-        }
-    }
-
+public enum WarpEffect: DrawnEffect {
     @MemberwiseInit(.public) public struct Octaves: Hashable, Sendable {
         public var detail: Float = 2
         public var roughness: Float = 0.5
@@ -243,8 +213,6 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         case rectangularToPolar
     }
 
-    case ripple(waves: [RippleWave] = [RippleWave()])
-
     case heatVibration(
         amplitude: Varying = 0.004, cell: CGSize = CGSize(width: 0.05, height: 0.022), vertical: CGFloat = 0.35, rise: CGFloat = 0.35, evolution: CGFloat = 0.35, noise: Noise? = nil, seed: Int32 = 0)
 
@@ -281,7 +249,6 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
 
     public var drivers: EffectDriver {
         switch self {
-        case .ripple(let waves): waves.isEmpty ? [] : .clock
         case .heatVibration(let amplitude, _, _, let rise, let evolution, let noise, _):
             (amplitude.follows?.drivers ?? []).union(rise != 0 || evolution != 0 || (noise?.drift.width ?? 0) != 0 || (noise?.drift.height ?? 0) != 0 || (noise?.evolution ?? 0) != 0 ? .clock : [])
         case .waveEquation(_, let rate, _): rate != 0 ? .clock : []
@@ -289,13 +256,6 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         case .parametricDisplacement(_, let map, _, _): map?.drivers ?? []
         case .liquify: .drag
         case .lensWarp, .projectionReproject, .curvedEdgeScroll, .embossRelief, .pixelSort, .meshDeform, .twirl, .bulge, .kaleidoscope, .polar, .panorama, .affine, .cornerPin: []
-        }
-    }
-
-    internal func animationWindows(in _: CGSize, budget _: EffectBudget) -> [Range<Double>]? {
-        switch self {
-        case .ripple(let waves): waves.compactMap(\.lifetime)
-        default: nil
         }
     }
 
@@ -323,10 +283,6 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         let pixel = Float(context.pixelLength)
         let diagonal = simd_length(extent)
         switch self {
-        case .ripple(let waves):
-            let live = Self.active(waves, scale: scale, time: context.time)
-            let reach = live.reduce(0) { total, wave in total + abs(wave.amplitude) }
-            return live.isEmpty ? .unchanged : Self.drawn(.ripple, UInt32(live.count), reach: SIMD2(repeating: reach), payload: Data(elements: live))
         case .heatVibration(let amplitude, let cell, let vertical, let rise, let evolution, let noise, let seed):
             let field = (noise ?? Noise()).layout(cell: cell, rise: rise, evolution: evolution, time: context.time)
             let record = HeatHazeRecord(
@@ -435,17 +391,6 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             let record = MeshWarpRecord(offset: SIMD2(Float(offset.width), Float(offset.height)), bulge: radial, twist: Float(twist.radians) * scale)
             let expansion = (abs(record.bulge) + min(2, abs(record.twist))) * side * 0.5
             return Self.drawn(.mesh, record, reach: simd_abs(record.offset) * extent + expansion)
-        }
-    }
-
-    private static func active(_ waves: [RippleWave], scale: Float, time: Double) -> [RippleWaveRecord] {
-        waves.filter { $0.lifetime?.contains(time) == true }.suffix(Int(Wave.counts.upperBound)).map { wave in
-            let elapsed = time - wave.start
-            let attenuation = Float(exp(-elapsed * wave.damping))
-            let crest = wave.crest ?? min(1, abs(wave.amplitude) * scale / 32)
-            return RippleWaveRecord(
-                origin: wave.origin, elapsed: Float(elapsed), crest: crest * attenuation, amplitude: wave.amplitude * scale * attenuation, frequency: wave.frequency, speed: wave.speed,
-                decay: wave.decay)
         }
     }
 

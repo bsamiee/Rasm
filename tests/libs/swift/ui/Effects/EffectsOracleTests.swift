@@ -103,6 +103,23 @@ struct EffectsOracleTests {
         expectNoDifference(system, drawn.radius < 2 * drawn.sigma ? nil : CGFloat(drawn.sigma))
     }
 
+    // --- [RIPPLES]
+
+    @Test(arguments: [WarpEffect.Ripple.Style.water, .shockwave, .init(damping: 0)]) func aRippleEndsWhenItHasLeftTheView(_ style: WarpEffect.Ripple.Style) throws {
+        let size = CGSize(width: 320, height: 200)
+        let wave = WarpEffect.Ripple.Wave(style: style, origin: CGPoint(x: 160, y: 100), startTime: 2)
+        let window = try #require(WarpEffect.Ripple(waves: [wave]).animationWindows(in: size, budget: .full)?.first)
+        func strongest(after elapsed: Double) -> Double {
+            let radii = stride(from: 0, through: hypot(160, 100), by: 0.5).filter { radius in radius <= Double(style.speed) * elapsed }
+            let heights = radii.map { radius in exp(-(Double(style.speed) * elapsed - radius) / Double(style.trail)) }
+            return Double(style.amplitude) * exp(-elapsed * style.damping) * (heights.max() ?? 0)
+        }
+        let duration: Double = window.upperBound - window.lowerBound
+        expectNoDifference(window.lowerBound, 2)
+        #expect(strongest(after: duration - 0.1) > Double(style.threshold))
+        #expect(strongest(after: duration + 0.1) < Double(style.threshold))
+    }
+
     // --- [LUMINANCE]
 
     @Test func lumaHysteresisDeadband() {
