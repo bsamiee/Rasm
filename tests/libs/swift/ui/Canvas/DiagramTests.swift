@@ -185,4 +185,23 @@ struct DiagramTests {
             #expect(outward(legs[legs.count - 1], endEdge) < 0 && outward(legs[legs.count - 2], endEdge) <= 0, "to \(end)")
         }
     }
+
+    @Test func aMergeOpensALaneThatEndsWhereBothBranchesMeet() {
+        let history: [(id: String, parents: [String])] = [("merge", ["main", "topic"]), ("topic", ["root"]), ("main", ["root"]), ("root", [])]
+        let rows = LaneLayout(history, id: \.id, parents: \.parents).rows
+        expectNoDifference(rows.map(\.lane.column), [0, 1, 0, 0])
+        expectNoDifference(rows.map { $0.passing.map(\.column) }, [[], [0], [1], []])
+        expectNoDifference(rows.map { $0.parents.map(\.column) }, [[0, 1], [1], [0], []])
+        expectNoDifference(rows.map { $0.ending.map(\.column) }, [[], [], [], [1]])
+        expectNoDifference(rows.map(\.isContinued), [false, true, true, true])
+    }
+
+    @Test func aHistoryWithManyBranchesStaysInsideItsColumns() {
+        let branches = (1...500).map { id in (id: id, parents: [Int]()) }
+        let history = [(id: 0, parents: branches.map(\.id))] + branches
+        let layout = LaneLayout(history, id: \.id, parents: \.parents, maximumColumns: 8)
+        expectNoDifference(layout.rows[0].hiddenParentCount, 492)
+        expectNoDifference(layout.rows.count, 501)
+        #expect(layout.columnCount <= 9)
+    }
 }

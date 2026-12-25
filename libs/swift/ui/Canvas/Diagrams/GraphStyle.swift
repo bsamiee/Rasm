@@ -61,11 +61,20 @@ public import SwiftUI
         public var snapSwitchingDistance: CGFloat = 2
     }
 
+    @MemberwiseInit(.public) public struct Lane: Equatable, Hashable, Sendable {
+        public static let standard = Self()
+
+        public var width: CGFloat = 14
+        public var lineWidth: CGFloat = 1.5
+        public var dotDiameter: CGFloat = 8
+    }
+
     public static let standard = Self()
 
     public var node: Node = .standard
     public var edge: Edge = .standard
     public var port: Port = .standard
+    public var lane: Lane = .standard
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
