@@ -39,9 +39,9 @@ const rule = createConformanceRule<{ readonly layers: Record.ReadonlyRecord<stri
         const classified = Record.map(nodes, (node) => {
             const root = NxWorkspace.normalizeRoot(node.data.root);
             const chain = NxWorkspace.ancestorsOrSelf(root);
-            const layer = chain.find((at) => folders.includes(at));
+            const layer = chain.find((folder) => folders.includes(folder));
             const row = layer === undefined ? undefined : rows[layer];
-            const scope = row?.scoped === true ? [`scope:${chain.findLast((at) => projectRoots.has(at) && NxWorkspace.isContained(posix.relative(layer ?? '', at))) ?? root}`] : [];
+            const scope = row?.scoped === true ? [`scope:${chain.findLast((folder) => projectRoots.has(folder) && NxWorkspace.isContained(posix.relative(layer ?? '', folder))) ?? root}`] : [];
             const constraint: DepConstraint = row === undefined ? unconstrained : { sourceTag: scope[0] ?? layerTag(layer ?? ''), onlyDependOnProjectsWithTags: [...layersIn(row.dependsOn), ...scope], ...(row.notDependsOn.length > 0 && { notDependOnProjectsWithTags: layersIn(row.notDependsOn) }) };
             const tags = Array.dedupe([...(node.data.tags ?? []).filter((tag) => !RULE_TAG.test(tag)), ...(layer === undefined ? [] : [layerTag(layer)]), ...scope, ...(row === undefined ? [unconstrained.sourceTag] : [])]);
             return { node: { ...node, data: { ...node.data, tags } }, constraint, allowApps: row === undefined || row.allowApps === true };
@@ -55,7 +55,15 @@ const rule = createConformanceRule<{ readonly layers: Record.ReadonlyRecord<stri
             );
         });
         const compilerCycles = Array.dedupeWith(
-            Record.collect(edgesByOrigin, (sourceProject, [edges]) => edges.map(({ target }) => ({ sourceProject, path: Option.all([Record.get(nodes, sourceProject), Record.get(nodes, target)]).pipe(Option.map(([source, compiler]) => checkCircularPath(context.projectGraph, source, compiler).map(Struct.get('name'))), Option.getOrElse(Array.empty<string>)) })))
+            Record.collect(edgesByOrigin, (sourceProject, [edges]) =>
+                edges.map(({ target }) => ({
+                    sourceProject,
+                    path: Option.all([Record.get(nodes, sourceProject), Record.get(nodes, target)]).pipe(
+                        Option.map(([source, compiler]) => checkCircularPath(context.projectGraph, source, compiler).map(Struct.get('name'))),
+                        Option.getOrElse(Array.empty<string>),
+                    ),
+                })),
+            )
                 .flat()
                 .filter(({ path }) => path.length > 0),
             (left, right) => new Set(left.path).symmetricDifference(new Set(right.path)).size === 0,
@@ -66,7 +74,7 @@ const rule = createConformanceRule<{ readonly layers: Record.ReadonlyRecord<stri
                       .filter(({ type, target }) => !Equal.equals(type, DependencyType.implicit) && nodes[target]?.type === 'app')
                       .flatMap(({ target }) => {
                           const files = (context.fileMapCache.fileMap.projectFileMap[sourceProject] ?? []).filter(({ deps }) => deps?.some((dep) => fileDataDepTarget(dep) === target));
-                          return Array.match(files, { onEmpty: () => [{}], onNonEmpty: Array.map(Struct.pick(['file'])) }).map((held) => ({ sourceProject, ...held, message: `A dependency on an app project is forbidden (found "${target}")` }));
+                          return Array.match(files, { onEmpty: () => [{}], onNonEmpty: Array.map(Struct.pick(['file'])) }).map((evidence) => ({ sourceProject, ...evidence, message: `A dependency on an app project is forbidden (found "${target}")` }));
                       })
                 : [],
         ).flat();

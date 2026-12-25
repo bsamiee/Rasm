@@ -57,12 +57,12 @@ const globAutomaton = (pattern: string) => {
 const isExclusion = (pattern: string) => pattern.startsWith('!');
 
 const sharesPath = (left: readonly string[], right: readonly string[]): boolean => {
-    const kept = [...left, ...right].filter(isExclusion).map((pattern) => {
+    const allowedPaths = [...left, ...right].filter(isExclusion).map((pattern) => {
         const paths = DFA.fromFA(globAutomaton(pattern.slice(1)));
         paths.complement();
         return paths;
     });
-    return Array.cartesian(Array.filter(left, Predicate.not(isExclusion)), Array.filter(right, Predicate.not(isExclusion))).some(([first, second]) => !kept.reduce((shared, paths) => NFA.fromIntersection(shared, paths), NFA.fromIntersection(globAutomaton(first), globAutomaton(second))).isEmpty);
+    return Array.cartesian(Array.filter(left, Predicate.not(isExclusion)), Array.filter(right, Predicate.not(isExclusion))).some(([first, second]) => !allowedPaths.reduce((shared, paths) => NFA.fromIntersection(shared, paths), NFA.fromIntersection(globAutomaton(first), globAutomaton(second))).isEmpty);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -103,7 +103,14 @@ const rule = createConformanceRule({
                     return { ...entry, read, excluded, loads: [...depsInputs, ...projectInputs, ...depsFilesets].length > 0 };
                 });
             const configurations = targets.flatMap(({ node, target, configuration, id }) =>
-                Record.collect({ '': {}, ...configuration.configurations }, (named, options) => ({ node, configuration, id, label: createTaskId(node.name, target, named), options, outputs: getOutputsForTargetAndConfiguration({ project: node.name, target, configuration: named }, {}, node).map(resolveLinks) })),
+                Record.collect({ '': {}, ...configuration.configurations }, (configurationName, options) => ({
+                    node,
+                    configuration,
+                    id,
+                    label: createTaskId(node.name, target, configurationName),
+                    options,
+                    outputs: getOutputsForTargetAndConfiguration({ project: node.name, target, configuration: configurationName }, {}, node).map(resolveLinks),
+                })),
             );
             const writers = configurations
                 .filter(({ configuration }) => configuration.cache === true || configuration.outputs !== undefined)
@@ -125,9 +132,9 @@ const rule = createConformanceRule({
             const defaultGraph = createTaskGraph(projectGraph, {}, Array.dedupe(targets.map(({ node }) => node.name)), Array.dedupe(targets.map(Struct.get('target'))), undefined, {});
             const taskGraphs = [
                 defaultGraph,
-                ...Array.dedupe(cachedTargets.flatMap(({ configuration }) => Record.keys(configuration.configurations ?? {}))).map((named) => {
-                    const configured = cachedTargets.filter(({ configuration }) => Object.hasOwn(configuration.configurations ?? {}, named));
-                    return createTaskGraph(projectGraph, {}, Array.dedupe(configured.map(({ node }) => node.name)), Array.dedupe(configured.map(Struct.get('target'))), named, {});
+                ...Array.dedupe(cachedTargets.flatMap(({ configuration }) => Record.keys(configuration.configurations ?? {}))).map((configurationName) => {
+                    const configured = cachedTargets.filter(({ configuration }) => Object.hasOwn(configuration.configurations ?? {}, configurationName));
+                    return createTaskGraph(projectGraph, {}, Array.dedupe(configured.map(({ node }) => node.name)), Array.dedupe(configured.map(Struct.get('target'))), configurationName, {});
                 }),
             ];
             const tasks = new Map(taskGraphs.flatMap((graph) => Record.toEntries(graph.tasks)));
@@ -163,10 +170,10 @@ const rule = createConformanceRule({
             const installedPackages = new Set(Record.values(projectGraph.externalNodes ?? {}).map(({ data }) => data.packageName));
             const unhashed = hashedTasks.flatMap(({ task, files, external }) => {
                 const target = projectGraph.nodes[task.target.project]?.data.targets?.[task.target.target];
-                const named: unknown = task.target.configuration === undefined ? undefined : target?.configurations?.[task.target.configuration];
+                const configuredOptions: unknown = task.target.configuration === undefined ? undefined : target?.configurations?.[task.target.configuration];
                 const hashed = new Set(files);
                 const versions = new Set(external.map((name) => name.replace(/(?<=.)@[^\/@]+$/v, '')));
-                return Array.dedupe([...Plugin.executors({ executor: target?.executor, options: { ...target?.options, ...(Predicate.isObject(named) && named) } }), ...Option.toArray(decodePolicy(target?.metadata?.['launch'])).map(Struct.get('module'))]).flatMap((name) => {
+                return Array.dedupe([...Plugin.executors({ executor: target?.executor, options: { ...target?.options, ...(Predicate.isObject(configuredOptions) && configuredOptions) } }), ...Option.toArray(decodePolicy(target?.metadata?.['launch'])).map(Struct.get('module'))]).flatMap((name) => {
                     const { files: modules, packages } = implementations.getOrInsertComputed(name, () => Plugin.implementation({ workspaceRoot: root, specifier: name, isProject: (path) => roots.has(path) }));
                     const missing = [...modules.filter((file) => !hashed.has(file)).toSorted(), ...packages.filter((each) => installedPackages.has(each) && !versions.has('AllExternalDependencies') && !versions.has(`npm:${each}`))];
                     return missing.length === 0 ? [] : [{ sourceProject: task.target.project, message: `${task.id} runs ${name} and hashes no ${missing.join(', ')}, state every module and package it loads in its inputs` }];
@@ -189,16 +196,16 @@ const rule = createConformanceRule({
                     const { read: declaredReads = [], loads = false } = inputsByTask.get(owner) ?? {};
                     const imported = files
                         .filter((file) => owners.get(file) === task.target.project)
-                        .flatMap((file) => (generated.get(file) ?? []).filter(({ to }) => importers.get(to)?.some(({ from }) => hashed.has(from) && (loads || owners.get(from) === task.target.project)) === true).map(({ to }) => ({ read: escapeGlob(to), named: `${to} through ${file}` })));
-                    const ignoredReads = declaredReads.filter(Struct.get('ignored')).map(({ fileset }) => ({ read: resolveLinks(fileset), named: fileset }));
-                    return [...ignoredReads, ...imported].flatMap(({ read, named }) =>
+                        .flatMap((file) => (generated.get(file) ?? []).filter(({ to }) => importers.get(to)?.some(({ from }) => hashed.has(from) && (loads || owners.get(from) === task.target.project)) === true).map(({ to }) => ({ read: escapeGlob(to), label: `${to} through ${file}` })));
+                    const ignoredReads = declaredReads.filter(Struct.get('ignored')).map(({ fileset }) => ({ read: resolveLinks(fileset), label: fileset }));
+                    return [...ignoredReads, ...imported].flatMap(({ read, label }) =>
                         producersByInput
                             .getOrInsertComputed(read, () => {
                                 const folder = literalFolder(read);
                                 return Array.dedupe(writers.filter(({ base, patterns }) => (NxWorkspace.isContained(posix.relative(base, folder)) || NxWorkspace.isContained(posix.relative(folder, base))) && sharesPath(patterns, [read])).map(Struct.get('owner')));
                             })
                             .filter((producer) => producer !== owner && !upstream(task.id).has(producer))
-                            .map((producer) => ({ owner, producer, sourceProject: task.target.project, message: `${owner} reads ${named}, which ${producer} writes and no dependency of ${owner} runs, depend on ${producer}` })),
+                            .map((producer) => ({ owner, producer, sourceProject: task.target.project, message: `${owner} reads ${label}, which ${producer} writes and no dependency of ${owner} runs, depend on ${producer}` })),
                     );
                 }),
                 (first, next) => first.owner === next.owner && first.producer === next.producer,

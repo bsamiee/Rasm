@@ -2,10 +2,8 @@ import { type ConformanceViolation, createConformanceRule } from '@nx/conformanc
 import { type ExecutorContext, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
 import { createTaskId, expandDependencyConfigSyntaxSugar, normalizeDependencyConfigDefinition } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Formatter, Option, Predicate, Record, Result, Struct } from 'effect';
-import projectSchema from 'nx/schemas/project-schema.json' with { type: 'json' };
+import { Array, Formatter, Predicate, Record, Result, Struct } from 'effect';
 import { findClosestMatches } from 'nx/src/utils/string-similarity';
-import { refuseBySchema } from '#/refuse-by-schema';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -13,7 +11,6 @@ const RELEASE_PUBLISH_EXECUTORS = new Set([`${NxWorkspace.ownManifest.name}:rele
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const refuseProject = refuseBySchema(projectSchema, 'project');
 const suggest = (input: string, candidates: readonly string[]) =>
     findClosestMatches(input, candidates, 1)
         .map((name) => `, did you mean ${name}?`)
@@ -24,14 +21,12 @@ const suggest = (input: string, candidates: readonly string[]) =>
 const rule = createConformanceRule({
     name: 'targets',
     category: 'consistency',
-    description: 'Validates project schemas, executor options, explicit task dependencies, commands no executor runs, and caching of continuous tasks and release publishing.',
+    description: 'Validates executor options, explicit task dependencies, commands no executor runs, and caching of continuous tasks and release publishing.',
     implementation: ({ tree, projectGraph }) => {
         const executorContext: ExecutorContext = { root: tree.root, cwd: tree.root, isVerbose: false, projectGraph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(projectGraph), nxJsonConfiguration: readNxJson(tree) ?? {} };
-        const nodes = Record.values(projectGraph.nodes);
-        const targets = nodes.flatMap(({ name, data }) => Record.collect(data.targets ?? {}, (target, configuration) => ({ name, target, configuration })));
+        const targets = Record.values(projectGraph.nodes).flatMap(({ name, data }) => Record.collect(data.targets ?? {}, (target, configuration) => ({ name, target, configuration })));
         const targetNames = Array.dedupe(targets.map(Struct.get('target')));
         const violations: ConformanceViolation[] = [
-            ...nodes.flatMap(({ name, data }) => Option.toArray(refuseProject(data)).map((message) => ({ sourceProject: name, message }))),
             ...targets
                 .filter(({ configuration }) => configuration.executor !== undefined || configuration.command !== undefined)
                 .flatMap(({ name, target, configuration }) =>

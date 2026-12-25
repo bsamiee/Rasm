@@ -7,7 +7,7 @@ import { runRule } from '#/run-rule';
 
 const { it } = Workspace;
 
-const run = (target: Record<string, unknown> = {}) => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
+const commandTarget = (target: Record<string, unknown> = {}) => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -15,29 +15,14 @@ describe('targets', () => {
     it('checks base options that the default configuration overrides', async ({ workspace }) => {
         const parallel: unknown = expect.stringMatching(/^cli:deploy .*parallel/sv);
 
-        await expect(runRule(workspace, targetsRule, undefined, { projects: { cli: { targets: { deploy: run({ options: { command: 'echo deploy', parallel: 'yes' }, defaultConfiguration: 'preview', configurations: { preview: { parallel: true } } }) } } } })).resolves.toStrictEqual([
+        await expect(runRule(workspace, targetsRule, undefined, { projects: { cli: { targets: { deploy: commandTarget({ options: { command: 'echo deploy', parallel: 'yes' }, defaultConfiguration: 'preview', configurations: { preview: { parallel: true } } }) } } } })).resolves.toStrictEqual([
             { sourceProject: 'cli', message: parallel },
         ]);
     });
 
     it('refuses configurations and project targets that name inherited object members', async ({ workspace }) => {
         const violations = await runRule(workspace, targetsRule, undefined, {
-            projects: {
-                app: { targets: { build: run() } },
-                lib: {
-                    targets: {
-                        test: run({
-                            defaultConfiguration: 'toString',
-                            configurations: {},
-                            dependsOn: [
-                                { projects: ['app'], target: 'toString' },
-                                { projects: ['app'], target: 'build' },
-                                'app:biuld',
-                            ],
-                        }),
-                    },
-                },
-            },
+            projects: { app: { targets: { build: commandTarget() } }, lib: { targets: { test: commandTarget({ defaultConfiguration: 'toString', configurations: {}, dependsOn: [{ projects: ['app'], target: 'toString' }, { projects: ['app'], target: 'build' }, 'app:biuld'] }) } } },
         });
 
         expect(violations).toStrictEqual([
@@ -47,20 +32,14 @@ describe('targets', () => {
         ]);
     });
 
-    it('prints the value a schema refuses', async ({ workspace }) => {
-        const refused: unknown = expect.stringMatching(/^project\/targets\/build\/cache .*, found "often"$/v);
-
-        await expect(runRule(workspace, targetsRule, undefined, { projects: { lib: { targets: { build: run({ cache: 'often' }) } } } })).resolves.toStrictEqual([{ sourceProject: 'lib', message: refused }]);
-    });
-
     it('accepts absent implicit dependencies in a workspace without their targets', async ({ workspace }) => {
-        const violations = await runRule(workspace, targetsRule, undefined, { projects: { app: { targets: { codegen: run() } }, lib: { targets: { test: run({ dependsOn: ['^build-cpp', 'codegen-*', '^codegen', 'codegen', 'build', '^test', '^build'] }), build: run() } } } });
+        const violations = await runRule(workspace, targetsRule, undefined, { projects: { app: { targets: { codegen: commandTarget() } }, lib: { targets: { test: commandTarget({ dependsOn: ['^build-cpp', 'codegen-*', '^codegen', 'codegen', 'build', '^test', '^build'] }), build: commandTarget() } } } });
 
         expect(violations).toStrictEqual([]);
     });
 
     it('refuses a cached continuous target', async ({ workspace }) => {
-        await expect(runRule(workspace, targetsRule, undefined, { projects: { server: { targets: { serve: run({ continuous: true, cache: true }), live: run({ continuous: true }) } } } })).resolves.toStrictEqual([
+        await expect(runRule(workspace, targetsRule, undefined, { projects: { server: { targets: { serve: commandTarget({ continuous: true, cache: true }), live: commandTarget({ continuous: true }) } } } })).resolves.toStrictEqual([
             { sourceProject: 'server', message: 'server:serve sets both continuous: true and cache: true, drop cache on a continuous target' },
         ]);
     });
@@ -68,8 +47,8 @@ describe('targets', () => {
     it('refuses a cached release publish target found by name or by executor', async ({ workspace }) => {
         const violations = await runRule(workspace, targetsRule, undefined, {
             projects: {
-                uncached: { targets: { 'nx-release-publish': run() } },
-                named: { targets: { 'nx-release-publish': run({ cache: true }) } },
+                uncached: { targets: { 'nx-release-publish': commandTarget() } },
+                named: { targets: { 'nx-release-publish': commandTarget({ cache: true }) } },
                 custom: { targets: { publish: { executor: '@rasm/nx:release-publish', cache: true, options: { commands: ['echo ok'] } } } },
                 library: { targets: { publish: { executor: '@nx/js:release-publish', cache: true } } },
             },
@@ -90,7 +69,7 @@ describe('targets', () => {
                         base: { executor: 'nx:noop', options: { command: 'echo base' } },
                         named: { executor: 'nx:noop', configurations: { release: { commands: ['echo release'] } } },
                         check: { executor: 'nx:noop', dependsOn: [{ target: 'check--*', params: 'forward' }], configurations: { ci: {} } },
-                        'check--lint': run(),
+                        'check--lint': commandTarget(),
                     },
                 },
             },
@@ -103,10 +82,10 @@ describe('targets', () => {
         await expect(
             runRule(workspace, targetsRule, undefined, {
                 projects: {
-                    app: { targets: { codegen: { executor: 'nx:noop', inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }], dependsOn: [{ target: 'codegen-*', params: 'forward' }] }, 'codegen-cf': run(), clean: { executor: '@rasm/nx:clean', inputs: [] }, build: run() } },
+                    app: { targets: { codegen: { executor: 'nx:noop', inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }], dependsOn: [{ target: 'codegen-*', params: 'forward' }] }, 'codegen-cf': commandTarget(), clean: { executor: '@rasm/nx:clean', inputs: [] }, build: commandTarget() } },
                     lib: {
                         targets: {
-                            build: run({
+                            build: commandTarget({
                                 inputs: ['default', { externalDependencies: ['typescript'] }, { dependentTasksOutputFiles: '**/*.d.ts' }],
                                 dependsOn: ['^build', 'codegen-*', { projects: '*', target: 'clean' }, 'app:codegen-cf', { projects: ['app'], target: 'codegen-*' }],
                                 defaultConfiguration: 'watch',
