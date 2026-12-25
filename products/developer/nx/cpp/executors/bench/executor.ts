@@ -15,28 +15,28 @@ const COUNTING_FLAGS = [...ONCE, '--benchmark_min_time=16x', '--benchmark_min_wa
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const runBench = benchmarkExecutor(
+const benchExecutor = benchmarkExecutor(
     {
         description: 'Runs Release Google Benchmark executables of the workspace and of its merge base in interleaved rounds of a timed and an allocation-counting process',
         options: {
             tree: Schema.String.annotate({ description: 'Folder of the presets file, relative to the workspace root' }),
             preset: Schema.NonEmptyString.annotate({ description: 'Configure preset of the build target, which the merge-base checkout configures before its build' }),
-            minTime: executor.defaulted(Schema.Finite.check(Schema.isGreaterThan(0)), 0.1, 'Seconds each case runs in one timed process'),
-            minWarmupTime: executor.defaulted(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), 0.05, 'Seconds each case warms up in one timed process'),
+            minTime: executor.withDefault(Schema.Finite.check(Schema.isGreaterThan(0)), 0.1, 'Seconds each case runs in one timed process'),
+            minWarmupTime: executor.withDefault(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), 0.05, 'Seconds each case warms up in one timed process'),
         },
         thresholds: { instructionMinDeltaRatio: 0.01, noiseFloorNs: 0, tailRatio: 0, allocTolerance: 0.01, allocToleranceBytes: 64 },
     },
     Effect.fnUntraced(function* ({ tree, preset, minTime, minWarmupTime, __unparsed__: words }, { root, project }) {
-        const built = Effect.fnUntraced(function* (at: string) {
-            const { benchmarks } = yield* Effect.flatMap(new CMakeTree({ workspaceRoot: at, tree }).open(preset), ({ member }) => member(project));
+        const buildExecutables = Effect.fnUntraced(function* (checkout: string) {
+            const { benchmarks } = yield* Effect.flatMap(new CMakeTree({ workspaceRoot: checkout, tree }).open(preset), ({ member }) => member(project));
             return Record.fromIterableWith(benchmarks, (executable) => [basename(executable).replace(/\.exe$/iv, ''), executable]);
         }, Effect.scoped);
         const missing = (expected: string) => () => BenchmarkError.of({ _tag: 'Missing', expected }, project.name);
-        const executables = yield* Effect.map(built(root), Record.keys).pipe(Effect.filterOrFail(Array.isArrayNonEmpty, missing(`Google Benchmark executables of preset ${preset}`)));
-        const prepare = Effect.fnUntraced(function* ({ root: at, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }, suite: string) {
-            const executable = yield* Effect.flatMap(built(at), (paths) => Effect.fromNullishOr(paths[suite])).pipe(Effect.mapError(missing(`executable ${suite} in ${at}`)));
+        const executables = yield* Effect.map(buildExecutables(root), Record.keys).pipe(Effect.filterOrFail(Array.isArrayNonEmpty, missing(`Google Benchmark executables of preset ${preset}`)));
+        const prepare = Effect.fnUntraced(function* ({ root: checkout, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }, suite: string) {
+            const executable = yield* Effect.flatMap(buildExecutables(checkout), (paths) => Effect.fromNullishOr(paths[suite])).pipe(Effect.mapError(missing(`executable ${suite} in ${checkout}`)));
             const measure = Effect.fnUntraced(function* (report: string, flags: readonly string[], counting: Record.ReadonlyRecord<string, string> = {}) {
-                yield* runProcess([executable, ...words, ...flags, `--benchmark_out=${report}`, '--benchmark_out_format=json'], { cwd: at, env: { ...environment, ...counting } });
+                yield* runProcess([executable, ...words, ...flags, `--benchmark_out=${report}`, '--benchmark_out_format=json'], { cwd: checkout, env: { ...environment, ...counting } });
                 return yield* NxWorkspace.decodeFile(GoogleBenchmark.Json, report);
             });
             return Effect.fnUntraced(function* ({ folder }: { readonly folder: string }) {
@@ -60,4 +60,4 @@ const runBench = benchmarkExecutor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { runBench };
+export { benchExecutor };

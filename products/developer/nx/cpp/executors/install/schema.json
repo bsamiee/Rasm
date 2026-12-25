@@ -4,7 +4,7 @@
     "type": "object",
     "properties": {
         "tree": { "type": "string", "description": "Folder of the presets file, relative to the workspace root" },
-        "preset": {
+        "step": {
             "type": "object",
             "properties": { "configure": { "type": "string", "description": "Configure preset run first" }, "build": { "type": "array", "minItems": 1, "description": "cmake --build preset or folder for the targets of the project", "items": { "type": "string" } } },
             "required": ["configure"],
@@ -13,7 +13,7 @@
         },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["tree", "preset"],
+    "required": ["tree", "step"],
     "additionalProperties": true,
-    "description": "Builds a project and installs its build folder, replacing each installed file whole"
+    "description": "Builds a project and installs its build folder, replacing each installed file whole and removing those an earlier install of the same prefix wrote and no project installs any more"
 }

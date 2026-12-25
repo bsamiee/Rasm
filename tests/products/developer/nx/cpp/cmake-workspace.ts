@@ -9,7 +9,12 @@ const configure =
     (workspace: Workspace) =>
     (
         files: Readonly<Record<string, string>>,
-        { presets = { default: {} }, stated = {}, folder = '.', options }: { readonly presets?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; readonly stated?: Readonly<Record<string, unknown>>; readonly folder?: string; readonly options?: Parameters<NonNullable<typeof cpp.createNodes>[1]>[1] } = {},
+        {
+            presets = { default: {} },
+            overrides = {},
+            folder = '.',
+            options,
+        }: { readonly presets?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; readonly overrides?: Readonly<Record<string, unknown>>; readonly folder?: string; readonly options?: Parameters<NonNullable<typeof cpp.createNodes>[1]>[1] } = {},
     ) => {
         const stepped = Record.keys(presets).map((name) => ({ name, configurePreset: name }));
         const document = {
@@ -18,7 +23,7 @@ const configure =
             buildPresets: stepped,
             testPresets: stepped,
             workflowPresets: Record.keys(presets).map((name) => ({ name, steps: ['configure', 'build', 'test'].map((type) => ({ type, name })) })),
-            ...stated,
+            ...overrides,
         };
         return workspace.write(Record.mapKeys({ 'CMakePresets.json': Formatter.formatJson(document), ...files }, (file) => posix.join(folder, file))).graph(cpp, options);
     };

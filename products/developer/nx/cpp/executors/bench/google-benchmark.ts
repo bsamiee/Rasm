@@ -54,7 +54,7 @@ class GoogleBenchmark extends Data.Class<{ readonly measurement: Measured; reado
             decode: SchemaGetter.transform(({ benchmarks, context = {} }) => {
                 const { counting_environment: countingEnvironment = {}, counting, ...facts } = context;
                 const runs = benchmarks.filter((run) => run.error_occurred === true || run.skipped === true || run.run_type !== 'aggregate');
-                const classes: typeof Classes.Type = { ...RATES, ...Record.fromEntries(Object.values(facts).flatMap((held) => (typeof held === 'object' ? Record.toEntries(held) : []))) };
+                const classes: typeof Classes.Type = { ...RATES, ...Record.fromEntries(Object.values(facts).flatMap((fact) => (typeof fact === 'object' ? Record.toEntries(fact) : []))) };
                 const pCoreRatios = runs.filter(({ invalid = 0 }) => invalid === 0).flatMap((run) => Array.fromNullishOr(run.p_core_ratio));
                 const runtimeFlags = RUNTIME_FLAGS.flatMap((key) => Array.fromNullishOr(facts[key]).map((value) => `${key}=${value}`));
                 const host = {
@@ -67,7 +67,7 @@ class GoogleBenchmark extends Data.Class<{ readonly measurement: Measured; reado
                 };
                 const distortions = Record.collect(DISTORTIONS, (key, distorting) => Array.fromNullishOr(facts[key]).flatMap((value) => (distorting.has(value) ? [`${key}=${value}`] : []))).flat();
                 const cases = Array.groupBy(runs, (run) => run.run_name ?? run.name);
-                return new GoogleBenchmark({ measurement: { host, benchmarks: Record.collect(cases, (name, held) => measured(name, held, classes)) }, distortions, countingEnvironment, isCounting: counting === 'true' });
+                return new GoogleBenchmark({ measurement: { host, benchmarks: Record.collect(cases, (name, caseRuns) => measured(name, caseRuns, classes)) }, distortions, countingEnvironment, isCounting: counting === 'true' });
             }),
             encode: SchemaGetter.forbidden(() => 'a measurement keeps no Google Benchmark report'),
         }),
@@ -78,8 +78,8 @@ class GoogleBenchmark extends Data.Class<{ readonly measurement: Measured; reado
         return {
             ...this.measurement,
             benchmarks: this.measurement.benchmarks.map((entry) => {
-                const held: Measured['benchmarks'][number] = cases[entry.name] ?? { name: entry.name, metrics: {}, error: 'the counting process skipped it' };
-                const { metrics, digest = entry.digest, error = Record.isEmptyReadonlyRecord(held.metrics) ? 'the counting process recorded no metrics' : undefined, notes } = held;
+                const countedCase: Measured['benchmarks'][number] = cases[entry.name] ?? { name: entry.name, metrics: {}, error: 'the counting process skipped it' };
+                const { metrics, digest = entry.digest, error = Record.isEmptyReadonlyRecord(countedCase.metrics) ? 'the counting process recorded no metrics' : undefined, notes } = countedCase;
                 const counts = Record.filter(metrics, (series, metric) => !Suite.isTiming(metric, series));
                 const errors = Array.dedupe([...Array.fromNullishOr(entry.error), ...Array.fromNullishOr(error), ...(digest === entry.digest || entry.digest === undefined ? [] : ['workload digest differs between timing and counting processes'])]);
                 return { ...Struct.omit(entry, ['notes']), ...(notes !== undefined && { notes }), metrics: { ...counts, ...entry.metrics }, ...(errors.length > 0 && { error: errors.join(', ') }) };
@@ -107,16 +107,16 @@ const allocationNotes = (runs: Array.NonEmptyReadonlyArray<typeof Run.Type>): re
 const measured = (name: string, runs: Array.NonEmptyReadonlyArray<typeof Run.Type>, classes: typeof Classes.Type): Measured['benchmarks'][number] => {
     const [{ time_unit: unit = 'ns', oracle }] = runs;
     const times: Record.ReadonlyRecord<string, string> = { cpu_time: 'cpu_ns', real_time: name.split('/').includes('manual_time') ? 'gpu_ns' : 'wall_ns' };
-    const known: typeof Classes.Type = { ...classes, ...Record.fromIterableWith(Object.values(times), (metric) => [metric, { unit }]) };
+    const metricClasses: typeof Classes.Type = { ...classes, ...Record.fromIterableWith(Object.values(times), (metric) => [metric, { unit }]) };
     const fault = runs.find((run) => run.error_occurred === true || run.skipped === true);
     const readings = runs.flatMap((run) => Object.entries(run).flatMap(([field, value]) => (isFiniteNumber(value) && !RUN_FIELDS.has(field) ? [{ metric: times[field] ?? field, value, thrown: (run.invalid ?? 0) !== 0 }] : [])));
     const [series, unclassified] = Array.partition(Record.toEntries(Array.groupBy(readings, Struct.get('metric'))), ([metric, all]) => {
-        const held = known[metric] ?? Record.toEntries(known).find(([pattern]) => matchesGlob(metric, pattern))?.[1];
-        return held === undefined ? Result.fail(metric) : Result.succeed({ metric, held, kept: all.filter(({ thrown }) => !thrown || !Suite.isTiming(metric, held)), complete: all.length === runs.length || all.some(Struct.get('thrown')) });
+        const metricClass = metricClasses[metric] ?? Record.toEntries(metricClasses).find(([pattern]) => matchesGlob(metric, pattern))?.[1];
+        return metricClass === undefined ? Result.fail(metric) : Result.succeed({ metric, metricClass, validReadings: all.filter(({ thrown }) => !thrown || !Suite.isTiming(metric, metricClass)), complete: all.length === runs.length || all.some(Struct.get('thrown')) });
     });
     const uneven = series.filter(({ complete }) => !complete).map(Struct.get('metric'));
     const errors = [...(unclassified.length === 0 ? [] : [`unclassified counter ${unclassified.join(', ')}`]), ...(uneven.length === 0 ? [] : [`incomplete repetitions for ${uneven.join(', ')}`])];
-    const metrics = Record.fromEntries(series.flatMap(({ metric, held, kept }) => Array.match(kept, { onEmpty: () => [], onNonEmpty: (values) => [[metric, { ...held, samples: Array.map(values, Struct.get('value')) }] as const] })));
+    const metrics = Record.fromEntries(series.flatMap(({ metric, metricClass, validReadings }) => Array.match(validReadings, { onEmpty: () => [], onNonEmpty: (values) => [[metric, { ...metricClass, samples: Array.map(values, Struct.get('value')) }] as const] })));
     const notes = allocationNotes(runs);
     return {
         name,

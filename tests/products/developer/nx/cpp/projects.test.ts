@@ -2,11 +2,11 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { chdir, cwd, platform } from 'node:process';
 import cpp from '@rasm/nx-cpp';
-import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
+import { cmakeExecutor } from '@rasm/nx-cpp/executors/cmake/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Array, Formatter, Order, Record, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/tree';
+import { test } from '#/cmake-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -38,21 +38,21 @@ describe('projects', () => {
 
     test('holds the same projects, targets and edges before a configure, after it and with no cmake on PATH', async ({ workspace, graphed }) => {
         const before = await graphed(TREE);
-        await workspace.execute(runCmake, { graph: before, project: 'kit', target: 'configure' });
+        await workspace.execute(cmakeExecutor, { graph: before, project: 'kit', target: 'configure' });
         const after = await workspace.graph(cpp);
         workspace.commands({}, { path: '' });
 
-        const served = await workspace.graph(cpp);
+        const withoutCmake = await workspace.graph(cpp);
 
         expect(existsSync(join(workspace.root, 'build/default/build.ninja'))).toBe(true);
-        expect([after, served].map(({ nodes, dependencies }) => [nodes, dependencies])).toStrictEqual(globalThis.Array.from({ length: 2 }, () => [before.nodes, before.dependencies]));
+        expect([after, withoutCmake].map(({ nodes, dependencies }) => [nodes, dependencies])).toStrictEqual(Array.replicate([before.nodes, before.dependencies], 2));
     });
 
     test.for([
-        { stated: 'a literal', lists: { 'nested/CMakeLists.txt': 'project(kit LANGUAGES CXX)\n' }, names: ['kit'] },
-        { stated: 'a variable', lists: { 'nested/CMakeLists.txt': 'project(${named} LANGUAGES CXX)\n' }, names: ['nested'] },
-        { stated: 'no list file', lists: {}, names: [] },
-    ])('names a tree $names where its project() call takes $stated', async ({ lists, names }, { workspace }) => {
+        { argument: 'a literal', lists: { 'nested/CMakeLists.txt': 'project(kit LANGUAGES CXX)\n' }, names: ['kit'] },
+        { argument: 'a variable', lists: { 'nested/CMakeLists.txt': 'project(${named} LANGUAGES CXX)\n' }, names: ['nested'] },
+        { argument: 'no list file', lists: {}, names: [] },
+    ])('names a tree $names where its project() call takes $argument', async ({ lists, names }, { workspace }) => {
         const { nodes } = await workspace.write({ 'nested/CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'default', ...BINARY }] }), ...lists }).graph(cpp);
 
         expect(Record.keys(nodes)).toStrictEqual(names);
@@ -60,7 +60,7 @@ describe('projects', () => {
 
     test('keeps every project after cmake refuses a list file', async ({ workspace, graphed }) => {
         const graph = await graphed({ ...TREE, 'libs/tool/CMakeLists.txt': `${TREE['libs/tool/CMakeLists.txt']}message(FATAL_ERROR "refused")\n` });
-        const { success, result } = await workspace.execute(runCmake, { graph, project: 'core', target: 'build' });
+        const { success, result } = await workspace.execute(cmakeExecutor, { graph, project: 'core', target: 'build' });
 
         const { nodes } = await workspace.graph(cpp);
 
@@ -98,7 +98,7 @@ describe('platforms', () => {
             platforms: undefined,
         },
     ])('limits a project to $platforms where $case', async ({ configurePresets, platforms }, { graphed }) => {
-        const { nodes } = await graphed(TREE, { stated: { configurePresets, buildPresets: [], testPresets: [], workflowPresets: [] } });
+        const { nodes } = await graphed(TREE, { overrides: { configurePresets, buildPresets: [], testPresets: [], workflowPresets: [] } });
 
         expect(nodes['core']?.data.metadata?.['platforms']).toStrictEqual(platforms);
     });
@@ -106,16 +106,16 @@ describe('platforms', () => {
     const elsewhere = platform === 'win32' ? 'linux' : 'win32';
 
     test.for([
-        { condition: `${FLAGS[platform]}`, platforms: [platform], kept: false },
-        { condition: `${FLAGS[elsewhere]} AND NOT EXAMPLES`, platforms: [elsewhere], kept: true },
-        { condition: `NOT ${FLAGS[platform]}`, platforms: Record.keys(FLAGS).filter((name) => name !== platform), kept: true },
-        { condition: `${FLAGS[elsewhere]} OR EXAMPLES`, platforms: undefined, kept: false },
-    ])('holds the build of a project listed under if($condition) as a row this system ends: $kept', async ({ condition, platforms, kept }, { graphed }) => {
+        { condition: `${FLAGS[platform]}`, platforms: [platform], isForeign: false },
+        { condition: `${FLAGS[elsewhere]} AND NOT EXAMPLES`, platforms: [elsewhere], isForeign: true },
+        { condition: `NOT ${FLAGS[platform]}`, platforms: Record.keys(FLAGS).filter((name) => name !== platform), isForeign: true },
+        { condition: `${FLAGS[elsewhere]} OR EXAMPLES`, platforms: undefined, isForeign: false },
+    ])('holds the build of a project listed under if($condition) as a row this system ends: $isForeign', async ({ condition, platforms, isForeign }, { graphed }) => {
         const { nodes } = await graphed({ ...TREE, 'CMakeLists.txt': `cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nif(${condition})\n    add_subdirectory(libs/core)\nendif()\n` });
 
         const build = nodes['core']?.data.targets?.['build'];
 
-        expect([nodes['core']?.data.metadata?.['platforms'], build?.cache === false && build.inputs?.length === 0]).toStrictEqual([platforms, kept]);
+        expect([nodes['core']?.data.metadata?.['platforms'], build?.cache === false && build.inputs?.length === 0]).toStrictEqual([platforms, isForeign]);
     });
 });
 
@@ -168,11 +168,11 @@ describe('vcpkg overlay ports', () => {
     });
 
     test.for([
-        { stated: 'the manifest', cacheVariables: {}, manifest: { configuration: { 'overlay-ports': ['ports'] } }, environment: false },
-        { stated: 'the vcpkg-configuration of the manifest', cacheVariables: {}, manifest: { 'vcpkg-configuration': { 'overlay-ports': ['ports'] } }, environment: false },
-        { stated: 'the cache variable VCPKG_OVERLAY_PORTS', cacheVariables: { VCPKG_OVERLAY_PORTS: '${sourceDir}/ports' }, manifest: {}, environment: false },
-        { stated: 'the environment variable VCPKG_OVERLAY_PORTS', cacheVariables: {}, manifest: {}, environment: true },
-    ])('are projects, stated by $stated, that own the files vcpkg installs for them and the targets others link', async ({ cacheVariables, manifest, environment }, { workspace, graphed }) => {
+        { source: 'the manifest', cacheVariables: {}, manifest: { configuration: { 'overlay-ports': ['ports'] } }, environment: false },
+        { source: 'the vcpkg-configuration of the manifest', cacheVariables: {}, manifest: { 'vcpkg-configuration': { 'overlay-ports': ['ports'] } }, environment: false },
+        { source: 'the cache variable VCPKG_OVERLAY_PORTS', cacheVariables: { VCPKG_OVERLAY_PORTS: '${sourceDir}/ports' }, manifest: {}, environment: false },
+        { source: 'the environment variable VCPKG_OVERLAY_PORTS', cacheVariables: {}, manifest: {}, environment: true },
+    ])('are projects, stated by $source, that own the files vcpkg installs for them and the targets others link', async ({ cacheVariables, manifest, environment }, { workspace, graphed }) => {
         vi.stubEnv('VCPKG_OVERLAY_PORTS', environment ? join(workspace.root, 'ports') : undefined);
 
         const graph = await graphed(
@@ -187,10 +187,10 @@ describe('vcpkg overlay ports', () => {
                 'ports/one-port/portfile.cmake':
                     'file(INSTALL "${CMAKE_CURRENT_LIST_DIR}/one.h" DESTINATION "${CURRENT_PACKAGES_DIR}/include")\nfile(INSTALL "${CMAKE_CURRENT_LIST_DIR}/one-port-config.cmake" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")\nfile(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/copyright" "public domain\\n")\n',
             },
-            { stated: { configurePresets: [{ name: 'default', ...BINARY, toolchainFile: '$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake', cacheVariables: { VCPKG_INSTALL_OPTIONS: '--x-buildtrees-root=${sourceDir}/build/vcpkg/trees;--x-packages-root=${sourceDir}/build/vcpkg/packages', ...cacheVariables } }] } },
+            { overrides: { configurePresets: [{ name: 'default', ...BINARY, toolchainFile: '$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake', cacheVariables: { VCPKG_INSTALL_OPTIONS: '--x-buildtrees-root=${sourceDir}/build/vcpkg/trees;--x-packages-root=${sourceDir}/build/vcpkg/packages', ...cacheVariables } }] } },
         );
 
-        const { success } = await workspace.execute(runCmake, { graph, project: 'app', target: 'build' });
+        const { success } = await workspace.execute(cmakeExecutor, { graph, project: 'app', target: 'build' });
 
         expect(graph.nodes['one-port']?.data.root).toBe('ports/one-port');
         expect(graph.dependencies['app']).toStrictEqual([{ source: 'app', target: 'one-port', type: 'static' }]);
@@ -198,41 +198,41 @@ describe('vcpkg overlay ports', () => {
     });
 
     test.for([
-        { stated: platform === 'darwin' ? 'osx & arm64' : '!osx', built: true },
-        { stated: platform === 'win32' ? 'osx & arm64' : 'windows & arm64', built: false },
-        { stated: 'xbox | (windows & !uwp)', built: true },
-    ])('runs the build of a port under platform $stated here: $built', async ({ stated, built }, { graphed }) => {
+        { supports: platform === 'darwin' ? 'osx & arm64' : '!osx', isBuilt: true },
+        { supports: platform === 'win32' ? 'osx & arm64' : 'windows & arm64', isBuilt: false },
+        { supports: 'xbox | (windows & !uwp)', isBuilt: true },
+    ])('runs the build of a port under platform $supports here: $isBuilt', async ({ supports, isBuilt }, { graphed }) => {
         const { nodes } = await graphed(
             {
                 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\n',
-                'vcpkg.json': Formatter.formatJson({ name: 'kit', dependencies: [{ name: 'one-port', platform: stated }], configuration: { 'overlay-ports': ['ports'] } }),
+                'vcpkg.json': Formatter.formatJson({ name: 'kit', dependencies: [{ name: 'one-port', platform: supports }], configuration: { 'overlay-ports': ['ports'] } }),
                 'ports/one-port/vcpkg.json': '{ "name": "one-port", "version": "1.0.0" }',
                 'ports/one-port/portfile.cmake': '',
             },
-            { stated: { configurePresets: [{ name: 'default', ...BINARY, toolchainFile: '$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake' }] } },
+            { overrides: { configurePresets: [{ name: 'default', ...BINARY, toolchainFile: '$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake' }] } },
         );
 
         const build = nodes['one-port']?.data.targets?.['build'];
 
-        expect(build !== undefined && build.cache !== false).toBe(built);
+        expect(build !== undefined && build.cache !== false).toBe(isBuilt);
     });
 });
 
 describe('build folders', () => {
     test('take each value of a variable, and go with a preset no presets file states any more', async ({ workspace, graphed }) => {
         const variant = { name: 'variant', generator: 'Ninja', binaryDir: '${sourceDir}/build/$env{VARIANT}' };
-        const built = async (value: string, configuration: string, configurePresets: readonly object[]) => {
+        const configureVariant = async (value: string, configuration: string, configurePresets: readonly object[]) => {
             vi.stubEnv('VARIANT', value);
-            await workspace.execute(runCmake, { graph: await graphed(TREE, { stated: { configurePresets, buildPresets: [], testPresets: [], workflowPresets: [] } }), project: 'kit', target: 'configure', configuration });
+            await workspace.execute(cmakeExecutor, { graph: await graphed(TREE, { overrides: { configurePresets, buildPresets: [], testPresets: [], workflowPresets: [] } }), project: 'kit', target: 'configure', configuration });
             return readdirSync(join(workspace.root, 'build')).toSorted();
         };
-        const stated = [variant, { name: 'dropped', ...BINARY }];
+        const presets = [variant, { name: 'dropped', ...BINARY }];
 
-        const dropped = await built('one', 'dropped', stated);
-        const first = await built('one', 'variant', stated);
-        const second = await built('two', 'variant', [variant]);
+        const initial = await configureVariant('one', 'dropped', presets);
+        const first = await configureVariant('one', 'variant', presets);
+        const second = await configureVariant('two', 'variant', [variant]);
 
-        expect([dropped, first, second]).toStrictEqual([['dropped'], ['dropped', 'one'], ['one', 'two']]);
+        expect([initial, first, second]).toStrictEqual([['dropped'], ['dropped', 'one'], ['one', 'two']]);
     });
 });
 

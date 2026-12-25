@@ -10,10 +10,10 @@ import { CMakeTree } from '#/cmake-tree';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const runCmake = executor.batch(
+const cmakeExecutor = executor.batch(
     Schema.Struct({
         tree: Schema.String.annotate({ description: 'Folder of the presets file, relative to the workspace root' }),
-        presets: Schema.Array(CMakeTree.PresetStep).check(Schema.isMinLength(1)).annotate({ description: 'Configure presets (and optional cmake --build arguments) run for this target' }),
+        steps: Schema.Array(CMakeTree.PresetStep).check(Schema.isMinLength(1)).annotate({ description: 'Configure presets (and optional cmake --build arguments) run for this target' }),
         commands: Schema.NonEmptyArray(Schema.String).pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Argument lists run in order after each preset configure and optional build' }),
         outputs: executor.outputs,
     }).annotate({ description: 'Configures CMake presets, builds the targets of batched projects sharing a tree, preset, and arguments in one cmake --build, applies the clang-tidy fixes a built preset exports, and runs follow-up commands' }),
@@ -25,13 +25,13 @@ const runCmake = executor.batch(
             tasks.flatMap((task) => required(task).map((dependency) => [dependency, task] as const)),
         )
             .topo()
-            .flatMap((task) => task.options.presets.map((step) => ({ task, step, commands: task.options.commands ?? [], exit: Deferred.makeUnsafe<string, Error | readonly Error[]>() })));
+            .flatMap((task) => task.options.steps.map((step) => ({ task, step, commands: task.options.commands ?? [], exit: Deferred.makeUnsafe<string, Error | readonly Error[]>() })));
         const shared = ({ task: { options, launch }, step, commands }: (typeof steps)[number]) => [options.tree, step, options.__unparsed__, launch.channels, commands.length > 0];
         const groups = Array.reduce(steps, Array.empty<Array.NonEmptyArray<(typeof steps)[number]>>(), (grouped, unit) => {
             const after = grouped.findLastIndex((group) => group.some(({ task }) => required(unit.task).includes(task)));
             const first = unit.step.build === undefined || unit.commands.length > 0 ? after + 1 : after;
-            const at = grouped.findIndex((group, index) => index >= first && Equal.equals(shared(Array.headNonEmpty(group)), shared(unit)));
-            return Option.getOrElse(Array.modify(grouped, at, Array.append(unit)), () => [...grouped, Array.of(unit)]);
+            const groupIndex = grouped.findIndex((group, index) => index >= first && Equal.equals(shared(Array.headNonEmpty(group)), shared(unit)));
+            return Option.getOrElse(Array.modify(grouped, groupIndex, Array.append(unit)), () => [...grouped, Array.of(unit)]);
         });
         const settle = ({ exit }: (typeof steps)[number], ended: Exit.Exit<string, Error | readonly Error[]>) => Deferred.done(exit, ended);
         const perform = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<(typeof steps)[number]>, { configure, build }: (typeof steps)[number]['step'], { tree, __unparsed__: words }: (typeof tasks)[number]['options']) {
@@ -53,9 +53,9 @@ const runCmake = executor.batch(
                 members,
                 (member) => {
                     const { task, commands, fixesDirs } = member;
-                    const invoke = ([program, ...args]: (typeof commands)[number], index: number) => Effect.map(runProcess([program, ...args, ...(index < commands.length - 1 ? [] : words)], configured.shell), ({ stdout, stderr }) => stdout + stderr);
+                    const invoke = ([program, ...args]: (typeof commands)[number], index: number) => Effect.map(runProcess([program, ...args, ...(index < commands.length - 1 ? [] : words)], configured.commandOptions), ({ stdout, stderr }) => stdout + stderr);
                     const applied = Effect.filter(fixesDirs, (dir) => fs.exists(dir)).pipe(
-                        Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => runProcess(['clang-apply-replacements', '--format', '--style=file', dir, ...(commands.length > 0 ? [] : words)], { ...configured.shell, cwd: join(root, task.project.data.root) }))),
+                        Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => runProcess(['clang-apply-replacements', '--format', '--style=file', dir, ...(commands.length > 0 ? [] : words)], { ...configured.commandOptions, cwd: join(root, task.project.data.root) }))),
                         Effect.map(Array.map(({ stdout, stderr }) => stdout + stderr)),
                     );
                     return (outcomes.get(member) ?? Exit.succeed('')).pipe(
@@ -115,4 +115,4 @@ const runCmake = executor.batch(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { runCmake };
+export { cmakeExecutor };

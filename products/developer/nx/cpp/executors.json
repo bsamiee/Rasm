@@ -1,13 +1,17 @@
 {
     "executors": {
         "cmake": {
-            "implementation": "./dist/executors/cmake/executor#runCmake",
-            "batchImplementation": "./dist/executors/cmake/executor#runCmake",
+            "implementation": "./dist/executors/cmake/executor#cmakeExecutor",
+            "batchImplementation": "./dist/executors/cmake/executor#cmakeExecutor",
             "preferBatch": true,
             "schema": "./executors/cmake/schema.json",
             "description": "Configures CMake presets, builds the targets of batched projects sharing a tree, preset, and arguments in one cmake --build, applies the clang-tidy fixes a built preset exports, and runs follow-up commands"
         },
-        "install": { "implementation": "./dist/executors/install/executor#runInstall", "schema": "./executors/install/schema.json", "description": "Builds a project and installs its build folder, replacing each installed file whole" },
-        "bench": { "implementation": "./dist/executors/bench/executor#runBench", "schema": "./executors/bench/schema.json", "description": "Runs Release Google Benchmark executables of the workspace and of its merge base in interleaved rounds of a timed and an allocation-counting process" }
+        "install": {
+            "implementation": "./dist/executors/install/executor#installExecutor",
+            "schema": "./executors/install/schema.json",
+            "description": "Builds a project and installs its build folder, replacing each installed file whole and removing those an earlier install of the same prefix wrote and no project installs any more"
+        },
+        "bench": { "implementation": "./dist/executors/bench/executor#benchExecutor", "schema": "./executors/bench/schema.json", "description": "Runs Release Google Benchmark executables of the workspace and of its merge base in interleaved rounds of a timed and an allocation-counting process" }
     }
 }
