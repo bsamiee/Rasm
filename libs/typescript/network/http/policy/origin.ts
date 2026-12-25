@@ -19,7 +19,7 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
 
     static readonly layerConfig = (policy: Config.Config<OriginPolicy>): Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter | HttpRouter.Request<'GlobalError', HttpError>> => policy.pipe(Effect.map(OriginPolicy.layer), Layer.unwrap);
 
-    readonly #trusted: ReadonlySet<string> = new Set(this.trustedOrigins.map(originOf));
+    readonly #canonicalOrigins: ReadonlySet<string> = new Set(this.trustedOrigins.map(originOf));
 
     readonly #safe: ReadonlySet<string> = new Set(this.safeMethods);
 
@@ -48,7 +48,7 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
     }
 
     #admit({ target, origin, site }: Effect.Success<typeof received>, isOwn: boolean) {
-        return isOwn || Option.exists(origin, (value) => this.#trusted.has(originOf(value))) ? Effect.void : HttpError.of({ _tag: 'Origin', ...Record.getSomes({ origin, site }) }, target);
+        return isOwn || Option.exists(origin, (value) => this.#canonicalOrigins.has(originOf(value))) ? Effect.void : HttpError.of({ _tag: 'Origin', ...Record.getSomes({ origin, site }) }, target);
     }
 }
 

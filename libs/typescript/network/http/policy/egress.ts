@@ -53,26 +53,30 @@ class EgressPolicy extends Schema.Class<EgressPolicy, { readonly brand: unique s
     readonly #travelling: readonly string[] = this.crossOriginHeaders.map(String.toLowerCase);
 
     checkAddress(address: NetAddress.IpAddress, subject: string = NetAddress.formatIp(address)): Result.Result<NetAddress.IpAddress, HttpError> {
-        const held = NetAddress.toCanonical(address);
-        const holder = (networks: EgressPolicy['blockedNetworks']) => Array.findFirst(networks, (network) => IpNetwork.contains(network, held) || IpNetwork.contains(network, address));
+        const canonicalAddress = NetAddress.toCanonical(address);
+        const holder = (networks: EgressPolicy['blockedNetworks']) => Array.findFirst(networks, (network) => IpNetwork.contains(network, canonicalAddress) || IpNetwork.contains(network, address));
         return holder(this.blockedNetworks).pipe(
             Option.map(IpNetwork.format),
-            Option.orElse(() => Option.liftPredicate(rangeOf(held), (range) => range !== 'unicast' && !this.allowPrivate && Option.isNone(holder(this.allowedNetworks)))),
-            Option.match({ onNone: () => Result.succeed(address), onSome: (range) => Result.fail(HttpError.of({ _tag: 'Address', address: NetAddress.formatIp(held), range }, subject)) }),
+            Option.orElse(() => Option.liftPredicate(rangeOf(canonicalAddress), (range) => range !== 'unicast' && !this.allowPrivate && Option.isNone(holder(this.allowedNetworks)))),
+            Option.match({ onNone: () => Result.succeed(address), onSome: (range) => Result.fail(HttpError.of({ _tag: 'Address', address: NetAddress.formatIp(canonicalAddress), range }, subject)) }),
         );
     }
 
     check(url: URL): Result.Result<URL, HttpError> {
-        const refused = (reason: HttpError['reason']) => () => HttpError.of(reason, url.host);
+        const toHttpError = (reason: HttpError['reason']) => () => HttpError.of(reason, url.host);
         return Result.gen(this, function* () {
-            yield* Result.liftPredicate(url.protocol, (protocol) => this.#protocols.has(protocol), refused({ _tag: 'Protocol', protocol: url.protocol }));
+            yield* Result.liftPredicate(url.protocol, (protocol) => this.#protocols.has(protocol), toHttpError({ _tag: 'Protocol', protocol: url.protocol }));
             const target = yield* HostPattern.locate(url).pipe(
                 Result.filterOrFail(({ host }) => host !== '.', Function.constVoid),
-                Result.mapError(refused({ _tag: 'Host', host: url.hostname })),
+                Result.mapError(toHttpError({ _tag: 'Host', host: url.hostname })),
             );
-            yield* Result.liftPredicate(`${url.username}${url.password}`, String.isEmpty, refused({ _tag: 'Credentials' }));
-            yield* Result.liftPredicate(target.port, (port) => this.ports?.includes(port) ?? port !== 0, refused({ _tag: 'Port', port: target.port }));
-            yield* Result.liftPredicate(HostPattern.canonical(target.host), (name) => this.#hosts?.some((pattern) => pattern.matches(target)) ?? (this.allowPrivate || !reservedNames.test(name)), (host) => HttpError.of({ _tag: 'Host', host }, url.host));
+            yield* Result.liftPredicate(`${url.username}${url.password}`, String.isEmpty, toHttpError({ _tag: 'Credentials' }));
+            yield* Result.liftPredicate(target.port, (port) => this.ports?.includes(port) ?? port !== 0, toHttpError({ _tag: 'Port', port: target.port }));
+            yield* Result.liftPredicate(
+                HostPattern.canonical(target.host),
+                (name) => this.#hosts?.some((pattern) => pattern.matches(target)) ?? (this.allowPrivate || !reservedNames.test(name)),
+                (host) => HttpError.of({ _tag: 'Host', host }, url.host),
+            );
             return yield* NetAddress.isIpAddress(target.host) ? Result.map(this.checkAddress(target.host, url.host), () => url) : Result.succeed(url);
         });
     }
@@ -84,20 +88,20 @@ class EgressPolicy extends Schema.Class<EgressPolicy, { readonly brand: unique s
     client<E, R>(http: HttpClient.HttpClient.With<E, R>): HttpClient.HttpClient.With<E | HttpClientError.HttpClientError, R> {
         const hop = HttpClient.transform(http, (response, request) =>
             Effect.gen({ self: this }, function* () {
-                const refused = (cause: HttpError) => new HttpClientError.HttpClientError({ reason: new HttpClientError.InvalidUrlError({ request, cause, description: cause.message }) });
+                const toInvalidUrlError = (cause: HttpError) => new HttpClientError.HttpClientError({ reason: new HttpClientError.InvalidUrlError({ request, cause, description: cause.message }) });
                 const target = yield* request.pipe(
                     HttpClientRequest.toUrl,
-                    Option.map((url) => this.check(url).pipe(Effect.fromResult, Effect.mapError(refused))),
+                    Option.map((url) => this.check(url).pipe(Effect.fromResult, Effect.mapError(toInvalidUrlError))),
                     Effect.transposeOption,
                 );
                 const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
                 const answer = yield* response.pipe(
                     Effect.provideService(FetchHttpClient.RequestInit, { ...Option.getOrUndefined(init), redirect: 'manual' }),
-                    Effect.mapError((error) => (HttpClientError.isHttpClientError(error) && error.reason._tag === 'TransportError' && isHttpError(error.reason.cause) ? refused(error.reason.cause) : error)),
+                    Effect.mapError((error) => (HttpClientError.isHttpClientError(error) && error.reason._tag === 'TransportError' && isHttpError(error.reason.cause) ? toInvalidUrlError(error.reason.cause) : error)),
                 );
                 return yield* target.pipe(
                     Option.filter((url) => String.isNonEmpty(answer.url) && answer.url !== Url.setHash(url, '').href),
-                    Option.match({ onNone: () => Effect.succeed(answer), onSome: (url) => HttpError.of({ _tag: 'Redirect', location: answer.url }, url.host).pipe(refused, Effect.fail) }),
+                    Option.match({ onNone: () => Effect.succeed(answer), onSome: (url) => HttpError.of({ _tag: 'Redirect', location: answer.url }, url.host).pipe(toInvalidUrlError, Effect.fail) }),
                 );
             }),
         );

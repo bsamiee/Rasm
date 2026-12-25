@@ -2,8 +2,8 @@ import { Array, Function, Match, Predicate, Record, Schema, String, Struct } fro
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const nonceTargets = { script: { candidates: ['script-src-elem', 'script-src'], inherited: ['default-src'] }, style: { candidates: ['style-src-elem'], inherited: ['style-src', 'default-src'] } } as const;
-const emptied: Record.ReadonlyRecord<string, string | readonly string[]> = { sandbox: 'sandbox', 'require-trusted-types-for': [] };
+const NONCE_TARGETS = { script: { candidates: ['script-src-elem', 'script-src'], inherited: ['default-src'] }, style: { candidates: ['style-src-elem'], inherited: ['style-src', 'default-src'] } } as const;
+const emptyDirectives: Record.ReadonlyRecord<string, string | readonly string[]> = { sandbox: 'sandbox', 'require-trusted-types-for': [] };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,27 +49,27 @@ class ContentSecurityPolicy extends Schema.Opaque<ContentSecurityPolicy>()(
         ...Record.fromIterableWith(Struct.keys(overrides), (directive) => [directive, Predicate.isObjectKeyword(base[directive]) && Predicate.isObjectKeyword(overrides[directive]) ? unite(base[directive], overrides[directive]) : overrides[directive]]),
     });
 
-    static readonly format = (policy: ContentSecurityPolicy, nonces: { readonly [K in keyof typeof nonceTargets]?: typeof ContentSecurityPolicy.Nonce.Type | undefined } = {}): string => {
-        const issued = {
+    static readonly format = (policy: ContentSecurityPolicy, nonces: { readonly [K in keyof typeof NONCE_TARGETS]?: typeof ContentSecurityPolicy.Nonce.Type | undefined } = {}): string => {
+        const directives = {
             ...policy,
             ...Record.fromEntries(
-                Struct.keys(nonceTargets).flatMap((kind) => {
-                    const { candidates, inherited } = nonceTargets[kind];
-                    const stated = Array.match(
+                Struct.keys(NONCE_TARGETS).flatMap((kind) => {
+                    const { candidates, inherited } = NONCE_TARGETS[kind];
+                    const targetDirectives = Array.match(
                         candidates.filter((directive) => policy[directive] !== undefined),
                         { onEmpty: () => candidates.slice(-1), onNonEmpty: Function.identity },
                     );
-                    return Array.fromNullishOr(nonces[kind]).flatMap((nonce) => stated.map((directive) => [directive, unite(policy[directive] ?? inherited.map((source) => policy[source]).find(Predicate.isNotUndefined) ?? [], [`'nonce-${nonce}'`])] as const));
+                    return Array.fromNullishOr(nonces[kind]).flatMap((nonce) => targetDirectives.map((directive) => [directive, unite(policy[directive] ?? inherited.map((source) => policy[source]).find(Predicate.isNotUndefined) ?? [], [`'nonce-${nonce}'`])] as const));
                 }),
             ),
         };
-        return Struct.keys(issued)
+        return Struct.keys(directives)
             .flatMap((directive) =>
-                Match.value(issued[directive]).pipe(
+                Match.value(directives[directive]).pipe(
                     Match.when(true, () => directive),
                     Match.whenOr(false, undefined, () => []),
                     Match.when(Match.string, (group) => `${directive} ${group}`),
-                    Match.orElse((sources) => Array.match(unite(sources, []), { onEmpty: () => emptied[directive] ?? `${directive} 'none'`, onNonEmpty: (listed) => [directive, ...listed].join(' ') })),
+                    Match.orElse((sources) => Array.match(unite(sources, []), { onEmpty: () => emptyDirectives[directive] ?? `${directive} 'none'`, onNonEmpty: (nonEmptySources) => [directive, ...nonEmptySources].join(' ') })),
                 ),
             )
             .join('; ');

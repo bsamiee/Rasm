@@ -3,8 +3,8 @@ import { Host, NetAddress } from 'effect/net';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const defaultPorts: Record.ReadonlyRecord<string, number | undefined> = { 'http:': 80, 'https:': 443, 'ws:': 80, 'wss:': 443 };
-const bracketed = /^\[(?<address>.+)\]$/v;
+const DEFAULT_PORTS: Record.ReadonlyRecord<string, number | undefined> = { 'http:': 80, 'https:': 443, 'ws:': 80, 'wss:': 443 };
+const bracketedAddress = /^\[(?<address>.+)\]$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,13 +15,13 @@ class HostPattern extends Data.Class<{ readonly host: string; readonly port?: nu
         const subdomains = text.startsWith('.');
         const authority = subdomains ? text.slice(1) : text;
         return Host.hostPortFromString(authority).pipe(
-            Result.orElse(() => Result.map(Host.hostFromString(authority.replace(bracketed, '$<address>')), (host) => ({ host, port: undefined }))),
+            Result.orElse(() => Result.map(Host.hostFromString(authority.replace(bracketedAddress, '$<address>')), (host) => ({ host, port: undefined }))),
             Result.filterOrFail(({ host }) => host !== '.' && (Host.isDomainName(host) || !subdomains), Function.constVoid),
             Result.map(({ host, port }) => new HostPattern({ host: HostPattern.canonical(host), port, subdomains })),
         );
     };
 
-    static readonly locate = (url: URL): Result.Result<Host.HostPort, NetAddress.NetAddressError> => Host.hostPortFromString(`${url.hostname}:${String.isNonEmpty(url.port) ? url.port : defaultPorts[url.protocol]}`);
+    static readonly locate = (url: URL): Result.Result<Host.HostPort, NetAddress.NetAddressError> => Host.hostPortFromString(`${url.hostname}:${String.isNonEmpty(url.port) ? url.port : DEFAULT_PORTS[url.protocol]}`);
 
     static readonly canonical = (host: Host.Host): string =>
         Host.formatHost(
