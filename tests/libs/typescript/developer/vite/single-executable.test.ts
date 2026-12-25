@@ -1,14 +1,14 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFile, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { text } from 'node:stream/consumers';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { singleExecutable } from '@rasm/vite/single-executable';
-import { Effect, Glob, Stream } from 'effect';
+import { Effect, Glob, Schema, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
-import { assert, expect } from 'vitest';
+import { assert, expect, vi } from 'vitest';
 import { test } from '#/project';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -21,6 +21,8 @@ const FILES = {
     'assets/icon2.bin': Uint8Array.of(1, 2),
     'assets/unreferenced.txt': 'not packaged',
 };
+const decodeApi = Schema.decodeUnknownSync(Schema.Struct({ nx: Schema.Struct({ inputs: Schema.Array(Schema.Struct({ runtime: Schema.String })) }) }));
+
 const PROGRAM = { entry: 'main.js', name: 'greeting' };
 const ASSETS = emitFiles({ files: { include: ['assets/message.txt', Glob.escape('assets/icon[2].bin')] }, consumer: 'server' });
 
@@ -45,14 +47,24 @@ test.for([
     expect(paths).toStrictEqual(packed);
 });
 
+test('keys a cached build by the version of the Node its path names', async ({ project: { top, add } }) => {
+    await add({ '../../other node/node': '#!/bin/sh\necho v99.1.0\n' });
+    const node = join(top, 'other node', 'node');
+    await chmod(node, 0o755);
+    const { nx } = decodeApi(singleExecutable({ ...PROGRAM, node }).api);
+
+    expect(nx.inputs.map(({ runtime }) => execFileSync('sh', ['-c', runtime], { encoding: 'utf-8' }))).toStrictEqual(['v99.1.0\n']);
+});
+
 test('refuses hidden source maps', async ({ project: { bundle } }) => {
     await expect(bundle(FILES, { plugins: [singleExecutable(PROGRAM)], build: { sourcemap: 'hidden' } })).rejects.toThrow('sourcemap hidden');
 });
 
-test('builds an executable from the Node named, finished by the given commands, that runs current syntax as written, reads its packaged files far from the project and keeps its compiled code for the next start', { timeout: 90_000 }, async ({ project: { top, root, add, bundle }, signal }) => {
+test('builds an executable from the Node a variable names, finished by the given commands, that runs current syntax as written, reads its packaged files far from the project and keeps its compiled code for the next start', { timeout: 90_000 }, async ({ project: { top, root, add, bundle }, signal }) => {
     await add(FILES);
     await writeFile(join(root, 'node.exe'), `#!/bin/sh\necho started > "$0.log"\nexec "${execPath}" "$@"\n`, { mode: 0o755 });
-    await bundle({}, { plugins: [singleExecutable({ ...PROGRAM, node: join(root, 'node.exe'), finish: [['chmod', '700']] }), ASSETS], build: { write: true, rolldownOptions: { output: { codeSplitting: true } } } });
+    vi.stubEnv('PACKAGED_NODE', join(root, 'node.exe'));
+    await bundle({}, { plugins: [singleExecutable({ ...PROGRAM, node: { env: 'PACKAGED_NODE' }, finish: [['chmod', '700']] }), ASSETS], build: { write: true, rolldownOptions: { output: { codeSplitting: true } } } });
     const executable = join(root, 'dist', 'greeting.exe');
     const elsewhere = join(top, 'greeting.exe');
     const { mode } = await stat(executable);

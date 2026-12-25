@@ -252,5 +252,6 @@ it.effect.prop(
 - Configs add `@rasm/vite/workspace` for a cache under `CACHE_DIR`
 - Its source maps name workspace files from the root and installed files from their `node_modules`, so every machine writes one map
 - `@rasm/vite/single-executable` sets `noExternal: true`, and defaults to `target: 'esnext'` and `mangle: false`
+- `node: { env }` of that plugin names the variable holding the Node binary it packs, which joins the build's inputs
 - `@rasm/vite/nx-task` states what Nx cannot read from a config: any input Nx takes, outputs and the ready signal
 - VFS assets use `Zip`, and external source maps use `--enable-source-maps`
