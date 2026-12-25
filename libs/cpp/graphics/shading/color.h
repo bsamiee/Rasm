@@ -121,9 +121,7 @@ static inline auto primary_basis(const float2 red, const float2 green, const flo
     return metal::float3x3(pure[0] * share.x, pure[1] * share.y, pure[2] * share.z);
 }
 
-static inline auto xyz_to_srgb(const float3 xyz) -> float3 {
-    return primary_amounts(primary_basis(float2(0.64F, 0.33F), float2(0.3F, 0.6F), float2(0.15F, 0.06F), float2(0.3127F, 0.329F)), xyz);
-}
+static inline auto xyz_to_srgb(const float3 xyz) -> float3 { return primary_amounts(primary_basis(float2(0.64F, 0.33F), float2(0.3F, 0.6F), float2(0.15F, 0.06F), float2(0.3127F, 0.329F)), xyz); }
 
 // --- [TRANSFER]
 

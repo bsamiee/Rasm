@@ -240,10 +240,8 @@ void transfer_pixel(const Target output, const Source source, const Map map) {
     return presented(in, source, uniforms);
 }
 
-[[fragment]] Present_pixel present_sectioned_fragment(const Present_sectioned_sheet in [[stage_in]],
-    const metal::texture2d<float> source [[texture(0)]],
-    constant Present_uniforms& uniforms [[buffer(0)]],
-    constant float4* planes [[buffer(1)]]) {
+[[fragment]] Present_pixel present_sectioned_fragment(
+    const Present_sectioned_sheet in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]], constant float4* planes [[buffer(1)]]) {
     return presented(in, source, uniforms, [&](const uint index) { return !sectioned(in.clip_position.interpolate_at_sample(index), planes, uniforms.sections); });
 }
 

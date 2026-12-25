@@ -106,6 +106,11 @@ import Testing
         #expect(positions.farthest { x, y in radius(x, y) > 25 } < 0.5)
         #expect(positions.farthest { x, y in radius(x, y) < 23 } > 1)
     }
+
+    @Test(arguments: [true, false]) func aRippleDentsTheEdgeWhenItMovesTheOutline(_ movesOutline: Bool) async throws {
+        let positions = try await WarpEffect.Ripple(waves: [Self.wave], movesOutline: movesOutline).sampledPositions(width: 128, height: 32, time: 0.15)
+        #expect((0..<positions.width).contains { x in positions[x, 0] == .zero } == movesOutline)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

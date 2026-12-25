@@ -95,7 +95,8 @@ typedef struct metal_denoiser_interface {
     metal_status (*_Nonnull sync)(metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error);
     metal_illumination_filter* _Nullable (*_Nonnull illumination_filter_create)(void* _Nullable device, const metal_error* _Nullable* _Nullable error);
     void (*_Nonnull illumination_filter_destroy)(metal_illumination_filter* _Nullable filter);
-    metal_status (*_Nonnull illumination_filter_encode)(metal_illumination_filter* _Nullable filter, const metal_illumination_request* _Nullable request, const metal_error* _Nullable* _Nullable error);
+    metal_status (*_Nonnull illumination_filter_encode)(
+        metal_illumination_filter* _Nullable filter, const metal_illumination_request* _Nullable request, const metal_error* _Nullable* _Nullable error);
     void* _Nullable (*_Nonnull fx_spatial_descriptor_create)(const metal_error* _Nullable* _Nullable error);
     void* _Nullable (*_Nonnull fx_temporal_descriptor_create)(const metal_error* _Nullable* _Nullable error);
 } metal_denoiser_interface;

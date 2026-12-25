@@ -84,9 +84,7 @@ struct Turn_span {
         return metal::all(metal::abs(origin) < half_size) ? Turn_span{angle} : outside();
     }
 
-    auto operator()(const float2 point) const -> float {
-        return metal::all(point == 0.0F) ? 0.0F : metal::fract((metal::precise::atan2(point.y, point.x) - start) / math_tau) * (math_tau / reach);
-    }
+    auto operator()(const float2 point) const -> float { return metal::all(point == 0.0F) ? 0.0F : metal::fract((metal::precise::atan2(point.y, point.x) - start) / math_tau) * (math_tau / reach); }
 };
 
 struct Outline {

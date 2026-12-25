@@ -66,7 +66,8 @@ constant bool print_dots [[function_constant(1)]];
         const float major_spacing = spacing * subdivisions;
         const auto crossfade = [&](const float interval, const float line_width) { return metal::mix(tier(interval, line_width), tier(interval * subdivisions, line_width), level); };
         const float fade = 1.0F - metal::smoothstep(0.4F * settings.reach, settings.reach, distance);
-        const float4 lines = blend_normal_premul(shading::with_coverage(settings.minor, crossfade(spacing, settings.minor_width)), shading::with_coverage(settings.major, crossfade(major_spacing, width)));
+        const float4 lines =
+            blend_normal_premul(shading::with_coverage(settings.minor, crossfade(spacing, settings.minor_width)), shading::with_coverage(settings.major, crossfade(major_spacing, width)));
         const float4 x_axis = shading::with_coverage(settings.horizontal, shading::line_coverage(metal::abs(center_uv.y), footprint.y, width));
         const float4 y_axis = shading::with_coverage(settings.vertical, shading::line_coverage(metal::abs(center_uv.x), footprint.x, width));
         return fade * blend_normal_premul(blend_normal_premul(lines, x_axis), y_axis);

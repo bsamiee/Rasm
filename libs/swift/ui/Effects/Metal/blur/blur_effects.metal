@@ -66,7 +66,9 @@ struct Blur_surface {
 
     auto original() const -> float4 { return frame.aligned != 0U ? blur_linear_source(raw(), frame.source_encoding) : blur_sample(source, uv); }
 
-    auto copied() const -> float4 { return frame.aligned != 0U && frame.source_encoding == frame.destination_encoding ? raw() : blur_store_color(original(), frame.source_encoding, frame.destination_encoding); }
+    auto copied() const -> float4 {
+        return frame.aligned != 0U && frame.source_encoding == frame.destination_encoding ? raw() : blur_store_color(original(), frame.source_encoding, frame.destination_encoding);
+    }
 
     template <typename Color>
     auto resolved(const bool active, const Color color) const -> float4 {

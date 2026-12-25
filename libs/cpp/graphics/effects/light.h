@@ -9,11 +9,11 @@
 
 #include "../imaging/lens/bloom.h"
 #include "../imaging/lens/flares.h"
-#include "coverage.h"
-#include "illumination.h"
 #include "../shading/parameter.h"
 #include "../shading/primitives.h"
 #include "../shading/spectra.h"
+#include "coverage.h"
+#include "illumination.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
