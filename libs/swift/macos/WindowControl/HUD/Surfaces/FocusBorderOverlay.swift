@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 public import Color
 public import CoreGraphics
@@ -82,6 +83,33 @@ internal import os
         return standard > 0 ? clampedHUDMetric(cyclesPerSecond ?? standard) : 0
     }
 
+    func tones(from primary: SIMD4<Float>, to secondary: SIMD4<Float>, samples: Int = 64) -> [(color: SIMD4<Float>, location: Double)] {
+        let tone = { (level: Double) -> SIMD4<Float> in
+            let blended = primary + (secondary - primary) * Float(level)
+            return colorRamp?.color(at: level)?.linearRGBA(.displayP3) ?? SIMD4(blended.x, blended.y, blended.z, 1)
+        }
+        return (0...samples).map { index in
+            let share = Double(index) / Double(samples)
+            switch style {
+            case .sheen:
+                let offset = 2 * share - 1
+                let distance = abs(offset)
+                return (tone(1 - distance * distance * (3 - 2 * distance)), 0.5 + offset * Double(max(sheenWidth, .leastNormalMagnitude)) / 8.0.squareRoot() / 2)
+            case .aurora where colorRamp == nil:
+                let swing = { (channel: Double) in Float(0.5 - 0.5 * cos(2 * .pi * (share - channel / 3))) }
+                let wave = SIMD4(swing(0), swing(1), swing(2), 1)
+                let mixed = primary + (wave - primary) * 0.55
+                return (SIMD4(mixed.x, mixed.y, mixed.z, 1), share)
+            case .aurora: return (tone(1 - share), share)
+            default: return (tone(0.5 - 0.5 * cos(2 * .pi * share)), share)
+            }
+        }
+    }
+
+    var turnsPerSecond: Double { Double(cycleRate) * Double(animationSpeed) }
+
+    func time(at timestamp: Double) -> Float { turnsPerSecond > 0 ? Float((timestamp * turnsPerSecond).truncatingRemainder(dividingBy: 1) / turnsPerSecond) : 0 }
+
     var rampSamples: [SIMD4<Float>] {
         switch colorRamp {
         case let ramp? where !ramp.stops.isEmpty && style.defaultCyclesPerSecond > 0:
@@ -101,7 +129,25 @@ internal import os
         return railSpan > 0 && railWidth > 0 ? requested : []
     }
 
-    var fitsLayer: Bool { prefersLayer && style == .solid && halo == 0 && rails.isEmpty }
+    var fitsLayer: Bool {
+        switch style {
+        case .solid: prefersLayer && halo == 0 && rails.isEmpty
+        case .rotatingGradient, .aurora, .sheen: prefersLayer && halo == 0 && rails.isEmpty && !softRim
+        case .ring, .glow, .dashed, .breathingGlow, .cornerBrackets, .neonPulse, .liquidShimmer, .chromaticRim, .magneticSnap: false
+        }
+    }
+
+    func strips(of canvas: CGSize, around bounds: CGRect, radii: BezelRadii) -> [CGRect] {
+        let area = CGRect(origin: .zero, size: canvas)
+        let inward = max(thickness, CGFloat(railWidth) + thickness / 2) + max(halo, rimRadius) * haloExtentMultiplier
+        let corner = [radii.topLeading, radii.topTrailing, radii.bottomLeading, radii.bottomTrailing].reduce(0, max) / 2
+        let hole = bounds.insetBy(dx: inward + corner + 2, dy: inward + corner + 2).integral.intersection(area)
+        return hole.isFiniteNonEmpty
+            ? [
+                CGRect(x: 0, y: 0, width: area.width, height: hole.minY), CGRect(x: 0, y: hole.maxY, width: area.width, height: area.maxY - hole.maxY),
+                CGRect(x: 0, y: hole.minY, width: hole.minX, height: hole.height), CGRect(x: hole.maxX, y: hole.minY, width: area.maxX - hole.maxX, height: hole.height)
+            ].filter(\.isFiniteNonEmpty) : [area]
+    }
 
     fileprivate var transition: SurfaceTransitionConfiguration { SurfaceTransitionConfiguration(openDuration: fadeDuration, closeDuration: fadeDuration, closedScale: 1, curve: .easeInOut) }
 
@@ -139,6 +185,7 @@ internal import os
     private var surfaceDisplay: Display.ID?
     private var ordered: (window: CGWindowID, stackingOrder: Int?, level: Int32?, panel: CGWindowID, ignoresScreenCapture: Bool)?
     private var drawn: (shape: FocusBorderShape, path: CGPath)?
+    private var sweep: (value: FocusBorderSweep, layer: FocusBorderSweepLayer)?
     private var target: (window: WindowSnapshot, connection: ServerConnection?, accent: PerceptualColor?)?
     private var appearanceObservers: [NotificationCenter.ObservationToken] = []
 
@@ -163,7 +210,9 @@ internal import os
 
     func configure(_ configuration: FocusBorderConfiguration) throws(WindowServerError) {
         let previousDuration = self.configuration.fadeDuration
-        surface = (configuration.ignoresScreenCapture, configuration.softRim) == (self.configuration.ignoresScreenCapture, self.configuration.softRim) ? surface : nil
+        surface =
+            (configuration.ignoresScreenCapture, configuration.softRim, configuration.style) == (self.configuration.ignoresScreenCapture, self.configuration.softRim, self.configuration.style)
+            ? surface : nil
         self.configuration = configuration
         self.configuration.clamp()
         switch self.configuration.fadeDuration {
@@ -198,7 +247,10 @@ internal import os
                     case false: surface.fade(to: 1, lasting: configuration.fadeDuration, from: 0)
                     case true: ()
                     }
-                    stroke(surface, configuration: configuration, radii: radii, accent: tint)
+                    switch configuration.style {
+                    case .solid: stroke(surface, configuration: configuration, radii: radii, accent: tint)
+                    default: turn(surface, configuration: configuration, radii: radii, primary: tint, accent: accent)
+                    }
                     let layers: [WindowTransactionOperation] = level.map { [.level(surface.windowID, $0)] } ?? []
                     try surface.commit(layers + [.order(surface.windowID, relativeTo: window.id.rawValue, placement: .above)])
                 }
@@ -213,8 +265,8 @@ internal import os
                 let canvas = outline.insetBy(dx: -pixel, dy: -pixel).pixelAligned(scale: scale)
                 let bounds = window.frame.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
                 try present(
-                    FocusBorderShaderView(configuration: configuration, bounds: bounds, cornerRadii: radii, tint: tint), covering: canvas, above: window.id.rawValue, level: level, screen: screen,
-                    on: connection)
+                    FocusBorderShaderView(configuration: configuration, canvas: canvas.size, bounds: bounds, cornerRadii: radii, tint: tint), covering: canvas, above: window.id.rawValue, level: level,
+                    screen: screen, on: connection)
             }
         case nil:
             (surface, ordered) = (nil, nil)
@@ -292,6 +344,30 @@ internal import os
         }
     }
 
+    private func turn(_ surface: OverlaySurface, configuration: FocusBorderConfiguration, radii: BezelRadii, primary: PerceptualColor?, accent: PerceptualColor?) {
+        let workspace = NSWorkspace.shared
+        var environment = EnvironmentValues()
+        environment.themeAccent = accent.map(AdaptiveColor.init(uniform:))
+        environment.colorScheme = NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
+        let theme = environment.theme.colors.resolved(in: environment)
+        let window = surface.layer.bounds.insetBy(dx: configuration.margin, dy: configuration.margin)
+        let shape = FocusBorderShape(bounds: window.insetBy(dx: -configuration.outset, dy: -configuration.outset), radii: radii.expanded(by: configuration.outset), thickness: configuration.thickness)
+        let next = FocusBorderSweep(
+            shape: shape, window: window, configuration: configuration, primary: primary ?? theme[.accent], secondary: configuration.secondaryColor ?? theme[.selected],
+            isOpaque: workspace.accessibilityDisplayShouldReduceTransparency, turns: !workspace.accessibilityDisplayShouldReduceMotion && configuration.turnsPerSecond > 0)
+        switch sweep {
+        case let current? where current.value == next && current.layer.holder.superlayer === surface.layer: ()
+        case .some, nil:
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            sweep?.layer.holder.removeFromSuperlayer()
+            let layer = FocusBorderSweepLayer(next, in: surface.layer)
+            surface.layer.addSublayer(layer.holder)
+            sweep = (next, layer)
+            CATransaction.commit()
+        }
+    }
+
     private func stroke(_ surface: OverlaySurface, configuration: FocusBorderConfiguration, radii: BezelRadii, accent: PerceptualColor?) {
         let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let rimRadius = reduceTransparency ? 0 : configuration.rimRadius
@@ -303,9 +379,7 @@ internal import os
             } ?? NSColor.controlAccentColor.cgColor
         let thickness = configuration.thickness
         let outset = configuration.outset
-        let outer = BezelRadii(
-            topLeading: max(0, radii.topLeading + outset), topTrailing: max(0, radii.topTrailing + outset), bottomLeading: max(0, radii.bottomLeading + outset),
-            bottomTrailing: max(0, radii.bottomTrailing + outset))
+        let outer = radii.expanded(by: outset)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let appliedRim = !configuration.softRim && capabilities.contains(.layerRim) && surface.layer.applyRim(cornerRadii: outer, color: color, width: thickness)
@@ -351,10 +425,78 @@ private struct FocusBorderShape: Equatable {
     }
 }
 
+private struct FocusBorderSweep: Equatable {
+    let shape: FocusBorderShape
+    let window: CGRect
+    let configuration: FocusBorderConfiguration
+    let primary: PerceptualColor
+    let secondary: PerceptualColor
+    let isOpaque: Bool
+    let turns: Bool
+}
+
+@MainActor private struct FocusBorderSweepLayer {
+    let holder = CALayer()
+
+    init(_ sweep: FocusBorderSweep, in surface: CALayer) {
+        let (stretch, gradient, ring) = (CALayer(), CAGradientLayer(), CAShapeLayer())
+        let configuration = sweep.configuration
+        let tones = configuration.tones(from: sweep.primary.linearRGBA(.displayP3), to: sweep.secondary.linearRGBA(.displayP3))
+        let phase = Double(configuration.phaseInTurns ?? 0).truncatingRemainder(dividingBy: 1)
+        holder.frame = surface.bounds
+        ring.frame = holder.bounds
+        ring.path = sweep.shape.path
+        holder.mask = ring
+        stretch.position = CGPoint(x: sweep.window.midX, y: sweep.window.midY)
+        gradient.colors = tones.map { tone in
+            let alpha = Double(tone.color.w) * sweep.primary.alpha
+            let linear = SIMD3<Double>(Double(tone.color.x), Double(tone.color.y), Double(tone.color.z)) * Double(1 + configuration.hdrBoost)
+            return PerceptualColor(gamut: .displayP3, linear: linear, alpha: sweep.isOpaque && alpha > 0 ? 1 : alpha, headroom: sweep.primary.headroom).cgColor
+        }
+        gradient.locations = tones.map { tone in NSNumber(value: tone.location) }
+        let motion: CABasicAnimation
+        switch configuration.style {
+        case .sheen:
+            let side = max(sweep.window.width, sweep.window.height)
+            let reach = side * 0.5.squareRoot()
+            stretch.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            stretch.transform = CATransform3DMakeScale(sweep.window.width / side, sweep.window.height / side, 1)
+            gradient.bounds = CGRect(x: 0, y: 0, width: 4 * side, height: 4 * side)
+            (gradient.startPoint, gradient.endPoint) = (CGPoint(x: 0, y: 1), CGPoint(x: 1, y: 0))
+            let place = { (progress: Double) in CGPoint(x: side / 2 + reach * (2 * progress - 1), y: side / 2 - reach * (2 * progress - 1)) }
+            gradient.position = place(phase)
+            motion = CABasicAnimation(keyPath: #keyPath(CALayer.position))
+            (motion.fromValue, motion.toValue) = (NSValue(point: place(0)), NSValue(point: place(1)))
+        default:
+            let side = hypot(sweep.window.width, sweep.window.height) + 2 * configuration.margin
+            let turn = configuration.style == .aurora ? 2 * Double.pi : -2 * Double.pi
+            stretch.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            gradient.type = .conic
+            gradient.frame = stretch.bounds
+            (gradient.startPoint, gradient.endPoint) = (CGPoint(x: 0.5, y: 0.5), CGPoint(x: 1, y: 0.5))
+            gradient.transform = CATransform3DMakeRotation(turn * phase, 0, 0, 1)
+            motion = CABasicAnimation(keyPath: "transform.rotation.z")
+            (motion.fromValue, motion.toValue) = (0, turn)
+        }
+        switch sweep.turns {
+        case true:
+            motion.duration = 1 / configuration.turnsPerSecond
+            motion.timeOffset = phase * motion.duration
+            motion.repeatCount = .infinity
+            motion.isRemovedOnCompletion = false
+            gradient.add(motion, forKey: motion.keyPath)
+        case false: ()
+        }
+        stretch.addSublayer(gradient)
+        holder.addSublayer(stretch)
+    }
+}
+
 struct FocusBorderShaderView: View {
     @Environment(\.motionPolicy) private var motionPolicy
 
     let configuration: FocusBorderConfiguration
+    let canvas: CGSize
     let bounds: CGRect
     let cornerRadii: BezelRadii
     let tint: PerceptualColor?
@@ -363,13 +505,21 @@ struct FocusBorderShaderView: View {
         let moves = motionPolicy.permitsMotion && configuration.animationSpeed > 0 && configuration.cycleRate > 0
         let ramp = configuration.rampSamples
         let rate = CAFrameRateRange(minimum: min(15, configuration.framesPerSecond), maximum: configuration.framesPerSecond, preferred: configuration.framesPerSecond)
+        ZStack {
+            ForEach(configuration.strips(of: canvas, around: bounds, radii: cornerRadii).indexed(), id: \.index) { _, strip in
+                picture(in: strip, rate: rate, moves: moves, ramp: ramp).frame(width: strip.width, height: strip.height).position(x: strip.midX, y: strip.midY)
+            }
+        }.frame(width: canvas.width, height: canvas.height).environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func picture(in strip: CGRect, rate: CAFrameRateRange, moves: Bool, ramp: [SIMD4<Float>]) -> some View {
         HUDMetalCanvas(configuration: MetalSurfaceConfiguration(preferredFrameRateRange: rate), cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) {
             _, context, budget in
             let primary = tint?.linearRGBA(.displayP3) ?? context.theme.accent
             let motion: BorderFlags = motionPolicy.permitsMotion && !budget.isPaused ? [] : .reduceMotion
             let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []
             let border = FocusBorderInstance(
-                bounds: bounds.overlayBounds, cornerRadii: cornerRadii.overlayRadii, primaryColor: primary,
+                bounds: bounds.offsetBy(dx: -strip.minX, dy: -strip.minY).overlayBounds, cornerRadii: cornerRadii.overlayRadii, primaryColor: primary,
                 secondaryColor: configuration.secondaryColor?.linearRGBA(.displayP3) ?? context.theme.selection, glowColor: configuration.glowColor?.linearRGBA(.displayP3) ?? primary,
                 thickness: Float(configuration.thickness), glowRadius: Float(configuration.halo), progress: 1, animationSpeed: configuration.animationSpeed, railOffset: configuration.railOffset,
                 railSpan: configuration.railSpan, alignment: configuration.alignment.shaderValue, flags: [configuration.rails, motion, transparency])
@@ -381,12 +531,21 @@ struct FocusBorderShaderView: View {
                         glowRadius: Float(configuration.rimRadius), progress: border.progress, animationSpeed: border.animationSpeed, railOffset: 0, railSpan: 0, alignment: border.alignment,
                         flags: motion)
                 ] : []
-            return [.focusBorders(FocusBorderPassInput(instances: rim + [border], time: Float(context.time), configuration: configuration, ramp: ramp))]
+            return [
+                .focusBorders(
+                    FocusBorderPassInput(instances: rim + [border], time: configuration.time(at: context.frameTiming?.presentationTimestamp ?? context.time), configuration: configuration, ramp: ramp))
+            ]
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension BezelRadii {
+    fileprivate func expanded(by distance: CGFloat) -> Self {
+        Self(topLeading: max(0, topLeading + distance), topTrailing: max(0, topTrailing + distance), bottomLeading: max(0, bottomLeading + distance), bottomTrailing: max(0, bottomTrailing + distance))
+    }
+}
 
 extension OverlaySurface {
     fileprivate func fade(to opacity: Float, lasting duration: CFTimeInterval, from initial: Float? = nil) {

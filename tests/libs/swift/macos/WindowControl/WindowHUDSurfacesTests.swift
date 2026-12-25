@@ -59,6 +59,24 @@ struct WindowHUDSurfacesTests {
         alignment: FocusBorderAlignment, glow: CGFloat, margin: CGFloat
     ) { expectNoDifference(FocusBorderConfiguration(alignment: alignment, thickness: 4, glowRadius: glow).margin, margin) }
 
+    @Test func aBorderIsDrawnInStripsThatLeaveTheMiddleOfItsWindowOut() {
+        let border = FocusBorderConfiguration(thickness: 2)
+        let strips = border.strips(of: CGSize(width: 800, height: 600), around: CGRect(x: 10, y: 10, width: 780, height: 580), radii: .uniform(16))
+        expectNoDifference(
+            strips,
+            [CGRect(x: 0, y: 0, width: 800, height: 24), CGRect(x: 0, y: 576, width: 800, height: 24), CGRect(x: 0, y: 24, width: 24, height: 552), CGRect(x: 776, y: 24, width: 24, height: 552)])
+        expectNoDifference(border.strips(of: CGSize(width: 40, height: 30), around: CGRect(x: 10, y: 10, width: 20, height: 10), radii: .uniform(16)), [CGRect(x: 0, y: 0, width: 40, height: 30)])
+    }
+
+    @Test(arguments: [
+        (FocusBorderStyle.rotatingGradient, SIMD4<Float>(1, 0, 0, 1), SIMD4<Float>(0, 0, 1, 1)), (.aurora, SIMD4<Float>(0.45, 0.4125, 0.4125, 1), SIMD4<Float>(1, 0.1375, 0.1375, 1)),
+        (.sheen, SIMD4<Float>(1, 0, 0, 1), SIMD4<Float>(0, 0, 1, 1))
+    ]) func aTurningBorderHasTheColorsOfItsShader(style: FocusBorderStyle, edge: SIMD4<Float>, middle: SIMD4<Float>) {
+        let tones = FocusBorderConfiguration(style: style).tones(from: SIMD4(1, 0, 0, 1), to: SIMD4(0, 0, 1, 1), samples: 2)
+        let differences = [tones[0].color - edge, tones[1].color - middle, tones[2].color - edge]
+        #expect(differences.allSatisfy { difference in abs(difference.min()) < 1e-5 && abs(difference.max()) < 1e-5 })
+    }
+
     @Test(arguments: [(WindowProxyFlags.continuousCorners, true), (WindowProxyFlags([.continuousCorners, .reduceMotion]), false)]) func aWindowStaysInPlaceUnderReducedMotion(
         flags: WindowProxyFlags, moves: Bool
     ) {

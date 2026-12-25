@@ -312,14 +312,14 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
         proxies.begin(items, by: strategy, on: connection, motion: motion, style: style, captures: captures, in: canvas)
         defer { proxies.end() }
-        let animationResult = await Result { () async throws(WindowServerError) in
+        let animationFailure = await WindowServerError.failure { () async throws(WindowServerError) in
             try await WindowServerError.catching { try await (items.isEmpty ? .instant : motion).steps(clock: self.clock).forEach { progress in try self.proxies.step(to: progress) } }
         }
-        var restorations: [Result<Void, WindowServerError>] = []
-        let restore = { (windows: [ProxyAnimationItem]) in restorations.append(Result { () throws(WindowServerError) in try self.proxies.restore(windows) }) }
+        var restorations: [WindowServerError?] = []
+        let restore = { (windows: [ProxyAnimationItem]) in restorations.append(WindowServerError.failure { () throws(WindowServerError) in try self.proxies.restore(windows) }) }
         let written = await apply { report in restore(items.filter { item in report.outcomes[item.id] != nil }) }
         restore(items.filter { item in written.writes[item.id] == nil })
-        return (written.writes, ([animationResult] + restorations).compactMap { outcome in outcome[case: \.failure] } + written.failures)
+        return (written.writes, ([animationFailure] + restorations).compactMap(\.self) + written.failures)
     }
 
     private func proxyPaintOrder(_ items: [ProxyAnimationItem], on connection: ServerConnection) -> [ProxyAnimationItem] {
