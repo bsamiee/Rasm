@@ -85,7 +85,7 @@ const OrdersPage = Html.component({
                 h.div.attrs(attributes).children(
                     OrdersList(h, {
                         props: { variant, groups, items, tree, query, current, basket, count },
-                        onEmit: { Queried: Message.Queried, Logged: Message.Logged, Removed: Message.Removed, MovedOrders: Message.MovedOrders, MovedFolders: Message.MovedFolders, Sought: Message.Sought, Carried: Message.Carried, Grew: Message.Grew },
+                        onEmit: { Queried: Message.Queried, Logged: Message.Logged, Removed: Message.Removed, MovedOrders: Message.MovedOrders, MovedFolders: Message.MovedFolders, Sought: Message.Sought, Carried: Message.Carried, Grew: () => Message.Grew() },
                     }),
                     h.button
                         .attr('type', 'button')
