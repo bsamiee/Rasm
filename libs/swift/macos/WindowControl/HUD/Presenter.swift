@@ -235,7 +235,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     }
 
     func animateProxy(
-        _ items: [ProxyAnimationItem], policy: FrameMotionPolicy, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection,
+        _ items: [ProxyAnimationItem], motion: FrameMotion, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection,
         apply: @Sendable () async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError])
     ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
         let captures = rendering == .native ? [:] : await ProxyAnimatorController.capture(items, on: connection, pixelBudget: settings.proxyPixelBudget)
@@ -258,10 +258,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
         let animation = ProxyAnimatorController(strategy: strategy, style: style, captures: captures, makePanel: makePanel, spaceBinder: bindSpace)
         let animationResult = await Result { () async throws(WindowServerError) in
             try await WindowServerError.catching {
-                try await policy.timings(clock: self.clock).prefix(while: { !items.isEmpty && !$0.isFinal }).forEach { timing in
+                try await (items.isEmpty ? .instant : motion).steps(clock: self.clock).forEach { progress in
                     let presented = items.map { item in
                         var next = item
-                        next.proxy.progress = Float(timing.easedProgress)
+                        next.proxy.progress = Float(progress)
                         return next
                     }
                     try animation.update(presented, on: canvas)

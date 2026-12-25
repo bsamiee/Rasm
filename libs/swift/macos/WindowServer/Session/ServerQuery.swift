@@ -287,7 +287,7 @@ extension ServerConnection {
 
     public func observedWindows(_ ids: [CGWindowID] = [], reading fields: WindowRecord.Fields = .all) -> [WindowRecord]? { withQueryConnection { queryID in transport.windows(queryID, ids, fields) } }
 
-    package func windows(_ ids: [CGWindowID] = [], reading fields: WindowRecord.Fields = .all) -> [WindowRecord] { observedWindows(ids, reading: fields) ?? [] }
+    public func windows(_ ids: [CGWindowID] = [], reading fields: WindowRecord.Fields = .all) -> [WindowRecord] { observedWindows(ids, reading: fields) ?? [] }
 
     public func window(id: CGWindowID, reading fields: WindowRecord.Fields = .all) -> WindowRecord? { id == kCGNullWindowID ? nil : windows([id], reading: fields).first { record in record.id == id } }
 

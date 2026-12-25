@@ -1,106 +1,22 @@
 internal import AppKit
-internal import Concurrency
-package import CoreGraphics
-package import SwiftUI
-internal import Synchronization
+internal import AsyncAlgorithms
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package enum FrameMotionPolicy: Hashable, Sendable {
+public enum FrameMotion: Hashable, Sendable {
     case instant
     case eased(UnitCurve = .easeOut, over: Duration = .milliseconds(180), every: Duration = .milliseconds(16))
 
-    @MainActor package static func system(_ policy: Self = .eased()) -> Self { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .instant : policy }
+    @MainActor public static func system(_ motion: Self = .eased()) -> Self { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .instant : motion }
 
-    private var cadence: (curve: UnitCurve, duration: Duration, step: Duration)? {
-        switch self {
-        case .eased(let curve, let duration, let step) where duration > .zero && step > .zero: (curve, duration, step)
-        case .instant, .eased: nil
-        }
-    }
-
-    fileprivate func value(at fraction: Double) -> Double {
-        let progress = min(max(0, fraction), 1)
-        return progress < 1 ? cadence.map { $0.curve.value(at: progress) } ?? 1 : 1
-    }
-
-    package func timings(clock: some Clock<Duration> = ContinuousClock()) -> AsyncStream<FrameTiming> {
+    public func steps(clock: some Clock<Duration> = ContinuousClock()) -> some AsyncSequence<Double, Never> & Sendable {
+        let (curve, duration, step): (UnitCurve, Duration, Duration) =
+            switch self {
+            case .instant: (.linear, .zero, .nanoseconds(1))
+            case .eased(let curve, let duration, let step): (curve, duration, max(step, .nanoseconds(1)))
+            }
         let started = clock.now
-        let elapsed = Mutex<Duration?>(.zero)
-        return AsyncStream(unfolding: { () async -> FrameTiming? in
-            switch (cadence, Task.isCancelled ? nil : elapsed.withLock { state in state.take() }) {
-            case (_, nil): return nil
-            case (nil, _?): return FrameTiming(elapsed: .zero, duration: .zero, easedProgress: 1)
-            case (let cadence?, let last?):
-                switch await Result(catching: { () async throws(any Error) in try await clock.sleep(until: started.advanced(by: min(last + cadence.step, cadence.duration)), tolerance: nil) }) {
-                case .success:
-                    let reached = min(started.duration(to: clock.now), cadence.duration)
-                    let timing = FrameTiming(elapsed: reached, duration: cadence.duration, easedProgress: value(at: reached / cadence.duration))
-                    elapsed.withLock { state in state = timing.isFinal ? nil : reached }
-                    return Task.isCancelled ? nil : timing
-                case .failure: return nil
-                }
-            }
-        })
+        return AsyncTimerSequence(interval: step, clock: clock).map { now in started.duration(to: now) / duration }.prefix { progress in progress < 1 }.map(curve.value(at:))
     }
-}
-
-package struct FrameTiming: Equatable, Sendable {
-    package let elapsed: Duration
-    package let easedProgress: Double
-    private let duration: Duration
-
-    fileprivate init(elapsed: Duration, duration: Duration, easedProgress: Double) { (self.elapsed, self.duration, self.easedProgress) = (elapsed, duration, easedProgress) }
-
-    package var isFinal: Bool { elapsed >= duration }
-    package var progress: Double { isFinal ? 1 : elapsed / duration }
-}
-
-package struct FrameMotion: Equatable, Sendable {
-    package let from: CGRect
-    package let to: CGRect
-    package let policy: FrameMotionPolicy
-
-    package init(from: CGRect, to: CGRect, policy: FrameMotionPolicy = .eased()) { (self.from, self.to, self.policy) = (from, to, policy) }
-
-    package func frame(atProgress progress: Double) -> CGRect { interpolated(at: policy.value(at: progress)) }
-
-    package func interpolated(at fraction: Double) -> CGRect {
-        let mix = { (side: KeyPath<CGRect, CGFloat>) -> CGFloat in from[keyPath: side] * (1 - fraction) + to[keyPath: side] * fraction }
-        return CGRect(x: mix(\.origin.x), y: mix(\.origin.y), width: mix(\.size.width), height: mix(\.size.height))
-    }
-
-    package func frames(clock: some Clock<Duration> = ContinuousClock()) -> some AsyncSequence<CGRect, Never> & Sendable {
-        policy.timings(clock: clock).map { timing in timing.isFinal ? to : interpolated(at: timing.easedProgress) }
-    }
-}
-
-package final class FrameMotionCoordinator: Sendable {
-    private let running = Mutex<[CGWindowID: (token: UInt64, task: Task<Void, Never>)]>([:])
-
-    package init() {}
-
-    deinit { cancelAll() }
-
-    @discardableResult package func start(
-        windowID: CGWindowID, motion: FrameMotion, clock: some Clock<Duration> = ContinuousClock(), applyFrame: @escaping @Sendable (CGRect) async -> Void
-    ) -> Task<Void, Never> {
-        let (task, prior) = running.withLock { table -> (Task<Void, Never>, Task<Void, Never>?) in
-            let prior = table[windowID]
-            let token = (prior?.token ?? 0) &+ 1
-            let task = Task { [weak self] in
-                await prior?.task.value
-                await motion.frames(clock: clock).forEach { frame in await applyFrame(frame) }
-                self?.running.withLock { table in table[windowID] = table[windowID].flatMap { entry in entry.token == token ? nil : entry } }
-            }
-            table[windowID] = (token, task)
-            return (task, prior?.task)
-        }
-        prior?.cancel()
-        return task
-    }
-
-    package func cancel(windowID: CGWindowID) { running.withLock { table in table[windowID]?.task }?.cancel() }
-
-    package func cancelAll() { running.withLock { table in table.values.map(\.task) }.forEach { task in task.cancel() } }
 }

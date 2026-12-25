@@ -420,7 +420,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
     }
 
     private static func matchesFrame(_ observed: CGRect, _ expected: CGRect) -> Bool {
-        let tolerance = FrameWritePolicy.verified.readBackTolerance
+        let tolerance = FrameWritePolicy().readBackTolerance
         return observed.isFiniteNonEmpty && expected.isFiniteNonEmpty && abs(observed.minX - expected.minX) <= tolerance && abs(observed.minY - expected.minY) <= tolerance
             && abs(observed.width - expected.width) <= tolerance && abs(observed.height - expected.height) <= tolerance
     }

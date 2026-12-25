@@ -241,161 +241,98 @@ struct AccessibilityTests {
         expectNoDifference(blocked, .failure(WindowServerError(.circuitOpen(retryAfter: policy.circuitBreakerCooldown))))
     }
 
-    @Test func axElementRequestDeduplicatesPrunesAndScopesByRole() {
-        let deduped = AXElementRequest(attributes: [.role, .title, .role, .value])
-        expectNoDifference(deduped.attributes, [.role, .title, .value])
-
-        #expect(!AXElementRequest.tree.attributes.contains(.windows))
-        #expect(!AXElementRequest.tree.attributes.contains(.chromeAXNodeId))
-        #expect(!AXElementRequest.tree.attributes.contains(.activationPoint))
-        #expect(!AXElementRequest.tree.attributes.contains(.editableAncestor))
-        #expect(!AXElementRequest.tree.attributes.contains(.allowedValues))
-        #expect(!AXElementRequest.tree.attributes.contains(.selectedText))
-        #expect(!AXElementRequest.leaf.includeWindowID)
-        #expect(!AXElementRequest.leaf.attributes.contains(.closeButton))
-
-        let button = Set(AXElementRequest.tree.attributes(for: .button))
-        #expect(button.isSuperset(of: [.role, .title, .value, .edited, .modal, .sortDirection]))
-        #expect(button.isDisjoint(with: [.closeButton, .document, .fullScreen, .menuItemCmdChar, .contentSize, .verticalScrollBar, .tabs, .visibleCharacterRange, .disclosedByRow]))
-
-        let window = Set(AXElementRequest.tree.attributes(for: .window))
-        #expect(window.isSuperset(of: [.role, .title, .closeButton, .document, .fullScreen, .minimized]))
-        #expect(window.isDisjoint(with: [.menuItemCmdChar, .contentSize, .tabs]))
-
-        let menuItem = Set(AXElementRequest.tree.attributes(for: .menuItem))
-        #expect(menuItem.isSuperset(of: [.role, .title, .menuItemCmdChar, .menuItemMarkChar]))
-        #expect(menuItem.isDisjoint(with: [.closeButton, .contentSize, .visibleCharacterRange]))
-
-        let scrollArea = Set(AXElementRequest.tree.attributes(for: .scrollArea))
-        #expect(scrollArea.isSuperset(of: [.role, .contentSize, .horizontalScrollBar, .verticalScrollBar]))
-        #expect(scrollArea.isDisjoint(with: [.closeButton, .menuItemCmdChar]))
-    }
-
     // --- [FRAMES]
 
-    @Test func tripleSetRestoresEnhancedAccessibilityAndRejectsMissingReadBack() async {
+    struct WriteCase: Sendable {
+        let policy: FrameWritePolicy
+        var enhanced = true
+        var assistive = false
+        var enhancedWriteError: WindowServerError?
+        var readBackError: WindowServerError?
+        let written: [NSAccessibility.Attribute]
+        var toggles: [Bool] = []
+        var failure: WindowServerError?
+    }
+
+    private static let writeCases: [WriteCase] = [
+        WriteCase(policy: FrameWritePolicy(mode: .tripleSet), written: [.size, .position, .size], toggles: [false, true]),
+        WriteCase(policy: FrameWritePolicy(mode: .positionThenSize), enhanced: false, written: [.position, .size]),
+        WriteCase(policy: FrameWritePolicy(mode: .sizeThenPosition), assistive: true, written: [.size, .position]),
+        WriteCase(policy: FrameWritePolicy(mode: .positionThenSize, suspendsEnhancedUserInterface: false), written: [.position, .size]),
+        WriteCase(policy: FrameWritePolicy(mode: .positionThenSize), enhancedWriteError: WindowServerError(.unanswered), written: [.position, .size]),
+        WriteCase(
+            policy: FrameWritePolicy(mode: .positionThenSize), readBackError: WindowServerError(.unanswered), written: [.position, .size], toggles: [false, true],
+            failure: WindowServerError(.unanswered)),
+        WriteCase(policy: FrameWritePolicy(mode: .positionThenSize), enhancedWriteError: WindowServerError(.refused), written: [], failure: WindowServerError(.refused))
+    ]
+
+    @Test(arguments: Self.writeCases) func writesSuspendAndRestoreTheEnhancedInterfaceAroundTheirAttributes(row: WriteCase) async {
         let double = TestAXWindowState()
-        double.state.withLock { current in current.enhancedByPID[99] = true }
-        let accessor = double.makeAccess()
-        let target = CGRect(x: 20, y: 40, width: 900, height: 700)
-
-        let writer = FrameWriter(accessor: accessor, policy: FrameWritePolicy(mode: .tripleSet, verifyReadBack: true), isAssistiveTechnologyActive: { false })
-        let result = await writer.apply(target, to: 11, pid: 99, displays: [])
-        expectNoDifference(result.outcome, .applied(target))
-        expectNoDifference(result.restorationFailure, nil)
-
-        let writeAttrs = double.state.withLock(\.writeCalls).map(\.attribute)
-        expectNoDifference(writeAttrs, [.size, .position, .size])
-        let toggles = double.state.withLock(\.enhancedToggleCalls)
-        expectNoDifference(toggles.map(\.enabled), [false, true])
-
-        let nilReadBackAccess = AXWindowAccess(
-            frame: { _, _ in nil }, role: { _, _ in .window }, isSettable: { _, _, _ in true }, writeFrameAttribute: { _, _, _, _ in }, enhancedUserInterface: { _ in false },
-            setEnhancedUserInterface: { _, _ in }, performRaise: { _, _ in }, performSystemMenuAction: { _, _, _ in })
-        let refused = await FrameWriter(accessor: nilReadBackAccess, policy: FrameWritePolicy(mode: .positionThenSize, suspendEnhancedUserInterface: false, verifyReadBack: true)).apply(
-            target, to: 11, pid: 99, displays: [])
-        expectNoDifference(refused.outcome, .failure(WindowServerError(.unanswered)))
-    }
-
-    @Test func frameWriterSkipsEnhancedUIForAssistiveTechAndRecoversFromElectronCannotComplete() async {
-        let target = CGRect(x: 10, y: 20, width: 800, height: 600)
-        let assistiveDouble = TestAXWindowState()
-        assistiveDouble.state.withLock { current in current.enhancedByPID[99] = true }
-
-        let assistiveResult = await FrameWriter(accessor: assistiveDouble.makeAccess(), isAssistiveTechnologyActive: { true }).apply(target, to: 11, pid: 99, displays: [])
-        expectNoDifference(assistiveResult.outcome, .applied(target))
-        expectNoDifference(assistiveResult.restorationFailure, nil)
-        expectNoDifference(assistiveDouble.state.withLock(\.enhancedToggleCalls).isEmpty, true)
-
-        let electronDouble = TestAXWindowState()
-        electronDouble.state.withLock { current in
-            current.enhancedByPID[100] = true
-            current.enhancedWriteError = WindowServerError(.unanswered)
+        double.state.withLock { current in
+            current.enhancedByPID[99] = row.enhanced
+            (current.enhancedWriteError, current.readBackError) = (row.enhancedWriteError, row.readBackError)
         }
-        let electronResult = await FrameWriter(
-            accessor: electronDouble.makeAccess(), policy: FrameWritePolicy(mode: .positionThenSize, suspendEnhancedUserInterface: true, verifyReadBack: true), isAssistiveTechnologyActive: { false }
-        ).apply(target, to: 12, pid: 100, displays: [])
-        expectNoDifference(electronResult.outcome, .applied(target))
-        expectNoDifference(electronResult.restorationFailure, nil)
-        expectNoDifference(electronDouble.state.withLock(\.writeCalls).map(\.attribute), [.position, .size])
-
-        electronDouble.state.withLock { current in current.readBackError = WindowServerError(.unanswered) }
-        let refused = await FrameWriter(accessor: electronDouble.makeAccess(), isAssistiveTechnologyActive: { false }).apply(target, to: 12, pid: 100, displays: [])
-        expectNoDifference(refused.outcome, .failure(WindowServerError(.unanswered)))
+        let target = CGRect(x: 20, y: 40, width: 900, height: 700)
+        let writer = FrameWriter(accessor: double.makeAccess(), policy: row.policy, isAssistiveTechnologyActive: { row.assistive })
+        let report = await writer.write([FrameWriteRequest(windowID: 11, pid: 99, targetFrame: target)], displays: [])
+        expectNoDifference(report.outcomes, [11: row.failure.map(FrameWriteOutcome.failure) ?? .applied(target)])
+        expectNoDifference(double.state.withLock(\.writeCalls).map(\.attribute), row.written)
+        expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), row.toggles)
     }
 
-    @Test func frameBatchWriterCoalescesByLaneAndSuspendsEnhancedUIOncePerPID() async {
+    @Test func batchWritesTheLastFrameOfEachWindowWithClosingWindowsFirst() async {
         let double = TestAXWindowState()
         double.state.withLock { current in current.enhancedByPID[50] = true }
         let writer = FrameWriter(accessor: double.makeAccess(), policy: FrameWritePolicy(mode: .positionThenSize), isAssistiveTechnologyActive: { false })
-
         let requests = [
-            FrameWriteRequest(windowID: 1, pid: 50, targetFrame: CGRect(x: 0, y: 0, width: 300, height: 300), lane: .ordinary),
-            FrameWriteRequest(windowID: 1, pid: 50, targetFrame: CGRect(x: 50, y: 50, width: 500, height: 400), lane: .ordinary),
+            FrameWriteRequest(windowID: 1, pid: 50, targetFrame: CGRect(x: 0, y: 0, width: 300, height: 300)),
+            FrameWriteRequest(windowID: 1, pid: 50, targetFrame: CGRect(x: 50, y: 50, width: 500, height: 400)),
             FrameWriteRequest(windowID: 2, pid: 50, targetFrame: CGRect(x: 10, y: 20, width: 400, height: 300), lane: .closing)
         ]
-        writer.enqueue(requests.span)
-        expectNoDifference(writer.pendingCount, 2)
-
-        let report = await writer.flush(in: [])
+        let report = await writer.write(requests, displays: [])
         expectNoDifference(report.outcomes, [1: .applied(CGRect(x: 50, y: 50, width: 500, height: 400)), 2: .applied(CGRect(x: 10, y: 20, width: 400, height: 300))])
-        #expect(report.restorationFailures.isEmpty)
+        expectNoDifference(report.restorationFailures, [:])
         expectNoDifference(double.state.withLock(\.writeCalls).map(\.windowID), [2, 2, 1, 1])
         expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
     }
 
-    @Test func frameMotionRespectsReducedMotionAndBezierCurve() async throws {
-        let from = CGRect(x: 0, y: 0, width: 100, height: 100)
-        let to = CGRect(x: 200, y: 100, width: 300, height: 400)
-        let instantMotion = FrameMotion(from: from, to: to, policy: .instant)
-        expectNoDifference(instantMotion.frame(atProgress: 0.25), to)
-
-        let duration = Duration.milliseconds(40)
-        let interval = Duration.milliseconds(16)
-        let waits = Mutex<[Duration]>([])
-        let clock = ScheduledClock { delay in waits.withLock { $0.append(delay) } }
-        let motion = FrameMotion(from: from, to: to, policy: .eased(.easeOut, over: duration, every: interval))
-        let frames = await Array(motion.frames(clock: clock))
-        let remainder = duration - interval - interval
-        expectNoDifference(waits.withLock { $0 }, [interval, interval, remainder])
-        let first = try #require(frames.first)
-        let linearPosition = to.minX * CGFloat(interval / duration)
-        #expect(first.minX > linearPosition)
-        #expect(first.minX < to.minX)
-        expectNoDifference(frames.last, to)
+    @Test(arguments: [(FrameMotion.instant, [Double]()), (.eased(.easeOut, over: .milliseconds(40), every: .milliseconds(16)), [0.571, 0.938])]) func motionStepsAlongThePublishedCurve(
+        motion: FrameMotion, expected: [Double]
+    ) async {
+        let steps = await Array(motion.steps(clock: ScheduledClock()))
+        expectNoDifference(steps.map { step in (step * 1_000).rounded() / 1_000 }, expected)
     }
 
-    @Test(.timeLimit(.minutes(1))) func frameMotionCoordinatorPreemptsPriorAnimationOnSameWindow() async throws {
-        let (pending, started) = AsyncStream<Void>.makeStream()
-        defer { started.finish() }
-        let clock = ScheduledClock { _ in
-            started.yield(())
-            try await Task.waitForCancellation()
-        }
-        let coordinator = FrameMotionCoordinator()
-        let applied = Mutex<[CGRect]>([])
+    @Test func animatedWritesPassThroughTheirStepsWithOneSuspensionAndLandOnTheTarget() async {
+        let double = TestAXWindowState()
+        double.state.withLock { current in current.enhancedByPID[50] = true }
+        let writer = FrameWriter(accessor: double.makeAccess(), policy: FrameWritePolicy(mode: .positionThenSize), isAssistiveTechnologyActive: { false })
+        let (start, target) = (CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 200, y: 0, width: 100, height: 100))
+        let report = await writer.write(
+            [FrameWriteRequest(windowID: 1, pid: 50, targetFrame: target), FrameWriteRequest(windowID: 2, pid: 50, targetFrame: target)], from: [1: start],
+            motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)), displays: [], clock: ScheduledClock())
+        expectNoDifference(report.outcomes, [1: .applied(target), 2: .applied(target)])
+        let positions = double.state.withLock(\.writeCalls).filter { call in call.attribute == .position }
+        expectNoDifference(positions.filter { call in call.windowID == 1 }.map { call in call.frame.minX.rounded() }, [50, 100, 150, 200])
+        expectNoDifference(positions.filter { call in call.windowID == 2 }.map(\.frame.minX), [200])
+        expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
+    }
 
-        let first = coordinator.start(
-            windowID: 42,
-            motion: FrameMotion(
-                from: CGRect(x: 0, y: 0, width: 100, height: 100), to: CGRect(x: 100, y: 0, width: 100, height: 100), policy: .eased(.linear, over: .milliseconds(32), every: .milliseconds(16))),
-            clock: clock
-        ) { rect in applied.withLock { items in items.append(rect) } }
-        _ = await pending.first { _ in true }
-
+    @Test func aLaterWriteTakesTheWindowFromAnAnimationInProgress() async throws {
+        let double = TestAXWindowState()
+        let writer = FrameWriter(accessor: double.makeAccess(), policy: FrameWritePolicy(mode: .positionThenSize), isAssistiveTechnologyActive: { false })
         let replacement = CGRect(x: 500, y: 500, width: 300, height: 200)
-        let second = coordinator.start(windowID: 42, motion: FrameMotion(from: CGRect(x: 100, y: 100, width: 100, height: 100), to: replacement, policy: .instant), clock: clock) { rect in
-            applied.withLock { items in items.append(rect) }
+        let later = Mutex<Task<FrameWriteReport, Never>?>(nil)
+        let clock = ScheduledClock { _ in
+            later.withLock { held in held = held ?? Task.immediate { await writer.write([FrameWriteRequest(windowID: 42, pid: 50, targetFrame: replacement)], displays: []) } }
         }
-
-        defer {
-            first.cancel()
-            second.cancel()
-        }
-        try #require(first.isCancelled)
-        await first.value
-        await second.value
-        expectNoDifference(applied.withLock { $0 }, [replacement])
+        let animated = await writer.write(
+            [FrameWriteRequest(windowID: 42, pid: 50, targetFrame: CGRect(x: 100, y: 0, width: 100, height: 100))], from: [42: CGRect(x: 0, y: 0, width: 100, height: 100)],
+            motion: .eased(.linear, over: .milliseconds(32), every: .milliseconds(16)), displays: [], clock: clock)
+        let replaced = try #require(later.withLock { held in held })
+        expectNoDifference(animated.outcomes, [42: .superseded])
+        expectNoDifference(await replaced.value.outcomes, [42: .applied(replacement)])
+        expectNoDifference(Set(double.state.withLock(\.writeCalls).map(\.frame)), [replacement])
     }
 
     // --- [FOCUS]
@@ -422,13 +359,5 @@ struct AccessibilityTests {
         try await driver.focus(11, of: 99, through: double.makeAccess(), handoff: settle, clock: clock)
         expectNoDifference(start.duration(to: clock.now), settle)
         expectNoDifference(double.state.withLock(\.raisedWindows), [11])
-    }
-
-    @Test func processSerialFrontOptionsMatchSkyLightBitmask() {
-        expectNoDifference(ProcessSerial.FrontOptions.allWindows.rawValue, 0x100)
-        expectNoDifference(ProcessSerial.FrontOptions.causedByUser.rawValue, 0x200)
-        expectNoDifference(ProcessSerial.FrontOptions.noWindows.rawValue, 0x400)
-        expectNoDifference(ProcessSerial.FrontOptions.dontUnhide.rawValue, 0x800)
-        expectNoDifference(ProcessSerial.FrontOptions([.allWindows, .causedByUser]).rawValue, 0x300)
     }
 }

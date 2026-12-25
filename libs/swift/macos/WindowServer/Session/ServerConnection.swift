@@ -369,7 +369,7 @@ public final class ServerConnection: Sendable {
         sharedConnectionID = mainConnection
         workers = ProcessAXWorkerPool(connectionID: mainConnection)
         windowAccess = .live(in: workers)
-        frameWriter = FrameWriter(accessor: windowAccess, policy: .verified)
+        frameWriter = FrameWriter(accessor: windowAccess)
         queryConnection = Mutex(OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection))
         eventConnection = OwnedConnection(
             id: try eventThread.runLoop.run(transport.openConnection), release: { [eventThread] connection in eventThread.runLoop.run { transport.releaseConnection(connection) } })

@@ -83,41 +83,17 @@ struct WindowServerSession: Sendable {
     func write(
         _ requests: [FrameWriteRequest], in displays: [Display], motion: WindowMotion, proxyStyle: WindowProxyStyle, fallbackCornerRadii: BezelRadii
     ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
-        @Sendable func apply(_ requests: [FrameWriteRequest]) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
-            connection.frameWriter.enqueue(requests.span)
-            let report = await connection.frameWriter.flush(in: displays)
+        @Sendable func apply(motion: FrameMotion) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
+            let report = await connection.setFrames(requests, motion: motion, in: displays, clock: self.clock)
             return (report.outcomes, report.restorationFailures.sorted { lhs, rhs in lhs.key < rhs.key }.map(\.value))
         }
-        let timing: FrameMotionPolicy =
+        let eased: FrameMotion =
             switch motion {
             case .instant: .instant
-            case .frame(let duration, let interval), .proxy(let duration, let interval, _, _): await FrameMotionPolicy.system(.eased(over: duration, every: interval))
+            case .frame(let duration, let interval), .proxy(let duration, let interval, _, _): await .system(.eased(over: duration, every: interval))
             }
-        switch (motion, timing) {
-        case (_, .instant), (.instant, _): return await apply(requests)
-        case (.frame, .eased):
-            let transitions: [(request: FrameWriteRequest, path: FrameMotion)] = requests.compactMap { (request: FrameWriteRequest) -> (request: FrameWriteRequest, path: FrameMotion)? in
-                switch request.lane == .ordinary ? connection.window(id: request.windowID, reading: [])?.bounds : nil {
-                case let frame? where frame != request.targetFrame: (request, FrameMotion(from: frame, to: request.targetFrame, policy: timing))
-                case .some, nil: nil
-                }
-            }
-            let animated: Set<CGWindowID> = Set(transitions.map(\.request.windowID))
-            let immediate = await apply(requests.filter { request in !animated.contains(request.windowID) })
-            let cadence = transitions.isEmpty ? FrameMotionPolicy.instant : timing
-            let ticks = cadence.timings(clock: self.clock)
-            let failures: [WindowServerError] = await ticks.prefix(while: { (tick: FrameTiming) in !tick.isFinal }).reduce(into: immediate.failures) {
-                (failures: inout [WindowServerError], tick: FrameTiming) in
-                failures += await apply(
-                    transitions.map { transition in
-                        FrameWriteRequest(
-                            windowID: transition.request.windowID, pid: transition.request.pid, targetFrame: transition.path.interpolated(at: tick.easedProgress), lane: transition.request.lane,
-                            mode: transition.request.mode)
-                    }
-                ).failures
-            }
-            let settled = await apply(transitions.map(\.request))
-            return (immediate.writes.merging(settled.writes) { _, final in final }, failures + settled.failures)
+        switch (motion, eased) {
+        case (.instant, _), (.frame, _), (.proxy, .instant): return await apply(motion: eased)
         case (.proxy(_, _, let mode, let rendering), .eased):
             let items = requests.compactMap { request -> ProxyAnimationItem? in
                 let source = request.lane == .ordinary ? connection.window(id: request.windowID) : nil
@@ -129,7 +105,7 @@ struct WindowServerSession: Sendable {
                     return ProxyAnimationItem(id: window.id, proxy: proxy, mode: mode, ownerPID: window.ownerPID)
                 }
             }
-            return await hud.animateProxy(items, policy: timing, rendering: rendering, on: connection) { await apply(requests) }
+            return await hud.animateProxy(items, motion: eased, rendering: rendering, on: connection) { await apply(motion: .instant) }
         }
     }
 

@@ -52,6 +52,11 @@ extension CGRect {
         CGRect(x: bounds.minX + minX * bounds.width, y: bounds.minY + minY * bounds.height, width: width * bounds.width, height: height * bounds.height)
     }
 
+    public func interpolated(to target: CGRect, at fraction: Double) -> CGRect {
+        let mix = { (side: KeyPath<CGRect, CGFloat>) -> CGFloat in self[keyPath: side] * (1 - fraction) + target[keyPath: side] * fraction }
+        return CGRect(x: mix(\.origin.x), y: mix(\.origin.y), width: mix(\.size.width), height: mix(\.size.height))
+    }
+
     public func overlap(with bounds: CGRect) -> DisplayOverlap {
         switch (bounds.contains(self), contains(bounds), overlapArea(with: bounds) ?? 0) {
         case (true, _, _): .inside

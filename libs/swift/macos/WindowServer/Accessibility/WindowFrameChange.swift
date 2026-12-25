@@ -1,7 +1,8 @@
 internal import AppKit
 public import CoreGraphics
-internal import Desktop
+public import Desktop
 internal import Encoding
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,7 +11,7 @@ public struct WindowFrameCapabilities: Equatable, Sendable {
     public let canResize: Bool
 }
 
-public struct WindowFrameChange: Codable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct WindowFrameChange: Codable, Equatable, Sendable {
     public enum Outcome: Equatable, Sendable {
         case unchanged
         case applied
@@ -21,10 +22,6 @@ public struct WindowFrameChange: Codable, Equatable, Sendable {
     public let previous: CGRect
     public let requested: CGRect
     public let achieved: CGRect
-
-    public init(windowID: CGWindowID, previous: CGRect, requested: CGRect, achieved: CGRect) {
-        (self.windowID, self.previous, self.requested, self.achieved) = (windowID, previous, requested, achieved)
-    }
 
     public var outcome: Outcome { achieved != requested ? .constrained : achieved == previous ? .unchanged : .applied }
 }
@@ -43,16 +40,25 @@ extension ServerConnection {
         }
     }
 
-    public func setFrame(_ requested: CGRect, for window: WindowRecord) async throws(WindowServerError) -> (change: WindowFrameChange, restorationFailure: WindowServerError?) {
+    public func setFrames(_ requests: [FrameWriteRequest], motion: FrameMotion = .instant, in displays: [Display]? = nil, clock: some Clock<Duration> = ContinuousClock()) async -> FrameWriteReport {
+        let moving = motion == .instant ? [] : requests.filter { request in request.lane == .ordinary }.map(\.windowID)
+        let frames = moving.isEmpty ? [:] : Dictionary(windows(moving, reading: []).map { window in (window.id, window.bounds) }) { first, _ in first }
+        return await frameWriter.write(requests, from: frames, motion: motion, displays: displays, clock: clock)
+    }
+
+    public func setFrame(
+        _ requested: CGRect, for window: WindowRecord, motion: FrameMotion = .instant, clock: some Clock<Duration> = ContinuousClock()
+    ) async throws(WindowServerError) -> (change: WindowFrameChange, restorationFailure: WindowServerError?) {
         try WindowServerError.catching { try Task.checkCancellation() }
         let target = try currentWindow(matching: window)
         switch requested {
         case _ where !requested.isFiniteNonEmpty || !requested.size.isPositiveFinite: throw .init(.invalidValue(.rect(requested)))
         case target.bounds: return (WindowFrameChange(windowID: target.id, previous: target.bounds, requested: requested, achieved: target.bounds), nil)
         default:
-            let (outcome, restorationFailure) = await frameWriter.apply(requested, to: target.id, pid: target.ownerPID)
+            let report = await setFrames([FrameWriteRequest(windowID: target.id, pid: target.ownerPID, targetFrame: requested)], motion: motion, clock: clock)
+            let restorationFailure = report.restorationFailures[target.ownerPID]
             let achieved: CGRect =
-                switch outcome {
+                switch report.outcomes[target.id] {
                 case .applied(let frame): frame
                 case .failure(let error):
                     switch (error.reason, restorationFailure) {
@@ -60,7 +66,7 @@ extension ServerConnection {
                     case (_, let restore?): throw .init(.attempts([error, restore]))
                     case (_, nil): throw error
                     }
-                case .skippedStale: throw .init(.cancelled)
+                case .superseded, nil: throw .init(.cancelled)
                 }
             return (WindowFrameChange(windowID: target.id, previous: target.bounds, requested: requested, achieved: achieved), restorationFailure)
         }

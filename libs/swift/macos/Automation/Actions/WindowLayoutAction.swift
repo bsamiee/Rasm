@@ -18,7 +18,7 @@ internal import WindowServer
 extension ApplicationSession {
     func applyFrame(
         _ frame: CGRect, to number: CGWindowID, on element: AXUIElement, through worker: ProcessAXWorker, role: NSAccessibility.Role?, displays: [Display], policy: FrameWritePolicy,
-        accepting placement: WindowPlacement? = nil, reportingRestorationFailure report: (AutomationError) -> Void
+        accepting placement: WindowPlacement? = nil, motion: FrameMotion = .instant, clock: some Clock<Duration> = ContinuousClock(), reportingRestorationFailure report: (AutomationError) -> Void
     ) async throws(AutomationError) -> CGRect {
         let (access, pid, tolerance) = (AXWindowAccess.targeted(element, windowID: number, through: worker), worker.pid, policy.readBackTolerance)
         let fitted = { @Sendable (size: CGSize) -> CGRect? in
@@ -40,19 +40,17 @@ extension ApplicationSession {
             }
         }
         let writer = FrameWriter(accessor: access, policy: policy)
-        func write(_ goal: CGRect) async throws(AutomationError) -> CGRect {
-            let (outcome, restorationFailure) = await writer.apply(goal, to: number, pid: pid, displays: displays)
-            switch restorationFailure {
-            case let failure?: report(AutomationError(failure))
-            case nil: ()
-            }
-            return switch outcome {
+        func write(_ goal: CGRect, motion: FrameMotion = .instant) async throws(AutomationError) -> CGRect {
+            let request = FrameWriteRequest(windowID: number, pid: pid, targetFrame: goal)
+            let written = await writer.write([request], from: before.map { frame in [number: frame] } ?? [:], motion: motion, displays: displays, clock: clock)
+            written.restorationFailures.values.forEach { failure in report(AutomationError(failure)) }
+            return switch written.outcomes[number] {
             case .applied(let achieved): achieved
             case .failure(let failure): throw AutomationError(failure)
-            case .skippedStale: throw AutomationError(.cancelled)
+            case .superseded, nil: throw AutomationError(.cancelled)
             }
         }
-        let observed = try await Result(catching: { () async throws(AutomationError) in try await before == target ? target : write(target) }).flatMapError {
+        let observed = try await Result(catching: { () async throws(AutomationError) in try await before == target ? target : write(target, motion: motion) }).flatMapError {
             failure -> Result<CGRect, AutomationError> in
             switch (placement, failure.reason[case: \.readBack].flatMap(\.self)) {
             case (_?, .rect(let actual)): .success(actual)
@@ -90,23 +88,17 @@ extension ApplicationSession {
         arrangement.adopt(element, at: number)
         let initial = arrangement.histories[number]?.appliedFrame ?? before
         let (target, placement, _) = try arrangement.resolving(request, for: number, on: display, among: displays)
-        let animation: FrameMotion? =
+        let animation: FrameMotion =
             switch motion {
-            case .animated where before != target: FrameMotion(from: before, to: target, policy: await FrameMotionPolicy.system())
-            case .animated, .immediate: nil
+            case .animated: await .system()
+            case .immediate: .instant
             }
         let restorations = Mutex<[AutomationError]>([])
         let written = await Result { () async throws(AutomationError) -> CGRect in
-            _ = try await animation?.frames(clock: clock).filter { frame in frame != target }.map { [self] frame in
-                await Result { () async throws(AutomationError) in
-                    try await applyFrame(frame, to: number, on: window(ref, held: id, as: element), through: worker, role: .window, displays: displays, policy: policy.animatedFrameWrite) { failure in
-                        restorations.withLock { held in held.append(failure) }
-                    }
-                }
-            }.first { written in written.is(\.failure) }?.get()
-            let settling = await Display.screens()
-            return try await applyFrame(target, to: number, on: window(ref, held: id, as: element), through: worker, role: .window, displays: settling, policy: policy.frameWrite, accepting: placement)
-            { failure in restorations.withLock { held in held.append(failure) } }
+            try await applyFrame(
+                target, to: number, on: window(ref, held: id, as: element), through: worker, role: .window, displays: displays, policy: policy.frameWrite, accepting: placement, motion: animation,
+                clock: clock
+            ) { failure in restorations.withLock { held in held.append(failure) } }
         }
         let restored = AutomationError.joined(restorations.withLock { held in held })
         let current = Result(catching: { () throws(AutomationError) -> AXUIElement in

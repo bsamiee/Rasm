@@ -1044,7 +1044,7 @@ public actor WindowController: Service {
                 return switch result {
                 case .applied: refused
                 case .failure(let error): error
-                case .skippedStale, nil: WindowServerError(.cancelled)
+                case .superseded, nil: WindowServerError(.cancelled)
                 }
             } + receipt.failures
         switch failures {

@@ -70,8 +70,7 @@ public struct ActionPolicy: Sendable {
 
     public init() {}
 
-    var frameWrite: FrameWritePolicy { FrameWritePolicy(verifyReadBack: true, readBackTolerance: frameTolerance) }
-    var animatedFrameWrite: FrameWritePolicy { FrameWritePolicy(mode: frameWrite.mode, suspendEnhancedUserInterface: false, readBackTolerance: frameWrite.readBackTolerance) }
+    var frameWrite: FrameWritePolicy { FrameWritePolicy(readBackTolerance: frameTolerance) }
 }
 
 public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
