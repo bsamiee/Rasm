@@ -42,7 +42,7 @@ static inline auto pair_map(const shader_transition_map map, const float2 uv, co
         case shader_transition_map_kind_blinds:
             return metal::fract(along() * map.frequency);
         case shader_transition_map_kind_grid:
-            return metal::length(2.0F * metal::fract(uv * map.frequency) - 1.0F) * M_SQRT1_2_F;
+            return metal::length(2.0F * metal::fract(uv * extent * map.frequency / metal::min(extent.x, extent.y)) - 1.0F) * M_SQRT1_2_F;
         case shader_transition_map_kind_noise:
             return 0.5F + 0.5F * gradient_noise(uv * map.frequency, map.seed);
         case shader_transition_map_kind_coverage:
@@ -116,8 +116,9 @@ static inline auto paired(const shader_geometric_grid grid, const Pair_location 
     const float2 center = metal::saturate((metal::floor(point) + 0.5F) * grid.cell / at.extent);
     const float delay = pair_map(grid.order, center, at.extent, sources);
     const float local = metal::saturate(p + grid.stagger * (p - delay));
-    const float2 cell = metal::abs(metal::fract(point) - 0.5F);
-    return pair_mix(sources, at.uv, at.uv, revealed(local, grid.feather, 1.0F - cell.x - cell.y));
+    const float2 cell = metal::powr(2.0F * metal::abs(metal::fract(point) - 0.5F), grid.power);
+    const float outline = metal::powr(0.5F * (cell.x + cell.y), 1.0F / grid.power);
+    return pair_mix(sources, at.uv, at.uv, revealed(local, grid.feather, grid.inverted != 0U ? outline : 1.0F - outline));
 }
 
 template <typename Sources>

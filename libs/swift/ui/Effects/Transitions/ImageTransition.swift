@@ -174,7 +174,8 @@ public enum ImageTransition: Equatable, Sendable {
     case radialSweep(feather: CGFloat = 0.06, center: UnitPoint = .center, start: Angle = .degrees(-180), clockwise: Bool = true)
     case windDissolve(
         edge: SwiftUI.Edge = .leading, distance: CGFloat = 18, grain: CGSize = CGSize(width: 2, height: 2), feather: CGFloat = 0.08, seed: UInt32 = 37, edgeNoise: CGFloat = 0.3)
-    case geometricGrid(cellSize: CGFloat = 24, stagger: CGFloat = 0.4, feather: CGFloat = 0.04, order: Map = .direction(.degrees(45)))
+    case geometricGrid(
+        cellSize: CGFloat = 24, stagger: CGFloat = 0.4, feather: CGFloat = 0.04, order: Map = .direction(.degrees(45)), power: Float = 1, inverted: Bool = false)
     case fluidDust(edge: SwiftUI.Edge = .bottom, drift: CGFloat = 32, frequency: CGFloat = 5, seed: UInt32 = 91, edgeNoise: CGFloat = 0.85, feather: CGFloat = 0.1)
     case linearCrossfade(highlightWeight: CGFloat = 0)
     case mapWipe(Map, softness: CGFloat = 0.04, edge: Edge? = nil, inverted: Bool = false)
@@ -207,7 +208,7 @@ public enum ImageTransition: Equatable, Sendable {
 
     private var order: Coverage? {
         switch self {
-        case .mapWipe(.coverage(let coverage, _, _), _, _, _), .geometricGrid(_, _, _, .coverage(let coverage, _, _)), .tileFlip(_, _, _, .coverage(let coverage, _, _), _, _, _, _, _): coverage
+        case .mapWipe(.coverage(let coverage, _, _), _, _, _), .geometricGrid(_, _, _, .coverage(let coverage, _, _), _, _), .tileFlip(_, _, _, .coverage(let coverage, _, _), _, _, _, _, _): coverage
         default: nil
         }
     }
@@ -335,11 +336,11 @@ public enum ImageTransition: Equatable, Sendable {
                     feather: positive(feather), seed: seed)
                 return Resolved(record, reach: SIMD2(Double(abs(flow.x)), Double(abs(flow.y))) * Double(positive(distance)) * p)
             }()
-        case .geometricGrid(let cell, let stagger, let feather, let order):
+        case .geometricGrid(let cell, let stagger, let feather, let order, let power, let inverted):
             Resolved(
                 GeometricGrid(
                     order: sampled ? .sampled : order.record(at: context.time, over: extent), cell: max(Float(context.pixelLength), positive(cell)), stagger: positive(stagger),
-                    feather: positive(feather)), reach: SIMD2(repeating: Double(positive(cell))), grid: order.grid)
+                    feather: positive(feather), power: min(max(1, power), 16), inverted: inverted ? 1 : 0), reach: SIMD2(repeating: Double(positive(cell))), grid: order.grid)
         case .fluidDust(let edge, let drift, let frequency, let seed, let noise, let feather):
             Resolved(
                 FluidDust(flow: flow(toward: edge.opposite), drift: positive(drift), noise: transitionProgress(noise), feather: positive(feather), frequency: positive(frequency), seed: seed),

@@ -188,6 +188,8 @@ typedef struct shader_geometric_grid {
     float cell;
     float stagger;
     float feather;
+    float power;
+    uint32_t inverted;
 } shader_geometric_grid;
 
 typedef struct shader_fluid_dust {
@@ -204,7 +206,7 @@ static_assert(sizeof(shader_liquid_wipe) == 32U && alignof(shader_liquid_wipe) =
 static_assert(sizeof(shader_crosswarp) == 24U && alignof(shader_crosswarp) == 8U);
 static_assert(sizeof(shader_radial_sweep) == 24U && alignof(shader_radial_sweep) == 8U);
 static_assert(sizeof(shader_wind_dissolve) == 32U && alignof(shader_wind_dissolve) == 8U);
-static_assert(sizeof(shader_geometric_grid) == 96U && alignof(shader_geometric_grid) == 16U);
+static_assert(sizeof(shader_geometric_grid) == 112U && alignof(shader_geometric_grid) == 16U);
 static_assert(sizeof(shader_fluid_dust) == 32U && alignof(shader_fluid_dust) == 8U);
 
 // --- [FOLDS]
