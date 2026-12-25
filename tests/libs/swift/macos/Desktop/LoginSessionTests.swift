@@ -1,5 +1,6 @@
 internal import CustomDump
 internal import Desktop
+internal import Foundation
 internal import Synchronization
 internal import Testing
 
@@ -16,6 +17,15 @@ struct LoginSessionTests {
     @Test(arguments: availabilityCases) func availabilityFollowsConsoleLockAndSleepPrecedence(onConsole: Bool, locked: Bool, asleep: Bool, expected: LoginSession.Availability) {
         let session = LoginSession(onConsole: onConsole, locked: locked, asleep: asleep, secureInput: true)
         expectNoDifference(session.availability, expected)
+    }
+
+    @Test func aScreenSaverEndsWithItsOwnNewsOrWithAnUnlock() async {
+        let news = AsyncStream<String> { continuation in
+            ["screensaver.didstart", "screensaver.didstart", "screenIsUnlocked", "screensaver.didstop", "screensaver.didstart"].forEach { name in continuation.yield(name) }
+            continuation.finish()
+        }.map { name in Notification.Name("com.apple.\(name)") }
+        let states = await LoginSession.screenSaverChanges(on: news).reduce(into: []) { states, isActive in states.append(isActive) }
+        expectNoDifference(states, [true, false, true])
     }
 
     @Test func observationEmitsInitialStateAndDistinguishesSecureInputWhileLocked() async {

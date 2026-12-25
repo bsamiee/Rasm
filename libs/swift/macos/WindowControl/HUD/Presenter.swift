@@ -69,6 +69,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private var request: UInt64 = 0
     private var style: (policy: DesktopPolicy, settings: WindowSettings.Overlays)?
     private var lockScreen: LockScreenSpace?
+    private var screenSaver: Task<Void, Never>?
     private lazy var managedPanels = NSHashTable<GlassVariantPanel>.weakObjects()
     private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, makePanel: makePanel, spaceBinder: bindSpace, onTap: { [send] in send(.input(.radialCycleAdvance)) })
     private lazy var zonePreview = ZonePreviewOverlayController(configuration: settings.zones, makePanel: makePanel, spaceBinder: bindSpace)
@@ -137,8 +138,9 @@ final class ActiveGlassPanel: GlassVariantPanel {
                 throw error
             }
             lockScreen = consume replacement
+            screenSaver = screenSaver ?? followScreenSaver()
         case _?: ()
-        case nil: lockScreen = nil
+        case nil: removeLockScreen()
         }
         let previous = exchange(&settings, with: next)
         switch (previous.glassVariant != next.glassVariant, previous.forcesActiveAppearance != next.forcesActiveAppearance) {
@@ -168,7 +170,20 @@ final class ActiveGlassPanel: GlassVariantPanel {
         (last.preview == nil ? nil : zonePreview)?.dismiss()
         (last.border == nil ? nil : focusBorder)?.hide()
         exchange(&navigation, with: [:]).values.forEach { overlay in overlay.hide() }
+        removeLockScreen()
+    }
+
+    private func removeLockScreen() {
         lockScreen = nil
+        exchange(&screenSaver, with: nil)?.cancel()
+    }
+
+    private func followScreenSaver() -> Task<Void, Never> {
+        Task { [weak self] in
+            await LoginSession.screenSaverChanges().forEach { isActive in
+                do throws(WindowServerError) { try self?.lockScreen?.setVisible(!isActive) } catch { self?.logger.error("\(String(describing: error), privacy: .public)") }
+            }
+        }
     }
 
     // --- [PRESENTATION]
@@ -345,7 +360,9 @@ final class ActiveGlassPanel: GlassVariantPanel {
         flash(FlashToast(title: title, subtitle: subtitle), on: displayID, under: policy, clearance: clearance)
     }
 
-    private func flash(_ content: FlashToast, on displayID: Display.ID?, under policy: DesktopPolicy, clearance: MenuBarClearance?, switcherSession: UInt64? = nil) {
+    private func flash(_ content: FlashToast, on chosen: Display.ID?, under policy: DesktopPolicy, clearance area: MenuBarClearance?, switcherSession: UInt64? = nil) {
+        let displayID = lockScreen == nil ? chosen : Display.screens().display(chosen: chosen, during: .current())?.id ?? chosen
+        let clearance = area.flatMap { area in displayID == nil || area.displayID == displayID ? area : nil }
         menuSample = clearance
         toastSwitcherSession = switcherSession
         let clearAnchor = clearance.flatMap { clearance in

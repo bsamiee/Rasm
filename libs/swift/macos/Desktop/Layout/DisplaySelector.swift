@@ -62,6 +62,8 @@ extension Collection<Display> {
 
     // --- [HOLDING]
 
+    public func display(chosen id: Display.ID?, during session: LoginSession) -> Display? { session.locked ? first(where: \.isMain) : id.flatMap { id in self[id: id] } }
+
     public func display(at point: CGPoint, leaving previous: Display.ID? = nil, moving velocity: CGVector = .zero) -> Display? {
         let velocity = velocity.finiteOrZero
         func preference(_ display: Display) -> (Int, Int, CGFloat, Int, Int, UInt32) {

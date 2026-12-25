@@ -47,6 +47,16 @@ struct DisplaySelectorTests {
         expectNoDifference(exteriorLeft, source.id)
     }
 
+    @Test(arguments: [(false, 2, 2), (false, nil, nil), (false, 9, nil), (true, 2, 1), (true, nil, 1)] as [(Bool, Display.ID?, Display.ID?)])
+    func theLockScreenTakesTheDisplayOfTheMenuBarWhateverWasChosen(isLocked: Bool, chosen: Display.ID?, expected: Display.ID?) {
+        let displays = [
+            Display(unobstructed: .init(id: 2, bounds: CGRect(x: 800, y: 0, width: 800, height: 600))),
+            Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), isMain: true))
+        ]
+        let session = LoginSession(onConsole: true, locked: isLocked, asleep: false, secureInput: false)
+        expectNoDifference(displays.display(chosen: chosen, during: session)?.id, expected)
+    }
+
     @Test func verticallyOverlappingMonitorsFormARowDespiteUnequalOrigins() {
         let right = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 1200, y: 0, width: 900, height: 900)))
         let left = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 0, y: 240, width: 1200, height: 700)))

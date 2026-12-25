@@ -16,6 +16,8 @@ internal import MemberwiseInit
         case displayAsleep
     }
 
+    private static let screenSaverStarted = Notification.Name("com.apple.screensaver.didstart")
+
     public let onConsole: Bool
     public let locked: Bool
     public let asleep: Bool
@@ -46,6 +48,15 @@ internal import MemberwiseInit
 
     public static func changes(on triggers: some AsyncSequence<Void, Never> & Sendable, read: @escaping @Sendable () -> Self = current) -> some AsyncSequence<Self, Never> & Sendable {
         chain([()].async, triggers).map { _ in read() }.removeDuplicates()
+    }
+
+    public static func screenSaverChanges() -> some AsyncSequence<Bool, Never> & Sendable {
+        let names: Set<Notification.Name> = [screenSaverStarted, .init("com.apple.screensaver.didstop"), .init("com.apple.screenIsUnlocked")]
+        return screenSaverChanges(on: DistributedNotificationCenter.notifications(named: names, bufferingPolicy: .unbounded, \.name))
+    }
+
+    public static func screenSaverChanges(on names: some AsyncSequence<Notification.Name, Never> & Sendable) -> some AsyncSequence<Bool, Never> & Sendable {
+        names.map { name in name == screenSaverStarted }.removeDuplicates()
     }
 
     public static func systemEvents() throws(DesktopError) -> some AsyncSequence<Void, Never> & Sendable {

@@ -521,6 +521,10 @@ public struct LockScreenSpace: ~Copyable, Sendable {
         }
     }
 
+    public func setVisible(_ isVisible: Bool) throws(WindowServerError) {
+        try WindowServerError.check(setSkyLightSpacesVisibility(connection: space.connection, spaces: [space.id].span, visible: isVisible) ? .success : .cannotComplete)
+    }
+
     public func bind(_ windowIDs: some Sequence<CGWindowID>) throws(WindowServerError) {
         let windows = windowIDs.filter { id in id != kCGNullWindowID }
         let backend: SkyLightSpaceBackend = space.bridged ? .fallback : .native
