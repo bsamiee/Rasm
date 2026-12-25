@@ -3,7 +3,7 @@ import { attachElement } from '@rasm/testing/web/attach-element';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { Connector } from '@rasm/web-effects/connector';
 import { Paint } from '@rasm/web-effects/paint';
-import { Array, Effect, Schema } from 'effect';
+import { Array, Effect, Number, Schema } from 'effect';
 import { BrowserHost } from 'effect/ui/html';
 import { ConnectorCases } from '#/connector.cases';
 
@@ -110,6 +110,19 @@ it.live.prop(
         assert.approximately(at(x, y)[1], 128, 3);
     }, Effect.scoped),
     { arbitrary: { runs: 24 } },
+);
+
+it.live.each([
+    { heads: 'up', to: 44.75 },
+    { heads: 'down', to: 45.75 },
+])(
+    'keeps a line at a fraction of a pixel within one pixel of its place, where it heads $heads',
+    Effect.fnUntraced(function* ({ to }) {
+        const { at } = yield* pixelsOf(yield* mountConnector({ ...ends, bend: 0, width: 4.5 }, { x: 10, y: 45.25 }, { x: 190, y: to }));
+        const inked = Array.makeBy(20, (step) => ({ middle: 55.5 + step, share: 1 - at(120, 55 + step)[1] / 255 }));
+        const total = Number.sumAll(inked.map(({ share }) => share));
+        assert.approximately(Number.sumAll(inked.map(({ middle, share }) => middle * share)) / total, (45.25 + to) / 2 + 20, 1.05);
+    }, Effect.scoped),
 );
 
 it.live(
