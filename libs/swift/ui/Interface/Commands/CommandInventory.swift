@@ -117,6 +117,11 @@ public struct ShortcutCollision: Hashable, Sendable {
 }
 
 struct CommandInventory: Sendable {
+    struct Section: Equatable, Sendable {
+        let title: LocalizedStringResource
+        let ids: [CommandID]
+    }
+
     private final class SearchIndexes: Sendable {
         private let storage = Mutex(BoundedCache<Locale, SearchIndex<Command>>(capacity: 4))
 
@@ -177,17 +182,23 @@ struct CommandInventory: Sendable {
 
     // --- [DISCOVERY]
 
-    func results(query: String, recent: [CommandID] = [], recentLimit: Int? = nil, limit: Int? = nil, locale: Locale = .current, including: (Command) -> Bool = { _ in true }) -> [Command] {
-        let eligible = commands.filter(including)
-        let maximum = min(max(0, limit ?? eligible.count), eligible.count)
-        switch (maximum, SearchMatcher(query, locale: locale).isEmpty) {
-        case (0, _): return []
-        case (_, true):
-            let budget = min(max(0, recentLimit ?? maximum), maximum)
-            let preferred = OrderedSet(recent.lazy.filter { eligible[id: $0] != nil }.uniqued().prefix(budget))
-            return Array(chain(preferred.lazy.compactMap { eligible[id: $0] }, eligible.lazy.filter { command in !preferred.contains(command.id) }).prefix(maximum))
-        case (_, false): return searchIndexes.index(of: commands, locale: locale).ranked(query, limit: maximum) { command in eligible[id: command.id] != nil }
-        }
+    func results(
+        for query: String, in sections: [Section], recent: [CommandID] = [], recentLimit: Int = 0, locale: Locale = .current, including: (Command) -> Bool = { _ in true }
+    ) -> [(title: LocalizedStringResource, commands: [Command])] {
+        let listed = sections.map { section in (title: section.title, commands: section.ids.compactMap { commands[id: $0] }.filter(including)) }
+        let owners = Dictionary(listed.enumerated().flatMap { offset, group in group.commands.map { command in (command.id, offset) } }, uniquingKeysWith: { first, _ in first })
+        let recents = OrderedSet(recent.uniqued().filter { owners[$0] != nil }.prefix(max(0, recentLimit)))
+        let groups: [(title: LocalizedStringResource, commands: [Command])] =
+            switch SearchMatcher(query, locale: locale).isEmpty {
+            case true:
+                [(LocalizedStringResource("Recent", bundle: .module), recents.compactMap { commands[id: $0] })]
+                    + listed.map { group in (group.title, group.commands.filter { command in !recents.contains(command.id) }) }
+            case false:
+                OrderedDictionary(grouping: searchIndexes.index(of: commands, locale: locale).ranked(query) { command in owners[command.id] != nil }) { command in owners[command.id] }.compactMap {
+                    owner, commands in owner.map { owner in (listed[owner].title, commands) }
+                }
+            }
+        return groups.filter { group in !group.commands.isEmpty }
     }
 
     func recording(_ id: CommandID, in recent: [CommandID], limit: Int) -> [CommandID] {

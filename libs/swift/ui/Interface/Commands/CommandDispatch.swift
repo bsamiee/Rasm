@@ -34,11 +34,6 @@ enum WindowCommandAdmission: Equatable {
 }
 
 @MainActor @Observable final class CommandCenter {
-    fileprivate struct Section: Equatable {
-        let title: LocalizedStringResource
-        let ids: [CommandID]
-    }
-
     fileprivate struct Route: Equatable {
         let source: Namespace.ID
         let overlayID: UUID?
@@ -51,7 +46,7 @@ enum WindowCommandAdmission: Equatable {
         let id: CommandID
     }
 
-    fileprivate private(set) var sections: [Section] = []
+    private(set) var sections: [CommandInventory.Section] = []
     private(set) var inventory = CommandInventory([])
     private(set) var recent: [CommandID] = []
     fileprivate private(set) var shortcutSuspensions: Set<ObjectIdentifier> = []
@@ -123,7 +118,7 @@ enum WindowCommandAdmission: Equatable {
         let grouped = OrderedDictionary(grouping: contributions.enumerated()) { entry in titles.firstIndex(of: entry.element.title) ?? entry.offset }
         sections = grouped.compactMap { offset, entries in
             let ids = OrderedSet(entries.flatMap { _, section in routed[section.source]?.map(\.id) ?? [] })
-            return ids.isEmpty ? nil : Section(title: titles[offset], ids: Array(ids))
+            return ids.isEmpty ? nil : CommandInventory.Section(title: titles[offset], ids: Array(ids))
         }
         windowCommands?.reconcile()
     }

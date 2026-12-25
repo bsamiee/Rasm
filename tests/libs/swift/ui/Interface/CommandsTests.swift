@@ -114,15 +114,15 @@ struct CommandsTests {
     }
 
     @Test(
-        arguments: [
-            ("", ["close", "missing"], nil, ["close", "format", "find"]), ("", ["close", "find"], 1, ["close", "format", "find"]), ("", [], nil, ["format", "find", "close"]),
-            ("pretty", ["close"], nil, ["format"]), ("workspace", [], nil, ["find"])
-        ] as [(String, [CommandID], Int?, [CommandID])]) func aSearchListsItsMatchesAndNoQueryListsRecentCommandsFirst(query: String, recent: [CommandID], recentLimit: Int?, listed: [CommandID])
+        arguments: [("", [["close"], ["open", "save"], ["find", "format"]]), ("format", [["format"]]), ("cl", [["close"], ["find"]]), ("in", [["find"], ["open"]]), ("missing", [])]
+            as [(String, [[CommandID]])]) func theGroupOfTheBestMatchComesFirstAndRecentCommandsAtRest(query: String, expected: [[CommandID]])
     {
         let inventory = CommandInventory([
-            Command("format", "Format Document", keywords: ["pretty"]) {}, Command("find", "Find in Files", subtitle: "Workspace Search") {}, Command("close", "Close Tab") {}
+            Command("open", "Open in Tab") {}, Command("close", "Close") {}, Command("save", "Save") {}, Command("find", "Inspect", keywords: ["class"]) {}, Command("format", "Format") {}
         ])
-        expectNoDifference(inventory.results(query: query, recent: recent, recentLimit: recentLimit).map(\.id), listed)
+        let sections = [CommandInventory.Section(title: "File", ids: ["open", "close", "save"]), .init(title: "Edit", ids: ["find", "format"])]
+        let groups = inventory.results(for: query, in: sections, recent: ["close", "missing", "close", "save"], recentLimit: 1)
+        expectNoDifference(groups.map { group in group.commands.map(\.id) }, expected)
     }
 
     @Test(arguments: [("find", ["find", "close"]), ("open", ["open", "close"]), ("palette", ["close", "find"]), ("missing", ["close", "find"])] as [(CommandID, [CommandID])])

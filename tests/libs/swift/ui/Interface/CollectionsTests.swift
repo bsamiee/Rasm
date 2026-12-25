@@ -145,6 +145,14 @@ struct OutlineTests {
         expectNoDifference(path.last?.expanded, ["a", "e"])
     }
 
+    @Test func aSectionHoldsItsRootsWithTheirNestedRows() {
+        let outline = Outline(tree + ["g"], children: \.children)
+        let titles: [String: LocalizedStringResource] = ["a": "Letters", "d": "Nested", "e": "Letters", "f": "Others"]
+        let sections = outline.sections(of: outline.visible(expanded: ["a", "c"])) { row in titles[row.id] }
+        expectNoDifference(sections.map(\.title), ["Letters", "Others", nil])
+        expectNoDifference(sections.map { section in section.rows.map(\.id) }, [["a", "b", "c", "d", "e"], ["f"], ["g"]])
+    }
+
     @Test(.timeLimit(.minutes(1))) func endsOnACycleAndOnAChainOfAnyDepth() {
         #expect(Outline([Card(id: 0)]) { card in [Card(id: (card.id + 1) % 3)] }.rows.map(\.id) == [0, 1, 2])
         let chain = Outline([Card(id: 0)]) { card in card.id < 200_000 ? [Card(id: card.id + 1)] : nil }

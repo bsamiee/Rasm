@@ -101,14 +101,14 @@ struct CommandPaletteView: View {
 
     var body: some View {
         CommandPaletteResults(
-            matches: center.inventory.results(query: query, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { command in command.id != .palette }, center: center,
+            groups: center.inventory.results(for: query, in: center.sections, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { $0.id != .palette }, center: center,
             configuration: configuration, query: $query, onSelect: onSelect
         ).onExitCommand(perform: onDismiss)
     }
 }
 
 private struct CommandPaletteResults: View {
-    let matches: [Command]
+    let groups: [(title: LocalizedStringResource, commands: [Command])]
     let center: CommandCenter
     let configuration: CommandPaletteConfiguration
     @Binding var query: String
@@ -120,6 +120,8 @@ private struct CommandPaletteResults: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
+        let matches = groups.flatMap(\.commands)
+        let titles = Dictionary(groups.flatMap { group in group.commands.map { command in (command.id, group.title) } }, uniquingKeysWith: { first, _ in first })
         let order = matches.compactMap { command in center.canSubmit(command.id) ? command.id : nil }
         let eligible = Set(order)
         let activeID = activeHighlight(in: order, eligible: eligible)
@@ -132,9 +134,11 @@ private struct CommandPaletteResults: View {
             switch matches.first {
             case nil: ContentUnavailableView.search(text: query)
             case .some:
-                ListBox(Outline(matches), highlighted: $highlightedID, title: { $0.presentation.title }, canActivate: { eligible.contains($0.id) }, activate: { command in onSelect(command.id) }) {
-                    command, isHighlighted in commandRow(command, matcher: matcher, isSelected: activeID == command.id, isHighlighted: isHighlighted)
-                }.fittedScrollHeight(maxHeight: fittedHeight).surface(.panel, in: theme.surfaceShape(.panel))
+                ListBox(
+                    Outline(matches), highlighted: $highlightedID, title: { $0.presentation.title }, section: { titles[$0.id] }, canActivate: { eligible.contains($0.id) },
+                    activate: { command in onSelect(command.id) }
+                ) { command, isHighlighted in commandRow(command, matcher: matcher, isSelected: activeID == command.id, isHighlighted: isHighlighted) }.fittedScrollHeight(maxHeight: fittedHeight)
+                    .surface(.panel, in: theme.surfaceShape(.panel))
             }
         }.speaksMatches(matches.count, of: query).onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) {
             highlightedID = activeHighlight(in: order, eligible: eligible)

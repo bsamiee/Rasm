@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Foundation
 internal import HashTreeCollections
 internal import OrderedCollections
@@ -68,6 +69,13 @@ public struct Outline<Item: Identifiable> where Item.ID: Sendable {
                     return row
                 }
             })
+    }
+
+    func sections(of rows: [Row], titled title: (Item) -> LocalizedStringResource?) -> [(title: LocalizedStringResource?, rows: ArraySlice<Row>)] {
+        rows.chunked { previous, next in
+            let root = ancestors(of: previous.id).reduce(previous.id) { _, ancestor in ancestor }
+            return next.depth > 0 || title(next.item) == entries[root].flatMap { row in title(row.item) }
+        }.map { rows in (rows.first.flatMap { root in title(root.item) }, rows) }
     }
 
     // --- [NAVIGATION]

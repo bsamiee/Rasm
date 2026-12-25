@@ -6,7 +6,16 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendable {
+    private struct RowSection: Identifiable {
+        struct ID: Hashable { let offset: Int }
+
+        let id: ID
+        let title: LocalizedStringResource?
+        let rows: ArraySlice<Outline<Item>.Row>
+    }
+
     private let outline: Outline<Item>
+    private let section: ((Item) -> LocalizedStringResource?)?
     private let canActivate: (Item) -> Bool
     private let activate: (Item) -> Void
     private let title: ((Item) -> LocalizedStringResource)?
@@ -24,9 +33,11 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
 
     public init(
         _ outline: Outline<Item>, highlighted: Binding<Item.ID?>, expanded: Binding<Set<Item.ID>> = .constant([]), title: ((Item) -> LocalizedStringResource)? = nil,
-        canActivate: @escaping (Item) -> Bool = { _ in true }, activate: @escaping (Item) -> Void, @ContentBuilder row: @escaping (Item, _ isHighlighted: Bool) -> Row
+        section: ((Item) -> LocalizedStringResource?)? = nil, canActivate: @escaping (Item) -> Bool = { _ in true }, activate: @escaping (Item) -> Void,
+        @ContentBuilder row: @escaping (Item, _ isHighlighted: Bool) -> Row
     ) {
         self.outline = outline
+        self.section = section
         self.canActivate = canActivate
         self.activate = activate
         self.title = title
@@ -38,9 +49,22 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
     public var body: some View {
         let rows = outline.visible(expanded: expanded)
         let reachable = rows.filter { row in row.isBranch || canActivate(row.item) }.map(\.id)
+        let sections = (section.map { title in outline.sections(of: rows, titled: title) } ?? [(nil, rows[...])]).enumerated().map { offset, section in
+            RowSection(id: .init(offset: offset), title: section.title, rows: section.rows)
+        }
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: theme.spacing.xxs) { ForEach(rows) { entry in cell(entry, isReachable: entry.isBranch || canActivate(entry.item)) } }.scrollTargetLayout().padding(
-                theme.spacing.xs)
+            LazyVStack(alignment: .leading, spacing: theme.spacing.xxs) {
+                ForEach(sections) { section in
+                    Section {
+                        ForEach(section.rows) { entry in cell(entry, isReachable: entry.isBranch || canActivate(entry.item)) }
+                    } header: {
+                        section.title.map { title in
+                            Text(title).textRole(.caption).foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.sm).padding(.top, section.id.offset > 0 ? theme.spacing.sm : 0)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                    }
+                }
+            }.scrollTargetLayout().padding(theme.spacing.xs)
         }.concentricScrollIndicators().scrollBounceBehavior(.basedOnSize).scrollPosition($position).onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }.onScrollTargetVisibilityChange(
             idType: Item.ID.self
         ) { ids in visibleCount = max(1, ids.count) }.focusable(isEnabled && !reachable.isEmpty).focusEffectDisabled().onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in
