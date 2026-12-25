@@ -61,7 +61,7 @@ public import WindowServer
     }
 }
 
-extension WindowControlError {
+extension Error {
     static func failure(of body: () throws(Self) -> Void) -> Self? {
         do throws(Self) {
             try body()
