@@ -129,7 +129,7 @@ internal static class ArchEditing {
                    Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
                        .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, piece).Map(_ => member))).As()).OnMainThread
            from bays in IO.lift(arch.Bays.Bind(arches => arches.Traverse(bay =>
-               bay.Section.ToFin(Fault.Of(ArchReason.NoStones, id)).Map(section =>
+               bay.Section.ToFin(Fault.Of(ArchReason.Line, id)).Map(section =>
                    (Bay: bay, Section: section, Faces: ArchGeometry.Faces(bay, section).Strict()))).As()))
            let offsets = bays.Scan(0, static (start, bay) => start + bay.Faces.Count)
            let layout = bays.Zip(offsets).Map((pair, bay) => StoneOrder(pair.First.Section, pair.First.Faces).Map(member =>
