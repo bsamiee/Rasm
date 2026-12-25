@@ -78,15 +78,20 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
         ),
     );
     static readonly Thrown: Schema.Codec<AutomationError | SearchError, unknown> = Schema.Union([SearchError, AutomationError.Json]);
-    static readonly Result = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], AutomationError | SearchError>, unknown, A['DecodingServices'], A['EncodingServices']> =>
-        Schema.Union([
-            Schema.Unknown.pipe(
-                Schema.refine((input): input is { readonly $error: unknown } => Predicate.hasProperty(input, '$error') && Struct.keys(input).length === 1, { expected: '$error alone' }),
-                Schema.decodeTo(Schema.Struct({ $error: Schema.Union([AutomationError.Thrown, Unread]) })),
-                Schema.decodeTo(Schema.toType(Schema.Result(Schema.Never, AutomationError.Thrown)), SchemaTransformation.transform({ decode: ({ $error }) => Result.fail($error), encode: (failed) => ({ $error: Result.merge(failed) }) })),
-            ),
-            value.pipe(Schema.decodeTo(Schema.toType(Schema.Result(value, Schema.Never)), SchemaTransformation.transform({ decode: Result.succeed, encode: Result.merge }))),
-        ]);
+    static readonly Result = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], AutomationError | SearchError>, unknown, A['DecodingServices'], A['EncodingServices']> & { readonly success: A } =>
+        Object.assign(
+            Schema.Union([
+                Schema.Unknown.pipe(
+                    Schema.refine((input): input is { readonly $error: unknown } => Predicate.hasProperty(input, '$error') && Struct.keys(input).length === 1, { expected: '$error alone' }),
+                    Schema.decodeTo(Schema.Struct({ $error: Schema.Union([AutomationError.Thrown, Unread]) })),
+                    Schema.decodeTo(Schema.toType(Schema.Result(Schema.Never, AutomationError.Thrown)), SchemaTransformation.transform({ decode: ({ $error }) => Result.fail($error), encode: (failed) => ({ $error: Result.merge(failed) }) })),
+                ),
+                value.pipe(Schema.decodeTo(Schema.toType(Schema.Result(value, Schema.Never)), SchemaTransformation.transform({ decode: Result.succeed, encode: Result.merge }))),
+            ]),
+            { success: value },
+        );
+
+    // --- [REPORTING]
 
     // --- [REPORTING]
 

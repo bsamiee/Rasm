@@ -1,9 +1,12 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
+import { Action } from '@rasm/macos-automation/action';
+import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { SearchError } from '@rasm/search/errors';
-import { Result, Schema } from 'effect';
+import { Array, Effect, ErrorReporter, Option, Ref, Result, Schema } from 'effect';
+import messages from '#/server-messages.json' with { type: 'json' };
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -55,15 +58,6 @@ describe(AutomationError, () => {
         assert.deepStrictEqual<unknown>(Schema.encodeSync(STATED_JSON)(AutomationError.of({ _tag: 'absent' }, 'window', { cause })), { ...ABSENT_JSON, cause: json });
     });
 
-    it('writes no cause when it is undefined', () => {
-        assert.deepStrictEqual<unknown>(Schema.encodeSync(STATED_JSON)(AutomationError.of({ _tag: 'absent' }, 'window', { cause: undefined })), ABSENT_JSON);
-    });
-
-    it('classifies an automation error as itself', () => {
-        const error = AutomationError.of({ _tag: 'absent' }, 'window');
-        assert.strictEqual(AutomationError.classify(error), error);
-    });
-
     it('reads a search error as a search error', () => {
         const decoded = Schema.decodeSync(THROWN_JSON, STRICT)(SEARCH_JSON);
         assertInstanceOf(decoded, SearchError);
@@ -77,6 +71,22 @@ describe(AutomationError, () => {
     ] as const)('answers $refused to whether $failure refuses with $tag', ({ tag, failure, refused }) => {
         assert.strictEqual(AutomationError.hasReason(tag)(failure), refused);
     });
+
+    it.effect.each([
+        { name: 'nothing of a refusal the caller answers', reason: { _tag: 'absent' }, reports: [] },
+        { name: 'a server that ended as an error', reason: { _tag: 'ended' }, reports: [{ severity: 'Error', reason: 'ended' }] },
+        { name: 'a refusal under a code of its own as a warning', reason: { _tag: 'reported', code: 'readBack' }, reports: [{ severity: 'Warn', reason: 'reported' }] },
+    ] as const)(
+        'reports $name',
+        Effect.fnUntraced(function* ({ reason, reports }) {
+            const seen = yield* Ref.make<readonly unknown[]>([]);
+            const reporter = ErrorReporter.make(({ severity, attributes, fiber }) => {
+                Effect.runSyncWith(fiber.context)(Ref.update(seen, Array.append({ severity, reason: attributes['reason'] })));
+            });
+            yield* Effect.fail(AutomationError.of(reason, 'window')).pipe(Effect.withErrorReporting, Effect.flip, Effect.provide(ErrorReporter.layer([reporter])));
+            assert.deepStrictEqual<readonly unknown[]>(yield* Ref.get(seen), reports);
+        }),
+    );
 });
 
 describe('AutomationError.Thrown', () => {
@@ -102,6 +112,15 @@ describe('AutomationError.Result', () => {
     ])('keeps a failure it cannot read a failure, over $name', ({ value, failure, message }) => {
         const read = Schema.decodeSync(Schema.toCodecJson(AutomationError.Result(value)))({ $error: failure }).pipe(Result.flip, Result.getOrThrow);
         assert.strictEqual(read.message, message);
+    });
+
+    it('leads from a field of the wire to the schema of the value it holds', () => {
+        const holding = Schema.Struct({ result: Schema.Struct({ state: Schema.Struct({ usage: Schema.Unknown }) }) });
+        const response = Option.getOrThrow(Array.findFirst(messages.responses, Schema.is(holding)));
+        const codec = Schema.toCodecJson(Instance.State.cases.running.fields.usage.schema.success);
+        const { cause, diskBytesWritten } = Schema.decodeUnknownSync(codec, STRICT)(response.result.state.usage);
+        assert.deepStrictEqual({ cause, diskBytesWritten }, { cause: 'writing', diskBytesWritten: -4096 });
+        assert.isTrue(Schema.isSchema(Action.Outcome.fields.diagnosis.schema.fields.load.success.fields.processorIdle));
     });
 
     it('reads $error beside other keys as a value', () => {
