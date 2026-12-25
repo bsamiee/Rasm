@@ -166,6 +166,18 @@ struct ThemeStoreTests {
         #expect(deletedEntryGone)
     }
 
+    @Test func aChangedSeedLeavesTheOthersToTheParent() throws {
+        let (red, green, blue) = (
+            PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.8, 0.2, 0.2)), PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.2, 0.6, 0.3)), PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.2, 0.3, 0.8))
+        )
+        let parent = ThemeDocument(name: "Parent", seeds: [.accent: red, .success: green])
+        let child = ThemeDocument(name: "Child", parent: parent.id, seeds: [.accent: blue])
+        let resolved = try child.resolve { id in id == parent.id ? parent : nil }
+        expectNoDifference(resolved.document.seeds, [.accent: blue, .success: green])
+        expectNoDifference(resolved.solvedPalette?.standardScheme.configuration.seeds.success, green)
+        expectNoDifference(try JSONDecoder().decode(ThemeDocument.self, from: child.encoded()).seeds, [.accent: blue])
+    }
+
     @MainActor @Test(.temporaryFolder) func undoOfTheWindowTakesBackAnEditOfATheme() throws {
         let undoManager = UndoManager()
         let session = try ThemeEditorSession(.document(ThemeDocument(name: "Paper")), in: ThemeStore(directory: TemporaryFolder.current.url))

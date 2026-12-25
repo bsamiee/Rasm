@@ -73,7 +73,11 @@ public struct ThemeEditor<Preview: View>: View {
         let parentNames = Dictionary(uniqueKeysWithValues: session.parentThemes.map { ($0.id, $0.name) })
         let parents = session.parentThemes.map(\.id)
         let retainedParent = session.draft.parent.flatMap { parent in parentNames[parent] == nil ? parent : nil }
-        let seeds = Binding(get: { session.draft.seeds ?? session.preview?.document.seeds ?? SolvedColorScheme.default.configuration.seeds }, set: { draft.seeds.wrappedValue = $0 })
+        let seed = { (seed: ThemeDocument.Seed) in
+            Binding<PerceptualColor>(
+                get: { session.draft.seeds[seed] ?? session.preview?.document.seeds[seed] ?? SolvedColorScheme.default.configuration.seeds[keyPath: seed.path] },
+                set: { draft.seeds.wrappedValue[seed] = $0 })
+        }
         let color = Binding<PerceptualColor>(
             get: {
                 let (scheme, contrast) = appearance
@@ -90,8 +94,8 @@ public struct ThemeEditor<Preview: View>: View {
             }
             Section {
                 inheritedPicker(LocalizedStringResource("Scheme", bundle: .module), selection: draft.variant, values: SolvedColorScheme.Variant.allCases) { Text($0.title) }
-                ForEach(Self.seedFields, id: \.1) { title, path in colorPicker(title, selection: seeds[dynamicMember: path]) }
-                Button(LocalizedStringResource("Reset Palette Seeds", bundle: .module)) { draft.seeds.wrappedValue = nil }.disabled(session.draft.seeds == nil)
+                ForEach(ThemeDocument.Seed.allCases, id: \.self) { field in colorPicker(field.title, selection: seed(field)) }
+                Button(LocalizedStringResource("Reset Palette Seeds", bundle: .module)) { draft.seeds.wrappedValue = [:] }.disabled(session.draft.seeds.isEmpty)
             } header: {
                 Text("Palette", bundle: .module)
             }
@@ -127,15 +131,6 @@ public struct ThemeEditor<Preview: View>: View {
                 Text("Typography", bundle: .module)
             }
         }.formStyle(.grouped)
-    }
-
-    private static var seedFields: [(LocalizedStringResource, WritableKeyPath<SolvedColorScheme.Seeds, PerceptualColor>)] {
-        [
-            (LocalizedStringResource("Light Seed", bundle: .module), \.light), (LocalizedStringResource("Dark Seed", bundle: .module), \.dark),
-            (LocalizedStringResource("Accent Seed", bundle: .module), \.accent), (LocalizedStringResource("Success Seed", bundle: .module), \.success),
-            (LocalizedStringResource("Warning Seed", bundle: .module), \.warning), (LocalizedStringResource("Destructive Seed", bundle: .module), \.destructive),
-            (LocalizedStringResource("Information Seed", bundle: .module), \.info)
-        ]
     }
 
     private static var metricFields: [(LocalizedStringResource, WritableKeyPath<MetricsOverride, CGFloat?>, KeyPath<Theme, CGFloat>)] {
@@ -236,6 +231,22 @@ extension Density {
             case .compact: "Compact"
             case .regular: "Regular"
             case .comfortable: "Comfortable"
+            }
+        return LocalizedStringResource(title, bundle: .module)
+    }
+}
+
+extension ThemeDocument.Seed {
+    fileprivate var title: LocalizedStringResource {
+        let title: String.LocalizationValue =
+            switch self {
+            case .light: "Light Seed"
+            case .dark: "Dark Seed"
+            case .accent: "Accent Seed"
+            case .success: "Success Seed"
+            case .warning: "Warning Seed"
+            case .destructive: "Destructive Seed"
+            case .info: "Information Seed"
             }
         return LocalizedStringResource(title, bundle: .module)
     }

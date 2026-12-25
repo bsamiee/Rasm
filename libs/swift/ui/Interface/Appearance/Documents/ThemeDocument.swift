@@ -47,6 +47,28 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    public enum Seed: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
+        case light
+        case dark
+        case accent
+        case success
+        case warning
+        case destructive
+        case info
+
+        var path: WritableKeyPath<SolvedColorScheme.Seeds, PerceptualColor> {
+            switch self {
+            case .light: \.light
+            case .dark: \.dark
+            case .accent: \.accent
+            case .success: \.success
+            case .warning: \.warning
+            case .destructive: \.destructive
+            case .info: \.info
+            }
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case schemaVersion
         case id
@@ -103,13 +125,13 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     public var name: String
     public var parent: UUID?
     public var colors: [Appearance: [SolvedColorScheme.Role: PerceptualColor]]
-    public var seeds: SolvedColorScheme.Seeds?
+    public var seeds: [Seed: PerceptualColor]
     public var variant: SolvedColorScheme.Variant?
     public var metrics: MetricsOverride?
     public var typography: Typography?
 
     public init(
-        name: String, id: UUID = UUID(), parent: UUID? = nil, colors: [Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:], seeds: SolvedColorScheme.Seeds? = nil,
+        name: String, id: UUID = UUID(), parent: UUID? = nil, colors: [Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:], seeds: [Seed: PerceptualColor] = [:],
         variant: SolvedColorScheme.Variant? = nil, metrics: MetricsOverride? = nil, typography: Typography? = nil
     ) {
         self.id = id
@@ -160,9 +182,9 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             layer.mapValues { channels in PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(channels.x), Double(channels.y), Double(channels.z)), alpha: Double(channels.w)) }
         }
         self = Self(
-            name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: decodedColors, seeds: try fields.decodeIfPresent(SolvedColorScheme.Seeds.self, forKey: .seeds),
-            variant: try fields.decodeIfPresent(SolvedColorScheme.Variant.self, forKey: .variant), metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics),
-            typography: try fields.decodeIfPresent(Typography.self, forKey: .typography))
+            name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: decodedColors,
+            seeds: try fields.decodeIfPresent([Seed: PerceptualColor].self, forKey: .seeds) ?? [:], variant: try fields.decodeIfPresent(SolvedColorScheme.Variant.self, forKey: .variant),
+            metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics), typography: try fields.decodeIfPresent(Typography.self, forKey: .typography))
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
@@ -177,7 +199,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         try fields.encode(name, forKey: .name)
         try fields.encodeIfPresent(parent, forKey: .parent)
         try fields.encode(linearColors, forKey: .colors)
-        try fields.encodeIfPresent(seeds, forKey: .seeds)
+        try fields.encodeIfPresent(seeds.isEmpty ? nil : seeds, forKey: .seeds)
         try fields.encodeIfPresent(variant, forKey: .variant)
         try fields.encodeIfPresent(metrics, forKey: .metrics)
         try fields.encodeIfPresent(typography, forKey: .typography)
@@ -248,14 +270,18 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
                 let merged = appearance.layers.compactMap { layer in colors[layer] }.reduce(base) { result, overrides in result.merging(overrides) { _, child in child } }
                 return (appearance, merged)
             })
-        let mergedSeeds = seeds ?? inherited?.document.seeds
+        let mergedSeeds = (inherited?.document.seeds ?? [:]).merging(seeds) { _, own in own }
         let mergedVariant = variant ?? inherited?.document.variant
         let mergedMetrics = metrics?.merging(over: inherited?.document.metrics) ?? inherited?.document.metrics
         let mergedTypography = typography?.merging(over: inherited?.document.typography) ?? inherited?.document.typography
         let solvedPalette: Result<Palette?, ColorError> =
-            switch (seeds, variant) {
-            case (nil, nil): .success(inherited?.solvedPalette)
-            default: Result { () throws(ColorError) in try Palette(seeds: mergedSeeds ?? SolvedColorScheme.default.configuration.seeds, variant: mergedVariant ?? .fidelity) }
+            switch (seeds.isEmpty, variant) {
+            case (true, nil): .success(inherited?.solvedPalette)
+            default:
+                Result { () throws(ColorError) in
+                    let solving = mergedSeeds.reduce(into: SolvedColorScheme.default.configuration.seeds) { seeds, entry in seeds[keyPath: entry.key.path] = entry.value }
+                    return try Palette(seeds: solving, variant: mergedVariant ?? .fidelity)
+                }
             }
         let resolvedDocument = Self(name: name, id: id, colors: flattened, seeds: mergedSeeds, variant: mergedVariant, metrics: mergedMetrics, typography: mergedTypography)
 
