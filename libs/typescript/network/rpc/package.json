@@ -1,7 +1,7 @@
 {
     "name": "@rasm/rpc",
     "version": "0.1.0",
-    "description": "Effect RPC SDK: errors with a JSON-RPC form, clients with metrics and a circuit breaker, authentication, deadline, rate limit and metrics middleware, OpenRPC discovery, full-duplex sockets, child processes, and peers that dial in",
+    "description": "Effect RPC SDK: errors with a JSON-RPC form, a circuit breaker for clients, authentication, deadline, rate limit and metrics middleware, OpenRPC discovery, full-duplex sockets, child processes, and peers that dial in",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -14,16 +14,15 @@
     "exports": {
         "./discovery": "./discovery.ts",
         "./errors": "./errors.ts",
-        "./guard-client": "./guard-client.ts",
-        "./make-client": "./make-client.ts",
         "./middleware/authentication": "./middleware/authentication.ts",
         "./middleware/deadline": "./middleware/deadline.ts",
+        "./middleware/metrics": "./middleware/metrics.ts",
         "./middleware/rate-limit": "./middleware/rate-limit.ts",
-        "./middleware/telemetry": "./middleware/telemetry.ts",
+        "./transport/child-process": "./transport/child-process.ts",
         "./transport/duplex": "./transport/duplex.ts",
         "./transport/peer": "./transport/peer.ts",
         "./transport/peers": "./transport/peers.ts",
-        "./transport/subprocess": "./transport/subprocess.ts",
+        "./with-circuit-breaker": "./with-circuit-breaker.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

@@ -2,8 +2,8 @@ import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
-import { Subprocess } from '@rasm/rpc/transport/subprocess';
-import { Array, type Cause, Deferred, Effect, Exit, Fiber, Layer, Number, Path, PlatformError, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stdio, Stream } from 'effect';
+import { ChildProcessTransport } from '@rasm/rpc/transport/child-process';
+import { Array, type Cause, Deferred, type Duration, Effect, Exit, Fiber, Layer, Number, Path, PlatformError, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stdio, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -18,7 +18,8 @@ const Request = Schema.TaggedStruct('Request', { id: Schema.Int, tag: Schema.Str
 
 const Worker = RpcGroup.make(Rpc.make('run', { success: Schema.Int }), Rpc.make('crash'));
 
-const connect = <Rpcs extends Rpc.Any, E, R>(group: RpcGroup.RpcGroup<Rpcs>, ...child: Parameters<typeof Subprocess.makeProtocol<E, R>>) => RpcClient.make(group).pipe(Effect.provideServiceEffect(RpcClient.Protocol, Subprocess.makeProtocol(...child)), Effect.provide(RpcSerialization.layerNdjson));
+const connect = <Rpcs extends Rpc.Any, E, R>(group: RpcGroup.RpcGroup<Rpcs>, spawn: ChildProcessTransport<E, R>['spawn'], options?: Parameters<ChildProcessTransport<E, R>['makeProtocol']>[0]) =>
+    RpcClient.make(group).pipe(Effect.provideServiceEffect(RpcClient.Protocol, new ChildProcessTransport({ spawn }).makeProtocol(options)), Effect.provide(RpcSerialization.layerNdjson));
 
 const worker = Effect.fnUntraced(function* (generation: number) {
     const requests = yield* Queue.unbounded<unknown, Cause.Done>();
@@ -68,6 +69,24 @@ it.effect(
 );
 
 it.effect(
+    'starts its retry policy over after a child that outlasts its delay, and starts no more once children cut short spent it',
+    Effect.fnUntraced(function* () {
+        const spawns = yield* Ref.make(0);
+        const client = yield* connect(Worker, Effect.flatMap(Ref.updateAndGet(spawns, Number.increment), worker), { retryPolicy: Schedule.max([Schedule.recurs(1), Schedule.spaced('1 second')]) });
+        const crash = Effect.fnUntraced(function* (lasted: Duration.Input, waited: Duration.Input) {
+            const generation = yield* client.run();
+            yield* TestClock.adjust(lasted);
+            yield* Effect.flip(client.crash());
+            yield* TestClock.adjust(waited);
+            return generation;
+        });
+        assert.deepStrictEqual(yield* Effect.all([crash(0, '1 second'), crash('1 hour', 0), crash(0, '1 second')]), [1, 2, 3]);
+        yield* Effect.flip(client.run());
+        assert.strictEqual(yield* Ref.get(spawns), 3);
+    }),
+);
+
+it.effect(
     'fails a call whose request the child never reads once no further child starts',
     Effect.fnUntraced(function* () {
         const [reading, crash] = yield* Effect.all([Deferred.make<void>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
@@ -91,7 +110,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ limit, closeReason }) {
         const stderr = ['prefix', '🌞tail'].map((text) => new TextEncoder().encode(text));
         const seen = yield* Ref.make<readonly Uint8Array[]>([]);
-        const socket = yield* Subprocess.make(Effect.succeed({ stdin: Sink.drain, stdout: Stream.empty, stderr: Stream.fromIterable(stderr), exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(2)) }), { stderrTail: limit, onStderr: (chunk) => Ref.update(seen, Array.append(chunk)) });
+        const socket = yield* new ChildProcessTransport({ spawn: Effect.succeed({ stdin: Sink.drain, stdout: Stream.empty, stderr: Stream.fromIterable(stderr), exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(2)) }), stderrTail: limit, onStderr: (chunk) => Ref.update(seen, Array.append(chunk)) }).make();
         const { pull } = yield* socket.reader;
         assert.deepStrictEqual((yield* Effect.flip(pull)).reason, Socket.SocketCloseError.make({ code: 1006, closeReason }));
         assert.deepStrictEqual(yield* Ref.get(seen), stderr);
@@ -102,7 +121,7 @@ it.effect(
     'fails a write with the error that ended the stdin of the child',
     Effect.fnUntraced(function* () {
         const cause = PlatformError.systemError({ _tag: 'WriteZero', module: 'ChildProcessSpawner', method: 'stdin' });
-        const socket = yield* Subprocess.make(Effect.succeed({ stdin: Sink.fail(cause), stdout: Stream.never, exitCode: Effect.never }));
+        const socket = yield* new ChildProcessTransport({ spawn: Effect.succeed({ stdin: Sink.fail(cause), stdout: Stream.never, exitCode: Effect.never }) }).make();
         yield* socket.reader;
         const { write } = yield* socket.writer;
         assert.deepStrictEqual((yield* Effect.flip(write('request'))).reason, Socket.SocketWriteError.make({ cause }));
@@ -113,7 +132,7 @@ it.effect(
     'stdio reads stdin to its end, then closes normally',
     Effect.fnUntraced(function* () {
         const chunk = new TextEncoder().encode('request');
-        const socket = yield* Effect.provide(Socket.Socket, Subprocess.layerStdio.pipe(Layer.provide(Stdio.layerTest({ stdin: Stream.make(chunk) }))));
+        const socket = yield* Effect.provide(Socket.Socket, ChildProcessTransport.layerStdio.pipe(Layer.provide(Stdio.layerTest({ stdin: Stream.make(chunk) }))));
         const { pull } = yield* socket.reader;
         assert.deepStrictEqual(yield* pull, [chunk]);
         assert.deepStrictEqual((yield* Effect.flip(pull)).reason, Socket.SocketCloseError.make({ code: 1000 }));
@@ -124,7 +143,7 @@ it.effect(
     'ends a read and a write the child never took normally once the scope of its reader ends',
     Effect.fnUntraced(function* () {
         const reading = yield* Scope.make();
-        const socket = yield* Subprocess.make(Effect.succeed({ stdin: Sink.fromEffect(Effect.never), stdout: Stream.never, exitCode: Effect.never }));
+        const socket = yield* new ChildProcessTransport({ spawn: Effect.succeed({ stdin: Sink.fromEffect(Effect.never), stdout: Stream.never, exitCode: Effect.never }) }).make();
         const { pull } = yield* Scope.provide(socket.reader, reading);
         const { write } = yield* socket.writer;
         const ended = yield* Effect.all([Effect.flip(pull), Effect.flip(write('request'))], { concurrency: 2 }).pipe(Effect.forkChild({ startImmediately: true }));

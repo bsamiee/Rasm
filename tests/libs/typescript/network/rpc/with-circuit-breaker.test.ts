@@ -1,14 +1,19 @@
+import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { layerNet } from '@effect/platform-node/NodeSocket';
 import { make } from '@effect/platform-node/NodeSocketServer';
 import { assert, layer } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { RpcError } from '@rasm/rpc/errors';
-import { makeClient } from '@rasm/rpc/make-client';
-import { Duration, Effect, Function, Layer, Metric, Queue, Schema, Stream } from 'effect';
+import { RpcMetrics } from '@rasm/rpc/middleware/metrics';
+import { Duplex } from '@rasm/rpc/transport/duplex';
+import { Peers } from '@rasm/rpc/transport/peers';
+import { withCircuitBreaker } from '@rasm/rpc/with-circuit-breaker';
+import { Array, Context, Deferred, Duration, Effect, Function, Layer, Metric, Queue, Schedule, Schema, Stream } from 'effect';
+import { HttpRouter, HttpServer } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { CircuitBreaker } from 'effect/persistence';
-import { Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
-import { SocketServer } from 'effect/socket';
+import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcSerialization, RpcServer, RpcTest } from 'effect/rpc';
+import { Socket, SocketServer } from 'effect/socket';
 import { TestClock } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -22,6 +27,28 @@ const connect = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>(group: RpcGro
     return yield* RpcClient.layerProtocolSocket({ pingInterval: Duration.infinity }).pipe(Layer.provide(layerNet({ host: '127.0.0.1', port: server.address.port })), Layer.build);
 }, Effect.provide(RpcSerialization.layerNdjson));
 
+const peerClient = Effect.gen(function* () {
+    const listening = yield* Deferred.make<Peers<RpcGroup.Rpcs<typeof Catalog>>>();
+    const routes = Peers.make(Catalog, { path: '/peers' }).pipe(
+        Effect.flatMap((peers) => Deferred.succeed(listening, peers)),
+        Layer.effectDiscard,
+    );
+    const { address } = Context.get(yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build), HttpServer.HttpServer);
+    yield* Peers.dial(Catalog, { url: new URL('/peers', NetAddress.formatUrlUnsafe(address, 'ws')) }).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal), Effect.forkScoped);
+    const { client } = yield* Effect.flatMap(Deferred.await(listening), (peers) => peers.waitFor(Function.constTrue));
+    return client;
+}).pipe(Effect.provide(RpcSerialization.layerJson));
+
+const duplexClient = Effect.gen(function* () {
+    const sent = new TransformStream<Uint8Array, Uint8Array>();
+    const received = new TransformStream<Uint8Array, Uint8Array>();
+    const join = <Local extends Rpc.Any, Remote extends Rpc.Any>(local: RpcGroup.RpcGroup<Local>, remote: RpcGroup.RpcGroup<Remote>, end: Socket.InputTransformStream) =>
+        Duplex.make({ local, remote, retryPolicy: Schedule.recurs(0) }).pipe(Effect.provideServiceEffect(Socket.Socket, Socket.fromTransformStream(Effect.succeed(end))));
+    yield* join(Catalog, RpcGroup.make(), { readable: sent.readable, writable: received.writable });
+    const { client } = yield* join(RpcGroup.make(), Catalog, { readable: received.readable, writable: sent.writable });
+    return client;
+}).pipe(Effect.provide(RpcSerialization.layerNdjson));
+
 const unavailable = RpcError.of({ _tag: 'Unavailable' }, 'catalog');
 
 const answering = Effect.fnUntraced(function* ({ replies = [], streams = [], key }: { readonly replies?: readonly Effect.Effect<string, RpcError>[]; readonly streams?: readonly Stream.Stream<number, RpcError>[]; readonly key?: ((method: string) => string) | undefined }) {
@@ -30,10 +57,11 @@ const answering = Effect.fnUntraced(function* ({ replies = [], streams = [], key
     const reply = () => Effect.flatten(Queue.take(unary));
     const handlers = Catalog.toLayer({ read: reply, write: reply, watch: () => Stream.unwrap(Queue.take(streaming)) });
     const [breaker, protocol] = yield* Effect.all([CircuitBreaker.CircuitBreaker, Catalog.pipe(connect, Effect.provide(handlers))]);
-    return yield* makeClient(Catalog, { circuitBreaker: { breaker, key } }).pipe(Effect.provide(protocol));
+    const client = yield* Catalog.pipe(RpcClient.make, Effect.provide(protocol));
+    return RpcMetrics.measure(withCircuitBreaker(Catalog, client, { breaker, key }));
 });
 
-const outcome = Effect.match({ onFailure: ({ reason }: Effect.Error<ReturnType<Effect.Success<ReturnType<typeof answering>>['read']>>) => ({ _tag: reason._tag, ...('retryAfter' in reason && { retryAfter: reason.retryAfter }) }), onSuccess: Function.identity });
+const outcome = Effect.match({ onFailure: ({ reason }: RpcError | RpcClientError.RpcClientError) => ({ _tag: reason._tag, ...('retryAfter' in reason && { retryAfter: reason.retryAfter }) }), onSuccess: Function.identity });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -111,29 +139,60 @@ layer(CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(1), openDura
         }),
     );
 
+    it.effect.each([
+        { client: 'a peer that dialed in', made: peerClient },
+        { client: 'a duplex connection', made: duplexClient },
+        { client: 'RpcTest', made: RpcTest.makeClient(Catalog) },
+    ])(
+        'cuts the calls and streams of $client off after a failure, and counts each with the refused ones',
+        Effect.fnUntraced(
+            function* ({ made }) {
+                const replies = yield* Queue.unbounded<Effect.Effect<readonly number[], RpcError>>();
+                yield* Queue.offerAll(replies, [unavailable, unavailable, ...Array.makeBy(4, () => Effect.succeed([2, 5]))]);
+                const reply = Effect.flatten(Queue.take(replies));
+                const read = () => Effect.map(reply, (values) => values.join());
+                const handlers = Catalog.toLayer({ read, write: read, watch: () => Stream.fromIterableEffect(reply) });
+                const [client, breaker] = yield* Effect.all([Effect.provide(made, handlers), CircuitBreaker.CircuitBreaker]);
+                const guarded = RpcMetrics.measure(withCircuitBreaker(Catalog, client, { breaker }));
+                const calls = Effect.all([outcome(guarded.read()), guarded.watch().pipe(Stream.runCollect, outcome)]);
+                const first = yield* calls;
+                const second = yield* calls;
+                yield* TestClock.adjust('5 seconds');
+                const refused = { _tag: 'Unavailable', retryAfter: Duration.seconds(5) };
+                assert.deepStrictEqual<unknown>(
+                    [first, second, yield* calls],
+                    [
+                        [{ _tag: 'Unavailable' }, { _tag: 'Unavailable' }],
+                        [refused, refused],
+                        ['2,5', [2, 5]],
+                    ],
+                );
+                assert.sameDeepMembers(
+                    (yield* Metric.snapshot).flatMap((entry) => (entry.type === 'Histogram' && entry.id === 'rpc.client.call.duration' ? [{ method: entry.attributes?.['rpc.method'], error: entry.attributes?.['error.type'], count: entry.state.count }] : [])),
+                    ['read', 'watch'].flatMap((method) => [
+                        { method, error: 'Unavailable', count: 2 },
+                        { method, error: undefined, count: 1 },
+                    ]),
+                );
+            },
+            (run) => Effect.provideService(run, Metric.MetricRegistry, new Map()),
+        ),
+    );
+
     it.effect(
-        'records each call until its response, with the error of a failed call',
+        'cuts off and measures a stream read as a queue by how the stream ends',
         Effect.fnUntraced(
             function* () {
-                const Jobs = RpcGroup.make(Rpc.make('run'), Rpc.make('find', { error: RpcError }), Rpc.make('watch', { success: Schema.Int, stream: true }));
-                const sleeping = yield* Queue.unbounded<Duration.Input>();
-                const pause = (duration: Duration.Input) => Effect.andThen(Queue.offer(sleeping, duration), Effect.sleep(duration));
-                const wake = Effect.flatMap(Queue.take(sleeping), TestClock.adjust);
-                const handlers = Jobs.toLayer({ run: () => pause('250 millis'), find: () => Effect.andThen(pause('500 millis'), RpcError.of({ _tag: 'NotFound' }, 'find')), watch: () => Stream.make(1, 2).pipe(Stream.tap(() => pause('1 second'))) });
-                const client = yield* connect(Jobs).pipe(
-                    Effect.provide(handlers),
-                    Effect.flatMap((protocol) => Effect.provide(makeClient(Jobs), protocol)),
-                );
-                yield* Effect.all([client.run(), wake], { concurrency: 2 });
-                yield* Effect.all([Effect.flip(client.find()), wake], { concurrency: 2 });
-                yield* Effect.all([Stream.runDrain(client.watch()), Effect.andThen(wake, wake)], { concurrency: 2 });
-                const id = 'rpc.client.call.duration';
+                const client = yield* answering({ streams: [Stream.concat(Stream.make(2, 5), Stream.make(7)), Stream.fail(unavailable)] });
+                const read = Effect.flatMap(client.watch(undefined, { asQueue: true }), (queue) => outcome(Stream.runCollect(Stream.fromQueue(queue)))).pipe(Effect.scoped);
+                assert.deepStrictEqual(yield* read, [2, 5, 7]);
+                assert.propertyVal(yield* read, '_tag', 'Unavailable');
+                assert.deepStrictEqual(yield* read, { _tag: 'Unavailable', retryAfter: Duration.seconds(5) });
                 assert.sameDeepMembers(
-                    (yield* Metric.snapshot).flatMap((entry) => (entry.type === 'Histogram' && entry.id === id ? [{ attributes: entry.attributes, count: entry.state.count, seconds: entry.state.sum }] : [])),
+                    (yield* Metric.snapshot).flatMap((entry) => (entry.type === 'Histogram' && entry.id === 'rpc.client.call.duration' ? [{ error: entry.attributes?.['error.type'], count: entry.state.count }] : [])),
                     [
-                        { attributes: { unit: 's', 'rpc.system.name': 'effect_rpc', 'rpc.method': 'run' }, count: 1, seconds: 0.25 },
-                        { attributes: { unit: 's', 'rpc.system.name': 'effect_rpc', 'rpc.method': 'find', 'error.type': 'NotFound', 'rpc.status_code': '-32004' }, count: 1, seconds: 0.5 },
-                        { attributes: { unit: 's', 'rpc.system.name': 'effect_rpc', 'rpc.method': 'watch' }, count: 1, seconds: 2 },
+                        { error: undefined, count: 1 },
+                        { error: 'Unavailable', count: 2 },
                     ],
                 );
             },

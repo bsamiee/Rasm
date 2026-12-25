@@ -31,7 +31,7 @@ class RpcError extends ReasonError.tagged<RpcError>()(
     static readonly #title = (tag: RpcError['reason']['_tag']): string => String.noCase(tag, { transform: String.capitalize });
 
     static readonly JsonRpc: Schema.Codec<RpcError, { readonly code: number; readonly message: string; readonly data: unknown }> = Schema.Union(
-        Struct.keys(RpcError.#byReason).map((tag): Schema.Codec<{ readonly code: number; readonly message: string; readonly data: Partial<Pick<RpcError, 'message'>> & Pick<RpcError, 'subject' | 'reason'> }, { readonly code: number; readonly message: string; readonly data: unknown }> =>
+        Struct.keys(RpcError.#byReason).map((tag): Schema.Codec<{ readonly code: number; readonly message: string; readonly data: Pick<RpcError, 'subject' | 'reason'> & { readonly message?: string } }, { readonly code: number; readonly message: string; readonly data: unknown }> =>
             Schema.Struct({ code: Schema.Literal(RpcError.#byReason[tag].code), message: Schema.Literal(RpcError.#title(tag)), data: Schema.Struct({ message: Schema.optionalKey(Schema.String), subject: Schema.String, reason: RpcError.fields.reason.cases[tag] }) }),
         ),
     ).pipe(Schema.decodeTo(Schema.toType(RpcError), SchemaTransformation.transform({ decode: ({ data }) => RpcError.of(data.reason, data.subject), encode: ({ code, message, reason, subject }) => ({ code, message: RpcError.#title(reason._tag), data: { message, subject, reason } }) })));

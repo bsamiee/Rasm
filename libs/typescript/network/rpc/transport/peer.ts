@@ -4,7 +4,13 @@ import type { Socket } from 'effect/socket';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Peer<Rpcs extends Rpc.Any, Identity = undefined> extends Data.Class<{ readonly key: string; readonly identity: Identity; readonly requests: ReadonlySet<string>; readonly client: RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>; readonly disconnect: (close?: Socket.CloseEvent) => Effect.Effect<void> }> {
+class Peer<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>> extends Data.Class<{
+    readonly key: string;
+    readonly identity: Identity;
+    readonly requests: ReadonlySet<string>;
+    readonly client: Client;
+    readonly disconnect: (close?: Socket.CloseEvent) => Effect.Effect<void>;
+}> {
     serves<Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>): boolean {
         return !Iterable.some(group.requests.keys(), (tag) => !this.requests.has(tag));
     }

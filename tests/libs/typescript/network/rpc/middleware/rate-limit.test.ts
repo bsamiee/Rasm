@@ -31,11 +31,11 @@ it.effect(
     Effect.fnUntraced(function* () {
         const client = yield* oncePerTenSeconds({ onExceeded: 'delay' });
         yield* client.read();
-        const held = yield* Effect.forkChild(client.read());
+        const delayedRead = yield* Effect.forkChild(client.read());
         yield* TestClock.adjust('9999 millis');
-        assert.isUndefined(held.pollUnsafe());
+        assert.isUndefined(delayedRead.pollUnsafe());
         yield* TestClock.adjust('1 millis');
-        assert.strictEqual(yield* Fiber.join(held), 'read');
+        assert.strictEqual(yield* Fiber.join(delayedRead), 'read');
     }),
 );
 

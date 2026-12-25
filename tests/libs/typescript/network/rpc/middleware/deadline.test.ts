@@ -18,7 +18,7 @@ const expiresAt = Effect.fnUntraced(function* <A>(call: Effect.Effect<A, RpcErro
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const HEADER = 'rpc-deadline-ms';
+const HEADER = 'rpc-timeout-ms';
 
 const Jobs = RpcGroup.make(Rpc.make('wait', { error: RpcError }), Rpc.make('watch', { success: Schema.Never, error: RpcError, stream: true }), Rpc.make('received', { success: Schema.Option(Schema.String), error: RpcError })).middleware(Deadline);
 
@@ -54,7 +54,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ header, reason }) {
         const client = yield* connect(Deadline.layer());
         const refused = yield* Effect.flip(client.wait(undefined, { headers: { [HEADER]: header } }));
-        assert.deepStrictEqual(refused.reason, reason === 'DeadlineExceeded' ? { _tag: reason, duration: Duration.zero } : { _tag: reason, detail: 'invalid rpc-deadline-ms header' });
+        assert.deepStrictEqual(refused.reason, reason === 'DeadlineExceeded' ? { _tag: reason, duration: Duration.zero } : { _tag: reason, detail: 'invalid rpc-timeout-ms header' });
     }),
 );
 

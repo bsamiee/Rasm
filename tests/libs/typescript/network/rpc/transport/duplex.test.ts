@@ -126,9 +126,8 @@ it.effect(
         yield* client.find({ name: 'Ada' });
         const waiting = yield* client.wait().pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
         yield* hangUp;
-        yield* closed;
         const expected = Socket.SocketCloseError.make({ code: 1000 });
-        assert.deepStrictEqual([(yield* Fiber.join(waiting)).reason, (yield* Effect.flip(client.wait())).reason], [expected, expected]);
+        assert.deepStrictEqual([(yield* closed).reason, (yield* Fiber.join(waiting)).reason, (yield* Effect.flip(client.wait())).reason], [expected, expected, expected]);
     }, Effect.provide(RpcSerialization.layerNdjson)),
 );
 
@@ -196,22 +195,22 @@ it.live.each([
         const { encode } = Context.get(yield* Layer.build(unlimited), RpcSerialization.RpcSerialization).makeUnsafe();
         const ping = { _tag: 'Ping' };
         const ack = (length: number) => ({ _tag: 'Ack', requestId: 'x'.repeat(length) });
-        const [opening, inside, after, over] = [ping, ack(200), ping, ack(201)].map((message) => encode(message) ?? '');
-        assert.strictEqual(over?.length, (inside?.length ?? 0) + 1);
-        const held = yield* Deferred.make<string>();
+        const [opening, frameAtLimit, secondPing, frameOverLimit] = [ping, ack(200), ping, ack(201)].map((message) => encode(message) ?? '');
+        assert.strictEqual(frameOverLimit?.length, (frameAtLimit?.length ?? 0) + 1);
+        const failureReason = yield* Deferred.make<string>();
         const { socket, received, closes } = yield* serveRaw({}, (client) =>
             client.show({ text: 'held' }).pipe(
                 Effect.flip,
-                Effect.flatMap(({ reason }) => Deferred.succeed(held, reason._tag)),
+                Effect.flatMap(({ reason }) => Deferred.succeed(failureReason, reason._tag)),
                 Effect.ignore,
             ),
-        ).pipe(Effect.provide(options((inside?.length ?? 0) - framing)));
-        [opening, inside, after].forEach((frame) => socket.send(frame ?? ''));
+        ).pipe(Effect.provide(options((frameAtLimit?.length ?? 0) - framing)));
+        [opening, frameAtLimit, secondPing].forEach((frame) => socket.send(frame ?? ''));
         yield* Queue.takeN(received, 3);
         assert.strictEqual(yield* Queue.size(closes), 0);
-        socket.send(over ?? '');
+        socket.send(frameOverLimit ?? '');
         assert.deepStrictEqual(yield* Queue.take(closes).pipe(Effect.timeoutOption('2 seconds')), Option.some(1009));
-        assert.strictEqual(yield* Deferred.await(held), 'SocketReadError');
+        assert.strictEqual(yield* Deferred.await(failureReason), 'SocketReadError');
         assert.include(yield* TestConsole.logLines, 'Error decoding RPC message');
     }, Effect.provide(TestConsole.layer)),
 );

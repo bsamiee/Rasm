@@ -5,20 +5,20 @@ import { RpcError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const HEADER = 'rpc-deadline-ms';
+const HEADER = 'rpc-timeout-ms';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/deadline/Deadline', { error: RpcError.JsonRpc }) {
+class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/deadline', { error: RpcError.JsonRpc }) {
     static readonly layer = ({ default: fallback = Duration.infinity, max = Duration.infinity }: { readonly default?: Duration.Input | undefined; readonly max?: Duration.Input | undefined } = {}): Layer.Layer<Deadline> => {
-        const within = enforce(Duration.fromInputUnsafe(fallback), Duration.fromInputUnsafe(max));
-        return Layer.succeed(this, (effect, { headers, rpc }) => within(headers, rpc._tag, () => effect));
+        const runWithTimeout = enforce(Duration.fromInputUnsafe(fallback), Duration.fromInputUnsafe(max));
+        return Layer.succeed(this, (effect, { headers, rpc }) => runWithTimeout(headers, rpc._tag, () => effect));
     };
 
     static readonly layerClient = (timeout: Duration.Input): Layer.Layer<RpcMiddleware.ForClient<Deadline>> => {
-        const within = enforce(Duration.fromInputUnsafe(timeout));
+        const runWithTimeout = enforce(Duration.fromInputUnsafe(timeout));
         return RpcMiddleware.layerClient(this, ({ rpc, request, next }) =>
-            within(request.headers, rpc._tag, (duration) => next(Duration.isFinite(duration) ? { ...request, headers: Headers.set(request.headers, HEADER, `${Math.ceil(Duration.toMillis(duration))}`) } : request).pipe(request.discard === true ? Function.identity : Effect.andThen(Effect.never))),
+            runWithTimeout(request.headers, rpc._tag, (duration) => next(Duration.isFinite(duration) ? { ...request, headers: Headers.set(request.headers, HEADER, `${Math.ceil(Duration.toMillis(duration))}`) } : request).pipe(request.discard === true ? Function.identity : Effect.andThen(Effect.never))),
         );
     };
 }

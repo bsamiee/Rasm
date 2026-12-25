@@ -35,7 +35,7 @@ class UxpLink extends Context.Service<UxpLink, { readonly url: URL; readonly pee
             const group = RpcGroup.make()
                 .merge(...served.map((protocol) => protocol.group))
                 .middleware(UxpPeer.Exclusive);
-            return Peers.serve(UxpPeer.Events.merge(group), { url: new URL(UxpPeer.path, endpoint), identity: Effect.flatMap(peer, (identity) => Effect.orDie(encodePeer(identity))), server: { concurrency: 1 } }).pipe(
+            return Peers.dial(UxpPeer.Events.merge(group), { url: new URL(UxpPeer.path, endpoint), identity: Effect.flatMap(peer, (identity) => Effect.orDie(encodePeer(identity))), server: { concurrency: 1 } }).pipe(
                 Effect.ignoreCause({ log: 'Error', message: 'link to the server ended' }),
                 Effect.forkScoped,
                 Layer.effectDiscard,
