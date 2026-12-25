@@ -99,10 +99,10 @@ public struct ImageColorProgram: Sendable {
         }
     }
 
-    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
         try ImageGPU.requireDisjoint(reads, from: target)
         let extent = MTLSize(width: target.width, height: target.height, depth: 1)
-        return Pass(pipeline: pipeline, bindings: Pass.bindings([target, source], buffers: buffers), grid: .threads(extent))
+        return [Pass(pipeline: pipeline, bindings: Pass.bindings([target, source], buffers: buffers), grid: .threads(extent))]
     }
 }

@@ -101,14 +101,14 @@ public struct ImageCubeLUT: Sendable {
 
 public struct ImageAcesTables: Sendable {
     public let texture: any MTLTexture
-    public let pass: Pass
+    public let passes: [Pass]
     let rendering: ACESRenderingParameters
 
     public init(_ rendering: ACESRenderingParameters, on device: any MTLDevice) throws(RenderingError) {
         try RenderingError.require((1...12).contains(rendering.nominalLength), .parameters)
         self.rendering = rendering
         texture = try ImageGPU.texture(on: device, width: 362, height: 2, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
-        pass = ImageGPU.kernel("aces_rendering", into: texture, buffers: [.value(rendering)])
+        passes = [ImageGPU.kernel("aces_rendering", into: texture, buffers: [.value(rendering)])]
     }
 }
 
