@@ -12,6 +12,8 @@ Nx plugins infer `bench` without caching or parallelism, and CI runs none of the
 |  [02]   | `nx bench <project> --base=<ref>` | Working tree against the merge base of `HEAD` and `<ref>`                 |
 
 - Runner arguments after `--` reach both builds alike, so a filtered run compares the cases it selects
+- Options of a filtered run follow `--` as well (`nx bench <project> -- --base=<ref> <filter>`), as Nx drops those before it without a word
+- Branches rebase onto `main` before a run, as the gate refuses a merge base from before a change of metrics or workloads
 - Configurations hold a runner's profiles (traces, stacks, analysis), which run without a verdict
 - `@rasm/nx/checkouts` keeps one detached Git worktree per repository under `$XDG_CACHE_HOME/merge-base/`, or the cache folder of the system where it is unset. Nx supplies the shared repository identity or selects a private cache for an isolated workspace
 - Shared worktrees sit outside the checkout and `~/.nx`, as Cargo and Node read the folders above a package
@@ -46,15 +48,15 @@ Runs fail on any finding, all of them reported together:
 
 Each metric is judged by its own regime, tolerance scaling the base value, and one Benjamini-Hochberg correction at `alpha` covers every `p` of a run:
 
-| [INDEX] | [METRIC]                | [TEST]                                          | [TOLERANCE]                                      |
-| :-----: | :---------------------- | :---------------------------------------------- | :----------------------------------------------- |
-|  [01]   | Time                    | Signed rank over per-pair log ratio of medians  | `minDeltaRatio`, `noiseFloorNs` floor            |
+| [INDEX] | [METRIC]                | [TEST]                                           | [TOLERANCE]                                      |
+| :-----: | :---------------------- | :----------------------------------------------- | :----------------------------------------------- |
+|  [01]   | Time                    | Signed rank over per-pair log ratio of medians   | `minDeltaRatio`, `noiseFloorNs` floor            |
 |  [02]   | Time P90                | Same pairs at P90, rounds of 100 samples or more | `tailRatio`                                      |
-|  [03]   | Sampled count           | Rank sum over per-round medians                 | `allocTolerance`, `allocToleranceBytes` on bytes |
-|  [04]   | Exact count             | One value per build                             | Any rise                                         |
-|  [05]   | `instructions` budget   | Test of its sampling                            | `instructionMinDeltaRatio`, else `minDeltaRatio` |
-|  [06]   | `zero-tolerance` budget | Worst observation per build                     | Any rise                                         |
-|  [07]   | Context, rate           | None                                            | Reported alone                                   |
+|  [03]   | Sampled count           | Rank sum over per-round medians                  | `allocTolerance`, `allocToleranceBytes` on bytes |
+|  [04]   | Exact count             | One value per build                              | Any rise                                         |
+|  [05]   | `instructions` budget   | Test of its sampling                             | `instructionMinDeltaRatio`, else `minDeltaRatio` |
+|  [06]   | `zero-tolerance` budget | Worst observation per build                      | Any rise                                         |
+|  [07]   | Context, rate           | None                                             | Reported alone                                   |
 
 - Time metrics carry a time unit or a name ending `_ns`, `cycles`, or `energy_nj`, and need 6 pairs at least
 - Rates carry a unit per second or a name ending `second`, `per_sec`, `ratio`, or `throughput`, and `context` sampling marks other context rows
