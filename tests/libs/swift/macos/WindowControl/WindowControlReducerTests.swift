@@ -327,4 +327,13 @@ struct WindowControlReducerTests {
         policy.flashDuration = .zero
         expectNoDifference(policy.flashDuration(reading: message), .zero)
     }
+
+    @Test(arguments: [("Saved", Duration.milliseconds(1_200)), ("Couldn’t switch, The selected target is no longer available.", .milliseconds(3_600))]) func aMessageStaysAsLongAsItTakesToRead(
+        message: String, expected: Duration
+    ) {
+        var policy = DesktopPolicy()
+        expectNoDifference(policy.flashDuration(reading: message), expected)
+        policy.flashDuration = .zero
+        expectNoDifference(policy.flashDuration(reading: message), .zero)
+    }
 }
