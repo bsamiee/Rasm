@@ -659,7 +659,7 @@ struct EventTapClient: Sendable {
                     case nil: ()
                     }
                 })
-        }, isSecureInputActive: { CGEventSource.isSecureInputEnabled }, uptime: { .seconds(ProcessInfo.processInfo.systemUptime) })
+        }, isSecureInputActive: { CGEventSource.isSecureInputEnabled }, uptime: { SuspendingClock().systemEpoch.duration(to: .now) })
 }
 
 final class EventTapRouter: Sendable {
@@ -699,7 +699,7 @@ final class EventTapRouter: Sendable {
 
     init(
         broadcast: Broadcast<InputEvent>, policy: EventTapPolicy = .default, context: TapContext = TapContext(), acceptsHeldKeys: @escaping @Sendable () -> Bool = { true },
-        clock: any Clock<Duration> = ContinuousClock(), client: EventTapClient = .live
+        clock: any Clock<Duration> = SuspendingClock(), client: EventTapClient = .live
     ) {
         self.client = client
         self.broadcast = broadcast

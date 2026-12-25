@@ -159,7 +159,7 @@ public actor WindowController: Service {
         let hotkeys = await claimed.value
         let host = merge(await WindowServerSession.workspaceEvents(excluding: ownPID), KeyboardLayout.inputSourceChanges().map(DesktopEvent.keyboardLayoutChanged))
         let topology = Result { () throws(DesktopError) in try DisplayTopology.changes(on: session.connection) }
-        let router = EventTapRouter(broadcast: inputs, policy: state.settings.input.eventTap, acceptsHeldKeys: { GlobalHotKey.acceptsInput && hotkeys.acceptsInput }, clock: clock)
+        let router = EventTapRouter(broadcast: inputs, policy: state.settings.input.eventTap, acceptsHeldKeys: { GlobalHotKey.acceptsInput && hotkeys.acceptsInput })
         let moves = router.pointerMoves.stream(bufferingPolicy: .bufferingNewest(1))
         let local = merge(merge(inputs.stream(), moves).map(DesktopEvent.input), feedback.stream(), host)
         tap = router
