@@ -26,6 +26,7 @@ actor QueueBoundHost {
 - `DispatchSerialQueue` conforms to `SerialExecutor` and `TaskExecutor`; `asUnownedSerialExecutor()` requires `unsafe` under `.strictMemorySafety()`
 - Custom-executor actors execute on their own queue regardless of a caller's `withTaskExecutorPreference`
 - `@concurrent` functions and structured children run on the enclosing `withTaskExecutorPreference` executor, which an inner `Task { }` drops
+- `Task.isCancelled` reads `false` in a `queue.async` block or C callback, so blocking work a caller can cancel runs through that preference
 
 ## [02]-[ACTOR_COALESCED_TASK_CACHES]
 
@@ -107,7 +108,9 @@ func raceWithDeadline<Value: Sendable, E: Error>(
 }
 ```
 
-- Groups join all children before returning. Work that ignores cancellation can run past a deadline even after the timer wins
+- Groups join every child before returning, so a child that ignores cancellation (`await task.value`, a shielded call) outlasts the deadline
+- Work that ignores cancellation runs in a `Task` finishing a stream, and the group races a read of that stream, which ends once cancelled
+- Deadlines on local work (a child process, a socket peer) take `SuspendingClock`, as `ContinuousClock` counts sleep and fails them on wake
 - Compare the work's finish instant with the deadline when policy depends on timing. Omit the timer's result when its sleep is cancelled
 - Ordered concurrent mapping refills one slot per completion. Return a complete result on success and model skipped work when admission can stop early
 - `addImmediateTask` and `addImmediateTaskUnlessCancelled` run a child to its first suspension before they return

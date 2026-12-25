@@ -21,7 +21,9 @@ Select the `AsyncSequence` primitive matching event delivery, back pressure, and
 ```
 
 - Track the current producer's generation when switching sources. Release replaced producers and retain terminal failures between reads
-- Give every input to `merge` or `chain` the same failure type. Use `mapError` on a nonthrowing seed so a later stream's error reaches the consumer
+- `chain` takes its `Failure` from its first input and ends the process on a later input's error, so a nonthrowing seed passes through `mapError`
+- `AsyncStream` hands out buffered elements after `finish()` and after cancellation, so work that must stop reads `prefix { _ in !Task.isCancelled }`
+- `AsyncTimerSequence` delivers every missed tick at once, so a reader slower than its interval takes `.buffer(policy: .bufferingLatest(1))`
 - Cut a stream off with `merge(items.map(Optional.some), cutoff.map { _ in nil }).prefix { $0 != nil }.compactMap(\.self)`
 - `reductions(into:_:)` over an `AsyncSequence` omits its seed (`[1, 2]` sums to `[1, 3]`), and the synchronous `Algorithms` form starts with it
 - Pass `some Clock<Duration>` into `debounce(for:clock:)` and `AsyncTimerSequence` so tests drive streams deterministically without `Task.sleep`
@@ -49,12 +51,10 @@ final class Replay<Element: Sendable>: Sendable {
     }
 
     func publish(_ element: Element) {
-        latest.withLock { latest in
-            _ = readers.withLock { $0 }.map { active in
-                latest = element
-                active.values.forEach { $0.yield(element) }
-            }
+        let replaced = latest.withLock { latest in
+            readers.withLock { $0 }.map { active in (exchange(&latest, with: element), active.values.map { $0.yield(element) }) }
         }
+        withExtendedLifetime(replaced) {}
     }
 
     func finish() {
@@ -65,6 +65,7 @@ final class Replay<Element: Sendable>: Sendable {
 
 - Serialize replay registration and live delivery at one owner to preserve their order across publishers
 - `finish()` invokes `onTermination` synchronously. Release any lock the handler can acquire before calling it
+- `yield` into a full buffer returns `.dropped(old)`, and `publish` releases it outside its lock, as the element's `deinit` can publish again
 - `yield` returns `.terminated` once the consumer cancels; long-running background producers inspect that result to exit promptly
 - Teardown leaves the table `nil`, so a later reader ends after its replay, where an emptied table holds it waiting forever
 
