@@ -120,7 +120,7 @@ extension ActionStep {
         let (contact, path, modifiers) = (input.contact, input.path, input.modifiers)
         let policy = environment.policy
         let process = session.instance.process.pid
-        let rows = try InstanceState.Window.listed(in: session.connection, reading: [], where: \.onScreen)
+        let rows = try InstanceState.Window.listed(in: session.connection, among: windowRecords, where: \.onScreen)
         let namedWindows = Set(windows)
         let scoped = rows.filter { row in namedWindows.contains(row.number) }
         let owned = try InstanceState.Window.servers(among: scoped, for: process)
@@ -185,7 +185,7 @@ extension ActionStep {
             switch prompted ? nil : try await session.menuItem(matching: KeyChord(key, modifiers)) {
             case let menuRef?:
                 let item = ElementReference.control(menuRef)
-                var ready = try await ActionStep(.press(.press), on: item, from: from).targeting(item, on: session, environment: environment)
+                var ready = try await ActionStep(.press(.press), on: item, from: from).targeting(item, among: windowRecords, on: session, environment: environment)
                 ready.planned.window = requested.first ?? ready.planned.window ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
                 return ready
             case nil: ()
@@ -253,7 +253,8 @@ extension ActionStep {
             }
         let pressed: Planned? =
             switch named {
-            case let named?: try await ActionStep(.press(.press), on: .control(named.resolution.ref), from: from).plan(on: named.element, in: session, presented: false, policy: policy)
+            case let named?:
+                try await ActionStep(.press(.press), on: .control(named.resolution.ref), from: from).plan(on: named.element, in: session, among: windowRecords, presented: false, policy: policy)
             case nil: nil
             }
         let resolution: StepOutcome.Resolved? =

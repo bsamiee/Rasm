@@ -201,9 +201,14 @@ extension InstanceState.Window {
     }
 
     static func listed(
-        in connection: ServerConnection, of owner: pid_t? = nil, reading fields: WindowRecord.Fields = [.title], where included: (Self) -> Bool = { _ in true }
+        in connection: ServerConnection, among known: IdentifiedArrayOf<WindowRecord>? = nil, of owner: pid_t? = nil, reading fields: WindowRecord.Fields = [.title],
+        where included: (Self) -> Bool = { _ in true }
     ) throws(AutomationError) -> [Self] {
-        let records = try AutomationError.catching { try connection.windows(reading: fields.union(.spaces)) }
+        let records: IdentifiedArrayOf<WindowRecord> =
+            switch known {
+            case let known?: known
+            case nil: try AutomationError.catching { try connection.windows(reading: fields.union(.spaces)) }
+            }
         return projected(owner.map { owner in records.filter { record in record.ownerPID == owner } } ?? records, in: connection).filter(included)
     }
 

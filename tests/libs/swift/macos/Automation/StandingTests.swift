@@ -2,6 +2,7 @@ internal import AsyncAlgorithms
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
+internal import IdentifiedCollections
 internal import Testing
 internal import WindowServer
 
@@ -53,6 +54,23 @@ private let settlings: [(reads: [(read: Result<Standing, AutomationError>, last:
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct StandingTests {
+    @Test func aReadingKeepsItsWindowsFrontToBackAndTellsTheSurfacesOfAProcessFromItsDocuments() {
+        let floor = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let menu = WindowRecord(id: 11, ownerPID: target, bounds: floor, level: CGWindowLevelForKey(.popUpMenuWindow), isOrderedIn: true)
+        let closing = WindowRecord(id: 12, ownerPID: target, bounds: floor, level: CGWindowLevelForKey(.popUpMenuWindow))
+        let inspector = WindowRecord(id: 13, ownerPID: target, bounds: floor, isOrderedIn: true, tags: .hideOnDeactivate)
+        let other = WindowRecord(id: 14, ownerPID: bystander, bounds: floor, level: CGWindowLevelForKey(.popUpMenuWindow), isOrderedIn: true)
+        let elsewhere = WindowRecord(id: 15, ownerPID: target, bounds: floor)
+        let front = WindowRecord(id: 16, ownerPID: target, bounds: floor, isOrderedIn: true)
+        let reading = Standing(
+            pointer: nil, front: nil, keyFocus: nil, listing: IdentifiedArray(uniqueElements: [elsewhere, front, other, inspector, closing, menu]),
+            stacked: [menu.id, other.id, inspector.id, front.id, 99])
+        expectNoDifference(reading.windows.map(\.id), [11, 14, 13, 16, 15, 12])
+        expectNoDifference(reading.stack.map(\.id), [13, 16])
+        expectNoDifference(reading.windows.popUps(of: target), [11])
+        expectNoDifference(reading.windows.transients(of: target), [11, 13])
+    }
+
     @Test(arguments: covers) func raisesBottomFirstEveryWindowThatStoodAboveTheLowestWindowATargetWindowCameToCover(before: Standing, after: Standing, covered: Set<CGWindowID>, raises: [CGWindowID]) {
         expectNoDifference(Set(before.covered(in: after, by: target)), covered)
         expectNoDifference(before.raises(in: after, by: target), raises)

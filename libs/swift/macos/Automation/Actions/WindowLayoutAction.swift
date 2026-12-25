@@ -64,7 +64,8 @@ extension ApplicationSession {
     }
 
     func applyArrangement(
-        _ request: WindowLayoutAction, at target: ElementReference, motion: ActionStep.WindowMotion, policy: ActionPolicy, clock: some Clock<Duration>
+        _ request: WindowLayoutAction, at target: ElementReference, among windowRecords: IdentifiedArrayOf<WindowRecord>, motion: ActionStep.WindowMotion, policy: ActionPolicy,
+        clock: some Clock<Duration>
     ) async throws(AutomationError) -> ActionStep.StepOutcome {
         let displays = await Display.screens()
         let id = target.control.flatMap { ref in open[ref].flatMap { _ in handleStore.located[ref] } }
@@ -72,10 +73,9 @@ extension ApplicationSession {
         let worker = try worker(for: element)
         let read = await worker.attributes([.role, .enabled, .position, .size], of: [element])[0]
         let values: [NSAccessibility.Attribute: AttributeValue<AXElementHandle>] = read[case: \.success]?.values ?? [:]
-        let listed = try AutomationError.catching { try connection.windows() }
         let (number, before, display): (CGWindowID, CGRect, Display) =
             switch (
-                element.process == instance.process.pid ? element.drawingWindow(using: listed) : nil, read, values.role, values[.enabled], values.frame,
+                element.process == instance.process.pid ? element.drawingWindow(using: windowRecords) : nil, read, values.role, values[.enabled], values.frame,
                 values.frame.flatMap { frame in displays.display(holding: frame) }
             ) {
             case (nil, _, _, _, _, _): throw .notOpen(nearest: nil)

@@ -6,6 +6,7 @@ internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
+internal import IdentifiedCollections
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,6 +33,7 @@ struct Standing: Sendable {
     let front: pid_t?
     let keyFocus: pid_t?
     let stack: [WindowRecord]
+    var windows: IdentifiedArrayOf<WindowRecord> = []
 
     func covered(in after: Self, by target: pid_t) -> [CGWindowID] {
         let stood: [CGWindowID: Int] = Dictionary(stack.indexed().map { rank, window in (window.id, rank) }) { first, _ in first }
@@ -86,12 +88,18 @@ struct Standing: Sendable {
 extension Standing {
     private static let motions: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
 
-    init() throws(AutomationError) {
+    init(pointer: Pointer?, front: pid_t?, keyFocus: pid_t?, listing windows: IdentifiedArrayOf<WindowRecord>, stacked numbers: [CGWindowID]) {
+        let stacked = numbers.compactMap { number in windows[id: number] }
+        let level = CGWindowLevelForKey(.normalWindow)
+        self.init(pointer: pointer, front: front, keyFocus: keyFocus, stack: stacked.filter { record in record.level == level }, windows: IdentifiedArray(stacked + windows) { front, _ in front })
+    }
+
+    init(on connection: ServerConnection, reading fields: WindowRecord.Fields = []) throws(AutomationError) {
         let holders = try AutomationError.catching { (front: try ProcessSerial.frontProcess(), keyFocus: try ProcessSerial.keyFocusProcess()) }
         let pointer = Pointer(
             locating: { CGEvent(source: nil)?.location }, counting: { Self.motions.reduce(0) { total, type in total &+ CGEventSource.counterForEventType(.hidSystemState, eventType: type) } })
-        let level = CGWindowLevelForKey(.normalWindow)
-        self.init(pointer: pointer, front: holders.front, keyFocus: holders.keyFocus, stack: ServerConnection.stackedWindows.filter { record in record.level == level })
+        let windows = try AutomationError.catching { try connection.windows(reading: fields) }
+        self.init(pointer: pointer, front: holders.front, keyFocus: holders.keyFocus, listing: windows, stacked: ServerConnection.stackedWindowIDs)
     }
 
     func repaired(
@@ -153,7 +161,7 @@ extension Standing {
         let deadline = clock.now.advanced(by: settle)
         let (signals, signal) = AsyncStream<Bool>.makeStream()
         signal.yield(watched.isEmpty)
-        let reads = signals.map { @Sendable last in (read: Result { () throws(AutomationError) -> Self in try Self() }, last: last) }
+        let reads = signals.map { @Sendable last in (read: Result { () throws(AutomationError) -> Self in try Self(on: connection) }, last: last) }
         return try await withDiscardingTaskGroup { group in
             group.addTask {
                 switch reorders {

@@ -244,8 +244,6 @@ extension ServerConnection {
 
     public static var stackedWindowIDs: [CGWindowID] { SkyLightRegistry.stackedWindowIDs() }
 
-    package static var stackedWindows: [WindowRecord] { SkyLightRegistry.publicWindows([], reading: [.onscreen]) ?? [] }
-
     package static var statusItemHosts: [pid_t: Set<CGWindowID>] {
         let level = CGWindowLevelForKey(.mainMenuWindow)
         let bars = (SkyLightRegistry.publicWindows([]) ?? []).filter { record in record.level == level && NSRunningApplication(processIdentifier: record.ownerPID) != nil }

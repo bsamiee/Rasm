@@ -210,7 +210,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ]),
         Suite(
             [
-                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore",
+                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections",
                 "Clocks", "OrderedCollections", "PropertyBased", "Subprocess", "Tagged"
             ], resources: [.copy("server-messages.json")])
     ),

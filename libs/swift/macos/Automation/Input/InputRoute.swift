@@ -433,12 +433,19 @@ extension ProcessSerial {
     }
 }
 
-extension ServerConnection {
-    func transientWindows(of process: pid_t) -> Set<CGWindowID> {
+extension ServerConnection { func transientWindows(of process: pid_t) -> Set<CGWindowID> { (try? windows(reading: []))?.transients(of: process) ?? [] } }
+
+extension Sequence<WindowRecord> {
+    func transients(of process: pid_t) -> Set<CGWindowID> {
         Set(
-            windows(reading: []).filter { record in
+            filter { record in
                 record.ownerPID == process && record.isVisible && record.isTransientSurface && record.level != CGWindowLevelForKey(.mainMenuWindow) && !record.tags.contains(.mergesWithMenuBar)
             }.map(\.id))
+    }
+
+    func popUps(of process: pid_t) -> [CGWindowID] {
+        let level = CGWindowLevelForKey(.popUpMenuWindow)
+        return filter { record in record.ownerPID == process && record.isVisible && record.level >= level }.map(\.id)
     }
 }
 

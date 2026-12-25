@@ -27,6 +27,7 @@ extension ActionStep {
         let read: AccessibilityElement<AXElementHandle>
         let attributes: AXUIElement.Attributes
         let session: ApplicationSession
+        let windowRecords: IdentifiedArrayOf<WindowRecord>
         let presented: Bool
         let policy: ActionPolicy
         let sample: ActionStep.Sample?
@@ -49,7 +50,7 @@ extension ActionStep {
 
         var receiving: InputRoute {
             get throws(AutomationError) {
-                switch try element.inputWindow(using: AutomationError.catching { try session.connection.windows() }, fallback: located) {
+                switch try element.inputWindow(using: windowRecords, fallback: located) {
                 case let number?: .window(number: number)
                 case nil: throw .absent
                 }
@@ -68,7 +69,7 @@ extension ActionStep {
                 case .some, nil: revealed = nil
                 }
             }
-            return switch (revealed, try element.inputWindow(using: AutomationError.catching { try session.connection.windows() }, fallback: located)) {
+            return switch (revealed, try element.inputWindow(using: windowRecords, fallback: located)) {
             case (let sample?, let number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), along: [sample])], readBack: .change)
             case (nil, _), (.some, nil): throw .absent
             }
@@ -119,7 +120,7 @@ extension ActionStep {
         }
 
         func delegated(to child: AXUIElement) async throws(AutomationError) -> Planned {
-            let inner = try await step.plan(on: child, in: session, presented: presented, policy: policy)
+            let inner = try await step.plan(on: child, in: session, among: windowRecords, presented: presented, policy: policy)
             return switch inner.plan {
             case .opening(let opening): Planned(window: inner.window ?? located, plan: try await opened(child, by: opening) { () -> ExecutionPlan in .answered(.change) })
             case .proven, .answered, .pressing, .posting: inner
@@ -300,7 +301,7 @@ extension ActionStep {
                     current.map { current in current.states(.text(""), emptyAllowsNewline: emptyAllowsNewline) } == true ? [] : [Input(.key(.character("a")), modifiers: [.command])]
                 return try aim(clear + [Input<Sample>(entering: text)] + commit, readBack: .value(attribute: attribute, before: current, after: target, masked: masked), tried: tried)
             case (nil, .bool):
-                switch try await ActionStep(.press(.press), on: step.target, from: step.from).plan(on: element, in: session, presented: presented, policy: policy).reading(
+                switch try await ActionStep(.press(.press), on: step.target, from: step.from).plan(on: element, in: session, among: windowRecords, presented: presented, policy: policy).reading(
                     .value(attribute: attribute, before: shown, after: value), after: tried)
                 {
                 case let planned?: return planned
@@ -511,7 +512,9 @@ extension ActionStep {
             .selectedTextRange, .selectedText, .menuItemMarkChar, .children
         ], details: [.actions, .settableValue, .window])
 
-    func plan(on element: AXUIElement, in session: ApplicationSession, presented: Bool, policy: ActionPolicy) async throws(AutomationError) -> Planned {
+    func plan(
+        on element: AXUIElement, in session: ApplicationSession, among windowRecords: IdentifiedArrayOf<WindowRecord>, presented: Bool, policy: ActionPolicy
+    ) async throws(AutomationError) -> Planned {
         let planned = try await session.accessibility.ask(element) { element throws(AutomationError) in try element.element(requesting: Self.planRequest) }
         let (read, attributes) = (planned.element, planned.attributes)
         let window = attributes.elements(.window).first
@@ -521,13 +524,14 @@ extension ActionStep {
         let drawn: (number: CGWindowID, host: pid_t?)? =
             switch (named, element.process, sample) {
             case (nil, let process?, let sample?):
-                try await Self.window(holding: sample, of: process, among: [], windowRecords: AutomationError.catching { try session.connection.windows() }, on: session, policy: policy).map { found in
+                try await Self.window(holding: sample, of: process, among: [], windowRecords: windowRecords, on: session, policy: policy).map { found in
                     (number: found.number, host: found.owner == process ? nil : found.owner)
                 }
             case (.some, _, _), (nil, nil, _), (nil, .some, nil): nil
             }
         let planner = Planner(
-            step: self, element: element, read: read, attributes: attributes, session: session, presented: presented, policy: policy, sample: sample, located: named ?? drawn?.number, drawn: drawn)
+            step: self, element: element, read: read, attributes: attributes, session: session, windowRecords: windowRecords, presented: presented, policy: policy, sample: sample,
+            located: named ?? drawn?.number, drawn: drawn)
         return switch (action, read.secured, read.disabled) {
         case (.set, let reason?, _), (.select, let reason?, _), (.replace, let reason?, _), (.input, let reason?, _), (.arrange, let reason?, _), (.press, _, let reason?), (.set, _, let reason?),
             (.select, _, let reason?), (.replace, _, let reason?):
@@ -545,20 +549,24 @@ extension ActionStep {
 extension ApplicationSession {
     private static let placeRequest = AXUIElement.Request(attributes: [.role, .subrole, .enabled, .position, .size], details: [.settableValue, .window])
 
-    func plan(_ step: ActionStep, on target: ElementReference, presented: Bool, policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
+    func plan(
+        _ step: ActionStep, on target: ElementReference, among windowRecords: IdentifiedArrayOf<WindowRecord>, presented: Bool, policy: ActionPolicy
+    ) async throws(AutomationError) -> ActionStep.Planned {
         let element = try await resolve(target)
         return switch step.action {
         case _ where closed: throw .system(.noSuchProcess)
         case .set(.rect) where Task.isCancelled: throw .cancelled
-        case .set(.rect(let frame)): try await place(element, at: frame, within: Display.screens(), policy: policy)
-        case .arrange, .press, .set, .copy, .select, .replace, .input: try await step.plan(on: element, in: self, presented: presented, policy: policy)
+        case .set(.rect(let frame)): try await place(element, at: frame, among: windowRecords, within: Display.screens(), policy: policy)
+        case .arrange, .press, .set, .copy, .select, .replace, .input: try await step.plan(on: element, in: self, among: windowRecords, presented: presented, policy: policy)
         }
     }
 
-    private func place(_ element: AXUIElement, at frame: CGRect, within displays: [Display], policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
+    private func place(
+        _ element: AXUIElement, at frame: CGRect, among windowRecords: IdentifiedArrayOf<WindowRecord>, within displays: [Display], policy: ActionPolicy
+    ) async throws(AutomationError) -> ActionStep.Planned {
         let read = try await accessibility.ask(element) { element throws(AutomationError) in try element.element(requesting: Self.placeRequest).element }
         let named: CGWindowID? = read.window ?? element.drawingWindowID
-        let window: CGWindowID? = try read.role == .window ? element.drawingWindow(using: AutomationError.catching { try connection.windows() }) : nil
+        let window: CGWindowID? = read.role == .window ? element.drawingWindow(using: windowRecords) : nil
         let target: CGWindowID =
             switch (read.secured ?? read.disabled, window ?? named) {
             case (let reason?, _): throw reason

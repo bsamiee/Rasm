@@ -28,7 +28,9 @@ extension ActionStep {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep {
-    func run(on session: ApplicationSession, clipboard: ElementReference?, environment: InputEnvironment<some Clock<Duration>>) async throws(AutomationError) -> StepOutcome {
+    func run(
+        on session: ApplicationSession, among windowRecords: IdentifiedArrayOf<WindowRecord>, clipboard: ElementReference?, environment: InputEnvironment<some Clock<Duration>>
+    ) async throws(AutomationError) -> StepOutcome {
         let allowed = InputRoute.Kind.allowed(from: from, through: environment.policy.through)
         switch (from, allowed.isEmpty) {
         case (.source, _), (_, true): throw .undelivered(routes: [.init(route: from ?? .accessibility, failure: .refused)])
@@ -37,7 +39,8 @@ extension ActionStep {
         try AutomationError.checkCancellation()
         return switch (action, target) {
         case (.press(let name), let target?) where target.bound != nil && (from ?? .accessibility) == .accessibility: try await session.invoke(name, on: target)
-        case (.arrange(let arrangement, let motion), let target?): try await session.applyArrangement(arrangement, at: target, motion: motion, policy: environment.policy, clock: environment.clock)
+        case (.arrange(let arrangement, let motion), let target?):
+            try await session.applyArrangement(arrangement, at: target, among: windowRecords, motion: motion, policy: environment.policy, clock: environment.clock)
         case (.set(let value), let target?) where target == clipboard:
             switch value.text {
             case let text?: try await copied(.text(value: text))
@@ -45,8 +48,8 @@ extension ActionStep {
             }
         case (.copy(let content), let target?) where target == clipboard: try await copied(content)
         case (.copy, _): throw .refused
-        case (.input(let input, _), nil): try await reaching(input.path.compactMap { point in point.element }, on: session, environment: environment)
-        case (_, _): try await reaching([target].compactMap(\.self), on: session, environment: environment)
+        case (.input(let input, _), nil): try await reaching(input.path.compactMap { point in point.element }, among: windowRecords, on: session, environment: environment)
+        case (_, _): try await reaching([target].compactMap(\.self), among: windowRecords, on: session, environment: environment)
         }
     }
 
@@ -55,7 +58,9 @@ extension ActionStep {
         return StepOutcome(proof: .accepted)
     }
 
-    private func reaching(_ targets: [ElementReference], on session: ApplicationSession, environment: InputEnvironment<some Clock<Duration>>) async throws(AutomationError) -> StepOutcome {
+    private func reaching(
+        _ targets: [ElementReference], among windowRecords: IdentifiedArrayOf<WindowRecord>, on session: ApplicationSession, environment: InputEnvironment<some Clock<Duration>>
+    ) async throws(AutomationError) -> StepOutcome {
         var closed: [Int] = []
         try await targets.async.forEach { target async throws(AutomationError) in
             switch (await Result(catching: { () async throws(AutomationError) in _ = try await session.resolve(target, opening: false) }), target) {
@@ -64,13 +69,12 @@ extension ActionStep {
             case (.failure(let failure), _): throw failure
             }
         }
-        let attempt = { () async throws(AutomationError) in try await execute(on: session, environment: environment) }
         switch closed {
-        case []: return try await attempt()
+        case []: return try await execute(among: windowRecords, on: session, environment: environment)
         default:
             let scoped = try await session.presenting(
                 closed, foreground: environment.policy.foreground, retained: { outcome in outcome.openedContainer != nil }, clock: environment.clock,
-                { _ async throws(AutomationError) in try await attempt() })
+                { _ async throws(AutomationError) in try await execute(among: AutomationError.catching { try session.connection.windows() }, on: session, environment: environment) })
             return scoped.value.with { outcome in
                 outcome.activation = scoped.activation ?? outcome.activation
                 outcome.restored = AutomationError([outcome.restored, scoped.restored])
@@ -78,9 +82,10 @@ extension ActionStep {
         }
     }
 
-    private func execute(on session: ApplicationSession, environment: InputEnvironment<some Clock<Duration>>) async throws(AutomationError) -> StepOutcome {
+    private func execute(
+        among windowRecords: IdentifiedArrayOf<WindowRecord>, on session: ApplicationSession, environment: InputEnvironment<some Clock<Duration>>
+    ) async throws(AutomationError) -> StepOutcome {
         let process = session.instance.process.pid
-        let windowRecords = try AutomationError.catching { try session.connection.windows() }
         let changes = await session.messages()
         let placed = await session.placements()
         let initialContainer = await session.container(of: aimed)
@@ -92,7 +97,7 @@ extension ActionStep {
             case (.input(let input, let windows), nil, let scrolled):
                 try await pointing(input, in: windows, after: (scrolled?.window, scrolled?.position ?? []), on: session, windowRecords: windowRecords, environment: environment)
             case (.press, let target?, _), (.set, let target?, _), (.select, let target?, _), (.replace, let target?, _), (.input, let target?, _):
-                try await targeting(target, on: session, environment: environment)
+                try await targeting(target, among: windowRecords, on: session, environment: environment)
             case (.arrange, _, _), (.copy, _, _), (_, nil, _): throw .refused
             }
         let foreign =
@@ -105,10 +110,12 @@ extension ActionStep {
         ).outcome(of: prepared, amid: changes)
     }
 
-    func targeting(_ target: ElementReference, on session: ApplicationSession, environment: InputEnvironment<some Clock<Duration>>) async throws(AutomationError) -> ReadyStep {
+    func targeting(
+        _ target: ElementReference, among windowRecords: IdentifiedArrayOf<WindowRecord>, on session: ApplicationSession, environment: InputEnvironment<some Clock<Duration>>
+    ) async throws(AutomationError) -> ReadyStep {
         try await session.requireReachable(control: target, window: nil)
         let opening: (action: NSAccessibility.Action?, validating: Bool)
-        let firstPlan = await Result { () async throws(AutomationError) in try await session.plan(self, on: target, presented: false, policy: environment.policy) }
+        let firstPlan = await Result { () async throws(AutomationError) in try await session.plan(self, on: target, among: windowRecords, presented: false, policy: environment.policy) }
         let unopened = firstPlan[case: \.failure] == .disabled ? await session.isUnopenedMenuItem(target) : false
         switch firstPlan {
         case .success(let read):
@@ -131,7 +138,11 @@ extension ActionStep {
             case nil: throw .notOpen(nearest: nil)
             }
         let presented = try await session.presenting([ref], foreground: environment.policy.foreground, by: opening.action, keeping: keeping, validating: opening.validating, clock: environment.clock) {
-            containers async throws(AutomationError) in (plan: try await session.plan(self, on: target, presented: opening.action != nil, policy: environment.policy), shown: containers.last?.ref)
+            containers async throws(AutomationError) in
+            (
+                plan: try await session.plan(self, on: target, among: AutomationError.catching { try session.connection.windows() }, presented: opening.action != nil, policy: environment.policy),
+                shown: containers.last?.ref
+            )
         }
         let shown: Int? = keeping ? presented.value.shown : nil
         let planned = shown != nil && presented.activation == nil ? Planned(window: presented.value.plan.window, plan: .proven(.unchanged)) : presented.value.plan
