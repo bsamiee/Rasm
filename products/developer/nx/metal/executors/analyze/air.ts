@@ -9,6 +9,7 @@ const BLOCK = new RegExp(String.raw`^(?=(?:${NAME}):)`, 'mv');
 const HEADER = new RegExp(String.raw`^(?<block>${NAME}):`, 'gmv');
 const LABEL = new RegExp(String.raw`^(?:${NAME})(?=:)`, 'v');
 const INSTRUCTION = /^ {2}(?!%"bound |[^\n]*@llvm\.(?:assume|dbg|lifetime|experimental\.noalias))\S/gmv;
+const TARGET = new RegExp(String.raw`\blabel %(?<target>${NAME})`, 'gv');
 const PLACE = /!dbg (?<at>!\d+)/v;
 const REPEAT = /!llvm\.loop (?<loop>!\d+)/v;
 const LOOP = /^(?<loop>!\d+) = distinct !\{(?<parts>[^\}]+)\}$/gmv;
@@ -73,7 +74,16 @@ const Air = {
             exported: internal === undefined,
             place: scopes.get(scope),
             loops: loops.get(name) ?? [{ depth: 1, header: undefined, latches: new Set(), blocks: new Set([undefined, ...groups(body, HEADER).map(({ block }) => block)]), rounds: Infinity }],
-            blocks: body.split(BLOCK).map((text) => ({ label: LABEL.exec(text)?.[0], size: [...text.matchAll(INSTRUCTION)].length, calls: groups(text, CALL).flatMap(({ callee }) => Array.fromNullishOr(callee)), at: PLACE.exec(text)?.groups?.['at'], repeats: origins.get(REPEAT.exec(text)?.groups?.['loop']) })),
+            blocks: body
+                .split(BLOCK)
+                .map((text) => ({
+                    label: LABEL.exec(text)?.[0],
+                    size: [...text.matchAll(INSTRUCTION)].length,
+                    calls: groups(text, CALL).flatMap(({ callee }) => Array.fromNullishOr(callee)),
+                    targets: groups(text, TARGET).map(Struct.get('target')),
+                    at: PLACE.exec(text)?.groups?.['at'],
+                    repeats: origins.get(REPEAT.exec(text)?.groups?.['loop']),
+                })),
         }));
         const indices = new Map(functions.map(({ name }, index) => [name, index]));
         const edges = functions.flatMap(({ blocks }, source) => Array.dedupe(blocks.flatMap(Struct.get('calls'))).flatMap((callee) => Array.fromNullishOr(indices.get(callee)).map((target) => ({ source, target }))));
@@ -81,28 +91,37 @@ const Air = {
         const components = Graph.stronglyConnectedComponents(graph);
         const component = new Map(components.flatMap((members, index) => members.map((member) => [member, index] as const)));
         const totals = new Map<number, number>();
-        const total = (index: number): number => totals.getOrInsertComputed(index, () => work(index, functions[index]?.loops ?? []));
+        const total = (index: number): number => totals.getOrInsertComputed(index, () => longest(index));
         const called = (caller: number, calls: readonly string[]) => calls.flatMap((callee) => Array.fromNullishOr(indices.get(callee))).filter((target) => component.get(target) !== component.get(caller));
-        const work = (index: number, nested: (typeof functions)[number]['loops'], within = functions[index]?.blocks ?? []): number =>
-            Number.sumAll(within.map(({ label, size, calls }) => (size + Number.sumAll(called(index, calls).map(total))) * Number.multiplyAll(nested.filter(({ blocks }) => blocks.has(label)).map(Struct.get('rounds')))));
+        const folded = new Map<(typeof functions)[number]['loops'][number], number>();
+        const longest = (index: number, loop?: (typeof functions)[number]['loops'][number]): number => {
+            const { blocks = [], loops: nested = [] } = functions[index] ?? {};
+            const within = blocks.filter(({ label }) => loop?.blocks.has(label) ?? true);
+            const inner = nested.filter(({ depth, header }) => depth === (loop?.depth ?? 0) + 1 && (loop?.blocks.has(header) ?? true));
+            const holder = new Map(inner.flatMap((held) => [...held.blocks].map((block) => [block, held] as const)));
+            const steps = [
+                ...inner.map((held) => ({ key: held.header, instructions: folded.getOrInsertComputed(held, () => held.rounds * longest(index, held)), blocks: within.filter(({ label }) => held.blocks.has(label)) })),
+                ...within.filter(({ label }) => !holder.has(label)).map((block) => ({ key: block.label, instructions: block.size + Number.sumAll(called(index, block.calls).map(total)), blocks: [block] })),
+            ];
+            const places = new Map(steps.map(({ key }, at) => [key, at]));
+            const followed = steps.flatMap(({ key, blocks: own }, source) =>
+                Array.dedupe(own.flatMap(Struct.get('targets')).map((target) => (holder.has(target) ? holder.get(target)?.header : target)))
+                    .filter((target) => target !== key && target !== loop?.header)
+                    .flatMap((target) => Array.fromNullishOr(places.get(target)).map((at) => ({ source, target: at }))),
+            );
+            const flow = Graph.fromSnapshot({ type: 'directed', nodes: steps.map((data, at) => ({ index: at, data })), edges: followed.map((edge, at) => ({ ...edge, data: undefined, index: at })) });
+            const onward = Graph.stronglyConnectedComponents(flow).reduceRight((known, members) => {
+                const past = members.flatMap((member) => Graph.successors(flow, member)).reduce((most, next) => Math.max(most, known.get(next) ?? 0), 0);
+                const own = members.length > 1 ? Infinity : Number.sumAll(members.map((member) => steps[member]?.instructions ?? 0));
+                return members.reduce((held, member) => held.set(member, own + past), known);
+            }, new Map<number, number>());
+            return onward.values().reduce((most, instructions) => Math.max(most, instructions), 0);
+        };
+        const entries = functions.flatMap(({ name, exported }, index) => (exported ? [{ name, instructions: total(index), reached: new Set(Graph.indices(Graph.dfs(graph, { start: [index] }))) }] : []));
         const excess = functions.flatMap(({ blocks, loops: nested, place }, index) => {
             const inherited = (within: typeof blocks) => called(index, within.flatMap(Struct.get('calls'))).some((callee) => total(callee) > ceiling);
-            const heavy = nested
-                .map((loop) =>
-                    pipe(
-                        blocks.filter(({ label }) => loop.blocks.has(label)),
-                        (within) => ({
-                            loop,
-                            within,
-                            instructions: work(
-                                index,
-                                nested.filter(({ depth }) => depth >= loop.depth),
-                                within,
-                            ),
-                        }),
-                    ),
-                )
-                .filter(({ instructions }) => instructions > ceiling);
+            const whole = total(index);
+            const heavy = nested.map((loop) => ({ loop, within: blocks.filter(({ label }) => loop.blocks.has(label)), instructions: folded.get(loop) ?? whole })).filter(({ instructions }) => instructions > ceiling);
             const causes = heavy
                 .filter(({ loop, within }) => !inherited(within) && !heavy.some(({ loop: inner }) => inner.depth > loop.depth && loop.blocks.has(inner.header)))
                 .map(({ loop, within, instructions }) => {
@@ -110,13 +129,11 @@ const Air = {
                     const frames = Array.unfold(start, (held) => Option.fromNullishOr(locations.get(held)).pipe(Option.map((frame) => [frame, frame.caller] as const)));
                     return { ...(frames.find(({ path }) => path !== frames[0]?.path) ?? frames[0]), instructions, rounds: loop.rounds };
                 });
-            return heavy.length > 0 || inherited(blocks) || total(index) <= ceiling ? causes : [{ ...place, instructions: total(index), rounds: 1 }];
+            const stopped = entries.filter(({ reached }) => reached.has(index)).toSorted(Order.mapInput(Order.flip(Order.Number), Struct.get('instructions')))[0] ?? { name: functions[index]?.name ?? '', instructions: whole };
+            const rows = heavy.length > 0 || inherited(blocks) || whole <= ceiling ? causes : [{ ...place, instructions: whole, rounds: 1 }];
+            return rows.map((row) => ({ ...row, entry: { name: stopped.name, instructions: stopped.instructions } }));
         });
-        return {
-            recursive: components.filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first))).flatMap(([first = 0]) => Array.fromNullishOr(functions[first]?.place)),
-            excess,
-            entries: functions.flatMap(({ name, exported, place }, index) => (exported ? [{ name, ...place, instructions: total(index) }] : [])).toSorted(Order.mapInput(Order.flip(Order.Number), Struct.get('instructions'))),
-        };
+        return { recursive: components.filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first))).flatMap(([first = 0]) => Array.fromNullishOr(functions[first]?.place)), excess };
     },
     counting: ['-S', '-passes=function(lowerswitch,fix-irreducible,print<loops>,print<scalar-evolution>)', '-scalar-evolution-classify-expressions=0', '-o', '-', '-'],
 } as const;

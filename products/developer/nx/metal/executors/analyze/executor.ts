@@ -64,14 +64,14 @@ const analysis = Effect.fnUntraced(function* (root: string) {
     const inspected = Effect.fnUntraced(function* (unit: string, instructions: number, at: string) {
         const air = yield* xcrun(['metal-opt', '-S', at, '-o', '-']);
         const counted = yield* xcrun(['metal-opt', ...Air.counting], { stdin: Stream.encodeText(Stream.make(Air.native(air.stdout))) });
-        const { recursive, excess } = Air.inspect(air.stdout, counted.stderr, instructions);
+        const { recursive, excess } = Air.inspect(counted.stdout, counted.stderr, instructions);
         const place = ({ path = unit, line = '1' }: { readonly path?: string | undefined; readonly line?: string | undefined }) => `${relative(root, resolve(root, path))}:${line}:1: error:`;
         const refused = [
             ...recursive.map((held) => ({ key: `${place(held)} recursion`, text: `${place(held)} recursion survives compilation and can exceed maxCallStackDepth. Return a scalar or vector from the fold or move the final transformation into its terminal branch.\n`, headroom: 0 })),
             ...excess.map((held) => ({
                 key: `${place(held)} instructions`,
-                text: `${place(held)} one thread can run ${held.instructions.toLocaleString('en-US')} instructions in ${held.rounds.toLocaleString('en-US')} rounds here, and one display refresh fits ${instructions.toLocaleString('en-US')}. End the count at a constant with an integer min, or split the work over dispatches.\n`,
-                headroom: instructions / held.instructions,
+                text: `${place(held)} one thread can run ${held.instructions.toLocaleString('en-US')} instructions in ${held.rounds.toLocaleString('en-US')} rounds here and ${held.entry.instructions.toLocaleString('en-US')} in all of ${held.entry.name}, while one display refresh fits ${instructions.toLocaleString('en-US')}. End the count at a constant with an integer min, or split the work over dispatches.\n`,
+                headroom: instructions / held.entry.instructions,
             })),
         ];
         const broken = [air, counted].find(failed);
@@ -96,7 +96,11 @@ const analyzeExecutor = executor.batch(
     Schema.Struct({
         config: Schema.NonEmptyString.annotate({ description: 'Metal compiler and static analyzer configuration file relative to the workspace root' }),
         groups: Schema.NonEmptyArray(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }),
-        instructions: executor.withDefault(Schema.Finite, REFRESH_INSTRUCTIONS, 'Most instructions one thread may run, by default what it issues in one 60 Hz refresh at the 1.278 GHz of an M1 GPU'),
+        instructions: executor.withDefault(
+            Schema.Finite,
+            REFRESH_INSTRUCTIONS,
+            'Most instructions one thread may run, by default what it issues in one 60 Hz refresh at the 1.278 GHz of an M1 GPU. The count follows the longest path a thread can take, and a SIMD group with threads on different arms runs each arm in turn, so it takes up to as many times longer as it has arms',
+        ),
         owners: Schema.optionalKey(Schema.NonEmptyString).annotate({
             description: 'JSON object of owner to path pattern, the first match owning a file. Runs on, checking a snapshot of each new state of the checkout with clangd beside the shaders, and writes the findings of each owner to found/<owner>.md beside this file',
         }),
