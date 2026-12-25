@@ -174,15 +174,16 @@ it.effect.each([{ total: 21 }, { total: 245 }])('finds the last of $total rows, 
     }),
 );
 
-it.effect('keeps the rows read before one page of a list failed, and names the list as read in part', () =>
+it.effect('keeps the rows read before one page of a list failed, names the list as read in part, and reads it again at the next search', () =>
     Effect.gen(function* () {
         const refused = AutomationError.of({ _tag: 'unanswered' }, 'rows');
-        const layers = Array.makeBy(20, (at) => control(100 + at, `layer-${at}`, { text: `Layer ${at + 1}`, kind: 'row' }));
-        const showing = (rows: readonly InterfaceElement[]) => ({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [control(10, 'layers', { text: 'Layers', kind: 'collection', total: 245, children: rows })] })] });
+        const hasFailed = yield* Ref.make(false);
+        const layers = Array.makeBy(245, (at) => control(100 + at, `layer-${at}`, { text: `Layer ${at + 1}`, kind: 'row' }));
+        const showing = (rows: readonly InterfaceElement[]) => ({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [control(10, 'layers', { text: 'Layers', kind: 'collection', total: layers.length, children: rows })] })] });
         const { call } = yield* open({
             read: Match.type<typeof InterfaceTree.Scope.Type>().pipe(
                 Match.tag('application', () => Effect.succeed(showing([]))),
-                Match.tag('rows', ({ from }) => (from === 0 ? Effect.succeed(showing(layers)) : Effect.fail(refused))),
+                Match.tag('rows', ({ from, count }) => Effect.flatMap(from === 0 ? Effect.succeed(true) : Ref.getAndSet(hasFailed, true), (isAnswered) => (isAnswered ? Effect.succeed(showing(layers.slice(from, from + count))) : Effect.fail(refused)))),
                 Match.orElse(() => Effect.succeed({ sequence: 1, elements: [] })),
             ),
         });
@@ -190,6 +191,8 @@ it.effect('keeps the rows read before one page of a list failed, and names the l
         const { value } = yield* call('inspect', { find: 'Layer 20' });
         assert.deepStrictEqual(value['items'], [{ ref: 119, kind: 'row', label: 'Layer 20' }]);
         assert.deepStrictEqual(value['partialCollections'], [{ ref: 10, total: 245, read: { $error: { _tag: 'AutomationError', reason: 'unanswered', values: [], message: refused.message } } }]);
+        const again = yield* call('inspect', { find: 'Layer 245' });
+        assert.deepStrictEqual([again.value['items'], again.value['partialCollections']], [[{ ref: 344, kind: 'row', label: 'Layer 245' }], undefined]);
     }),
 );
 
