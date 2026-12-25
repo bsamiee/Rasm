@@ -1,7 +1,6 @@
-public import AppKit
+internal import AppKit
 internal import Color
 public import Foundation
-internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

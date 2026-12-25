@@ -29,8 +29,10 @@ struct EditorsTests {
     @MainActor @Test func textTypedAfterAWritingToolsPanelThatReportsNoEndReachesTheDocument() {
         let (controller, session) = mounted("one")
         let view = controller.scrollView.textView
-        controller.textViewWritingToolsWillBegin(view)
-        view.insertText("two ", replacementRange: NSRange(0..<0))
+        withExtendedLifetime(controller) {
+            controller.textViewWritingToolsWillBegin(view)
+            view.insertText("two ", replacementRange: NSRange(0..<0))
+        }
         expectNoDifference(session.document.text, "two one")
         #expect(!session.document.hasActiveInput)
     }
@@ -109,11 +111,15 @@ struct EditorsTests {
         let held = HeldQuery()
         held.query.search("a b a")
         held.query.step(by: 1)
-        let view = mounted("a b a", find: Binding(get: { held.query }, set: { query in held.query = query })).controller.scrollView.textView
+        let controller = mounted("a b a", find: Binding(get: { held.query }, set: { query in held.query = query })).controller
         let next = NSMenuItem(title: "", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "")
         next.tag = NSTextFinder.Action.nextMatch.rawValue
-        #expect(view.validateUserInterfaceItem(next))
-        view.performTextFinderAction(next)
+        let isEnabled = withExtendedLifetime(controller) {
+            let view = controller.scrollView.textView
+            view.performTextFinderAction(next)
+            return view.validateUserInterfaceItem(next)
+        }
+        #expect(isEnabled)
         expectNoDifference(held.query.activeIndex, 1)
     }
 

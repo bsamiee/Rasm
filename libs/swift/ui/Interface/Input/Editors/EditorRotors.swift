@@ -28,7 +28,7 @@ struct EditorLandmark: Equatable, Sendable {
     var label: String?
 }
 
-@MainActor final class EditorRotors: NSObject, @MainActor NSAccessibilityCustomRotorItemSearchDelegate {
+@MainActor final class EditorRotors: NSObject, NSAccessibilityCustomRotorItemSearchDelegate {
     weak var textView: NSTextView?
     var landmarks: (@MainActor (EditorLandmark.Kind) -> [EditorLandmark])?
     private var rotors: [(kind: EditorLandmark.Kind, rotor: NSAccessibilityCustomRotor)] = []

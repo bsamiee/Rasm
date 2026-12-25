@@ -115,8 +115,7 @@ internal import os
         } ?? .unmounted
     }
 
-    private var configuration: CodeEditorConfiguration { editor?.look.configuration ?? CodeEditorConfiguration() }
-    private var fontContext: Font.Context? { editor?.fontContext }
+    private var configuration: CodeEditorConfiguration { editor?.activeConfiguration ?? CodeEditorConfiguration() }
     private var codeFont: Font? { configuration.fontSize.map { size in .system(size: size, design: .monospaced) } ?? editor?.theme.typography.code }
 
     private var documentStorage: NSTextStorage? { textView.textLayoutManager == nil ? unsafe textView.textStorage : contentStorage.textStorage }
@@ -303,7 +302,9 @@ internal import os
             (LocalizedStringResource("Previous Problem", bundle: .module), !presentation.diagnostics.isEmpty, { $0.perform(.previousProblem) })
         ]
         textView.setAccessibilityCustomActions(
-            actions.filter(\.isOffered).map { action in NSAccessibilityCustomAction(name: action.title.resolved(in: locale)) { [weak self] in self.map(action.act) ?? false } })
+            actions.filter(\.isOffered).map { action in
+                NSAccessibilityCustomAction(name: action.title.resolved(in: locale)) { [weak self] in self.map { controller in action.act(controller) } ?? false }
+            })
     }
 
     private func toggleBreakpoint() -> Bool { gutterView.toggleBreakpoint(atLine: gutterView.lineIndex.lineIndex(atUTF16Offset: textView.selectedRange().location)) }
@@ -833,10 +834,14 @@ struct EditorHost: NSViewRepresentable {
 
     var isSuspended: Bool { renderActivity == .paused || windowObserver.map { observer in observer.windowNumber != 0 && observer.isOccluded } ?? false }
 
+    var activeConfiguration: CodeEditorConfiguration {
+        var active = configuration
+        active.isEditable = active.isEditable && isEnabled
+        return active
+    }
+
     var look: Look {
-        var configuration = configuration
-        configuration.isEditable = configuration.isEditable && isEnabled
-        return Look(appearance: appearance, mode: mode, configuration: configuration, layoutDirection: layoutDirection, metrics: editorMetrics, typography: theme.typography, fontContext: fontContext)
+        Look(appearance: appearance, mode: mode, configuration: activeConfiguration, layoutDirection: layoutDirection, metrics: editorMetrics, typography: theme.typography, fontContext: fontContext)
     }
 
     func makeCoordinator() -> EditorTextController { EditorTextController() }
