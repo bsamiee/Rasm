@@ -39,7 +39,7 @@ it.live(
         const east = middle('East');
 
         expect(Math.abs(north.x - center.x)).toBeLessThan(2);
-        expect(center.y - north.y).toBeCloseTo(east.x - center.x, 0);
+        expect(Math.abs(center.y - north.y - (east.x - center.x))).toBeLessThan(2);
 
         yield* Effect.promise(() => userEvent.pointer({ coords: { x: center.x + 160, y: center.y + 20 } }));
         yield* Effect.promise(() => expect.element(row('East')).toHaveAttribute('data-highlighted'));

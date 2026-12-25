@@ -1,5 +1,6 @@
 import { expect, type Frame, type Page } from '@playwright/test';
 import { Color } from '@rasm/color/color';
+import { waitForPaint } from '@rasm/testing/playwright/wait-for-paint';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Array, Number, Result, Struct } from 'effect';
 import { SwitcherPage } from '#/switcher-page';
@@ -420,6 +421,7 @@ it('draws a card in the popup for each of 201 open tabs', async ({ page, extensi
         await switcher.openTab('https://one.test/', 'One');
         await switcher.openTab('https://two.test/', 'Two');
         await switcher.open();
+        await expect.poll(() => switcher.previewedUrls()).toContain('https://origin.test/');
         const panel = await switcher.triggerAction();
         await expect.poll(() => panel.evaluate(() => document.getAnimations().length)).toBe(0);
         const session = await context.newCDPSession(panel);
@@ -427,6 +429,12 @@ it('draws a card in the popup for each of 201 open tabs', async ({ page, extensi
         await session.send('Animation.enable');
         await session.send('Animation.setPlaybackRate', { playbackRate: 1 / 5 });
         const countLayouts = () => session.send('Performance.getMetrics').then(({ metrics }) => metrics.find(({ name }) => name === 'LayoutCount')?.value ?? Infinity);
+        const countNewLayouts = async () => {
+            const earlier = await countLayouts();
+            await waitForPaint(panel);
+            return (await countLayouts()) - earlier;
+        };
+        await expect.poll(countNewLayouts).toBe(0);
         const before = await countLayouts();
 
         await page.keyboard.press('ArrowRight');
