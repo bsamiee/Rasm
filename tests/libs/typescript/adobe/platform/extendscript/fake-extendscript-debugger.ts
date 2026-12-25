@@ -57,7 +57,7 @@ class FakeExtendScriptDebugger {
             this.frame = 0;
             return Option.none<Xml.Element>();
         };
-        const answer = (outcome: Value | Thrown | undefined) => (outcome === undefined ? refuse('Cannot resolve reference') : Option.some(element('evalresult', { engine }, outcomeOf(outcome))));
+        const answer = (outcome: Value | Thrown) => Option.some(element('evalresult', { engine }, outcomeOf(outcome), element('profiling', {})));
         const launch = async (command: Xml.Element, source: string, file: string) => {
             Xml.children(command, 'breakpoints').forEach(place);
             this.launched.resolve({ source, debug: Number(command.attributes['debug']), file });
@@ -70,7 +70,7 @@ class FakeExtendScriptDebugger {
                 return Option.none();
             },
             'get-breakpoints': () => Option.some(element('breakpoints', { flags: this.flags, engine }, ...this.breakpoints.filter(({ attributes }) => !this.settings.refusedLines.includes(Number(attributes['line']))))),
-            'get-break': () => Option.some(this.#break({ engine }, this.settings.stopped ? this.frames : [])),
+            'get-break': () => (this.settings.stopped ? Option.some(this.#break({ engine }, this.frames)) : refuse('Bad argument get-break')),
             'get-frame': ({ attributes }) => Option.fromUndefinedOr(this.frames[Number(attributes['frame'])]).pipe(Option.map(frameOf)),
             'set-frame': ({ attributes }) => {
                 this.frame = Number(attributes['frame']);
@@ -78,15 +78,15 @@ class FakeExtendScriptDebugger {
             },
             'get-properties': ({ attributes: { object = '' } }) => {
                 const properties = this.settings.properties[object] ?? this.settings.properties[`${this.frame}:${object}`];
-                const receiver = object === '' || object === '$.global' ? [element('value', { type: 'Object', name: 'this', readonly: 'true' }, `[receiver of frame ${this.frame}]`)] : [];
+                const receiver = object === '' || object === '$.global' ? [element('value', { type: 'global', name: 'this', readonly: 'true' }, `[receiver of frame ${this.frame}]`)] : [];
                 return properties === undefined
-                    ? refuse('Cannot resolve reference')
-                    : Option.some(element('properties', { object, engine }, ...receiver, ...Record.collect(properties, (name, { type, value, readonly = false }) => element('property', { type, name, state: '', ...(readonly && { readonly: 'true' }) }, value))));
+                    ? refuse(`${object} is undefined`)
+                    : Option.some(element('properties', { object, engine }, ...receiver, ...Record.collect(properties, (name, { type, value, readonly = false }) => element('property', { type, name, state: 'new', ...(readonly && { readonly: 'true' }) }, value))));
             },
             eval: (command) => {
                 const source = Option.match(Xml.child(command, 'source'), { onNone: () => '', onSome: Xml.text });
                 const { file } = command.attributes;
-                return file === undefined ? answer(this.settings.evaluations[source]) : launch(command, source, file);
+                return file === undefined ? answer(this.settings.evaluations[source] ?? { error: `${source} is undefined`, id: 2, line: 1 }) : launch(command, source, file);
             },
             ...Record.fromIterableWith(['continue', 'break', 'halt', 'stepover', 'stepinto', 'stepout'], (name) => [name, resume]),
         };
@@ -101,11 +101,7 @@ class FakeExtendScriptDebugger {
         this.#handlers.delete(handler);
         this.closed.resolve();
     };
-    readonly ResolveApplicationSpecifier = (partial: string) =>
-        Option.getOrThrowWith(
-            Option.liftPredicate(this.specifier, (specifier) => specifier.startsWith(partial)),
-            () => new Error(`Failed to resolve application specifier ${partial}. Code: 7.`),
-        );
+    readonly ResolveApplicationSpecifier = (partial: string) => (this.specifier.startsWith(partial) ? this.specifier : partial);
     readonly IsApplicationRunning = (specifier: string) => specifier === this.specifier && this.settings.running;
     readonly GetInstalledApplications = () => [
         { specifier: this.specifier, name: 'Adobe InDesign 2026' },
@@ -140,7 +136,7 @@ class FakeExtendScriptDebugger {
         this.flags = Number(flags) | (this.flags & ~0x4_03);
     }
     #break(attributes: Record.ReadonlyRecord<string, string>, frames: Settings['frames'], ...error: readonly Xml.Element[]) {
-        return element('break', { flags: this.flags, ...attributes }, ...error, element('stack', {}, ...frames.map(({ name = '[top]' }) => element('frameinfo', {}, name))), ...frames.slice(0, 1).map(frameOf));
+        return element('break', { flags: this.flags, ...attributes }, ...error, element('stack', {}, ...frames.map(({ name = '[top]' }) => element('frameinfo', {}, name))), ...frames.slice(0, 1).map(frameOf), element('profiling', {}));
     }
 }
 
@@ -154,7 +150,7 @@ const element = (name: string, attributes: Record.ReadonlyRecord<string, string 
     children: children.map((child) => (typeof child === 'string' ? shiftCharacters(child, /\p{Cc}/gv, PRIVATE) : child)),
 });
 const print = (root: Xml.Element) => shiftCharacters(Stream.fromIterable(Xml.toEvents(root)).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.runSync), /[\u{E000}-\u{E09F}]/gv, -PRIVATE);
-const outcomeOf = (outcome: Value | Thrown) => ('error' in outcome ? element('error', { id: outcome.id ?? 1, file: outcome.file ?? '', line: outcome.line ?? 0 }, outcome.error) : element('value', { type: outcome.type }, outcome.value));
+const outcomeOf = (outcome: Value | Thrown) => ('error' in outcome ? element('error', { id: outcome.id ?? 1, file: outcome.file ?? '', line: outcome.line ?? 0, col: 1, len: 0 }, outcome.error) : element('value', { type: outcome.type }, outcome.value));
 const frameOf = ({ file, line, type, name, source = '' }: Settings['frames'][number]) => element('frame', { file: encodeURI(file), line, type: type ?? 'script', ...(name !== undefined && { name }), engine: 'main' }, ...(type === undefined ? [element('source', {}, source)] : []));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

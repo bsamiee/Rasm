@@ -361,7 +361,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
             yield* session.stopped();
             assert.deepStrictEqual(yield* session.request('evaluate', { frameId: 0, expression: 'width < 3 && "]]>"' }), { result: ' ]]>\n', type: 'string', variablesReference: 0 });
             assert.match((yield* session.refusal('evaluate', { expression: 'bad()' })) ?? '', /bad < 1 is not a function.*5/v);
-            assert.match((yield* session.refusal('evaluate', { expression: 'absent' })) ?? '', /Cannot resolve reference$/v);
+            assert.match((yield* session.refusal('evaluate', { expression: 'absent' })) ?? '', /absent is undefined/v);
         }),
     );
 
