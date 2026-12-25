@@ -64,8 +64,7 @@ struct FieldCaption: ViewModifier {
 
     func body(content: Content) -> some View {
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            content.accessibilityCustomContent(
-                AccessibilityCustomContentKey(LocalizedStringResource("Error", bundle: .module)), validation.status == .invalid ? validation.caption : nil, importance: .high)
+            content.accessibilityCustomContent(AccessibilityCustomContentKey(LocalizedStringResource.error), validation.status == .invalid ? validation.caption : nil, importance: .high)
             validation.caption.map { $0.font(theme.typography.caption).foregroundStyle(.theme(validation.role ?? .secondary)).transition(.opacity) }
         }
     }
@@ -123,7 +122,7 @@ public struct SearchField<Suggestions: View>: View {
             case let suggestions?: field.textInputSuggestions { suggestions }
             case nil: field
             }
-            FieldClearButton(LocalizedStringResource("Clear search", bundle: .module), isVisible: !text.isEmpty) {
+            FieldClearButton(LocalizedStringResource.clearSearch, isVisible: !text.isEmpty) {
                 clear()
                 isFocused = true
             }

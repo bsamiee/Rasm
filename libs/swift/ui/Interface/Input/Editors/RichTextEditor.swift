@@ -21,12 +21,12 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
 
     fileprivate var traits: (symbolName: String, label: LocalizedStringResource, mark: Mark) {
         switch self {
-        case .bold: ("bold", LocalizedStringResource("Bold", bundle: .module), .intent(.stronglyEmphasized))
-        case .italic: ("italic", LocalizedStringResource("Italic", bundle: .module), .intent(.emphasized))
-        case .underline: ("underline", LocalizedStringResource("Underline", bundle: .module), .line(\.underlineStyle))
-        case .strikethrough: ("strikethrough", LocalizedStringResource("Strikethrough", bundle: .module), .line(\.strikethroughStyle))
-        case .inlineCode: ("chevron.left.forwardslash.chevron.right", LocalizedStringResource("Inline Code", bundle: .module), .intent(.code))
-        case .clearFormatting: ("eraser", LocalizedStringResource("Clear Formatting", bundle: .module), .clear)
+        case .bold: ("bold", LocalizedStringResource.bold, .intent(.stronglyEmphasized))
+        case .italic: ("italic", LocalizedStringResource.italic, .intent(.emphasized))
+        case .underline: ("underline", LocalizedStringResource.underline, .line(\.underlineStyle))
+        case .strikethrough: ("strikethrough", LocalizedStringResource.strikethrough, .line(\.strikethroughStyle))
+        case .inlineCode: ("chevron.left.forwardslash.chevron.right", LocalizedStringResource.inlineCode, .intent(.code))
+        case .clearFormatting: ("eraser", LocalizedStringResource.clearFormatting, .clear)
         }
     }
 

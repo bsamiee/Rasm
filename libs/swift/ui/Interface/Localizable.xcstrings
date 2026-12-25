@@ -2348,6 +2348,7 @@
     },
     "Activate to record a shortcut": {
       "comment": "Accessibility hint for starting keyboard shortcut recording.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -2407,6 +2408,7 @@
     },
     "Add Filter": {
       "comment": "Open the filter editor.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -2466,6 +2468,7 @@
     },
     "Add Stop": {
       "comment": "Add a gradient color stop.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -2640,6 +2643,7 @@
       }
     },
     "All": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -2872,6 +2876,7 @@
       }
     },
     "Angle": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -2930,6 +2935,7 @@
       }
     },
     "Angular": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -3465,6 +3471,7 @@
     },
     "Bold": {
       "comment": "Toggle bold text.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4113,6 +4120,7 @@
       }
     },
     "Category": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4171,6 +4179,7 @@
       }
     },
     "Center": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4475,6 +4484,7 @@
       }
     },
     "Chroma": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4534,6 +4544,7 @@
     },
     "Clear": {
       "comment": "Clear the selected date range.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4592,6 +4603,7 @@
       }
     },
     "Clear Formatting": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4651,6 +4663,7 @@
     },
     "Clear Recent Searches": {
       "comment": "Menu command that forgets the earlier searches of a search field.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4710,6 +4723,7 @@
     },
     "Clear Selection": {
       "comment": "Deselect all picker options.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4769,6 +4783,7 @@
     },
     "Clear rating": {
       "comment": "Accessibility action that resets the rating.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4828,6 +4843,7 @@
     },
     "Clear search": {
       "comment": "Erase the search query.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4887,6 +4903,7 @@
     },
     "Clear shortcut": {
       "comment": "Remove the recorded keyboard shortcut.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5475,6 +5492,7 @@
       }
     },
     "Color Space": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -5882,6 +5900,7 @@
     },
     "Comparison": {
       "comment": "Comparison used by a filter.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -6059,6 +6078,7 @@
       }
     },
     "Conditions": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7174,6 +7194,7 @@
       }
     },
     "Date": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7232,6 +7253,7 @@
       }
     },
     "Dates": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7407,6 +7429,7 @@
       }
     },
     "Deselect All": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7526,6 +7549,7 @@
     },
     "Deselect Results": {
       "comment": "Deselect all options or rows in the current results.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -7992,6 +8016,7 @@
       }
     },
     "Dictation": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8342,6 +8367,7 @@
       }
     },
     "Do Not Disturb": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8925,6 +8951,7 @@
       }
     },
     "Edit filter": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -9041,6 +9068,7 @@
       }
     },
     "End": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -9099,6 +9127,7 @@
       }
     },
     "End Date": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -9471,6 +9500,7 @@
     },
     "Error": {
       "comment": "Severity of an error notice.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -9526,8 +9556,7 @@
             "value": "错误"
           }
         }
-      },
-      "extractionState": "manual"
+      }
     },
     "Errors": {
       "comment": "VoiceOver rotor that steps through the error lines of a log.",
@@ -10177,6 +10206,7 @@
       }
     },
     "Find in Selection": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10644,6 +10674,7 @@
       }
     },
     "Gamut": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10820,6 +10851,7 @@
       }
     },
     "Gradient stop": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -11053,6 +11085,7 @@
     },
     "Hex Color": {
       "comment": "Label for the color field that accepts hexadecimal digits.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -11346,6 +11379,7 @@
     },
     "Hue": {
       "comment": "Hue component of the color.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -11881,6 +11915,7 @@
       }
     },
     "Inherit": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -11997,6 +12032,7 @@
       }
     },
     "Inline Code": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12056,6 +12092,7 @@
     },
     "Italic": {
       "comment": "Toggle italic text.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12696,6 +12733,7 @@
       }
     },
     "Lightness": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12812,6 +12850,7 @@
       }
     },
     "Linear": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -12870,6 +12909,7 @@
       }
     },
     "Linear Light": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13046,6 +13086,7 @@
     },
     "Lower bound": {
       "comment": "Accessibility label for the lower value of a range slider.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13163,6 +13204,7 @@
     },
     "Match All": {
       "comment": "Require all filter conditions to match.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13222,6 +13264,7 @@
     },
     "Match Any": {
       "comment": "Require at least one filter condition to match.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13281,6 +13324,7 @@
     },
     "Match case": {
       "comment": "Distinguish uppercase and lowercase letters when finding text.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13339,6 +13383,7 @@
       }
     },
     "Match count": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13455,6 +13500,7 @@
       }
     },
     "Mesh": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13513,6 +13559,7 @@
       }
     },
     "Mission Control": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13571,6 +13618,7 @@
       }
     },
     "Mixed": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -14874,6 +14922,7 @@
       }
     },
     "Next match": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -15111,6 +15160,7 @@
     },
     "No matches": {
       "comment": "Search returned no matching options.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -15990,6 +16040,7 @@
       }
     },
     "On a calendar": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -16167,6 +16218,7 @@
     },
     "Opacity": {
       "comment": "Opacity component of the color.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -16341,6 +16393,7 @@
       }
     },
     "Options": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17515,6 +17568,7 @@
       }
     },
     "Position": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17639,6 +17693,7 @@
     },
     "Press a shortcut or Escape to cancel": {
       "comment": "Accessibility hint while recording a keyboard shortcut.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17990,6 +18045,7 @@
       }
     },
     "Previous match": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -18522,6 +18578,7 @@
       }
     },
     "Radial": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -18814,6 +18871,7 @@
     },
     "Recent Searches": {
       "comment": "Title of the menu in a search field that lists earlier searches.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19231,6 +19289,7 @@
     },
     "Regular expression": {
       "comment": "Interpret the search pattern as a regular expression.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19289,6 +19348,7 @@
       }
     },
     "Relative to today": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19531,6 +19591,7 @@
     },
     "Remove Stop": {
       "comment": "Remove the selected gradient color stop.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19823,6 +19884,7 @@
       }
     },
     "Replace": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19882,6 +19944,7 @@
     },
     "Replace All": {
       "comment": "Replace all matches in the current scope.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -20700,6 +20763,7 @@
     },
     "Sample Screen Color": {
       "comment": "Pick a color from the screen with an eyedropper.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -21109,6 +21173,7 @@
       }
     },
     "Select": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -21168,6 +21233,7 @@
     },
     "Select All": {
       "comment": "Standard Edit menu item to select all items.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -21287,6 +21353,7 @@
     },
     "Select Results": {
       "comment": "Select all options or rows in the current results.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -21813,6 +21880,7 @@
       }
     },
     "Space": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -21871,6 +21939,7 @@
       }
     },
     "Space stops evenly": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22165,6 +22234,7 @@
       }
     },
     "Spotlight": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22223,6 +22293,7 @@
       }
     },
     "Start": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22399,6 +22470,7 @@
     },
     "Stop Color": {
       "comment": "Color of the selected gradient stop.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -22457,6 +22529,7 @@
       }
     },
     "Strikethrough": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -23215,6 +23288,7 @@
       }
     },
     "The last": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24378,6 +24452,7 @@
       }
     },
     "Type": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24611,6 +24686,7 @@
       }
     },
     "Unavailable": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24669,6 +24745,7 @@
       }
     },
     "Unavailable filter": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24728,6 +24805,7 @@
     },
     "Underline": {
       "comment": "Toggle underlined text.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24962,6 +25040,7 @@
       }
     },
     "Unit": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25329,6 +25408,7 @@
     },
     "Upper bound": {
       "comment": "Accessibility label for the upper value of a range slider.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -25446,6 +25526,7 @@
     },
     "Value": {
       "comment": "Filter comparison value or chart axis label for numeric values.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -26095,6 +26176,7 @@
     },
     "Whole word": {
       "comment": "Match search text at word boundaries.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -26277,6 +26359,7 @@
       }
     },
     "Wrap around": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {

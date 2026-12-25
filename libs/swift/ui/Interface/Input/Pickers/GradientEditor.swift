@@ -22,10 +22,10 @@ private enum GradientKind: CaseIterable {
 
     var title: LocalizedStringResource {
         switch self {
-        case .linear: LocalizedStringResource("Linear", bundle: .module)
-        case .radial: LocalizedStringResource("Radial", bundle: .module)
-        case .angular: LocalizedStringResource("Angular", bundle: .module)
-        case .mesh: LocalizedStringResource("Mesh", bundle: .module)
+        case .linear: LocalizedStringResource.linear
+        case .radial: LocalizedStringResource.radial
+        case .angular: LocalizedStringResource.angular
+        case .mesh: LocalizedStringResource.mesh
         }
     }
 }
@@ -51,12 +51,12 @@ public struct GradientEditor: View {
                 Picker(selection: Binding(get: { fill.geometry.kind }, set: { reshape($0) })) {
                     ForEach(GradientKind.allCases, id: \.self) { kind in Text(kind.title) }
                 } label: {
-                    Text("Type", bundle: .module)
+                    Text(.type)
                 }.labelsHidden().pickerStyle(.segmented)
                 Picker(selection: $fill.part(\.gradient.interpolation).binding) {
                     ForEach(PerceptualColor.Interpolation.choices, id: \.self) { space in space.title }
                 } label: {
-                    Text("Color Space", bundle: .module)
+                    Text(.colorSpace)
                 }.labelsHidden().fixedSize().disabled(fill.geometry.kind == .mesh)
             }
             preview
@@ -89,7 +89,7 @@ public struct GradientEditor: View {
                 ColorCheckerboard().overlay(Rectangle().fill(fill.shapeStyle())).clipShape(shape).hairlineBorder(.theme(.border), in: shape).accessibilityHidden(true)
                 switch fill.geometry {
                 case .linear: EmptyView()
-                case .radial, .angular: GradientPoint(title: Text("Center", bundle: .module), color: .white, size: proxy.size, isSelected: true, session: $fill.part(\.geometry.center.point)) {}
+                case .radial, .angular: GradientPoint(title: Text(.center), color: .white, size: proxy.size, isSelected: true, session: $fill.part(\.geometry.center.point)) {}
                 case .mesh(let mesh):
                     ForEach(mesh.points.enumerated(), id: \.offset) { index, vertex in
                         GradientPoint(
@@ -123,17 +123,17 @@ public struct GradientEditor: View {
         let stops = fill.gradient.stops
         let stop = selectedStop.flatMap { stops[id: $0] } ?? stops.first
         switch fill.geometry {
-        case .linear, .angular: amount(.angle(Text("Angle", bundle: .module)), $fill.part(\.geometry.angle))
+        case .linear, .angular: amount(.angle(Text(.angle)), $fill.part(\.geometry.angle))
         case .radial:
-            amount(.unit(Text("Start", bundle: .module)), $fill.part(\.geometry.radii.x))
-            amount(.unit(Text("End", bundle: .module)), $fill.part(\.geometry.radii.y))
+            amount(.unit(Text(.start)), $fill.part(\.geometry.radii.x))
+            amount(.unit(Text(.end)), $fill.part(\.geometry.radii.y))
         case .mesh: EmptyView()
         }
         GradientBar(gradient: $fill.part(\.gradient), selection: Binding(get: { stop?.id }, set: { selectedStop = $0 }))
         stop.map { stop in
             Group {
-                amount(.unit(Text("Position", bundle: .module)), $fill.part(\.gradient[stop].location))
-                ColorPanel(title: Text("Stop Color", bundle: .module), color: Edited($fill.part(\.gradient[stop].color)), options: options)
+                amount(.unit(Text(.position)), $fill.part(\.gradient[stop].location))
+                ColorPanel(title: Text(.stopColor), color: Edited($fill.part(\.gradient[stop].color)), options: options)
             }.id(stop.id)
         }
     }
@@ -217,9 +217,9 @@ private struct GradientBar: View {
                     ForEach(stops) { stop in handle(stop, length: Double(max(line.length, 1))).position(x: line.position(at: stop.location), y: proxy.size.height / 2) }
                 }.environment(\.layoutDirection, .leftToRight)
             }.frame(height: max(metrics.barHeight, metrics.handleDiameter))
-            IconButton(LocalizedStringResource("Add Stop", bundle: .module), systemImage: "plus") { insert(at: gradient.value.openLocation) }
-            IconButton(LocalizedStringResource("Space stops evenly", bundle: .module), systemImage: "distribute.horizontal.center") { gradient.set(gradient.value.distributed()) }
-            IconButton(LocalizedStringResource("Remove Stop", bundle: .module), systemImage: "trash", role: .destructive) { remove(selection) }.disabled(stops.count < 3)
+            IconButton(LocalizedStringResource.addStop, systemImage: "plus") { insert(at: gradient.value.openLocation) }
+            IconButton(LocalizedStringResource.spaceStopsEvenly, systemImage: "distribute.horizontal.center") { gradient.set(gradient.value.distributed()) }
+            IconButton(LocalizedStringResource.removeStop, systemImage: "trash", role: .destructive) { remove(selection) }.disabled(stops.count < 3)
         }
     }
 
@@ -237,8 +237,9 @@ private struct GradientBar: View {
                 next[stop].location = place.x / length
                 return next
             })
-        return GradientHandle(title: Text("Gradient stop", bundle: .module), color: stop.color, isSelected: selection == stop.id, session: session, lengths: [length]) { selection = stop.id }
-            .environment(\.layoutDirection, layoutDirection).onDeleteCommand(perform: stops.count < 3 ? nil : { remove(stop.id) })
+        return GradientHandle(title: Text(.gradientStop), color: stop.color, isSelected: selection == stop.id, session: session, lengths: [length]) { selection = stop.id }.environment(
+            \.layoutDirection, layoutDirection
+        ).onDeleteCommand(perform: stops.count < 3 ? nil : { remove(stop.id) })
     }
 
     private func insert(at location: Double) {
@@ -371,7 +372,7 @@ extension PerceptualColor.Interpolation {
         case .oklch(.decreasing): Text("OKLCH (Decreasing)", bundle: .module)
         case .oklch(.unconstrained): Text("OKLCH (Unconstrained)", bundle: .module)
         case .oklab: Text("OKLab", bundle: .module)
-        case .linear: Text("Linear Light", bundle: .module)
+        case .linear: Text(.linearLight)
         case .encoded(let gamut): Text(gamut.title)
         }
     }

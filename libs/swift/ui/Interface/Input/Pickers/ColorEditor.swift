@@ -94,7 +94,7 @@ private struct HexField: View {
     let options: ColorOptions
     let gamut: Gamut
 
-    var body: some View { EditableCell(Text("Hex Color", bundle: .module), value: Binding(get: { color }, set: { color = options.admitted($0, in: gamut) }), format: .hex).fieldFrame(.inset) }
+    var body: some View { EditableCell(Text(.hexColor), value: Binding(get: { color }, set: { color = options.admitted($0, in: gamut) }), format: .hex).fieldFrame(.inset) }
 }
 
 struct ColorPanel: View {
@@ -137,9 +137,9 @@ struct ColorPanel: View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             header
             plane
-            AdjustableTrack(axis: .angle(Text("Hue", bundle: .module)), session: hue) { Capsule().fill(LinearGradient(colors: hues, startPoint: .leading, endPoint: .trailing)) }
+            AdjustableTrack(axis: .angle(Text(.hue)), session: hue) { Capsule().fill(LinearGradient(colors: hues, startPoint: .leading, endPoint: .trailing)) }
             options.supportsOpacity
-                ? AdjustableTrack(axis: .unit(Text("Opacity", bundle: .module)), session: $color.map({ color in SIMD2(color.alpha, 0) }, { position, color in color.withAlpha(position.x) })) {
+                ? AdjustableTrack(axis: .unit(Text(.opacity)), session: $color.map({ color in SIMD2(color.alpha, 0) }, { position, color in color.withAlpha(position.x) })) {
                     ColorCheckerboard().overlay(LinearGradient(colors: [0, 1].map { color.withAlpha($0).swiftUIColor }, startPoint: .leading, endPoint: .trailing)).clipShape(Capsule())
                 } : nil
             HStack(spacing: theme.spacing.xs) {
@@ -148,7 +148,7 @@ struct ColorPanel: View {
                     ? Picker(selection: Binding(get: { gamut }, set: { preferredGamut = $0 })) {
                         ForEach(options.gamuts, id: \.self) { Text($0.title) }
                     } label: {
-                        Text("Gamut", bundle: .module)
+                        Text(.gamut)
                     }.labelsHidden().fixedSize() : nil
             }
             options.swatches.isEmpty ? nil : ColorSwatchBar(options.swatches, selection: color) { select($0.color) }
@@ -166,14 +166,14 @@ struct ColorPanel: View {
             ColorPicker(selection: $color.binding.swiftUI(in: appearance, supportsOpacity: options.supportsOpacity), supportsOpacity: options.supportsOpacity) { title }.labelsHidden()
             VStack(alignment: .leading, spacing: 1) {
                 title.textRole(.headline).foregroundStyle(.theme(.primary))
-                let readings = zip(planeParts + [.angle(Text("Hue", bundle: .module))], [point.value.x, point.value.y, hue.value.x]).map { part, value in part.describe(value, locale) }
+                let readings = zip(planeParts + [.angle(Text(.hue))], [point.value.x, point.value.y, hue.value.x]).map { part, value in part.describe(value, locale) }
                 HStack(spacing: theme.spacing.xs) { ForEach(readings.enumerated(), id: \.offset) { _, reading in reading } }.font(theme.typography.caption2).monospacedDigit().foregroundStyle(
                     .theme(.secondary)
                 ).modifier(Adjusting(session: point, parts: planeParts, pointer: .steps(), feedback: .ends)).accessibilityHidden(true)
             }
             Spacer(minLength: 0)
             options.backdrop.flatMap { backdrop in color.contrast(against: backdrop).map { (ratio: $0, passes: color.meets(options.contrast, against: [backdrop])) } }.map(contrastBadge)
-            IconButton(LocalizedStringResource("Sample Screen Color", bundle: .module), systemImage: "eyedropper") { sampling = UUID() }.disabled(sampling != nil).task(id: sampling) {
+            IconButton(LocalizedStringResource.sampleScreenColor, systemImage: "eyedropper") { sampling = UUID() }.disabled(sampling != nil).task(id: sampling) {
                 let picked = sampling == nil ? nil : await NSColorSampler().sample()
                 receive(Task.isCancelled ? [] : [picked].compacted().map { SwiftUI.Color(nsColor: $0) })
                 sampling = Task.isCancelled ? sampling : nil
@@ -198,9 +198,8 @@ struct ColorPanel: View {
 
     private var planeParts: [AdjustableAxis] {
         [
-            AdjustableAxis(
-                Text("Chroma", bundle: .module), on: NumericScale(in: 0...gamut.maximumChroma, snaps: false), format: FloatingPointFormatStyle<Double>.number.precision(.fractionLength(3)), unit: nil),
-            .unit(Text("Lightness", bundle: .module)).along(.vertical)
+            AdjustableAxis(Text(.chroma), on: NumericScale(in: 0...gamut.maximumChroma, snaps: false), format: FloatingPointFormatStyle<Double>.number.precision(.fractionLength(3)), unit: nil),
+            .unit(Text(.lightness)).along(.vertical)
         ]
     }
 

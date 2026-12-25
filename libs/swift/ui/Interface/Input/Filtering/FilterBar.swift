@@ -42,12 +42,12 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
                 fields.isEmpty ? nil : addMenu
                 query.criteria.count > 1
                     ? Picker(selection: $query.conjunction) {
-                        Text("Match All", bundle: .module).tag(FilterQuery<FieldID>.Conjunction.all)
-                        Text("Match Any", bundle: .module).tag(FilterQuery<FieldID>.Conjunction.any)
+                        Text(.matchAll).tag(FilterQuery<FieldID>.Conjunction.all)
+                        Text(.matchAny).tag(FilterQuery<FieldID>.Conjunction.any)
                     } label: {
-                        Text("Conditions", bundle: .module)
+                        Text(.conditions)
                     }.pickerStyle(.menu).labelsHidden().fixedSize() : nil
-                query.isEmpty ? nil : Button(LocalizedStringResource("Clear", bundle: .module)) { query.clear() }.buttonStyle(.borderless)
+                query.isEmpty ? nil : Button(LocalizedStringResource.clear) { query.clear() }.buttonStyle(.borderless)
             }
             query.criteria.isEmpty ? nil : FlowLayout(spacing: spacing, lineSpacing: spacing) { ForEach($query.criteria) { $criterion in pill($criterion, in: fields[id: criterion.fieldID]) } }
         }.onChange(of: editing) { closed, _ in query.criteria.removeAll { $0.id == closed && $0.condition.admitsAll && !$0.isLocked } }.motionAnimation(.micro, value: query.criteria.ids)
@@ -70,20 +70,20 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
                 }
             }
         } label: {
-            Label(LocalizedStringResource("Add Filter", bundle: .module), systemImage: "line.3.horizontal.decrease.circle")
+            Label(LocalizedStringResource.addFilter, systemImage: "line.3.horizontal.decrease.circle")
         }.menuStyle(.button).buttonStyle(.surface).fixedSize()
     }
 
     private func pill(_ criterion: Binding<FilterQuery<FieldID>.Criterion>, in field: FilterField<Record, FieldID>?) -> some View {
         let value = criterion.wrappedValue
-        let summary = value.condition.summary(of: field.map { Text($0.title) } ?? Text("Unavailable filter", bundle: .module), options: field?.kind.options(in: locale) ?? [])
+        let summary = value.condition.summary(of: field.map { Text($0.title) } ?? Text(.unavailableFilter), options: field?.kind.options(in: locale) ?? [])
         let (tone, appearance): (SolvedColorScheme.Role, BadgeAppearance) = value.isEnabled ? (.accent, .subtle) : (.secondary, .outline)
         return HStack(spacing: theme.spacing.xxs) {
             Button {
                 editing = value.id
             } label: {
                 Badge(summary, tone: tone, appearance: appearance, isSelected: value.isEnabled, leading: { field?.systemImage.map { Image(systemName: $0).accessibilityHidden(true) } })
-            }.buttonStyle(.plain).contentShape(.focusEffect, theme.surfaceShape(.pill)).accessibilityHint(Text("Edit filter", bundle: .module)).disabled(field == nil)
+            }.buttonStyle(.plain).contentShape(.focusEffect, theme.surfaceShape(.pill)).accessibilityHint(Text(.editFilter)).disabled(field == nil)
             Group {
                 switch value.isLocked {
                 case true: Image(systemName: "lock.fill").help(Text("This filter cannot be removed.", bundle: .module))
@@ -118,10 +118,10 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
         case .number(let bounds): $criterion.condition[case: \.number].map { number($0, in: bounds) }
         case .date(let bounds):
             Picker(selection: Binding(get: { criterion.condition.period != nil }, set: { criterion.condition = $0 ? .period(.trailing(7, .day)) : kind.condition(on: today ?? .now) })) {
-                Text("On a calendar", bundle: .module).tag(false)
-                Text("Relative to today", bundle: .module).tag(true)
+                Text(.onACalendar).tag(false)
+                Text(.relativeToToday).tag(true)
             } label: {
-                Text("Dates", bundle: .module)
+                Text(.dates)
             }.pickerStyle(.segmented).labelsHidden().disabled(criterion.isLocked)
             $criterion.condition[case: \.date].map { date($0, in: bounds) }
             $criterion.condition[case: \.period].map { period($0) }
@@ -134,29 +134,29 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
         Picker(selection: selection) {
             ForEach(relations, id: \.self) { Text(label($0)) }
         } label: {
-            Text("Comparison", bundle: .module)
+            Text(.comparison)
         }.labelsHidden().disabled(criterion.isLocked)
     }
 
     @ContentBuilder private func text(_ condition: Binding<FilterCondition.Match>) -> some View {
         relation(condition.relation, among: FilterCondition.Match.Relation.allCases, label: \.label)
-        condition.wrappedValue.relation == .isEmpty ? nil : TextField(LocalizedStringResource("Value", bundle: .module), text: condition.text).textFieldStyle(.framed)
+        condition.wrappedValue.relation == .isEmpty ? nil : TextField(LocalizedStringResource.value, text: condition.text).textFieldStyle(.framed)
     }
 
     @ContentBuilder private func number(_ condition: Binding<FilterCondition.Comparison<Double>>, in bounds: ClosedRange<Double>?) -> some View {
         relation(condition.relation, among: FilterRelation.allCases, label: \.label)
         let scale = bounds.map { NumericScale(in: $0) } ?? NumericScale()
         HStack {
-            NumberField(LocalizedStringResource("Value", bundle: .module), value: condition.value, scale: scale)
-            condition.wrappedValue.relation == .between ? NumberField(LocalizedStringResource("Upper bound", bundle: .module), value: condition.upperValue, scale: scale) : nil
+            NumberField(LocalizedStringResource.value, value: condition.value, scale: scale)
+            condition.wrappedValue.relation == .between ? NumberField(LocalizedStringResource.upperBound, value: condition.upperValue, scale: scale) : nil
         }
     }
 
     @ContentBuilder private func date(_ condition: Binding<FilterCondition.Comparison<Date>>, in bounds: ClosedRange<Date>?) -> some View {
         let bounds = bounds ?? Date.distantPast...Date.distantFuture
         relation(condition.relation, among: FilterRelation.allCases, label: \.dateLabel)
-        DatePicker(LocalizedStringResource("Date", bundle: .module), selection: condition.value, in: bounds, displayedComponents: .date)
-        condition.wrappedValue.relation == .between ? DatePicker(LocalizedStringResource("End Date", bundle: .module), selection: condition.upperValue, in: bounds, displayedComponents: .date) : nil
+        DatePicker(LocalizedStringResource.date, selection: condition.value, in: bounds, displayedComponents: .date)
+        condition.wrappedValue.relation == .between ? DatePicker(LocalizedStringResource.endDate, selection: condition.upperValue, in: bounds, displayedComponents: .date) : nil
     }
 
     @ContentBuilder private func period(_ condition: Binding<DatePeriod>) -> some View {
@@ -164,27 +164,26 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
         let trailing = condition.wrappedValue.trailing ?? (count: 7, unit: .day)
         Picker(selection: condition) {
             ForEach(fixed, id: \.self) { Text($0.label) }
-            Text("The last", bundle: .module).tag(DatePeriod.trailing(trailing.count, trailing.unit))
+            Text(.theLast).tag(DatePeriod.trailing(trailing.count, trailing.unit))
         } label: {
-            Text("Dates", bundle: .module)
+            Text(.dates)
         }.labelsHidden()
         condition.wrappedValue.trailing == nil
             ? nil
             : HStack {
-                TextField(
-                    LocalizedStringResource("Value", bundle: .module), value: Binding(get: { trailing.count }, set: { condition.wrappedValue = .trailing(max(1, $0), trailing.unit) }), format: .number
-                ).textFieldStyle(.framed)
+                TextField(LocalizedStringResource.value, value: Binding(get: { trailing.count }, set: { condition.wrappedValue = .trailing(max(1, $0), trailing.unit) }), format: .number)
+                    .textFieldStyle(.framed)
                 Picker(selection: Binding(get: { trailing.unit }, set: { condition.wrappedValue = .trailing(trailing.count, $0) })) {
                     ForEach(DatePeriod.Unit.allCases, id: \.self) { Text($0.label(count: trailing.count)) }
                 } label: {
-                    Text("Unit", bundle: .module)
+                    Text(.unit)
                 }.labelsHidden()
             }
     }
 
     @ContentBuilder private func choice(_ condition: Binding<FilterCondition.Choice>, among options: [FilterCondition.Choice.Option]) -> some View {
         relation(condition.excludes, among: [false, true], label: \.exclusionLabel)
-        SearchPicker(LocalizedStringResource("Options", bundle: .module), options, children: \.children, selection: condition.options) { option in
+        SearchPicker(LocalizedStringResource.options, options, children: \.children, selection: condition.options) { option in
             PickerOption(option.title.resolved(in: locale), subtitle: option.subtitle?.resolved(in: locale), keywords: option.keywords, icon: option.icon, isDisabled: option.isDisabled)
         }.searchPickerStyle(.inline(isSearchable: options.count >= theme.filterBar.searchableOptionCount))
     }

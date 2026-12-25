@@ -41,8 +41,8 @@ public struct SymbolPicker<Cell: View>: View {
             case .success(let catalog)?:
                 HStack(spacing: theme.spacing.sm) {
                     SearchField(text: $request.query)
-                    Picker(LocalizedStringResource("Category", bundle: .module), selection: $request.category) {
-                        Text("All", bundle: .module).tag(String?.none)
+                    Picker(LocalizedStringResource.category, selection: $request.category) {
+                        Text(.all).tag(String?.none)
                         ForEach(catalog.categories) { category in Label(category.title, systemImage: category.icon.name).tag(Optional(category.id)) }
                     }.labelsHidden().fixedSize()
                 }

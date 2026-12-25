@@ -55,7 +55,7 @@ public struct GridPicker<ID: Hashable, Tiles: View>: View {
         } label: {
             tile.opacity(explain == nil ? 1 : theme.controls.disabledOpacity)
         }.buttonStyle(TileButtonStyle(isSelected: isSelected)).focusable(false).focusVisibleRing(isFocused: isFocused && isSelected, tier: theme.gridPicker.corners).disabled(id == nil)
-            .accessibilityValue(Text("Unavailable", bundle: .module), isEnabled: explain != nil)
+            .accessibilityValue(Text(.unavailable), isEnabled: explain != nil)
     }
 }
 

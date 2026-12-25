@@ -90,7 +90,7 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
         switch leastSpan {
         case nil: [AdjustableAxis(title, on: scale, limits: limits, format: format, unit: unit).along(axis)]
         case let span?:
-            zip([Text("Lower bound", bundle: .module), Text("Upper bound", bundle: .module)], values.limits(on: scale.restricted(to: limits), leastSpan: span)).map { name, limits in
+            zip([Text(.lowerBound), Text(.upperBound)], values.limits(on: scale.restricted(to: limits), leastSpan: span)).map { name, limits in
                 AdjustableAxis(name, on: scale, limits: limits, format: format, unit: unit).along(axis)
             }
         }

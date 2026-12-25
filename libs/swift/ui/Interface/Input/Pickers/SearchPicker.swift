@@ -36,7 +36,7 @@ public struct SearchPicker<Item: Identifiable & Equatable, Content: View>: View 
         option: @escaping (Item) -> PickerOption<Content>
     ) {
         (self.title, self.items, self.children, self.selection, self.option) = (title, items, children, selection, option)
-        self.prompt = prompt ?? LocalizedStringResource("Select", bundle: .module)
+        self.prompt = prompt ?? LocalizedStringResource.select
     }
 
     public init(
@@ -121,7 +121,7 @@ public struct SearchPicker<Item: Identifiable & Equatable, Content: View>: View 
                 }.onExitCommand(perform: isOpen ? { close() } : nil).onListStep { offset in isOpen ? step(by: offset) : open() }.onFieldKey([.backspace]) { _ in
                     (!isOpen || list.isUnsearched) && removeLast()
                 }
-                FieldClearButton(LocalizedStringResource("Clear search", bundle: .module), isVisible: isOpen && !list.isUnsearched) {
+                FieldClearButton(LocalizedStringResource.clearSearch, isVisible: isOpen && !list.isUnsearched) {
                     search("")
                     isFocused = true
                 }
@@ -164,7 +164,7 @@ public struct SearchPicker<Item: Identifiable & Equatable, Content: View>: View 
         HStack(spacing: theme.spacing.xs) {
             bulk.map { bulk in Button(bulkTitle(selects: bulk.selects)) { selection.select(bulk.ids) }.disabled(bulk.ids == selection.ids) }
             Spacer(minLength: 0)
-            clears ? Button(LocalizedStringResource("Clear Selection", bundle: .module)) { selection.select([]) } : nil
+            clears ? Button(LocalizedStringResource.clearSelection) { selection.select([]) } : nil
         }.buttonStyle(.borderless).font(theme.typography.caption).padding(.horizontal, theme.spacing.xs)
     }
 
@@ -178,7 +178,7 @@ public struct SearchPicker<Item: Identifiable & Equatable, Content: View>: View 
             .horizontal, theme.spacing.sm
         ).background { wash.map { wash in shape.fill(.theme(wash)).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity) } }.selectionCue(isSelected, in: shape).accessibilityElement(
             children: .contain
-        ).accessibilityValue(Text("Unavailable", bundle: .module), isEnabled: option.isLocked)
+        ).accessibilityValue(Text(.unavailable), isEnabled: option.isLocked)
     }
 
     private var badges: some View {
@@ -196,10 +196,10 @@ public struct SearchPicker<Item: Identifiable & Equatable, Content: View>: View 
 
     private func bulkTitle(selects: Bool) -> LocalizedStringResource {
         switch (selects, list.matches != nil) {
-        case (true, true): LocalizedStringResource("Select Results", bundle: .module)
-        case (false, true): LocalizedStringResource("Deselect Results", bundle: .module)
-        case (true, false): LocalizedStringResource("Select All", bundle: .module)
-        case (false, false): LocalizedStringResource("Deselect All", bundle: .module)
+        case (true, true): LocalizedStringResource.selectResults
+        case (false, true): LocalizedStringResource.deselectResults
+        case (true, false): LocalizedStringResource.selectAll
+        case (false, false): LocalizedStringResource.deselectAll
         }
     }
 

@@ -44,7 +44,7 @@ public struct StarRating: View {
         let (scale, rating) = (part.scale, part.scale.clamp(values.x))
         let isInteractive = isEnabled && !isReadOnly
         let canClear = isInteractive && scale.range.lowerBound == 0 && rating > 0
-        let clearLabel = LocalizedStringResource("Clear rating", bundle: .module)
+        let clearLabel = LocalizedStringResource.clearRating
         HStack(spacing: theme.spacing.xs) {
             Group {
                 switch isReadOnly {

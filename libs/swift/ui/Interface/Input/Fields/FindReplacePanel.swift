@@ -311,9 +311,9 @@ public struct FindReplacePanel: View {
             case .editable, .session:
                 DisclosureGroup(isExpanded: $isReplaceExpanded) {
                     HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
-                        TextField(LocalizedStringResource("Replace", bundle: .module), text: $query.replacement).textFieldStyle(.framed)
-                        Button(LocalizedStringResource("Replace", bundle: .module)) { replace(.active, matching: input, version: version) }.disabled(!canReplace)
-                        Button(LocalizedStringResource("Replace All", bundle: .module)) { replace(.all, matching: input, version: version) }.disabled(!canReplaceAll)
+                        TextField(LocalizedStringResource.replace, text: $query.replacement).textFieldStyle(.framed)
+                        Button(LocalizedStringResource.replace) { replace(.active, matching: input, version: version) }.disabled(!canReplace)
+                        Button(LocalizedStringResource.replaceAll) { replace(.all, matching: input, version: version) }.disabled(!canReplaceAll)
                     }
                 } label: {
                     findRow(result)
@@ -341,7 +341,7 @@ public struct FindReplacePanel: View {
             text.wrappedValue = plan.edit.applying(to: input.text)
             query.publish(query.resolve(searchInput), advancing: plan)
         case (let plan?, .session(let session), let version?):
-            let action = scope == .all ? String(localized: "Replace All", bundle: .module) : String(localized: "Replace", bundle: .module)
+            let action = scope == .all ? String(localized: LocalizedStringResource.replaceAll) : String(localized: LocalizedStringResource.replace)
             switch session.replace(plan.edit, at: version, selectionStart: input.ranges == nil ? .after : .before, actionName: action) {
             case let text?:
                 let updated = query.input(for: text, ranges: input.ranges.map { _ in session.selectedRanges })
@@ -361,7 +361,7 @@ public struct FindReplacePanel: View {
         switch (result?.matches.count, result?.error, query.activeIndex) {
         case (nil, _, _): nil
         case (_, let error?, _): error.localizedDescription
-        case (0, nil, _): LocalizedStringResource("No matches", bundle: .module).resolved(in: locale)
+        case (0, nil, _): LocalizedStringResource.noMatches.resolved(in: locale)
         case (let count?, nil, let index?): LocalizedStringResource("\(index + 1) of \(count) matches", bundle: .module).resolved(in: locale)
         case (let count?, nil, nil): LocalizedStringResource("\(count) matches", bundle: .module).resolved(in: locale)
         }
@@ -373,13 +373,13 @@ public struct FindReplacePanel: View {
             switch (result?.matches.count, result?.error, query.activeIndex) {
             case (nil, _, _): Text(verbatim: "")
             case (_, _?, _): Text(.error)
-            case (0, nil, _): Text("No matches", bundle: .module)
+            case (0, nil, _): Text(.noMatches)
             case (let count?, nil, let index?): Text("\(Text(index + 1, format: .number)) of \(Text(count, format: .number))", bundle: .module)
             case (let count?, nil, nil): Text(count, format: .number)
             }
         let announcement = summaryAnnouncement(for: result) ?? ""
         return HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
-            SearchField(LocalizedStringResource("Find", bundle: .module), text: $query.pattern, clearsOnEscape: false).fieldValidation(validation).focused($isFindFocused).onAppear {
+            SearchField(LocalizedStringResource.find, text: $query.pattern, clearsOnEscape: false).fieldValidation(validation).focused($isFindFocused).onAppear {
                 query.adoptSharedPattern()
                 isFindFocused = true
             }.onFieldKey([.return]) { press in
@@ -387,19 +387,18 @@ public struct FindReplacePanel: View {
                 return true
             }
             summary.font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors[validation.traits.role ?? .secondary]).frame(minWidth: metrics.summaryMinWidth, alignment: .trailing)
-                .accessibilityLabel(Text("Match count", bundle: .module)).accessibilityValue(Text(verbatim: announcement))
-            optionToggle(.caseSensitive, LocalizedStringResource("Match case", bundle: .module), systemImage: "textformat")
-            optionToggle(.wholeWord, LocalizedStringResource("Whole word", bundle: .module), systemImage: "character.textbox")
-            optionToggle(.regularExpression, LocalizedStringResource("Regular expression", bundle: .module), systemImage: "asterisk")
-            optionToggle(.wrapAround, LocalizedStringResource("Wrap around", bundle: .module), systemImage: "repeat")
+                .accessibilityLabel(Text(.matchCount)).accessibilityValue(Text(verbatim: announcement))
+            optionToggle(.caseSensitive, LocalizedStringResource.matchCase, systemImage: "textformat")
+            optionToggle(.wholeWord, LocalizedStringResource.wholeWord, systemImage: "character.textbox")
+            optionToggle(.regularExpression, LocalizedStringResource.regularExpression, systemImage: "asterisk")
+            optionToggle(.wrapAround, LocalizedStringResource.wrapAround, systemImage: "repeat")
             switch document {
-            case .session: optionToggle(.inSelection, LocalizedStringResource("Find in Selection", bundle: .module), systemImage: "selection.pin.in.out")
+            case .session: optionToggle(.inSelection, LocalizedStringResource.findInSelection, systemImage: "selection.pin.in.out")
             case .readOnly, .editable: EmptyView()
             }
             Group {
-                Button(LocalizedStringResource("Previous match", bundle: .module), systemImage: "chevron.up") { step(by: -1) }.keyboardShortcut("g", modifiers: [.command, .shift]).help(
-                    Text("Previous match", bundle: .module))
-                Button(LocalizedStringResource("Next match", bundle: .module), systemImage: "chevron.down") { step(by: 1) }.keyboardShortcut("g").help(Text("Next match", bundle: .module))
+                Button(LocalizedStringResource.previousMatch, systemImage: "chevron.up") { step(by: -1) }.keyboardShortcut("g", modifiers: [.command, .shift]).help(Text(.previousMatch))
+                Button(LocalizedStringResource.nextMatch, systemImage: "chevron.down") { step(by: 1) }.keyboardShortcut("g").help(Text(.nextMatch))
             }.disabled(result?.matches.isEmpty != false)
             Button(.dismiss, systemImage: "xmark", action: onDismiss).buttonStyle(.plain).help(Text(.dismiss)).focused($isDismissFocused).focusEffectDisabled().focusVisibleRing(
                 isFocused: isDismissFocused)

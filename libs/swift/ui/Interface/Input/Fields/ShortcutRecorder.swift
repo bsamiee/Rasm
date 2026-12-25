@@ -260,9 +260,9 @@ public struct ShortcutRecorder: View {
             } label: {
                 display.font(theme.typography.code).foregroundStyle(theme.colors[recording ? .accent : label == nil ? .secondary : .primary]).padding(.horizontal, theme.spacing.sm)
             }.buttonStyle(.plain).focused($isFocused).focusEffectDisabled().accessibilityLabel(Text(title)).accessibilityValue(display).accessibilityHint(
-                recording ? Text("Press a shortcut or Escape to cancel", bundle: .module) : Text("Activate to record a shortcut", bundle: .module))
+                recording ? Text(.pressAShortcutOrEscapeToCancel) : Text(.activateToRecordAShortcut))
 
-            FieldClearButton(LocalizedStringResource("Clear shortcut", bundle: .module), isVisible: !recording && label != nil) { session.clear(destination) }
+            FieldClearButton(LocalizedStringResource.clearShortcut, isVisible: !recording && label != nil) { session.clear(destination) }
         }.fieldFrame(isActive: recording, pointerStyle: nil).fieldValidation(
             session.isRefused ? .invalid(Text("This window cannot take the keyboard.", bundle: .module)) : session.validation.fieldValidation
         ).task { await KeyboardLayout.inputSourceChanges().forEach { _ in layoutGeneration &+= 1 } }.observeWindow(onEvent: { event, _ in
@@ -330,7 +330,7 @@ enum ShortcutDisplayFormatter: Sendable {
         case .return: ("↩", false)
         case .enter: ("⌤", false)
         case .tab: ("⇥", false)
-        case .space: (String(localized: "Space", bundle: .module), false)
+        case .space: (String(localized: LocalizedStringResource.space), false)
         case .delete: ("⌫", false)
         case .forwardDelete: ("⌦", false)
         case .escape: ("⎋", false)
@@ -348,10 +348,10 @@ enum ShortcutDisplayFormatter: Sendable {
         case .eisu: ("英数", false)
         case .kana: ("かな", false)
         case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20: (special.rawValue.uppercased(), true)
-        case .missionControl: (String(localized: "Mission Control", bundle: .module), false)
-        case .spotlight: (String(localized: "Spotlight", bundle: .module), false)
-        case .dictation: (String(localized: "Dictation", bundle: .module), false)
-        case .doNotDisturb: (String(localized: "Do Not Disturb", bundle: .module), false)
+        case .missionControl: (String(localized: LocalizedStringResource.missionControl), false)
+        case .spotlight: (String(localized: LocalizedStringResource.spotlight), false)
+        case .dictation: (String(localized: LocalizedStringResource.dictation), false)
+        case .doNotDisturb: (String(localized: LocalizedStringResource.doNotDisturb), false)
         case .globe: ("🌐", false)
         case .fn: ("fn", false)
         case .capsLock: ("⇪", false)

@@ -62,7 +62,7 @@ struct ToggleButton<Label: View>: View {
             label
         }.buttonStyle(ControlToggleButtonStyle(selection: selection, outline: theme.surfaceShape(tier))).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, tier: tier)
             .opacity(isEnabled ? 1 : theme.controls.disabledOpacity).motionAnimation(.micro, value: selection).accessibilityAddTraits(selection == .selected ? [.isToggle, .isSelected] : .isToggle)
-            .accessibilityValue(Text("Mixed", bundle: .module), isEnabled: selection == .mixed)
+            .accessibilityValue(Text(.mixed), isEnabled: selection == .mixed)
     }
 }
 

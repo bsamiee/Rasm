@@ -29,11 +29,11 @@ struct RecentSearchMenu: View {
             Section {
                 ForEach(recents.searches, id: \.self) { search in Button(search) { choose(search) } }
             } header: {
-                Text("Recent Searches", bundle: .module)
+                Text(.recentSearches)
             }
-            Button(LocalizedStringResource("Clear Recent Searches", bundle: .module)) { recents.clear() }
+            Button(LocalizedStringResource.clearRecentSearches) { recents.clear() }
         } label: {
             Image(systemName: "magnifyingglass").imageScale(.small)
-        }.menuStyle(.button).buttonStyle(.borderless).fixedSize().accessibilityLabel(Text("Recent Searches", bundle: .module))
+        }.menuStyle(.button).buttonStyle(.borderless).fixedSize().accessibilityLabel(Text(.recentSearches))
     }
 }
