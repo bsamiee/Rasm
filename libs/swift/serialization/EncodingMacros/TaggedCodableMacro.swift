@@ -85,8 +85,6 @@ public struct TaggedCodableMacro: ExtensionMacro, Sendable {
     }
 }
 
-private func literal(_ text: String) -> String { StringLiteralExprSyntax(content: text).description }
-
 private func keys(beside entry: AnnotatedEnum.Case, key: String) -> String { "[\(([key] + entry.keys).map(literal).joined(separator: ", "))]" }
 
 private func optionalPayload(_ type: TypeSyntax) -> TypeSyntax? {

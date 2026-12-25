@@ -1,4 +1,5 @@
 internal import Darwin
+internal import Encoding
 internal import MemberwiseInit
 public import SwiftUI
 
@@ -21,7 +22,7 @@ public struct DecelerationCurve: Equatable, Sendable {
     }
 }
 
-@MemberwiseInit(.public) public struct StripDynamicsPolicy: Hashable, Codable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct StripDynamicsPolicy: Hashable, Sendable {
     public var response: Double = 0.35
     public var dampingRatio: Double = 1
     public var settlingThreshold: Double = 0.25
@@ -52,7 +53,7 @@ public struct SwipeVelocityTracker: Hashable, Sendable {
 
     private init(samples: [Sample], window: Double) { (self.samples, self.window) = (samples, window) }
 
-    public init(window: Double = StripDynamicsPolicy().velocityHistoryWindow) { self.init(samples: [], window: window) }
+    public init(window: Double = StripDynamicsPolicy().velocityHistoryWindow) { self.init(samples: [], window: max(0, window)) }
 
     public func recording(position: Double, at time: Double) -> Self {
         position.isFinite && time.isFinite && samples.last.map({ last in last.time <= time }) ?? true

@@ -1,15 +1,16 @@
 public import CoreGraphics
+internal import Encoding
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PaddingInsets: Hashable, Codable, Sendable {
-    public static let zero = uniform(0)
+@DefaultedCodable @MemberwiseInit(.public) public struct PaddingInsets: Hashable, Sendable {
+    public static let zero = Self()
 
-    public let top: Double
-    public let bottom: Double
-    public let left: Double
-    public let right: Double
+    public var top: Double = 0
+    public var bottom: Double = 0
+    public var left: Double = 0
+    public var right: Double = 0
 
     public static func uniform(_ inset: Double) -> Self { Self(top: inset, bottom: inset, left: inset, right: inset) }
 
@@ -18,7 +19,7 @@ internal import MemberwiseInit
     }
 }
 
-@MemberwiseInit(.public) public struct PaddingPolicy: Hashable, Codable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct PaddingPolicy: Hashable, Sendable {
     public var outer: PaddingInsets = .zero
     public var externalBar: Double = 0
     public var windowGap: Double = 0

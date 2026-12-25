@@ -44,7 +44,7 @@ public struct SpanConstraint: Hashable, Sendable {
     @Init(default: 0.0) public let velocity: Double
 }
 
-@MemberwiseInit(.public) public struct StripLayoutPolicy: Codable, Hashable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct StripLayoutPolicy: Hashable, Sendable {
     public var minimumColumnWidth: Double = 100
     public var minimumMemberHeight: Double = 60
 }

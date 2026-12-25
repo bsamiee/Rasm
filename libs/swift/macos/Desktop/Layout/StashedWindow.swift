@@ -1,10 +1,11 @@
 public import CoreGraphics
+internal import Encoding
 public import IdentifiedCollections
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct StashPolicy: Hashable, Codable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct StashPolicy: Hashable, Sendable {
     public var maxPeekFraction: Double = 0.2
     public var coexistenceGap: Double = 100
     public var revealHysteresis: Double = 15
@@ -21,7 +22,7 @@ internal import MemberwiseInit
 
     public func frame(in bounds: CGRect, policy: StashPolicy = StashPolicy()) -> CGRect {
         let extent = restoredFrame.facing(edge).width
-        let peek = isRevealed ? extent : min(max(1, peekWidth ?? policy.peekWidth), bounds.facing(edge).width * policy.maxPeekFraction, extent)
+        let peek = isRevealed ? extent : min(extent, max(1, min(peekWidth ?? policy.peekWidth, bounds.facing(edge).width * policy.maxPeekFraction)))
         return CGRect(origin: restoredFrame.clamped(to: bounds).origin, size: restoredFrame.size).parked(beyond: edge, of: bounds, peek: peek)
     }
 

@@ -12,19 +12,21 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let macros: [String: any Macro.Type] = [
-    "DomainError": DomainErrorMacro.self, "TaggedCodable": TaggedCodableMacro.self, "TaggedEncodable": TaggedCodableMacro.self, "TaggedDecodable": TaggedCodableMacro.self
+    "DefaultedCodable": DefaultedCodableMacro.self, "DomainError": DomainErrorMacro.self, "TaggedCodable": TaggedCodableMacro.self, "TaggedEncodable": TaggedCodableMacro.self,
+    "TaggedDecodable": TaggedCodableMacro.self
 ]
 
 private let refusals: [(String, [String])] = [
     ("@TaggedCodable struct Window {}", ["@TaggedCodable can only be attached to an enum"]), ("@DomainError struct Window {}", ["@DomainError can only be attached to an enum"]),
-    ("struct Outer { @DomainError private enum Failure { case ended } }", ["A nested enum with @DomainError must be at least fileprivate"]),
+    ("struct Outer { @DomainError private enum Failure { case ended } }", ["@DomainError on a nested type needs at least fileprivate access"]),
     ("@TaggedCodable(cases: .capitalized) enum Event { case open, Open }", ["Tag 'Open' names more than one case"]),
     ("@TaggedCodable enum Event { case open(id: Int), open(name: String) }", ["Tag 'open' names more than one case"]),
     ("@TaggedCodable enum Event { case open(_tag: Int) }", ["Case 'open' writes key '_tag' twice"]),
     (#"@TaggedCodable(tag: "kind") enum Event { case open(kind: Int) }"#, ["Case 'open' writes key 'kind' twice"]),
     ("@TaggedCodable(tag: key) enum Event { case open }", ["The tag key must be a string literal"]),
     ("@TaggedCodable enum Event { case open(_tag: Int), Open }", ["Case 'open' writes key '_tag' twice"]), ("@TaggedCodable enum Event { case open, Open }", []),
-    ("extension Outer { @DomainError fileprivate enum Failure { case ended } }", [])
+    ("extension Outer { @DomainError fileprivate enum Failure { case ended } }", []), ("@DefaultedCodable enum Event { case open }", ["@DefaultedCodable can only be attached to a struct"]),
+    ("@DefaultedCodable struct Policy { var (low, high) = (0, 1) }", ["Each field needs a name of its own"])
 ]
 
 private func expanded(_ text: String) -> (source: String, diagnostics: [String]) {

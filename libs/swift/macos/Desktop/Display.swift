@@ -2,6 +2,7 @@ internal import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
+internal import Encoding
 public import Foundation
 internal import Host
 internal import MemberwiseInit
@@ -32,13 +33,13 @@ public struct MenuBarClearance: Hashable, Sendable {
     public var unobstructedWidth: Double { clearSpan.map { span in span.upperBound - span.lowerBound } ?? 0 }
 }
 
-@MemberwiseInit(.public) public struct BezelRadii: Codable, Hashable, Sendable {
-    public static let zero = uniform(0)
+@DefaultedCodable @MemberwiseInit(.public) public struct BezelRadii: Hashable, Sendable {
+    public static let zero = Self()
 
-    public let topLeading: Double
-    public let topTrailing: Double
-    public let bottomLeading: Double
-    public let bottomTrailing: Double
+    public var topLeading: Double = 0
+    public var topTrailing: Double = 0
+    public var bottomLeading: Double = 0
+    public var bottomTrailing: Double = 0
 
     public static func uniform(_ radius: Double) -> Self { Self(topLeading: radius, topTrailing: radius, bottomLeading: radius, bottomTrailing: radius) }
 }

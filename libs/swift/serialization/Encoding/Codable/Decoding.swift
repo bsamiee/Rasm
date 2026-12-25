@@ -47,4 +47,6 @@ extension KeyedDecodingContainer {
     public func decode<Value: Decodable>(forKey key: Key, as _: Value.Type = Value.self) throws(any Error) -> Value { try decode(Value.self, forKey: key) }
 
     public func decode<Value: Decodable>(forKey key: Key, as _: Value?.Type = Value?.self) throws(any Error) -> Value? { try decodeIfPresent(Value.self, forKey: key) }
+
+    public func decode<Value: Decodable>(forKey key: Key, default value: Value) throws(any Error) -> Value { contains(key) ? try decode(Value.self, forKey: key) : value }
 }

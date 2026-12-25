@@ -1,5 +1,6 @@
 internal import Algorithms
 public import CoreGraphics
+internal import Encoding
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -34,7 +35,7 @@ public struct EdgeSnap: Hashable, Sendable {
         case zones
     }
 
-    @MemberwiseInit(.public) public struct Policy: Hashable, Codable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Policy: Hashable, Sendable {
         public var edges: Set<DisplayDirection> = Set(DisplayDirection.allCases)
         public var snapThreshold: Double = 2
         public var cornerFraction: Double = 1.0 / 3

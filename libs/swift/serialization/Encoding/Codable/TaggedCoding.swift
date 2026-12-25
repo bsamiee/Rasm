@@ -26,6 +26,8 @@ public enum TagCasing: Sendable {
 @attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:))) public macro TaggedCodable(tag: String = "_tag", cases: TagCasing = .declared) =
     #externalMacro(module: "EncodingMacros", type: "TaggedCodableMacro")
 
+@attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:))) public macro DefaultedCodable() = #externalMacro(module: "EncodingMacros", type: "DefaultedCodableMacro")
+
 // --- [ENCODERS]
 
 private struct PayloadEncoder: Encoder {

@@ -27,20 +27,9 @@ struct AnnotatedEnum {
 
 extension AnnotatedEnum {
     init(_ declaration: some DeclGroupSyntax, annotatedBy attribute: AttributeSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) {
-        let isHidden = context.lexicalContext.contains { $0.asProtocol((any DeclGroupSyntax).self) != nil } && declaration.modifiers.contains { $0.name.tokenKind == .keyword(.private) }
-        let target: EnumDeclSyntax =
-            switch (declaration.as(EnumDeclSyntax.self), isHidden) {
-            case (let target?, false): target
-            case (nil, _): throw DiagnosticsError(diagnostics: [Diagnostic(at: declaration, "@\(attribute.attributeName.trimmedDescription) can only be attached to an enum")])
-            case (.some, true): throw DiagnosticsError(diagnostics: [Diagnostic(at: declaration, "A nested enum with @\(attribute.attributeName.trimmedDescription) must be at least fileprivate")])
-            }
-        let access = ([declaration.modifiers] + context.lexicalContext.compactMap { $0.as(ExtensionDeclSyntax.self)?.modifiers }.prefix(1)).lazy.compactMap { modifiers in
-            modifiers.first { [.keyword(.public), .keyword(.package), .keyword(.internal), .keyword(.fileprivate), .keyword(.private)].contains($0.name.tokenKind) }
-        }.first
-        let members = context.buildConfiguration.map { declaration.memberBlock.members.removingInactive(in: $0).result } ?? Syntax(declaration.memberBlock.members)
-        let active = members.as(MemberBlockItemListSyntax.self)?.map(\.decl) ?? []
+        let (target, access, active) = try declaration.members(as: EnumDeclSyntax.self, kind: "an enum", annotatedBy: attribute, in: context)
         self.init(
-            name: unescape(target.name), access: access.map { [.keyword(.public), .keyword(.package)].contains($0.name.tokenKind) ? "\($0.trimmed) " : "" } ?? "",
+            name: unescape(target.name), access: access,
             cases: active.compactMap { $0.as(EnumCaseDeclSyntax.self) }.flatMap(\.elements).map { element in
                 Case(
                     syntax: element,
@@ -51,14 +40,37 @@ extension AnnotatedEnum {
             genericNames: target.genericParameterClause?.parameters.map { unescape($0.name) } ?? [])
     }
 
-    func bounds(to requirement: String) -> String {
-        let named = Set(cases.flatMap(\.parameters).flatMap { $0.type.tokens(viewMode: .sourceAccurate).map(unescape) })
-        let bound = genericNames.filter(named.contains).map { "\($0): \(requirement)" }
-        return bound.isEmpty ? "" : " where \(bound.joined(separator: ", "))"
+    func bounds(to requirement: String) -> String { genericBounds(on: genericNames, namedIn: cases.flatMap(\.parameters).map(\.type), to: requirement) }
+}
+
+extension DeclGroupSyntax {
+    func members<Target: DeclGroupSyntax>(
+        as _: Target.Type, kind: String, annotatedBy attribute: AttributeSyntax, in context: some MacroExpansionContext
+    ) throws(DiagnosticsError) -> (target: Target, access: String, active: [DeclSyntax]) {
+        let isHidden = context.lexicalContext.contains { $0.asProtocol((any DeclGroupSyntax).self) != nil } && modifiers.contains { $0.name.tokenKind == .keyword(.private) }
+        let target: Target =
+            switch (self.as(Target.self), isHidden) {
+            case (let target?, false): target
+            case (nil, _): throw DiagnosticsError(diagnostics: [Diagnostic(at: self, "@\(attribute.attributeName.trimmedDescription) can only be attached to \(kind)")])
+            case (.some, true): throw DiagnosticsError(diagnostics: [Diagnostic(at: self, "@\(attribute.attributeName.trimmedDescription) on a nested type needs at least fileprivate access")])
+            }
+        let access = ([modifiers] + context.lexicalContext.compactMap { $0.as(ExtensionDeclSyntax.self)?.modifiers }.prefix(1)).lazy.compactMap { modifiers in
+            modifiers.first { [.keyword(.public), .keyword(.package), .keyword(.internal), .keyword(.fileprivate), .keyword(.private)].contains($0.name.tokenKind) }
+        }.first
+        let members = context.buildConfiguration.map { memberBlock.members.removingInactive(in: $0).result } ?? Syntax(memberBlock.members)
+        return (target, access.map { [.keyword(.public), .keyword(.package)].contains($0.name.tokenKind) ? "\($0.trimmed) " : "" } ?? "", members.as(MemberBlockItemListSyntax.self)?.map(\.decl) ?? [])
     }
 }
 
 extension Diagnostic { init(at node: some SyntaxProtocol, _ text: String) { self.init(node: node, message: MacroExpansionErrorMessage(text)) } }
+
+func genericBounds(on names: [String], namedIn types: [TypeSyntax], to requirement: String) -> String {
+    let named = Set(types.flatMap { $0.tokens(viewMode: .sourceAccurate).map(unescape) })
+    let bound = names.filter(named.contains).map { "\($0): \(requirement)" }
+    return bound.isEmpty ? "" : " where \(bound.joined(separator: ", "))"
+}
+
+func literal(_ text: String) -> String { StringLiteralExprSyntax(content: text).description }
 
 func unescape(_ token: TokenSyntax) -> String { token.identifier?.name ?? token.trimmedDescription }
 

@@ -1,11 +1,12 @@
 internal import Algorithms
 public import CoreGraphics
+internal import Encoding
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum WindowArrangement: Hashable, Sendable {
-    @MemberwiseInit(.public) public struct Cascade: Hashable, Codable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Cascade: Hashable, Sendable {
         public var offset: CGVector = CGVector(dx: 28, dy: 28)
         public var width: ProportionalSize = .fraction(ratio: 0.65)
         public var height: ProportionalSize = .fraction(ratio: 0.72)
