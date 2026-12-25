@@ -62,7 +62,7 @@ it.effect('targets a running instance by instance id without launching and activ
     Effect.gen(function* () {
         const activations = yield* Ref.make<readonly string[]>([]);
         const { call } = yield* open({ read: () => Effect.succeed({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [] })] }), client: { activate: ({ instance: given }) => Ref.update(activations, Array.append(given)).pipe(Effect.as({ _tag: 'foreground' as const })) } });
-        const { value } = yield* call('applications', { action: 'open', application: instance.instance, activate: true });
+        const { value } = yield* call('applications', { action: 'open', application: instance.instance, activate: true, new: false });
         assert.deepStrictEqual(value, { target: instance.instance, activation: { _tag: 'foreground' }, tree: { sequence: 1, elements: [{ ref: 1, kind: 'window', title: 'Canvas' }] } });
         assert.deepStrictEqual(yield* Ref.get(activations), [instance.instance]);
     }),

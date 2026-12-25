@@ -1,4 +1,5 @@
 import { assert, it } from '@effect/vitest';
+import { assertUndefined } from '@effect/vitest/utils';
 import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
@@ -81,6 +82,17 @@ it.effect('keeps the files and frames of the batches that could be read beside t
         assert.deepStrictEqual(value['written'], [saved.href]);
         assert.strictEqual(content.filter(({ type }) => type === 'image').length, 1);
         assert.deepStrictEqual(value['unread'], [refusalOf(unreadable).$error, refusalOf(canvasRefusal).$error]);
+    }),
+);
+
+it.effect('records a run whose file is named, whether or not it is asked to record', () =>
+    Effect.gen(function* () {
+        const recorded = yield* Ref.make<readonly unknown[]>([]);
+        const { call } = yield* open({ client: { act: ({ steps, record }) => Ref.update(recorded, Array.append(record?.movie?.href)).pipe(Effect.as(proved(steps, { proof: 'delivered' }))) } });
+        yield* call('applications', opening);
+        const { value } = yield* call('act', { steps: [{ key: 'return' }, { key: 'a' }], record: false, into: '/synthetic/run.mov' });
+        assert.deepStrictEqual(yield* Ref.get(recorded), ['file:///synthetic/run.mov', 'file:///synthetic/run-1.mov']);
+        assertUndefined(value['frames']);
     }),
 );
 

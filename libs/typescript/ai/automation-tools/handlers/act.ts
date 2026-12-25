@@ -242,12 +242,12 @@ const refresh = Effect.fnUntraced(function* (target: ApplicationInterface, state
     yield* isResponding(state) && Array.isReadonlyArrayNonEmpty(succeeded) ? Option.match(refs, { onNone: () => Effect.ignore(target.read()), onSome: Effect.forEach((ref) => Effect.ignore(target.read({ _tag: 'container', ref })), { concurrency: 'unbounded', discard: true }) }) : Effect.void;
 });
 
-const act = Effect.fnUntraced(function* ({ steps, record, ...given }: Given) {
+const act = Effect.fnUntraced(function* ({ steps, record = false, ...given }: Given) {
     const { current, condition } = yield* Target;
     const target = yield* current;
     const { live } = target;
     const [client, maps, { awaitRunning }, seen, longestSide] = yield* Effect.all([AutomationClient, InterfaceMaps, ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), ShownImages.LongestSide]);
-    const run: Run = { ...given, target, longestSide, record: record ?? given.into !== undefined };
+    const run: Run = { ...given, target, longestSide, record: record || given.into !== undefined };
     yield* client.changes.pipe(
         Stream.filter(({ instance }) => instance === live.instance),
         Stream.runForEach((event) => Ref.update(seen, Chunk.append(event))),

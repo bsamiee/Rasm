@@ -67,7 +67,7 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
     );
     const claim = (instance: Instance['instance']) => Effect.andThen(stillLatest, target.set(row, instance));
     const starting = Struct.pick(given, ['arguments', 'environment', 'new', 'opening']);
-    const isPlain = Array.isReadonlyArrayEmpty([...documents, ...Struct.keys(starting)]);
+    const isPlain = Array.isReadonlyArrayEmpty(documents) && Struct.keys(starting).every((field) => starting[field] === false);
     const running = Array.findFirst((yield* client.instances.get).running, ({ instance }) => isPlain && instance === application);
     const opened = yield* Option.match(running, {
         onSome: ({ instance }) => Effect.succeed({ instance, created: false, replacedOnDisk: false, failed: [], opened: Option.none<Schema.Json>() }),
