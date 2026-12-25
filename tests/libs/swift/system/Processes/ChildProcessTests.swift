@@ -32,14 +32,23 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
         #expect(output == Data("text".utf8))
     }
 
-    @Test func splitsLinesAtTheirSeparatorAloneAndDeliversStandardError() async throws {
-        let errors = Mutex<[String]>([])
-        let record = { @Sendable (line: String) in errors.withLock { received in received.append(line) } }
-        let lines = try await shell(#"printf '{"text":"a\342\200\250b"}\n2\n'; echo notice >&2"#).lines(errors: record) { lines async throws(ProcessError) in
+    @Test func splitsLinesAtTheirSeparatorAlone() async throws {
+        let lines = try await shell(#"printf '{"text":"a\342\200\250b"}\n2\n'"#).lines { lines async throws(ProcessError) in
             try await ProcessError.catching { try await lines.reduce(into: [String]()) { lines, line in lines.append(line) } }
         }
         #expect(lines == ["{\"text\":\"a\u{2028}b\"}", "2"])
-        #expect(errors.withLock(\.self) == ["notice"])
+    }
+
+    @Test func endsAChildWhoseReaderHasTheLinesItWanted() async throws {
+        let first = try await shell("exec yes").lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.first { _ in true } } }
+        #expect(first == "y")
+    }
+
+    @Test func keepsTheStandardErrorOfAChildFailingUnderItsReader() async throws {
+        let failure = try await #require(throws: ProcessError.self) {
+            try await shell("echo why >&2; exit 3").lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.reduce(0) { count, _ in count + 1 } } }
+        }
+        #expect(failure[case: \.exit]?.standardError == "why\n")
     }
 
     @Test func refusesALineOverItsLimit() async throws {

@@ -329,6 +329,6 @@ actor ClaudeClient: ProviderClient {
             executable: .name("claude"), arguments: arguments,
             environment: .custom(environment.filter { key, _ in !["ANTHROPIC_", "CLAUDE_", "CCR_"].contains(where: key.rawValue.hasPrefix) }).updating(credentials.variables),
             platformOptions: .session(shutDownWithin: .seconds(2)))
-        do throws(ProcessError) { return try await invocation.output(output, input: input, within: timeout, clock: SuspendingClock()) } catch { throw AccountError(.claude, child: error) }
+        do throws(ProcessError) { return try await invocation.output(output, input: input, within: timeout) } catch { throw AccountError(.claude, child: error) }
     }
 }

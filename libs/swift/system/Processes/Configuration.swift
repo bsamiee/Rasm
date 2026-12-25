@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import Darwin
 internal import Encoding
 public import Subprocess
 
@@ -9,7 +10,7 @@ extension Configuration {
 
     @discardableResult public func output<Output: OutputProtocol>(
         _ output: Output = StringOutput<UTF8>.string(limit: Configuration.outputByteLimit), input: some InputProtocol = .none, errorLimit: Int = Configuration.outputByteLimit,
-        within timeout: Duration? = nil, clock: some Clock<Duration> = ContinuousClock(), accepting accepts: @escaping @Sendable (TerminationStatus) -> Bool = { status in status.isSuccess }
+        within timeout: Duration? = nil, clock: some Clock<Duration> = SuspendingClock(), accepting accepts: @escaping @Sendable (TerminationStatus) -> Bool = { status in status.isSuccess }
     ) async throws(ProcessError) -> Output.OutputType {
         let capture = { @Sendable () async throws(ProcessError) in try await run(input: input, output: output, error: .string(limit: max(0, errorLimit)), accepting: accepts) { _ in }.standardOutput }
         return switch timeout {
@@ -24,16 +25,12 @@ extension Configuration {
 
     public func lines<Value: Sendable>(
         separatedBy separator: SubprocessOutputSequence.StringSequence<UTF8>.Separator = .unicodeScalarSequence(["\n"]), maxLineBytes: Int = Configuration.outputByteLimit,
-        errors receive: @Sendable (String) -> Void = { _ in }, accepting accepts: (TerminationStatus) -> Bool = { status in status.isSuccess },
+        errorLimit: Int = Configuration.outputByteLimit, accepting accepts: (TerminationStatus) -> Bool = { status in status.isSuccess },
         _ body: (SubprocessOutputSequence.StringSequence<UTF8>) async throws(ProcessError) -> Value
     ) async throws(ProcessError) -> Value {
-        try await run(input: .none, output: .sequence, error: .sequence, accepting: accepts) { execution async throws(ProcessError) in
-            async let diagnostics: Result<Void, ProcessError> = Result { () async throws(ProcessError) in
-                try await ProcessError.catching { try await execution.standardError.strings(separatedBy: separator, bufferingPolicy: .unbounded).forEach(receive) }
-            }
-            let value = try await body(execution.standardOutput.strings(separatedBy: separator, bufferingPolicy: .maxLineLength(max(0, maxLineBytes))))
-            try await diagnostics.get()
-            return value
+        let acceptsEnding = { (status: TerminationStatus) in status == .signaled(SIGPIPE) || accepts(status) }
+        return try await run(input: .none, output: .sequence, error: .string(limit: max(0, errorLimit)), accepting: acceptsEnding) { execution async throws(ProcessError) in
+            try await body(execution.standardOutput.strings(separatedBy: separator, bufferingPolicy: .maxLineLength(max(0, maxLineBytes))))
         }.closureResult
     }
 
