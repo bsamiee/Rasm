@@ -3,6 +3,7 @@ public import Color
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -147,7 +148,7 @@ extension Overlay {
     }
 
     @MemberwiseInit(.public) public struct Reservation: Identifiable, Hashable, Sendable {
-        @Init(default: UUID()) public let id: UUID
+        @Init(default: Tagged<Reservation, UUID>()) public let id: Tagged<Reservation, UUID>
         public let lane: Lane
         public let priority: Int
     }
@@ -240,9 +241,9 @@ extension Overlay {
     public enum Event: Hashable, Sendable {
         case attached
         case detached
-        case presented(UUID, in: Lane)
-        case finished(UUID, in: Lane, EndReason)
-        case answered(UUID, DismissReason, closes: Bool)
+        case presented(Presentation.ID, in: Lane)
+        case finished(Presentation.ID, in: Lane, EndReason)
+        case answered(Presentation.ID, DismissReason, closes: Bool)
         case reserved(Reservation)
         case released(Reservation)
         case invalidated

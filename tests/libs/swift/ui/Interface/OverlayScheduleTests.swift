@@ -10,8 +10,8 @@ internal import Testing
 private final class Stage {
     var schedule = OverlaySchedule()
     var time = Duration.zero
-    var ended: [UUID: Overlay.EndReason] = [:]
-    var shown: Set<UUID> = []
+    var ended: [Overlay.Presentation.ID: Overlay.EndReason] = [:]
+    var shown: Set<Overlay.Presentation.ID> = []
 
     init(isAttached: Bool = true) { _ = send(.host(.init(isAttached: isAttached, exposure: .visible(acceptsInput: true, activity: .active)))) }
 
@@ -27,11 +27,11 @@ private final class Stage {
         return effects
     }
 
-    func show(_ overlay: Overlay, replacing previous: UUID? = nil, parent: UUID? = nil) -> UUID {
-        let id = UUID()
-        send(.submit(.init(id: id, overlay, replaces: previous, parent: parent)))
-        send(.presented(id))
-        return id
+    func show(_ overlay: Overlay, replacing previous: Overlay.Presentation.ID? = nil, parent: Overlay.Presentation.ID? = nil) -> Overlay.Presentation.ID {
+        let request = OverlaySchedule.Request(overlay, replaces: previous, parent: parent)
+        send(.submit(request))
+        send(.presented(request.id))
+        return request.id
     }
 
     func advance(by duration: Duration) {
@@ -43,11 +43,13 @@ private final class Stage {
         time = target
     }
 
-    func phase(_ id: UUID) -> Overlay.Phase? { schedule.phase(of: id) ?? ended[id].map(Overlay.Phase.finished) }
-    func phases(_ ids: UUID...) -> [Overlay.Phase?] { ids.map(phase) }
+    func phase(_ id: Overlay.Presentation.ID) -> Overlay.Phase? { schedule.phase(of: id) ?? ended[id].map(Overlay.Phase.finished) }
+    func phases(_ ids: Overlay.Presentation.ID...) -> [Overlay.Phase?] { ids.map(phase) }
 }
 
 private let visible = OverlaySchedule.Host(isAttached: true, exposure: .visible(acceptsInput: true, activity: .active))
+
+private func unknown() -> Overlay.Presentation.ID { OverlaySchedule.Request(.toast).id }
 
 private func overlay(_ lane: Overlay.Lane, _ change: (inout Overlay) -> Void = { _ in }) -> Overlay { Overlay(Overlay(lane: lane), change) }
 
@@ -57,8 +59,8 @@ private func overlay(_ lane: Overlay.Lane, _ change: (inout Overlay) -> Void = {
 
 @Test func replacementEndsWhenItsTargetIsGone() {
     let stage = Stage()
-    let late = stage.show(.toast, replacing: UUID())
-    let lenient = stage.show(overlay(.toast) { $0.requiresReplaced = false }, replacing: UUID())
+    let late = stage.show(.toast, replacing: unknown())
+    let lenient = stage.show(overlay(.toast) { $0.requiresReplaced = false }, replacing: unknown())
     #expect(stage.phases(late, lenient) == [.finished(.replacementUnavailable), .presented])
 }
 
@@ -112,7 +114,7 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     let stage = Stage()
     let lane = Overlay.Lane(id: "claims", arrival: arrival)
     let low = stage.show(overlay(lane) { $0.priority = 1 })
-    let high = UUID()
+    let high = unknown()
     stage.send(.submit(.init(id: high, overlay(lane) { $0.priority = 2 })))
     stage.send(.removed(low))
     #expect(stage.phases(low, high) == [weak, strong])
@@ -321,7 +323,9 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     #expect(stage.schedule.backdropOwner?.id == id)
 }
 
-@Test(arguments: [OverlaySchedule.Input.readingHeld, OverlaySchedule.Input.hovered]) func pointerOrReaderOverOneCardHoldsEveryCardOfItsStack(_ hold: @Sendable (UUID, Bool) -> OverlaySchedule.Input) {
+@Test(arguments: [OverlaySchedule.Input.readingHeld, OverlaySchedule.Input.hovered]) func pointerOrReaderOverOneCardHoldsEveryCardOfItsStack(
+    _ hold: @Sendable (Overlay.Presentation.ID, Bool) -> OverlaySchedule.Input
+) {
     let stage = Stage()
     let timed = Overlay(.toast) { $0.timeout = .seconds(4) }
     let (lower, upper) = (stage.show(timed), stage.show(timed))
@@ -375,7 +379,7 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
 
 @Test func timeStartsOnceTheCardHasComeIn() {
     let stage = Stage()
-    let id = UUID()
+    let id = unknown()
     stage.send(.submit(.init(id: id, Overlay(.toast) { $0.timeout = .seconds(1) })))
     stage.advance(by: .seconds(60))
     #expect(stage.phase(id) == .presenting)
@@ -403,7 +407,7 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
 @Test func announcementWaitsUntilTheDialogAboveIsGone() {
     let stage = Stage()
     let dialog = stage.show(.dialog)
-    let toast = UUID()
+    let toast = unknown()
     stage.send(.submit(.init(id: toast, Overlay(.toast) { $0.announcement = "Saved" })))
     let covered = stage.send(.presented(toast))
     let uncovered = stage.send(.dismiss(dialog, .programmatic, animated: true))
@@ -488,9 +492,9 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     var random = SeededGenerator(seed: seed)
     let stage = Stage()
     let lanes = [Overlay.Lane.dialog, .toast, .hud, .floating, Overlay.Lane(id: "paced", capacity: 2, refillDelay: .milliseconds(200))]
-    var (ids, finished): ([UUID], [UUID]) = ([], [])
+    var (ids, finished): ([Overlay.Presentation.ID], [Overlay.Presentation.ID]) = ([], [])
     (0..<80).forEach { step in
-        let id = ids.suffix(8).randomElement(using: &random) ?? UUID()
+        let id = ids.suffix(8).randomElement(using: &random) ?? unknown()
         let input: OverlaySchedule.Input =
             switch Int.random(in: 0..<12, using: &random) {
             case 0...4:

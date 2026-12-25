@@ -3,6 +3,7 @@ internal import Concurrency
 public import Foundation
 internal import Observation
 public import SwiftUI
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,7 +15,7 @@ public import SwiftUI
 
 extension Overlay {
     @MainActor @Observable public final class Presentation: Identifiable {
-        public nonisolated let id = UUID()
+        public nonisolated let id: Tagged<Presentation, UUID> = Tagged()
         public let overlay: Overlay
         public private(set) var phase = Phase.queued
         public internal(set) var isEscapeArmed = false
