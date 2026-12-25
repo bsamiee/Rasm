@@ -57,11 +57,10 @@ struct DefaultedCodingTests {
     }
 
     @Test func aFieldWithoutADefaultIsAskedFor() {
-        #expect { try decoded(#"{"command": "close"}"#, as: Policy.self) } throws: { error in
-            switch error {
-            case DecodingError.keyNotFound(let key, _): key.stringValue == "id"
-            default: false
-            }
+        let failure = #expect(throws: DecodingError.self) { try decoded(#"{"command": "close"}"#, as: Policy.self) }
+        switch failure {
+        case .keyNotFound(let key, _): expectNoDifference(key.stringValue, "id")
+        default: Issue.record("Expected a missing key, found \(String(describing: failure))")
         }
     }
 
