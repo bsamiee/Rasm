@@ -148,7 +148,7 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
 
     public func surrounded(by backdrop: PerceptualColor) -> Self {
         let relative = veiled(backdrop).luminance / white.luminance
-        return Self(white: white, adapting: adapting / max(background, 1e-12) * relative, background: relative, surround: surround, glare: glare, adaptation: adaptation)
+        return Self(white: white, adapting: background > 0 ? adapting / background * relative : adapting, background: relative, surround: surround, glare: glare, adaptation: adaptation)
     }
 
     // --- [APPEARANCE]

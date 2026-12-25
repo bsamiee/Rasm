@@ -134,15 +134,15 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         change(&target)
         let hue = target.hue.flatMap { hue in hue.isFinite && target.chroma.isFinite && target.chroma > 1e-5 ? hue : nil }
         let lightness = target.lightness.isFinite ? min(max(target.lightness, 0), 1) : 0
-        let chroma = hue.map { hue in min(target.chroma, gamut.maximumChroma(lightness: lightness, hue: hue)) } ?? 0
-        let mapped = Self(oklch: OKLCH(lightness: lightness, chroma: chroma, hue: hue)).linear(gamut)
-        return Self(gamut: gamut, linear: simd_clamp(mapped, .zero, .one), alpha: target.alpha, headroom: headroom)
+        func candidate(_ chroma: Double) -> Self { Self(oklch: OKLCH(lightness: lightness, chroma: chroma, hue: hue)) }
+        let wanted = candidate(hue == nil ? 0 : min(target.chroma, gamut.maximumChroma))
+        let fitted = wanted.inGamut(gamut) ? wanted : candidate(hue.map { hue in gamut.maximumChroma(lightness: lightness, hue: hue) } ?? 0)
+        return Self(gamut: gamut, linear: simd_clamp(fitted.linear(gamut), .zero, .one), alpha: target.alpha, headroom: headroom)
     }
 
     public func adapted(from source: Self, to destination: Self = .white) -> Self {
-        let matrix = chromaticAdaptation(from: source.xyz / source.xyz.y, to: destination.xyz / destination.xyz.y)
-        let adapted = matrix * xyz
-        return adapted.sum().isFinite ? Self(xyz: adapted, alpha: alpha, headroom: headroom) : self
+        let adapted = chromaticAdaptation(from: source.xyz / source.xyz.y, to: destination.xyz / destination.xyz.y) * xyz
+        return (bradford * source.xyz).min() > 0 && adapted.sum().isFinite ? Self(xyz: adapted, alpha: alpha, headroom: headroom) : self
     }
 
     // --- [MIXING]

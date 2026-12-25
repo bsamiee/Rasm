@@ -111,9 +111,13 @@ public struct ColorGradient: Codable, Hashable, Sendable {
             func components(_ color: PerceptualColor) -> [CGFloat] { color.cgColor.converted(to: space, intent: .relativeColorimetric, options: nil)?.components ?? [] }
             let isConvertible = components(.black).count == space.numberOfComponents + 1
             let source = isConvertible ? Self(stops: stops + stops.prefix(stops.count == 1 ? 1 : 0).map { stop in Stop(color: stop.color, location: 1) }, interpolation: interpolation) : Self()
+            func blended(_ from: PerceptualColor, _ to: PerceptualColor, _ ratio: Double) -> PerceptualColor {
+                let channels = zip(components(from), components(to)).map { start, end in start + (end - start) * CGFloat(ratio) }
+                return unsafe CGColor(colorSpace: space, components: channels).flatMap(PerceptualColor.init(cgColor:)) ?? from
+            }
+            let isLinear = space == extendedLinearDisplayP3
             let samples = source.sampled(maximumDeltaE: maximumDeltaE, samplesPerSegment: samplesPerSegment) { from, to, ratio in
-                let blended = zip(components(from), components(to)).map { start, end in start + (end - start) * CGFloat(ratio) }
-                return unsafe CGColor(colorSpace: space, components: blended).flatMap(PerceptualColor.init(cgColor:)) ?? from
+                isLinear ? from.mixed(with: to, ratio: ratio, in: .linear, premultiplied: false) : blended(from, to, ratio)
             }
             let (channels, locations) = (samples.flatMap { sample in components(sample.color) }, samples.map { sample in CGFloat(sample.location) })
             let headroom = samples.compactMap(\.color.headroom).max().map(Float.init)

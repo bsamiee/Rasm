@@ -6,8 +6,8 @@ internal import simd
 
 private let d65 = SIMD2(0.3127, 0.3290)
 private let d50 = SIMD2(0.3457, 0.3585)
-private let bradford = simd_double3x3(rows: [SIMD3(0.8951, 0.2664, -0.1614), SIMD3(-0.7502, 1.7135, 0.0367), SIMD3(0.0389, -0.0685, 1.0296)])
 
+let bradford = simd_double3x3(rows: [SIMD3(0.8951, 0.2664, -0.1614), SIMD3(-0.7502, 1.7135, 0.0367), SIMD3(0.0389, -0.0685, 1.0296)])
 let whiteD65 = stimulus(d65)
 let whiteD50 = stimulus(d50)
 let extendedLinearDisplayP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)

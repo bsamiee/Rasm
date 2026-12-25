@@ -89,6 +89,60 @@ struct SolvedColorSchemeTests {
         expectNoDifference(unreadable(in: tinted), [])
     }
 
+    @Test func groundsStandAsFarApartAsThePolicyStates() throws {
+        var policy = SolvedColorScheme.Policy()
+        policy.separation[.surface] = 2
+        let scheme = try SolvedColorScheme(.init(policy: policy))
+        SolvedColorScheme.Mode.allCases.forEach { mode in
+            let appearance = scheme[mode]
+            let distances = [SolvedColorScheme.Role.canvas, .panel, .overlay, .raisedSurface].map { ground in appearance.viewing.distance(from: appearance[ground], to: appearance[.surface]) }
+            #expect(distances.filter { distance in distance < 2 * PerceptualColor.jnd - 1e-6 } == [])
+        }
+    }
+
+    @Test func chartColorsStayApartForEveryKindOfSight() throws {
+        var policy = SolvedColorScheme.Policy()
+        policy.chartSeparation = 5
+        let scheme = try SolvedColorScheme(.init(policy: policy))
+        SolvedColorScheme.Mode.allCases.forEach { mode in
+            let colors = scheme[mode].chart.values.elements
+            #expect(colors.count > 2)
+            let sights = [colors] + ColorDeficiency.dichromacies.map { deficiency in colors.map(deficiency.simulate) }
+            let distances = sights.flatMap { seen in seen.indices.flatMap { index in seen[..<index].map { other in other.deltaE(to: seen[index]) } } }
+            #expect(distances.filter { distance in distance < 5 * PerceptualColor.jnd } == [])
+        }
+    }
+
+    @Test func borderStrengthRunsFromTheGroundToTheBorderOfAControl() throws {
+        var policy = SolvedColorScheme.Policy()
+        policy.borderStrength = [.borderSubtle: 0, .border: 1]
+        let scheme = try SolvedColorScheme(.init(policy: policy))
+        SolvedColorScheme.Mode.allCases.forEach { mode in
+            let appearance = scheme[mode]
+            #expect(appearance[.border].deltaE(to: appearance[.controlBorder]) < 1e-6)
+            #expect([SolvedColorScheme.Role.canvas, .surface, .panel, .overlay, .raisedSurface].contains { ground in appearance[ground].deltaE(to: appearance[.borderSubtle]) < 1e-6 })
+        }
+    }
+
+    @Test(arguments: SolvedColorScheme.Mode.allCases) func scrimsHideTextAndLetTheWindowShow(mode: SolvedColorScheme.Mode) throws {
+        let appearance = try SolvedColorScheme()[mode]
+        func contrast(under scrim: PerceptualColor) -> Double { appearance.viewing.distance(from: scrim.composited(over: appearance[.canvas]), to: scrim.composited(over: appearance[.primary])) }
+        let border = appearance.viewing.distance(from: appearance[.canvas], to: appearance[.controlBorder])
+        #expect(contrast(under: appearance[.scrim]) <= border + 1e-6)
+        #expect(contrast(under: appearance[.scrim].withAlpha(appearance[.scrim].alpha - 0.01)) > border)
+    }
+
+    @Test func statedViewingConditionsHoldForTheirModeAlone() throws {
+        let night = ViewingConditions(luminance: 20, ambient: 0, background: PerceptualColor(gamut: .sRGB, linear: SIMD3(repeating: 0.05)))
+        let (plain, dimmed) = try (SolvedColorScheme(), SolvedColorScheme(.init(viewing: [.dark: night])))
+        expectNoDifference(dimmed.dark.viewing, night)
+        expectNoDifference(dimmed.light.viewing, plain.light.viewing)
+    }
+
+    @Test(arguments: [("#000", SolvedColorScheme.Mode.dark), ("#fff", .light), ("#00f", .dark), ("#ff0", .light)]) func canvasesWhiteTextReadsOnAreDark(
+        canvas: String, mode: SolvedColorScheme.Mode
+    ) throws { expectNoDifference(SolvedColorScheme.Mode(canvas: try #require(PerceptualColor(hex: canvas))), mode) }
+
     @Test func refusedSchemesNameEveryShortfallWorstFirst() throws {
         let error = try #require(#expect(throws: ColorError.self) { try SolvedColorScheme(.init(distinction: 1)) })
         let findings: [SolvedColorScheme.Finding] =

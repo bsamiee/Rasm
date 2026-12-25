@@ -149,7 +149,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         public func contrast(of role: Role) -> Contrast? { policy.contrast[role]?.promoted(for: contrast, through: policy.promotion) }
 
         public func separation(of role: Role, from ground: Role = .canvas) -> Double? {
-            policy.separation[role].map { steps in max(0, steps) * distinction } ?? (role != ground && grounds.contains(role) ? distinction : nil)
+            role == ground ? nil : policy.separation[role].map { steps in max(0, steps) * distinction } ?? (grounds.contains(role) ? distinction : nil)
         }
 
         fileprivate var chartContrast: [Contrast] { Array(policy.chartContrast.map { minimum in minimum.promoted(for: contrast, through: policy.promotion) }.uniqued()) }
@@ -386,7 +386,6 @@ private struct Derivation {
     }
 
     private var gamut: Gamut { configuration.gamut }
-    private var distinction: Double { configuration.distinction }
     private var isLight: Bool { canvas.luminance > pole.luminance }
     private var black: PerceptualColor { PerceptualColor(gamut: gamut, linear: .zero) }
     private var white: PerceptualColor { PerceptualColor(gamut: gamut, linear: .one) }
@@ -415,18 +414,17 @@ private struct Derivation {
     func arranged() -> (colors: [SolvedColorScheme.Role: PerceptualColor], isFeasible: Bool) {
         let (extreme, opposite) = isLight ? (black, white) : (white, black)
         let minimums = configuration.policy.contrast.keys.filter { role in fills[role] == nil }.map(minimum) + configuration.chartContrast
+        let gap = product(grounds, grounds).compactMap { role, ground in configuration.separation(of: role, from: ground) }.max() ?? configuration.distinction
         let strictest = Contrast(wcag21: minimums.compactMap(\.wcag21).max(), apca: minimums.compactMap(\.apca).max())
         func isReadable(_ ground: PerceptualColor) -> Bool {
             extreme.meets(strictest, against: [ground] + washes.map { role in wash(role, over: [ground]).composited(over: ground) }, view: viewing.corresponding)
         }
-        func isApart(_ color: PerceptualColor, from others: some Sequence<PerceptualColor>) -> Bool {
-            others.allSatisfy { other in isDistinct(viewing.distance(from: other, to: color), by: distinction) }
-        }
+        func isApart(_ color: PerceptualColor, from others: some Sequence<PerceptualColor>) -> Bool { others.allSatisfy { other in isDistinct(viewing.distance(from: other, to: color), by: gap) } }
         func isFeasible(_ colors: [SolvedColorScheme.Role: PerceptualColor]) -> Bool {
             let ordered = grounds.compactMap { role in colors[role] }
             return ordered.indexed().allSatisfy { index, ground in isReadable(ground) && isApart(ground, from: ordered[..<index]) }
         }
-        func rung(_ count: Int, from start: PerceptualColor? = nil, toward end: PerceptualColor) -> PerceptualColor { step(from: start ?? canvas, toward: end, by: Double(count) * distinction) }
+        func rung(_ count: Int, from start: PerceptualColor? = nil, toward end: PerceptualColor) -> PerceptualColor { step(from: start ?? canvas, toward: end, by: Double(count) * gap) }
 
         let layouts = (0..<planes.count).reversed().lazy.map { poleward in
             let flat = planes.enumerated().map { index, role in (role, index <= poleward ? rung(index, toward: pole) : rung(index - poleward, toward: opposite)) }
