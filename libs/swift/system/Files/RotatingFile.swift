@@ -89,11 +89,9 @@ public final class RotatingFile: Sendable {
     }
 
     private func rotate() throws {
-        try stride(from: policy.backups, to: 0, by: -1).forEach { index in
-            let source = file(index - 1)
-            _ = try source.ifPresent { try source.filePath.rename(to: file(index).filePath) }
-        }
-        _ = try url.ifPresent { try url.filePath.unlink() }
+        let oldest = file(policy.backups)
+        _ = try oldest.ifPresent { try oldest.filePath.unlink() }
+        try zip(urls, urls.dropFirst()).forEach { older, newer in _ = try newer.ifPresent { try newer.filePath.rename(to: older.filePath) } }
     }
 
     private func removeExpired(_ files: ArraySlice<URL>, before expiry: Duration) throws {
