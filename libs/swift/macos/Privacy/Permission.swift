@@ -126,12 +126,18 @@ extension Permission {
         Self(
             applications.isEmpty ? "accessibility" : "accessibility of \(applications.sorted().joined(separator: ", "))", .accessibility,
             title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility",
-            status: {
-                switch isTrusted(for: applications) {
-                case true: .granted
-                case false: Status(preflighting: TCCServiceIdentifier.accessibility.name) == .granted ? .notDetermined : nil
-                }
-            }, request: { _ = isTrusted(for: applications, prompting: true) })
+            status: { accessibilityStatus(isTrusted: isTrusted(for: applications), isNamed: !applications.isEmpty, stored: Status(preflighting: TCCServiceIdentifier.accessibility.name)) },
+            request: { _ = isTrusted(for: applications, prompting: true) })
+    }
+
+    static func accessibilityStatus(isTrusted: Bool, isNamed: Bool, stored: @autoclosure () -> Status) -> Status {
+        switch (isTrusted, isNamed) {
+        case (true, _): return .granted
+        case (false, true): return .notDetermined
+        case (false, false):
+            let everyApplication = stored()
+            return everyApplication == .granted ? .notDetermined : everyApplication
+        }
     }
 
     private static func isTrusted(for applications: [String], prompting: Bool = false) -> Bool {

@@ -62,6 +62,11 @@ private final class Person: Sendable {
         expectNoDifference(Set([Permission.accessibility, .accessibility(of: ["a", "b"]), .accessibility(of: ["b", "a"]), .accessibility(of: ["a"])]).count, 3)
     }
 
+    @Test(arguments: [(true, .denied, .notDetermined), (false, .denied, .denied), (false, .granted, .notDetermined)] as [(Bool, Permission.Status, Permission.Status)])
+    func asksAboutANamedApplicationAfterARefusalForAll(isNamed: Bool, stored: Permission.Status, status: Permission.Status) {
+        expectNoDifference(Permission.accessibilityStatus(isTrusted: false, isNamed: isNamed, stored: stored), status)
+    }
+
     @Test func namesTheListOfSystemSettingsAPersonLooksFor() throws {
         let person = Person()
         let suggestion = try #require(person.permission("camera", .denied).missing?.recoverySuggestion)
