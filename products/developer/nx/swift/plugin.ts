@@ -6,9 +6,9 @@ import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Xcconfig } from '@rasm/nx/xcconfig';
 import { Array, Cause, Effect, Glob, Number, Option, Predicate, Record, RegExp, Result, Schema, Struct, UndefinedOr } from 'effect';
 import type { SwiftPackage } from '#/swift-package';
+import { Xcconfig } from '#/xcconfig';
 import { XcodeProject } from '#/xcode-project';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -88,7 +88,7 @@ const plugin = Plugin({
         const analysis = yield* XcodeProject.analyze(workspaceRoot, containerFiles);
         const xcconfigs = yield* context.env('XCODE_XCCONFIG_FILE').pipe(
             Option.toArray,
-            Effect.forEach((at) => Xcconfig.layers(workspaceRoot, resolve(workspaceRoot, at))),
+            Effect.forEach((at) => Effect.map(Xcconfig.read(workspaceRoot, resolve(workspaceRoot, at)), Struct.get('files'))),
         );
         const [xcconfigOverride, xcconfigInstalled] = Array.partition(xcconfigs.flat(), ({ path }) => Result.liftPredicate(relativize(path), NxWorkspace.isWorkspacePath, () => path));
         const containers = yield* Effect.forEach(

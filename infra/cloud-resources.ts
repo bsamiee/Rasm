@@ -6,7 +6,7 @@ import github from '@pulumi/github';
 import { getVaultOutput, Item, type ItemArgs } from '@pulumi/onepassword';
 import { interpolate, jsonStringify, runtime, secret } from '@pulumi/pulumi';
 import { CertRequest, LocallySignedCert, PrivateKey, SelfSignedCert } from '@pulumi/tls';
-import { Xcconfig } from '@rasm/nx/xcconfig';
+import { Xcconfig } from '@rasm/nx-swift/xcconfig';
 import { createR2BucketRules } from '@rasm/web-hosting/deploy/create-r2-bucket-rules.node';
 import { createR2Credentials } from '@rasm/web-hosting/deploy/create-r2-credentials.node';
 import { Cause, Duration, Effect, Option, Record } from 'effect';
@@ -27,10 +27,10 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         secretReferences,
     } = inventory;
     const receiver = yield* HostedApp.webhook(hosted);
-    const feedHostname = yield* Xcconfig.setting(workspaceRoot, '.config/xcode/app.xcconfig', 'SPARKLE_FEED_URL').pipe(
-        Effect.flatMap((feed) =>
+    const feedHostname = yield* Xcconfig.read(workspaceRoot, '.config/xcode/app.xcconfig').pipe(
+        Effect.flatMap(({ assignments }) =>
             Effect.fromOption(
-                Option.flatMapNullishOr(feed, (url) => URL.parse(url)?.hostname),
+                Option.flatMapNullishOr(Xcconfig.evaluate(assignments, { unstated: () => '' }).setting('SPARKLE_FEED_URL'), (url) => URL.parse(url)?.hostname),
                 () => new Cause.NoSuchElementError('SPARKLE_FEED_URL of app.xcconfig is missing'),
             ),
         ),

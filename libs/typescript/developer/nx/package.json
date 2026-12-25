@@ -37,7 +37,6 @@
         "./runtime": "./runtime.ts",
         "./version-actions": "./version-actions.ts",
         "./workspace": "./workspace.ts",
-        "./xcconfig": "./xcconfig.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

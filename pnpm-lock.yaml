@@ -1406,9 +1406,9 @@ importers:
       '@pulumi/tls':
         specifier: 'catalog:'
         version: 5.7.0-alpha.1798097170(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-      '@rasm/nx':
+      '@rasm/nx-swift':
         specifier: workspace:*
-        version: link:../libs/typescript/developer/nx
+        version: link:../products/developer/nx/swift
       '@rasm/process':
         specifier: workspace:*
         version: link:../libs/typescript/system/process

@@ -24,6 +24,7 @@
         "./icons": "./icons.ts",
         "./swift-package": "./swift-package.ts",
         "./version-actions": "./version-actions.ts",
+        "./xcconfig": "./xcconfig.ts",
         "./xcode-project": "./xcode-project.ts",
         "./package.json": "./package.json"
     },

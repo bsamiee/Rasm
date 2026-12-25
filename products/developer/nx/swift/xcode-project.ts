@@ -1,9 +1,9 @@
 import { basename, extname, isAbsolute, posix, resolve } from 'node:path';
-import { parseXml, XmlElement } from '@rgrove/parse-xml';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Xcconfig } from '@rasm/nx/xcconfig';
-import { Array, Cause, Effect, FileSystem, Function, Glob, Match, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { parseXml, XmlElement } from '@rgrove/parse-xml';
+import { Array, Cause, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Json5, Xml } from 'effect/encoding';
+import { Xcconfig } from '#/xcconfig';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -88,8 +88,7 @@ const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, contain
     const sharedDir = Xcconfig.locate(container, 'xcshareddata/xcschemes');
     const entries = (yield* NxWorkspace.list(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted();
     const place = (reference: string) => Xcconfig.locate(posix.dirname(container), reference.replace(/^container:/v, ''));
-    const buildables = (parents: readonly Xml.Element[]) =>
-        parents.flatMap(Xml.children('BuildableReference')).flatMap(({ attributes: { ReferencedContainer: held, BlueprintIdentifier: target } }) => (held !== undefined && target !== undefined ? [{ container: place(held), target }] : []));
+    const buildables = (parents: readonly Xml.Element[]) => parents.flatMap(Xml.children('BuildableReference')).flatMap(({ attributes: { ReferencedContainer: held, BlueprintIdentifier: target } }) => (held !== undefined && target !== undefined ? [{ container: place(held), target }] : []));
     return yield* Effect.forEach(
         entries,
         Effect.fnUntraced(function* (entry) {
@@ -201,9 +200,8 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
             entries.filter(isStated).filter(({ file: held }) => held !== undefined),
             Effect.fnUntraced(function* ({ name, file: held = '' }) {
                 const at = pathOf(held);
-                const layers = at === undefined ? [] : yield* Xcconfig.layers(workspaceRoot, at);
-                const unplaced: readonly Reference[] = at === undefined ? [{ owner, setting: 'baseConfigurationReference' }] : [];
-                return { name, assignments: layers.flatMap(Struct.get('assignments')), references: [...unplaced, ...layers.map(({ path: layer, includer }): Reference => ({ owner: includer ?? owner, setting: includer === undefined ? 'baseConfigurationReference' : '#include', path: layer }))] };
+                const { files, assignments } = at === undefined ? { files: [{ path: undefined, includer: undefined }], assignments: [] } : yield* Xcconfig.read(workspaceRoot, at);
+                return { name, assignments, references: files.map(({ path: stated, includer }): Reference => ({ owner: includer ?? owner, setting: includer === undefined ? 'baseConfigurationReference' : '#include', path: stated })) };
             }),
         );
         return { references: read.flatMap(Struct.get('references')), assignmentsFor: (configuration: string) => read.findLast(({ name }) => name === configuration)?.assignments ?? [] };
@@ -218,18 +216,13 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
             const evaluated = yield* Effect.forEach(
                 configurations,
                 Effect.fnUntraced(function* (configuration) {
-                    const layers = [projectBase.assignmentsFor(configuration), Xcconfig.assignments(project['build-settings']), targetBase.assignmentsFor(configuration), Xcconfig.assignments(target['build-settings'])];
-                    const settings = new Map(
-                        layers.flatMap((layer) => {
-                            const active = layer.filter(({ conditions }) => Record.every(conditions, (pattern, key) => key === 'config' && Glob.match(Glob.make(pattern), configuration)));
-                            return Record.collect(Array.groupBy(active, Struct.get('name')), (name, matching) => [name, (matching.findLast(({ conditions }) => !Record.isEmptyReadonlyRecord(conditions)) ?? Array.lastNonEmpty(matching)).value] as const);
-                        }),
-                    );
-                    const builtins: Record.ReadonlyRecord<string, string> = { SRCROOT: '.', PROJECT_DIR: '.', SOURCE_ROOT: '.', PROJECT_NAME: stemOf(path), TARGET_NAME: target.name, CONFIGURATION: configuration };
-                    const expand = (text: string) => Xcconfig.expand(text, (name) => builtins[name] ?? settings.get(name) ?? (name === 'PRODUCT_NAME' ? target.name : undefined));
-                    const expanded = (name: string) => UndefinedOr.map(settings.get(name), expand);
-                    const placed = (texts: readonly string[]) => texts.flatMap((text) => Array.fromNullishOr(UndefinedOr.map(expand(text), (at) => Xcconfig.locate(root, at))));
-                    const references = RESOLVED_SETTINGS.filter((setting) => settings.has(setting) && expanded(setting) !== '').map((setting): Reference => ({ owner, setting, path: UndefinedOr.map(expanded(setting), (at) => Xcconfig.locate(root, at)) }));
+                    const builtins: Record.ReadonlyRecord<string, string> = { SRCROOT: '.', PROJECT_DIR: '.', SOURCE_ROOT: '.', PROJECT_NAME: stemOf(path), TARGET_NAME: target.name, PRODUCT_NAME: target.name, CONFIGURATION: configuration };
+                    const settings = Xcconfig.evaluate([...projectBase.assignmentsFor(configuration), ...Xcconfig.assignments(project['build-settings']), ...targetBase.assignmentsFor(configuration), ...Xcconfig.assignments(target['build-settings'])], {
+                        conditions: { config: configuration, target: target.name },
+                        unstated: (name) => builtins[name],
+                    });
+                    const placed = (texts: readonly string[]) => texts.flatMap((text) => Option.toArray(Option.map(settings.expand(text), (at) => Xcconfig.locate(root, at))));
+                    const references = RESOLVED_SETTINGS.filter((setting) => settings.states(setting) && !Option.contains(settings.setting(setting), '')).map((setting): Reference => ({ owner, setting, path: Option.getOrUndefined(Option.map(settings.setting(setting), (at) => Xcconfig.locate(root, at))) }));
                     const fileLists = placed(scripted.flatMap(Struct.get('lists')));
                     const lines = (yield* Effect.forEach(fileLists, (at) => NxWorkspace.read(resolve(workspaceRoot, at))))
                         .flatMap((text) =>
@@ -246,7 +239,7 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                                 .toArray(),
                         ),
                     ).filter(NxWorkspace.isWorkspacePath);
-                    const installable = APPLICATION_TYPES.has(target['product-type']) && expanded('SKIP_INSTALL') !== 'YES';
+                    const installable = APPLICATION_TYPES.has(target['product-type']) && !Option.contains(settings.setting('SKIP_INSTALL'), 'YES');
                     const plist = references.find(({ setting }) => setting === 'INFOPLIST_FILE')?.path;
                     const plistText = installable && plist !== undefined ? yield* NxWorkspace.read(resolve(workspaceRoot, plist)).pipe(Effect.mapError(failWith(plist, 'unreadable'))) : Option.none();
                     const values = yield* plistText.pipe(
@@ -255,11 +248,10 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                         Effect.mapError(failWith(plist ?? path, 'undecodable')),
                     );
                     const stated = values.flat().find(({ name, text }) => name === 'string' && text.length > 0)?.text;
-                    const raw = stated ?? settings.get('INFOPLIST_KEY_SUFeedURL');
-                    const feed = UndefinedOr.map(raw, expand);
-                    yield* installable && raw !== undefined && (feed === undefined || (feed === '' && stated !== undefined)) ? Effect.fail(new Cause.UnknownError(raw, `${plist ?? path} unresolved SUFeedURL`)) : Effect.void;
+                    const feed = stated === undefined ? settings.setting('INFOPLIST_KEY_SUFeedURL') : Option.filter(settings.expand(stated), String.isNonEmpty);
+                    yield* installable && Option.isNone(feed) && (stated !== undefined || settings.states('INFOPLIST_KEY_SUFeedURL')) ? Effect.fail(new Cause.UnknownError(stated, `${plist ?? path} unresolved SUFeedURL`)) : Effect.void;
                     return {
-                        installed: installable ? [[configuration, feed === '' ? undefined : feed] as const] : [],
+                        installed: installable ? [[configuration, Option.getOrUndefined(Option.filter(feed, String.isNonEmpty))] as const] : [],
                         references,
                         fileLists,
                         scriptFiles: [
