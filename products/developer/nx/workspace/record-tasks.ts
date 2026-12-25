@@ -9,6 +9,7 @@ import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Telemetry } from '@rasm/telemetry/telemetry';
 import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
 import { CommandLine } from 'effect/process';
+import { findMatchingProjects } from 'nx/src/utils/find-matching-projects';
 import { computeWallClockMs } from 'nx/src/utils/perf-report';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -142,19 +143,26 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
     const caller = NxWorkspace.caller(workspaceRoot);
     const reached = Option.match(caller, { onNone: () => [], onSome: Struct.get('remote') });
     const words = argv.slice(2).flatMap((word) => word.split(/[,:=]/v));
-    const rows = Record.values(taskResults).map(({ task: { id, target, overrides } }) => ({
+    const projects = new Set(SELECTING.has(argv[2] ?? '') ? words : findMatchingProjects([...words], nodes));
+    const rows = Array.sortWith(Record.values(taskResults), ({ task }) => task.id, Order.String).map(({ task: { id, target, overrides } }) => ({
         ...target,
         id,
         forwarded: decodeForwarded(overrides).filter((word) => word !== '--'),
         requested: words.some((word) => target.target === word || target.target.startsWith(`${word}--`)),
+        named: projects.has(target.project),
         ...NxWorkspace.runs(nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration),
     }));
     const { own = [], caller: returned = [], remote = [], none = [] } = Array.groupBy(rows, Struct.get('on'));
-    const [asked, listed] = Array.partition(remote, (row) => (row.requested && words.includes(row.project) ? Result.succeed(row) : Result.fail(row)));
+    const [asked, listed] = Array.partition(remote, (row) => (row.requested && row.named ? Result.succeed(row) : Result.fail(row)));
+    const outermost = (held: typeof rows) => held.filter(({ project, target }) => !held.some((other) => other.project === project && target.startsWith(`${other.target}--`)));
+    const unchecked = (held: typeof rows) => outermost(held.filter((row) => row.requested && row.named)).map(({ id, systems }) => `${id} (${systems.join(', ')})`);
     const reachable = (systems: readonly NodeJS.Platform[]) => systems.find((system) => reached.some((each) => each === system)) ?? '';
-    const sent = asked.filter(({ project, target }) => !asked.some((other) => other.project === project && target.startsWith(`${other.target}--`)));
+    const sent = outermost(asked);
+    const unreached = unchecked(none);
+    const untaken = unchecked([...none, ...returned, ...asked]);
     yield* Effect.forEach(none, ({ id, systems }) => Console.log(`not run: ${id}, runs on ${systems.join(', ')}`), { discard: true });
     yield* Effect.forEach(listed, ({ id, systems }) => Console.log(`not run: ${id}, runs with: run-on ${reachable(systems)} nx run ${id}`), { discard: true });
+    yield* Effect.when(Console.log(['unchecked:', ...untaken].join(' ')), Effect.succeed(untaken.length > 0));
     const called = Option.all({ caller, call: Option.liftPredicate(argv.slice(2), Array.isArrayNonEmpty) });
     yield* Option.match(called, {
         onNone: () => Effect.void,
@@ -165,7 +173,9 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
                 (group) => {
                     const [{ target, configuration, forwarded, systems }] = group;
                     const selected = ['-t', target, ...(configuration === undefined ? [] : ['-c', configuration]), '-p', group.map(Struct.get('project')).join(',')];
-                    return Effect.fromResult(CommandLine.join(['run-on', reachable(systems), 'nx', 'run-many', ...selected, ...(forwarded.length > 0 ? ['--', ...forwarded] : [])])).pipe(Effect.flatMap((line) => hand(ran ? `{ ${line}; s=$?; [ $s -eq 125 ] || (exit $s); }` : line)));
+                    return Effect.fromResult(Result.all([CommandLine.join(['run-on', reachable(systems), 'nx', 'run-many', ...selected, ...(forwarded.length > 0 ? ['--', ...forwarded] : [])]), CommandLine.join(unchecked(group))])).pipe(
+                        Effect.flatMap(([line, missed]) => hand(ran ? `{ ${line}; s=$?; case $s in 125) set -- "$@" ${missed} ;; *) (exit $s) ;; esac; }` : line)),
+                    );
                 },
                 { discard: true },
             );
@@ -188,6 +198,10 @@ const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot
                     return Effect.fromResult(CommandLine.join(['nx', verb, ...call])).pipe(Effect.flatMap((line) => hand(`${prepared} && ${line}`)));
                 },
             });
+            yield* Effect.fromResult(CommandLine.join(unreached)).pipe(
+                Effect.flatMap((missed) => hand(`{ set -- "$@" ${missed}; [ $# -eq 0 ] || echo "unchecked: $*"; }`)),
+                Effect.when(Effect.succeed(sent.length > 0 || (unreached.length > 0 && returned.length > 0))),
+            );
             yield* Effect.when(hand('false'), Effect.succeed(listed.some(Struct.get('requested')) && sent.length === 0 && !ran));
         }),
     });
