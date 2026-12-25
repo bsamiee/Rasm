@@ -10,7 +10,7 @@ public struct NumberField: View {
     private let format: FloatingPointFormatStyle<Double>
     private let unit: Text?
     private let scrubbing: Axis?
-    private let onEditingChanged: (Bool) -> Void
+    private let onEditingChanged: @MainActor (Bool) -> Void
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -33,7 +33,7 @@ public struct NumberField: View {
                 ForEach([shown] + limits, id: \.self) { Text(verbatim: $0).fixedSize().hidden().accessibilityHidden(true) }
                 TextField(text: Binding(get: { draft ?? shown }, set: { (draft, isRefused) = ($0 == shown ? nil : $0, false) })) { Text(title) }.textFieldStyle(.plain).multilineTextAlignment(
                     .trailing
-                ).autocorrectionDisabled().writingToolsBehavior(.disabled).focused($isFocused).onSubmit { commit() }.onExitCommand(perform: draft == nil ? nil : cancel).onKeyPress(
+                ).autocorrectionDisabled().writingToolsBehavior(.disabled).focused($isFocused).onSubmit { commit() }.onExitCommand(perform: draft == nil ? nil : { cancel() }).onKeyPress(
                     keys: [.upArrow, .downArrow], phases: [.down, .repeat]
                 ) { press in
                     step(by: ScrubPrecision(modifiers: press.modifiers).multiplier * (press.key == .upArrow ? 1 : -1))

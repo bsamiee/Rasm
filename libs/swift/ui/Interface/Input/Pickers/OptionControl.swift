@@ -549,7 +549,7 @@ private struct OptionMenuRows<ID: Hashable & Sendable>: View {
         Label {
             Text(item.title)
         } icon: {
-            selected ? Image(systemName: "checkmark") : item.icon?.image
+            (selected ? .system("checkmark") : item.icon).map { Glyph($0) }
         }
     }
 }

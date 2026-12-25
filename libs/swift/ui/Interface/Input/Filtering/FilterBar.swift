@@ -80,7 +80,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
             Button {
                 editing = value.id
             } label: {
-                Badge(summary, tone: tone, appearance: appearance, isSelected: value.isEnabled) { field?.systemImage.map { Image(systemName: $0).accessibilityHidden(true) } }
+                Badge(summary, tone: tone, appearance: appearance, isSelected: value.isEnabled, leading: { field?.systemImage.map { Image(systemName: $0).accessibilityHidden(true) } })
             }.buttonStyle(.plain).contentShape(.focusEffect, theme.surfaceShape(.pill)).accessibilityHint(Text("Edit filter", bundle: .module)).disabled(field == nil)
             Group {
                 switch value.isLocked {
@@ -136,14 +136,15 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
         }.labelsHidden().disabled(criterion.isLocked)
     }
 
-    @ContentBuilder private func text(_ condition: Binding<FilterCondition.Text>) -> some View {
-        relation(condition.relation, among: FilterCondition.Text.Relation.allCases, label: \.label)
+    @ContentBuilder private func text(_ condition: Binding<FilterCondition.Match>) -> some View {
+        relation(condition.relation, among: FilterCondition.Match.Relation.allCases, label: \.label)
         condition.wrappedValue.relation == .isEmpty ? nil : TextField(LocalizedStringResource("Value", bundle: .module), text: condition.text).textFieldStyle(.framed)
     }
 
     @ContentBuilder private func number(_ condition: Binding<FilterCondition.Comparison<Double>>, in bounds: ClosedRange<Double>?) -> some View {
         relation(condition.relation, among: FilterRelation.allCases, label: \.label)
-        (bounds.flatMap { NumericScale(in: $0) } ?? NumericScale()).map { scale in
+        let admitted = bounds.flatMap { NumericScale(in: $0) } ?? NumericScale()
+        admitted.map { scale in
             HStack {
                 NumberField(LocalizedStringResource("Value", bundle: .module), value: condition.value, scale: scale, format: .number.locale(locale))
                 condition.wrappedValue.relation == .between
@@ -192,10 +193,15 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Binding where Value: CasePathable {
-    fileprivate subscript<Member>(case path: CaseKeyPath<Value, Member>) -> Binding<Member>? {
-        wrappedValue[case: path].map { member in Binding<Member>(get: { wrappedValue[case: path] ?? member }, set: { next, transaction in self.transaction(transaction).wrappedValue = path(next) }) }
+extension CasePathable {
+    fileprivate subscript<Member: Hashable>(case path: CaseKeyPath<Self, Member>, absent absent: Member) -> Member {
+        get { self[case: path] ?? absent }
+        set { self = path(newValue) }
     }
+}
+
+extension Binding where Value: CasePathable {
+    fileprivate subscript<Member: Hashable>(case path: CaseKeyPath<Value, Member>) -> Binding<Member>? { wrappedValue[case: path].map { self[dynamicMember: \.[case: path, absent: $0]] } }
 }
 
 extension FilterCondition {
@@ -260,7 +266,7 @@ extension DatePeriod.Unit {
     }
 }
 
-extension FilterCondition.Text.Relation {
+extension FilterCondition.Match.Relation {
     fileprivate var label: LocalizedStringResource {
         switch self {
         case .contains: LocalizedStringResource("contains", bundle: .module)

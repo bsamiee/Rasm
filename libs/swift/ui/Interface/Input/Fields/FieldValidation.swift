@@ -127,11 +127,10 @@ public struct FormFieldState: Equatable, Sendable {
     }
 
     private func remove(_ registration: ObjectIdentifier, from id: FieldID) {
-        rules[id]?[registration] = nil
-        switch rules[id]?.isEmpty {
-        case false?: update(id)
-        case true?, nil: (rules[id], fields[id]) = (nil, nil)
-        }
+        let remaining = rules[id]?.filter { $0.key != registration }
+        rules[id] = remaining?.isEmpty == true ? nil : remaining
+        fields = fields.filter { $0.key != id || rules[id] != nil }
+        validate()
     }
 
     public func validate() { fields.keys.forEach { update($0) } }
@@ -187,20 +186,21 @@ private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>
     let id: FieldID
     let form: FormController<FieldID>
     @Binding var value: Value
-    let rule: FieldRule<Value>
+    let rule: FieldRule<Value>?
 
     @State private var original: Value
     @State private var registration: FormRegistration?
     @FocusState private var isFocused: Bool
 
-    init(id: FieldID, form: FormController<FieldID>, value: Binding<Value>, rule: FieldRule<Value>) {
+    init(id: FieldID, form: FormController<FieldID>, value: Binding<Value>, rule: FieldRule<Value>?) {
         (self.id, self.form, _value, self.rule) = (id, form, value, rule)
         _original = State(initialValue: value.wrappedValue)
     }
 
     func body(content: Content) -> some View {
-        content.fieldValidation(form.visibleValidation(for: id)).focused($isFocused).onChange(of: Rule(id: id, form: ObjectIdentifier(form), outcome: rule.evaluate(value)), initial: true) {
-            registration = form.register(id) { rule.evaluate(value) }
+        let outcome = rule?.evaluate(value) ?? .valid
+        content.fieldValidation(form.visibleValidation(for: id)).focused($isFocused).onChange(of: Rule(id: id, form: ObjectIdentifier(form), outcome: outcome), initial: true) {
+            registration = form.register(id) { rule?.evaluate(value) ?? .valid }
         }.onChange(of: value) {
             form.update(id) { field in
                 field.record(.change)
@@ -219,7 +219,7 @@ extension EnvironmentValues { @Entry public var fieldValidation: FieldValidation
 extension View {
     public func fieldValidation(_ validation: FieldValidation) -> some View { transformEnvironment(\.fieldValidation) { $0 = $0.merging(with: validation) } }
 
-    public func formField<FieldID, Value: Equatable>(_ id: FieldID, in form: FormController<FieldID>, value: Binding<Value>, rule: FieldRule<Value> = FieldRule { _ in .valid }) -> some View {
+    public func formField<FieldID, Value: Equatable>(_ id: FieldID, in form: FormController<FieldID>, value: Binding<Value>, rule: FieldRule<Value>? = nil) -> some View {
         modifier(FormFieldModifier(id: id, form: form, value: value, rule: rule))
     }
 }

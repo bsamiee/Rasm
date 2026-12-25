@@ -18,7 +18,7 @@ public import Search
 
         func condition(on day: Date) -> FilterCondition {
             switch self {
-            case .text: .text(Text())
+            case .text: .text(Match())
             case .number(let bounds): .number(Comparison(.atLeast, bounds?.lowerBound ?? 0))
             case .date(let bounds): .date(bounds.map { Comparison(.atLeast, $0.lowerBound) } ?? Comparison(.atMost, day))
             case .choice: .choice(Choice())
@@ -27,7 +27,7 @@ public import Search
         }
     }
 
-    @MemberwiseInit(.public) public struct Text: Codable, Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Match: Codable, Hashable, Sendable {
         public enum Relation: String, CaseIterable, Codable, Sendable { case contains, doesNotContain, equals, startsWith, endsWith, isEmpty }
 
         @Init(label: "_") public var relation: Relation = .contains
@@ -58,7 +58,7 @@ public import Search
         public var excludes: Bool = false
     }
 
-    case text(Text)
+    case text(Match)
     case number(Comparison<Double>)
     case date(Comparison<Date>)
     case period(DatePeriod)
@@ -135,7 +135,7 @@ public enum FilterRelation: String, CaseIterable, Codable, Sendable {
 private struct AnchoredMatch: StandardPredicateExpression {
     let subject: PredicateExpressions.Variable<String>
     let text: String
-    let relation: FilterCondition.Text.Relation
+    let relation: FilterCondition.Match.Relation
 
     func evaluate(_ bindings: PredicateBindings) throws(any Error) -> Bool {
         let value = try subject.evaluate(bindings)
@@ -286,7 +286,7 @@ extension Optional: FilterValue where Wrapped: FilterValue {
     }
 }
 
-extension FilterCondition.Text {
+extension FilterCondition.Match {
     fileprivate var predicate: Predicate<String> {
         let (text, ink, isContained) = (text, /\S/, relation == .contains)
         switch relation {

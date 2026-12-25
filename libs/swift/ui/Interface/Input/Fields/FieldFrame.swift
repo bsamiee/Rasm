@@ -34,6 +34,8 @@ private struct FieldFrame: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     @FocusState private var isFocused: Bool
 
+    nonisolated init(chrome: FieldChrome?, isActive: Bool, pointerStyle: PointerStyle?) { (self.chrome, self.isActive, self.pointerStyle) = (chrome, isActive, pointerStyle) }
+
     func body(content: Content) -> some View {
         let chrome = chrome ?? inheritedChrome
         let shape = theme.surfaceShape(.control)
@@ -131,7 +133,7 @@ extension EnvironmentValues { @Entry public var fieldChrome: FieldChrome = .glas
 extension TextFieldStyle where Self == FramedTextFieldStyle { public static var framed: Self { Self() } }
 
 extension View {
-    public func fieldFrame(_ chrome: FieldChrome? = nil, isActive: Bool = false, pointerStyle: PointerStyle? = .horizontalText) -> some View {
+    public nonisolated func fieldFrame(_ chrome: FieldChrome? = nil, isActive: Bool = false, pointerStyle: PointerStyle? = .horizontalText) -> some View {
         modifier(FieldFrame(chrome: chrome, isActive: isActive, pointerStyle: pointerStyle))
     }
 }
