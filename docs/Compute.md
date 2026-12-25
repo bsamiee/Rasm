@@ -176,9 +176,10 @@ Files cross by Git's rules:
 - Each checkout keeps one sandbox of its project and returns to it, so installed dependencies and build outputs stay between commands
 - Released sandboxes and sandboxes of deleted worktrees pass to the next checkout that asks
 - One detached helper starts every sandbox, and keeps a spare for each active checkout up to `spares`, with its steps already run
-- Spares follow the steps, key files and base of the default branch, and none start while under a quarter of an account window is left
-- Commands take an idle sandbox of another checkout where no start is left, and wait for one otherwise
-- Boat's next larger size serves a create after 10 seconds without a ready machine, and a start ends after 5 minutes
+- Spares follow the steps, key files and base of the default branch
+- Commands take the free sandbox their checkout used last, then the one holding most of its steps
+- Commands take an idle sandbox of another checkout once Boat refuses a start
+- Creates ask for one size and wait for Boat to build a machine, and a start ends after 5 minutes
 - Boat draws machines of differing speed under one size, so the helper replaces a spare below `min_thread_mib_per_second` once in 10 minutes
 - Running commands keep their sandbox awake, and a sandbox stops `idle_minutes` after its last command or its client's death
 - `boatparty` moves Boat's stop deadline at each command, as Boat counts it from creation, so a sandbox of the Boat CLI stops by age
@@ -189,8 +190,7 @@ Files cross by Git's rules:
 - `boatparty` replaces a sandbox with a stalled restore, failing steps of an older base, or no command started in 5 minutes
 - Sandboxes failing together, at least 2 and half of a machine's running ones, end their commands as `outage`, and none is replaced
 - Boat counts a start for each create, within windows per minute, hour and day
-- `boatparty` records each start of a machine in one ledger, where `starts_per_hour` or a full account window holds a start back
-- Accounts allowing extra starts start past a full window, and a full day window without them ends its command at once
+- `boatparty` keeps no count of its own and holds no start back, as Boat counts its whole account and answers each start at once
 
 [DEFINITION]: `devSandbox.definition` holds the keys of `boatparty.toml` a repository alone knows, each need under the key matching how it changes.
 
@@ -339,11 +339,9 @@ Boat offers fixed sizes and no custom image, so capacity has one rule per key of
 |  [04]   | Speed floor    | `min_thread_mib_per_second`       | Between Boat's slow and fast machines of one size                     |
 |  [05]   | Idle window    | `idle_minutes`                    | Above most gaps between commands of one checkout, as a stop costs one |
 |  [06]   | Sandbox wait   | `acquire_wait_seconds`            | Longest wait for a sandbox                                            |
-|  [07]   | Starts an hour | `starts_per_hour`                 | Account's hourly starts divided between its projects and machines     |
 
 - Projects at their sandbox count move an idle sandbox to another checkout, and its first checkout then takes a new one
 - Idle windows trade running time against creates, each restoring a base and counting a start
-- Creates that find no ready machine for 10 seconds also ask for the next size up, until they join Boat's queue after a minute
 - Sandboxes keep their creation size, and `[sandbox] machine` of a definition sets the size of sandboxes created after a change
 - One cold task runs slower in a sandbox than on a machine with more threads
 - Speed comes from shared stores, a sandbox kept between commands and sandboxes side by side
