@@ -1,5 +1,5 @@
 import { Digits } from '@rasm/intl/digits';
-import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Result, Schema, Stream, String, Struct, SubscriptionRef, type Types, UndefinedOr } from 'effect';
+import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Result, Schema, Scope, Stream, String, Struct, SubscriptionRef, type Types, UndefinedOr } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { HtmlMount } from 'effect/ui/html';
 import { AnnotationEditorType, getDocument, InvalidPDFException, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -103,27 +103,11 @@ const spellings = (query: string) =>
 
 const pageLabel = (labels: readonly string[] | null, index: number) => Array.get(labels ?? [], index).pipe(Option.filter(String.isNonEmpty));
 
-const untilClosed = <Source extends object>(source: Source, closed: AbortSignal): Source => {
-    const { promise } = Promise.withResolvers<never>();
-    const answer = (result: Promise<unknown>) => Promise.allSettled([result]).then(() => (closed.aborted ? promise : result));
-    return new Proxy(source, {
-        get: (target, key): unknown => {
-            const member: unknown = Reflect.get(target, key, target);
-            return Predicate.isFunction(member)
-                ? (...args: readonly unknown[]): unknown => {
-                      const result: unknown = Reflect.apply(member, target, args);
-                      return result instanceof Promise ? answer(key === 'getPage' ? result.then((page: object) => untilClosed(page, closed)) : result) : result;
-                  }
-                : member;
-        },
-    });
-};
-
 const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, subject: string) {
     const pool = yield* Atom.getResult(worker);
     const task = yield* Effect.acquireRelease(
         Effect.sync(() => getDocument({ ...Record.map(PdfjsAssets.folders, (folder) => `${import.meta.env.BASE_URL}${PdfjsAssets.base}/${folder}/`), ...source, worker: pool })),
-        (loading) => Effect.forkDetach(Effect.exit(Effect.promise(() => loading.destroy()))),
+        (loading) => Effect.promise(() => loading.destroy()),
     );
     return yield* Effect.tryPromise({ try: () => task.promise, catch: (cause) => WebMediaError.from(classifyOpenError(cause), subject)(cause) });
 });
@@ -168,7 +152,8 @@ const Pdfjs = {
         const { url, initialPage, initialScale = DEFAULTS.scale, text, scrollMode, spreadMode, disableStream, disableAutoFetch, password, enableXfa, gestures, pan = false, ...viewerOptions } = options;
         const unavailable = WebMediaError.from({ _tag: 'Unavailable' }, 'PDF viewer');
         const updates = yield* Effect.acquireRelease(Queue.make<typeof Event.Type, Cause.Done>(), Queue.shutdown);
-        const [document, components] = yield* Effect.all([open({ url, disableStream, disableAutoFetch, password, enableXfa }, url), Effect.tryPromise({ try: () => import('pdfjs-dist/legacy/web/pdf_viewer.mjs'), catch: unavailable })], { concurrency: 'unbounded' });
+        const session = yield* Effect.acquireRelease(Scope.make(), (scope) => Effect.forkDetach(Effect.exit(Scope.close(scope, Exit.void))));
+        const [document, components] = yield* Effect.all([open({ url, disableStream, disableAutoFetch, password, enableXfa }, url).pipe(Scope.provide(session)), Effect.tryPromise({ try: () => import('pdfjs-dist/legacy/web/pdf_viewer.mjs'), catch: unavailable })], { concurrency: 'unbounded' });
         const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: WebMediaError.from({ _tag: 'Unreadable' }, 'PDF page labels') }).pipe(
             Effect.tapError(Effect.logWarning),
             Effect.orElseSucceed(() => null),
@@ -181,17 +166,17 @@ const Pdfjs = {
         const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = { container, eventBus, linkService, findController: new components.PDFFindController({ eventBus, linkService }), ...viewerOptions, textLayerMode: UndefinedOr.map(text, (mode) => TEXT_LAYER[mode]), abortSignal: signal };
         const viewer = yield* Effect.acquireRelease(
             Effect.sync(() => new components.PDFViewer(settings)),
-            (created) => Effect.sync(() => created.setDocument(null)),
-        );
+            (created) => Effect.promise(() => Promise.allSettled([created.pagesPromise, document.getMetadata()])).pipe(Effect.andThen(Effect.sync(() => created.setDocument(null)))),
+        ).pipe(Scope.provide(session));
         const ready = yield* Deferred.make<void>();
-        const within = (page: number) => Number.clamp(page, { minimum: 1, maximum: document.numPages });
+        const clampPage = (page: number) => Number.clamp(page, { minimum: 1, maximum: document.numPages });
         const begin = () =>
             Queue.offerAllUnsafe(
                 updates,
                 Result.try({
                     try: () => {
                         viewer.setPageLabels(labels);
-                        Object.assign(viewer, Record.filter({ currentScaleValue: initialScale, scrollMode, spreadMode, currentPageNumber: UndefinedOr.map(initialPage, within) }, Predicate.isNotUndefined));
+                        Object.assign(viewer, Record.filter({ currentScaleValue: initialScale, scrollMode, spreadMode, currentPageNumber: UndefinedOr.map(initialPage, clampPage) }, Predicate.isNotUndefined));
                         return Option.toArray(decodeSnapshot(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
                     },
                     catch: WebMediaError.from({ _tag: 'Unsupported' }, 'PDF viewer view'),
@@ -285,9 +270,8 @@ const Pdfjs = {
         );
         eventBus.on('pagerendered', ({ pageNumber, error }: { readonly pageNumber: number; readonly error: unknown }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.PageRendered.makeOption({ pageNumber, failed: !Predicate.isNullish(error) }))), { signal });
         linkService.setViewer(viewer);
-        const guardedDocument = untilClosed(document, signal);
-        linkService.setDocument(guardedDocument);
-        viewer.setDocument(guardedDocument);
+        linkService.setDocument(document);
+        viewer.setDocument(document);
         return {
             events: Stream.fromQueue(updates),
             dispatch: Function.flow(
@@ -295,7 +279,7 @@ const Pdfjs = {
                     StepScale: ({ delta }) => Effect.sync(() => viewer.updateScale({ steps: delta })),
                     SetScale: ({ value }) => Effect.sync(() => Object.assign(viewer, { currentScaleValue: value })),
                     StepPage: ({ delta }) => Effect.sync(() => (delta > 0 ? viewer.nextPage() : viewer.previousPage())),
-                    GoToPage: ({ page }) => Effect.sync(() => Object.assign(viewer, { currentPageNumber: within(page) })),
+                    GoToPage: ({ page }) => Effect.sync(() => Object.assign(viewer, { currentPageNumber: clampPage(page) })),
                     Rotate: () => Effect.sync(() => Object.assign(viewer, { pagesRotation: viewer.pagesRotation + 90 })),
                     SetPan: (action) => SubscriptionRef.set(panning, action.pan),
                     SetEditor: ({ editor }) =>
