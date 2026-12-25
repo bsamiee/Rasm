@@ -6058,9 +6058,6 @@ importers:
       '@opentui/keymap':
         specifier: 'catalog:'
         version: 0.9.19(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6))
-      '@rasm/color':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/graphics/color
       '@rasm/tui':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/terminal/tui
