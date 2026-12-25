@@ -4,6 +4,7 @@ internal import CasePathsCore
 internal import Color
 public import CoreGraphics
 internal import Desktop
+public import Encoding
 internal import Interface
 internal import Keyboard
 internal import Privacy

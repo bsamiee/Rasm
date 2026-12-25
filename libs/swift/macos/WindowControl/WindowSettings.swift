@@ -1,7 +1,7 @@
 internal import CasePathsCore
 public import Color
 public import Desktop
-internal import Encoding
+public import Encoding
 internal import Files
 internal import Foundation
 public import JSONRPC

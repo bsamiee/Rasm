@@ -139,7 +139,9 @@ internal import os
 
     func strips(of canvas: CGSize, around bounds: CGRect, radii: BezelRadii) -> [CGRect] {
         let area = CGRect(origin: .zero, size: canvas)
-        let inward = max(thickness, CGFloat(railWidth) + thickness / 2) + max(halo, rimRadius) * haloExtentMultiplier
+        let rail: CGFloat = max(thickness, CGFloat(railWidth) + thickness / 2)
+        let glow: CGFloat = max(halo, rimRadius) * haloExtentMultiplier
+        let inward = rail + glow
         let corner = [radii.topLeading, radii.topTrailing, radii.bottomLeading, radii.bottomTrailing].reduce(0, max) / 2
         let hole = bounds.insetBy(dx: inward + corner + 2, dy: inward + corner + 2).integral.intersection(area)
         return hole.isFiniteNonEmpty

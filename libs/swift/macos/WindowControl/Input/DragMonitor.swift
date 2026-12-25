@@ -1,6 +1,6 @@
 public import CoreGraphics
 public import Desktop
-internal import Encoding
+public import Encoding
 internal import Foundation
 public import Keyboard
 public import Pointer

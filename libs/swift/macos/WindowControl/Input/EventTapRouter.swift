@@ -3,7 +3,7 @@ internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 internal import Desktop
-internal import Encoding
+public import Encoding
 internal import Foundation
 public import Keyboard
 public import Pointer

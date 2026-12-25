@@ -19,7 +19,7 @@ public final class PlainSnapPreview: SnapPreview {
     public func show(_: EdgeSnap, at frame: CGRect, for _: NSWindow?, cursor _: CGPoint) {
         var profile = PanelProfile.hud
         profile.level = .floating
-        let panel = self.panel ?? SurfacePanel(profile: profile) { PlainSnapPreviewView() }
+        let panel = self.panel ?? SurfacePanel(profile: profile, content: { PlainSnapPreviewView() })
         self.panel = panel
         panel.show(at: .frame(frame))
     }

@@ -2,7 +2,7 @@ internal import Algorithms
 internal import CasePaths
 public import CoreGraphics
 public import Desktop
-internal import Encoding
+public import Encoding
 public import Foundation
 internal import IdentifiedCollections
 public import Interface
