@@ -44,7 +44,7 @@ struct ImagePaletteTests {
     }
 
     @Test(arguments: [1, 3]) func aPictureOfManyColorsIsReducedToTheNumberAskedFor(count: Int) async throws {
-        let shades = (0..<32).map { shade in (SIMD4<UInt8>(UInt8(shade * 8), 255 - UInt8(shade * 8), 40, 255), 2) }
+        let shades = stride(from: UInt8.min, to: .max, by: 8).map { (shade: UInt8) -> (SIMD4<UInt8>, Int) in (SIMD4(shade, .max - shade, 40, .max), 2) }
         let palette = try #require(try await ImagePalette.extract(from: picture(shades), count: count, context: context))
         #expect((1...count).contains(palette.swatches.count))
         #expect(abs(palette.swatches.reduce(0) { sum, swatch in sum + swatch.weight } - 1) < 0.01)
