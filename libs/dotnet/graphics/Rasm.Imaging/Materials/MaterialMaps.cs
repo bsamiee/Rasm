@@ -58,6 +58,7 @@ public sealed record MaterialMaps {
             if (!channel.Derived)
                 pixels.Block.Slice(4 * index, channel.Lanes).CopyTo(MaterialTexels.At(ref texel, channel));
         }
+
         return texel;
     }
 }

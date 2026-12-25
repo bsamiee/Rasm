@@ -336,6 +336,7 @@ Inference rules:
 - `bench` states the systems of its frameworks, and frameworks other systems run keep their configurations beside the running system's
 - Projects stating `TestHost` or `BenchHost` keep that row where their SDK cannot target the host's framework
 - `MacOSHost.props` builds such a project as a library off macOS, so its row there holds the SDK's own framework
+- That library compiles no source, so `MacOSHost.props` states macOS in `NxPlatforms` for it, and `check` on other systems hands the project to a Mac
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
 - Compiler outputs sit in each user's `roslyn-cache`, keyed by content with no checkout path, so one checkout's compile serves the next
 - Projects a diagnostic suppressor applies to print its absolute paths, and Roslyn reuses such a result inside the checkout that stored it alone
@@ -349,7 +350,7 @@ Inference rules:
 Commands:
 - `nx build <project>` / `nx build <project> -c xcode-asan` -> builds, the second with Address Sanitizer native libraries
 - `nx test <project>` / `nx test-host <project> -c headless` -> runs a suite, the second in windowless Rhino
-- `hk check` formats changed C# files
+- `hk check` formats changed C# files and builds changed file-based apps, whose warnings fail it
 - `nx check <project>` -> builds the project and its dependencies, then runs `dotnet format style`
 - `dotnet format style` reports `IDE0001` and `IDE0002` (redundant qualifiers, inferred type arguments), which Roslyn never reports in a build
 - Both rules take most of that run, as they bind each call chain again without the name they test
@@ -393,7 +394,7 @@ Rhino host harness:
 - Rhino on Linux runs in-process suites that reference no plug-in, licensed by `RHINO_TOKEN`, and benchmarks stay on macOS
 - Suites on Linux filter out tests with trait `UnsupportedOSPlatformAttribute=Linux`, which marks what Rhino cannot run there
 - Rhino on Linux has no Eto application and no main-thread dispatch, so library code reaches the main thread through `OnMainThread` alone
-- Marks name what Rhino on Linux lacks: C++ SDK, `Skin`, Eto application and fonts, named state saves, `.rimage` writes, `Mesh.QuadRemesh`
+- Marks name what Rhino on Linux lacks: C++ SDK, `Skin`, Eto application and fonts, named state saves, `.rimage` writes, `Mesh.QuadRemesh`, `Brep.CreateVariationalPatch`
 - Suites on macOS filter out tests with trait `UnsupportedOSPlatformAttribute=OSX`, which marks what the in-process host cannot run there
 - No AppKit application runs in the in-process host on macOS, so a document open never completes there and `RhinoDoc.Open` waits on it
 - Marks on macOS cover opening a file in a document window and reading the depth of objects a test added in the same run
@@ -514,6 +515,7 @@ Cases that cost sessions time:
 - `NUGET_PACKAGES` in the shell -> activate a Forge generation without it, as it overrides `globalPackagesFolder` and splits the package folder
 - Workload install fails writing into `/nix/store` -> update `flake.lock` to a Forge SDK holding a `userlocal` marker
 - `NETSDK1064` for a package removed from the NuGet store -> run `nx restore <project>`, as runs skip a restore whose inputs still match
+- `Unable to find fallback package folder` in the C# editor log -> run `dotnet restore Workspace.slnx`, as `obj` names a store path since removed
 - `dotnet test` lists a test project under the VSTest test runner -> its assets name a deleted package folder, so run `nx restore <project>`
 - `NETSDK1147` or `XCODE_27_0_PREVIEW` on a macOS app project -> run `nx restore <project>`, which installs its pinned workloads again
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row at `DotNetRuntimeLineMinimum`
@@ -521,4 +523,5 @@ Cases that cost sessions time:
 - `EnforceCodeStyleInBuild` set -> leave it unset, as `check` owns `IDE*` rules and a build would report them twice
 - `CA` Security rule reported -> keep `AnalysisLevelSecurity` `latest-none`, as a whole-level `all` enables the rules its `none` file omits
 - File-based C# app -> pin `#:package` versions, `TargetFramework`, and `LangVersion`, and turn off central packages and root targets in plugins
+- `Directory.Build.props` beside a file-based app -> import its parent, as it otherwise hides root severities and leaves analyzers at their defaults
 - Rhino ScriptEditor script -> name it `.csx`, as editors build a loose `.cs` file as a file-based app and reject `#r`

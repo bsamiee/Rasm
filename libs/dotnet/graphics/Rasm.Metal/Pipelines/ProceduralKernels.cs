@@ -76,7 +76,7 @@ internal static class ProceduralKernels {
             }).Called("star_instrument_spread", (long)pupil.Samples * pupil.Samples * (4L + pupil.Vanes + pupil.Edges))),
             ProceduralField.InstrumentReach reach => new Work.Kernel(Parameters.NoArguments.Called("star_instrument_reach", generated.Extent.Width), [reach.Instrument]),
             ProceduralField.FilmTable film => Films.Table(film),
-            ProceduralField.FlickerStops lamp => KernelPrograms.Dispatch(new Flicker_stops {
+            ProceduralField.FlickerStops lamp => Dispatch(new Flicker_stops {
                 depth = lamp.Depth, position = lamp.Position, octaves = lamp.Flutter.Parameters(), seed = lamp.Seed.Parameters(),
             }, [], taps: 2L * lamp.Flutter.Parameters().Folds),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), new TensorImage(generated.Extent), Populations.Relaxed),
@@ -244,7 +244,7 @@ internal static class ProceduralKernels {
                         envelope = layer.Envelope.Map(static envelope => Vector2.One / new Vector2(envelope.Width, envelope.Height)).IfNone(Vector2.Zero),
                         contrast = layer.Contrast, extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, cover = new metal_varying_parameters { value = 1f, least = 1f }, toward_light = layer.Lighting, shadow = layer.Shadow, bank = layer.Bank,
                     },
-                    [], taps: (2L * noise.Units) + (layer.Warp is 0f ? 0L : 6L * bend.Units)),
+                    [], taps: 2L * noise.Units + (layer.Warp is 0f ? 0L : 6L * bend.Units)),
             ProceduralField.Flame { Shape: var shape } flame => Dispatch(
                 bind => new Flame {
                     glow = bind(ColorKernels.Table(flame.Glow.Samples.AsSpan(), flame.Encoding.Transfer)), frame = flame.Frame, seed = flame.Seed.Parameters(),

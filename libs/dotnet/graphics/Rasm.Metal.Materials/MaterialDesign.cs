@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using LanguageExt.Traits.Domain;
@@ -64,7 +63,7 @@ public sealed unsafe class MaterialDesign : DomainType<MaterialDesign, string>, 
 
     private static Seq<MaterialStep> Stepped(material_design* design) {
         ReadOnlySpan<material_node> nodes = MaterialLibrary.Nodes(NativeMethods.material_design_graph_read(design));
-        List<MaterialStep> rows = new(nodes.Length);
+        List<MaterialStep> rows = [with(nodes.Length)];
         for (int index = 0; index < nodes.Length; index++)
             rows.AddRange(Step(nodes[index], MaterialLibrary.Text(NativeMethods.material_design_place_read(design, (nuint)index))).ToSeq());
         ILookup<string, MaterialStep> outer = rows.Where(static row => row.Place.Length > 0).ToLookup(static row => Outer(row.Place), StringComparer.Ordinal);

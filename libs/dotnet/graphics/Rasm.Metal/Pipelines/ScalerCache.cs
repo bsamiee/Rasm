@@ -95,7 +95,7 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
 
     internal Fin<Lifetime<LockedScaler<IMTLFXSpatialScaler>>> Spatial(SpatialKey key)
         => PipelineCache.Cached(_spatial, key, missing => Fault.Unless(MTLFXSpatialScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
-            .Bind(_ => Descriptor<MTLFXSpatialScalerDescriptor>(NativeMethods.metal_fx_spatial_descriptor_create, missing)).Bind<IMTLFXSpatialScaler>(made => {
+            .Bind(_ => Descriptor<MTLFXSpatialScalerDescriptor>(NativeMethods.metal_fx_spatial_descriptor_create, missing)).Bind(made => {
                 using MTLFXSpatialScalerDescriptor descriptor = made;
                 (descriptor.InputWidth, descriptor.InputHeight) = ((nuint)missing.Input.Width, (nuint)missing.Input.Height);
                 (descriptor.OutputWidth, descriptor.OutputHeight) = ((nuint)missing.Output.Width, (nuint)missing.Output.Height);

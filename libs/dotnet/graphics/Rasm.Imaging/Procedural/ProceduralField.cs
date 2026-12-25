@@ -116,7 +116,7 @@ public closed record ProceduralField {
         Effects.Atmosphere.Starfield Settings, PointPopulation Stars, RampTable StarColors, Option<PixelPass> Instrument, RampTable NebulaColors,
         Option<PixelPass> NebulaMask, Option<PixelPass> DustMask, ColorEncoding Encoding, Matrix3x2 Frame, Matrix3x2 Shares) : ProceduralField;
 
-    public sealed record InstrumentSpread(Effects.Atmosphere.StarInstrument Instrument) : ProceduralField;
+    public sealed record InstrumentSpread(StarInstrument Instrument) : ProceduralField;
 
     public sealed record InstrumentReach(PixelPass Instrument) : ProceduralField;
 
@@ -268,7 +268,7 @@ public closed record ProceduralField {
                 (double shiftY, double offsetY, double minY, double maxY) = Travel(Velocity.Y, Gravity);
                 double halfWidth = extent.Width / 2d / side + supportX;
                 (double left, double columns) = Cells(cell, -halfWidth - offsetX - maxX, halfWidth - offsetX - minX);
-                double lines = double.Ceiling(((double)band / side + maxY - minY + 2d * supportY) / cell) + 2d;
+                double lines = double.Ceiling((band / side + maxY - minY + 2d * supportY) / cell) + 2d;
                 return (
                     new Vector4((float)cell, (float)left, (float)columns, (float)lines),
                     new Vector4((float)shiftX, (float)shiftY, (float)offsetX, (float)offsetY),

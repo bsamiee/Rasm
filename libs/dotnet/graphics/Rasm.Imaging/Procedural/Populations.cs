@@ -54,7 +54,7 @@ public closed record Distribution {
             Gamma(var shape, var scale) => Positive(shape) && Positive(scale),
             Poisson { Mean: var mean } => Positive(mean),
             MarshallPalmer(var rainfall, var perMeter) => Positive(rainfall) && Positive(perMeter),
-            Tabulated { Shares: var rows } => rows.Count > 1 && rows.Zip(rows.Tail).ForAll(static pair => pair.Item1.X < pair.Item2.X && pair.Item1.Y <= pair.Item2.Y)
+            Tabulated { Shares: var rows } => rows.Count > 1 && rows.Zip(rows.Tail).ForAll(static pair => pair.First.X < pair.Second.X && pair.First.Y <= pair.Second.Y)
                 && rows.Head.Exists(static row => row.Y is 0f) && rows.Last.Exists(static row => row.Y is 1f),
         };
 
@@ -75,7 +75,7 @@ public closed record Distribution {
                 double normal = MathNet.Numerics.Distributions.Normal.InvCDF(0d, 1d, share);
                 return mean + normal * double.Sqrt(mean) + (normal * normal + 2d) / 6d;
             }, step: 1d),
-            MarshallPalmer { Scale: var scale } => (new Gamma(1f, (float)scale) { Least = Least, Most = Most }).Largest(tail),
+            MarshallPalmer { Scale: var scale } => new Gamma(1f, (float)scale) { Least = Least, Most = Most }.Largest(tail),
             Tabulated { Shares: var rows } => double.Clamp(rows.Last.Map(static row => row.X).IfNone(0f), Least, End),
         };
 

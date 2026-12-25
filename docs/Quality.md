@@ -225,7 +225,7 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 
 `hk` checks the files Git reports changed, and Nx runs project targets over declared inputs and the project graph:
 - Checkers reading a type program, a built dependency, a package archive, or the project graph are Nx `check` targets inside projects
-- Standalone scripts use their own language tools. Build a C# file-based app with `dotnet build <file.cs>`
+- Standalone scripts use their own language tools. `hk check` builds each changed C# file-based app
 - Run `hk check` once on edited files. It applies repairs, formats files and reports remaining findings
 - Oxlint and Stylelint repair selected files. `nx check` covers project inputs, compiler diagnostics and the declarations that packages publish
 - SwiftLint disables linting while correcting. Its read-only step runs after SwiftLint corrections and Swift formatting

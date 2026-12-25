@@ -104,8 +104,8 @@ public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
         double finest = double.Log2((double)PixelExtent.Reference.ShortSide / extent.ShortSide);
         Seq<(float Octave, float Gain)> bands = [(SharpnessOctave, Sharpness), (TextureOctave, Texture), (ClarityOctave, Clarity), (StructureOctave, Structure)];
         return toSeq(Range(0, BitOperations.Log2((uint)extent.ShortSide))).Map(level => (float)(level + finest)).Map(octave =>
-            bands.Zip(bands.Tail).Find(pair => octave < pair.Item2.Octave)
-                .Map(pair => float.Lerp(pair.Item1.Gain, pair.Item2.Gain, float.Clamp((octave - pair.Item1.Octave) / (pair.Item2.Octave - pair.Item1.Octave), 0f, 1f)))
+            bands.Zip(bands.Tail).Find(pair => octave < pair.Second.Octave)
+                .Map(pair => float.Lerp(pair.First.Gain, pair.Second.Gain, float.Clamp((octave - pair.First.Octave) / (pair.Second.Octave - pair.First.Octave), 0f, 1f)))
                 .IfNone(Structure)).Strict();
     }
 }

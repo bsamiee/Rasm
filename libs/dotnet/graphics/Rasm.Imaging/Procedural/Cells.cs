@@ -1,6 +1,4 @@
-using System.Numerics;
 using Rasm.Imaging.Shading;
-using UnitsNet;
 
 namespace Rasm.Imaging.Procedural;
 

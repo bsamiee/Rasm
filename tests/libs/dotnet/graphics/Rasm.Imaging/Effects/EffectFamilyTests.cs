@@ -192,8 +192,8 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         Scatter scatter = new(ShortSideLength.Create(0.01f), ShortSideLength.Create(0.005f)) { Levels = 4 };
         Fin<PointScatter> Placed(float growth) => EffectSamples.Context().Scattered<ParticleField>(new PixelPass.Frame(), scatter with { Sizes = Distribution.PerLevel(growth, 4) }, NodaTime.Duration.Zero);
 
-        Assert.True(Placed(1.25f).IsSucc);
-        Assert.Equal((scatter.Size.Value, scatter.Spacing, scatter.Levels, 1f), Expect.FailedReason(Placed(1.3f), ImagingReason.Range).Subject);
+        Assert.True(Placed(1.5f).IsSucc);
+        Assert.Equal((scatter.Size.Value, scatter.Spacing, scatter.Levels, 1f), Expect.FailedReason(Placed(1.6f), ImagingReason.Range).Subject);
     }
 
     // --- [WARPS]

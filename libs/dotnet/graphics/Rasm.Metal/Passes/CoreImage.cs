@@ -78,7 +78,7 @@ internal static class CoreImageRendering {
            from seeds in scope.Scratch(strip)
            from means in scope.Scratch(strip)
            from filled in scope.Dispatch(new Color_samples { region = region, stored = stored.Flag }, taken, [input])
-           let samples = long.Min(long.Max((long)count * (long)Palette_limit.cluster_samples, CommandStream.WatchdogBudget / ((long)ClusterPasses * count)),
+           let samples = long.Min(long.Max(count * (long)Palette_limit.cluster_samples, CommandStream.WatchdogBudget / ((long)ClusterPasses * count)),
                count <= (int)Palette_limit.clusters ? (long)Palette_limit.cluster_turns * (long)Palette_limit.cluster_threads : long.MaxValue)
            from extent in IO.lift(() => (long)covered.Width * covered.Height <= samples ? covered : Sampled(covered, (int)samples))
            from colors in extent == covered ? IO.pure<MPSImage>(taken)
@@ -99,7 +99,7 @@ internal static class CoreImageRendering {
            select (colors, extent, (MPSImage)means);
 
     private static IO<MPSImage> Reduce(CommandScope scope, MPSImage input, PixelExtent extent, int count) {
-        long samples = (long)count * (long)Palette_limit.cluster_samples;
+        long samples = count * (long)Palette_limit.cluster_samples;
         long pixels = (long)extent.Width * extent.Height;
         return from strip in IO.lift(PixelExtent.Validated(count, 1))
                from coarse in IO.lift(() => pixels <= samples ? extent : Sampled(extent, (int)samples))

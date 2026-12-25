@@ -24,6 +24,7 @@
         <IsTestProject>false</IsTestProject>
         <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
         <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+        <NxPlatforms>macOS</NxPlatforms>
         <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
         <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.lock.json</NuGetLockFilePath>
         <RestoreLockedMode>false</RestoreLockedMode>

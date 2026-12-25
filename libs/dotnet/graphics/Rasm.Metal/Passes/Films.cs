@@ -49,7 +49,7 @@ internal static class Films {
             (uint)wear.Marks.Count);
 
     private static Parameters Marked<T>(T record, FilmWear wear, FilmFrame frame, film_stage_code stage) where T : unmanaged
-        => Parameters.Of(record, payload: MemoryMarshal.AsBytes<Film_marks>([.. wear.Marks.Map((marks, at) => {
+        => Parameters.Of(record, payload: MemoryMarshal.AsBytes([.. wear.Marks.Map((marks, at) => {
             (film_place_code place, Vector2 position, uint single) = marks.Place switch {
                 FilmPlace.Strip => (film_place_code.strip, Vector2.Zero, 0u),
                 FilmPlace.Gate => (film_place_code.gate, Vector2.Zero, 0u),

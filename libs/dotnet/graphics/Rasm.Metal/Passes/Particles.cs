@@ -1,11 +1,9 @@
 using System.Drawing;
 using System.Numerics;
 using MathNet.Numerics.Integration;
-using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Warping;
 using Rasm.Metal.Pipelines;
 using static Rasm.Metal.Pipelines.KernelPrograms;
 using static Rasm.Metal.Pipelines.PixelKernels;

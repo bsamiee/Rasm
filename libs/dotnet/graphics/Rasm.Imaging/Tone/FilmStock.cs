@@ -189,11 +189,11 @@ public sealed record FilmMarks(
 
     internal double Crowd {
         get {
-            const double largest = 2.5d;
-            double turned = Shape == FilmMarkShape.Stroke ? double.Sin(double.Min(double.Abs(Angle.Radians) + (largest * AngleSpread.Radians) + (0.5d * Curl.Radians), double.Pi / 2d)) : 1d;
-            double longest = Size.Centimeters * double.Exp(largest * SizeSpread);
+            const double Largest = 2.5d;
+            double turned = Shape == FilmMarkShape.Stroke ? double.Sin(double.Min(double.Abs(Angle.Radians) + Largest * AngleSpread.Radians + 0.5d * Curl.Radians, double.Pi / 2d)) : 1d;
+            double longest = Size.Centimeters * double.Exp(Largest * SizeSpread);
             double around = 4d * Width.Centimeters;
-            return Density * ((longest * turned) + around) * (longest + around);
+            return Density * (longest * turned + around) * (longest + around);
         }
     }
 

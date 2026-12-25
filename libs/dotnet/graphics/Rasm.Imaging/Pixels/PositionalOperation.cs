@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;

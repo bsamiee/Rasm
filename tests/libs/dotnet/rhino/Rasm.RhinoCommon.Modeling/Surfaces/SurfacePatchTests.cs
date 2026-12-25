@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Xunit;
@@ -30,6 +32,7 @@ public sealed class SurfacePatchTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task AVariationalPatchPassesThroughItsInteriorCurve() {
         using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, 6, 4).ToPolyline());
         using ArcCurve ridge = new(new Arc(new Point3d(1, 2, 0), new Point3d(3, 2, 1), new Point3d(5, 2, 0)));

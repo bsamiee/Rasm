@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging.Shading;
 

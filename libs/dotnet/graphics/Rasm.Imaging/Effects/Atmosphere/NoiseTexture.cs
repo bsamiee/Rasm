@@ -202,7 +202,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
                select new PixelPass.Warped(input, [new WarpSample(new CoordinateMap.Displacement(
                    new Displacement.Turbulence(air, new Vector2(0.006f, 0.0026f), time.TotalSeconds, HashSeed.Of<Turbulence>(Seed)),
                    UnitPoint.Center.Vector, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)]) { Share = new VaryingNumber(1f, Coverage: Some(heat)) }).As()
-           select Some<EffectResult>(shimmer.Match(
+           select Some(shimmer.Match(
                Some: backdrop => new EffectResult.Layer(layer) { Backdrop = Some<PixelPass>(backdrop) },
                None: EffectResult () => Incandescence.IsSome ? new EffectResult.Light(layer) : new EffectResult.Layer(layer)));
 }

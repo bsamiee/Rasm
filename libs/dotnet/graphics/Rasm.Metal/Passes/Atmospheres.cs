@@ -14,7 +14,7 @@ internal static class Atmospheres {
     // --- [TABLES]
 
     internal static Fin<Work> Encode(ProceduralField.AirTable table)
-        => table.Kind.Switch<shader_sky_air, Fin<Work>>(
+        => table.Kind.Switch(
             table.Air,
             depths: static air => new Work.Kernel(Parameters.Of(air.medium).Called("atmosphere_optical_depth", 64L)),
             scattering: static air => Table(air, AirTableKind.Depths)
@@ -49,7 +49,7 @@ internal static class Atmospheres {
                 from light in scope.Image(state.scattered)
                 from surfaces in scope.Image(state.layer.Depth)
                 from shade in Shaded(scope, state.layer.Clouds, state.layer.Air, state.layer.Cells)
-                from drawn in (Parameters.Of(state.layer.Clouds).Called("cloud_layer", (long)state.layer.Clouds.march.samples * (state.layer.Clouds.near_steps + 3L)) with { Companion = Bytes(state.layer.Air) })
+                from drawn in (Parameters.Of(state.layer.Clouds).Called("cloud_layer", state.layer.Clouds.march.samples * (state.layer.Clouds.near_steps + 3L)) with { Companion = Bytes(state.layer.Air) })
                     .Encode(scope.Stream, destination.Texture, [Some(shade), Some(depth.Texture), Some(light.Texture), Some(surfaces.Texture)], inlineWeights: Words(state.layer.Camera.Metric()))
                 select drawn)).As();
 

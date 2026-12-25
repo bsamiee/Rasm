@@ -1,4 +1,3 @@
-using System.Drawing;
 using System.Globalization;
 using System.Resources;
 using System.Text.Json;
@@ -54,7 +53,7 @@ public sealed record TextureProfile(string Name, Seq<TextureFile> Files) {
 public static class TextureSets {
     private readonly record struct Source(Option<PixelFrame> Plane, float Even, int Index, float Least, float Most, bool Inverted) {
         internal float At(int texel) {
-            int at = (4 * texel) + Index;
+            int at = 4 * texel + Index;
             float value = Plane.Map(plane => plane.Block[at]).IfNone(Even);
             float share = Most > Least ? float.Clamp((value - Least) / (Most - Least), 0f, 1f) : 0f;
             return Inverted ? 1f - share : share;
@@ -145,10 +144,10 @@ public static class TextureSets {
 
     // --- [PACKING]
 
-    private static unsafe PixelFrame Packed(PixelExtent extent, Seq<Source> sources, bool color) {
+    private static PixelFrame Packed(PixelExtent extent, Seq<Source> sources, bool color) {
         PixelFrame packed = new(default, extent, extent, color ? new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding) : new PixelContent.Values(), block => {
             fixed (float* first = block)
-                ParallelHelper.For(0, extent.Width * extent.Height, new Packing((nint)first, sources.ToArray()), 1 << 12);
+                ParallelHelper.For(0, extent.Width * extent.Height, new Packing((nint)first, [.. sources]), 1 << 12);
         });
         return color ? packed.Map(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb), ColorMetadata.LinearSrgb.Encoding.Transform(ColorEncoding.Srgb)) : packed;
     }

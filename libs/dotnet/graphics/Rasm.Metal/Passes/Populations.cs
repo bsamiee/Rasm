@@ -1,13 +1,11 @@
 using System.ComponentModel;
 using System.Numerics;
-using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Atmosphere;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 
@@ -28,8 +26,8 @@ public static class Populations {
             },
         };
 
-    internal static Fin<long> Visits(ProceduralField.PopulationLayer layer) =>
-        Visits(layer.Points, layer.Points.Elements.Largest, Pixel(layer.Frame), layer.Crowding, PopulationTypes.population_most_painted);
+    internal static Fin<long> Visits(ProceduralField.PopulationLayer layer)
+        => Visits(layer.Points, layer.Points.Elements.Largest, Pixel(layer.Frame), layer.Crowding, PopulationTypes.population_most_painted);
 
     internal static Fin<long> Visits(ProceduralField.Starfield field) {
         (Starfield sky, PointScatter stars, double pixel) = (field.Settings, field.Stars.Elements, Pixel(field.Frame));
@@ -80,7 +78,7 @@ public static class Populations {
 
     extension(population_element element) {
         [Description("Four uniform draws, the first two following rank as far as the population ties tint and phase to it")]
-        public unsafe Vector4 Draws => new Vector4(element.draw[0] & ushort.MaxValue, element.draw[0] >> 16, element.draw[1] & ushort.MaxValue, element.draw[1] >> 16) / ushort.MaxValue;
+        public Vector4 Draws => new Vector4(element.draw[0] & ushort.MaxValue, element.draw[0] >> 16, element.draw[1] & ushort.MaxValue, element.draw[1] >> 16) / ushort.MaxValue;
 
         [Description("Rotation out of the plane facing the viewer")]
         public Quaternion Turn {
@@ -112,7 +110,7 @@ public static class Populations {
                    from held in encoder.Emitted(
                        new population_emission {
                            population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact,
-                       }, tiles, ((population.Elements.Places.Levels + 1) * population.Elements.Places.Layers) + 1,
+                       }, tiles, (population.Elements.Places.Levels + 1) * population.Elements.Places.Layers + 1,
                        visits, neighbors)
                    select held;
         }

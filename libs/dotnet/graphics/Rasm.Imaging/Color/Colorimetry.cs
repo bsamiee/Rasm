@@ -61,9 +61,9 @@ public static class StandardObserver {
 
         public Fin<Arr<Vector3>> Sampled(float shortest, float interval, int count)
             => from rows in observer.ColorMatching
-               from x in StandardObserver.Sampled(rows.Map(static row => (row.Wavelength, row.Matching.X)), shortest, interval, count)
-               from y in StandardObserver.Sampled(rows.Map(static row => (row.Wavelength, row.Matching.Y)), shortest, interval, count)
-               from z in StandardObserver.Sampled(rows.Map(static row => (row.Wavelength, row.Matching.Z)), shortest, interval, count)
+               from x in Sampled(rows.Map(static row => (row.Wavelength, row.Matching.X)), shortest, interval, count)
+               from y in Sampled(rows.Map(static row => (row.Wavelength, row.Matching.Y)), shortest, interval, count)
+               from z in Sampled(rows.Map(static row => (row.Wavelength, row.Matching.Z)), shortest, interval, count)
                select toArray(Enumerable.Range(0, count).Select(row => new Vector3(x[row], y[row], z[row])));
 
         public Fin<Arr<Vector2>> Locus

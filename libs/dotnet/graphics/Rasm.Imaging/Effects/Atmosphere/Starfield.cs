@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Shading;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
@@ -148,11 +147,11 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
 
     [Description("Stars across the frame between two magnitudes, their count growing tenfold every 1 / slope magnitudes. Light is 1 at the reference magnitude")]
     public static Scatter Magnitudes(int count, float faintest, float brightest, float slope = 0.5f, float reference = 3f) {
-        const float decades = 0.4f;
+        const float Decades = 0.4f;
         return new(ShortSideLength.Create(1f), ShortSideLength.Create(0.0007f)) {
             ExpectedCount = count,
             Levels = 7,
-            Lights = new Distribution.Power(slope / decades) { Least = float.Exp10(decades * (reference - faintest)), Most = float.Exp10(decades * (reference - brightest)) },
+            Lights = new Distribution.Power(slope / Decades) { Least = float.Exp10(Decades * (reference - faintest)), Most = float.Exp10(Decades * (reference - brightest)) },
         };
     }
 

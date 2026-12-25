@@ -112,7 +112,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
             (new Vector3(signal), Gamut.Vector(new Unicolour(connected, new Channels([.. Enumerable.Repeat((double)signal, channels)])).Xyz) / white)).Strict();
         Option<Transfer> measured = samples[16].Light.Y is > 0f and < 1f and var middle
             ? Transfer.Gamma.Of(float.Round(-float.Log2(middle), 4, MidpointRounding.ToEven)).ToOption().Map(static Transfer (gamma) => gamma) : None;
-        return (Seq<Transfer>(s_linear, Transfer.Gamma.Srgb, Transfer.Gamma.Rec709) + measured.ToSeq()).Find(candidate => samples.ForAll(sample =>
+        return (Seq(s_linear, Transfer.Gamma.Srgb, Transfer.Gamma.Rec709) + measured.ToSeq()).Find(candidate => samples.ForAll(sample =>
             Vector3.LessThanAll(Vector3.Abs(candidate.Response(Gamut.StandardRgb).Light(sample.Signal) - sample.Light), new Vector3(5e-4f))));
     }
 

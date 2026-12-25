@@ -50,7 +50,7 @@ public sealed record MaterialParameter(
 
 public sealed record MaterialPreset(string Name, ImmutableDictionary<string, ImmutableArray<double>> Values) {
     public Option<string> Source { get; init; }
-    public ImmutableDictionary<string, string> Names { get; init; } = ImmutableDictionary<string, string>.Empty;
+    public ImmutableDictionary<string, string> Names { get; init; } = [];
 
     public Option<Arr<double>> Lanes(string path) => Values.TryGetValue(path, out ImmutableArray<double> lanes) ? Some(toArray(lanes)) : None;
 }

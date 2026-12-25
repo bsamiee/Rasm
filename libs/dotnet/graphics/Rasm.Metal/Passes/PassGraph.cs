@@ -217,7 +217,7 @@ internal sealed class PassGraph {
 
     private static PixelPass.Point Compressed(PixelPass input, QuantizationScheme.Jpeg jpeg) {
         QuantizationScheme.Jpeg generation = jpeg with { Generations = 1, Coded = None, Encoding = new Transfer.Linear() };
-        PixelPass Resized(PixelPass pass, PixelExtent extent) => new PixelPass.Filtered(pass, new ImageFilter.Scale(extent, Sampling.Linear));
+        static PixelPass Resized(PixelPass pass, PixelExtent extent) => new PixelPass.Filtered(pass, new ImageFilter.Scale(extent, Sampling.Linear));
         PixelPass signal = new PixelPass.Point(input, jpeg.Encoding.Encode);
         PixelPass coded = Range(0, int.Min(jpeg.Generations, (int)Jpeg_limit.generations))
             .Fold(jpeg.Coded.Map(extent => Resized(signal, extent)).IfNone(signal), (pass, _) => new PixelPass.Quantized(pass, generation));

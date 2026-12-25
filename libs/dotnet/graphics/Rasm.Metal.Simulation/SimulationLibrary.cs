@@ -119,7 +119,7 @@ public sealed unsafe class SimulationLibrary : SafeHandleZeroOrMinusOneIsInvalid
 
     public IO<Unit> Draw(FogPicture picture)
         => IO.lift(() => {
-            metal_local_light[] lamps = picture.Lamps.ToArray();
+            metal_local_light[] lamps = [.. picture.Lamps];
             lock (Gate)
                 return Called(error => {
                     fixed (metal_local_light* first = lamps) {
@@ -201,7 +201,7 @@ public sealed unsafe class SimulationLibrary : SafeHandleZeroOrMinusOneIsInvalid
 
 // --- [SOLVERS]
 
-public abstract unsafe class SolverState : SafeHandleZeroOrMinusOneIsInvalid {
+public abstract class SolverState : SafeHandleZeroOrMinusOneIsInvalid {
     private readonly SimulationLibrary _library;
 
     private protected SolverState(SimulationLibrary library, nint state) : base(ownsHandle: true) {

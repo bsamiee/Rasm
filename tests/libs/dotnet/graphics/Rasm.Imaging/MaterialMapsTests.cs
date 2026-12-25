@@ -1,5 +1,7 @@
 using System.Numerics;
 using System.Runtime.Intrinsics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Materials;
@@ -82,14 +84,14 @@ public sealed class MaterialMapsTests(Fixtures fixtures) {
     [Fact]
     public void APresetFillsEachFieldOfItsRecordAndLeavesTheOthersZero()
         => Assert.Equal(
-            new material_texture { color = Vector128.Create(0.02f, 0.02f, 0.02f, 1f), normal = Vector3.UnitZ, roughness = 0.02f, ior = 1f, film = 0.42f, film_ior = 1.33f },
+            new material_texture { color = Vector128.Create(0.02f, 0.02f, 0.02f, 1f), roughness = 0.02f, ior = 1f, film = 0.42f, film_ior = 1.33f },
             MaterialPresets.material_texture_soap_film);
 
     [Fact]
     public void AControlOfOneLaneStatesItsPlaceItsScalarAndItsEnds() {
         material_varying control = MaterialSurface.Vary(static (ref material_texture stage) => ref stage.film, 0.25f, 0.75f).Control;
 
-        Assert.Equal((56u, 1u, material_scalar.float32, 0.25f, 0.75f), (control.offset, control.lanes, control.scalar, control.least.X, control.most.X));
+        Assert.Equal((60u, 1u, material_scalar.float32, 0.25f, 0.75f), (control.offset, control.lanes, control.scalar, control.least.X, control.most.X));
     }
 
     [Fact]
@@ -102,16 +104,16 @@ public sealed class MaterialMapsTests(Fixtures fixtures) {
     }
 
     [Theory]
-    [InlineData("{\"unheard_of\":[1]}")]
-    [InlineData("{\"specular_roughness\":[0.5,0.5]}")]
-    [InlineData("{\"specular_roughness\":[7]}")]
-    public async Task ATexelAttributeOutsideItsListingIsRefused(string attribute) {
+    [InlineData("unheard_of", 1f)]
+    [InlineData("specular_roughness", 0.5f, 0.5f)]
+    [InlineData("specular_roughness", 7f)]
+    public async Task ATexelAttributeOutsideItsListingIsRefused(string name, params float[] lanes) {
         string path = await fixtures.PathAsync("refused.exr");
         CancellationToken token = TestContext.Current.CancellationToken;
         MaterialMaps maps = MaterialMaps.Of(material_texel.Unformed, HashMap((material_property.height, Row(Vector4.One)))).ThrowIfFail();
         ImageFile.Exr file = maps.Exr();
         await using (FileStream stream = File.Create(path))
-            await (file with { Fields = file.Fields.SetItem("material:texel", attribute) }).Write(FileMetadata.Empty, stream).RunAsync(token);
+            await (file with { Fields = file.Fields.SetItem("material:texel", new JsonObject { [name] = JsonSerializer.SerializeToNode(lanes) }.ToJsonString()) }).Write(FileMetadata.Empty, stream).RunAsync(token);
 
         Assert.NotEmpty((await MaterialExr.Read(path).RequireFailureAsync()).Faults<ImagingReason>());
     }

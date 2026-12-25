@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance.Helpers;
 using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -102,7 +101,7 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         MaterialLibrary library, Seq<MaterialSurface> surfaces, MaterialSurface formed, HashMap<PixelFrame, TextureLease> images) {
         HashMap<MaterialSurface, uint> numbers = toHashMap(surfaces.Map(static (surface, index) => (surface, (uint)index + 1u)));
         using Pins pins = new();
-        material_node[] nodes = surfaces.Map(surface => Node(pins, surface, numbers, images)).ToArray();
+        material_node[] nodes = [.. surfaces.Map(surface => Node(pins, surface, numbers, images))];
         material_node* first = pins.Of<material_node>(nodes);
         return numbers.Find(formed).ToFin(Fault.Of(ImagingReason.Missing, formed.Stage)).Bind(relief => {
             material_graph graph = new() { nodes = first, count = (nuint)nodes.Length, formed = relief };
@@ -125,17 +124,17 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         }, subject).Map(made => new MaterialProgram((material_program*)made, library, images));
 
     private static material_node Node(Pins pins, MaterialSurface surface, HashMap<MaterialSurface, uint> numbers, HashMap<PixelFrame, TextureLease> images) {
-        material_varying[] varying = surface.Varying.Map(row => row.Control with {
+        material_varying[] varying = [.. surface.Varying.Map(row => row.Control with {
             field = row.Control.field with { image = (void*)row.Image.Bind(images.Find).Map(static lease => (nint)lease.Texture.Handle).IfNone((nint)row.Control.field.image) },
-        }).ToArray();
+        })];
         return new() {
             stage = pins.Text(surface.Stage.Name),
             record = pins.Of(surface.Controls.AsMemory()),
             size = (nuint)surface.Controls.Length,
             varying = pins.Of<material_varying>(varying),
             varying_count = (nuint)varying.Length,
-            before = surface.Before.Bind(held => numbers.Find(held)).IfNone(0u),
-            second = surface.Second.Bind(held => numbers.Find(held)).IfNone(0u),
+            before = surface.Before.Bind(numbers.Find).IfNone(0u),
+            second = surface.Second.Bind(numbers.Find).IfNone(0u),
         };
     }
 
@@ -202,6 +201,7 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
             Vector4 texel = new(packed[at * lanes], lanes > 1 ? packed[at * lanes + 1] : 0f, 0f, 0f);
             texel.CopyTo(pixels[(4 * at)..]);
         }
+
         return unit;
     }
 
@@ -216,9 +216,9 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         => (baking.Planes.Head.Map(static plane => plane.Texture) | baking.Rows.Map(static rows => rows.Texture))
             .ToFin(Fault.Of(ImagingReason.NoSamples, nameof(MaterialBaking.Planes)))
             .Bind(target => Called((program, error) => {
-                material_plane[] planes = baking.Planes.Map(static plane => new material_plane {
+                material_plane[] planes = [.. baking.Planes.Map(static plane => new material_plane {
                     texture = (void*)(nint)plane.Texture.Handle, property = plane.Property, least = plane.Least, most = plane.Most,
-                }).ToArray();
+                })];
                 Relief_relaxation relaxation = baking.Passes.Relaxation.IfNone(default(Relief_relaxation));
                 Relief_exposure exposure = baking.Passes.Exposure.IfNone(default(Relief_exposure));
                 Relief_weathering weathering = baking.Passes.Weathering.IfNone(default(Relief_weathering));

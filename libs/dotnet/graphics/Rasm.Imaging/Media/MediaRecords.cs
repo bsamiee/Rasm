@@ -8,7 +8,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Media;
 
@@ -51,26 +50,6 @@ public closed record DisplayMachine {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MediaRecords {
-
-    // --- [NATIVE_FIELDS]
-
-    extension(ref Vector2 held) {
-        internal float x { set => held.X = value; }
-        internal float y { set => held.Y = value; }
-    }
-
-    extension(ref Vector3 held) {
-        internal float x { set => held.X = value; }
-        internal float y { set => held.Y = value; }
-        internal float z { set => held.Z = value; }
-    }
-
-    extension(ref Vector4 held) {
-        internal float x { set => held.X = value; }
-        internal float y { set => held.Y = value; }
-        internal float z { set => held.Z = value; }
-        internal float w { set => held.W = value; }
-    }
 
     // --- [LOOKS]
 

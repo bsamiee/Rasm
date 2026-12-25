@@ -59,7 +59,7 @@ public sealed record CloudCover(metal_cloud_parameters Form) {
 
         JsonObject Stated(string name) {
             JsonObject own = forms[name]?.AsObject() ?? throw new MissingManifestResourceException(name);
-            JsonObject held = own["base"] is { } standing ? Stated(standing.GetValue<string>()) : new JsonObject();
+            JsonObject held = own["base"] is { } standing ? Stated(standing.GetValue<string>()) : [];
             return own.Where(static member => member.Key is not "base").Aggregate(held, static (sum, member) => {
                 sum[member.Key] = member.Value is JsonArray { Count: 2 } pair ? new JsonObject { ["X"] = pair[0]?.DeepClone(), ["Y"] = pair[1]?.DeepClone() } : member.Value?.DeepClone();
                 return sum;

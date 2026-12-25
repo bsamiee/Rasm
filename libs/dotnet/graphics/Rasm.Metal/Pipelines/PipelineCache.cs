@@ -9,7 +9,7 @@ namespace Rasm.Metal.Pipelines;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record ComputeProgram(IMTLComputePipelineState State, LanguageExt.HashSet<(MTLBindingType Type, nuint Slot)> Writes, bool ReadsOrigin) : IDisposable {
+internal sealed record ComputeProgram(IMTLComputePipelineState State, HashSet<(MTLBindingType Type, nuint Slot)> Writes, bool ReadsOrigin) : IDisposable {
     internal static ComputeProgram? Of(IMTLComputePipelineState? state)
         => state is { Reflection: { } reflection }
             ? new(state, toHashSet(reflection.Bindings.Where(static binding => binding.Access is not MTLBindingAccess.ReadOnly).Select(static binding => (binding.Type, binding.Index))),
@@ -34,25 +34,29 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [PIPELINES]
 
     internal IO<Lifetime<ComputeProgram>> Kernel(KernelDispatch dispatch)
-        => IO.lift(() => Cached(_kernels, (dispatch.Library, Entry: dispatch.Function, dispatch.Constants, dispatch.Steps), key => Compiled<ComputeProgram>(key.Library, key.Entry, key.Constants, key.Steps, (_, archive, function, linked) => {
+        => IO.lift(() => Cached(_kernels, (dispatch.Library, Entry: dispatch.Function, dispatch.Constants, dispatch.Steps), key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (_, archive, function, linked) => {
             using MTL4PipelineOptions reflected = new() { ShaderReflection = MTL4ShaderReflection.BindingInfo };
             using MTL4ComputePipelineDescriptor descriptor = new() { Label = key.Entry, Options = reflected, ComputeFunctionDescriptor = function };
             linked.Iter(steps => descriptor.StaticLinkingDescriptor = steps);
-            return archive.Built<ComputeProgram>(
+            return archive.Built(
                 found => ComputeProgram.Of(found.CreateComputePipelineState(descriptor, out NSError? _)),
                 compiler => (ComputeProgram.Of(compiler.CreateComputePipelineState(descriptor, compilerTaskOptions: null, out NSError? error)), error), key);
         })));
 
     internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelDispatch dispatch, MTLPixelFormat target)
         => IO.lift(() => Cached(_draws, (dispatch.Library, Entry: dispatch.Steps.IsEmpty ? dispatch.Function : $"{dispatch.Function}_fragment", dispatch.Constants, dispatch.Steps, Target: target),
-            key => Compiled<IMTLRenderPipelineState>(key.Library, key.Entry, key.Constants, key.Steps, (library, archive, function, linked) => Described(library, "present_vertex").Bind<IMTLRenderPipelineState>(triangle => {
-                using MTL4RenderPipelineDescriptor descriptor = new() { Label = key.Entry, VertexFunctionDescriptor = triangle, FragmentFunctionDescriptor = function };
-                descriptor.ColorAttachments.GetObject(0).PixelFormat = key.Target;
-                linked.Iter(steps => descriptor.FragmentStaticLinkingDescriptor = steps);
-                return archive.Built<IMTLRenderPipelineState>(
-                    found => found.CreateRenderPipelineState(descriptor, out _),
-                    compiler => (compiler.CreateRenderPipelineState(descriptor, compilerTaskOptions: null, out NSError? error), error), key);
-            }))));
+            key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (library, archive, function, linked) => {
+                return Described(library, "present_vertex").Bind(Linked);
+
+                Fin<IMTLRenderPipelineState> Linked(MTL4FunctionDescriptor triangle) {
+                    using MTL4RenderPipelineDescriptor descriptor = new() { Label = key.Entry, VertexFunctionDescriptor = triangle, FragmentFunctionDescriptor = function };
+                    descriptor.ColorAttachments.GetObject(0).PixelFormat = key.Target;
+                    linked.Iter(steps => descriptor.FragmentStaticLinkingDescriptor = steps);
+                    return archive.Built(
+                        found => found.CreateRenderPipelineState(descriptor, out _),
+                        compiler => (compiler.CreateRenderPipelineState(descriptor, compilerTaskOptions: null, out NSError? error), error), key);
+                }
+            })));
 
     internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable
         => cache.ScopedTryGet(key, out Lifetime<T>? held)
@@ -89,7 +93,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             }
         });
 
-    private static unsafe MTLFunctionConstantValues Values(Seq<MTLFunctionConstant> declared, Seq<(int Index, uint Value)> constants) {
+    private static MTLFunctionConstantValues Values(Seq<MTLFunctionConstant> declared, Seq<(int Index, uint Value)> constants) {
         MTLFunctionConstantValues values = new();
         declared.Filter(constant => constant.IsRequired || constants.Exists(stated => stated.Index == (int)constant.Index)).Iter(constant => {
             uint value = constants.Find(stated => stated.Index == (int)constant.Index).Map(static stated => stated.Value).IfNone(0u);
@@ -120,7 +124,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
                 return read(held.Value);
             });
 
-    private static Fin<Unit> Alike(Assembly source, LanguageExt.HashSet<string> functions) {
+    private static Fin<Unit> Alike(Assembly source, HashSet<string> functions) {
         Seq<(string Records, string? Digest)> stated = Layouts(source).Filter(static row => row.Key.StartsWith("layout ", StringComparison.Ordinal))
             .Map(static row => (row.Key["layout ".Length..], row.Value)).Strict();
         return Fault.Unless(!stated.IsEmpty, MetalReason.Missing, (source, "layout digest")).Bind(_ => stated.TraverseM(row => Fault.Unless(

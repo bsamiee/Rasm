@@ -1,6 +1,5 @@
 using MathNet.Numerics;
 using MetalPerformanceShaders;
-using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;

@@ -1,6 +1,5 @@
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal;
 

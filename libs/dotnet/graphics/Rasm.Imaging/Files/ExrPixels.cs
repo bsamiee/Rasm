@@ -44,7 +44,7 @@ internal static class ExrPixels {
             ? [.. Enumerable.Range(0, parsed.GetNumBlocks(part)).Select(index => parsed.GetBlockInfo(part, index))
                 .Where(static block => block is { LevelX: 0, LevelY: 0 })
                 .Select(Func<ExrReader, ReaderResult<Part>> (block) => reader => reader.ReadTile(part, block.TileX, block.TileY))]
-            : [.. Enumerable.Sequence((long)data.MinY, data.MaxY, rows)
+            : [.. Enumerable.Sequence(data.MinY, data.MaxY, rows)
                 .Select(Func<ExrReader, ReaderResult<Part>> (top) => reader => reader.ReadScanlines(part, (int)top, (int)long.Min(rows, data.MaxY - top + 1)))];
     }
 

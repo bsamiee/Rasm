@@ -240,7 +240,12 @@ const plugin = Plugin({
                                     },
                                     ...(supportsFormatting
                                         ? [
-                                              { verb: 'check', merge: true, target: { ...format('format', 'style', '--verify-no-changes'), cache: true, dependsOn: [buildName], inputs: [...formatInputs, ...hostInputs], metadata: { description: `Reports ${node.name} build diagnostics and checks IDE style` } } },
+                                              {
+                                                  verb: 'check',
+                                                  merge: true,
+                                                  platforms: node.evaluated.platforms,
+                                                  target: { ...format('format', 'style', '--verify-no-changes'), cache: true, dependsOn: [buildName], inputs: [...formatInputs, ...hostInputs], metadata: { description: `Reports ${node.name} build diagnostics and checks IDE style` } },
+                                              },
                                               { verb: 'fix', target: { ...format('format'), parallelism: false, dependsOn: prerequisites, inputs: formatInputs, metadata: { description: `Applies formatting, style, and analyzer fixes to ${node.name}` } } },
                                           ]
                                         : []),

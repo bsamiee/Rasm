@@ -2,7 +2,6 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
-using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;

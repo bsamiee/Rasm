@@ -128,7 +128,7 @@ public sealed record MaterialCatalog(RhinoDoc Document, Seq<Guid> Selected, Seq<
 
     // --- [PICTURES]
 
-    private static IO<Rasm.Skia.Media.ImageSource> Pictured(MaterialDesign design, SKSizeI size)
+    private static IO<ImageSource> Pictured(MaterialDesign design, SKSizeI size)
         => from root in IO.lift(HostLifecycle.SettingsDirectory)
            let side = int.Max(size.Width, size.Height)
            from file in IO.lift(FilePath.From(Path.Join(root.To(), nameof(MaterialCatalog), $"{ContentKeys.Of(nameof(MaterialCatalog), stream =>
@@ -137,10 +137,10 @@ public sealed record MaterialCatalog(RhinoDoc Document, Seq<Guid> Selected, Seq<
                from library in MaterialLibrary.Default
                from picture in library.Pictured(design, side)
                from encoded in IO.lift(MaterialTexture.Displayed(picture))
-               from written in FilePublication.Write(file, stream => new Rasm.Imaging.Files.ImageFile.Raster(encoded, Alpha: true, new RasterCodec.Png(Wide: false)).Write(FileMetadata.Empty, stream), durability: Durability.Atomic)
+               from written in FilePublication.Write(file, stream => new Imaging.Files.ImageFile.Raster(encoded, Alpha: true, new RasterCodec.Png(Wide: false)).Write(FileMetadata.Empty, stream), durability: Durability.Atomic)
                select written).As()
-           from source in IO.lift(() => Rasm.Skia.Media.ImageSource.Encoded.Validated(SKData.Create(file.To())))
-           select (Rasm.Skia.Media.ImageSource)source;
+           from source in IO.lift(() => ImageSource.Encoded.Validated(SKData.Create(file.To())))
+           select (ImageSource)source;
 
     // --- [WALL]
 

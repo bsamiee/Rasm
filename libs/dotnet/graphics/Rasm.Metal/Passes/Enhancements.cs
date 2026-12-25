@@ -1,11 +1,9 @@
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
-using Rasm.Traversals;
 using static Rasm.Metal.Pipelines.KernelPrograms;
 
 namespace Rasm.Metal.Passes;

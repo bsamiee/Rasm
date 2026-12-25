@@ -106,7 +106,7 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialDesig
         => (from held in Binding.State.Control(parameterName)
             from lanes in held.Step.Lanes(held.Parameter)
             from shown in Read(held.Parameter, lanes)
-            select shown).IfNone(() => base.GetParameter(parameterName)!);
+            select shown).IfNone(() => base.GetParameter(parameterName));
 
     public override bool SetParameter(string parameterName, object value)
         => Binding.State.Control(parameterName).Match(
@@ -119,7 +119,7 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialDesig
         => (parameter, lanes) switch {
             ( { Color: true }, _) => new Unicolour(ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2]).Rgb is var color
                 ? new Color4f((float)color.R, (float)color.G, (float)color.B, lanes.Count > 3 ? (float)lanes[3] : 1f) : default,
-            ( { Cases.IsEmpty: false }, _) => toSeq(parameter.Cases).Find(held => held.Value == lanes[0]).Map<object>(held => parameter.Named(held)),
+            ( { Cases.IsEmpty: false }, _) => toSeq(parameter.Cases).Find(held => held.Value == lanes[0]).Map<object>(parameter.Named),
             (_, { Count: 1 }) => lanes[0],
             (_, { Count: 2 }) => new Vector2d(lanes[0], lanes[1]),
             (_, { Count: 3 }) => new Vector3d(lanes[0], lanes[1], lanes[2]),
@@ -132,7 +132,7 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialDesig
                 .Map(static held => Array<double>(held.Value)).ToFin(Fault.Of(ImagingReason.Missing, name)),
             Color color => Lanes(parameter, new Color4f(color)),
             Color4f color => new Unicolour(ColourSpace.Rgb, color.R, color.G, color.B).RgbLinear is var linear
-                ? toArray<double>([linear.R, linear.G, linear.B, .. parameter.Lanes > 3 ? Seq((double)color.A) : []]) : default,
+                ? toArray([linear.R, linear.G, linear.B, .. parameter.Lanes > 3 ? Seq((double)color.A) : []]) : default,
             Vector2d vector => Array(vector.X, vector.Y),
             Vector3d vector => Array(vector.X, vector.Y, vector.Z),
             Point4d point => Array(point.X, point.Y, point.Z, point.W),

@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Traversals;
 using Rasm.Skia.Editing;
-using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;

@@ -25,18 +25,17 @@ public closed record TextureProjection {
     public Step<RenderContent> Applied
         => Step.Write<RenderContent>(content => IO.lift(() => Conversions.Cast<RenderTexture>(content, content.Id)).Bind(texture => IO.lift(() => {
             const RenderContent.ChangeContexts Context = RenderContent.ChangeContexts.Ignore;
-            switch (this) {
-                case Mapped { Channel: var channel, Wrap: var wrap }:
-                    texture.SetProjectionMode(TextureProjectionMode.MappingChannel, Context);
-                    texture.SetMappingChannel(channel, Context);
-                    texture.SetWrapType(wrap, Context);
-                    break;
-                case Boxed { Width: var width, Height: var height, Offset: var offset }:
-                    texture.SetProjectionMode(TextureProjectionMode.WcsBox, Context);
-                    texture.SetRepeat(new Vector3d(1d / width.Meters.ToDouble(), 1d / height.Meters.ToDouble(), 1d), Context);
-                    texture.SetOffset(new Vector3d(offset.Across.Meters.ToDouble(), offset.Up.Meters.ToDouble(), 0d), Context);
-                    texture.SetWrapType(TextureWrapType.Repeating, Context);
-                    break;
+            (TextureProjectionMode mode, TextureWrapType wrap) = this switch {
+                Mapped mapped => (TextureProjectionMode.MappingChannel, mapped.Wrap),
+                Boxed => (TextureProjectionMode.WcsBox, TextureWrapType.Repeating),
+            };
+            texture.SetProjectionMode(mode, Context);
+            texture.SetWrapType(wrap, Context);
+            if (this is Mapped { Channel: var channel })
+                texture.SetMappingChannel(channel, Context);
+            if (this is Boxed { Width: var width, Height: var height, Offset: var offset }) {
+                texture.SetRepeat(new Vector3d(1d / width.Meters.ToDouble(), 1d / height.Meters.ToDouble(), 1d), Context);
+                texture.SetOffset(new Vector3d(offset.Across.Meters.ToDouble(), offset.Up.Meters.ToDouble(), 0d), Context);
             }
         })));
 }

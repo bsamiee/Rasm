@@ -17,7 +17,7 @@ public readonly record struct HashSeed(int Seed, uint Period, uint Stream) {
     public static HashSeed Of<TEffect>(int seed, uint period = 0u)
         => new(seed, period, XxHash32.HashToUInt32(MemoryMarshal.AsBytes<char>(typeof(TEffect).ToString())));
 
-    public float Swing => 2f * XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([this])) / uint.MaxValue - 1f;
+    public float Swing => 2f * XxHash32.HashToUInt32(MemoryMarshal.AsBytes([this])) / uint.MaxValue - 1f;
 }
 
 public readonly record struct OctaveSlope(

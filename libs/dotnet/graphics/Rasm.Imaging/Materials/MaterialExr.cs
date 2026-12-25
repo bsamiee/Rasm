@@ -39,7 +39,7 @@ public static class MaterialExr {
         => ImageFile.Exr.Open(path, static file =>
             from layers in IO.lift(() => toSeq(MaterialListing.Current.Channels).Traverse(channel => Found(channel, file.Planes)).As().Map(static found => found.Somes().Strict()))
             from origin in IO.lift(Origin(layers.Map(static layer => layer.Plane)))
-            from uniform in IO.lift(file.Metadata.Fields.Find(TexelAttribute).Match<Fin<material_texel>>(Some: Uniform, None: static () => material_texel.Unformed))
+            from uniform in IO.lift(file.Metadata.Fields.Find(TexelAttribute).Match(Some: Uniform, None: static () => material_texel.Unformed))
             from frames in file.Read(layers.Map(static layer => (layer.Plane, Layout(layer.Channel))))
             from maps in IO.lift(MaterialMaps.Of(uniform, toHashMap(layers.Zip(frames, static (layer, pixels) => (layer.Channel.Property, pixels)))))
             select maps with { DisplayOrigin = origin });

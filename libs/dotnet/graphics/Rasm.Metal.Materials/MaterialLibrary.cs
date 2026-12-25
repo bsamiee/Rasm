@@ -5,11 +5,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Metal;
 using Microsoft.Win32.SafeHandles;
-using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 
 namespace Rasm.Metal.Materials;
 

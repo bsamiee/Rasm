@@ -6,7 +6,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Metal.Passes;
 using Wacton.Unicolour;
-using static Rasm.Metal.Pipelines.KernelPrograms;
 
 namespace Rasm.Metal.Pipelines;
 

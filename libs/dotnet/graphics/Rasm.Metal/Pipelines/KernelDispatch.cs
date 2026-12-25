@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using Foundation;
 using Metal;
-using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Traversals;
 

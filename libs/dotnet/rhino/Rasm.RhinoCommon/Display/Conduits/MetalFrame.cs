@@ -56,7 +56,7 @@ public readonly ref struct PixelView {
             return Convert((nint)data, Size, Stride, Format.Layout, BottomUp);
 
         static Fin<Bitmap> Convert(nint data, Size size, int stride, SKColorType layout, bool bottomUp)
-            => Try.lift(() => new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb)).Run()
+            => Try.lift(() => new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb)).Run()
                 .Bind(bitmap => Try.lift(Fin<Bitmap> () => {
                     BitmapData locked = bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, size), ImageLockMode.WriteOnly, bitmap.PixelFormat);
                     try {
