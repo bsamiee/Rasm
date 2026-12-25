@@ -1,17 +1,8 @@
 public import Foundation
 public import Interface
-internal import MemberwiseInit
-public import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-@MemberwiseInit(.public) public struct EffectPowerSnapshot: Equatable, Hashable, Sendable {
-    public var thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
-    public var isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
-
-    public static var current: Self { Self() }
-}
 
 public struct EffectFrameDemand: Equatable, Hashable, Sendable {
     public var renderActivity: RenderActivity
@@ -20,13 +11,13 @@ public struct EffectFrameDemand: Equatable, Hashable, Sendable {
     public var scenePhase: ScenePhase
     public var preferredFrameRate: Int?
     public var motionPolicy: Motion.Policy
-    public var reducedResourceUsage: Bool
+    public var load: PowerMonitor.Load
     public var capabilities: SurfaceCapabilities?
     public var requiresInteractiveMetal: Bool
 
     public init(
         renderActivity: RenderActivity = .active, isVisible: Bool = true, windowVisibility: WindowVisibility? = nil, scenePhase: ScenePhase = .active, preferredFrameRate: Int? = nil,
-        motionPolicy: Motion.Policy = .system, reducedResourceUsage: Bool = false, capabilities: SurfaceCapabilities? = nil, requiresInteractiveMetal: Bool = false
+        motionPolicy: Motion.Policy = .system, load: PowerMonitor.Load = .nominal, capabilities: SurfaceCapabilities? = nil, requiresInteractiveMetal: Bool = false
     ) {
         self.renderActivity = renderActivity
         self.isVisible = isVisible
@@ -34,7 +25,7 @@ public struct EffectFrameDemand: Equatable, Hashable, Sendable {
         self.scenePhase = scenePhase
         self.preferredFrameRate = preferredFrameRate.flatMap { hz in hz > 0 ? hz : nil }
         self.motionPolicy = motionPolicy
-        self.reducedResourceUsage = reducedResourceUsage
+        self.load = load
         self.capabilities = capabilities
         self.requiresInteractiveMetal = requiresInteractiveMetal
     }
@@ -111,24 +102,20 @@ public struct EffectBudget: Hashable, Sendable {
         return copy
     }
 
-    public static func resolve(
-        renderActivity: RenderActivity = .active, motionPolicy: Motion.Policy = .system, thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState,
-        lowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled, reducedResourceUsage: Bool = false, configuration: Configuration = .standard
-    ) -> Self {
+    public static func resolve(activity: RenderActivity = .active, motionPolicy: Motion.Policy = .system, load: PowerMonitor.Load = .nominal, configuration: Configuration = .standard) -> Self {
         let base =
-            switch (motionPolicy, thermalState, renderActivity, lowPowerMode, reducedResourceUsage) {
-            case (_, .critical, _, _, _): configuration.minimal
-            case (.disabled, _, _, _, _): configuration.still
-            case (.reduced, _, _, _, _), (_, .serious, _, _, _): configuration.reduced
-            case (_, _, .paused, _, _): configuration.paused
-            case (_, .fair, _, _, _), (_, _, .throttled, _, _), (_, _, _, true, _), (_, _, _, _, true): configuration.balanced
-            case (.system, .nominal, .active, false, false): configuration.full
-            @unknown default: configuration.balanced
+            switch (motionPolicy, load, activity) {
+            case (_, .critical, _): configuration.minimal
+            case (.disabled, _, _): configuration.still
+            case (.reduced, _, _), (_, .hot, _): configuration.reduced
+            case (_, _, .paused): configuration.paused
+            case (_, .saving, _), (_, _, .throttled): configuration.balanced
+            case (.system, .nominal, .active): configuration.full
             }
-        return base.with(activity: base.activity.merged(with: renderActivity))
+        return base.with(activity: base.activity.merged(with: activity))
     }
 
-    public static func resolve(demand: EffectFrameDemand, power: EffectPowerSnapshot = .current, configuration: Configuration = .standard) -> Self {
+    public static func resolve(demand: EffectFrameDemand, configuration: Configuration = .standard) -> Self {
         let visibilityActivity: RenderActivity =
             switch (demand.isEffectivelyVisible, demand.scenePhase) {
             case (false, _): configuration.occludedActivity
@@ -139,90 +126,30 @@ public struct EffectBudget: Hashable, Sendable {
             }
         let metalUnavailable = configuration.respectsRendererCapabilities && demand.requiresInteractiveMetal && demand.capabilities?.supportsInteractiveMetalSurface == false
         let effectiveActivity = demand.renderActivity.merged(with: visibilityActivity)
-        let resolved =
-            metalUnavailable
-            ? configuration.minimal
-            : resolve(
-                renderActivity: effectiveActivity, motionPolicy: demand.motionPolicy, thermalState: power.thermalState, lowPowerMode: power.isLowPowerModeEnabled,
-                reducedResourceUsage: demand.reducedResourceUsage, configuration: configuration)
+        let resolved = metalUnavailable ? configuration.minimal : resolve(activity: effectiveActivity, motionPolicy: demand.motionPolicy, load: demand.load, configuration: configuration)
         let displayHz = configuration.respectsRendererCapabilities ? demand.capabilities?.display.maximumFramesPerSecond : nil
         let ceilingHz = [demand.preferredFrameRate, configuration.preferredMaximumFrameRate, displayHz].compactMap { hz in hz.flatMap { $0 > 0 ? $0 : nil } }.min()
         return ceilingHz.map { resolved.with(activity: resolved.activity.merged(with: .throttled(hz: $0))) } ?? resolved
     }
 }
 
-@MainActor @Observable public final class EffectEnvironmentMonitor {
-    public static let shared = EffectEnvironmentMonitor()
-
-    public private(set) var thermalState: ProcessInfo.ThermalState
-    public private(set) var isLowPowerModeEnabled: Bool
-    public var activityOverride: RenderActivity?
-
-    @ObservationIgnored private var observers: [NotificationCenter.ObservationToken] = []
-
-    public init(
-        observingSystem: Bool = true, thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState, isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
-        activityOverride: RenderActivity? = nil
-    ) {
-        self.thermalState = thermalState
-        self.isLowPowerModeEnabled = isLowPowerModeEnabled
-        self.activityOverride = activityOverride
-        observers =
-            observingSystem
-            ? [
-                NotificationCenter.default.addObserver(for: ProcessInfo.PowerStateDidChangeMessage.self) { [weak self] _ in await self?.refresh() },
-                NotificationCenter.default.addObserver(for: ProcessInfo.ThermalStateDidChangeMessage.self) { [weak self] _ in await self?.refresh() }
-            ] : []
-    }
-
-    isolated deinit { observers = [] }
-
-    public var power: EffectPowerSnapshot { EffectPowerSnapshot(thermalState: thermalState, isLowPowerModeEnabled: isLowPowerModeEnabled) }
-
-    public func refresh() {
-        let nextThermal = ProcessInfo.processInfo.thermalState
-        let nextLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        switch thermalState == nextThermal {
-        case true: ()
-        case false: thermalState = nextThermal
-        }
-        switch isLowPowerModeEnabled == nextLowPower {
-        case true: ()
-        case false: isLowPowerModeEnabled = nextLowPower
-        }
-    }
-}
-
-private struct EffectHostingScopeModifier: ViewModifier {
-    let budgets: EffectBudget.Configuration?
-    let activityOverride: RenderActivity?
-    @State private var monitor = EffectEnvironmentMonitor()
-
-    func body(content: Content) -> some View {
-        let scoped = content.environment(\.effectEnvironmentMonitor, monitor).onChange(of: activityOverride, initial: true) { _, next in monitor.activityOverride = next }
-        switch budgets {
-        case let configuration?: scoped.environment(\.effectBudgets, configuration)
-        case nil: scoped
-        }
-    }
-}
-
 struct EffectPolicy: DynamicProperty {
     @Environment(\.renderActivity) var activity
     @Environment(\.motionPolicy) var motion
-    @Environment(\.systemPrefersReducedResourceUsage) private var reducedUsage
+    @Environment(\.systemPrefersReducedResourceUsage) private var prefersReducedUsage
+    @Environment(\.renderActivityPolicy) private var activityPolicy
+    @Environment(\.powerMonitor) private var powerMonitor
     @Environment(\.effectBudgets) private var budgets
-    @Environment(\.effectEnvironmentMonitor) private var injectedMonitor
     @Environment(\.windowObserver) private var windowObserver
     @Environment(\.scenePhase) var scenePhase
 
-    @MainActor var monitor: EffectEnvironmentMonitor { injectedMonitor ?? .shared }
+    @MainActor private var load: PowerMonitor.Load { (powerMonitor ?? PowerMonitor.shared).load(prefersReducedUsage: prefersReducedUsage) }
 
     @MainActor var windowVisibility: WindowVisibility? { windowObserver?.visibility }
 
     @MainActor var isWindowVisible: Bool { windowVisibility?.isEffectivelyVisible ?? true }
 
-    @MainActor var effectiveActivity: RenderActivity { monitor.activityOverride.map { activity.merged(with: $0) } ?? activity }
+    @MainActor var effectiveActivity: RenderActivity { activity.merged(with: activityPolicy.activity(under: load)) }
 
     @MainActor var headroom: Float { Float(windowObserver?.screenHeadroom ?? 1) }
 
@@ -232,7 +159,7 @@ struct EffectPolicy: DynamicProperty {
         EffectBudget.resolve(
             demand: EffectFrameDemand(
                 renderActivity: effectiveActivity, isVisible: isVisible, windowVisibility: windowVisibility, scenePhase: scenePhase, preferredFrameRate: preferredFrameRate, motionPolicy: motion,
-                reducedResourceUsage: reducedUsage, capabilities: capabilities, requiresInteractiveMetal: requiresInteractiveMetal), power: monitor.power, configuration: budgets)
+                load: load, capabilities: capabilities, requiresInteractiveMetal: requiresInteractiveMetal), configuration: budgets)
     }
 }
 
@@ -240,14 +167,5 @@ struct EffectPolicy: DynamicProperty {
 
 extension EnvironmentValues {
     @Entry public var effectBudgets: EffectBudget.Configuration = .standard
-    @Entry public var effectEnvironmentMonitor: EffectEnvironmentMonitor?
     @Entry public var showsSurfaces = true
-}
-
-extension View {
-    public func effectEnvironmentMonitor(_ monitor: EffectEnvironmentMonitor) -> some View { environment(\.effectEnvironmentMonitor, monitor) }
-
-    public func effectHostingScope(budgets: EffectBudget.Configuration? = nil, activityOverride: RenderActivity? = nil) -> some View {
-        modifier(EffectHostingScopeModifier(budgets: budgets, activityOverride: activityOverride))
-    }
 }

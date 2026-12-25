@@ -1,9 +1,25 @@
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum RenderActivity: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Policy: Hashable, Sendable {
+        public var saving: RenderActivity = .throttled(hz: 60)
+        public var hot: RenderActivity = .throttled(hz: 30)
+        public var critical: RenderActivity = .throttled(hz: 15)
+
+        public func activity(under load: PowerMonitor.Load) -> RenderActivity {
+            switch load {
+            case .nominal: .active
+            case .saving: saving
+            case .hot: hot
+            case .critical: critical
+            }
+        }
+    }
+
     case active
     case throttled(hz: Int)
     case paused
@@ -30,8 +46,24 @@ public enum RenderActivity: Hashable, Sendable {
     }
 }
 
+private struct RenderActivityModifier: ViewModifier {
+    @Environment(\.powerMonitor) private var monitor
+    @Environment(\.renderActivityPolicy) private var policy
+    @Environment(\.systemPrefersReducedResourceUsage) private var prefersReducedUsage
+    let activity: RenderActivity
+
+    func body(content: Content) -> some View {
+        let source = monitor ?? PowerMonitor.shared
+        let limit = activity.merged(with: policy.activity(under: source.load(prefersReducedUsage: prefersReducedUsage)))
+        content.transformEnvironment(\.renderActivity) { inherited in inherited = inherited.merged(with: limit) }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var renderActivity: RenderActivity = .active }
+extension EnvironmentValues {
+    @Entry public var renderActivity: RenderActivity = .active
+    @Entry public var renderActivityPolicy = RenderActivity.Policy()
+}
 
-extension View { public func renderActivity(_ activity: RenderActivity) -> some View { transformEnvironment(\.renderActivity) { inherited in inherited = inherited.merged(with: activity) } } }
+extension View { public func renderActivity(_ activity: RenderActivity = .active) -> some View { modifier(RenderActivityModifier(activity: activity)) } }

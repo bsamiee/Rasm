@@ -76,7 +76,9 @@ struct Blur_surface {
 
     auto original() const -> float4 { return frame.aligned != 0U ? blur_linear_source(raw(), frame.source_encoding) : blur_sample(source, uv); }
 
-    auto copied() const -> float4 { return frame.aligned != 0U && frame.source_encoding == frame.destination_encoding ? raw() : blur_store_color(original(), frame.source_encoding, frame.destination_encoding); }
+    auto copied() const -> float4 {
+        return frame.aligned != 0U && frame.source_encoding == frame.destination_encoding ? raw() : blur_store_color(original(), frame.source_encoding, frame.destination_encoding);
+    }
 
     auto rendered(const float4 color, const bool native = true) const -> float4 {
         const float4 masked = mask >= 1.0F ? color : metal::mix(native ? original() : srgb(original()), color, mask);

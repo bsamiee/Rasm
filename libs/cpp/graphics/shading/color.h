@@ -140,9 +140,7 @@ static inline auto display_encoded(const float3 rgb, const metal_display_encodin
     return transferred(encoding) ? srgb_encoded(linear) : linear;
 }
 
-static inline auto display_decoded(const float3 rgb, const metal_display_encoding encoding) -> float3 {
-    return gamut_decoded(transferred(encoding) ? srgb_decoded(rgb) : rgb, encoding);
-}
+static inline auto display_decoded(const float3 rgb, const metal_display_encoding encoding) -> float3 { return gamut_decoded(transferred(encoding) ? srgb_decoded(rgb) : rgb, encoding); }
 
 template <bool Encode>
 static inline auto display_associated(const float4 color, const metal_display_encoding encoding) -> float4 {

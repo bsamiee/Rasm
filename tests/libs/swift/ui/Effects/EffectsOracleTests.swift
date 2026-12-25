@@ -37,7 +37,7 @@ struct EffectsOracleTests {
     // --- [BUDGETS]
 
     @Test(arguments: [(24, Float(24)), (120, 60)]) func resolvedBudgetCapsSurfaceCadence(_ requested: Int, _ expected: Float) {
-        let budget = EffectBudget.resolve(renderActivity: .throttled(hz: requested), thermalState: .nominal, lowPowerMode: false)
+        let budget = EffectBudget.resolve(activity: .throttled(hz: requested))
         let surface = MetalSurfaceConfiguration(preferredFrameRateRange: CAFrameRateRange(minimum: 90, maximum: 120, preferred: 120))
         let cadence = surface.resolvedFrameRateRange(renderActivity: .active, budget: budget)
         expectNoDifference(cadence.minimum, expected)
@@ -47,9 +47,9 @@ struct EffectsOracleTests {
 
     @Test func burstRespectsMotionAndThermalLimits() {
         let burst = CelebrationBurst(startTime: 0)
-        let reduced = EffectBudget.resolve(motionPolicy: .reduced, thermalState: .nominal, lowPowerMode: false)
-        let disabled = EffectBudget.resolve(motionPolicy: .disabled, thermalState: .nominal, lowPowerMode: false)
-        let critical = EffectBudget.resolve(motionPolicy: .disabled, thermalState: .critical, lowPowerMode: false)
+        let reduced = EffectBudget.resolve(motionPolicy: .reduced)
+        let disabled = EffectBudget.resolve(motionPolicy: .disabled)
+        let critical = EffectBudget.resolve(motionPolicy: .disabled, load: .critical)
         expectNoDifference(burst.passes(context: .idle, budget: .full).count, 1)
         expectNoDifference(burst.passes(context: .idle, budget: reduced).count, 0)
         expectNoDifference(burst.passes(context: .idle, budget: disabled).count, 0)
