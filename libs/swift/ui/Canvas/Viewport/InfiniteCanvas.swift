@@ -621,7 +621,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 }
             motion = isSettled ? nil : CanvasMotion.flying(flight, since: since, applied: next)
             viewport = next
-        case .some: motion = nil
+        case .some:
+            motion = nil
+            _ = viewport.destination.map { target in fly(to: target.constrained(to: region)) }
         case nil: break
         }
     }
@@ -630,7 +632,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         switch motion?.flying {
         case (_, _, let applied)?:
             motion = nil
-            (applied == viewport ? $viewport : nil)?.wrappedValue = (viewport.destination ?? applied).constrained(to: region)
+            (applied == viewport || viewport.destination != nil ? $viewport : nil)?.wrappedValue = (viewport.destination ?? applied).constrained(to: region)
         case nil: break
         }
     }
