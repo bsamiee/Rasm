@@ -36,6 +36,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
         let shape = theme.surfaceShape(.control)
         let (axes, edges): (Axis.Set, Edge.Set) = wrapsLines ? (.vertical, .vertical) : ([.horizontal, .vertical], .all)
         let time = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute().second()
+        let (copySelection, deselect): ((() -> Void)?, (() -> Void)?) = output.selection == nil ? (nil, nil) : ({ copy(output.selectedLines, time) }, { output.deselectAll() })
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             controls(time)
             ScrollView(axes) { lines(time) }.accessibilityRotor(Text("Errors", bundle: .module)) {
@@ -55,8 +56,8 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                 }
             }
         }.focusable().focused($isFocused).focusEffectDisabled().onCommand(#selector(NSResponder.selectAll(_:)), perform: output.matchCount == 0 ? nil : { output.selectAll() }).onCommand(
-            #selector(NSText.copy(_:)), perform: output.selection == nil ? nil : { copy(output.selectedLines, time) }
-        ).onExitCommand(perform: output.selection == nil ? nil : { output.deselectAll() }).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat], action: step).onCommand(
+            #selector(NSText.copy(_:)), perform: copySelection
+        ).onExitCommand(perform: deselect).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat], action: step).onCommand(
             #selector(NSResponder.performTextFinderAction(_:)), perform: openSearch
         ).onKeyPress(keys: ["f"], phases: .down) { press in
             switch press.heldModifiers {
@@ -153,12 +154,13 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
             Text(output.matchCount, format: .number).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).accessibilityLabel(
                 Text("\(output.matchCount) lines", bundle: .module))
             Spacer(minLength: 0)
-            let copied = output.selection == nil ? LocalizedStringResource("Copy All", bundle: .module) : LocalizedStringResource("Copy", bundle: .module)
+            let (copied, lines): (LocalizedStringResource, KeyPath<LogOutput<ID>, [LogLine<ID>]>) =
+                output.selection == nil ? (LocalizedStringResource("Copy All", bundle: .module), \.lines) : (LocalizedStringResource("Copy", bundle: .module), \.selectedLines)
             let (title, symbol, toggle) = isSearching ? (LocalizedStringResource.dismiss, "xmark", closeSearch) : (.find, "magnifyingglass", openSearch)
             Group {
                 Button(title, systemImage: symbol, action: toggle).help(Text(title))
                 follows ? nil : Button(.followOutput, systemImage: "arrow.down.to.line") { position.scrollTo(edge: .bottom) }.help(Text(.followOutput))
-                Button(copied, systemImage: "doc.on.doc") { copy(output.selection == nil ? output.lines : output.selectedLines, time) }.disabled(output.isEmpty).help(Text(copied))
+                Button(copied, systemImage: "doc.on.doc") { copy(output[keyPath: lines], time) }.disabled(output.isEmpty).help(Text(copied))
             }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
     }
@@ -194,18 +196,17 @@ private struct LogBlock<ID: Hashable & Sendable>: View, Equatable {
         ForEach(block.matches) { row in
             let line = row.line
             let traits = line.level.traits
-            let isSelected = selected?.contains(row.number) == true
+            let (fill, selection): (PerceptualColor, AccessibilityTraits) = selected?.contains(row.number) == true ? (theme.colors[.selected], .isSelected) : (.clear, [])
             HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
                 line.timestamp.map { date in Text(date, format: time).monospacedDigit().foregroundStyle(theme.colors.muted) }
                 traits.symbol.map { symbol in Image(systemName: symbol).accessibilityLabel(Text("Error", bundle: .module)) }
                 Text(verbatim: line.text).accessibilityTextContentType(.console).fixedSize(horizontal: !wrapsLines, vertical: true)
-            }.foregroundStyle(theme.colors[traits.role]).padding(.vertical, theme.spacing.xxs / 2).frame(maxWidth: .infinity, alignment: .leading).background(
-                isSelected ? theme.colors[.selected] : .clear
-            ).accessibilityAddTraits(isSelected ? .isSelected : []).onGeometryChange(for: CGRect.self) { [column] proxy in
-                proxy.frame(in: .named(column))
-            } action: { frame in
-                rows.frames[row.number] = frame
-            }.onDisappear { rows.frames[row.number] = nil }
+            }.foregroundStyle(theme.colors[traits.role]).padding(.vertical, theme.spacing.xxs / 2).frame(maxWidth: .infinity, alignment: .leading).background(fill).accessibilityAddTraits(selection)
+                .onGeometryChange(for: CGRect.self) { [column] proxy in
+                    proxy.frame(in: .named(column))
+                } action: { frame in
+                    rows.frames[row.number] = frame
+                }.onDisappear { rows.frames[row.number] = nil }
         }
     }
 }
