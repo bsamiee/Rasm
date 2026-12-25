@@ -698,6 +698,7 @@ private struct SurfacePanelRootView<Content: View>: View {
     private func installWindowCallbacks(on panel: SurfacePanelWindow) {
         panel.onClickOutsideTextInput = { [weak self] in self?.onClickOutsideTextInput?() }
         panel.inheritActivation = { [weak self] application in self?.previousActiveApplication = self?.previousActiveApplication ?? application }
+        panel.acceptsPress = { [weak self] event in self?.hoverNotch?.acceptsPress(event) ?? true }
         panel.onEscapeKey = { [weak self, weak panel] in
             switch (self, panel) {
             case (let surface?, let window?) where surface.isPresented:

@@ -172,6 +172,7 @@ public struct NotchExteriorShadowModifier: ViewModifier {
     private var hover = NotchHover()
 
     @ObservationIgnored public var hoverSlop: CGFloat
+    @ObservationIgnored public var pressDelay: Duration
     @ObservationIgnored package let initialSize: CGSize?
     @ObservationIgnored package private(set) var requestedSize: CGSize?
     @ObservationIgnored package var onChange: (@MainActor (_ isSameGeometry: Bool) -> Void)?
@@ -183,11 +184,12 @@ public struct NotchExteriorShadowModifier: ViewModifier {
     @ObservationIgnored private var pointerMonitors: [EventMonitor] = []
 
     public init(
-        expandedSize: CGSize = NotchGeometry.defaultExpandedSize, hoverSlop: CGFloat = 12,
+        expandedSize: CGSize = NotchGeometry.defaultExpandedSize, hoverSlop: CGFloat = 12, pressDelay: Duration = .milliseconds(400),
         clearanceProvider: @escaping @MainActor @Sendable (NSScreen) -> MenuBarClearance? = NotchBehavior.defaultMenuBarClearance
     ) {
         initialSize = expandedSize.isPositiveFinite && expandedSize != NotchGeometry.defaultExpandedSize ? expandedSize : nil
         self.hoverSlop = hoverSlop
+        self.pressDelay = pressDelay
         self.clearanceProvider = clearanceProvider
         geometry = NotchGeometry(expandedSize: expandedSize)
     }
@@ -247,7 +249,7 @@ public struct NotchExteriorShadowModifier: ViewModifier {
     private func update(geometry next: NotchGeometry? = nil, _ event: NotchHover.Event? = nil, within moving: CGRect? = nil) {
         let previous = (geometry: geometry, isExpanded: isExpanded)
         geometry = next ?? geometry
-        event.map { hover.receive($0, in: region(within: moving)) }
+        event.map { hover.receive($0, in: region(within: moving), at: ProcessInfo.processInfo.systemUptime) }
         switch (geometry == previous.geometry, isExpanded == previous.isExpanded) {
         case (true, true): break
         case (let isSameGeometry, _): onChange?(isSameGeometry)
@@ -305,6 +307,8 @@ public struct NotchExteriorShadowModifier: ViewModifier {
     public func follow(_ point: CGPoint, within moving: CGRect? = nil, isOverOwnWindow: () -> Bool = { false }) {
         update(.moved(to: point, isOverOwnWindow: isExpanded && !region(within: moving).includes(point) && isOverOwnWindow()), within: moving)
     }
+
+    func acceptsPress(_ event: NSEvent) -> Bool { hover.acceptsPress(at: event.timestamp, after: pressDelay) }
 
     // --- [CONTROL]
 

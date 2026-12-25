@@ -7,7 +7,7 @@ internal import Testing
 private let strip = CGRect(x: 600, y: 860, width: 200, height: 40)
 private let open = CGRect(x: 500, y: 700, width: 400, height: 200)
 
-private func notch(_ events: NotchHover.Event..., in region: CGRect = open) -> NotchHover { events.reduce(into: NotchHover()) { notch, event in notch.receive(event, in: region) } }
+private func notch(_ events: NotchHover.Event..., in region: CGRect = open) -> NotchHover { events.reduce(into: NotchHover()) { notch, event in notch.receive(event, in: region, at: 100) } }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -18,9 +18,9 @@ private func notch(_ events: NotchHover.Event..., in region: CGRect = open) -> N
 @Test func aNotchThatShrinksUnderARestingPointerStaysUntilThePointerMoves() {
     var hover = notch(.moved(to: CGPoint(x: 700, y: 720)))
     let smaller = CGRect(x: 500, y: 800, width: 400, height: 100)
-    hover.receive(.regionChanged(under: CGPoint(x: 700, y: 720)), in: smaller)
+    hover.receive(.regionChanged(under: CGPoint(x: 700, y: 720)), in: smaller, at: 101)
     #expect(hover.isOpen)
-    hover.receive(.moved(to: CGPoint(x: 701, y: 720)), in: smaller)
+    hover.receive(.moved(to: CGPoint(x: 701, y: 720)), in: smaller, at: 101)
     #expect(!hover.isOpen)
 }
 
@@ -40,4 +40,12 @@ private func notch(_ events: NotchHover.Event..., in region: CGRect = open) -> N
     #expect(!notch(inside, .held(first), .held(second), outside, .released(first), .released(second)).isOpen)
     #expect(notch(outside, .held(first), inside, .released(first)).isOpen)
     #expect(!notch(inside, .closed).isOpen)
+}
+
+@Test(arguments: [(100.1, false), (100.39, false), (100.5, true)] as [(TimeInterval, Bool)]) func aPressMeantForTheStripReachesNothingThatJustGrewUnderIt(time: TimeInterval, isTaken: Bool) {
+    let (pointer, hold) = (NotchHover.Event.moved(to: CGPoint(x: 700, y: 880)), NotchHover.Event.held(UUID()))
+    #expect(notch(pointer).acceptsPress(at: time, after: .milliseconds(400)) == isTaken)
+    #expect(notch(pointer, hold).acceptsPress(at: time, after: .milliseconds(400)) == isTaken)
+    #expect(notch(hold, pointer).acceptsPress(at: time, after: .milliseconds(400)))
+    #expect(notch(.opened).acceptsPress(at: time, after: .milliseconds(400)))
 }

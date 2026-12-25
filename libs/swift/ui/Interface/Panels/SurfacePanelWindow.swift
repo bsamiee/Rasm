@@ -13,6 +13,7 @@ open class SurfacePanelWindow: NSPanel {
     public var onClickOutsideTextInput: (@MainActor () -> Void)?
     var inheritActivation: (@MainActor (NSRunningApplication) -> Void)?
     var onLayout: (@MainActor () -> Void)?
+    var acceptsPress: (@MainActor (NSEvent) -> Bool)?
 
     public override var canBecomeKey: Bool { allowsKeyFocus }
 
@@ -46,6 +47,13 @@ open class SurfacePanelWindow: NSPanel {
     }
 
     public override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown where acceptsPress?(event) == false: break
+        default: deliver(event)
+        }
+    }
+
+    private func deliver(_ event: NSEvent) {
         switch (event.type, firstResponder, contentView) {
         case (.leftMouseDown, let editor as NSTextView, let content?) where editor.isEditable && (unsafe editor.window) === self:
             let location = (unsafe content.superview)?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
