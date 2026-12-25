@@ -126,24 +126,28 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
                     || (arc.Value > chord && double.IsFinite(arc.Value) && span is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, catenary.Shape))
                 let normalized = Transform.Scale(start, 1d / chord)
                 let restored = Transform.Scale(start, chord)
-                from made in Calls.Of(() => {
-                    Point3d apex;
-                    double parameter;
-                    double length;
-                    double deviation;
-                    Point3d near = normalized * end;
-                    Curve curve = catenary.Shape switch {
-                        CatenaryShape.Through through => Curve.CreateCatenaryCurveThroughPoint(start, near, catenary.Axis, normalized * through.Point,
-                            catenary.Smooth, catenary.Points, out apex, out parameter, out length, out deviation),
-                        CatenaryShape.Length arc => Curve.CreateCatenaryCurveFromParameter(start, near, catenary.Axis, arc.Scale(chord, span) / chord,
-                            catenary.Smooth, catenary.Points, out apex, out parameter, out length, out deviation),
-                        CatenaryShape.Parameter shape => Curve.CreateCatenaryCurveFromParameter(start, near, catenary.Axis, shape.Value / chord,
-                            catenary.Smooth, catenary.Points, out apex, out parameter, out length, out deviation),
-                        CatenaryShape.Apex top => Curve.CreateCatenaryCurveFromApex(start, near, catenary.Axis, normalized * top.Point,
-                            catenary.Smooth, catenary.Points, out apex, out parameter, out length, out deviation),
-                    };
-                    return (curve, (Apex: apex, Parameter: parameter, Length: length, Deviation: deviation));
-                })
+                from made in Monad.recur<IO, (int Points, double Prior), (Curve Value, (Point3d Apex, double Parameter, double Length, double Deviation) Out)>(
+                    (catenary.Points, double.PositiveInfinity), sampled => Calls.Of(() => {
+                        Point3d apex;
+                        double parameter;
+                        double length;
+                        double deviation;
+                        Point3d near = normalized * end;
+                        Curve curve = catenary.Shape switch {
+                            CatenaryShape.Through through => Curve.CreateCatenaryCurveThroughPoint(start, near, catenary.Axis, normalized * through.Point,
+                                catenary.Smooth, sampled.Points, out apex, out parameter, out length, out deviation),
+                            CatenaryShape.Length arc => Curve.CreateCatenaryCurveFromParameter(start, near, catenary.Axis, arc.Scale(chord, span) / chord,
+                                catenary.Smooth, sampled.Points, out apex, out parameter, out length, out deviation),
+                            CatenaryShape.Parameter shape => Curve.CreateCatenaryCurveFromParameter(start, near, catenary.Axis, shape.Value / chord,
+                                catenary.Smooth, sampled.Points, out apex, out parameter, out length, out deviation),
+                            CatenaryShape.Apex top => Curve.CreateCatenaryCurveFromApex(start, near, catenary.Axis, normalized * top.Point,
+                                catenary.Smooth, sampled.Points, out apex, out parameter, out length, out deviation),
+                        };
+                        return (curve, (Apex: apex, Parameter: parameter, Length: length, Deviation: deviation));
+                    }).Bind(fit => chord * fit.Out.Deviation > conditions.Tolerances.Absolute && fit.Out.Deviation < sampled.Prior
+                        ? IO.lift(fit.Value.Dispose).Map(_ => Next.Loop<(int Points, double Prior), (Curve Value, (Point3d Apex, double Parameter, double Length, double Deviation) Out)>(
+                            (2 * sampled.Points, fit.Out.Deviation)))
+                        : IO.pure(Next.Done<(int Points, double Prior), (Curve Value, (Point3d Apex, double Parameter, double Length, double Deviation) Out)>(fit)))).As()
                 from curve in Scopes.Transfer(IO.pure(made.Value), curve => Calls.Accepted(() => curve.Transform(restored)).Map(_ => curve))
                 select new Shapes<Curve>(curve) {
                     Findings = [new Finding.Catenary(restored * made.Out.Apex, chord * made.Out.Parameter, chord * made.Out.Length),

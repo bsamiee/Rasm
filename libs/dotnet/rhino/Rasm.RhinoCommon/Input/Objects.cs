@@ -52,7 +52,7 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
     public Option<bool> AlreadySelectedObjectSelect { get; init; }
     public Option<bool> ClearObjectsOnEntry { get; init; }
     public Option<bool> ChooseOneQuestion { get; init; }
-    public Seq<ObjRef> Picked { get; init; }
+    public bool HoldsPreselectedObjects { get; init; }
     public bool IgnoresHistoryDependents { get; init; }
     public bool TimesOutAtOnce { get; init; }
 
@@ -85,8 +85,19 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
                flags = flags,
                kind = rhino_getter_kind.@object,
            }))).As()
-           from result in IO.lift(() => getter.GetMultiple(range.Minimum, range.Maximum))
+           from result in IO.lift(() => getter.GetMultiple(range.Minimum, range.Maximum) switch {
+               GetResult.Object when HoldsPreselectedObjects && getter.ObjectsWerePreselected => Held(getter, range),
+               var got => got,
+           })
            select result;
+
+    private static GetResult Held(GetObject getter, (int Minimum, int Maximum) range) {
+        getter.EnablePreSelect(enable: false, ignoreUnacceptablePreselectedObjects: true);
+        getter.EnableClearObjectsOnEntry(enable: false);
+        getter.EnableUnselectObjectsOnExit(enable: false);
+        getter.DeselectAllBeforePostSelect = false;
+        return getter.GetMultiple(range.Minimum, range.Maximum);
+    }
 
     private void Configure(GetObject getter) {
         getter.GeometryFilter = Geometry;
@@ -108,8 +119,7 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
         ProxyBrepFromSubD.Iter(held => getter.ProxyBrepFromSubD = held);
         AlreadySelectedObjectSelect.Iter(held => getter.AlreadySelectedObjectSelect = held);
         ChooseOneQuestion.Iter(held => getter.ChooseOneQuestion = held);
-        (ClearObjectsOnEntry | Conversions.Present(!Picked.IsEmpty, value: false)).Iter(getter.EnableClearObjectsOnEntry);
-        Picked.Iter(getter.AppendToPickList);
+        ClearObjectsOnEntry.Iter(getter.EnableClearObjectsOnEntry);
     }
 }
 

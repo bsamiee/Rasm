@@ -107,23 +107,26 @@ Native values use the Grasshopper archive codec and worker-side plug-ins supplyi
 
 RhinoCommon, Grasshopper 2, and C++ SDK members answering otherwise than their names or documentation say:
 
-| [INDEX] | [MEMBER]                                    | [ANSWER]                                      | [USE]                                     |
-| :-----: | :------------------------------------------ | :-------------------------------------------- | :---------------------------------------- |
-|  [01]   | `SpaceMorph.Morph` on a non-NURBS curve     | Line ends move alone, circles collapse        | `ToNurbsCurve` first                      |
-|  [02]   | `Curve.IsContinuous` at a closed start      | Always smooth                                 | Test at domain end                        |
-|  [03]   | `Sun.Vector`                                | Direction light travels                       | Negated vector as direction to sun        |
-|  [04]   | `ScaleValue.Create` on `1:2:3`              | `1:2`, remaining text unreported              | `LengthValue.Create` on tail, same parser |
-|  [05]   | `NamedViewTable.RestoreWithAspectRatio`     | Ends Rhino on macOS                           | `Restore`, `RhinoViewport.Size` to ratio  |
-|  [06]   | `PlugIn.Id` inside its constructor          | Empty                                         | `GuidAttribute` of the plug-in assembly   |
-|  [07]   | `Panels.RegisterPanel`                      | Refused unless public and constructible       | Public Eto control, public constructor    |
-|  [08]   | `RhinoOffsetCurveNormal` with parameters    | One per control point, shorter lists overread | Greville points of the curve alone        |
-|  [09]   | `ON_MESH_POINT::SetFacePoint`               | Refuses weights off 1 by `ON_ZERO_TOLERANCE`  | Weighted sum of face corners              |
-|  [10]   | `CRhinoDisplayBrush`                        | Declared in no header                         | `CRhinoDisplayPipeline_Fill2dDisplayPath` |
-|  [11]   | Grasshopper 2 parameter of an unknown type  | Generic parameter                             | Registered type with its own parameter    |
-|  [12]   | Empty metadata list of a Grasshopper 2 twig | Throws, as each item needs an entry           | No list                                   |
-|  [13]   | `DrawOverlay` by `ViewCaptureSettings`      | Never called                                  | `DrawForeground` while `IsInViewCapture`  |
-|  [14]   | `RhinoView.Size` setter                     | Changes nothing on macOS                      | `RhinoViewport.Size` setter               |
-|  [15]   | `HostUtils.RegisterDynamicCommand`          | Plain kind, transform and selection lost      | `PlugIn.RegisterCommand`                  |
-|  [16]   | `ObjectAttributes.SetDisplayModeOverride`   | `false` on append, `true` on replace          | `GetDisplayModeOverride` read after it    |
-|  [17]   | `AbstractParameter.ExpressionEnabled`       | `true` on every new parameter                 | Non-blank `ExpressionText` beside it      |
-|  [18]   | Grasshopper 2 pin on a component, no input  | Throws in `CreateCoverageStencils`, 9.4.26356 | One input on the component                |
+| [INDEX] | [MEMBER]                                     | [ANSWER]                                      | [USE]                                     |
+| :-----: | :------------------------------------------- | :-------------------------------------------- | :---------------------------------------- |
+|  [01]   | `SpaceMorph.Morph` on a non-NURBS curve      | Line ends move alone, circles collapse        | `ToNurbsCurve` first                      |
+|  [02]   | `Curve.IsContinuous` at a closed start       | Always smooth                                 | Test at domain end                        |
+|  [03]   | `Sun.Vector`                                 | Direction light travels                       | Negated vector as direction to sun        |
+|  [04]   | `ScaleValue.Create` on `1:2:3`               | `1:2`, remaining text unreported              | `LengthValue.Create` on tail, same parser |
+|  [05]   | `NamedViewTable.RestoreWithAspectRatio`      | Ends Rhino on macOS                           | `Restore`, `RhinoViewport.Size` to ratio  |
+|  [06]   | `PlugIn.Id` inside its constructor           | Empty                                         | `GuidAttribute` of the plug-in assembly   |
+|  [07]   | `Panels.RegisterPanel`                       | Refused unless public and constructible       | Public Eto control, public constructor    |
+|  [08]   | `RhinoOffsetCurveNormal` with parameters     | One per control point, shorter lists overread | Greville points of the curve alone        |
+|  [09]   | `ON_MESH_POINT::SetFacePoint`                | Refuses weights off 1 by `ON_ZERO_TOLERANCE`  | Weighted sum of face corners              |
+|  [10]   | `CRhinoDisplayBrush`                         | Declared in no header                         | `CRhinoDisplayPipeline_Fill2dDisplayPath` |
+|  [11]   | Grasshopper 2 parameter of an unknown type   | Generic parameter                             | Registered type with its own parameter    |
+|  [12]   | Empty metadata list of a Grasshopper 2 twig  | Throws, as each item needs an entry           | No list                                   |
+|  [13]   | `DrawOverlay` by `ViewCaptureSettings`       | Never called                                  | `DrawForeground` while `IsInViewCapture`  |
+|  [14]   | `RhinoView.Size` setter                      | Changes nothing on macOS                      | `RhinoViewport.Size` setter               |
+|  [15]   | `HostUtils.RegisterDynamicCommand`           | Plain kind, transform and selection lost      | `PlugIn.RegisterCommand`                  |
+|  [16]   | `ObjectAttributes.SetDisplayModeOverride`    | `false` on append, `true` on replace          | `GetDisplayModeOverride` read after it    |
+|  [17]   | `AbstractParameter.ExpressionEnabled`        | `true` on every new parameter                 | Non-blank `ExpressionText` beside it      |
+|  [18]   | Grasshopper 2 pin on a component, no input   | Throws in `CreateCoverageStencils`, 9.4.26356 | One input on the component                |
+|  [19]   | `ObjectTable` under LINQ `Select`, `OrderBy` | Indexed slots, deleted objects and `null`     | `GetObjectList` with default settings     |
+|  [20]   | `ObjectTable.GetObjectIdList` on macOS       | IDs of no object, 9.4.26356                   | `Id` of each `GetObjectList` object       |
+|  [21]   | `GetObject.AppendToPickList`                 | Object list stays empty                       | `GetMultiple` again, preselection off     |

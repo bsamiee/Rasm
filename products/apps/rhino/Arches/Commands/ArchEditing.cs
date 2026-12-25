@@ -72,7 +72,11 @@ internal static class ArchEditing {
     internal static Property<StoneOutput, bool> KeepOriginal { get; } = Property.Of(static (StoneOutput settings) => settings.KeepOriginal);
 
     public static CommandDefinition Stones { get; } = new("ArchStones", new CommandInput.Document(static run =>
-        (from request in StoneSelection(run)
+        (from request in new Stages<StoneOutput, (Seq<Guid> Ids, StoneOutput Output)>(new StoneOutput(), settings =>
+             Prompt.Of(s_arches.Text, s_pickArches with { HoldsPreselectedObjects = run.Mode is RunMode.Scripted }, answer => s_arches.Answered(answer)
+                 .Map<StageStep<StoneOutput, (Seq<Guid>, StoneOutput)>>(ids => new StageStep<StoneOutput, (Seq<Guid>, StoneOutput)>.Done((ids, settings))))) {
+            Properties = [KeepOriginal],
+        }.Ask(run.Document)
          from tolerances in Tolerances.Read(run.Document, Space.Model)
          let format = RhinoQuantities.Of(run.Document, coordinates: true)
          let volume = new Notation.Spatial { Power = 3 }
@@ -109,26 +113,6 @@ internal static class ArchEditing {
 
     // --- [STONES]
 
-    private static IO<(Seq<Guid> Ids, StoneOutput Output)> StoneSelection(CommandRun run) {
-        IO<(Seq<Guid> Ids, StoneOutput Output)> Asked(Request<Seq<ObjRef>> request)
-            => new Stages<StoneOutput, (Seq<Guid> Ids, StoneOutput Output)>(new StoneOutput(), settings =>
-            Prompt.Of(s_arches.Text, request, answer => s_arches.Answered(answer)
-                .Map<StageStep<StoneOutput, (Seq<Guid>, StoneOutput)>>(ids => new StageStep<StoneOutput, (Seq<Guid>, StoneOutput)>.Done((ids, settings))))) {
-                Properties = [KeepOriginal],
-            }.Ask(run.Document);
-        return run.Mode switch {
-            RunMode.Scripted => (from selected in ArchState.SelectedOwners(run.Document).OnMainThread
-                                 from seeded in Scopes.Acquired(Scopes.Transfer(selected.Map(id => Calls.Of(() => new ObjRef(run.Document, id)))))
-                                 from shown in Asked(s_pickArches with {
-                                     PreSelect = false,
-                                     DeselectAllBeforePostSelect = false,
-                                     Picked = seeded,
-                                 })
-                                 select shown).Bracket(),
-            RunMode.Interactive => Asked(s_arches.Request),
-        };
-    }
-
     private static string Said(int count)
         => count switch {
             1 => "1 stone, grouped and numbered",
@@ -145,7 +129,7 @@ internal static class ArchEditing {
                    Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
                        .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, piece).Map(_ => member))).As()).OnMainThread
            from bays in IO.lift(arch.Bays.Bind(arches => arches.Traverse(bay =>
-               bay.Section.ToFin(Fault.Of(ArchReason.NoStones, id)).Map(section =>
+               bay.Section.ToFin(Fault.Of(ArchReason.Line, id)).Map(section =>
                    (Bay: bay, Section: section, Faces: ArchGeometry.Faces(bay, section).Strict()))).As()))
            let offsets = bays.Scan(0, static (start, bay) => start + bay.Faces.Count)
            let layout = bays.Zip(offsets).Map((pair, bay) => StoneOrder(pair.First.Section, pair.First.Faces).Map(member =>
