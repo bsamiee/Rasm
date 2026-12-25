@@ -924,12 +924,15 @@ private struct EditingRegionReader: ViewModifier {
 
     private func allowsPointer(at point: CGPoint, in bounds: CGRect) -> Bool {
         let inOutline = contentBox.notchBehavior.map { $0.scene.contains(point, in: $0.stage, of: $0.envelope) } ?? true
-        return inOutline && (hitRegion?(point, bounds) ?? true)
+        let onCard = !profile.takesClicksOnCardsAlone || overlays.cardFrames.values.contains { $0.contains(point) }
+        return inOutline && onCard && (hitRegion?(point, bounds) ?? true)
     }
 
     private var foldingNotch: NotchBehavior? { profile.notchPresentation != .expanded && !profile.ignoresMouseEvents ? contentBox.notchBehavior : nil }
 
-    private var tracksPointer: Bool { !profile.ignoresMouseEvents && (hitRegion != nil || contentBox.notchBehavior != nil) }
+    private var hasRegion: Bool { hitRegion != nil || contentBox.notchBehavior != nil || profile.takesClicksOnCardsAlone }
+
+    private var tracksPointer: Bool { !profile.ignoresMouseEvents && hasRegion }
 
     private func followPointer() {
         let point = NSEvent.mouseLocation
@@ -946,9 +949,9 @@ private struct EditingRegionReader: ViewModifier {
         case (let window?, let host?):
             let point = NSEvent.mouseLocation
             let ignores: Bool =
-                switch (ignoresPointerInput, hitRegion == nil && contentBox.notchBehavior == nil, window.attachedSheet) {
+                switch (ignoresPointerInput, hasRegion, window.attachedSheet) {
                 case (true, _, _): true
-                case (_, true, _), (_, _, .some): false
+                case (_, false, _), (_, _, .some): false
                 default:
                     !window.frame.contains(point)
                         || !allowsPointer(at: host.topLeftPoint(host.convert(window.convertPoint(fromScreen: point), from: nil)), in: CGRect(origin: .zero, size: host.bounds.size))

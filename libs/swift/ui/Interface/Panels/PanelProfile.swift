@@ -116,6 +116,7 @@ public enum PanelSizing: Equatable, Sendable {
     public var allowsMainWindow: Bool = false
     public var usesFirstMouse: Bool = true
     public var ignoresMouseEvents: Bool = false
+    public var takesClicksOnCardsAlone: Bool = false
     public var hidesOnDeactivate: Bool = false
     public var worksWhenModal: Bool = false
     public var staysAboveLockScreen: Bool = false
