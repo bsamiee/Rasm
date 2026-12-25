@@ -75,7 +75,7 @@ it.effect(
         const root = yield* BrowserHost.mountEffect(BitmapCanvas, { source: yield* solidImage(160, 100, 'red'), subject: 'first', alt }, container, { head: false });
         yield* hasStatus('loaded');
         root.setProps({ source: new Blob(['no image']), subject: 'broken', alt });
-        yield* hasStatus('failed');
+        yield* hasStatus('error');
 
         assert.deepStrictEqual((yield* shownImage).rgba, [0, 0, 0, 0]);
     }),

@@ -1,21 +1,21 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    [data-media-lightbox] { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--space-2xs); min-block-size: 0; }
+    [part~='Lightbox-root'] { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--space-2xs); min-block-size: 0; }
 
-    [data-media-lightbox-stage] {
+    [part~='Lightbox-viewport'] {
         container-type: size;
 
         img { display: block; inline-size: 100cqi; block-size: 100cqb; object-fit: contain; background-size: contain; }
     }
 
-    [data-media-lightbox-slide] { display: grid; min-block-size: 0; translate: var(--swipe-movement-x, 0) var(--swipe-movement-y, 0); transition: translate var(--motion-spatial); }
+    [part~='Lightbox-slide'] { display: grid; min-block-size: 0; translate: var(--swipe-movement-x, 0) var(--swipe-movement-y, 0); transition: translate var(--motion-spatial); }
 
-    :root:active-view-transition [data-ending-style] [data-media-lightbox-stage] { visibility: hidden; }
+    :root:active-view-transition [data-ending-style] [part~='Lightbox-viewport'] { visibility: hidden; }
 
-    [data-media-lightbox-filmstrip] { min-block-size: calc(var(--hero-width, 0px) * 2 / 3 + var(--space-xs)); overflow: clip; }
+    [part~='Lightbox-filmstrip'] { min-block-size: calc(var(--hero-width, 0px) * 2 / 3 + var(--space-xs)); overflow: clip; }
 
-    [data-media-lightbox-thumb] {
+    [part~='Lightbox-thumbnail'] {
         inline-size: var(--hero-width, 0);
         aspect-ratio: 3 / 2;
         overflow: clip;
@@ -25,9 +25,11 @@
         &[data-active] { border-color: var(--color-accent-border); }
 
         img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+
+        [part~='LoadState-failure'] { display: grid; place-content: center; block-size: 100%; }
     }
 
-    [data-media-lightbox-controls] {
+    [part~='Lightbox-controls'] {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-2xs);

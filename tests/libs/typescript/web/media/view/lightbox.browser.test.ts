@@ -32,7 +32,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { container, keys, focused } = yield* openCase(LightboxCases.gallery);
         yield* Effect.promise(() => expect.element(page.getByRole('listbox', { name: 'Filmstrip' })).toBeVisible());
-        yield* focused(page.elementLocator(yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[data-media-lightbox-stage]'))));
+        yield* focused(page.elementLocator(yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[part~="Lightbox-viewport"]'))));
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 

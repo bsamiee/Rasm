@@ -38,7 +38,7 @@
     [data-overflow-hidden] { display: none; }
 
     :where([part]:is(button:not([role='checkbox'], [role='radio'], [role='switch']), a, summary, [role='option'], [role^='menuitem'], [role='tab'], [role='treeitem'])) {
-        cursor: default;
+        cursor: var(--part-cursor, default);
         transition: color var(--motion-effects-fast), background-color var(--motion-effects-fast), border-color var(--motion-effects-fast);
 
         &:is([data-selected], [data-pressed], [aria-pressed='true'], [aria-selected='true'], [aria-current]:not([aria-current='false'])) { background: var(--part-background-pressed, var(--tone-tint-pressed)); }
@@ -52,7 +52,7 @@
 
     :where(a[part][href]) { cursor: pointer; }
 
-    :where([part][data-dragging]) { z-index: var(--z-index-raised); box-shadow: var(--shadow-floating); opacity: 0.85; }
+    :where([part][data-dragging]:not(:has([type='range']), [data-dragging]:has([type='range']) *)) { z-index: var(--z-index-raised); box-shadow: var(--shadow-floating); opacity: 0.85; }
 
     :where([part~='inputGroup']:has(> [aria-invalid='true']), [part][data-invalid]) { border-color: var(--color-danger-border); }
 

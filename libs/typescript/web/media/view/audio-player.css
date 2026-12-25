@@ -1,14 +1,14 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    [data-audio-player] {
+    [part~='AudioPlayer-root'] {
         display: grid;
         gap: var(--space-3xs);
 
         > audio { inline-size: 100%; }
     }
 
-    [data-audio-waveform] {
+    [part~='AudioPlayer-waveform'] {
         position: relative;
         touch-action: none;
         cursor: pointer;
@@ -20,7 +20,7 @@
 
     [data-audio-played] { clip-path: inset(0 calc(100% - var(--slider-indicator-size, 0%)) 0 0) view-box; fill: var(--color-accent-fill); }
 
-    [data-audio-playhead] {
+    [part~='AudioPlayer-playhead'] {
         position: absolute;
         inset-block: 0;
         inset-inline-start: calc(var(--slider-thumb-position, 0%) - 1px);

@@ -6,7 +6,8 @@ import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
 import { DirectionProvider, Slider } from 'effect/ui/kit';
 import { MediaAsset } from '#/asset';
-import { Load } from '#/view/media-load';
+import { LoadState } from '#/view/load-state';
+import { Playback } from '#/view/playback';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,7 +17,7 @@ const Track = Html.ref('AudioTrack', 'audio');
 
 const spoken = (seconds: number, format: Format) => format.duration(Duration.seconds(Math.trunc(seconds)), { style: 'long', fractionalDigits: 0 });
 
-const messages = translate(
+const localization = translate(
     'en',
     { position: 'Playback position', reached: ({ time, total }: { readonly time: number; readonly total: number }, format: Format) => `${spoken(time, format)} of ${spoken(total, format)}` },
     { fa: { position: 'موقعیت پخش', reached: ({ time, total }, format) => `${spoken(time, format)} از ${spoken(total, format)}` }, ar: { position: 'موضع التشغيل', reached: ({ time, total }, format) => `${spoken(time, format)} من ${spoken(total, format)}` } },
@@ -24,7 +25,7 @@ const messages = translate(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ ...Load.cases, Revealed: {}, Progressed: { time: Schema.Finite }, Dragged: { time: Schema.Finite }, Sought: { time: Schema.Finite } });
+const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Revealed: {}, Heard: { event: Playback }, Progressed: { time: Schema.Finite }, Dragged: { time: Schema.Finite }, Sought: { time: Schema.Finite } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,14 +36,13 @@ const outline = Function.memoize((peaks: Uint8Array) => {
 
 const Seek = Command.make('AudioSeek', { args: { time: Schema.Finite } }, ({ time }) => Renderer.Refs.use((refs) => refs.lookup(Track)).pipe(Effect.map(Option.map((track) => Object.assign(track, { currentTime: time }))), Effect.as(Component.noop)));
 
-const Listening = Mount.makeStream('AudioListening', {}, (node: HTMLAudioElement) =>
-    Stream.mergeAll<typeof Message.Type, never, never>(
+const AudioPlayback = Mount.makeStream('AudioPlayback', { args: { active: Schema.Boolean } }, (node: HTMLAudioElement, _args, changes) =>
+    Stream.mergeAll<typeof Message.Type | Component.Noop, never, never>(
         [
             HtmlMount.onScreen(node, {}).pipe(Stream.filter(Function.identity), Stream.take(1), Stream.as(Message.Revealed())),
-            Stream.fromEventListener(node, 'timeupdate').pipe(
-                Stream.prepend([undefined]),
-                Stream.map(() => Message.Progressed({ time: node.currentTime })),
-            ),
+            Stream.sync(() => Message.Progressed({ time: node.currentTime })),
+            Stream.map(Playback.stream(node), (event) => Message.Heard({ event })),
+            changes.pipe(Stream.filter(({ active }) => !active), Stream.tap(() => Effect.sync(() => node.pause())), Stream.as(Component.noop)),
             Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(Message.FailedLoad())),
         ],
         { concurrency: 'unbounded' },
@@ -51,20 +51,21 @@ const Listening = Mount.makeStream('AudioListening', {}, (node: HTMLAudioElement
 
 const AudioPlayer = Html.component({
     name: 'AudioPlayer',
-    props: Schema.Struct({ audio: MediaAsset.cases.audio, src: Schema.String, label: Schema.NonEmptyString }),
-    model: Schema.Struct({ ...Load.fields, revealed: Schema.Boolean, time: Schema.Finite, dragged: Schema.Option(Schema.Finite) }),
+    props: Schema.Struct({ id: Schema.optionalKey(Schema.NonEmptyString), audio: Schema.Struct(Struct.pick(MediaAsset.cases.audio.fields, ['duration', 'peaks'])), src: Schema.String, label: Schema.NonEmptyString, active: Schema.optionalKey(Schema.Boolean) }),
+    model: Schema.Struct({ ...LoadState.fields, revealed: Schema.Boolean, time: Schema.Finite, dragged: Schema.Option(Schema.Finite) }),
     message: Message,
+    events: Playback,
     reads: { locale: { provider: LocaleProvider, optional: true } },
 }).make({
-    init: () => ({ ...Load.initial, revealed: false, time: 0, dragged: Option.none() }),
-    onPropsChange: Load.reload(Struct.get('src')),
+    init: () => ({ ...LoadState.initial, revealed: false, time: 0, dragged: Option.none() }),
+    onPropsChange: LoadState.reload(Struct.get('src')),
     update: ($, message) =>
-        Message.matchOrElse(message, { Revealed: () => $.evolve({ revealed: true }), Progressed: ({ time }) => $.evolve({ time }), Dragged: ({ time }) => $.evolve({ dragged: Option.some(time) }), Sought: ({ time }) => $.evolve({ time, dragged: Option.none() }).run(Seek.make({ time })) }, (loading) =>
-            $.evolve(Load.next($.model, loading)),
+        Message.matchOrElse(message, { Revealed: () => $.evolve({ revealed: true }), Heard: ({ event }) => $.evolve(Playback.guards.Progressed(event) ? { time: event.time } : {}).emit(event), Progressed: ({ time }) => $.evolve({ time }), Dragged: ({ time }) => $.evolve({ dragged: Option.some(time) }), Sought: ({ time }) => $.evolve({ time, dragged: Option.none() }).run(Seek.make({ time })) }, (loading) =>
+            $.evolve(LoadState.next($.model, loading)),
         ),
     view: (h, model) => {
-        const { audio, src, label } = h.props;
-        const text = messages(h.reads.locale);
+        const { id, audio, src, label, active = true } = h.props;
+        const text = localization(h.reads.locale);
         const total = Duration.toSeconds(audio.duration);
         const time = Number.clamp(
             Option.getOrElse(model.dragged, () => model.time),
@@ -78,25 +79,25 @@ const AudioPlayer = Html.component({
                 onEmit: { Moved: ({ value }) => (typeof value === 'number' ? Message.Dragged({ time: value }) : undefined), Committed: ({ value }) => (typeof value === 'number' ? Message.Sought({ time: value }) : undefined) },
                 view: (slider) =>
                     slider
-                        .root(h.div.attrs({ dir: 'ltr', 'data-audio-waveform': '' }))
+                        .root(h.div.attrs({ dir: 'ltr', part: 'waveform AudioPlayer-waveform' }))
                         .children(
                             slider
                                 .control(slider.track(h.div))
                                 .children(
                                     h.svg.attrs({ viewBox: `0 0 ${audio.peaks.length} ${loudest}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' }).children(h.path.attrs({ d: outline(audio.peaks), 'data-audio-peaks': '' }), slider.indicator(h.path.attrs({ d: outline(audio.peaks), 'data-audio-played': '' }))),
-                                    slider.thumb({ element: h.div.attr('data-audio-playhead', ''), input: h.input.attrs({ 'aria-label': text.position, 'aria-valuetext': text.reached({ time, total }) }) }),
+                                    slider.thumb({ element: h.div.attr('part', 'playhead AudioPlayer-playhead'), input: h.input.attrs({ 'aria-label': text.position, 'aria-valuetext': text.reached({ time, total }) }) }),
                                 ),
                         ),
             });
-        return model.status === 'failed'
-            ? Load.failure(h, { kind: 'audio', href: src, extent: undefined, locale: h.reads.locale })
-            : h.div.attr('data-audio-player', '').children(
+        return model.status === 'error'
+            ? LoadState.failure(h, { kind: 'audio', name: label, href: src, extent: undefined, locale: h.reads.locale })
+            : h.div.attr('part', 'root AudioPlayer-root').children(
                   audio.peaks.length > 0 ? DirectionProvider(h, { key: 'timeline', props: { direction: 'ltr' }, view: waveform }) : undefined,
                   h.audio
                       .key(`${model.attempt}`)
                       .ref(Track)
-                      .attrs({ src, controls: '', preload: model.revealed ? 'metadata' : 'none', 'aria-label': label })
-                      .onMount(Listening()),
+                      .attrs({ id, src, controls: '', preload: model.revealed ? 'metadata' : 'none', 'aria-label': label })
+                      .onMount(AudioPlayback({ active })),
               );
     },
 });

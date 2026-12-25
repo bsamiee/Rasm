@@ -23,7 +23,7 @@ const still = (text: string) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const LightboxCases = Case.make(Slideshow, { gallery: { props: { items: [still('Courtyard facade'), still('South elevation'), still('Roof light')] } } } as const);
+const LightboxCases = Case.make(Slideshow, { gallery: { props: { items: [still('Courtyard facade'), still('South elevation'), still('Roof light')] } }, interrupted: { props: { items: [Picture.Still.make({ ...still('Courtyard facade'), src: 'https://pictures.test/purple' }), still('South elevation')] } } } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

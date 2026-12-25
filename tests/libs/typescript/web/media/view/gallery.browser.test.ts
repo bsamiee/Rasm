@@ -102,8 +102,8 @@ it.live(
 it.effect(
     'hydrates server-rendered tiles without replacing them',
     Effect.fnUntraced(function* () {
-        const { adopted } = yield* Ssr.ssr(Gallery, { items: [{ image: { mime: 'image/jpeg', width: 240, height: 160 }, src: 'data:,', sources: [], alt: Alt.cases.Described.make({ text: 'Courtyard facade' }) }], label: 'Project images', row: '160px', index: 0, viewer: { popupId: 'harbour', open: false } });
+        const { adopted } = yield* Ssr.ssr(Gallery, { items: [{ image: { mime: 'image/jpeg', width: 240, height: 160 }, src: 'data:,', sources: [], alt: Alt.cases.Described.make({ text: 'Courtyard facade' }) }], label: 'Project images', rowHeight: '160px', index: 0, viewer: { popupId: 'harbour', open: false } });
 
-        assert.include(adopted, '/MediaGallery');
+        assert.include(adopted, '/Gallery');
     }, Effect.provide(TestHost.layer())),
 );

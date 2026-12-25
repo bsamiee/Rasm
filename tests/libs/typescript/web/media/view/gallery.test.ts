@@ -15,7 +15,7 @@ const items = [still, { ...still, src: '/detail.jpg', alt: { _tag: 'Decorative' 
 
 it('names each tile by its picture or its place, and opens the one pressed', async () => {
     const emitted = await Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(Gallery, { items, label: 'Project images', row: '160px', index: 0 });
+        const play = yield* HtmlPlay.make(Gallery, { items, label: 'Project images', rowHeight: '160px', index: 0 });
         yield* play.expect(HtmlLocator.role('group', { name: 'Project images' })).toExist();
         const named = HtmlLocator.role('button', { name: 'Courtyard' });
         yield* play.click(named);

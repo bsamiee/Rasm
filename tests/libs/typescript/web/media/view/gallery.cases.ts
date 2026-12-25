@@ -28,7 +28,7 @@ const Album = Html.component({ name: 'Album', props: Schema.Struct({ items: Sche
                     .style({ inlineSize: '640px' })
                     .children(
                         h.button.style({ padding: '8px' }).children('Before'),
-                        Gallery(h, { key: 'gallery', props: { items, label: 'Harbour library', row: '120px', index, viewer: { popupId: 'harbour', open } }, onEmit: { Opened: (event) => Message.Opened(event) } }),
+                        Gallery(h, { key: 'gallery', props: { items, label: 'Harbour library', rowHeight: '120px', index, viewer: { popupId: 'harbour', open } }, onEmit: { Opened: (event) => Message.Opened(event) } }),
                         h.button.style({ padding: '8px' }).children('After'),
                         Lightbox(h, { key: 'lightbox', props: { items, index, open, label: 'Harbour library', popupId: 'harbour' }, onEmit: { Moved: (event) => Message.Moved(event), Closed: () => Message.Closed() } }),
                     ),
@@ -45,7 +45,7 @@ const locale = new Intl.Locale('en');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const GalleryCases = Case.make(Album, { album: { props: { items, locale } }, mirrored: { props: { items, locale: new Intl.Locale('fa') } }, unavailable: { props: { items: [Picture.Still.make({ ...items[0], src: 'data:image/png,' }), items[1]], locale } } } as const);
+const GalleryCases = Case.make(Album, { album: { props: { items, locale } }, mirrored: { props: { items, locale: new Intl.Locale('fa') } }, unavailable: { props: { items: [Picture.Still.make({ ...items[0], src: 'data:image/png,' }), items[1]], locale } }, interrupted: { props: { items: [Picture.Still.make({ ...items[0], src: 'https://pictures.test/purple' }), items[1]], locale } } } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

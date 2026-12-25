@@ -73,7 +73,7 @@ it('renders recovery controls for a failed picture and remounts after a retry; r
     scene
         .click(HtmlLocator.role('button', { name: 'Try again' }))
         .expect(Locator.tag('picture'))
-        .toHaveAttribute('data-status', 'pending');
+        .toHaveAttribute('data-status', 'loading');
 
     expect(scene.view).toMatchObject({ _tag: 'Element', tag: 'picture', elementKey: '1' });
 
@@ -84,7 +84,7 @@ it('renders recovery controls for a failed picture and remounts after a retry; r
 
     loaded.props({ ...picture, src: '/replacement.jpg' });
 
-    expect(loaded.current.model).toStrictEqual({ status: 'pending', attempt: 1 });
+    expect(loaded.current.model).toStrictEqual({ status: 'loading', attempt: 1 });
 });
 
 it.live(
