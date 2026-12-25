@@ -118,7 +118,8 @@ internal import Testing
     let rows: [(Overlay.Swipe, CGSize, LayoutDirection, Bool)] = [
         (.init(toward: .bottom, distance: 40), CGSize(width: 0, height: 39), .leftToRight, false), (.init(toward: .bottom, distance: 40), CGSize(width: 0, height: 40), .leftToRight, true),
         (.init(toward: .bottom, distance: 40), CGSize(width: 0, height: -40), .leftToRight, false), (.init(toward: .leading, distance: 30), CGSize(width: -30, height: 0), .leftToRight, true),
-        (.init(toward: .leading, distance: 30), CGSize(width: -30, height: 0), .rightToLeft, false), (.init(toward: [.top, .trailing], distance: 30), CGSize(width: 30, height: 0), .leftToRight, true)
+        (.init(toward: .leading, distance: 30), CGSize(width: -30, height: 0), .rightToLeft, false), (.init(toward: [.top, .trailing], distance: 30), CGSize(width: 30, height: 0), .leftToRight, true),
+        (.init(toward: .bottom, distance: 40), CGSize(width: 60, height: 50), .leftToRight, false), (.init(toward: [.top, .trailing], distance: 30), CGSize(width: 30, height: -30), .leftToRight, true)
     ]
     expectNoDifference(rows.map { swipe, translation, direction, _ in swipe.dismisses(at: translation, layoutDirection: direction) }, rows.map(\.3))
 }

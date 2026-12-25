@@ -176,11 +176,13 @@ extension Overlay {
         @Init(label: "toward") public var edges: Edge.Set
         public var distance: CGFloat = 44
         public var minimumDistance: CGFloat = 4
+        public var dominance: CGFloat = 1.15
 
         public func dismisses(at translation: CGSize, layoutDirection: LayoutDirection = .leftToRight) -> Bool {
             let trailing = layoutDirection == .rightToLeft ? -translation.width : translation.width
             let travel: [(Edge.Set, CGFloat)] = [(.top, -translation.height), (.bottom, translation.height), (.leading, -trailing), (.trailing, trailing)]
-            return travel.contains { edge, length in edges.contains(edge) && length >= distance }
+            let astray = travel.map { edge, length in edges.contains(edge) ? 0 : length }.max() ?? 0
+            return travel.contains { edge, length in edges.contains(edge) && length >= max(distance, astray * dominance) }
         }
     }
 }
