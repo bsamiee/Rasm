@@ -72,6 +72,7 @@ endif()
 add_library(rasm-bench-ledger ${ledger_kind} ledger.cpp)
 target_sources(rasm-bench-ledger PRIVATE FILE_SET private_headers TYPE HEADERS FILES trace.hpp PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES ledger.h)
 target_link_libraries(rasm-bench-ledger PRIVATE xxHash::xxhash)
+target_link_options(rasm-bench-ledger INTERFACE "$<$<PLATFORM_ID:Linux>:LINKER:-rpath,$ORIGIN/../${PROJECT_NAME}>" "$<$<PLATFORM_ID:Darwin>:LINKER:-rpath,@loader_path/../${PROJECT_NAME}>")
 
 # --- [RUNNER]
 
