@@ -102,7 +102,7 @@ strum        = { version = "0.28.0", features = ["derive"] }
 annotate-snippets = "0.12.18"
 anyhow            = "1.0.105"                                   # Error type nuts-rs reports, and erased-error lint cases read it
 sysexits          = "0.13.0"
-thiserror         = "2.0.21"
+thiserror         = "2.0.24"
 validated         = { version = "1.0.0", features = ["rayon"] }
 
 # --- [FILES]
