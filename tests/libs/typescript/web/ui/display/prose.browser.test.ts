@@ -47,3 +47,14 @@ it.effect(
         assert.deepStrictEqual(yield* Effect.promise(() => scanAccessibility(container)), []);
     }),
 );
+
+it.effect(
+    'keeps the addresses of headings apart that count by themselves, and names no table without titles',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(ProseCases.untitled);
+
+        assert.deepStrictEqual([...container.querySelectorAll('h2')].map(({ id }) => id), ['step', 'step-2', 'step-2-2']);
+        assert.deepStrictEqual([...container.querySelectorAll<HTMLElement>('[part~="scroller"]')].map(({ role, tabIndex, ariaLabel }) => ({ role, tabIndex, ariaLabel })), [{ role: null, tabIndex: 0, ariaLabel: null }]);
+        assert.deepStrictEqual(yield* Effect.promise(() => scanAccessibility(container)), []);
+    }),
+);
