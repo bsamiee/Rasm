@@ -2,17 +2,15 @@ public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@attached(extension, conformances: DomainError, names: named(aggregateCase), named(errorDomain), named(reason), named(errorDescription), named(recoverySuggestion), named(errorUserInfo))
+@attached(extension, conformances: DomainError, names: named(errors), named(errorDomain), named(reason), named(errorDescription), named(recoverySuggestion), named(errorUserInfo))
 public macro DomainError() = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
 
-public protocol DomainError: CustomNSError, Encodable, Equatable, LocalizedError, Sendable {
+public protocol DomainError: CustomNSError, Encodable, LocalizedError, Sendable {
     var reason: ErrorReason { get }
     var underlyingErrors: [any Error] { get }
 }
 
 extension DomainError {
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
-
     public var underlyingErrors: [any Error] { reason.underlyingErrors }
 
     public var foundationUserInfo: [String: Any] {

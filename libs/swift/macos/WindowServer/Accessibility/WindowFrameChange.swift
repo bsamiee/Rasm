@@ -65,7 +65,7 @@ extension ServerConnection {
                 case .failure(let error):
                     switch (error, restorationFailure) {
                     case (.readBack(.some(.rect(let frame))), _): frame
-                    case (_, let restore?): throw .aggregate([error, restore])
+                    case (_, let restore?): throw error.adding([restore])
                     case (_, nil): throw error
                     }
                 case .superseded, nil: throw .cancelled

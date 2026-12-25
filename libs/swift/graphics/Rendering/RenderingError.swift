@@ -8,7 +8,7 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum RenderingError: CancellableError {
+@CasePathable @DomainError public enum RenderingError: CancellableError, Equatable {
     case metal4Unsupported
     case unavailable(Resource)
     case creationFailed(Resource, NSError)

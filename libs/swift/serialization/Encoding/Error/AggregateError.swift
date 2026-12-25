@@ -1,8 +1,9 @@
-public import CasePaths
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol AggregateError: DomainError { static var aggregateCase: AnyCasePath<Self, [Self]> { get } }
+public protocol AggregateError: DomainError {
+    static func aggregate(_ errors: [Self]) -> Self
+    var errors: [Self] { get }
+}
 
 extension AggregateError {
     public init?(_ failures: [Self?]) {
@@ -10,11 +11,9 @@ extension AggregateError {
         switch errors.count {
         case 0: return nil
         case 1: self = errors[0]
-        default: self = Self.aggregateCase.embed(errors)
+        default: self = .aggregate(errors)
         }
     }
-
-    public var errors: [Self] { Self.aggregateCase.extract(from: self) ?? [self] }
 
     public func adding(_ others: [Self?]) -> Self { Self([self] + others) ?? self }
 

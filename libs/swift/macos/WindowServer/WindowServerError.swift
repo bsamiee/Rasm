@@ -46,7 +46,7 @@ public enum AccessibilityCall: Sendable {
     }
 }
 
-@CasePathable @DomainError public enum WindowServerError: AggregateError, CancellableError, ClassifyingError {
+@CasePathable @DomainError public enum WindowServerError: AggregateError, CancellableError, ClassifyingError, Equatable {
     case privacy(PrivacyError)
     case accessibility(AccessibilityStatus)
     case windowServer(GraphicsStatus)
@@ -60,6 +60,7 @@ public enum AccessibilityCall: Sendable {
     case notOpen
     case refused
     case readBack(AttributeValue.Scalar?)
+    case recoveryPending([Self])
     case aggregate([Self])
     case noSuchProcess
     case unresponsive(stall: Duration)
@@ -112,7 +113,8 @@ extension WindowServerError {
     package var isUnanswered: Bool {
         switch self {
         case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true
-        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .aggregate, .noSuchProcess, .noBackingStore, .cancelled:
+        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .recoveryPending, .aggregate, .noSuchProcess,
+            .noBackingStore, .cancelled:
             false
         }
     }

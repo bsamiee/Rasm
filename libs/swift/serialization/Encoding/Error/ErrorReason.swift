@@ -60,7 +60,7 @@ private func isEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
     func matches<Value: Equatable>(_ value: Value) -> Bool { rhs as? Value == value }
     return switch (lhs, rhs) {
     case (let value as any Equatable, _): matches(value)
-    case (let error as any Error, let other as any Error): (error as NSError).isEqual(other as NSError)
+    case (let error as any Error, let other as any Error): type(of: error) == type(of: other) && message(of: error) == message(of: other)
     case (let value?, let other?): parts(of: value).flatMap { parts in Encoding::parts(of: other).map { parts.values.elementsEqual($0.values, by: isEqual) } } ?? false
     case (nil, nil): true
     case (.some, nil), (nil, .some): false

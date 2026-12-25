@@ -3,7 +3,7 @@ public import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum TrackpadError {
+@CasePathable @DomainError public enum TrackpadError: Equatable {
     case unavailable
     case deviceNotFound(UInt64)
     case alreadyStreaming

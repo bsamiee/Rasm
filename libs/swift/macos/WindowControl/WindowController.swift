@@ -244,7 +244,7 @@ public actor WindowController: Service {
         case let open?: return open
         case nil:
             let live = try WindowControlError.catching { try WindowServerSession(stateDirectory: stateDirectory, hud: hud, clock: clock) }
-            do throws(WindowServerError) { _ = try live.parkRegistry.recoverPendingJournal() } catch .aggregate { logger.warning("Parked windows remain pending recovery", error: error) } catch {
+            do throws(WindowServerError) { _ = try live.parkRegistry.recoverPendingJournal() } catch .recoveryPending { logger.warning("Parked windows remain pending recovery", error: error) } catch {
                 throw WindowControlError.windowServer(error)
             }
             session = live
@@ -707,8 +707,7 @@ public actor WindowController: Service {
     // --- [DISPATCH]
 
     @discardableResult func dispatch(_ event: DesktopEvent) async -> [DesktopEffect] {
-        do throws(WindowControlError) { return try await lock.withLock { () async throws(WindowControlError) in try await apply(event).effects } } catch where error.is(\.cancelled) { return [] } catch
-        {
+        do throws(WindowControlError) { return try await lock.withLock { () async throws(WindowControlError) in try await apply(event).effects } } catch .cancelled { return [] } catch {
             logger.error("\(error)")
             return []
         }
@@ -1041,9 +1040,9 @@ public actor WindowController: Service {
                 case .superseded, nil: WindowServerError.cancelled
                 }
             } + receipt.failures
-        switch failures {
-        case []: return receipt.writes
-        default: throw WindowControlError.windowServer(.aggregate(failures))
+        switch WindowServerError(failures) {
+        case nil: return receipt.writes
+        case let failure?: throw WindowControlError.windowServer(failure)
         }
     }
 }

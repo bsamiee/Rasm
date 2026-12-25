@@ -11,6 +11,8 @@ internal import Testing
 
 private struct PlainFailure: LocalizedError { let errorDescription: String? }
 
+private struct CodedFailure: Error { let code: Int }
+
 private struct OtherFailure: LocalizedError { let errorDescription: String? }
 
 private struct DebuggedFailure: CustomNSError, LocalizedError {
@@ -31,7 +33,7 @@ private final class CountedText: CustomStringConvertible, Sendable {
     case texture(width: Int, height: Int)
 }
 
-@CasePathable @DomainError private enum SampleError: ClassifyingError {
+@CasePathable @DomainError private enum SampleError: ClassifyingError, Equatable {
     case notOnConsole
     case missingASCII
     case httpServerError
@@ -49,6 +51,8 @@ private final class CountedText: CustomStringConvertible, Sendable {
     case counted(CountedText)
     case caused(any Error)
     case cancelled
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
 
     init(classifying error: any Error) {
         self =
@@ -110,6 +114,7 @@ private let comparedErrors: [(SampleError, SampleError, Bool)] = [
     (.notOnConsole, .notOnConsole, true), (.notOnConsole, .cancelled, false), (.pair(1, "a"), .pair(1, "a"), true), (.pair(1, "a"), .pair(1, "b"), false), (.bounded(1, nil), .bounded(1, nil), true),
     (.bounded(1, nil), .bounded(nil, 1), false), (.titled(["a", "b"]), .titled(["b", "a"]), true), (.titled(["a, b"]), .titled(["a", "b"]), false),
     (.caused(NSError(domain: "Test", code: 1)), .caused(NSError(domain: "Test", code: 1)), true), (.caused(NSError(domain: "Test", code: 1)), .caused(NSError(domain: "Test", code: 2)), false),
+    (.caused(CodedFailure(code: 1)), .caused(CodedFailure(code: 2)), false), (.caused(CodedFailure(code: 1)), .caused(CodedFailure(code: 1)), true),
     (.caused(PlainFailure(errorDescription: "offline")), .caused(OtherFailure(errorDescription: "offline")), false), (.caused(SampleError.pair(1, "a")), .caused(SampleError.pair(1, "a")), true)
 ]
 

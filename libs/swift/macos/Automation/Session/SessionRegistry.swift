@@ -414,7 +414,7 @@ public actor SessionRegistry {
         return switch (held.value, held.released) {
         case (.success(let instance), nil): instance
         case (.failure(let failure), nil), (.success, let failure?): throw failure
-        case (.failure(let failure), let released?): throw .aggregate([failure, released])
+        case (.failure(let failure), let released?): throw failure.adding([released])
         }
     }
 

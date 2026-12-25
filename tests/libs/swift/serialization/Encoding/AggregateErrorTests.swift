@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-@CasePathable @DomainError private enum FormError: AggregateError {
+@CasePathable @DomainError private enum FormError: AggregateError, Equatable {
     case refused(field: Int)
     case unreleased
     case aggregate([Self])

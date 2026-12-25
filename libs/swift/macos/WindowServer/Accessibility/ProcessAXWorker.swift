@@ -272,8 +272,8 @@ package final class ProcessAXWorker: Sendable {
         switch error {
         case .unresponsive: .failed(1)
         case .unanswered, .unansweredMayHaveRun: elapsed >= policy.messagingTimeout / 2 || (try? measuredStall()) != nil ? .failed(1) : .ignored
-        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .aggregate, .noSuchProcess, .circuitOpen,
-            .noBackingStore, .cancelled:
+        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .recoveryPending, .aggregate, .noSuchProcess,
+            .circuitOpen, .noBackingStore, .cancelled:
             .ignored
         }
     }

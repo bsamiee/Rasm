@@ -429,7 +429,7 @@ extension ApplicationSession {
             }
         let value: Result<Value, AutomationError> =
             switch (attempted, frames) {
-            case (.failure(let failure), .failure(let streamFailure)): .failure(.aggregate([failure, streamFailure]))
+            case (.failure(let failure), .failure(let streamFailure)): .failure(failure.adding([streamFailure]))
             case (let outcome?, _): outcome
             case (nil, .failure(let failure)): .failure(failure)
             case (nil, .success): .failure(.absent)

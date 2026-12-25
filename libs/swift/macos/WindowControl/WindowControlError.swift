@@ -55,7 +55,7 @@ public enum QueryParameter: String, CaseIterable, Codable, Hashable, Sendable {
     case width
 }
 
-@CasePathable @DomainError public enum WindowControlError: AggregateError, CancellableError, ClassifyingError {
+@CasePathable @DomainError public enum WindowControlError: AggregateError, CancellableError, ClassifyingError, Equatable {
     case windowServer(WindowServerError)
     case desktop(DesktopError)
     case application(ApplicationError)
@@ -82,6 +82,8 @@ public enum QueryParameter: String, CaseIterable, Codable, Hashable, Sendable {
     case statePersistenceFailed(path: FilePath, cause: NSError)
     case windowNotFound
     case aggregate([Self])
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
 
     public init(classifying error: any Error) {
         self =

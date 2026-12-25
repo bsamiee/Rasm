@@ -125,7 +125,7 @@ struct JSONLineTests {
 
     @Test func refusesAnEncoderThatSplitsLines() {
         let failure = #expect(throws: CodingError.self) { try JSONEncoder(outputFormatting: .prettyPrinted).encodeLine([1]) }
-        expectNoDifference(failure, .prettyPrinted)
+        #expect(failure?.prettyPrinted != nil)
     }
 
     @Test(
@@ -135,7 +135,7 @@ struct JSONLineTests {
         ] as [([UInt8], CodingError)]) func refusesALineThatIsNotOneValue(line: [UInt8], expected: CodingError)
     {
         let failure = #expect(throws: CodingError.self) { try JSONDecoder().decodeLine([Int].self, from: Data(line)) }
-        expectNoDifference(failure, expected)
+        expectNoDifference(failure?.reason, expected.reason)
     }
 
     @Test func refusesInvalidUTF8InAFieldTheModelIgnores() {
@@ -163,6 +163,6 @@ struct JSONLinesTests {
         let count = try await JSONLines.chunks(source, maxBytes: 4).reduce(0) { count, _ in count + 1 }
         expectNoDifference(count, 1)
         let failure = await #expect(throws: CodingError.self) { _ = try await JSONLines.chunks(source, maxBytes: 3).reduce(0) { count, _ in count + 1 } }
-        expectNoDifference(failure, .lineOverflow(limit: 3))
+        expectNoDifference(failure?.lineOverflow, 3)
     }
 }

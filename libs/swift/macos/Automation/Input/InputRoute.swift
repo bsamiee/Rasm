@@ -197,7 +197,7 @@ extension InputRoute {
         let beforeTransient: Set<CGWindowID>? = opened.map { _ in transients() }
         try AutomationError.checkCancellation()
         switch opened.flatMap({ activation in activateWindow(activation, true).map { error in (activation, error) } }) {
-        case (let activation, let error)?: throw .aggregate([AutomationError.unansweredMayHaveRun, error] + [activateWindow(activation, false)].compactMap(\.self))
+        case (let activation, let error)?: throw AutomationError.unansweredMayHaveRun.adding([error, activateWindow(activation, false)])
         case nil: ()
         }
         let promoted: Result<AutomationError?, AutomationError> = await Result { () async throws(AutomationError) in

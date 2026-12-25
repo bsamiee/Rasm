@@ -343,15 +343,10 @@ public final class UnmanagedSpaceRegistry: Sendable {
             try release(in: &state, affected: affected)
             return nil
         }
-        let failures = (results + [cleanup]).compactMap { outcome -> WindowServerError? in
-            switch outcome {
-            case .failure(let error): error
-            case .success: nil
-            }
-        }
+        let failures = (results + [cleanup]).flatMap { outcome in outcome[case: \.failure]?.errors ?? [] }
         return switch failures {
         case []: results.compactMap { $0[case: \.success].flatMap(\.self) }
-        default: throw .aggregate(failures)
+        default: throw .recoveryPending(failures)
         }
     }
 
@@ -456,9 +451,9 @@ public final class UnmanagedSpaceRegistry: Sendable {
                 return nil
             } catch { return error }
         }
-        switch failures {
-        case []: ()
-        case let errors: throw .aggregate(errors)
+        switch WindowServerError(failures) {
+        case nil: ()
+        case let failure?: throw failure
         }
     }
 

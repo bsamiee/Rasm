@@ -5,7 +5,7 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum PrivacyError {
+@CasePathable @DomainError public enum PrivacyError: Equatable {
     case denied(Permission.Denial)
     case notificationUnavailable(Permission)
     case host(HostError)

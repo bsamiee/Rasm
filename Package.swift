@@ -240,7 +240,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
                 "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
-            ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), Suite(["Desktop", "AsyncAlgorithms", "Tagged"], metal: ["Encoding", "Rendering"])
+            ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), Suite(["Desktop", "AsyncAlgorithms", "CasePathsCore", "Tagged"], metal: ["Encoding", "Rendering"])
     ),
 
     // --- [NETWORK]

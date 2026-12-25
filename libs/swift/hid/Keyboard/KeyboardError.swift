@@ -5,7 +5,7 @@ public import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum KeyboardError {
+@CasePathable @DomainError public enum KeyboardError: Equatable {
     case unmapped(KeyChord)
     case symbolicHotKeys(OSStatus)
     case eventHandler(OSStatus)

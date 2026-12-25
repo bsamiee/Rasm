@@ -27,7 +27,7 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
     public var description: String { title ?? kind.rawValue }
 }
 
-@CasePathable @DomainError public enum AutomationError: AggregateError, CancellableError, ClassifyingError {
+@CasePathable @DomainError public enum AutomationError: AggregateError, CancellableError, ClassifyingError, Equatable {
     case privacy(PrivacyError)
     case alreadyRunning
     case outsideClaim
@@ -104,6 +104,8 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
         }
     }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
+
     public init(classifying error: any Error) {
         self =
             switch error {
@@ -165,7 +167,7 @@ extension AutomationError {
             case .notOpen: .notOpen(nearest: nil)
             case .refused: .refused
             case .readBack(let value): .readBack(value)
-            case .aggregate(let errors): .aggregate(errors.map { error in Self(error) })
+            case .aggregate(let errors), .recoveryPending(let errors): .aggregate(errors.map { error in Self(error) })
             case .noSuchProcess: .system(.noSuchProcess)
             case .noBackingStore: .noBackingStore
             case .cancelled: .cancelled

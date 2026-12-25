@@ -1,5 +1,6 @@
 internal import AppKit
 internal import AsyncAlgorithms
+internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
@@ -303,7 +304,8 @@ struct ServerAndSpaceTests {
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
 
         spaceDouble.state.withLock { current in current.moveStatus = .cannotComplete }
-        #expect(throws: WindowServerError.self) { try registry.recoverPendingJournal() }
+        let refusal = #expect(throws: WindowServerError.self) { try registry.recoverPendingJournal() }
+        #expect(refusal?.is(\.recoveryPending) == true)
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
         expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [])
 

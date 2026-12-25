@@ -3,7 +3,7 @@ public import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum ColorError {
+@CasePathable @DomainError public enum ColorError: Equatable {
     case unverified([SolvedColorScheme.Finding])
     case invalidHex(String)
 

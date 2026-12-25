@@ -24,7 +24,7 @@ struct HexTests {
     @Test(arguments: [("0", .oddLength(1)), ("0g", .unexpectedByte(UInt8(ascii: "g"), offset: 1)), ("\u{FF21}\u{FF22}", .unexpectedByte(0xEF, offset: 0))] as [(String, CodingError)])
     func refusesTextThatIsNotHex(text: String, expected: CodingError) {
         let failure = #expect(throws: CodingError.self) { try [UInt8](hexEncoded: text) }
-        expectNoDifference(failure, expected)
+        expectNoDifference(failure?.reason, expected.reason)
     }
 }
 

@@ -469,10 +469,9 @@ package struct WindowCaptureSource: Sendable {
             case .success: teardown
             case .failure(let error): [error] + teardown.filter { $0 != error }
             }
-        return switch (failures.first, failures.count) {
-        case (nil, _): try result.get()
-        case (let failure?, 1): throw failure
-        case (.some, _): throw .aggregate(failures)
+        return switch WindowServerError(failures) {
+        case nil: try result.get()
+        case let failure?: throw failure
         }
     }
 

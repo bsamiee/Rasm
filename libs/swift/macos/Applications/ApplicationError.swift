@@ -13,7 +13,7 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable @DomainError public enum ApplicationError: AggregateError, CancellableError, ClassifyingError {
+@CasePathable @DomainError public enum ApplicationError: AggregateError, CancellableError, ClassifyingError, Equatable {
     case absent
     case alreadyRunning
     case notRunning
@@ -51,6 +51,8 @@ public import System
         default: underlyingRecoverySuggestion
         }
     }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.reason == rhs.reason }
 
     public init(classifying error: any Error) {
         let native = error as NSError

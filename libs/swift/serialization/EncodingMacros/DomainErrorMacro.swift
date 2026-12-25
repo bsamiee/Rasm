@@ -19,12 +19,12 @@ public struct DomainErrorMacro: ExtensionMacro, Sendable {
             "errorDomain": "static var errorDomain: Swift::String { \(domain) }", "reason": "var reason: Encoding::ErrorReason { \(target.reasonSwitch) }",
             "errorDescription": "var errorDescription: Swift::String? { reason.description }", "recoverySuggestion": "var recoverySuggestion: Swift::String? { underlyingRecoverySuggestion }",
             "errorUserInfo": "var errorUserInfo: [Swift::String: Any] { foundationUserInfo }",
-            "aggregateCase": "static var aggregateCase: CasePaths.AnyCasePath<Self, [Self]> { allCasePaths.aggregate }"
+            "errors": "var errors: [Self] {\nswitch self {\ncase .aggregate(let errors): errors\ndefault: [self]\n}\n}"
         ]
         let holdsAggregate = target.cases.contains { $0.name == "aggregate" }
         return extensionDeclaration(
             of: type, conformingTo: protocols.isEmpty ? [] : ["Encoding::DomainError"],
-            members.filter { !target.properties.contains($0.key) && ($0.key != "aggregateCase" || holdsAggregate) }.map { target.access + $0.value })
+            members.filter { !target.properties.contains($0.key) && ($0.key != "errors" || holdsAggregate) }.map { target.access + $0.value })
     }
 }
 
