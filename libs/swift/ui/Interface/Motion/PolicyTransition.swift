@@ -31,14 +31,8 @@ public struct SlideTransition: Transition, Sendable {
 
     public func body(content: Content, phase: TransitionPhase) -> some View {
         let distance = distance ?? themeDistance
-        let outward: CGSize =
-            switch edge {
-            case .top: CGSize(width: 0, height: -distance)
-            case .bottom: CGSize(width: 0, height: distance)
-            case .leading: CGSize(width: -distance, height: 0)
-            case .trailing: CGSize(width: distance, height: 0)
-            }
-        content.offset(phase.isIdentity ? .zero : outward)
+        let travel = phase.isIdentity ? 0 : distance
+        content.offset(x: edge.outwardNormal.dx * travel, y: edge.outwardNormal.dy * travel)
     }
 }
 

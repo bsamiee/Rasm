@@ -179,8 +179,10 @@ extension Overlay {
         public var dominance: CGFloat = 1.15
 
         public func dismisses(at translation: CGSize, layoutDirection: LayoutDirection = .leftToRight) -> Bool {
-            let trailing = layoutDirection == .rightToLeft ? -translation.width : translation.width
-            let travel: [(Edge.Set, CGFloat)] = [(.top, -translation.height), (.bottom, translation.height), (.leading, -trailing), (.trailing, trailing)]
+            let travel: [(Edge.Set, CGFloat)] = Edge.allCases.map { edge in
+                let normal = edge.physical(in: layoutDirection).outwardNormal
+                return (Edge.Set(edge), translation.width * normal.dx + translation.height * normal.dy)
+            }
             let astray = travel.map { edge, length in edges.contains(edge) ? 0 : length }.max() ?? 0
             return travel.contains { edge, length in edges.contains(edge) && length >= max(distance, astray * dominance) }
         }

@@ -239,27 +239,6 @@ extension CGVector {
     }
 }
 
-extension Edge {
-    var outwardNormal: CGVector {
-        switch self {
-        case .leading: CGVector(dx: -1, dy: 0)
-        case .trailing: CGVector(dx: 1, dy: 0)
-        case .top: CGVector(dx: 0, dy: -1)
-        case .bottom: CGVector(dx: 0, dy: 1)
-        }
-    }
-
-    var isHorizontal: Bool { self == .leading || self == .trailing }
-
-    func physical(in direction: LayoutDirection) -> Self {
-        switch (direction, self) {
-        case (.rightToLeft, .leading): .trailing
-        case (.rightToLeft, .trailing): .leading
-        default: self
-        }
-    }
-}
-
 public enum GraphPortLayout: Sendable {
     public static func resolve<ID: Hashable & Sendable, Kind: Hashable & Sendable>(
         ports: [GraphPort<ID, Kind>], in nodeBounds: CGRect, layoutDirection: LayoutDirection = .leftToRight, overrides: [ID: GraphPortGeometry] = [:]

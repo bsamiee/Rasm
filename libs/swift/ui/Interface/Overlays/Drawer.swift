@@ -212,14 +212,16 @@ public struct Drawer<Content: View>: View {
         let sign: CGFloat
 
         init(edge: Edge, direction: LayoutDirection) {
-            let projection: (Bool, CGRectEdge, CGFloat) =
+            let normal = edge.physical(in: direction).outwardNormal
+            isVertical = !edge.isHorizontal
+            gripEdge =
                 switch edge {
-                case .top: (true, .maxYEdge, -1)
-                case .bottom: (true, .minYEdge, 1)
-                case .leading: (false, .maxXEdge, direction == .rightToLeft ? 1 : -1)
-                case .trailing: (false, .minXEdge, direction == .rightToLeft ? -1 : 1)
+                case .top: .maxYEdge
+                case .bottom: .minYEdge
+                case .leading: .maxXEdge
+                case .trailing: .minXEdge
                 }
-            (isVertical, gripEdge, sign) = projection
+            sign = normal.dx + normal.dy
         }
 
         var wheelAxis: Axis { isVertical ? .vertical : .horizontal }

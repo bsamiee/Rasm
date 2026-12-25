@@ -112,23 +112,6 @@ public enum PanelPlacement: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Edge {
-    fileprivate var opposite: Self {
-        switch self {
-        case .bottom: .top
-        case .top: .bottom
-        case .leading: .trailing
-        case .trailing: .leading
-        }
-    }
-
-    fileprivate func physical(in direction: LayoutDirection) -> Self {
-        switch (self, direction) {
-        case (.leading, .rightToLeft): .trailing
-        case (.trailing, .rightToLeft): .leading
-        default: self
-        }
-    }
-
     fileprivate func candidateFrame(anchorRect: CGRect, size: CGSize, alignment: UnitPoint, margin: CGFloat) -> CGRect {
         let x = anchorRect.minX + (anchorRect.width - size.width) * alignment.x
         let y = anchorRect.minY + (anchorRect.height - size.height) * (1 - alignment.y)

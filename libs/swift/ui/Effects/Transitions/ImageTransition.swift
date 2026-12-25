@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -269,13 +270,8 @@ public enum ImageTransition: Equatable, Sendable {
         return switch self {
         case .liquidWipe(let edge, let amplitude, let refraction, let feather, let meniscus, let frequency, let seed):
             {
-                let flow: SIMD2<Float> =
-                    switch edge {
-                    case .bottom: SIMD2(0, -1)
-                    case .top: SIMD2(0, 1)
-                    case .leading: SIMD2(direction, 0)
-                    case .trailing: SIMD2(-direction, 0)
-                    }
+                let inward = edge.opposite.physical(in: context.isRTL ? .rightToLeft : .leftToRight).outwardNormal
+                let flow = SIMD2(Float(inward.dx), Float(inward.dy))
                 let length = flow.y == 0 ? size.width : size.height
                 let band = meniscus.fraction(of: length)
                 let reach = band > 0 ? positive(refraction) : 0
