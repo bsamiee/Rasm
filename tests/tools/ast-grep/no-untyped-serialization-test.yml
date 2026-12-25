@@ -1,0 +1,7 @@
+id: no-untyped-serialization
+valid:
+    - 'let entry = try PropertyListDecoder().decode(Entry.self, from: data)'
+    - 'let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)'
+invalid:
+    - 'let tree = try JSONSerialization.jsonObject(with: data)'
+    - 'let tree = try PropertyListSerialization.propertyList(from: data, format: nil)'

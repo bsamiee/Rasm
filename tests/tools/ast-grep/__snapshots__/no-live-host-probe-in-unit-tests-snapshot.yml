@@ -22,6 +22,24 @@ snapshots:
       style: secondary
       start: 0
       end: 71
+  "import Testing; @Test func ends() async { await #expect(processExitsWith: .success) { NSApplication.shared.activate() } }":
+    labels:
+    - source: NSApplication.shared
+      style: primary
+      start: 86
+      end: 106
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: "import Testing; @Test func ends() async { await #expect(processExitsWith: .success) { NSApplication.shared.activate() } }"
+      style: secondary
+      start: 0
+      end: 121
   "import Testing; @Test func pastes() { NSPasteboard.general.clearContents() }":
     labels:
     - source: NSPasteboard.general
@@ -118,3 +136,21 @@ snapshots:
       style: secondary
       start: 0
       end: 85
+  "import Testing; @Test func waits() async throws { try await Task.sleep(for: .seconds(1)) }":
+    labels:
+    - source: Task.sleep
+      style: primary
+      start: 60
+      end: 70
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: "import Testing; @Test func waits() async throws { try await Task.sleep(for: .seconds(1)) }"
+      style: secondary
+      start: 0
+      end: 90

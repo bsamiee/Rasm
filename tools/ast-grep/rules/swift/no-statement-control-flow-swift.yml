@@ -35,6 +35,10 @@ utils:
         all:
             - not: { has: { stopBy: { matches: swift-function-scope }, kind: 'assignment, control_transfer_statement' } }
             - inside: { stopBy: { matches: swift-function-scope }, kind: 'function_declaration, property_declaration', has: { kind: modifiers, has: { kind: attribute, regex: '^@(\w+(\.|::))?\w*Builder\b' } } }
+    fed-back:
+        all:
+            - has: { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: target, pattern: $SOURCE } } }
+            - has: { kind: statements, has: { stopBy: end, kind: call_expression, has: { nthChild: 1, kind: navigation_expression, has: { field: target, pattern: $SOURCE } } } }
 rule:
     any:
         - kind: if_statement
@@ -57,7 +61,7 @@ rule:
                         - has: { kind: statements, has: { kind: try_expression, has: { kind: await_expression } } }
                         - not: { has: { field: collection, any: [{ kind: array_type }, { kind: array_literal, not: { has: { regex: '^,$' } } }] } }
         - kind: while_statement
-          not: { has: { any: [{ kind: await_expression }, { kind: try_expression, has: { kind: await_expression } }] } }
+          not: { any: [{ has: { kind: await_expression } }, { has: { kind: value_binding_pattern }, any: [{ has: { kind: try_expression } }, { matches: fed-back }] }, { has: { kind: try_expression, has: { kind: await_expression } } }] }
         - kind: switch_statement
           has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
           not: { any: [{ matches: value-expression }, { matches: built-content }, { has: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break|return)[\t-\r ]*$' } } }] }

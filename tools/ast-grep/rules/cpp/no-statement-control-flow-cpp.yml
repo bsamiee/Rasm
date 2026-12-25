@@ -18,6 +18,7 @@ utils:
                 stopBy: &function { kind: 'function_definition, lambda_expression' }
                 all: [*function]
                 has: { field: declarator, has: { stopBy: end, kind: parameter_declaration, has: { field: declarator, any: [{ pattern: $STEP }, { has: { stopBy: end, kind: identifier, pattern: $STEP } }] } } }
+    c-function: { inside: { stopBy: end, kind: linkage_specification, has: { field: value, regex: '^"C"$' }, inside: { kind: preproc_ifdef, has: { field: name, regex: '^__cplusplus$' } } } }
     enumerator-match:
         kind: switch_statement
         has: { field: body, has: { kind: case_statement }, not: { has: { kind: case_statement, any: [{ has: { pattern: default } }, { matches: open-case }] } } }
@@ -62,7 +63,7 @@ rule:
     pattern: $$STATEMENT
     any:
         - kind: if_statement, switch_statement, for_statement, for_range_loop, while_statement, do_statement
-          not: { any: [{ matches: availability-test }, { matches: worklist }, { matches: enumerator-match }, { matches: tail-guard }] }
+          not: { any: [{ matches: availability-test }, { matches: worklist }, { matches: enumerator-match }, { matches: tail-guard }, { matches: c-function }] }
         - matches: recovered-keyword
         - kind: conditional_expression
           has: { regex: '^(?:void(?:\(\)|\{\})|\(void\)[\t ]*0|static_cast<void>\(0\))$' }

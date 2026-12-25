@@ -10,7 +10,10 @@ utils:
 rule:
     pattern: $PROBE
     inside: { stopBy: end, kind: source_file, has: { kind: import_declaration, has: { kind: identifier, regex: '^Testing$' } } }
-    not: { inside: { kind: call_expression, stopBy: end, has: { nthChild: 1, regex: '^\.(enabled|disabled)$' } } }
+    not:
+        any:
+            - inside: { kind: call_expression, stopBy: end, has: { nthChild: 1, regex: '^\.(enabled|disabled)$' } }
+            - { kind: navigation_expression, regex: '\.sleep$', inside: { stopBy: end, kind: macro_invocation, has: { kind: call_suffix, has: { kind: value_arguments, regex: '^\([\t-\r ]*processExitsWith:' } } } }
     any:
         - kind: call_expression
           has:
