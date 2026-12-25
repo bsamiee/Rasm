@@ -2,8 +2,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
 import type { PlaywrightTestConfig } from '@playwright/test';
 import plugin from '@rasm/nx-playwright';
-import { clean } from '@rasm/nx/executors/clean/executor';
-import { runCommands } from '@rasm/nx/executors/run/executor';
+import { cleanExecutor } from '@rasm/nx/executors/clean/executor';
+import { runExecutor } from '@rasm/nx/executors/run/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Formatter, Order, Predicate, Record, Struct } from 'effect';
 import { expect, vi } from 'vitest';
@@ -11,7 +11,7 @@ import { test } from '#/playwright-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const run = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) => workspace.execute(runCommands, task);
+const run = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) => workspace.execute(runExecutor, task);
 const contents = (workspace: Workspace, files: Iterable<string>) => [...files].toSorted(Order.String).map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')] as const);
 const pngs = (files: Iterable<string>) => [...files].filter((file) => file.endsWith('.png'));
 
@@ -123,14 +123,14 @@ test.concurrent.for([
 
     await expect(run(workspace, task)).resolves.toMatchObject({ success: true });
 
-    const written = workspace.files('node_modules').difference(before);
+    const writtenFiles = workspace.files('node_modules').difference(before);
 
     expect([
         Array.intersection(
             writes,
-            [...written].map((file) => basename(file)),
+            [...writtenFiles].map((file) => basename(file)),
         ),
-        [...written.difference(workspace.cached(task))],
+        [...writtenFiles.difference(workspace.cached(task))],
     ]).toStrictEqual([writes, []]);
 });
 
@@ -151,12 +151,12 @@ test.concurrent('keeps the transform cache a passing run wrote under a plain cle
     const cached = () => (existsSync(cache) ? readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length : 0);
     workspace.committed();
     await run(workspace, { graph, project: 'e2e', target: 'test' });
-    const written = cached();
-    await workspace.execute(clean, { graph, project: 'e2e', target: 'clean' });
-    const kept = cached();
-    await workspace.execute(clean, { graph, project: 'e2e', target: 'clean', configuration: 'cache' });
+    const cachedAfterRun = cached();
+    await workspace.execute(cleanExecutor, { graph, project: 'e2e', target: 'clean' });
+    const cachedAfterClean = cached();
+    await workspace.execute(cleanExecutor, { graph, project: 'e2e', target: 'clean', configuration: 'cache' });
 
-    expect([written > 0, kept === written, cached()]).toStrictEqual([true, true, 0]);
+    expect([cachedAfterRun > 0, cachedAfterClean === cachedAfterRun, cached()]).toStrictEqual([true, true, 0]);
 });
 
 test.concurrent('packs the images of the projects whose outputDir sits under outputPath alone, which test neither runs nor caches, and leaves the files test wrote as they were', async ({ workspace }) => {
