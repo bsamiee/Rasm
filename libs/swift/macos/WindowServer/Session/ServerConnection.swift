@@ -656,7 +656,7 @@ enum SkyLightRegistry {
     static func stageManagerWindows(on connection: Int32) -> [CGRect] {
         let windowManager = processes(of: "com.apple.WindowManager")
         let records = windowManager.isEmpty ? [] : windows([], reading: .onscreen, on: connection) ?? []
-        return records.filter { record in windowManager.contains(record.ownerPID) && record.alpha > 0 && !record.tags.contains(.hidden) }.map(\.bounds)
+        return records.filter { record in windowManager.contains(record.ownerPID) && record.alpha > 0 }.map(\.bounds)
     }
 
     static func exposeShieldVisible(on connection: Int32) -> Bool {
