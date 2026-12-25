@@ -160,18 +160,20 @@ const flowDiagram = <Row extends object>(
                 const mirrored = layout.typography?.direction === 'rtl';
                 const mirrorX = (x: number) => (mirrored ? 2 * chart.x + chart.width - x : x);
                 const arranged = (stops: readonly Stop[], links: readonly (Band<Row> & { readonly source: string; readonly target: string })[], aligned: typeof align, extent: { readonly left: number; readonly right: number; readonly bottom: number }, padding: number) =>
-                    sankey<Stop, Band<Row>>()
-                        .nodeId(({ key }) => key)
-                        .nodeAlign(aligned)
-                        .nodeSort(nodeSort)
-                        .linkSort(linkSort)
-                        .nodeWidth(nodeWidth)
-                        .nodePadding(padding)
-                        .iterations(iterations)
-                        .extent([
-                            [chart.x + extent.left, chart.y],
-                            [chart.x + chart.width - extent.right, chart.y + chart.height - extent.bottom],
-                        ])({ nodes: stops.map((stop) => ({ ...stop })), links: links.map((link) => ({ ...link, value: link.part.value })) });
+                    stops.length === 0
+                        ? { nodes: [], links: [] }
+                        : sankey<Stop, Band<Row>>()
+                              .nodeId(({ key }) => key)
+                              .nodeAlign(aligned)
+                              .nodeSort(nodeSort)
+                              .linkSort(linkSort)
+                              .nodeWidth(nodeWidth)
+                              .nodePadding(padding)
+                              .iterations(iterations)
+                              .extent([
+                                  [chart.x + extent.left, chart.y],
+                                  [chart.x + chart.width - extent.right, chart.y + chart.height - extent.bottom],
+                              ])({ nodes: stops.map((stop) => ({ ...stop })), links: links.map((link) => ({ ...link, value: link.part.value })) });
                 const own = nodes.map(({ key, value: total }) => ({ key, fixedValue: total }));
                 const onward = [...forward];
                 const first = arranged(

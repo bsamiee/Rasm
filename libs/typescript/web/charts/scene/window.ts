@@ -2,6 +2,10 @@ import type { ChartContinuousDomain, ChartPoint, ChartPositionScaleOptions, Char
 import { Array, Equal, Function, Match, Number, Option, Predicate, Record, Struct } from 'effect';
 import type { ChartInspection } from '#/inspection';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const EDGE = 0.5;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Axis = 'x' | 'y';
@@ -18,6 +22,11 @@ class ChartWindow {
     readonly #scene: Pick<ChartScene, 'chart' | 'points' | 'scales'>;
 
     readonly #places = Function.memoize((scale: ResolvedScale) => Array.sortWith(scale.domain, (value) => scale.map(value), Number.Order));
+
+    readonly fit = Function.memoize((window: Interval): Interval => {
+        const fitted = this.#mapAxes(window, 'xy', (scale, axis) => Option.flatMap(Option.fromUndefinedOr(window[axis]), (interval) => this.#overlap(scale, axis, interval)));
+        return Equal.equals(fitted, window) ? window : fitted;
+    });
 
     constructor(scene: Pick<ChartScene, 'chart' | 'points' | 'scales'>) {
         this.#scene = scene;
@@ -80,6 +89,21 @@ class ChartWindow {
 
     #least(scale: ResolvedScale, axis: Axis): number {
         return scale.invert === undefined ? this.#step(scale, axis) : 2 * closest(this.#scene.points.map((point) => point[axis]));
+    }
+
+    #overlap({ domain, invert, map, ...scale }: ResolvedScale, axis: Axis, [from, to]: readonly [ChartValue, ChartValue]): Option.Option<readonly [ChartValue, ChartValue]> {
+        const [low, high] = this.#whole(axis);
+        const isKnown = (value: ChartValue) => (invert === undefined ? domain.some((entry) => Equal.equals(entry, value)) : globalThis.Number.isFinite(map(value)));
+        const clampToPlot = (value: ChartValue) => Number.clamp(map(value), { minimum: low, maximum: high });
+        const isPast = (value: ChartValue) => Math.abs(map(value) - clampToPlot(value)) > EDGE;
+        const isLost = invert === undefined ? !isKnown(from) && !isKnown(to) : !isKnown(from) || !isKnown(to) || ((isPast(from) || isPast(to)) && Math.abs(clampToPlot(from) - clampToPlot(to)) < this.#least({ ...scale, domain, invert, map }, axis));
+        const nearest = (value: ChartValue, edge: ChartValue | undefined) =>
+            Match.value({ isKnown: isKnown(value), invert }).pipe(
+                Match.when({ invert: Match.defined }, ({ invert: read }) => (isPast(value) ? read(clampToPlot(value)) : value)),
+                Match.when({ isKnown: true }, () => value),
+                Match.orElse(() => edge),
+            );
+        return isLost ? Option.none() : Option.all([Option.fromUndefinedOr(nearest(from, domain[0])), Option.fromUndefinedOr(nearest(to, domain.at(-1)))]);
     }
 
     #span(scale: ResolvedScale, axis: Axis, window: Interval): readonly [number, number] {

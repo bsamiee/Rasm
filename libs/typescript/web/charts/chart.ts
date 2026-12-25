@@ -207,11 +207,15 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
     );
     const unbounded = Function.memoize((environment: Environment) => ({ ...environment, markBudget: Number.Number.POSITIVE_INFINITY }));
     const compiledFor = ({ props, model, reads }: { readonly props: typeof Props.Type; readonly model: typeof Model.Type; readonly reads: { readonly environment: Environment } }) => {
-        const { window = model.window } = props;
+        const { window: requestedWindow = model.window } = props;
         const compileOf = compile(model.vector ? unbounded(reads.environment) : reads.environment);
         const { whole, range, drawWindow } = compileOf(Option.getOrElse(model.pausedData, () => props.data))(model.layout)(model.live)(props.hidden);
+        const window = range.fit(requestedWindow);
         const compiled = drawWindow(window);
-        const leaving = Option.map(model.leaving, ({ rows, hidden }) => compileOf(rows)(model.layout)(model.live)(hidden).drawWindow(window));
+        const leaving = Option.map(model.leaving, ({ rows, hidden }) => {
+            const previous = compileOf(rows)(model.layout)(model.live)(hidden);
+            return previous.drawWindow(previous.range.fit(requestedWindow));
+        });
         const target = props.inspected === undefined ? model.inspected : props.inspected;
         return { ...compiled, leaving, whole, range, window, drawWindow, target, reading: Option.flatMap(Option.fromNullOr(target), (inspected) => compiled.inspection.locate(inspected)) };
     };
@@ -282,7 +286,8 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                 return Option.match(all.step(zoom === undefined ? reading : Option.flatMap(Option.fromNullOr(inspected), (target) => all.locate(target)), key), {
                     onNone: () => $.model,
                     onSome: (stop) => {
-                        const next = zoom === undefined ? window : range.reveal(window, stop);
+                        const revealed = zoom === undefined ? window : range.reveal(window, stop);
+                        const next = Equal.equals(revealed, window) ? window : revealed;
                         const visibleStop = next === window && whole.scene === scene ? Option.some(stop) : drawWindow(next).inspection.locate({ value: stop.value, ...Record.getSomes({ key: Option.map(Array.head(stop.points), (own) => own.key) }) });
                         const { x, y } = Option.getOrElse(visibleStop, () => stop);
                         const origin = Option.getOrElse(reading, () => stop);
@@ -342,7 +347,14 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                 Ticked: ({ time }) => {
                     const paused = $.props.paused ?? $.model.paused;
                     const live = Option.zipWith(liveOf($.props.data), $.model.live, (moving, state) => (paused ? LiveWindow.pause(state, time) : moving.advance(state, time, $.reads.environment)));
-                    return ($.model.pointer === null || $.model.pinned ? $ : show(inspection.probe($.model.pointer))).evolve({ live, pausedData: paused ? Option.some($.props.data) : Option.none() });
+                    const { before, drag } = $.model;
+                    const passed = Option.getOrElse(
+                        Option.zipWith($.model.live, live, (earlier, later) => LiveWindow.nowOf(later) - LiveWindow.nowOf(earlier)),
+                        () => 0,
+                    );
+                    const later = (end: ChartValue) => (Predicate.isDate(end) ? DateTime.toDateUtc(DateTime.makeUnsafe(end.getTime() + passed)) : end);
+                    const follow = (interval: typeof WHOLE) => (passed === 0 || interval.x === undefined ? interval : { ...interval, x: [later(interval.x[0]), later(interval.x[1])] as const });
+                    return ($.model.pointer === null || $.model.pinned ? $ : show(inspection.probe($.model.pointer))).evolve({ live, pausedData: paused ? Option.some($.props.data) : Option.none(), window: follow($.model.window), before: before === null || drag?.pans === false ? before : follow(before) });
                 },
             });
         },

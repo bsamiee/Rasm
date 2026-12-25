@@ -50,6 +50,7 @@ const LiveLineChart = chart({
 
 const LiveLineCases = Case.make(examplePage('LiveLine', Quotes, LiveLineChart), {
     running: { props: { data: { quotes: quotes('London', 104), seconds: 60 }, label: 'Price' } },
+    zoomed: { props: { data: { quotes: quotes('London', 104), seconds: 60 }, label: 'Price', zoom: 'x' as const } },
     paused: { props: { data: { quotes: quotes('London', 104), seconds: 60 }, label: 'Price', paused: true } },
     dashed: { props: { data: { quotes: [...quotes('London', 104), ...quotes('Tokyo', 98)], seconds: 60 }, label: 'Price by market', theme: ChartTheme.make({ dashes: ['', '6 3'] }), paused: true } },
     persian: { props: { data: { quotes: quotes('تهران', 104), seconds: 60 }, label: 'قیمت', locale: new Intl.Locale('fa'), paused: true } },

@@ -108,7 +108,7 @@ it.live(
     }),
 );
 
-it.effect.each([
+it.live.each([
     { page: 'a page', drawn: drawChart(StackedBarCases.sales) },
     { page: 'a Persian page', drawn: drawChart(StackedBarCases.persian) },
 ])(

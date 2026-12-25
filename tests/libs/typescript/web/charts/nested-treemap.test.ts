@@ -74,3 +74,41 @@ it('opens a branch over the whole plot in the color it had among the others', ()
     );
     assert.notStrictEqual(colorOf('/vendor'), colorOf('/app'));
 });
+
+it.each([
+    { opened: 'the one file there is', mark: tree([{ path: 'icons', size: 20 }]) },
+    { opened: 'a file opened by itself', mark: tree(files, { root: '/icons' }) },
+])('fills the plot with $opened', ({ mark }) => {
+    const compiled = compileScene(mark, { width: 640, height: 400 });
+    const { scene, names } = compiled;
+
+    assert.deepStrictEqual(
+        Array.map(scene.points, ({ xValue, yValue }) => [xValue, yValue]),
+        [['icons', 20]],
+    );
+    assert.deepStrictEqual(
+        [...boxesOf(compiled).values()].map(({ width, height }) => [width, height]),
+        [[640, 400]],
+    );
+    assert.strictEqual(names[0]?.text, 'icons');
+});
+
+it('gives no room to an amount below zero, and none of the room of others', () => {
+    const { scene } = compileScene(
+        tree([
+            { path: 'app/home', size: 60 },
+            { path: 'app/refunds', size: -20 },
+            { path: 'icons', size: 40 },
+        ]),
+        { width: 640, height: 400 },
+    );
+
+    assert.deepStrictEqual(
+        Array.map(scene.points, ({ xValue, yValue }) => [xValue, yValue]),
+        [
+            ['app', 60],
+            ['icons', 40],
+            ['app / home', 60],
+        ],
+    );
+});

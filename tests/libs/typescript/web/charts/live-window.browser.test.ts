@@ -18,12 +18,12 @@ const inView = (element: Element, expected: boolean) =>
         Stream.runHead,
     );
 
-const drawLive = Effect.gen(function* () {
+const drawFeed = Effect.fnUntraced(function* (state: typeof LiveLineCases.running) {
     yield* Effect.acquireRelease(
         Effect.sync(() => vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] })),
         () => Effect.sync(() => vi.useRealTimers()),
     );
-    const { container, root, ticks } = yield* drawChart(LiveLineCases.running);
+    const { container, root, ticks } = yield* drawChart(state);
     const rows = quotes('London', 104);
     const { at } = Array.lastNonEmpty(rows);
     const line = () => container.querySelector('path[data-series][fill=none]')?.getAttribute('d') ?? '';
@@ -44,6 +44,8 @@ const drawLive = Effect.gen(function* () {
             }),
     };
 });
+
+const drawLive = drawFeed(LiveLineCases.running);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -178,5 +180,24 @@ it.live(
         yield* keys('{Home}');
 
         assert.notMatch(surface.getAttribute('aria-valuetext') ?? '', /falling|rising/v);
+    }),
+);
+
+it.live(
+    'moves the part a reader zoomed into along with the time, however long the feed runs',
+    Effect.fnUntraced(function* () {
+        const { container, feed, line, ticks } = yield* drawFeed(LiveLineCases.zoomed);
+        const surface = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[role=slider]'));
+        const farther = yield* Effect.fromNullishOr(container.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]'));
+        surface.focus();
+        yield* Effect.promise(() => userEvent.keyboard('{Home}++++++'));
+        yield* frame(16);
+        const firstTicks = new Set(ticks('x').map(({ text }) => text));
+        yield* Effect.forEach(Array.range(1, 20), (last) => Effect.andThen(feed(Array.range(1, last).map((second) => second * 1000)), frame(1000)), { discard: true });
+
+        assert.isFalse(farther.disabled);
+        assert.isNotEmpty(line());
+        assert.isEmpty(ticks('x').filter(({ text }) => firstTicks.has(text)));
+        assert.isAbove(ticks('x').length, 1);
     }),
 );

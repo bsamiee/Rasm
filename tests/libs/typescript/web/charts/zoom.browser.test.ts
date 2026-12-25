@@ -1,5 +1,5 @@
 import 'virtual:@rasm/web-ui/theme.css';
-import { assert, it } from '@effect/vitest';
+import { assert, it, vi } from '@effect/vitest';
 import { Array, Effect, Match, Number, Schema } from 'effect';
 import { userEvent } from 'vitest/browser';
 import { drawChart } from '#/fixtures/draw-chart.browser';
@@ -183,5 +183,43 @@ it.live(
         yield* pressed(farther);
 
         assert.deepStrictEqual([closer.disabled, farther.disabled], [false, true]);
+    }),
+);
+
+it.live(
+    'reports a window when it changes, and none while arrows walk data that is all in view',
+    Effect.fnUntraced(function* () {
+        const { keys, surface, reported } = yield* drawChart(StackedBarCases.zoomed);
+        surface.focus();
+        yield* keys('{Home}{ArrowRight}');
+        assert.match(reported() ?? '', /^Inspected/v);
+        yield* keys('+');
+
+        assert.match(reported() ?? '', /^Zoomed Jan/v);
+    }),
+);
+
+it.live(
+    'shows new data that lies outside the window a reader zoomed into, and keeps what is left of the window',
+    Effect.fnUntraced(function* () {
+        const { act, container, keys, marks, root, surface, ticks } = yield* drawChart(ScatterCases.symbols);
+        const supply = (loads: readonly number[]) =>
+            act(() => {
+                root.send({ _tag: 'Supplied', data: { rows: loads.map((load) => ({ load, latency: 50, region: 'East' })) } });
+                return vi.waitFor(() => assert.lengthOf(container.querySelectorAll('[data-ending-style]'), 0), { timeout: 5000 });
+            });
+        const loads = () => ticks('x').map(({ text }) => globalThis.Number(text.replace(',', '')));
+        surface.focus();
+        yield* keys('{Escape}+++');
+        yield* supply([60, 65, 70, 100, 200]);
+        assert.isAtLeast(Number.ReducerMin.combineAll(loads()), 60);
+        assert.isAtMost(Number.ReducerMax.combineAll(loads()), 76);
+        yield* supply([1000, 1050, 1100]);
+
+        assert.isAtLeast(Number.ReducerMin.combineAll(loads()), 900);
+        assert.lengthOf(
+            marks().filter(({ left, right }) => left >= 0 && right <= surface.clientWidth),
+            3,
+        );
     }),
 );

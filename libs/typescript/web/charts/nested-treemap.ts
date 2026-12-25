@@ -64,10 +64,10 @@ const nestedTreemap = <Row extends object>(
         rows.length === 0
             ? null
             : treeOf(rows, identity)
-                  .sum((row) => (row === null ? 0 : value(row)))
+                  .sum((row) => (row === null ? 0 : Math.max(0, value(row))))
                   .sort((one, other) => (other.value ?? 0) - (one.value ?? 0));
     const titleOf = ({ id = '', data }: HierarchyNode<Row | null>) => name({ id, row: data });
-    const branches = whole?.children ?? [];
+    const branches = whole === null ? [] : (whole.children ?? [whole]);
     const branchOf = new Map(branches.flatMap((branch) => branch.descendants().map((node) => [node.id, titleOf(branch)] as const)));
     const opened = whole?.find(({ id }) => id === root) ?? whole;
     const strip = fontSize * 1.5;
@@ -89,7 +89,7 @@ const nestedTreemap = <Row extends object>(
                     .paddingInner(gap)
                     .paddingOuter(({ depth }) => (depth === 0 ? 0 : gap))
                     .paddingTop((node) => Math.min(node.depth, 1) * (headed(node) ? strip : gap));
-                const laid = opened === null ? [] : Array.zip(boxed(opened.copy()).descendants(), opened.descendants()).filter(([{ depth, x0, x1, y0, y1 }]) => depth > 0 && depth <= levels && x1 > x0 && y1 > y0);
+                const laid = opened === null ? [] : Array.zip(boxed(opened.copy()).descendants(), opened.descendants()).filter(([{ depth, x0, x1, y0, y1 }, { children, value: amount = 0 }]) => (depth > 0 || (children === undefined && amount > 0)) && depth <= levels && x1 > x0 && y1 > y0);
                 const total = opened?.value ?? 0;
                 const visibleIds = new Set(laid.map(([, { id: key }]) => key));
                 const keyOf = (node: { readonly id?: string | undefined } | null | undefined) => (node?.id === undefined || !visibleIds.has(node.id) ? undefined : `${id}:${node.id}`);
@@ -103,7 +103,7 @@ const nestedTreemap = <Row extends object>(
                     const before = keyOf(siblings[index - 1]);
                     const after = keyOf(siblings[index + 1]);
                     const steps = { ArrowLeft: mirrored ? after : before, ArrowRight: mirrored ? before : after, ArrowUp: keyOf(node.parent), ArrowDown: keyOf(children?.[0]) };
-                    return { datum, steps, title: [...above.slice(0, depth - 1).toReversed(), node].map(titleOf).join(' / '), headed: headed(box), tile: children === undefined || depth === levels, x: chart.x + (mirrored ? chart.width - x1 : x0), y: chart.y + y0, width: x1 - x0, height: y1 - y0 };
+                    return { datum, steps, title: [...above.slice(0, Math.max(0, depth - 1)).toReversed(), node].map(titleOf).join(' / '), headed: headed(box), tile: children === undefined || depth === levels, x: chart.x + (mirrored ? chart.width - x1 : x0), y: chart.y + y0, width: x1 - x0, height: y1 - y0 };
                 });
                 return {
                     channels: { color: { scale: 'color', values: branches.map(titleOf) } },

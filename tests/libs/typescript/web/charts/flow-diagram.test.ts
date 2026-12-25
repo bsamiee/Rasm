@@ -47,6 +47,10 @@ it.prop('draws every row of any network once, returns included, at a thickness i
     assertEveryRow(rows);
 });
 
+it.each([{ rows: [] }, { rows: [{ from: 0, to: 1, count: 0 }] }])('draws nothing for rows that send nothing, $rows', ({ rows }) => {
+    assert.deepStrictEqual(compileScene(diagram(rows), size).scene.points, []);
+});
+
 it('keeps wide returns between inner stops inside the plot', () => {
     assertEveryRow([
         { from: 6, to: 0, count: 4 },

@@ -37,6 +37,8 @@ class LiveWindow<Row> {
 
     static readonly pause = (state: typeof State.Type, now: number): typeof State.Type => ({ ...state, paused: state.paused ?? (state.time === null ? now : state.time + state.stopped), pace: 'resting' });
 
+    static readonly nowOf = ({ time, clock, lag }: Pick<typeof State.Type, 'time' | 'clock' | 'lag'>): number => clock - lag.sample(time ?? 0).value;
+
     readonly #feed: Feed<Row>;
 
     readonly #window: number;
@@ -98,7 +100,7 @@ class LiveWindow<Row> {
     frame({ time, clock, lag, span, low, high, latest }: typeof State.Type) {
         const { x, y } = this.#feed;
         const read = (value: MotionValue) => value.sample(time ?? 0).value;
-        const now = clock - read(lag);
+        const now = LiveWindow.nowOf({ time, clock, lag });
         const since = now - Math.exp(read(span));
         const end = DateTime.toDateUtc(DateTime.makeUnsafe(now));
         const linesByName = Record.map(this.#since(since), (line, name) => {

@@ -37,9 +37,9 @@
         position: relative;
         inline-size: 100%;
         aspect-ratio: var(--chart-ratio, 2);
-        container-type: size;
         anchor-name: --chart-plot;
         anchor-scope: --chart-plot;
+        container-type: size;
 
         > :is(svg, [part~='Chart-raster'], [part~='Chart-marks']), > [part~='Chart-marks'] > div, > [part~='Chart-marks'] > div > svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
     }
@@ -163,8 +163,6 @@
     }
 
     :is([part~='Chart-tooltip'], [part~='Chart-latest']) {
-        --sign: 1;
-
         position: absolute;
         inset-inline-start: 0;
         padding-block: var(--chart-gap-narrow);
@@ -175,22 +173,22 @@
         background: var(--color-elevated, Canvas);
         border: 1px solid var(--color-separator-strong, currentcolor);
         border-radius: var(--chart-corner);
-
-        &:dir(rtl) { --sign: -1; }
     }
 
     [part~='Chart-tooltip'] {
         position: fixed;
         inset-block: anchor(top) auto;
         inset-inline: anchor(self-start) auto;
-        position-anchor: --chart-plot;
         max-inline-size: 100cqi;
         margin: 0;
+        position-anchor: --chart-plot;
         overflow: visible;
-        translate: calc(var(--sign) * min(var(--chart-x, 0) * 100cqi + var(--chart-gap), 100cqi - 100%)) calc(var(--chart-y, 0) * (100cqb - 100%));
+        translate: calc(var(--sign, 1) * min(var(--chart-x, 0) * 100cqi + var(--chart-gap), 100cqi - 100%)) calc(var(--chart-y, 0) * (100cqb - 100%));
         transition: translate var(--motion-effects-fast);
 
-        &[data-side='start'] { translate: calc(var(--sign) * max(var(--chart-x, 0) * 100cqi - 100% - var(--chart-gap), 0px)) calc(var(--chart-y, 0) * (100cqb - 100%)); }
+        &:dir(rtl) { --sign: -1; }
+
+        &[data-side='start'] { translate: calc(var(--sign, 1) * max(var(--chart-x, 0) * 100cqi - 100% - var(--chart-gap), 0px)) calc(var(--chart-y, 0) * (100cqb - 100%)); }
 
         dl { display: grid; gap: var(--chart-gap-narrow); margin: 0; }
 
@@ -209,9 +207,11 @@
         inset-block-start: calc(var(--chart-y, 0) * 100%);
         white-space: nowrap;
 
-        &[data-side='end'] { border-inline-start: 3px solid var(--series-color, currentcolor); translate: calc(var(--sign) * min(var(--chart-x, 0) * 100cqi, 100cqi - 100%)) -50%; }
+        &:dir(rtl) { --sign: -1; }
 
-        &[data-side='start'] { border-inline-end: 3px solid var(--series-color, currentcolor); translate: calc(var(--sign) * max(var(--chart-x, 0) * 100cqi - 100%, 0px)) -50%; }
+        &[data-side='end'] { border-inline-start: 3px solid var(--series-color, currentcolor); translate: calc(var(--sign, 1) * min(var(--chart-x, 0) * 100cqi, 100cqi - 100%)) -50%; }
+
+        &[data-side='start'] { border-inline-end: 3px solid var(--series-color, currentcolor); translate: calc(var(--sign, 1) * max(var(--chart-x, 0) * 100cqi - 100%, 0px)) -50%; }
 
         &[data-trend]::after {
             display: inline-block;
