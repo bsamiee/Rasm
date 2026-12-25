@@ -6,7 +6,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct GPUTests {
-    private static let source = """
+    fileprivate static let source = """
         #include <metal_stdlib>
         using namespace metal;
         kernel void doubled(device const float *input [[buffer(0)]], device float *output [[buffer(1)]], texture2d<float, access::write> image [[texture(0)]], uint2 at [[thread_position_in_grid]]) {
@@ -34,5 +34,15 @@ internal import Testing
         #expect(numbers.map(\.isNaN) == [false, false, false, false, true, true])
         #expect(pixels.map(\.x.isNaN) == Raster(width: 5, height: 3) { x, y in x == 4 || y == 2 })
         #expect(pixels[3, 1] == [3, 1, 0, 1])
+    }
+
+    @Test func aWritePastTheEndOfABufferEndsItsProcess() async {
+        await #expect(processExitsWith: .failure) {
+            try await GPU.provide(.metal4) { gpu in
+                let library = try await gpu.device.makeLibrary(source: GPUTests.source, options: nil)
+                let (input, output) = try (gpu.device.buffer([Float(1), 2, 3, 4]), gpu.device.output(of: Float.self, count: 3))
+                try await gpu.dispatch("doubled", in: library, over: MTLSize(width: 4, height: 1, depth: 1), buffers: [input, output], textures: [gpu.device.output(.rgba32, 4, 1)])
+            }
+        }
     }
 }

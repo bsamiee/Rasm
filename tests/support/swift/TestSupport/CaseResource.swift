@@ -6,6 +6,8 @@ public import Testing
 public protocol CaseResource: Sendable {
     associatedtype Request: Sendable
 
+    static var isSharedByCases: Bool { get }
+
     static func provide(_ request: Request, to body: @Sendable (Self) async throws -> Void) async throws
 }
 
@@ -13,6 +15,8 @@ public protocol CaseResource: Sendable {
     @Init(.public, label: "_") private let request: Resource.Request
 
     public var isRecursive: Bool { true }
+
+    public func scopeProvider(for test: Test, testCase: Test.Case?) -> Self? { !test.isSuite && (testCase == nil) == Resource.isSharedByCases ? self : nil }
 
     public func provideScope(for _: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
         try await Resource.provide(request) { resource in
@@ -26,10 +30,9 @@ private enum CaseScope { @TaskLocal static var resources: [ObjectIdentifier: any
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CaseResource {
-    public static var current: Self {
-        get throws {
-            let resource = CaseScope.resources[ObjectIdentifier(Self.self)] as? Self
-            return try #require(resource, "No trait of this case provides \(Self.self)", sourceLocation: Test.current?.sourceLocation ?? #Testing::sourceLocation)
-        }
-    }
+    public static var isSharedByCases: Bool { false }
+
+    static var held: Self? { CaseScope.resources[ObjectIdentifier(Self.self)] as? Self }
+
+    public static var current: Self { get throws { try #require(held, "No trait of this case provides \(Self.self)", sourceLocation: Test.current?.sourceLocation ?? #Testing::sourceLocation) } }
 }
