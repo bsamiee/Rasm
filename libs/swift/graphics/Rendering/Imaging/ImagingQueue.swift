@@ -4,7 +4,7 @@ public import CoreGraphics
 internal import CoreImage.CIFilterBuiltins
 @unsafe @preconcurrency public import CoreVideo
 public import Foundation
-internal import Host
+public import Host
 @unsafe @preconcurrency public import IOSurface
 public import ImageIO
 internal import ImagingLayout
@@ -13,21 +13,6 @@ public import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public enum MemoryPressure: Sendable {
-    case warning
-    case critical
-
-    static func systemLevels() -> some AsyncSequence<Self, Never> & Sendable {
-        SystemPressure.changes().compactMap { level -> Self? in
-            switch (level.contains(.critical), level.contains(.warning)) {
-            case (true, _): .critical
-            case (false, true): .warning
-            case (false, false): nil
-            }
-        }
-    }
-}
 
 public enum PressurePolicy: Sendable {
     case manual
@@ -144,12 +129,12 @@ final class ImageResources: Sendable {
         self.textureCache = resources.cache
     }
 
-    func observeSystemPressure() { _ = pressure.observe(MemoryPressure.systemLevels()) { [weak self] level in await self?.applyMemoryPressure(level) } }
+    func observeSystemPressure() { _ = pressure.observe(MemoryPressure.changes(from: .warning)) { [weak self] level in await self?.applyMemoryPressure(level) } }
 
     func applyMemoryPressure(_ level: MemoryPressure) async {
         await textureCache.flush()
         switch level {
-        case .warning: context.reclaimResources()
+        case .normal, .warning: context.reclaimResources()
         case .critical: context.clearCaches()
         }
     }
@@ -395,7 +380,7 @@ public final class ImagingQueue: Sendable {
 
     // --- [MEMORY_PRESSURE]
 
-    public func observeSystemPressure() { observePressure(MemoryPressure.systemLevels()) }
+    public func observeSystemPressure() { observePressure(MemoryPressure.changes(from: .warning)) }
 
     @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
         pressure.observe(levels) { [weak self] level in await self?.applyMemoryPressure(level) }
@@ -404,7 +389,7 @@ public final class ImagingQueue: Sendable {
     public func applyMemoryPressure(_ level: MemoryPressure) async {
         await resources.applyMemoryPressure(level)
         switch level {
-        case .warning: ()
+        case .normal, .warning: ()
         case .critical: ring.residency.flushPendingTransientReleases()
         }
     }

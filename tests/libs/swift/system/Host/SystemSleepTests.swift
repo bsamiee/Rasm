@@ -1,57 +1,55 @@
-import CDarwin.IOMessage
-import CustomDump
-import Darwin
-import Foundation
-import IOKit
-import IOKit.pwr_mgt
-import Processes
-import Synchronization
-import Testing
+internal import CustomDump
+internal import Darwin
+internal import Foundation
+internal import IOKit
+internal import IOKit.pwr_mgt
+internal import Processes
+internal import Synchronization
+internal import Testing
 
-@testable import Host
+@testable internal import Host
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SystemSleepTests {
-    @Test func parsesActiveAssertionsAndPerProcessAssertionsFromReply() throws {
-        let statusReply: [String: Int] = [kIOPMAssertionTypePreventUserIdleSystemSleep: kIOPMAssertionLevelOn, kIOPMAssertionTypePreventUserIdleDisplaySleep: kIOPMAssertionLevelOff]
-        expectNoDifference(try SystemSleep.parseAssertionsStatus(statusReply), [kIOPMAssertionTypePreventUserIdleSystemSleep])
-
-        let perProcessReply: [NSNumber: [[String: Any]]] = [
-            NSNumber(value: 4242): [
-                [kIOPMAssertionTypeKey: kIOPMAssertionTypePreventUserIdleSystemSleep, kIOPMAssertionNameKey: "BackgroundBuild", kIOPMAssertionLevelKey: kIOPMAssertionLevelOn],
-                [kIOPMAssertionTypeKey: kIOPMAssertionTypePreventUserIdleSystemSleep, kIOPMAssertionNameKey: "InactiveHold", kIOPMAssertionLevelKey: kIOPMAssertionLevelOff],
-                [kIOPMAssertionTypeKey: kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionNameKey: "ActiveRender", kIOPMAssertionLevelKey: kIOPMAssertionLevelOn]
-            ]
-        ]
-        expectNoDifference(
-            try SystemSleep.parseAssertionsByProcess(perProcessReply, pid: 4242),
-            [kIOPMAssertionTypePreventUserIdleDisplaySleep: ["ActiveRender"], kIOPMAssertionTypePreventUserIdleSystemSleep: ["BackgroundBuild"]])
+    @Test func listsAnAssertionOfItsProcessFromItsCreationToItsRelease() throws {
+        let (type, reason) = (kIOPMAssertionTypePreventUserIdleSystemSleep, UUID().uuidString)
+        let isListed = { () throws in try SystemSleep.assertions(of: getpid())[type]?.contains(reason) == true }
+        let whileHeld = try withExtendedLifetime(SystemSleep.Assertion(.preventUserIdleSystemSleep, reason: reason), isListed)
+        #expect(whileHeld)
+        #expect(try !isListed())
     }
 
-    @Test func allowsPowerChangeOnceExplicitlyAndReleasesUnacknowledgedChangesOnDeinit() throws {
-        let calls = Atomic<Int>(0)
+    @Test func leavesOutAnAssertionTurnedOff() throws {
+        let (type, reason) = (kIOPMAssertionTypePreventUserIdleDisplaySleep, UUID().uuidString)
+        let isListed = { () throws in try SystemSleep.assertions(of: getpid())[type]?.contains(reason) == true }
+        var id = IOPMAssertionID(kIOPMNullAssertionID)
+        let created = unsafe IOPMAssertionCreateWithName(type as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), reason as CFString, &id)
+        try #require(created == kIOReturnSuccess)
+        defer { _ = IOPMAssertionRelease(id) }
+        #expect(try isListed())
+        let turnedOff = IOPMAssertionSetProperty(id, kIOPMAssertionLevelKey as CFString, NSNumber(value: kIOPMAssertionLevelOff))
+        try #require(turnedOff == kIOReturnSuccess)
+        #expect(try !isListed())
+    }
+
+    @Test func allowsAPowerChangeOnceAndWhenItIsDropped() throws {
+        let calls = Atomic(0)
+        let allow: @Sendable () -> IOReturn = {
+            calls.add(1, ordering: .relaxed)
+            return kIOReturnSuccess
+        }
         do {
-            let explicit = SystemSleep.PowerChange(message: .canSleep) {
-                calls.add(1, ordering: .relaxed)
-                return kIOReturnSuccess
-            }
-            try explicit.allow()
-            try explicit.allow()
+            let change = SystemSleep.PowerChange(message: .canSleep, allowAction: allow)
+            try change.allow()
+            try change.allow()
+            let refusal = #expect(throws: HostError.self) { try change.vetoIdleSleep() }
+            expectNoDifference(refusal?.reason, .unsupported(.cancelPowerChange))
         }
         expectNoDifference(calls.load(ordering: .relaxed), 1)
-
-        do {
-            let implicit = SystemSleep.PowerChange(message: .willSleep) {
-                calls.add(1, ordering: .relaxed)
-                return kIOReturnSuccess
-            }
-            _ = implicit.message
-        }
+        do { _ = SystemSleep.PowerChange(message: .willSleep, allowAction: allow) }
         expectNoDifference(calls.load(ordering: .relaxed), 2)
-
-        let failing = SystemSleep.PowerChange(message: .canSleep) { kIOReturnNotPrivileged }
-        let thrown = #expect(throws: HostError.self) { try failing.allow() }
-        expectNoDifference(thrown?.reason, .mach(.allowPowerChange, MachStatus(kIOReturnNotPrivileged)))
+        let failure = #expect(throws: HostError.self) { try SystemSleep.PowerChange(message: .canSleep) { kIOReturnNotPrivileged }.allow() }
+        expectNoDifference(failure?.reason, .mach(.allowPowerChange, MachStatus(kIOReturnNotPrivileged)))
     }
 }

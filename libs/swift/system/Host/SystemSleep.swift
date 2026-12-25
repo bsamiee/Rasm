@@ -6,6 +6,7 @@ internal import Encoding
 public import Foundation
 internal import IOKit
 internal import IOKit.pwr_mgt
+internal import MemberwiseInit
 package import Processes
 internal import Synchronization
 internal import System
@@ -89,7 +90,6 @@ public struct SystemSleep: Equatable, Sendable {
         }
 
         private enum State {
-            case informational
             case pending(allow: @Sendable () -> IOReturn, veto: (@Sendable () -> IOReturn)?)
             case answered(Response)
         }
@@ -99,14 +99,14 @@ public struct SystemSleep: Equatable, Sendable {
 
         init(message: Message, vetoAction: (@Sendable () -> IOReturn)? = nil, allowAction: (@Sendable () -> IOReturn)?) {
             self.message = message
-            acknowledgment = Mutex(allowAction.map { action in .pending(allow: action, veto: vetoAction) } ?? .informational)
+            acknowledgment = Mutex(allowAction.map { action in .pending(allow: action, veto: vetoAction) } ?? .answered(.allow))
         }
 
         deinit {
             let allow: (@Sendable () -> IOReturn)? = acknowledgment.withLock { state in
                 switch state {
                 case .pending(let allow, _): allow
-                case .informational, .answered: nil
+                case .answered: nil
                 }
             }
             _ = allow?()
@@ -119,7 +119,6 @@ public struct SystemSleep: Equatable, Sendable {
         private func respond(_ response: Response) throws(HostError) {
             try acknowledgment.withLock { state throws(HostError) in
                 switch (state, response) {
-                case (.informational, .allow): ()
                 case (.answered(let previous), _) where previous == response: ()
                 case (.pending(let allow, let veto), _):
                     let action = response == .allow ? allow : veto
@@ -128,7 +127,7 @@ public struct SystemSleep: Equatable, Sendable {
                     case let status?: throw .init(.mach(response.query, MachStatus(status)))
                     case nil: throw .init(.unsupported(response.query))
                     }
-                case (.informational, .veto), (.answered, _): throw .init(.unsupported(response.query))
+                case (.answered, _): throw .init(.unsupported(response.query))
                 }
             }
         }
@@ -144,7 +143,7 @@ extension SystemSleep {
 
     private static func readWakeReason() throws(HostError) -> String? {
         do throws(HostError) {
-            let text = try Sysctl.string("kern.wakereason")
+            let text = try Sysctl("kern.wakereason").string()
             return text.isEmpty ? nil : text
         } catch {
             return switch error.reason {
@@ -155,7 +154,7 @@ extension SystemSleep {
     }
 
     private static func time(of name: String) throws(HostError) -> Date? {
-        let time: timeval = try Sysctl.value(name, as: timeval.self)
+        let time = try Sysctl(name).value(as: timeval.self)
         return time.tv_sec == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / TimeInterval(USEC_PER_SEC))
     }
 
@@ -172,9 +171,10 @@ extension SystemSleep {
         case IO_OBJECT_NULL: throw HostError(.absent(.powerManagement))
         case let connection:
             defer { _ = IOServiceClose(connection) }
-            let status = IOPMSleepSystem(connection)
-            let outcome: Result<Void, HostError> = status == kIOReturnSuccess ? .success(()) : .failure(HostError(.mach(.sleepSystem, MachStatus(status))))
-            try outcome.get()
+            switch IOPMSleepSystem(connection) {
+            case kIOReturnSuccess: ()
+            case let status: throw HostError(.mach(.sleepSystem, MachStatus(status)))
+            }
         }
     }
 
@@ -183,7 +183,7 @@ extension SystemSleep {
         return try parseAssertionsStatus(table)
     }
 
-    package static func parseAssertionsStatus(_ reply: Any) throws(HostError) -> Set<String> {
+    private static func parseAssertionsStatus(_ reply: Any) throws(HostError) -> Set<String> {
         switch reply as? [String: Int] {
         case let levels?: Set(levels.filter { assertion in assertion.value != kIOPMAssertionLevelOff }.keys)
         case nil: throw HostError(.mistyped(.assertionsStatus, CFGetTypeID(reply as CFTypeRef)))
@@ -197,8 +197,7 @@ extension SystemSleep {
 
     package static func assertions(of process: ProcessInstance) throws(HostError) -> [String: [String]] {
         try process.read(exited: HostError(.system(.process(process.pid), .noSuchProcess))) { () throws(HostError) in
-            let table = try unsafe readAssertions(.assertionsByProcess, IOPMCopyAssertionsByProcess)
-            return try parseAssertionsByProcess(table, pid: process.pid)
+            try parseAssertionsByProcess(unsafe readAssertions(.assertionsByProcess, IOPMCopyAssertionsByProcess), pid: process.pid)
         }
     }
 
@@ -213,7 +212,7 @@ extension SystemSleep {
         }
     }
 
-    package static func parseAssertionsByProcess(_ reply: Any, pid: pid_t) throws(HostError) -> [String: [String]] {
+    private static func parseAssertionsByProcess(_ reply: Any, pid: pid_t) throws(HostError) -> [String: [String]] {
         switch reply as? [NSNumber: [[String: Any]]] {
         case nil: throw HostError(.mistyped(.assertionsByProcess, CFGetTypeID(reply as CFTypeRef)))
         case let processes?:
@@ -228,10 +227,8 @@ extension SystemSleep {
     }
 }
 
-private final class RootDomain: Sendable {
-    let connection: io_connect_t
-
-    init(connection: io_connect_t) { self.connection = connection }
+@MemberwiseInit(.fileprivate) private final class RootDomain: Sendable {
+    fileprivate let connection: io_connect_t
 
     deinit { _ = IOServiceClose(connection) }
 }
@@ -243,7 +240,7 @@ private final class RootDomain: Sendable {
         let port: IONotificationPortRef
         let notifier: io_object_t
 
-        init?(for receiver: Receiver) {
+        init(for receiver: Receiver) throws(HostError) {
             var port: IONotificationPortRef?
             var notifier: io_object_t = IO_OBJECT_NULL
             let connection: io_connect_t = unsafe IORegisterForSystemPower(
@@ -254,22 +251,9 @@ private final class RootDomain: Sendable {
                         receiver.registration?.receive(message, notification, acknowledgment: receiver.acknowledgment)
                     }
                 }, &notifier)
-            switch (connection, unsafe port) {
-            case (IO_OBJECT_NULL, _), (_, nil):
-                switch notifier {
-                case IO_OBJECT_NULL: ()
-                default: _ = unsafe IODeregisterForSystemPower(&notifier)
-                }
-                switch connection {
-                case IO_OBJECT_NULL: ()
-                default: _ = IOServiceClose(connection)
-                }
-                switch unsafe port {
-                case let allocated?: unsafe IONotificationPortDestroy(allocated)
-                case nil: ()
-                }
-                return nil
-            case (let connection, let port?):
+            switch unsafe port {
+            case nil: throw .init(.absent(.systemPowerRegistration))
+            case let port?:
                 unsafe IONotificationPortSetDispatchQueue(port, receiver.queue)
                 rootDomain = RootDomain(connection: connection)
                 changes = receiver.changes
@@ -323,11 +307,5 @@ private final class RootDomain: Sendable {
 
     nonisolated func enqueue(_ work: @escaping @Sendable (isolated Receiver) -> Void) { queue.async { [self] in assumeIsolated(work) } }
 
-    func start() {
-        registration = Registration(for: self)
-        switch registration {
-        case nil: changes.finish(throwing: HostError(.absent(.systemPowerRegistration)))
-        case .some: ()
-        }
-    }
+    func start() { do throws(HostError) { registration = try Registration(for: self) } catch { changes.finish(throwing: error) } }
 }

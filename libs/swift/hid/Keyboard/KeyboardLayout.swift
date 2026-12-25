@@ -417,7 +417,8 @@ public struct KeyboardLayout: Sendable {
     }
 
     @MainActor public static func inputSourceChanges(keyboardType: CGEventSourceKeyboardType? = nil, from source: Source = .selected) -> AsyncStream<Result<Self, KeyboardError>> {
-        let notifications = DistributedNotification.stream(names: [kTISNotifySelectedKeyboardInputSourceChanged as String, kTISNotifyEnabledKeyboardInputSourcesChanged as String])
+        let names = [kTISNotifySelectedKeyboardInputSourceChanged as String, kTISNotifyEnabledKeyboardInputSourcesChanged as String]
+        let notifications = DistributedNotificationCenter.notifications(named: Set(names.map(Notification.Name.init(_:)))) { _ in () }
         let (updates, continuation) = AsyncStream.makeStream(of: Result<Self, KeyboardError>.self, bufferingPolicy: .bufferingNewest(1))
         let read: @MainActor @Sendable () -> Result<Self, KeyboardError> = { Result { () throws(KeyboardError) in try current(keyboardType: keyboardType, from: source) } }
         let initial = read()

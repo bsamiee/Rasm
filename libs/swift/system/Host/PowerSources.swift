@@ -69,14 +69,7 @@ public struct PowerSources: Equatable, Sendable {
 }
 
 extension PowerSources.Source {
-    init?(description: [String: Any]) throws(HostError) {
-        switch description[kIOPSIsPresentKey] as? Bool {
-        case .some(let present) where present: try self.init(present: description)
-        default: return nil
-        }
-    }
-
-    private init(present description: [String: Any]) throws(HostError) {
+    init(_ description: [String: Any]) throws(HostError) {
         func field<Value>(_ key: String) throws(HostError) -> Value {
             switch description[key] as? Value {
             case let value?: value
@@ -150,7 +143,7 @@ extension PowerSources {
             case let other?: throw .init(.unrecognized(.providingSource, other))
             case nil: throw .init(.absent(.providingSource))
             }
-        let sources: [Source] = try descriptions.map(Source.init(description:)).compactMap(\.self)
+        let sources = try descriptions.filter { description in description[kIOPSIsPresentKey] as? Bool == true }.map(Source.init(_:))
         self.init(
             sources: sources.sorted { left, right in left.id < right.id }, provider: provider, timeRemaining: remaining, batteryWarningLevel: batteryWarningLevel,
             powerAdapter: adapterWatts.map { watts in Measurement(value: Double(watts), unit: .watts) })
@@ -158,8 +151,7 @@ extension PowerSources {
 
     public static func changes(triggeredBy triggers: Set<Trigger> = [.sourceDetails, .connectedSources, .lowBattery]) throws(HostError) -> some AsyncSequence<Result<Self, HostError>, Never> & Sendable
     {
-        let names = Trigger.allCases.filter { triggers.contains($0) }.map(\.notificationName)
-        let wakes = try DarwinNotification.observe(names)
+        let wakes = try DarwinNotification.deliveries(of: Set(triggers.map(\.notificationName)))
         return chain([()].async, wakes).map { _ in Result { () throws(HostError) in try Self() } }.removeDuplicates { previous, current in
             switch (previous, current) {
             case (.success(let left), .success(let right)): left == right

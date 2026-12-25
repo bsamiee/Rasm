@@ -6,14 +6,12 @@ public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum HostQuery: Hashable, Sendable, ErrorFactFormattable {
+public enum HostQuery: Hashable, Sendable {
     case sysctl(String)
-    case mib([Int32])
     case loadAverage
     case processorLoad
     case vmStatistics
     case hostUUID
-    case uname
     case powerSources
     case powerSourceList
     case powerSourceDescription
@@ -30,34 +28,6 @@ public enum HostQuery: Hashable, Sendable, ErrorFactFormattable {
     case cancelPowerChange
     case notification(String)
     case process(pid_t)
-
-    public func formattedFact() -> String? {
-        switch self {
-        case .sysctl(let name): "sysctl \(name)"
-        case .mib(let numbers): "mib \(numbers.map(String.init).joined(separator: "."))"
-        case .loadAverage: "loadAverage"
-        case .processorLoad: "processorLoad"
-        case .vmStatistics: "vmStatistics"
-        case .hostUUID: "hostUUID"
-        case .uname: "uname"
-        case .powerSources: "powerSources"
-        case .powerSourceList: "powerSourceList"
-        case .powerSourceDescription: "powerSourceDescription"
-        case .powerSourceField(let field): "powerSourceField \(field)"
-        case .timeRemaining: "timeRemaining"
-        case .providingSource: "providingSource"
-        case .assertion(let reason): "assertion \(reason)"
-        case .assertionsStatus: "assertionsStatus"
-        case .assertionsByProcess: "assertionsByProcess"
-        case .powerManagement: "powerManagement"
-        case .sleepSystem: "sleepSystem"
-        case .systemPowerRegistration: "systemPowerRegistration"
-        case .allowPowerChange: "allowPowerChange"
-        case .cancelPowerChange: "cancelPowerChange"
-        case .notification(let name): "notification \(name)"
-        case .process(let pid): "process \(pid)"
-        }
-    }
 }
 
 @DomainError public struct HostError: Equatable, Hashable {

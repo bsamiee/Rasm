@@ -5,6 +5,7 @@ public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
 public import Foundation
+public import Host
 internal import IOSurface
 public import ImageIO
 internal import ImagingLayout
@@ -649,7 +650,7 @@ public final class RasterCache: Sendable {
 
     // --- [MEMORY_PRESSURE]
 
-    public func observeSystemPressure() { observePressure(MemoryPressure.systemLevels()) }
+    public func observeSystemPressure() { observePressure(MemoryPressure.changes(from: .warning)) }
 
     @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
         pressure.observe(levels) { [weak self] level in self?.applyMemoryPressure(level) }
@@ -667,6 +668,7 @@ public final class RasterCache: Sendable {
     private static func shouldRetain(tier: CacheTier, pinned: Bool, under level: MemoryPressure) -> Bool {
         switch level {
         case .critical: pinned
+        case .normal: true
         case .warning: pinned || (tier != .viewportLayer && tier != .postCrop)
         }
     }

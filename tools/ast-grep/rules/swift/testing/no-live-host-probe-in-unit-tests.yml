@@ -24,7 +24,6 @@ rule:
                         |(?:[A-Za-z_][0-9A-Za-z_]*(?:\.|::))?(?:SLS|CoreCursor)[A-Z][0-9A-Za-z_]*
                         |(?:CoreGraphics(?:\.|::))?(?:CGMainDisplayID|CGDisplayCopyDisplayMode|CGDisplayCopyColorSpace|CGWindowListCopyWindowInfo)
                         |(?:(?:Carbon|HIToolbox)(?:\.|::))?TISCopyCurrentKeyboardLayoutInputSource
-                        |(?:IOKit(?:\.pwr_mgt)?(?:\.|::))?IOPMAssertionCreateWithName
                         |(?:Darwin(?:\.|::))?(?:posix_spawn|waitid)
                         )(?:\.init)?$
         - all:

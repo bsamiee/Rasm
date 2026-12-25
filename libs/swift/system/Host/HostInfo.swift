@@ -35,28 +35,24 @@ public struct HostInfo: Sendable {
 }
 
 extension HostInfo.PerformanceLevel {
-    init(level: Int32) throws(HostError) {
-        let prefix = "hw.perflevel\(level)."
-        func count(_ field: String) throws(HostError) -> Int { try Int(Sysctl.value(prefix + field, as: Int32.self)) }
+    init(level: UInt32) throws(HostError) {
+        func count(_ field: String) throws(HostError) -> Int { try Int(Sysctl("hw.perflevel\(level).\(field)").value(as: Int32.self)) }
         func cache(_ field: String) throws(HostError) -> Int? {
-            do throws(HostError) { return try count(field) } catch where error.reason[case: \.system].map({ failure in [Errno.invalidArgument, .noSuchFileOrDirectory].contains(failure.1) }) == true {
-                return nil
-            }
+            do throws(HostError) { return try count(field) } catch where [.invalidArgument, .noSuchFileOrDirectory].contains(error.reason[case: \.system]?.1) { return nil }
         }
         try self.init(
-            name: Sysctl.string(prefix + "name"), physicalCPU: count("physicalcpu"), physicalCPUMax: count("physicalcpu_max"), logicalCPU: count("logicalcpu"), logicalCPUMax: count("logicalcpu_max"),
-            l1ICacheSize: cache("l1icachesize"), l1DCacheSize: cache("l1dcachesize"), l2CacheSize: cache("l2cachesize"), l3CacheSize: cache("l3cachesize"), cpusPerL2: cache("cpusperl2"),
-            cpusPerL3: cache("cpusperl3"))
+            name: Sysctl("hw.perflevel\(level).name").string(), physicalCPU: count("physicalcpu"), physicalCPUMax: count("physicalcpu_max"), logicalCPU: count("logicalcpu"),
+            logicalCPUMax: count("logicalcpu_max"), l1ICacheSize: cache("l1icachesize"), l1DCacheSize: cache("l1dcachesize"), l2CacheSize: cache("l2cachesize"), l3CacheSize: cache("l3cachesize"),
+            cpusPerL2: cache("cpusperl2"), cpusPerL3: cache("cpusperl3"))
     }
 }
 
 extension HostInfo {
     public init() {
         self.init(
-            platformUUID: Result { () throws(HostError) in try Self.platformUUID() }, product: Result { () throws(HostError) in try Self.product() },
-            machine: Result { () throws(HostError) in try Self.machine() }, productVersion: Result { () throws(HostError) in try Self.productVersion() },
-            buildVersion: Result { () throws(HostError) in try Self.buildVersion() }, bootSessionUUID: Result { () throws(HostError) in try Self.bootSessionUUID() },
-            hvVMMPresent: Result { () throws(HostError) in try Self.isVMMPresent() }, performanceLevels: Result { () throws(HostError) in try Self.performanceLevels() })
+            platformUUID: Result(catching: Self.platformUUID), product: Result(catching: Self.product), machine: Result(catching: Self.machine), productVersion: Result(catching: Self.productVersion),
+            buildVersion: Result(catching: Self.buildVersion), bootSessionUUID: Result(catching: Self.bootSessionUUID), hvVMMPresent: Result(catching: Self.isVMMPresent),
+            performanceLevels: Result(catching: Self.performanceLevels))
     }
 
     public static var isClamshellClosed: Bool? {
@@ -78,33 +74,23 @@ extension HostInfo {
         return UUID(uuid: host)
     }
 
-    public static func product() throws(HostError) -> String { try Sysctl.string([CTL_HW, HW_PRODUCT]) }
+    public static func product() throws(HostError) -> String { try Sysctl("hw.product").string() }
 
-    public static func machine() throws(HostError) -> String {
-        var system = utsname()
-        _ = try HostError.catching(as: HostError.system(.uname)) { () throws(Errno) in try fileCall { unsafe uname(&system) } }
-        return withUnsafeBytes(of: system.machine) { bytes in unsafe String(decoding: bytes.prefix { unit in unit != 0 }, as: UTF8.self) }
-    }
+    public static func machine() throws(HostError) -> String { try Sysctl("hw.machine").string() }
 
-    public static func productVersion() throws(HostError) -> String { try Sysctl.string("kern.osproductversion") }
+    public static func productVersion() throws(HostError) -> String { try Sysctl("kern.osproductversion").string() }
 
-    public static func buildVersion() throws(HostError) -> String { try Sysctl.string([CTL_KERN, KERN_OSVERSION]) }
+    public static func buildVersion() throws(HostError) -> String { try Sysctl("kern.osversion").string() }
 
     public static func bootSessionUUID() throws(HostError) -> UUID {
-        let text: String = try Sysctl.string("kern.bootsessionuuid")
+        let text = try Sysctl("kern.bootsessionuuid").string()
         return switch UUID(uuidString: text) {
         case let session?: session
-        case nil: throw HostError(.unrecognized(.sysctl("kern.bootsessionuuid"), text))
+        case nil: throw .init(.unrecognized(.sysctl("kern.bootsessionuuid"), text))
         }
     }
 
-    public static func isVMMPresent() throws(HostError) -> Bool { try Sysctl.value("kern.hv_vmm_present", as: Int32.self) != 0 }
+    public static func isVMMPresent() throws(HostError) -> Bool { try Sysctl("kern.hv_vmm_present").value(as: Int32.self) != 0 }
 
-    public static func performanceLevels() throws(HostError) -> [PerformanceLevel] {
-        let count: Int32 = try Sysctl.value("hw.nperflevels")
-        switch count {
-        case 0...: return try (0..<count).map(PerformanceLevel.init(level:))
-        default: throw .init(.outOfRange(.sysctl("hw.nperflevels"), Double(count)))
-        }
-    }
+    public static func performanceLevels() throws(HostError) -> [PerformanceLevel] { try (0..<Sysctl("hw.nperflevels").value(as: UInt32.self)).map(PerformanceLevel.init(level:)) }
 }

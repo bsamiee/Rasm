@@ -97,20 +97,14 @@ extension SystemLoad {
     public init() throws(HostError) {
         let host = Mach.Port<Mach.SendRight>(name: mach_host_self())
         let (processors, vmStatistics) = try host.withBorrowedName { name in Result { () throws(HostError) in try Self.readHostMetrics(on: name) } }.get()
-        let loadAverage: SIMD3<Double> = try withUnsafeTemporaryAllocation(of: Double.self, capacity: SIMD3<Double>.scalarCount) { buffer throws(HostError) in
-            switch buffer.baseAddress {
-            case nil: throw HostError(.absent(.loadAverage))
-            case let base?:
-                let sampled: Int32 = try HostError.catching(as: HostError.system(.loadAverage)) { () throws(Errno) in try fileCall { unsafe getloadavg(base, Int32(buffer.count)) } }
-                return switch Int(sampled) {
-                case buffer.count: unsafe SIMD3(buffer[0], buffer[1], buffer[2])
-                default: throw HostError(.size(.loadAverage, expected: buffer.count, read: Int(sampled)))
-                }
-            }
+        var averages = [Double](repeating: 0, count: SIMD3<Double>.scalarCount)
+        switch unsafe Int(getloadavg(&averages, Int32(averages.count))) {
+        case averages.count: ()
+        case let sampled: throw .init(.size(.loadAverage, expected: averages.count, read: sampled))
         }
         try self.init(
-            processors: processors, vmStatistics: vmStatistics, swapUsage: Sysctl.value([CTL_VM, VM_SWAPUSAGE], as: xsw_usage.self),
-            memoryFreePercentage: Int(Sysctl.value("kern.memorystatus_level", as: UInt32.self)), loadAverage: loadAverage)
+            processors: processors, vmStatistics: vmStatistics, swapUsage: Sysctl("vm.swapusage").value(), memoryFreePercentage: Int(Sysctl("kern.memorystatus_level").value(as: UInt32.self)),
+            loadAverage: SIMD3(averages))
     }
 
     private static func readHostMetrics(on name: host_t) throws(HostError) -> ([SIMD4<UInt32>], vm_statistics64) {

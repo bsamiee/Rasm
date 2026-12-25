@@ -173,7 +173,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
             case .some, nil: throw .init(.notificationUnavailable(permission))
             }
         }
-        let wakes = try PrivacyError.catching(as: PrivacyError.Reason.host) { () throws(HostError) in try DarwinNotification.observe(names) }
+        let wakes = try PrivacyError.catching(as: PrivacyError.Reason.host) { () throws(HostError) in try DarwinNotification.deliveries(of: Set(names)) }
         return chain([()].async, wakes).map { _ in Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status()) }) }.removeDuplicates()
     }
 
