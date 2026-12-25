@@ -67,7 +67,7 @@ it.each([
     { locales: 'en', value: 1234, total: 1500, shown: '1234' },
     { locales: 'en-u-nu-mathmono', value: 9, total: 10, shown: '𝟶𝟿' },
 ])('pads $value of $total in $locales to $shown without grouping', ({ locales, value, total, shown }) => {
-    assert.strictEqual(new Format({ locales }).numeral(value, total), shown);
+    assert.strictEqual(new Format({ locales }).paddedNumber(value, total), shown);
 });
 
 it.each([
@@ -90,10 +90,11 @@ it('keeps formatters of two locale objects apart', () => {
 });
 
 it.each([
-    { type: undefined, shown: 'a, b, or c' },
-    { type: 'conjunction' as const, shown: 'a, b, and c' },
-])('joins a list as $shown when the call asks for $type over a configured disjunction', ({ type, shown }) => {
-    assert.strictEqual(new Format({ locales: 'en', listFormat: { type: 'disjunction' } }).list(['a', 'b', 'c'], type), shown);
+    { options: undefined, shown: 'a, b, or c' },
+    { options: { type: 'conjunction' as const }, shown: 'a, b, and c' },
+    { options: { style: 'narrow' as const, type: 'unit' as const }, shown: 'a b c' },
+])('joins a list as $shown when the call asks for $options over a configured disjunction', ({ options, shown }) => {
+    assert.strictEqual(new Format({ locales: 'en', listFormat: { type: 'disjunction' } }).list(['a', 'b', 'c'], options), shown);
 });
 
 it.each([
@@ -117,21 +118,24 @@ it.each([
     { offset: Duration.seconds(3571), shown: 'in 1 hour' },
     { offset: Duration.infinity, shown: '∞' },
 ])('shows the offset $offset as $shown, in the unit its rounded count reaches', ({ offset, shown }) => {
-    assert.strictEqual(english.relative(offset), shown);
+    assert.strictEqual(english.relativeTime(offset), shown);
 });
 
 it.each([
-    { start: DateTime.makeUnsafe('2026-03-10T00:00:00Z'), end: undefined, shown: 'Mar 10, 2026' },
     { start: DateTime.makeUnsafe('2026-03-10T00:00:00Z'), end: DateTime.makeUnsafe('2026-03-15T00:00:00Z'), shown: 'Mar 10 – 15, 2026' },
     { start: Temporal.PlainDate.from('2026-03-10'), end: Temporal.PlainDate.from('2026-03-15'), shown: 'Mar 10 – 15, 2026' },
 ])('shows the dates from $start to $end as $shown', ({ start, end, shown }) => {
-    assert.strictEqual(new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' } }).date(start, end), shown);
+    assert.strictEqual(new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' } }).dateRange(start, end), shown);
+});
+
+it('shows an amount of time in the form one call asks for', () => {
+    assert.deepStrictEqual([english.duration(Duration.seconds(125), { style: 'digital' }), english.relativeTime(Duration.days(-1), { numeric: 'auto' })], ['0:02:05', 'yesterday']);
 });
 
 it('shows a date under the options of one call over those of the format', () => {
     const format = new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', dateStyle: 'long' } });
     const start = DateTime.makeUnsafe('2026-03-10T00:00:00Z');
-    assert.deepStrictEqual([format.date(start), format.date(start, start, { dateStyle: 'short' })], ['March 10, 2026', '3/10/26']);
+    assert.deepStrictEqual([format.date(start), format.date(start, { dateStyle: 'short' }), format.dateRange(start, DateTime.add(start, { days: 5 }), { dateStyle: 'medium' })], ['March 10, 2026', '3/10/26', 'Mar 10 – 15, 2026']);
 });
 
 it.each([

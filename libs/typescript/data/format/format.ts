@@ -3,7 +3,7 @@ import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Function, I
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BYTE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'] as const;
-const NUMERAL = { useGrouping: false, maximumFractionDigits: 0, maximumSignificantDigits: undefined, roundingPriority: undefined } as const satisfies Intl.NumberFormatOptions;
+const PADDED = { useGrouping: false, maximumFractionDigits: 0, maximumSignificantDigits: undefined, roundingPriority: undefined } as const satisfies Intl.NumberFormatOptions;
 const RELATIVE_UNITS: Array.NonEmptyReadonlyArray<{ readonly unit: Intl.RelativeTimeFormatUnit; readonly size: number }> = [
     { unit: 'year', size: Duration.toMillis('365 days') },
     { unit: 'month', size: Duration.toMillis('30 days') },
@@ -66,9 +66,9 @@ class Format extends Data.Class<{
         return `${this.number(amount)} ${this.plural(amount, noun)}`;
     }
 
-    numeral(value: number | bigint, total: number | bigint = value) {
-        const widest = this.parts(total, NUMERAL).find(({ type }) => type === 'integer')?.value ?? '';
-        return this.number(value, { ...NUMERAL, minimumIntegerDigits: Iterable.size(widest) });
+    paddedNumber(value: number | bigint, total: number | bigint = value) {
+        const widest = this.parts(total, PADDED).find(({ type }) => type === 'integer')?.value ?? '';
+        return this.number(value, { ...PADDED, minimumIntegerDigits: Iterable.size(widest) });
     }
 
     bytes(size: ByteSize.ByteSize, options?: Intl.NumberFormatOptions) {
@@ -79,38 +79,42 @@ class Format extends Data.Class<{
 
     // --- [TIMES]
 
-    duration(elapsed: Duration.Input | Temporal.Duration): string {
+    duration(elapsed: Duration.Input | Temporal.Duration, options?: Intl.DurationFormatOptions): string {
         return Match.value(elapsed).pipe(
             Match.when(
                 (span: Duration.Input | Temporal.Duration): span is Temporal.Duration => Predicate.hasProperty(span, 'blank') && !span.blank,
-                (span) => this.#durations(undefined).format(span),
+                (span) => this.#durations(options).format(span),
             ),
             Match.orElse((input) => {
                 const span = Duration.fromInputUnsafe(input);
                 const { days, hours, minutes, seconds, millis, nanos } = Duration.parts(span);
                 return Array.findFirst(DURATION_PRECISION, ({ below }) => Duration.isLessThan(Duration.abs(span), below)).pipe(
-                    Option.map(({ options }) => this.#durations(options).format({ days, hours, minutes, seconds, milliseconds: millis, microseconds: Math.trunc(nanos / 1000), nanoseconds: nanos % 1000 })),
+                    Option.map((precision) => this.#durations({ ...precision.options, ...options }).format({ days, hours, minutes, seconds, milliseconds: millis, microseconds: Math.trunc(nanos / 1000), nanoseconds: nanos % 1000 })),
                     Option.getOrElse(() => this.number(Duration.toMillis(span))),
                 );
             }),
         );
     }
 
-    relative(offset: Duration.Input) {
+    relativeTime(offset: Duration.Input, options?: Intl.RelativeTimeFormatOptions) {
         const millis = Duration.toMillis(offset);
         const nearest = roundToUnit(millis);
         const { unit, count } = roundToUnit(nearest.count * nearest.size);
-        return Number.isFinite(millis) ? this.#offsets(undefined).format(count, unit) : this.number(millis);
+        return Number.isFinite(millis) ? this.#offsets(options).format(count, unit) : this.number(millis);
     }
 
-    date(start: Instant, end = start, options?: Intl.DateTimeFormatOptions) {
+    date(at: Instant, options?: Intl.DateTimeFormatOptions) {
+        return this.#dates(options).format(toFormattable(at));
+    }
+
+    dateRange(start: Instant, end: Instant, options?: Intl.DateTimeFormatOptions) {
         return this.#dates(options).formatRange(toFormattable(start), toFormattable(end));
     }
 
     // --- [WORDS]
 
-    list(items: Iterable<string>, type?: Intl.ListFormatType) {
-        return this.#lists(type === undefined ? undefined : { type }).format(items);
+    list(items: Iterable<string>, options?: Intl.ListFormatOptions) {
+        return this.#lists(options).format(items);
     }
 
     displayName(code: string, type: Intl.DisplayNamesType) {

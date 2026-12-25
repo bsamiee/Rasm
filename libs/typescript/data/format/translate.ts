@@ -1,4 +1,4 @@
-import { Function, Option, Predicate, Record, Struct } from 'effect';
+import { Array, Function, Option, Predicate, Record, Struct } from 'effect';
 import { Format } from '#/format';
 import { Locale } from '#/locale';
 
@@ -13,24 +13,27 @@ interface Binding extends Struct.Lambda {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const translate = <Table extends Record.ReadonlyRecord<string, Text>>(source: string, table: Table, translations: Record.ReadonlyRecord<string, NoInfer<Table>>) => {
-    const bind = (texts: Table, locale: Intl.Locale) => {
-        const format = Format.of(locale);
-        return Struct.map(
+const translate = <Table extends Record.ReadonlyRecord<string, Text> & { readonly locale?: never }>(source: string, table: Table, translations: Record.ReadonlyRecord<string, NoInfer<Table>>) => {
+    const bind = (texts: Table, locale: Intl.Locale, reader: Intl.Locale) => {
+        const format = Format.of(reader);
+        const bound = Struct.map(
             texts,
             Struct.lambda<Binding>((text) => (Predicate.isFunction(text) ? (values: never) => text(values, format) : text)),
         );
+        return { ...bound, locale };
     };
     const written = new Intl.Locale(source);
     const held = new Map([[written, table], ...Record.toEntries(translations).map(([tag, texts]) => [new Intl.Locale(tag), texts] as const)]);
-    const original = bind(table, written);
-    const textsOf = Function.memoize((locale: Intl.Locale) =>
-        Locale.match([locale], [...held.keys()]).pipe(
-            Option.flatMapNullishOr((matched) => held.get(matched)),
-            Option.match({ onNone: () => original, onSome: (texts) => bind(texts, locale) }),
-        ),
+    const original = bind(table, written, written);
+    const textsFor = Function.memoize((readers: Intl.Locale | readonly Intl.Locale[]) =>
+        Array.findFirst(Array.ensure(readers), (reader) =>
+            Option.gen(function* () {
+                const locale = yield* Locale.match([reader], [...held.keys()]);
+                return bind(yield* Option.fromUndefinedOr(held.get(locale)), locale, reader);
+            }),
+        ).pipe(Option.getOrElse(() => original)),
     );
-    return (locale?: Intl.Locale) => (locale === undefined ? original : textsOf(locale));
+    return (readers?: Intl.Locale | readonly Intl.Locale[]) => (readers === undefined ? original : textsFor(readers));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

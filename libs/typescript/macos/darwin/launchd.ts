@@ -113,7 +113,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                 ).pipe(
                     Effect.filterOrFail(
                         (found) => found.length < 2,
-                        (found) => failInvalid({ method: 'make', pathOrDescriptor: execPath, description: `launchd jobs ${new Format({}).list(Array.map(found, Struct.get('plist')))} each run ${execPath}`, cause: found }),
+                        (found) => failInvalid({ method: 'make', pathOrDescriptor: execPath, description: `launchd jobs ${new Format({ locales: 'en' }).list(Array.map(found, Struct.get('plist')))} each run ${execPath}`, cause: found }),
                     ),
                     Effect.map((found) => Result.fromOption(Array.head(found), Function.constVoid)),
                 );

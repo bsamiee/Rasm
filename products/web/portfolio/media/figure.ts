@@ -83,10 +83,10 @@ const MediaFigure = Html.component({ name: 'MediaFigure', props: MediaFigureProp
                                                       .class('eyebrow')
                                                       .children(
                                                           h.span.attr('data-visually-hidden', '').children('Sheet '),
-                                                          h.span.class('accent').children(Labels.format.numeral(placement.page.number, placement.asset.pages.length)),
+                                                          h.span.class('accent').children(Labels.format.paddedNumber(placement.page.number, placement.asset.pages.length)),
                                                           h.span.attr('aria-hidden', 'true').children('/'),
                                                           h.span.attr('data-visually-hidden', '').children(' of '),
-                                                          h.span(Labels.format.numeral(placement.asset.pages.length)),
+                                                          h.span(Labels.format.paddedNumber(placement.asset.pages.length)),
                                                       ),
                                                   placement.page.label === undefined ? undefined : h.span(placement.page.label),
                                               )

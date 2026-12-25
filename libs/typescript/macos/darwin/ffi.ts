@@ -128,7 +128,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     static readonly decodeEnum = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: [NoInfer<Value>] extends [number] ? number : [NoInfer<Value>] extends [string] ? string : never, call: Call): Effect.Effect<Name, PlatformError.PlatformError> =>
         Record.findFirst(group, (member) => Object.is(member, value)).pipe(
             Option.map(([name]) => name),
-            Effect.fromOption(() => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `${value} matches none of ${new Format({}).list(Record.keys(group), 'disjunction')}` })),
+            Effect.fromOption(() => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `${value} matches none of ${new Format({ locales: 'en' }).list(Record.keys(group), { type: 'disjunction' })}` })),
         );
     static readonly failStatus = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, code: number, { description, ...call }: Call) => {
         const name = Option.map(

@@ -11,7 +11,7 @@ import { Array, ByteSize, Cache, Channel, Context, DateTime, Duration, Effect, E
 
 const QUIET = { every: Duration.minutes(5), after: Duration.minutes(20) } as const;
 const ANSWER = { bytes: ByteSize.mebibytes(4), token: /^\s*(?<word>\S{1,64})\s*$/v } as const;
-const FORMAT = new Format({});
+const FORMAT = new Format({ locales: 'en' });
 const LIVE: ReadonlySet<AgentStatus> = new Set(['pending', 'running', 'waiting', 'idle']);
 
 // --- [TYPES] ---------------------------------------------------------------------------

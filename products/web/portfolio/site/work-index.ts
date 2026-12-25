@@ -35,7 +35,7 @@ const WorkIndex = <Msg>(
                               h.option
                                   .key(entry.id)
                                   .attr('value', entry.id)
-                                  .children(`[${Labels.format.numeral(index + 1, options.entries.length)}] ${Labels.entryTitle(entry)}`),
+                                  .children(`[${Labels.format.paddedNumber(index + 1, options.entries.length)}] ${Labels.entryTitle(entry)}`),
                           ),
                       ),
               )
