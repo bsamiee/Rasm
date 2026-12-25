@@ -165,8 +165,8 @@ const ThemeEditor = Html.component({
 }).make({
     init: ({ props }) => UndoHistory.start(props.value),
     update: {
-        Edited: ($, { path, value }) => $.set(UndoHistory.commit($.model, ThemeDocument.make({ ...$.model.present, rules: setRule($.model.present.rules, path, value) }), { step: { kind: path.join('.'), at: 0 } })),
-        Renamed: ($, { name }) => $.set(name.trim() === '' ? $.model : UndoHistory.commit($.model, ThemeDocument.make({ ...$.model.present, name }), { step: { kind: 'name', at: 0 } })),
+        Edited: ($, { path, value }) => $.set(UndoHistory.commit($.model, ThemeDocument.make({ ...$.model.present, rules: setRule($.model.present.rules, path, value) }), { step: { kind: path.join('.'), time: 0 } })),
+        Renamed: ($, { name }) => $.set(name.trim() === '' ? $.model : UndoHistory.commit($.model, ThemeDocument.make({ ...$.model.present, name }), { step: { kind: 'name', time: 0 } })),
         ParentSelected: ($, { parent }) => {
             const { parent: _, ...document } = $.model.present;
             return $.set(UndoHistory.commit($.model, ThemeDocument.make({ ...document, ...(parent !== '' && { parent }) })));

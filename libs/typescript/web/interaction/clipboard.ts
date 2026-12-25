@@ -19,18 +19,18 @@ const Event = UiSchema.TaggedEnum({ Copied: {}, Cut: {}, Pasted: { items: Schema
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
+const stream = (node: HTMLElement, initialArgs: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
     const { ownerDocument } = node;
     const isActive = () => node.matches(':focus-within') && ownerDocument.activeElement?.matches(':read-write') !== true && ownerDocument.getSelection()?.isCollapsed !== false;
     const canCopy = ({ items, allowCut }: typeof Args.Type, cut: boolean) => isActive() && items.length > 0 && (!cut || allowCut === true);
     const canPaste = ({ accept }: typeof Args.Type) => isActive() && accept !== undefined;
-    const enable = (test: (args: typeof Args.Type) => boolean) => (state: null, _event: ClipboardEvent, now: typeof Args.Type) => (test(now) ? { state, consume: true } : undefined);
+    const enable = (test: (args: typeof Args.Type) => boolean) => (state: null, _event: ClipboardEvent, args: typeof Args.Type) => (test(args) ? { state, consume: true } : undefined);
     const send =
         (cut: boolean) =>
-        (state: null, { clipboardData }: ClipboardEvent, now: typeof Args.Type) =>
-            Option.fromNullOr(canCopy(now, cut) ? clipboardData : null).pipe(
+        (state: null, { clipboardData }: ClipboardEvent, args: typeof Args.Type) =>
+            Option.fromNullOr(canCopy(args, cut) ? clipboardData : null).pipe(
                 Option.map((data) => {
-                    ClipboardItems.write(data, now.items);
+                    ClipboardItems.write(data, args.items);
                     return { state, emit: [cut ? Event.Cut() : Event.Copied()], consume: true };
                 }),
                 Option.getOrUndefined,
@@ -44,21 +44,21 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
                     {
                         copy: send(false),
                         cut: send(true),
-                        paste: (state, { clipboardData }, now) =>
-                            Option.fromNullOr(canPaste(now) ? clipboardData : null).pipe(
+                        paste: (state, { clipboardData }, args) =>
+                            Option.fromNullOr(canPaste(args) ? clipboardData : null).pipe(
                                 Option.map((data) => ({ items: ClipboardItems.read(data), files: Array.fromIterable(data.files) })),
-                                Option.filter(({ items, files }) => files.length > 0 || items.some((item) => now.accept?.some((type) => type in item) === true)),
+                                Option.filter(({ items, files }) => files.length > 0 || items.some((item) => args.accept?.some((type) => type in item) === true)),
                                 Option.map((pasted) => ({ state, emit: [Event.Pasted(pasted)], consume: true })),
                                 Option.getOrUndefined,
                             ),
-                        beforecopy: enable((now) => canCopy(now, false)),
-                        beforecut: enable((now) => canCopy(now, true)),
+                        beforecopy: enable((args) => canCopy(args, false)),
+                        beforecut: enable((args) => canCopy(args, true)),
                         beforepaste: enable(canPaste),
                     },
                 ],
             ],
         },
-        args,
+        initialArgs,
         changes,
     );
 };

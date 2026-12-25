@@ -20,12 +20,12 @@ const ClipboardItems = {
     Item,
     write: (data: DataTransfer, items: readonly (typeof Item.Type)[]): void => {
         const carrier = document.createElement('span');
-        const written = Record.fromIterableWith(Array.dedupe(items.flatMap(Record.keys)), (type) => [type, items.flatMap((item) => Array.fromNullishOr(item[type])).join('\n')]);
-        const { 'text/plain': text = '', 'text/html': html } = written;
+        const contents = Record.fromIterableWith(Array.dedupe(items.flatMap(Record.keys)), (type) => [type, items.flatMap((item) => Array.fromNullishOr(item[type])).join('\n')]);
+        const { 'text/plain': text = '', 'text/html': html } = contents;
         carrier.setAttribute(attribute, encode(items));
         carrier.style.whiteSpace = 'pre-wrap';
         carrier.textContent = html === undefined ? text : '';
-        Record.toEntries({ ...written, 'text/html': `${carrier.outerHTML}${html ?? ''}` }).forEach(([type, held]) => data.setData(type, held));
+        Record.toEntries({ ...contents, 'text/html': `${carrier.outerHTML}${html ?? ''}` }).forEach(([type, content]) => data.setData(type, content));
     },
     read: (data: DataTransfer): readonly (typeof Item.Type)[] => {
         const types = data.types.filter((type) => type !== 'Files');

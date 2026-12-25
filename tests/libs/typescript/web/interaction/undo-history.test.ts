@@ -11,19 +11,19 @@ const walk = (history: UndoHistory<string>, step: typeof UndoHistory.undo): read
     return next === history ? [] : [next.present, ...walk(next, step)];
 };
 
-const at = (kind: string, millis: number, joins = true) => ({ step: { kind, at: millis }, joins });
+const stepAt = (kind: string, time: number, canJoin = true) => ({ step: { kind, time }, canJoin });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('takes back a run of one kind at once, and stops where the kind, a pause or the caller ended it', () => {
     const history = typed([
-        ['p', at('insert', 0)],
-        ['pl', at('insert', 400)],
-        ['pla', at('insert', 800)],
-        ['plan', at('insert', 1300)],
-        ['pla', at('delete', 1400)],
-        ['plan B', at('insert', 1500)],
-        ['plan B2', at('insert', 1600, false)],
+        ['p', stepAt('insert', 0)],
+        ['pl', stepAt('insert', 400)],
+        ['pla', stepAt('insert', 800)],
+        ['plan', stepAt('insert', 1300)],
+        ['pla', stepAt('delete', 1400)],
+        ['plan B', stepAt('insert', 1500)],
+        ['plan B2', stepAt('insert', 1600, false)],
         ['plan', undefined],
     ]);
     assert.deepStrictEqual(walk(history, UndoHistory.undo), ['plan B2', 'plan B', 'pla', 'plan', 'pla', '']);
@@ -52,10 +52,10 @@ it('drops the oldest step past its depth', () => {
 });
 
 it('changes what is present without a step, and lets nothing join it', () => {
-    const typing = UndoHistory.commit(UndoHistory.start('p'), 'pl', at('insert', 0));
+    const typing = UndoHistory.commit(UndoHistory.start('p'), 'pl', stepAt('insert', 0));
     const replaced = UndoHistory.replace(typing, 'plan');
     assert.deepStrictEqual(walk(replaced, UndoHistory.undo), ['p']);
-    assert.deepStrictEqual(walk(UndoHistory.commit(replaced, 'plans', at('insert', 10)), UndoHistory.undo), ['plan', 'p']);
+    assert.deepStrictEqual(walk(UndoHistory.commit(replaced, 'plans', stepAt('insert', 10)), UndoHistory.undo), ['plan', 'p']);
 });
 
 it('lets the caller keep what came since when it goes back', () => {
@@ -67,6 +67,6 @@ it('lets the caller keep what came since when it goes back', () => {
 
 it('saves its steps with the value of a model', () => {
     const Saved = Schema.fromJsonString(Schema.toCodecJson(UndoHistory.of(Schema.HashSet(Schema.String))));
-    const history = UndoHistory.commit(UndoHistory.start(HashSet.make('plan')), HashSet.make('plan', 'section'), at('pick', 5));
+    const history = UndoHistory.commit(UndoHistory.start(HashSet.make('plan')), HashSet.make('plan', 'section'), stepAt('pick', 5));
     assert.deepStrictEqual(Schema.decodeSync(Saved)(Schema.encodeSync(Saved)(history)), history);
 });
