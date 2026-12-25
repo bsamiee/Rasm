@@ -76,9 +76,8 @@ BenchmarkCase("find-nearest", "scattered", 100_000, "rectangles", moves: [.instr
 Each case group names the production change that turns it red and the metric that change moves first:
 - `Appearance` `map-gamut`: `Gamut.maximumChroma(lightness:hue:)` takes more steps, or `gamutMapped` drops its in-gamut return (`instructions`)
 - `Appearance` `solve-scheme`: `corrected(_:)` rebuilds the scheme per bisection probe (`instructions`)
-- `ConcurrencyRPC` `Broadcast.yield`: `Broadcast.yield` copies its continuations into a new array per message (`alloc_count`)
-- `ConcurrencyRPC` `JSONRPCError.encode`: `EncodedError.encode` bridges errors conforming to `DomainError` through `NSError` (`alloc_count`)
-- `ConcurrencyRPC` `JSONRPCError.init(classifying:)`: `JSONRPCError.init(classifying:)` tests its casts before the cheap cases (`instructions`)
+- `ConcurrencyRPC` `broadcast-messages`: `Broadcast.yield` copies its continuations into a new array per message (`alloc_count`)
+- `ConcurrencyRPC` `answer-requests`: `Connection` or `Server` handles one request at a time, or flushes a socket per byte range (`wall_ns`)
 - `Data` `JSONEncoder.encodeLine`: `encodeLine` copies the line again to append its newline (`alloc_count`)
 - `Data` `TaggedCodable.decode`: the generated `init(from:)` opens a keyed container per field in place of one per value (`alloc_count`)
 - `Data` `JSONValue.encode`: `JSONValue.encode` maps children through an extra array per container (`alloc_count`)
