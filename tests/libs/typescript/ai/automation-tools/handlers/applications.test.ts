@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { assertSome, assertUndefined } from '@effect/vitest/utils';
+import { assertDefined, assertSome, assertUndefined } from '@effect/vitest/utils';
 import { Target } from '@rasm/automation-tools/target';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Installation } from '@rasm/macos-automation/application/installation';
@@ -159,16 +159,25 @@ it.effect('reports a quit unanswered within the wait given as failed, the applic
     }),
 );
 
-it.effect('returns from close once the process that answered its quit leaves the running list', () =>
+it.effect.each([
+    { first: 'answers', second: 'leaves' },
+    { first: 'leaves', second: 'answers' },
+] as const)('returns from close once the process asked to quit both $first and $second, the running list being what it leaves', ({ first, second }) =>
     supervised((settle) =>
         Effect.gen(function* () {
             const exited = Instance.State.cases.exited.make({ termination: { _tag: 'status', status: 0 } });
-            const { call, list } = yield* open({ client: { quit: () => Effect.succeed({ state: exited }) } });
+            const answered = yield* Deferred.make<void>();
+            const { call, list } = yield* open({ client: { quit: () => Effect.as(Deferred.await(answered), { state: exited }) } });
+            const happen = { answers: Deferred.succeed(answered, undefined), leaves: list([]) };
             yield* call('applications', { action: 'open', application: instance.instance });
             const closing = yield* Effect.forkChild(call('applications', { action: 'close' }));
             yield* settle;
+            yield* happen[first];
+            yield* settle;
             assertUndefined(closing.pollUnsafe());
-            yield* list([]);
+            yield* happen[second];
+            yield* settle;
+            assertDefined(closing.pollUnsafe());
             const { quit } = yield* Fiber.join(closing).pipe(Effect.flatMap(({ value }) => decodeQuit(value)));
             assert.deepStrictEqual(quit, [{ instance: { state: { _tag: 'exited' } }, outcome: {} }]);
         }),

@@ -107,8 +107,11 @@ const close = Effect.fnUntraced(function* ({ application: named, wait = Duration
         concurrency: 'unbounded',
     });
     const exited = Array.zipWith(closing, outcomes, ({ instance }, outcome) => (Option.exists(Result.getSuccess(outcome), Predicate.not(Instance.isAlive)) ? [instance] : [])).flat();
-    yield* Effect.forEach(exited, client.exit, { concurrency: 'unbounded', discard: true });
-    const present = yield* client.instances.get;
+    const present = yield* client.instances.changes.pipe(
+        Stream.filter((now) => !exited.some((instance) => now.isRunning(instance))),
+        Stream.runHead,
+        Effect.map(Option.getOrElse(() => instances)),
+    );
     return {
         quit: Array.zipWith(closing, outcomes, (each, outcome) => ({ instance: { ...each, state: Result.match(outcome, { onSuccess: Struct.get('state'), onFailure: () => Option.getOrElse(present.get(each.instance), () => each).state }) }, outcome: Result.map(outcome, Struct.pick(['released'])) })),
     } satisfies Shown;
