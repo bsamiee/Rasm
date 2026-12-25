@@ -363,7 +363,7 @@ struct SwitcherPanelView: View {
         return HStack(spacing: theme.spacing.sm) {
             Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
             TextField("Filter windows", text: query).textFieldStyle(.plain).focused($field, equals: .search).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                switch (press.modifiers.isEmpty && !isComposing && selected != nil, press.key) {
+                switch (press.heldModifiers.isEmpty && !isComposing && selected != nil, press.key) {
                 case (true, .upArrow):
                     dispatch(.navigate(.up))
                     return .handled
@@ -554,7 +554,7 @@ struct SwitcherPanelView: View {
 
     private func handleNavigation(_ press: KeyPress) -> KeyPress.Result {
         let action: SwitcherInteraction? =
-            switch (press.modifiers.isEmpty, press.key) {
+            switch (press.heldModifiers.isEmpty, press.key) {
             case (true, .leftArrow): .navigate(layoutDirection == .leftToRight ? .left : .right)
             case (true, .rightArrow): .navigate(layoutDirection == .leftToRight ? .right : .left)
             case (true, .upArrow): .navigate(.up)
@@ -568,7 +568,7 @@ struct SwitcherPanelView: View {
                 selected.flatMap { candidate in
                     candidate.windowActions.first { action in
                         let shortcut = action.presentation.shortcut
-                        return shortcut.key == press.key && shortcut.modifiers == press.modifiers
+                        return shortcut.key == press.key && shortcut.modifiers == press.heldModifiers
                     }.map { action in .perform(action, on: candidate.target) }
                 }
             default: nil
