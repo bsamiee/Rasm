@@ -2,6 +2,7 @@ internal import Accessibility
 internal import Color
 public import Foundation
 internal import MemberwiseInit
+internal import Search
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -112,6 +113,7 @@ private struct CommandPaletteResults: View {
     @Binding var query: String
     let onSelect: @MainActor (CommandID) -> Void
 
+    @Environment(\.locale) private var locale
     @Environment(\.theme) private var theme
     @State private var highlightedID: CommandID?
     @FocusState private var searchFocused: Bool
@@ -121,6 +123,7 @@ private struct CommandPaletteResults: View {
         let eligible = Set(order)
         let activeID = activeHighlight(in: order, eligible: eligible)
         let fittedHeight = configuration.maxHeight ?? theme.panels.commandPaletteSize.height
+        let matcher = SearchMatcher(query, locale: locale)
 
         PanelSections {
             searchField(eligible: order, active: activeID)
@@ -129,16 +132,18 @@ private struct CommandPaletteResults: View {
             case nil: ContentUnavailableView.search(text: query)
             case .some:
                 ListBox(Outline(matches), highlighted: $highlightedID, canActivate: { eligible.contains($0.id) }, activate: { command in onSelect(command.id) }) { command, isHighlighted in
-                    commandRow(command, isSelected: activeID == command.id, isHighlighted: isHighlighted)
+                    commandRow(command, matcher: matcher, isSelected: activeID == command.id, isHighlighted: isHighlighted)
                 }.fittedScrollHeight(maxHeight: fittedHeight).surface(.panel, in: theme.surfaceShape(.panel))
             }
         }.onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) { highlightedID = activeHighlight(in: order, eligible: eligible) }.padding(.top, theme.spacing.xxl)
     }
 
-    private func commandRow(_ command: Command, isSelected: Bool, isHighlighted: Bool) -> some View {
+    private func commandRow(_ command: Command, matcher: SearchMatcher, isSelected: Bool, isHighlighted: Bool) -> some View {
         let presentation = command.presentation
         let badge = center.inventory.shortcutLabel(for: command)
-        return CollectionRow(Text(presentation.title), subtitle: presentation.subtitle.map { Text($0) }, isSelected: isSelected, isHighlighted: isHighlighted) {
+        let candidate = SearchableCandidate(title: presentation.title.resolved(in: locale), keywords: presentation.keywords, subtitle: presentation.subtitle?.resolved(in: locale))
+        let (title, subtitle) = matcher.emphasized(candidate)
+        return CollectionRow(title, subtitle: subtitle, isSelected: isSelected, isHighlighted: isHighlighted) {
             presentation.systemImage.map { symbol in
                 Image(systemName: symbol).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
             }
@@ -174,6 +179,24 @@ extension AccessibilityNotification.Announcement {
         var text = AttributedString(localized: "\(String(localized: title)), \(index + 1) of \(count)", bundle: .module)
         text.accessibilitySpeechAnnouncementPriority = .high
         self.init(text)
+    }
+}
+
+extension AttributedString {
+    init(_ text: String, emphasizing ranges: [Range<String.Index>]) {
+        let (end, emphasized) = ranges.reduce((text.startIndex, Self())) { partial, range in
+            var match = Self(text[range])
+            match.inlinePresentationIntent = .stronglyEmphasized
+            return (range.upperBound, partial.1 + Self(text[partial.0..<range.lowerBound]) + match)
+        }
+        self = emphasized + Self(text[end...])
+    }
+}
+
+extension SearchMatcher {
+    func emphasized(_ candidate: SearchableCandidate) -> (title: Text, subtitle: Text?) {
+        let found = isEmpty ? nil : match(candidate)
+        return (Text(AttributedString(candidate.title, emphasizing: found?.title ?? [])), candidate.subtitle.map { Text(AttributedString($0, emphasizing: found?.subtitle ?? [])) })
     }
 }
 

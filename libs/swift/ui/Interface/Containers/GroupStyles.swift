@@ -190,6 +190,13 @@ public struct GlassClusterControlGroupStyle: ControlGroupStyle {
 
 extension EnvironmentValues { @Entry public var readableFormMetrics: ReadableFormMetrics = .standard }
 
+extension Optional where Wrapped: Hashable {
+    public subscript(equals member: Wrapped) -> Bool {
+        get { self == member }
+        set { self = newValue ? member : self == member ? nil : self }
+    }
+}
+
 extension GroupBoxStyle where Self == CardGroupBoxStyle { public static func card(tier: SurfaceStyle.Tier = .opaque(.raisedSurface)) -> Self { Self(tier: tier) } }
 
 extension FormStyle where Self == ReadableFormStyle { public static func readable(maxWidth: CGFloat? = nil) -> Self { Self(maxWidth: maxWidth) } }

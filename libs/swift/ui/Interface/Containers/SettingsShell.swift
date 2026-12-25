@@ -42,6 +42,8 @@ private struct SettingsResult: Identifiable, Sendable {
     var title: LocalizedStringResource { row?.title ?? pane.title }
     var subtitle: LocalizedStringResource? { row == nil ? pane.subtitle : pane.title }
     var keywords: [String] { row?.keywords ?? pane.keywords }
+
+    func candidate(in locale: Locale) -> SearchableCandidate { SearchableCandidate(title: title.resolved(in: locale), keywords: keywords, subtitle: subtitle?.resolved(in: locale)) }
 }
 
 private struct SettingsSelection: Equatable {
@@ -189,18 +191,15 @@ private struct SettingsNavigator: View {
         let matcher = SearchMatcher(search.query, locale: locale)
         let candidates = panes.flatMap { pane in [SettingsResult(pane: pane)] + pane.searchEntries.map { SettingsResult(pane: pane, row: $0) } }
         let results = OrderedDictionary(candidates.map { result in (result.id, result) }, uniquingKeysWith: { first, _ in first }).values.elements
-        let matches =
-            matcher.isEmpty
-            ? results.filter { result in result.row == nil }
-            : matcher.ranked(results) { result in SearchableCandidate(title: result.title.resolved(in: locale), keywords: result.keywords, subtitle: result.subtitle?.resolved(in: locale)) }
+        let matches = matcher.isEmpty ? results.filter { result in result.row == nil } : matcher.ranked(results) { result in result.candidate(in: locale) }
         let headers = matcher.isEmpty ? Dictionary(uniqueKeysWithValues: matches.compactMap { result in sections[result.id.pane].map { (result.id, $0) } }) : [:]
         let currentPane = activeID.map { SettingsLocation(pane: $0) }
         let location = search.reveal?.target
         let current = matcher.isEmpty || location?.pane != activeID ? currentPane : location ?? currentPane
 
         SettingsSidebar(
-            groups: OrderedDictionary(grouping: matches) { result in headers[result.id]?.id }, headers: headers.mapValues(\.header), current: current, isSearching: !matcher.isEmpty,
-            isSearchable: isSearchable, search: search, visit: visit)
+            groups: OrderedDictionary(grouping: matches) { result in headers[result.id]?.id }, headers: headers.mapValues(\.header), current: current, matcher: matcher, isSearchable: isSearchable,
+            search: search, visit: visit)
     }
 }
 
@@ -208,16 +207,18 @@ private struct SettingsSidebar: View {
     let groups: OrderedDictionary<SectionConfiguration.ID?, [SettingsResult]>
     let headers: [SettingsLocation: SubviewsCollection]
     let current: SettingsLocation?
-    let isSearching: Bool
+    let matcher: SearchMatcher
     let isSearchable: Bool
     @Bindable var search: SettingsSearch
     let visit: @MainActor (SettingsLocation?) -> Void
 
+    @Environment(\.locale) private var locale
     @Environment(\.theme) private var theme
     @State private var highlighted: SettingsLocation?
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
+        let isSearching = !matcher.isEmpty
         let results = Array(groups.values.joined())
         let ids = results.map(\.id)
         let highlightedID = highlighted.flatMap { ids.contains($0) ? $0 : nil }
@@ -249,7 +250,8 @@ private struct SettingsSidebar: View {
     }
 
     private func row(_ result: SettingsResult, highlighted: Bool) -> some View {
-        CollectionRow(Text(result.title), subtitle: result.subtitle.map { Text($0) }, isHighlighted: highlighted) {
+        let (title, subtitle) = matcher.emphasized(result.candidate(in: locale))
+        return CollectionRow(title, subtitle: subtitle, isHighlighted: highlighted) {
             Image(systemName: result.pane.systemImage).foregroundStyle(theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
         }.badge(result.row == nil ? result.pane.badge : nil)
     }

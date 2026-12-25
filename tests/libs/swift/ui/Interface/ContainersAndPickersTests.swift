@@ -4,6 +4,7 @@ internal import CustomDump
 internal import Fixtures
 internal import Foundation
 internal import IdentifiedCollections
+internal import Search
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
@@ -54,6 +55,24 @@ struct ContainersAndPickersTests {
         let updated = IdentifiedArray(uniqueElements: ["key", "terms", "done"].map { GuidedStep(id: $0, title: "") })
         expectNoDifference(shown.element(after: "key")?.id, "done")
         expectNoDifference(updated.element(after: finished)?.id, next)
+    }
+
+    @Test func searchResultShowsWhichOfItsLettersMatched() throws {
+        let title = "Toggle Breakpoint"
+        let found = try #require(SearchMatcher("tb").match(SearchableCandidate(title: title)))
+        let shown = AttributedString(title, emphasizing: found.title)
+        expectNoDifference(String(shown.characters), title)
+        expectNoDifference(shown.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.map { String(shown[$0.range].characters) }, ["T", "B"])
+        expectNoDifference(AttributedString(title, emphasizing: []), AttributedString(title))
+    }
+
+    @Test(arguments: [(String?.none, "a", true, String?.some("a")), ("a", "b", true, "b"), ("a", "a", false, nil), ("a", "b", false, "a")]) func openingOneOfAGroupClosesTheOther(
+        open: String?, member: String, isExpanded: Bool, expected: String?
+    ) {
+        var selection = open
+        selection[equals: member] = isExpanded
+        #expect(selection == expected)
+        #expect(selection[equals: member] == isExpanded)
     }
 
     // --- [PICKERS]
