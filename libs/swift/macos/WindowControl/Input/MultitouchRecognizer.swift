@@ -86,7 +86,6 @@ public struct MultitouchPolicy: Codable, Equatable, Sendable {
         public var axisLockThreshold = 0.03
         public var minimumAxisLockThreshold = 0.005
         public var requiredStabilityFrames = 1
-        public var deviceRefreshInterval = Duration.seconds(2)
         public var minimumSpanEpsilon = 1e-4
         public var minimumElapsedSeconds = 1e-4
 
@@ -114,7 +113,6 @@ public struct MultitouchPolicy: Codable, Equatable, Sendable {
     public var axisLockThreshold = Defaults.standard.axisLockThreshold
     public var requiredStabilityFrames = Defaults.standard.requiredStabilityFrames
     public var activationRegion = GestureActivationRegion.anywhere
-    public var deviceRefreshInterval = Defaults.standard.deviceRefreshInterval
 
     mutating func clamp() {
         let defaults = Defaults.standard
@@ -128,14 +126,12 @@ public struct MultitouchPolicy: Codable, Equatable, Sendable {
         edgeExclusionMargin = min(max(0, edgeExclusionMargin), defaults.maximumEdgeExclusionMargin)
         axisLockThreshold = max(defaults.minimumAxisLockThreshold, axisLockThreshold)
         requiredStabilityFrames = max(1, requiredStabilityFrames)
-        deviceRefreshInterval = max(.zero, deviceRefreshInterval)
     }
 
     fileprivate func differsInRecognition(from previous: Self) -> Bool {
         var previous = previous
         previous.haptic = haptic
         previous.builtInTrackpadOnly = builtInTrackpadOnly
-        previous.deviceRefreshInterval = deviceRefreshInterval
         return previous != self
     }
 }

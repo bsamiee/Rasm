@@ -33,6 +33,10 @@ public struct DecelerationCurve: Equatable, Sendable {
 
     public var spring: Spring { Spring(response: max(0.01, response), dampingRatio: max(0.05, dampingRatio)) }
 
+    public func settlingDuration(from start: Double, to end: Double, velocity: Double) -> Double {
+        spring.settlingDuration(fromValue: start, toValue: end, initialVelocity: velocity, epsilon: max(1e-4, settlingThreshold))
+    }
+
     public var deceleration: DecelerationCurve { DecelerationCurve(rate: decelerationRate) }
 
     public func rubberBand(_ offset: Double, within range: ClosedRange<Double>) -> Double {

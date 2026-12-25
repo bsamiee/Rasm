@@ -276,6 +276,15 @@ struct WindowControlReducerTests {
         expectNoDifference(state.selectedCandidate?.id, .window(2))
     }
 
+    @Test(arguments: SwitcherProfile.Order.allCases) func anAppWithoutAWindowStandsBehindTheWindows(order: SwitcherProfile.Order) {
+        var desktop = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, appName: "Editor", mruRank: 2), DesktopFixtures.makeWindow(id: 2, appName: "Editor", mruRank: 1)])
+        desktop.applications = [SwitcherApplication(pid: 7, name: "Notes", bundleID: "com.example.Notes", isHidden: false)]
+        let profile = SwitcherProfile(slot: 1, title: "All", filter: SwitcherFilter(includeWindowlessApps: true), order: order)
+        let state = SwitcherState(profile, query: "", input: .init(session: 1, focus: .search), displayID: nil, in: desktop)
+        expectNoDifference(state.items.count, 3)
+        expectNoDifference(state.items.last?.id, .application(7))
+    }
+
     @Test func groupedSwitcherSearchFindsMatchingNonrepresentativeWindowAfterFiltering() {
         let windows = [
             DesktopFixtures.makeWindow(id: 1, bundleID: "a", appName: "A", title: "Notes", mruRank: 1), DesktopFixtures.makeWindow(id: 2, bundleID: "a", appName: "A", title: "Budget", mruRank: 2),

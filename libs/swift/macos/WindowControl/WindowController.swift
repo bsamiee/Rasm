@@ -54,8 +54,10 @@ public actor WindowController: Service {
         didSet {
             let next = state
             latest.withLock { current in current = next }
-            let affectedTap = oldValue.interactionMode.isModal != state.interactionMode.isModal ? tap : nil
-            affectedTap?.refreshAdmission()
+            let desktop = TapContext.Desktop(next)
+            let affectedTap = TapContext.Desktop(oldValue) == desktop ? nil : tap
+            affectedTap?.update { context in context.desktop = desktop }
+            tap?.followPointer(next.readsPointer)
             state.workspacePlacementUpdates(since: oldValue).forEach(placements.yield)
             publish()
         }
@@ -74,7 +76,6 @@ public actor WindowController: Service {
     private let placements = Broadcast<WorkspacePlacementProgress>()
     private var registrations: [SystemShortcut: GlobalHotKey.Availability] = [:]
     private var observationDepth = 0
-    private let refreshInterval = Broadcast<Duration>()
     private let lock = AsyncLock()
     private var published: DesktopSnapshot?
     private var session: WindowServerSession?
@@ -90,9 +91,10 @@ public actor WindowController: Service {
     private var reveals: [WindowSnapshot.ID: Task<Void, Never>] = [:]
     private var workspacePlacementExpiry: Task<Void, Never>?
 
-    public init(directory: URL? = nil, scheme: String? = nil, defaults: WindowSettings = .default, logger: Logging.Logger = Logging.Logger(label: "WindowControl")) {
-        self.init(stateDirectory: directory?.filePath, scheme: scheme, initialState: DesktopState(settings: defaults), logger: logger)
-    }
+    public init(
+        directory: URL = .applicationSupportDirectory.appending(component: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName), scheme: String? = nil,
+        defaults: WindowSettings = .default, logger: Logging.Logger = Logging.Logger(label: "WindowControl")
+    ) { self.init(stateDirectory: directory.filePath, scheme: scheme, initialState: DesktopState(settings: defaults), logger: logger) }
 
     init(
         stateDirectory: FilePath? = nil, scheme: String? = nil, initialState: DesktopState = DesktopState(), layoutPersistence: LayoutPersistence? = nil,
@@ -140,7 +142,7 @@ public actor WindowController: Service {
 
     public func run() async throws(WindowControlError) {
         let inputs = Broadcast<InputEvent>()
-        let journal = stateDirectory.map { directory in directory.appending("hotkeys-journal.json") }
+        let journal = stateDirectory.map { directory in directory.appending("system-overrides.json") }
         let claimed: Task<HotkeyRegistrar, Never> =
             switch registrar {
             case nil: Task { @MainActor in HotkeyRegistrar(broadcast: inputs, journal: journal) }
@@ -155,10 +157,11 @@ public actor WindowController: Service {
         let session = try liveSession()
         await Permission.request([.accessibility]).forEach { missing in logger.warning("\(missing)") }
         let hotkeys = await claimed.value
-        let host = merge(await WindowServerSession.workspaceEvents(excluding: ownPID), KeyboardLayout.inputSourceChanges().map { _ in DesktopEvent.keyboardLayoutChanged })
-        let local = merge(inputs.stream().map(DesktopEvent.input), feedback.stream(), host)
+        let host = merge(await WindowServerSession.workspaceEvents(excluding: ownPID), KeyboardLayout.inputSourceChanges().map(DesktopEvent.keyboardLayoutChanged))
         let topology = Result { () throws(DesktopError) in try DisplayTopology.changes(on: session.connection) }
-        let router = eventTap(for: state.settings.input.eventTap, broadcast: inputs, connection: session.connection, hotkeys: hotkeys)
+        let router = EventTapRouter(broadcast: inputs, policy: state.settings.input.eventTap, acceptsHeldKeys: { GlobalHotKey.acceptsInput && hotkeys.acceptsInput }, clock: clock)
+        let moves = router.pointerMoves.stream(bufferingPolicy: .bufferingNewest(1))
+        let local = merge(merge(inputs.stream(), moves).map(DesktopEvent.input), feedback.stream(), host)
         tap = router
         multitouch = MultitouchRecognizer(connection: session.connection, policy: state.settings.input.multitouch, broadcast: inputs) { [latest] kind in latest.withLock { $0.claims(kind) } }
         let socket = state.settings.socket
@@ -173,16 +176,11 @@ public actor WindowController: Service {
                             managed: Set(snapshot.managedSpaces.flatMap { display, spaces in spaces.map { space in ZoneSurfaceKey(displayUUID: display, spaceID: .init(rawValue: space)) } }))
                     }
                     try await self.installInputs(hotkeys)
-                    let native = notifications.compactMap { change -> DesktopEvent? in
+                    let native = notifications.map { change -> DesktopEvent in
                         session.wallpaper.invalidate(for: change, on: session.connection)
-                        switch change {
-                        case .secureInputChanged:
-                            router.refreshAdmission()
-                            return nil
-                        default: return .windowServer(change)
-                        }
+                        return .windowServer(change)
                     }
-                    let events = merge(native, displays, local).cancelOnGracefulShutdown()
+                    let events = merge(native, displays, local).coalesced(by: \.coalescingKey, limit: 256).cancelOnGracefulShutdown()
                     try await WindowControlError.catching { try await events.forEach { event in await self.receive(event, from: session) } }
                 }
             }
@@ -323,16 +321,7 @@ public actor WindowController: Service {
                 case previous.input.eventTap: nil
                 default: configureEventTap(next.input.eventTap)
                 }
-            let deviceRefusal: WindowControlError?
-            switch (previous.input.multitouch, next.input.multitouch) {
-            case (let before, let after) where before != after:
-                deviceRefusal = refreshDevices(policy: after)
-                switch before.deviceRefreshInterval {
-                case after.deviceRefreshInterval: ()
-                default: refreshInterval.yield(after.deviceRefreshInterval)
-                }
-            default: deviceRefusal = nil
-            }
+            let deviceRefusal = previous.input.multitouch == next.input.multitouch ? nil : refreshDevices(policy: next.input.multitouch)
             switch registrar {
             case .some where previous.socket != next.socket: logger.notice("Socket settings take effect at the next controller start")
             case .some, nil: ()
@@ -419,27 +408,6 @@ public actor WindowController: Service {
         suspendedTap?.cancelSwitcher()
     }
 
-    private func eventTap(for policy: EventTapPolicy, broadcast: Broadcast<InputEvent>, connection: ServerConnection, hotkeys: HotkeyRegistrar) -> EventTapRouter {
-        EventTapRouter(
-            broadcast: broadcast, policy: policy,
-            environment: { [latest] _ in
-                let current = latest.withLock { state in state }
-                let zones = current.displays.compactMap { display in current.zones.layout(for: current.surfaceKey(for: display)).map { layout in (display.id, layout) } }
-                let drops = current.displays.compactMap { display -> (Display.ID, DragEnvironmentSnapshot.DropPrecedence)? in
-                    switch current.layoutMode(for: current.workspaceKey(on: current.surfaceKey(for: display))) {
-                    case .bsp, .dwindle, .containers: (display.id, .preferred)
-                    case .float, .strip: nil
-                    }
-                }
-                let windows = connection.windows(matching: current.settings.input.windows, reading: [.onscreen, .spaces]).filter(current.acceptsDragTarget).elements
-                return DragEnvironmentSnapshot(
-                    displays: current.displays, zonesByDisplay: Dictionary(uniqueKeysWithValues: zones), windows: windows, dropZonesByDisplay: Dictionary(uniqueKeysWithValues: drops),
-                    missionControlActive: connection.isMissionControlActive)
-            }, isModalLayerActive: { [latest] in latest.withLock { $0.interactionMode.isModal } }, switcherBinding: { [latest] shortcut in latest.withLock { $0.bindings.link(matching: shortcut) } },
-            switcherInput: { [latest] in latest.withLock { $0.interactionMode[case: \.switcher]?.input } }, switcherInputEnabled: { GlobalHotKey.acceptsInput && hotkeys.acceptsInput },
-            secureInputChanged: { [feedback] enabled in feedback.yield(.windowServer(.secureInputChanged(enabled: enabled))) }, clock: clock)
-    }
-
     private func installInputs(_ hotkeys: HotkeyRegistrar) async throws(WindowControlError) {
         try await lock.withLock { () async throws(WindowControlError) in
             do throws(WindowControlError) { state.bindings = try await configureHotKeys(hotkeys, settings: state.settings) } catch { logger.warning("Desktop shortcuts unavailable", error: error) }
@@ -474,9 +442,9 @@ public actor WindowController: Service {
     }
 
     private func monitorEventTap() async {
-        await clock.ticks(every: state.settings.input.eventTap.cascadeDisableWindow) {
+        await clock.ticks(every: state.settings.input.eventTap.recoveryDelay) {
             switch tap {
-            case let tap? where !tap.isRunning || eventTapError != nil:
+            case let tap? where !tap.isRunning || eventTapError.map({ error in error[case: \.eventTapCutOff] == nil }) == true:
                 switch Result(catching: { () throws(WindowControlError) in try tap.start(policy: state.settings.input.eventTap) }) {
                 case .success:
                     eventTapError = nil
@@ -484,9 +452,16 @@ public actor WindowController: Service {
                     logger.info("Restored desktop event tap")
                 case .failure(let error): eventTapError = error
                 }
-            default: ()
+            case let tap: tap?.refresh()
             }
         }
+    }
+
+    private func refreshDragTargets(in session: WindowServerSession) {
+        let records =
+            state.settings.input.eventTap.drag.map { _ in session.connection.windows(matching: state.settings.input.windows, reading: [.onscreen, .spaces]).filter(state.acceptsDragTarget).elements }
+            ?? []
+        tap?.update { context in context.windows = records }
     }
 
     @discardableResult private func refreshDevices(policy: MultitouchPolicy? = nil) -> WindowControlError? {
@@ -508,20 +483,23 @@ public actor WindowController: Service {
     }
 
     private func monitorDevices() async {
-        let updates = refreshInterval.stream(initial: [state.settings.input.multitouch.deviceRefreshInterval], bufferingPolicy: .bufferingNewest(1))
-        let ticks = updates.flatMapLatest { [clock] interval in
-            AsyncStream<Void>(unfolding: {
-                switch interval {
-                case ...Duration.zero: nil
-                default:
-                    switch await Result(catching: { try await clock.sleep(for: interval) }) {
-                    case .success: ()
-                    case .failure: nil
-                    }
-                }
-            })
+        let changes = await MultitouchDevice.changes().debounce(for: .milliseconds(250))
+        switch await Result(catching: { try await changes.forEach { _ in await reattachDevices(attempts: 4, after: .seconds(1)) } }) {
+        case .success: ()
+        case .failure(let error): logger.warning("Trackpads connected from now on stay unused: \(error)")
         }
-        await ticks.forEach { _ in _ = refreshDevices() }
+        _ = await Deferred<Void, Never>().outcome()
+    }
+
+    private func reattachDevices(attempts: Int, after pause: Duration) async {
+        switch refreshDevices() {
+        case .some where attempts > 1:
+            switch await Result(catching: { try await clock.sleep(for: pause) }) {
+            case .success: await reattachDevices(attempts: attempts - 1, after: pause * 2)
+            case .failure: ()
+            }
+        case .some, nil: ()
+        }
     }
 
     // --- [SNAPSHOTS]
@@ -556,16 +534,32 @@ public actor WindowController: Service {
             session.wallpaper.invalidate()
             await apply(observations: [event])
             await refreshObservations(in: session)
-            tap?.drag(.refresh)
+            refreshDragTargets(in: session)
+        case .keyboardLayoutChanged(let layout):
+            let legends = Dictionary(uniqueKeysWithValues: (0..<128 as Range<CGKeyCode>).compactMap { code in layout?.legend(for: code)?.lowercased().first.map { legend in (code, legend) } })
+            tap?.update { context in context.legends = legends }
+            await apply(observations: [event])
         case .frontmostChanged(let pid): await observeFrontmost(pid, in: session)
         case .input(.hotKeyAvailabilityChanged): registrations = await registrar?.value.registrationAvailability ?? [:]
-        case .windowServer(.missionControlChanged(active: true)):
-            tap?.drag(.cancel)
+        case .input(.eventTapCutOff(let until)):
+            let error = WindowControlError.eventTapCutOff(until: until)
+            eventTapError = error
+            logger.error("\(error)")
+        case .input(.eventTapRestored): eventTapError = nil
+        case .input(.dragHover(let hover)) where hover.phase == .ended && !hover.isModifierDrag:
+            let window = hover.windowID.flatMap { id in session.connection.window(id: id.rawValue) }
+            await apply(observations: [.input(.dragHover(hover.settled(by: window)))])
+        case .windowServer(.secureInputChanged(let isActive)):
+            tap?.update { context in context.secureInputActive = isActive }
             await apply(observations: [event])
+        case .windowServer(.missionControlChanged(let isActive)):
+            tap?.update { context in context.missionControlActive = isActive }
+            await apply(observations: [event])
+            refreshDragTargets(in: session)
         case .windowServer(.windowDestroyed(let id)):
             let pid = state.windows[.init(rawValue: id)]?.pid
             session.connection.frameWriter.invalidate(windowID: id)
-            tap?.drag(.windowChanged(id, nil))
+            tap?.update { context in context.replace(id, with: nil) }
             await apply(observations: [event])
             switch pid {
             case let pid?:
@@ -575,7 +569,7 @@ public actor WindowController: Service {
             case nil: ()
             }
         case .windowServer(.windowHidden(let id)):
-            tap?.drag(.windowChanged(id, nil))
+            tap?.update { context in context.replace(id, with: nil) }
             await apply(observations: [event])
         case .windowServer(.frontmostApplicationChanged(let pid)) where pid != ownPID:
             await observeFrontmost(pid, in: session)
@@ -585,19 +579,20 @@ public actor WindowController: Service {
             await apply(observations: [event])
         case .windowServer(.windowReordered):
             await refreshObservations(in: session)
-            tap?.drag(.refresh)
+            refreshDragTargets(in: session)
         case .windowServer(.windowMoved(let id)), .windowServer(.windowResized(let id)):
             let record = session.connection.window(id: id)
             let snapshot = record.flatMap { session.snapshot(of: $0, in: state) }
-            tap?.drag(.windowChanged(id, record.flatMap { value in snapshot != nil && state.acceptsDragTarget(value) ? value : nil }))
+            let target = record.flatMap { value in snapshot != nil && state.acceptsDragTarget(value) ? value : nil }
+            tap?.update { context in context.replace(id, with: target) }
             await apply(observations: snapshot.map { [.windowObserved($0), event] } ?? [event])
         case .windowServer(.windowShown(let id)), .windowServer(.windowCreated(let id)), .windowServer(.windowAddedToSpace(_, let id)), .windowServer(.windowRemovedFromSpace(_, let id)):
             await apply(observations: session.windowObservations(id, in: state) + [event])
-            tap?.drag(.refresh)
+            refreshDragTargets(in: session)
         case .windowServer(.windowTitleChanged(let id)): await apply(observations: session.windowObservations(id, in: state) + [event])
-        case .windowServer(.activeSpaceChanged), .windowServer(.missionControlChanged(active: false)):
+        case .windowServer(.activeSpaceChanged):
             await apply(observations: [event])
-            tap?.drag(.refresh)
+            refreshDragTargets(in: session)
         default: await apply(observations: [event])
         }
     }

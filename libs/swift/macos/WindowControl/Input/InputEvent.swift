@@ -83,21 +83,37 @@ struct ZonePreview: Hashable, Sendable {
 struct DragHoverEvent: Hashable, Sendable {
     let windowID: WindowSnapshot.ID?
     let cursor: CGPoint
-    let phase: InputTriggerPhase
+    var phase: InputTriggerPhase
     var velocity = CGVector.zero
     var modifiers: Set<Modifier> = []
     var dragKind = DragKind.move
-    var deltaFromOrigin = CGVector.zero
+    var travel = CGVector.zero
     var isModifierDrag = false
+    var pressed: WindowRecord?
     var nativeResize: WindowRecord?
     var multiZoneSpanningRequested = false
     var snapPreview: EdgeSnap?
     var zonePreview: ZonePreview?
     var dropTarget: DragDropTarget?
+
+    func settled(by window: WindowRecord?) -> Self {
+        let isFollowed =
+            switch (pressed, window) {
+            case (let start?, let end?) where start.ownerPID == end.ownerPID && end.bounds.isFiniteNonEmpty:
+                dragKind != .move || (end.bounds.minX - start.bounds.minX) * travel.dx + (end.bounds.minY - start.bounds.minY) * travel.dy > 0
+            default: false
+            }
+        var event = self
+        event.phase = isFollowed ? phase : .cancelled
+        event.nativeResize = isFollowed && dragKind != .move ? window : nil
+        return event
+    }
 }
 
 @CasePathable enum InputEvent: Hashable, Sendable {
     case hotKeyAvailabilityChanged
+    case eventTapCutOff(until: Duration)
+    case eventTapRestored
     case hotKey(bindingID: UUID, shortcut: SystemShortcut, phase: GlobalHotKey.Phase)
     case switcherKey(SwitcherKeyEvent)
     case modifierTrigger(ModifierTriggerEvent)

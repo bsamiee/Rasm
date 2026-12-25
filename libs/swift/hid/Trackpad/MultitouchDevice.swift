@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CoreHID
 internal import IOKit
 internal import MacOSSPI
 internal import MemberwiseInit
@@ -86,6 +87,13 @@ internal import Synchronization
     @Init(default: false) public let supportsForce: Bool
 
     // --- [DISCOVERY]
+
+    public static func changes() async -> some AsyncSequence<Void, any Error> & Sendable {
+        let manager = HIDDeviceManager()
+        return await manager.monitorNotifications(matchingCriteria: [HIDDeviceManager.DeviceMatchingCriteria(primaryUsage: .genericDesktop(.mouse))]).map { [manager] _ in
+            withExtendedLifetime(manager) {}
+        }
+    }
 
     public static func attached() throws(TrackpadError) -> [Self] {
         switch MTDevice.isAvailable() ? MTDevice.copyList() as? [MTDevice] : nil {

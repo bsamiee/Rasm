@@ -516,7 +516,7 @@ extension DesktopState {
         case (let workspace?, let projected?, let columnID?, let geometry?):
             let stored = fitted(workspace.strip, to: shown.bounds)
             return (stored.following(projected)?.viewport).map { target in
-                let duration = dynamics.spring.settlingDuration(fromValue: stored.viewport.offset, toValue: target.offset, initialVelocity: target.velocity, epsilon: dynamics.settlingThreshold)
+                let duration = dynamics.settlingDuration(from: stored.viewport.offset, to: target.offset, velocity: target.velocity)
                 let next = StripMotion(
                     revision: workspace.motionRevision + 1, from: stored.viewport, to: StripViewport(activeColumnIndex: target.activeColumnIndex, offset: target.offset),
                     initialVelocity: target.velocity, dynamics: dynamics, duration: duration, targetColumn: columnID, geometry: geometry, focusAtEnd: focusing ? projected.activeMember : nil)

@@ -53,9 +53,20 @@ struct HotKeyBinding: Hashable, Sendable {
     var allowReserved = false
 }
 
-struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
-    let hotKeyID: UInt32
-    let wasEnabled: Bool
+struct SystemOverrides: Codable, Hashable, Sendable {
+    struct SymbolicHotKey: Codable, Hashable, Sendable {
+        let id: UInt32
+        let wasEnabled: Bool
+    }
+
+    struct KeyMapping: Codable, Hashable, Sendable {
+        let source: UInt64
+        let installed: UInt64
+        let previous: [UInt64]
+    }
+
+    var symbolicHotKeys: [SymbolicHotKey] = []
+    var keyMappings: [KeyMapping] = []
 }
 
 @MainActor struct HotKeyClient {
@@ -90,28 +101,21 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         var native: GlobalHotKey? { token as? GlobalHotKey }
     }
 
-    private struct Mapping {
-        let policy: HyperKeyPolicy
-        let previous: [HIDUsage]
-    }
-
     private let client: HotKeyClient
-    private let journal: AtomicJournal<SymbolicHotKeyJournalEntry>?
+    private let journal: AtomicJournal<SystemOverrides>?
     private let broadcast: Broadcast<InputEvent>
     private let logger = Logger()
     private nonisolated let suspended = Mutex(false)
     private var registered: OrderedDictionary<SystemShortcut, Registration> = [:]
-    private var taken: [SymbolicHotKeyJournalEntry] = []
-    private var mapping: Mapping?
+    private var overrides = SystemOverrides()
+    private var hyperKey: HyperKeyPolicy?
     private var layout: KeyboardLayout?
     private var reserved: (shortcuts: Set<SystemShortcut>, fetchedAt: ContinuousClock.Instant)?
     private weak var eventTap: EventTapRouter?
 
     init(broadcast: Broadcast<InputEvent>, client: HotKeyClient = .carbon, journal: FilePath? = nil) {
         self.client = client
-        self.journal = journal.map { path in
-            AtomicJournal(path: path, encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]), decoder: JSONDecoder(dateDecodingStrategy: .iso8601))
-        }
+        self.journal = journal.map { path in AtomicJournal(path: path) }
         self.broadcast = broadcast
     }
 
@@ -159,14 +163,14 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
             case (nil, nil): false
             default: true
             }
-        let previousMapping = mapping?.policy
-        let staged = try withSymbolicHotKeys(input.symbolicHotKeys) { ownership, pending, systemChanged throws(WindowControlError) in
+        let previousHyperKey = hyperKey
+        let staged = try withSymbolicHotKeys(input.symbolicHotKeys) { ownership, systemChanged throws(WindowControlError) in
             let staged = try stage(desired, revalidateAll: changed || systemChanged, cacheTTL: input.reservedShortcutCacheTTL)
-            try record(ownership, over: pending)
+            try record(\.symbolicHotKeys, as: ownership)
             try remap(input.hyperKey)
             return staged
         }
-        commit(staged, cancelHeld: changed || previousMapping != mapping?.policy)
+        commit(staged, cancelHeld: changed || previousHyperKey != hyperKey)
         self.eventTap = eventTap
         layout = nextLayout
         GlobalHotKey.retryUnavailable()
@@ -288,55 +292,55 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
     // --- [SYSTEM_OVERRIDES]
 
     func remap(_ desired: HyperKeyPolicy?) throws(WindowControlError) {
-        switch (mapping?.policy, desired) {
-        case (nil, nil): ()
-        case (let old?, let new?) where old == new: ()
-        default:
-            let sources = Set([mapping?.policy.source, desired?.source].compactMap(\.self))
+        let recorded = try pending().keyMappings
+        switch desired == hyperKey && recorded.count == (desired == nil ? 0 : 1) {
+        case true: ()
+        case false:
+            let sources = Set(recorded.compactMap { entry in HIDUsage(mapping: entry.source) } + [desired?.source].compactMap(\.self))
             let current = try WindowControlError.catching { try client.keyMappings(sources) }
-            let stillOwned = mapping.flatMap { mapping in current[mapping.policy.source, default: []] == [mapping.policy.destination] ? mapping : nil }
+            let owned = recorded.filter { entry in HIDUsage(mapping: entry.source).map { source in current[source, default: []].map(\.mapping) == [entry.installed] } == true }
             let next = desired.map { policy in
-                let previous = stillOwned.flatMap { prior in prior.policy.source == policy.source ? prior.previous : nil }
-                return Mapping(policy: policy, previous: previous ?? current[policy.source, default: []])
+                let previous = owned.first { entry in entry.source == policy.source.mapping }?.previous
+                return SystemOverrides.KeyMapping(source: policy.source.mapping, installed: policy.destination.mapping, previous: previous ?? current[policy.source, default: []].map(\.mapping))
             }
-            let restore = stillOwned.map { value in [value.policy.source: value.previous] } ?? [:]
-            let replace = next.map { value in [value.policy.source: [value.policy.destination]] } ?? [:]
-            let changes = restore.merging(replace) { _, replacement in replacement }.compactMap { source, replacement in
-                let existing = current[source, default: []]
-                return existing == replacement ? nil : (source, UserKeyMappings.Change(expected: existing, replacement: replacement))
+            let kept = [next].compactMap(\.self)
+            let restored = owned.filter { entry in entry.source != next?.source }
+            let goals = restored.map { entry in (entry.source, entry.previous) } + kept.map { entry in (entry.source, [entry.installed]) }
+            let changes = goals.compactMap { source, replacement in
+                HIDUsage(mapping: source).flatMap { source in
+                    let existing = current[source, default: []]
+                    return existing.map(\.mapping) == replacement ? nil : (source, UserKeyMappings.Change(expected: existing, replacement: replacement.compactMap(HIDUsage.init(mapping:))))
+                }
             }
-            try WindowControlError.catching { try client.replaceKeyMappings(Dictionary(uniqueKeysWithValues: changes)) }
-            mapping = next
+            try record(\.keyMappings, as: restored + kept)
+            do throws(WindowControlError) { try WindowControlError.catching { try client.replaceKeyMappings(Dictionary(uniqueKeysWithValues: changes)) } } catch {
+                throw error.adding([WindowControlError.failure { () throws(WindowControlError) in try record(\.keyMappings, as: owned) }])
+            }
+            try record(\.keyMappings, as: kept)
+            hyperKey = desired
         }
     }
 
-    private func withSymbolicHotKeys<Value>(
-        _ desired: Set<UInt32>, _ install: ([SymbolicHotKeyJournalEntry], [SymbolicHotKeyJournalEntry], Bool) throws(WindowControlError) -> Value
-    ) throws(WindowControlError) -> Value {
-        let prior = try pending()
-        let formerlyOwned = Set(prior.map(\.hotKeyID))
-        let captured = try formerlyOwned.union(desired).sorted().map { id throws(WindowControlError) in try SymbolicHotKeyJournalEntry(hotKeyID: id, wasEnabled: client.isSymbolicHotKeyEnabled(id)) }
-        let newEntries = captured.filter { entry in !formerlyOwned.contains(entry.hotKeyID) }
-        let provisional = (prior + newEntries).sorted(using: KeyPathComparator(\.hotKeyID))
-        let ownership = provisional.filter { entry in desired.contains(entry.hotKeyID) }
-        let goals = provisional.map { entry in desired.contains(entry.hotKeyID) ? SymbolicHotKeyJournalEntry(hotKeyID: entry.hotKeyID, wasEnabled: false) : entry }
-        try record(provisional, over: prior)
+    private func withSymbolicHotKeys<Value>(_ desired: Set<UInt32>, _ install: ([SystemOverrides.SymbolicHotKey], Bool) throws(WindowControlError) -> Value) throws(WindowControlError) -> Value {
+        let prior = try pending().symbolicHotKeys
+        let formerlyOwned = Set(prior.map(\.id))
+        let captured = try formerlyOwned.union(desired).sorted().map { id throws(WindowControlError) in try SystemOverrides.SymbolicHotKey(id: id, wasEnabled: client.isSymbolicHotKeyEnabled(id)) }
+        let newEntries = captured.filter { entry in !formerlyOwned.contains(entry.id) }
+        let provisional = (prior + newEntries).sorted(using: KeyPathComparator(\.id))
+        let ownership = provisional.filter { entry in desired.contains(entry.id) }
+        let goals = provisional.map { entry in desired.contains(entry.id) ? SystemOverrides.SymbolicHotKey(id: entry.id, wasEnabled: false) : entry }
+        try record(\.symbolicHotKeys, as: provisional)
         do throws(WindowControlError) {
             switch goals.firstNonNil(applySymbolic) {
             case (_, let refusal)?: throw refusal
             case nil: ()
             }
-            return try install(ownership, provisional, goals != captured)
+            return try install(ownership, goals != captured)
         } catch {
             let failed = captured.compactMap(applySymbolic)
-            let affected = Set(failed.map { entry, _ in entry.hotKeyID })
-            let recovered = (prior + newEntries.filter { entry in affected.contains(entry.hotKeyID) }).sorted(using: KeyPathComparator(\.hotKeyID))
-            let failures: [WindowControlError]
-            do throws(WindowControlError) {
-                try record(recovered, over: taken)
-                failures = failed.map(\.1)
-            } catch { failures = failed.map(\.1) + [error] }
-            throw error.adding(failures)
+            let affected = Set(failed.map { entry, _ in entry.id })
+            let recovered = (prior + newEntries.filter { entry in affected.contains(entry.id) }).sorted(using: KeyPathComparator(\.id))
+            throw error.adding(failed.map(\.1) + [WindowControlError.failure { () throws(WindowControlError) in try record(\.symbolicHotKeys, as: recovered) }])
         }
     }
 
@@ -346,17 +350,17 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
             logger.error("Failed to read symbolic hotkeys pending restoration: \(failure.localizedDescription)")
             return ([], [failure])
         case .success(let prior):
-            let failed = prior.compactMap(applySymbolic)
-            failed.forEach { entry, failure in logger.error("Failed to restore symbolic hotkey \(entry.hotKeyID): \(failure.localizedDescription)") }
-            let unrecorded = WindowControlError.failure { () throws(WindowControlError) in try record(failed.map(\.0), over: prior) }
-            unrecorded.map { failure in logger.error("Failed to record symbolic hotkeys pending restoration: \(failure.localizedDescription)") }
-            let unhandled = Set(failed.map { entry, _ in entry.hotKeyID })
-            return (prior.map(\.hotKeyID).filter { id in !unhandled.contains(id) }, failed.map(\.1) + [unrecorded].compactMap(\.self))
+            let failed = prior.symbolicHotKeys.compactMap(applySymbolic)
+            let unrecorded = WindowControlError.failure { () throws(WindowControlError) in try record(\.symbolicHotKeys, as: failed.map(\.0)) }
+            let unhandled = Set(failed.map { entry, _ in entry.id })
+            let failures = failed.map(\.1) + [unrecorded].compactMap(\.self)
+            failures.forEach { failure in logger.error("System shortcuts wait to be restored: \(failure.localizedDescription)") }
+            return (prior.symbolicHotKeys.map(\.id).filter { id in !unhandled.contains(id) }, failures)
         }
     }
 
-    private func applySymbolic(_ entry: SymbolicHotKeyJournalEntry) -> (SymbolicHotKeyJournalEntry, WindowControlError)? {
-        let (id, enabled) = (entry.hotKeyID, entry.wasEnabled)
+    private func applySymbolic(_ entry: SystemOverrides.SymbolicHotKey) -> (SystemOverrides.SymbolicHotKey, WindowControlError)? {
+        let (id, enabled) = (entry.id, entry.wasEnabled)
         do throws(WindowControlError) {
             switch try client.isSymbolicHotKeyEnabled(id) {
             case enabled: return nil
@@ -368,18 +372,21 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         } catch { return (entry, error) }
     }
 
-    private func pending() throws(WindowControlError) -> [SymbolicHotKeyJournalEntry] {
+    private func pending() throws(WindowControlError) -> SystemOverrides {
         switch journal {
-        case let journal?: try WindowControlError.catching { try journal.load() }
-        case nil: taken
+        case let journal?: try WindowControlError.catching { try journal.load().first ?? SystemOverrides() }
+        case nil: overrides
         }
     }
 
-    private func record(_ entries: [SymbolicHotKeyJournalEntry], over prior: [SymbolicHotKeyJournalEntry]) throws(WindowControlError) {
-        switch entries == prior ? nil : journal {
-        case let journal?: try WindowControlError.catching { try journal.save(entries) }
+    private func record<Entry: Equatable>(_ field: WritableKeyPath<SystemOverrides, [Entry]>, as entries: [Entry]) throws(WindowControlError) {
+        let prior = try pending()
+        var next = prior
+        next[keyPath: field] = entries
+        switch next == prior ? nil : journal {
+        case let journal?: try WindowControlError.catching { try journal.save([next]) }
         case nil: ()
         }
-        taken = entries
+        overrides = next
     }
 }

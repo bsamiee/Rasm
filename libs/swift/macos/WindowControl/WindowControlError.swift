@@ -76,6 +76,7 @@ public enum QueryParameter: String, CaseIterable, Codable, Hashable, Sendable {
     case reservedShortcut(SystemShortcut)
     case duplicateBinding(SystemShortcut)
     case keyMappingFailed
+    case eventTapCutOff(until: Duration)
     case requestTimedOut
     case cancelled
     case alreadyRunning

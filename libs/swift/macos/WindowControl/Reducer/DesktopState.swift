@@ -69,7 +69,7 @@ enum DesktopEvent: Equatable, Sendable {
     case windowsObserved([WindowSnapshot])
     case applicationsObserved([SwitcherApplication])
     case settingsChanged(WindowSettings)
-    case keyboardLayoutChanged
+    case keyboardLayoutChanged(KeyboardLayout?)
     case frontmostChanged(pid_t?)
     case focusObserved(WindowSnapshot.ID?)
     case displaysChanged(displays: [Display], activeDisplayID: Display.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], managed: Set<ZoneSurfaceKey> = [])
@@ -388,6 +388,65 @@ struct DesktopState: Equatable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension DesktopState {
+    var readsPointer: Bool {
+        switch interactionMode {
+        case .radial: true
+        case .idle, .swiping: !stash.isEmpty
+        case .dragging, .switcher, .zoneEditing, .capturingWorkspace: false
+        }
+    }
+}
+
+extension TapContext.Desktop {
+    init(_ state: DesktopState) {
+        let surfaces = state.displays.map { display in (id: display.id, key: state.surfaceKey(for: display)) }
+        self.init(
+            modalLayerActive: state.interactionMode.isModal, switcher: state.interactionMode[case: \.switcher]?.input, bindings: state.bindings, displays: state.displays,
+            zones: Dictionary(uniqueKeysWithValues: surfaces.compactMap { surface in state.zones.layout(for: surface.key).map { layout in (surface.id, layout) } }),
+            dropZones: Dictionary(
+                uniqueKeysWithValues: surfaces.compactMap { surface in
+                    switch state.layoutMode(for: state.workspaceKey(on: surface.key)) {
+                    case .bsp, .dwindle, .containers: (surface.id, .preferred)
+                    case .float, .strip: nil
+                    }
+                }))
+    }
+}
+
+extension DesktopEvent {
+    enum CoalescingKey: Hashable, Sendable {
+        case windowServer(WindowServerEvent)
+        case windowOrder
+        case applications
+        case frontmost
+        case displays
+        case keyboardLayout
+        case pointer
+        case drag(InputTriggerPhase)
+        case trackpad(UInt64, InputTriggerPhase)
+        case hotKeyAvailability
+        case eventTap
+    }
+
+    var coalescingKey: CoalescingKey? {
+        switch self {
+        case .windowServer(.windowReordered): .windowOrder
+        case .windowServer(let event): .windowServer(event)
+        case .applicationsObserved: .applications
+        case .frontmostChanged: .frontmost
+        case .displaysChanged: .displays
+        case .keyboardLayoutChanged: .keyboardLayout
+        case .input(.pointerMoved): .pointer
+        case .input(.dragHover(let hover)): .drag(hover.phase)
+        case .input(.trackpadGesture(let gesture)): .trackpad(gesture.deviceID, gesture.phase)
+        case .input(.hotKeyAvailabilityChanged): .hotKeyAvailability
+        case .input(.eventTapCutOff), .input(.eventTapRestored): .eventTap
+        default: nil
+        }
+    }
+}
 
 extension TrackpadGestureEvent.Kind {
     var binding: GestureBinding? {

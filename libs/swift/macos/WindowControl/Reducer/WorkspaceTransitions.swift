@@ -69,7 +69,7 @@ struct LogicalWorkspace: Equatable, Sendable {
     func recording(before previous: Layout, depth: Int) -> Self {
         let changed = previous != layout
         var next = self
-        next.undo = changed ? Array((undo + [previous]).suffix(depth)) : undo
+        next.undo = changed ? Array((undo + [previous]).suffix(max(0, depth))) : undo
         next.redo = changed ? [] : redo
         return next
     }

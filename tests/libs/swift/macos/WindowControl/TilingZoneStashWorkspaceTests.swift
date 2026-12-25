@@ -5,6 +5,7 @@ internal import CustomDump
 internal import Desktop
 internal import Foundation
 internal import IdentifiedCollections
+internal import OrderedCollections
 internal import System
 internal import Tagged
 internal import TestSupport

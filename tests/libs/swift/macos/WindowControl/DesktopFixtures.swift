@@ -13,11 +13,11 @@ enum DesktopFixtures {
     static let secondaryUUID = UUID(uuidString: "22222222-2222-2222-2222-222222222222") ?? UUID()
 
     static let primaryDisplay = Display(
-        configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1_920, height: 1_080), uuid: primaryUUID, diagonalInches: 27, scale: 2, isMain: true),
+        configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1_920, height: 1_080), uuid: primaryUUID, scale: 2, diagonalInches: 27, isMain: true),
         usableBounds: CGRect(x: 0, y: 40, width: 1_920, height: 1_040))
 
     static let secondaryDisplay = Display(
-        configuration: .init(id: 2, bounds: CGRect(x: 1_920, y: 0, width: 1_440, height: 900), uuid: secondaryUUID, diagonalInches: 24, scale: 2, isMain: false),
+        configuration: .init(id: 2, bounds: CGRect(x: 1_920, y: 0, width: 1_440, height: 900), uuid: secondaryUUID, scale: 2, diagonalInches: 24, isMain: false),
         usableBounds: CGRect(x: 1_920, y: 40, width: 1_440, height: 860))
 
     static func makeWindow(

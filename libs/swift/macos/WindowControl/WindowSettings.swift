@@ -1,3 +1,4 @@
+internal import CasePathsCore
 public import Color
 public import Desktop
 internal import Encoding
@@ -10,24 +11,6 @@ public import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WindowSettings: Codable, Equatable, Sendable {
-    fileprivate enum CodingKeys: String, CodingKey, CaseIterable {
-        case policy
-        case bindings
-        case rules
-        case zones
-        case input
-        case overlays
-        case motion
-        case socket
-
-        var mergesFields: Bool {
-            switch self {
-            case .policy, .input, .overlays, .socket: true
-            case .bindings, .rules, .zones, .motion: false
-            }
-        }
-    }
-
     public struct Input: Codable, Equatable, Sendable {
         public var eventTap = EventTapPolicy.default
         public var multitouch = MultitouchPolicy.default
@@ -140,54 +123,39 @@ struct WindowSettingsFile: Sendable {
     let defaults: WindowSettings
 
     func load() throws(WindowControlError) -> WindowSettings? {
-        let classify: (any Error) -> WindowControlError = { error in .statePersistenceFailed(path: path, cause: error as NSError) }
-        return try Result { () throws(any Error) in
+        try storing {
             let url = path.url
             return try url.ifPresent {
-                let stored = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
-                let base = try fields(of: defaults)
-                let merged = base.merging(
-                    stored.map { key, value in
-                        let resolved: JSONValue =
-                            switch (base[key], value) {
-                            case (.object(let fields), .object(let edits)) where WindowSettings.CodingKeys(rawValue: key)?.mergesFields == true: .object(fields.merging(edits) { _, edit in edit })
-                            case (_, _): value
-                            }
-                        return (key, resolved)
-                    }
-                ) { _, stored in stored }
-                return try JSONDecoder().decode(WindowSettings.self, from: JSONEncoder().encode(merged))
+                let decoder = JSONDecoder()
+                decoder.allowsJSON5 = true
+                return try settings(changedBy: decoder.decode(JSONValue.self, from: Data(contentsOf: url)))
             }
-        }.mapError(classify).get()
+        }
     }
 
     func save(_ settings: WindowSettings) throws(WindowControlError) {
-        let classify: (any Error) -> WindowControlError = { error in .statePersistenceFailed(path: path, cause: error as NSError) }
-        try Result { () throws(any Error) in
-            let base = try fields(of: defaults)
-            let current = try fields(of: settings)
-            let delta: [String: JSONValue] = Dictionary(
-                uniqueKeysWithValues: WindowSettings.CodingKeys.allCases.compactMap { field -> (String, JSONValue)? in
-                    let key = field.rawValue
-                    let changed: JSONValue? =
-                        switch (base[key], current[key]) {
-                        case (.object(let original), .object(let edited)) where field.mergesFields: Self.changes(from: original, to: edited).map(JSONValue.object)
-                        case (let original, let edited): original == edited ? nil : edited ?? .null
-                        }
-                    return changed.map { value in (key, value) }
-                })
-            try path.url.writeAtomically(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(delta))
-        }.mapError(classify).get()
+        try storing {
+            let changes = try value(of: defaults).patch(to: value(of: settings)).flatMap { patch in meaningful(patch, within: \.self) }
+            try path.url.writeAtomically(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(changes ?? .object([:])))
+        }
     }
 
-    private func fields(of settings: WindowSettings) throws(any Error) -> [String: JSONValue] { try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(settings)) }
+    private func meaningful(_ patch: JSONValue, within wrap: @escaping (JSONValue) -> JSONValue) -> JSONValue? {
+        switch patch {
+        case .object(let fields):
+            let kept = fields.compactMapKeyedValues { key, value in meaningful(value) { inner in wrap(.object([key: inner])) } }
+            return kept.isEmpty ? nil : .object(kept)
+        default: return Result { try settings(changedBy: wrap(patch)) }[case: \.success] == defaults ? nil : patch
+        }
+    }
 
-    private static func changes(from base: [String: JSONValue], to current: [String: JSONValue]) -> [String: JSONValue]? {
-        let fields = Dictionary(
-            uniqueKeysWithValues: Set(base.keys).union(current.keys).compactMap { key -> (String, JSONValue)? in
-                let (old, new) = (base[key], current[key])
-                return old == new ? nil : (key, new ?? .null)
-            })
-        return fields.isEmpty ? nil : fields
+    private func settings(changedBy changes: JSONValue) throws(any Error) -> WindowSettings {
+        try JSONDecoder().decode(WindowSettings.self, from: JSONEncoder().encode(value(of: defaults).applying(changes)))
+    }
+
+    private func value(of settings: WindowSettings) throws(any Error) -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(settings)) }
+
+    private func storing<Value>(_ body: () throws(any Error) -> Value) throws(WindowControlError) -> Value {
+        try WindowControlError.catching(body()) { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }
     }
 }

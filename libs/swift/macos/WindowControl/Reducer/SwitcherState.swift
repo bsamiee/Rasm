@@ -3,6 +3,7 @@ internal import Desktop
 internal import Foundation
 internal import OrderedCollections
 internal import Search
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -98,6 +99,9 @@ enum SwitcherCandidate: Identifiable, Equatable, Sendable {
         }
     }
 
+    var recency: Int { window?.mruRank ?? .max }
+    var arrival: Int { window?.creationRank ?? .max }
+    var space: UInt64 { window?.spaceID.rawValue ?? .max }
     var title: String { window?.title ?? "" }
     var isMinimized: Bool { window?.isMinimized ?? false }
     var appName: String {
@@ -212,11 +216,11 @@ struct SwitcherState: Equatable, Sendable {
         let primary: [KeyPathComparator<SwitcherCandidate>] =
             switch profile.order {
             case .recentlyUsed: []
-            case .spaceOrder: [KeyPathComparator(\.window?.spaceID)]
+            case .spaceOrder: [KeyPathComparator(\.space)]
             case .alphabetical: [KeyPathComparator(\.appName), KeyPathComparator(\.title)]
-            case .creationOrder: [KeyPathComparator(\.window?.creationRank)]
+            case .creationOrder: [KeyPathComparator(\.arrival)]
             }
-        let ordered = admitted.sorted(using: primary + [KeyPathComparator(\.window?.mruRank), KeyPathComparator(\.window?.id), KeyPathComparator(\.bundleID), KeyPathComparator(\.pid)])
+        let ordered = admitted.sorted(using: primary + [KeyPathComparator(\.recency), KeyPathComparator(\.window?.id), KeyPathComparator(\.bundleID), KeyPathComparator(\.pid)])
         let ranked = SearchMatcher(query).ranked(ordered) { window in SearchableCandidate(title: window.title, keywords: [window.appName, window.bundleID], subtitle: window.appName) }
         let key = { (item: SwitcherCandidate) -> GroupKey in
             switch (filter.grouping, item.window?.tabGroupID) {
