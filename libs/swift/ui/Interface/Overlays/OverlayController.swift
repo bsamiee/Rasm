@@ -76,7 +76,8 @@ extension Overlay {
     @ObservationIgnored private var sharedPanels: [Overlay.Lane.ID: SurfacePanel<OverlayPanelStack>] = [:]
     @ObservationIgnored private var standing: Set<Overlay.Presentation.ID> = []
     @ObservationIgnored private var departing: Set<Overlay.Presentation.ID> = []
-    @ObservationIgnored private(set) var cardFrames: [Overlay.Presentation.ID: CGRect] = [:]
+    @ObservationIgnored private(set) var cardFrames: [Overlay.Presentation.ID: CGRect] = [:] { didSet { onCardsMoved?() } }
+    @ObservationIgnored var onCardsMoved: (@MainActor () -> Void)?
     @ObservationIgnored private var closing: [Overlay.Presentation.ID: Task<Void, Never>] = [:]
     @ObservationIgnored private var inbox: ArraySlice<OverlaySchedule.Input> = []
     @ObservationIgnored private var isDraining = false

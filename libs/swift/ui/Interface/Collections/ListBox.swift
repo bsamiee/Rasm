@@ -144,7 +144,7 @@ private struct MatchCount: ViewModifier {
 
     func body(content: Content) -> some View {
         content.task(id: query) {
-            switch query.isEmpty {
+            switch query.allSatisfy(\.isWhitespace) {
             case false where (try? await clock.sleep(for: .seconds(1))) != nil: AccessibilityNotification.Announcement(String(localized: "\(count) matches", bundle: .module)).post()
             case _: ()
             }

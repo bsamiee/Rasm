@@ -250,6 +250,7 @@ private struct EditingRegionReader: ViewModifier {
         self.overlays = overlays ?? OverlayController(host: host)
         self.host = host
         self.contentBox = SurfacePanelContentBox(content: content(), theme: theme, profile: profile, transition: transitionConfiguration)
+        self.overlays.onCardsMoved = { [weak self] in self?.admitPointer() }
     }
 
     isolated deinit {

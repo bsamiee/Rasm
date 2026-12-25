@@ -24,6 +24,7 @@ private struct PanelModifier<PanelContent: View>: ViewModifier {
 private struct PanelAnchor<Content: View>: NSViewRepresentable {
     final class Anchor: NSView {
         var update: (@MainActor () -> Void)?
+        var pointer = CGPoint.zero
 
         override func hitTest(_: NSPoint) -> NSView? { nil }
 
@@ -60,7 +61,15 @@ private struct PanelAnchor<Content: View>: NSViewRepresentable {
         }
         anchor.update = { [weak anchor, weak panel, placement, content] in
             switch (content, anchor.flatMap { anchor in (unsafe anchor.window).map { _ in anchor } }) {
-            case (let content?, let anchor?): panel?.show(at: placement ?? .beside(anchor)) { content }
+            case (let content?, let anchor?):
+                anchor.pointer = panel?.isPresented == true ? anchor.pointer : NSEvent.mouseLocation
+                let place: PanelPlacement =
+                    switch placement {
+                    case .cursor(nil, let offset)?: .cursor(at: anchor.pointer, offset: offset)
+                    case let stated?: stated
+                    case nil: .beside(anchor)
+                    }
+                panel?.show(at: place) { content }
             case (nil, _), (_, nil): panel?.dismiss()
             }
         }
