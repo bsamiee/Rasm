@@ -38,6 +38,7 @@ private final class TestAXWindowState: Sendable {
         var writeCalls: [WriteCall] = []
         var enhancedToggleCalls: [(pid: pid_t, enabled: Bool)] = []
         var raisedWindows: [CGWindowID] = []
+        var frameReads = 0
     }
 
     let state = Mutex(State())
@@ -48,7 +49,9 @@ private final class TestAXWindowState: Sendable {
                 try state.withLock { current throws(WindowServerError) -> CGRect? in
                     switch current.readBackError {
                     case let failure?: throw failure
-                    case nil: current.framesByWindow[windowID]
+                    case nil:
+                        current.frameReads += 1
+                        return current.framesByWindow[windowID]
                     }
                 }
             }, role: { _, _ in .window }, isSettable: { _, _, _ in true },
@@ -318,26 +321,26 @@ struct AccessibilityTests {
             (current.enhancedWriteError, current.readBackError) = (row.enhancedWriteError, row.readBackError)
         }
         let target = CGRect(x: 20, y: 40, width: 900, height: 700)
-        let writer = FrameWriter(accessor: double.makeAccess(), policy: row.policy, isAssistiveTechnologyActive: { row.assistive })
-        let report = await writer.write([FrameWriteRequest(windowID: 11, pid: 99, targetFrame: target)], displays: [])
+        let writer = FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { row.assistive })
+        let report = await writer.write([FrameWriteRequest(windowID: 11, pid: 99, targetFrame: target)], policy: row.policy, displays: [])
         expectNoDifference(report.outcomes, [11: row.failure.map(FrameWriteOutcome.failure) ?? .applied(target)])
         expectNoDifference(double.state.withLock(\.writeCalls).map(\.attribute), row.written)
         expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), row.toggles)
     }
 
-    @Test func batchWritesTheLastFrameOfEachWindowWithClosingWindowsFirst() async {
+    @Test func batchWritesTheLastFrameOfEachWindowInTheOrderGiven() async {
         let double = TestAXWindowState()
         double.state.withLock { current in current.enhancedByPID[50] = true }
-        let writer = FrameWriter(accessor: double.makeAccess(), policy: FrameWritePolicy(mode: .positionThenSize), isAssistiveTechnologyActive: { false })
+        let writer = FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { false })
         let requests = [
             FrameWriteRequest(windowID: 1, pid: 50, targetFrame: CGRect(x: 0, y: 0, width: 300, height: 300)),
-            FrameWriteRequest(windowID: 1, pid: 50, targetFrame: CGRect(x: 50, y: 50, width: 500, height: 400)),
-            FrameWriteRequest(windowID: 2, pid: 50, targetFrame: CGRect(x: 10, y: 20, width: 400, height: 300), lane: .closing)
+            FrameWriteRequest(windowID: 2, pid: 50, targetFrame: CGRect(x: 10, y: 20, width: 400, height: 300)),
+            FrameWriteRequest(windowID: 1, pid: 50, targetFrame: CGRect(x: 50, y: 50, width: 500, height: 400))
         ]
-        let report = await writer.write(requests, displays: [])
+        let report = await writer.write(requests, policy: FrameWritePolicy(mode: .positionThenSize), displays: [])
         expectNoDifference(report.outcomes, [1: .applied(CGRect(x: 50, y: 50, width: 500, height: 400)), 2: .applied(CGRect(x: 10, y: 20, width: 400, height: 300))])
         expectNoDifference(report.restorationFailures, [:])
-        expectNoDifference(double.state.withLock(\.writeCalls).map(\.windowID), [2, 2, 1, 1])
+        expectNoDifference(double.state.withLock(\.writeCalls).map(\.windowID), [1, 1, 2, 2])
         expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
     }
 
@@ -351,21 +354,65 @@ struct AccessibilityTests {
     @Test func animatedWritesPassThroughTheirStepsWithOneSuspensionAndLandOnTheTarget() async {
         let double = TestAXWindowState()
         double.state.withLock { current in current.enhancedByPID[50] = true }
-        let writer = FrameWriter(accessor: double.makeAccess(), policy: FrameWritePolicy(mode: .positionThenSize), isAssistiveTechnologyActive: { false })
+        let writer = FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { false })
         let (start, target) = (CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 200, y: 0, width: 100, height: 100))
         let report = await writer.write(
             [FrameWriteRequest(windowID: 1, pid: 50, targetFrame: target), FrameWriteRequest(windowID: 2, pid: 50, targetFrame: target)], from: [1: start],
-            motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)), displays: [], clock: HeldClock())
+            motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)), policy: FrameWritePolicy(mode: .positionThenSize), displays: [], clock: HeldClock())
         expectNoDifference(report.outcomes, [1: .applied(target), 2: .applied(target)])
         let positions = double.state.withLock(\.writeCalls).filter { call in call.attribute == .position }
         expectNoDifference(positions.filter { call in call.windowID == 1 }.map { call in call.frame.minX.rounded() }, [50, 100, 150, 200])
         expectNoDifference(positions.filter { call in call.windowID == 2 }.map(\.frame.minX), [200])
+        expectNoDifference(positions.first?.windowID, 2)
+        expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
+        expectNoDifference(double.state.withLock(\.frameReads), 2)
+    }
+
+    @Test func anAppThatStallsDuringAnAnimationGetsItsEnhancedInterfaceBack() async {
+        let double = TestAXWindowState()
+        double.state.withLock { current in current.enhancedByPID[50] = true }
+        let stall = Mutex<Duration?>(nil)
+        let worker = ProcessAXWorker(pid: 50, connectionID: 1, stall: { stall.withLock { $0 } })
+        var access = double.makeAccess()
+        access.workers = { _ in worker }
+        let writer = FrameWriter(accessor: access, isAssistiveTechnologyActive: { false })
+        let clock = HeldClock { _ in stall.withLock { value in value = .seconds(2) } }
+        let report = await writer.write(
+            [FrameWriteRequest(windowID: 1, pid: 50, targetFrame: CGRect(x: 200, y: 0, width: 100, height: 100))], from: [1: CGRect(x: 0, y: 0, width: 100, height: 100)],
+            motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)), displays: [], clock: clock)
+        expectNoDifference(report.outcomes, [1: .failure(.unresponsive(stall: .seconds(2)))])
+        expectNoDifference(report.restorationFailures, [:])
+        expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aWriteToAnotherWindowOfTheAppLandsBetweenTheStepsOfAnAnimation() async throws {
+        let double = TestAXWindowState()
+        double.state.withLock { current in current.enhancedByPID[50] = true }
+        let writer = FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { false })
+        let other = Mutex<Task<FrameWriteReport, Never>?>(nil)
+        let clock = HeldClock { _ in
+            let write = other.withLock { held in
+                held = held ?? Task { await writer.write([FrameWriteRequest(windowID: 2, pid: 50, targetFrame: CGRect(x: 7, y: 7, width: 70, height: 70))], displays: []) }
+                return held
+            }
+            await withTaskCancellationHandler {
+                _ = await write?.value
+            } onCancel: {
+                write?.cancel()
+            }
+        }
+        _ = await writer.write(
+            [FrameWriteRequest(windowID: 1, pid: 50, targetFrame: CGRect(x: 200, y: 0, width: 100, height: 100))], from: [1: CGRect(x: 0, y: 0, width: 100, height: 100)],
+            motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)), displays: [], clock: clock)
+        let windows = double.state.withLock(\.writeCalls).map(\.windowID)
+        let landed = try #require(windows.firstIndex(of: 2))
+        #expect(windows.suffix(from: landed).contains(1))
         expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
     }
 
     @Test func aLaterWriteTakesTheWindowFromAnAnimationInProgress() async throws {
         let double = TestAXWindowState()
-        let writer = FrameWriter(accessor: double.makeAccess(), policy: FrameWritePolicy(mode: .positionThenSize), isAssistiveTechnologyActive: { false })
+        let writer = FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { false })
         let replacement = CGRect(x: 500, y: 500, width: 300, height: 200)
         let later = Mutex<Task<FrameWriteReport, Never>?>(nil)
         let clock = HeldClock { _ in later.withLock { held in held = held ?? Task.immediate { await writer.write([FrameWriteRequest(windowID: 42, pid: 50, targetFrame: replacement)], displays: []) } }

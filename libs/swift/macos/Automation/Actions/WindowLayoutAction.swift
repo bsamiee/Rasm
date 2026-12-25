@@ -39,10 +39,10 @@ extension ApplicationSession {
                 }
             }
         }
-        let writer = FrameWriter(accessor: access, policy: policy)
         func write(_ goal: CGRect, motion: FrameMotion = .instant) async throws(AutomationError) -> CGRect {
             let request = FrameWriteRequest(windowID: number, pid: pid, targetFrame: goal)
-            let written = await writer.write([request], from: before.map { frame in [number: frame] } ?? [:], motion: motion, displays: displays, clock: clock)
+            let written = await connection.frameWriter.write(
+                [request], from: before.map { frame in [number: frame] } ?? [:], motion: motion, policy: policy, through: access, displays: displays, clock: clock)
             written.restorationFailures.values.forEach { failure in report(AutomationError(failure)) }
             return switch written.outcomes[number] {
             case .applied(let achieved): achieved

@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 public import CasePaths
@@ -7,6 +8,7 @@ public import Desktop
 internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
+internal import OrderedCollections
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,19 +41,17 @@ public enum FrameWriteMode: Sendable {
     }
 }
 
-public enum WriteLane: Comparable, Sendable {
-    case ordinary
-    case park
-    case closing
-}
-
-@MemberwiseInit(.public) public struct FrameWriteRequest: Hashable, Sendable {
+@MemberwiseInit(.package) public struct FrameWriteRequest: Hashable, Sendable {
     public let windowID: CGWindowID
     public let pid: pid_t
     public let targetFrame: CGRect
-    @Init(default: WriteLane.ordinary) public let lane: WriteLane
+    @Init(default: true) public let animates: Bool
     @Init(default: nil) public let mode: FrameWriteMode?
     @Init(default: nil) public let placement: WindowPlacement?
+
+    public init(_ window: WindowRecord, to frame: CGRect, animates: Bool = true, mode: FrameWriteMode? = nil, placement: WindowPlacement? = nil) {
+        self.init(windowID: window.id, pid: window.ownerPID, targetFrame: frame, animates: animates, mode: mode, placement: placement)
+    }
 }
 
 @CasePathable @dynamicMemberLookup public enum FrameWriteOutcome: Equatable, Sendable {
@@ -73,13 +73,20 @@ public enum WriteLane: Comparable, Sendable {
 }
 
 @MemberwiseInit(.package) package final class FrameWriter: Sendable {
-    private static let locks = AsyncLock(keyedBy: pid_t.self)
+    private struct Batch: Sendable {
+        let turn: UUID
+        let policy: FrameWritePolicy
+        let displays: [Display]
+        let accessor: AXWindowAccess
+    }
+
     private static let unanswered: [WindowServerError] = [.unanswered, .unansweredMayHaveRun, .accessibility(AccessibilityStatus(.cannotComplete))]
     private static let unsupported: [WindowServerError] = [.notOpen, .accessibility(AccessibilityStatus(.attributeUnsupported)), .accessibility(AccessibilityStatus(.notImplemented))]
 
+    private let locks = AsyncLock(keyedBy: pid_t.self)
     private let latest = Mutex<[CGWindowID: UUID]>([:])
+    private let suspensions = Mutex<[pid_t: Int]>([:])
     @Init(.package) private let accessor: AXWindowAccess
-    @Init(.package) private let policy: FrameWritePolicy
     @Init(.package, default: { await MainActor.run { NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled } }, escaping: true) private let isAssistiveTechnologyActive:
         @Sendable () async -> Bool
 
@@ -90,50 +97,30 @@ public enum WriteLane: Comparable, Sendable {
     package func invalidate(windowID: CGWindowID) { latest.withLock { table in table[windowID] = nil } }
 
     package func write(
-        _ requests: some Sequence<FrameWriteRequest>, from frames: [CGWindowID: CGRect] = [:], motion: FrameMotion = .instant, displays: [Display]? = nil,
-        clock: some Clock<Duration> = ContinuousClock()
+        _ requests: some Sequence<FrameWriteRequest>, from frames: [CGWindowID: CGRect] = [:], motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(),
+        through accessor: AXWindowAccess? = nil, displays: [Display]? = nil, clock: some Clock<Duration> = ContinuousClock()
     ) async -> FrameWriteReport {
-        let turn = UUID()
-        let ordered = Dictionary(requests.map { request in (request.windowID, request) }) { _, last in last }.values.sorted { lhs, rhs in (rhs.lane, lhs.windowID) < (lhs.lane, rhs.windowID) }
-        latest.withLock { table in table.merge(ordered.map { request in (request.windowID, turn) }) { _, turn in turn } }
-        defer { latest.withLock { table in table = table.filter { _, held in held != turn } } }
-        let own = ordered.filter { request in request.pid == getpid() }
-        let local = own.isEmpty ? [] : await MainActor.run { Set(own.map(\.windowID).filter { id in Self.localWindow(id) != nil }) }
-        let remote = ordered.filter { request in !local.contains(request.windowID) }
+        let ordered = OrderedDictionary(requests.map { request in (request.windowID, request) }) { _, last in last }.values.elements
+        let own = ordered.filter { request in request.pid == getpid() }.map(\.windowID)
+        let local = own.isEmpty ? [] : await MainActor.run { Set(own.filter { id in Self.localWindow(id) != nil }) }
         let areas: [Display] =
             switch displays {
             case let given?: given
-            case nil where remote.contains(where: { request in request.mode ?? policy.mode == .automatic }): await Display.screens()
+            case nil where ordered.contains(where: { request in !local.contains(request.windowID) && request.mode ?? policy.mode == .automatic }): await Display.screens()
             case nil: []
             }
-        let moving = { @Sendable (batch: [FrameWriteRequest]) in batch.filter { request in frames[request.windowID].map { frame in frame != request.targetFrame } ?? false } }
+        let batch = Batch(turn: UUID(), policy: policy, displays: areas, accessor: accessor ?? self.accessor)
+        latest.withLock { table in table.merge(ordered.map { request in (request.windowID, batch.turn) }) { _, turn in turn } }
+        defer { latest.withLock { table in table = table.filter { _, held in held != batch.turn } } }
+        let groups = Dictionary(grouping: ordered) { request in local.contains(request.windowID) ? nil : request.pid }
         return await withTaskGroup(of: FrameWriteReport.self) { group in
-            group.addTask { [self] in
-                let batch = ordered.filter { request in local.contains(request.windowID) }
-                await step(moving(batch), from: frames, motion: motion, clock: clock) { requests in await place(requests, turn: turn, verifying: false) }
-                return FrameWriteReport(outcomes: await place(batch, turn: turn, verifying: policy.verifiesReadBack))
-            }
-            Dictionary(grouping: remote, by: \.pid).forEach { pid, batch in
+            groups.forEach { pid, requests in
                 group.addTask { [self] in
-                    let suspends = policy.suspendsEnhancedUserInterface ? !(await isAssistiveTechnologyActive()) : false
-                    let written = await Result { () async throws(WindowServerError) -> FrameWriteReport in
-                        try await Self.locks.withLock(for: pid) { () async throws(WindowServerError) -> FrameWriteReport in
-                            let animated = moving(batch)
-                            let suspended = animated.isEmpty || !suspends ? nil : try await accessor.perform(pid: pid) { [self] () throws(WindowServerError) in try suspend(pid) }
-                            await step(animated, from: frames, motion: motion, clock: clock) { requests in
-                                switch await Result(catching: { () async throws(WindowServerError) in
-                                    try await accessor.perform(pid: pid) { [self] in write(requests, turn: turn, in: areas, verifying: false) }
-                                }) {
-                                case .success(let outcomes): outcomes
-                                case .failure: [:]
-                                }
-                            }
-                            return try await finish(batch, of: pid, suspended: suspended, suspends: suspends, turn: turn, in: areas)
-                        }
-                    }
-                    return switch written {
-                    case .success(let report): report
-                    case .failure(let error): FrameWriteReport(outcomes: settle(batch, turn: turn) { _ throws(WindowServerError) in throw error })
+                    switch pid {
+                    case let pid?: await write(requests, of: pid, in: batch, from: frames, motion: motion, clock: clock)
+                    case nil:
+                        await FrameWriteReport(
+                            outcomes: settle(requests, from: frames, motion: motion, clock: clock) { requests, previous in await place(requests, in: batch, isLanding: previous == nil) })
                     }
                 }
             }
@@ -144,52 +131,66 @@ public enum WriteLane: Comparable, Sendable {
         }
     }
 
-    private func step(
-        _ moving: [FrameWriteRequest], from frames: [CGWindowID: CGRect], motion: FrameMotion, clock: some Clock<Duration>, _ pass: ([FrameWriteRequest]) async -> [CGWindowID: FrameWriteOutcome]
-    ) async {
-        var active = moving
-        var steps = motion.steps(clock: clock).makeAsyncIterator()
-        while !active.isEmpty, let progress = await steps.next(isolation: #isolation) {
-            let outcomes = await pass(
-                active.map { request in
-                    FrameWriteRequest(
-                        windowID: request.windowID, pid: request.pid, targetFrame: (frames[request.windowID] ?? request.targetFrame).interpolated(to: request.targetFrame, at: progress),
-                        lane: request.lane, mode: request.mode)
-                })
-            active = active.filter { request in outcomes[request.windowID]?.applied != nil }
+    private func write(_ requests: [FrameWriteRequest], of pid: pid_t, in batch: Batch, from frames: [CGWindowID: CGRect], motion: FrameMotion, clock: some Clock<Duration>) async -> FrameWriteReport {
+        let refused = { (requests: [FrameWriteRequest], refusal: WindowServerError) in self.outcomes(of: requests, in: batch) { _ throws(WindowServerError) in throw refusal } }
+        let suspends = batch.policy.suspendsEnhancedUserInterface ? !(await isAssistiveTechnologyActive()) : false
+        switch suspends && requests.contains { request in holds(request, in: batch) } ? await suspend(pid, through: batch.accessor) : .success(false) {
+        case .failure(let refusal): return FrameWriteReport(outcomes: refused(requests, refusal))
+        case .success(let isSuspended):
+            let outcomes = await settle(requests, from: frames, motion: motion, clock: clock) { requests, previous in
+                switch await exclusively(
+                    on: pid,
+                    { () async throws(WindowServerError) in
+                        try await batch.accessor.perform(pid: pid) { [self] in previous.map { previous in step(requests, from: previous, in: batch) } ?? land(requests, in: batch) }
+                    })
+                {
+                case .success(let outcomes): outcomes
+                case .failure(let refusal): refused(requests, refusal)
+                }
+            }
+            let failure = isSuspended ? await withTaskCancellationShield { await self.resume(pid, through: batch.accessor) } : nil
+            return FrameWriteReport(outcomes: outcomes, restorationFailures: failure.map { failure in [pid: failure] } ?? [:])
         }
     }
 
-    private func finish(_ batch: [FrameWriteRequest], of pid: pid_t, suspended: Bool?, suspends: Bool, turn: UUID, in displays: [Display]) async throws(WindowServerError) -> FrameWriteReport {
-        let cancelled = Task.isCancelled
-        let settled = { () async throws(WindowServerError) -> FrameWriteReport in
-            try await self.accessor.perform(pid: pid) { () throws(WindowServerError) -> FrameWriteReport in
-                let suspended =
-                    switch suspended {
-                    case let suspended?: suspended
-                    case nil: try suspends && batch.contains { request in self.holds(request, turn: turn) } ? self.suspend(pid) : false
-                    }
-                let outcomes =
-                    cancelled
-                    ? self.settle(batch, turn: turn) { _ throws(WindowServerError) in throw WindowServerError.cancelled }
-                    : self.write(batch, turn: turn, in: displays, verifying: self.policy.verifiesReadBack)
-                return FrameWriteReport(outcomes: outcomes, restorationFailures: suspended ? self.resume(pid).map { failure in [pid: failure] } ?? [:] : [:])
+    private func exclusively<Value>(on pid: pid_t, _ body: () async throws(WindowServerError) -> Value) async -> Result<Value, WindowServerError> {
+        await Result { () async throws(WindowServerError) in try await locks.withLock(for: pid, body) }
+    }
+
+    private func settle(
+        _ requests: [FrameWriteRequest], from frames: [CGWindowID: CGRect], motion: FrameMotion, clock: some Clock<Duration>,
+        writing write: ([FrameWriteRequest], _ previous: [CGWindowID: CGRect]?) async -> [CGWindowID: FrameWriteOutcome]
+    ) async -> [CGWindowID: FrameWriteOutcome] {
+        let (still, moving) = requests.partitioned { request in request.animates && motion != .instant && frames[request.windowID].map { frame in frame != request.targetFrame } ?? false }
+        let landed = still.isEmpty ? [:] : await write(still, nil)
+        var (active, previous) = (moving, frames)
+        var steps = motion.steps(clock: clock).makeAsyncIterator()
+        while !active.isEmpty, let progress = await steps.next(isolation: #isolation) {
+            let requests = active.map { request in
+                FrameWriteRequest(
+                    windowID: request.windowID, pid: request.pid, targetFrame: (frames[request.windowID] ?? request.targetFrame).interpolated(to: request.targetFrame, at: progress), mode: request.mode
+                )
             }
+            let outcomes = await write(requests, previous)
+            previous.merge(requests.map { request in (request.windowID, request.targetFrame) }) { _, latest in latest }
+            active = active.filter { request in outcomes[request.windowID]?.applied != nil }
         }
-        return suspended == true ? try await withTaskCancellationShield(operation: settled) : try await settled()
+        return moving.isEmpty ? landed : landed.merging(await write(moving, nil)) { _, latest in latest }
     }
 
     // --- [WRITES]
 
     package func write(
-        _ target: CGRect, to windowID: CGWindowID, pid: pid_t, mode: FrameWriteMode? = nil, displays: [Display] = [], placement: WindowPlacement? = nil, verifying: Bool? = nil
+        _ target: CGRect, to windowID: CGWindowID, pid: pid_t, mode: FrameWriteMode? = nil, displays: [Display] = [], placement: WindowPlacement? = nil, policy: FrameWritePolicy = .init(),
+        through accessor: AXWindowAccess? = nil
     ) throws(WindowServerError) -> CGRect {
+        let accessor = accessor ?? self.accessor
         let resolved = mode ?? policy.mode
         let before: CGRect? = resolved == .automatic ? try accessor.frame(windowID, pid) : nil
         let attributes = resolved.attributes(from: before, to: target, in: displays, tolerance: policy.readBackTolerance)
         let write = { (attribute: NSAccessibility.Attribute, frame: CGRect) throws(WindowServerError) -> Bool in
             try WindowServerError.checkCancellation()
-            return switch Result(catching: { () throws(WindowServerError) in try self.accessor.writeFrameAttribute(attribute, .rect(frame), windowID, pid) }) {
+            return switch Result(catching: { () throws(WindowServerError) in try accessor.writeFrameAttribute(attribute, .rect(frame), windowID, pid) }) {
             case .success: false
             case .failure(Self.unanswered): true
             case .failure(let error): throw error
@@ -197,27 +198,42 @@ public enum WriteLane: Comparable, Sendable {
         }
         let uncertain = try attributes.map { attribute throws(WindowServerError) in try write(attribute, target) }.contains(true)
         let observed = try attributes.isEmpty ? before : accessor.frame(windowID, pid)
-        return try settle(observed, against: target, placement: placement, verifying: verifying ?? policy.verifiesReadBack || uncertain) { frame throws(WindowServerError) in
+        return try settle(observed, against: target, placement: placement, policy: policy, verifying: policy.verifiesReadBack || uncertain) { frame throws(WindowServerError) in
             let refused = try write(.position, frame)
             return (try accessor.frame(windowID, pid), refused)
         }
     }
 
-    private func write(_ requests: [FrameWriteRequest], turn: UUID, in displays: [Display], verifying: Bool) -> [CGWindowID: FrameWriteOutcome] {
-        settle(requests, turn: turn) { request throws(WindowServerError) in
-            try write(request.targetFrame, to: request.windowID, pid: request.pid, mode: request.mode, displays: displays, placement: request.placement, verifying: verifying)
+    private func land(_ requests: [FrameWriteRequest], in batch: Batch) -> [CGWindowID: FrameWriteOutcome] {
+        outcomes(of: requests, in: batch) { request throws(WindowServerError) in
+            try write(
+                request.targetFrame, to: request.windowID, pid: request.pid, mode: request.mode, displays: batch.displays, placement: request.placement, policy: batch.policy, through: batch.accessor)
         }
     }
 
-    @MainActor private func place(_ requests: [FrameWriteRequest], turn: UUID, verifying: Bool) -> [CGWindowID: FrameWriteOutcome] {
+    private func step(_ requests: [FrameWriteRequest], from previous: [CGWindowID: CGRect], in batch: Batch) -> [CGWindowID: FrameWriteOutcome] {
+        outcomes(of: requests, in: batch) { request throws(WindowServerError) in
+            let mode = request.mode ?? batch.policy.mode
+            let attributes = mode.attributes(from: previous[request.windowID], to: request.targetFrame, in: batch.displays, tolerance: batch.policy.readBackTolerance)
+            _ = try (mode == .automatic ? Array(attributes.uniqued()) : attributes).map { attribute throws(WindowServerError) in
+                try WindowServerError.checkCancellation()
+                try batch.accessor.writeFrameAttribute(attribute, .rect(request.targetFrame), request.windowID, request.pid)
+            }
+            return request.targetFrame
+        }
+    }
+
+    @MainActor private func place(_ requests: [FrameWriteRequest], in batch: Batch, isLanding: Bool) -> [CGWindowID: FrameWriteOutcome] {
         let coordinates = CGAffineTransform.quartzToAppKit
-        return settle(requests, turn: turn) { request throws(WindowServerError) in
+        return outcomes(of: requests, in: batch) { request throws(WindowServerError) in
             try WindowServerError.checkCancellation()
             switch Self.localWindow(request.windowID) {
             case nil: throw WindowServerError.absent
             case let window?:
                 window.setFrame(request.targetFrame.applying(coordinates), display: true, animate: false)
-                return try settle(window.frame.applying(coordinates), against: request.targetFrame, placement: request.placement, verifying: verifying) { frame in
+                return try settle(
+                    window.frame.applying(coordinates), against: request.targetFrame, placement: request.placement, policy: batch.policy, verifying: isLanding && batch.policy.verifiesReadBack
+                ) { frame in
                     window.setFrameOrigin(frame.applying(coordinates).origin)
                     return (window.frame.applying(coordinates), false)
                 }
@@ -225,12 +241,12 @@ public enum WriteLane: Comparable, Sendable {
         }
     }
 
-    private func holds(_ request: FrameWriteRequest, turn: UUID) -> Bool { latest.withLock { table in table[request.windowID] == turn } }
+    private func holds(_ request: FrameWriteRequest, in batch: Batch) -> Bool { latest.withLock { table in table[request.windowID] == batch.turn } }
 
-    private func settle(_ requests: [FrameWriteRequest], turn: UUID, by write: (FrameWriteRequest) throws(WindowServerError) -> CGRect) -> [CGWindowID: FrameWriteOutcome] {
+    private func outcomes(of requests: [FrameWriteRequest], in batch: Batch, by write: (FrameWriteRequest) throws(WindowServerError) -> CGRect) -> [CGWindowID: FrameWriteOutcome] {
         Dictionary(
             uniqueKeysWithValues: requests.map { request in
-                let written = holds(request, turn: turn) ? Result { () throws(WindowServerError) in try write(request) } : nil
+                let written = holds(request, in: batch) ? Result { () throws(WindowServerError) in try write(request) } : nil
                 let outcome: FrameWriteOutcome =
                     switch written {
                     case .success(let frame): .applied(frame)
@@ -242,9 +258,10 @@ public enum WriteLane: Comparable, Sendable {
     }
 
     private func settle(
-        _ observed: CGRect?, against target: CGRect, placement: WindowPlacement?, verifying: Bool, move: (CGRect) throws(WindowServerError) -> (observed: CGRect?, uncertain: Bool)
+        _ observed: CGRect?, against target: CGRect, placement: WindowPlacement?, policy: FrameWritePolicy, verifying: Bool,
+        move: (CGRect) throws(WindowServerError) -> (observed: CGRect?, uncertain: Bool)
     ) throws(WindowServerError) -> CGRect {
-        let differs = { (lhs: CGPoint, rhs: CGPoint) in abs(lhs.x - rhs.x) > self.policy.readBackTolerance || abs(lhs.y - rhs.y) > self.policy.readBackTolerance }
+        let differs = { (lhs: CGPoint, rhs: CGPoint) in abs(lhs.x - rhs.x) > policy.readBackTolerance || abs(lhs.y - rhs.y) > policy.readBackTolerance }
         switch (observed, placement) {
         case (nil, _): throw .unanswered
         case (let frame?, nil) where verifying && (differs(frame.origin, target.origin) || differs(CGPoint(x: frame.width, y: frame.height), CGPoint(x: target.width, y: target.height))):
@@ -267,30 +284,64 @@ public enum WriteLane: Comparable, Sendable {
 
     // --- [ENHANCED_INTERFACE]
 
-    private func suspend(_ pid: pid_t) throws(WindowServerError) -> Bool {
-        let enabled: Bool =
-            switch Result(catching: { () throws(WindowServerError) in try accessor.enhancedUserInterface(pid) }) {
-            case .success(let enabled): enabled
-            case .failure(Self.unanswered), .failure(Self.unsupported): false
-            case .failure(let error): throw error
+    private func suspend(_ pid: pid_t, through accessor: AXWindowAccess) async -> Result<Bool, WindowServerError> {
+        await exclusively(on: pid) { () async throws(WindowServerError) in
+            try await accessor.perform(pid: pid) { [self] () throws(WindowServerError) in
+                let isHeld = suspensions.withLock { held in
+                    held[pid]? += 1
+                    return held[pid] != nil
+                }
+                return try isHeld ? true : switchOff(pid, through: accessor)
             }
-        return switch enabled ? Result(catching: { () throws(WindowServerError) in try accessor.setEnhancedUserInterface(false, pid) }) : nil {
-        case .success, .failure(Self.unanswered): true
-        case .failure(Self.unsupported), nil: false
-        case .failure(let error): throw error
         }
     }
 
-    private func resume(_ pid: pid_t) -> WindowServerError? {
-        switch Result(catching: { () throws(WindowServerError) in try accessor.setEnhancedUserInterface(true, pid) }) {
-        case .success: nil
-        case .failure(let error) where Self.unanswered.contains(error):
-            switch Result(catching: { () throws(WindowServerError) in try accessor.enhancedUserInterface(pid) }) {
-            case .success(true): nil
-            case .success(false): error
-            case .failure(let read): error.adding([read])
+    private func switchOff(_ pid: pid_t, through accessor: AXWindowAccess) throws(WindowServerError) -> Bool {
+        switch Result(catching: { () throws(WindowServerError) in try accessor.enhancedUserInterface(pid) }) {
+        case .success(false), .failure(Self.unanswered), .failure(Self.unsupported): return false
+        case .failure(let error): throw error
+        case .success(true):
+            suspensions.withLock { held in held[pid] = 1 }
+            do throws(WindowServerError) {
+                try accessor.setEnhancedUserInterface(false, pid)
+                return true
+            } catch where Self.unanswered.contains(error) { return true } catch {
+                suspensions.withLock { held in held[pid] = nil }
+                switch error {
+                case Self.unsupported: return false
+                default: throw error
+                }
             }
-        case .failure(let error): error
+        }
+    }
+
+    private func resume(_ pid: pid_t, through accessor: AXWindowAccess) async -> WindowServerError? {
+        let restored = await exclusively(on: pid) { () async throws(WindowServerError) in
+            let isLast = suspensions.withLock { held in
+                held[pid]? -= 1
+                return held[pid] == 0
+            }
+            switch isLast {
+            case true: try await accessor.perform(pid: pid, ignoringCircuit: true) { () throws(WindowServerError) in try Self.switchOn(pid, through: accessor) }
+            case false: ()
+            }
+        }
+        switch restored {
+        case .success, .failure(.noSuchProcess):
+            suspensions.withLock { held in held = held.filter { owner, count in owner != pid || count > 0 } }
+            return nil
+        case .failure(let error): return error
+        }
+    }
+
+    private static func switchOn(_ pid: pid_t, through accessor: AXWindowAccess) throws(WindowServerError) {
+        do throws(WindowServerError) { try accessor.setEnhancedUserInterface(true, pid) } catch where unanswered.contains(error) {
+            let read = Result { () throws(WindowServerError) in try accessor.enhancedUserInterface(pid) }
+            switch read {
+            case .success(true): ()
+            case .success(false): throw error
+            case .failure(let refusal): throw error.adding([refusal])
+            }
         }
     }
 }

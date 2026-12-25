@@ -164,7 +164,7 @@ extension DesktopState {
         let display = Display.outerEdgeDisplay(for: stashed.edge, in: displays, from: source.id) ?? source
         stash[id: stashed.id]?.displayID = display.id
         stash[id: stashed.id]?.restoredFrame = stashed.restoredFrame.clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
-        return park(stashed.id, lane: .park)
+        return park(stashed.id, animates: false)
     }
 
     private func successorDisplay(of id: Display.ID, after previous: [Display.ID: Display]) -> Display? { previous[id].flatMap { prior in display(uuid: prior.uuid) } ?? display(id: id) }

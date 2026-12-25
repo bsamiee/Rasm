@@ -163,8 +163,8 @@ package final class ProcessAXWorker: Sendable {
     // --- [SCHEDULING]
 
     package func perform<Value: Sendable>(
-        priority: AccessibilityService.Priority = .medium, operation: @escaping @Sendable () throws(WindowServerError) -> Value
-    ) async throws(WindowServerError) -> Value { try await schedule(priority: priority) { self.execute(operation) }.get() }
+        priority: AccessibilityService.Priority = .medium, ignoringCircuit: Bool = false, operation: @escaping @Sendable () throws(WindowServerError) -> Value
+    ) async throws(WindowServerError) -> Value { try await schedule(priority: priority) { ignoringCircuit ? self.enter(operation) : self.execute(operation) }.get() }
 
     fileprivate func performSync<Value: Sendable>(_ operation: @escaping @Sendable () throws(WindowServerError) -> Value) -> Result<Value, WindowServerError> {
         switch (Self.entered.contains(ObjectIdentifier(self)), own, Task.isCancelled) {
@@ -234,9 +234,13 @@ package final class ProcessAXWorker: Sendable {
 
     private func execute<Value: Sendable>(_ operation: () throws(WindowServerError) -> Value) -> Result<Value, WindowServerError> {
         let started = currentInstant()
-        let outcome = preflight().map(Result<Value, WindowServerError>.failure) ?? Self.$entered.withValue(Self.entered.union([ObjectIdentifier(self)])) { Result(catching: operation) }
+        let outcome = preflight().map(Result<Value, WindowServerError>.failure) ?? enter(operation)
         recordCircuit(observeCircuit(outcome, elapsed: started.duration(to: currentInstant())))
         return outcome
+    }
+
+    private func enter<Value: Sendable>(_ operation: () throws(WindowServerError) -> Value) -> Result<Value, WindowServerError> {
+        Self.$entered.withValue(Self.entered.union([ObjectIdentifier(self)])) { Result(catching: operation) }
     }
 
     // --- [CIRCUIT]
@@ -500,10 +504,10 @@ package struct AXWindowAccess: Sendable {
     }
 
     package func perform<Value: Sendable>(
-        pid: pid_t, priority: AccessibilityService.Priority = .high, operation: @escaping @Sendable () throws(WindowServerError) -> Value
+        pid: pid_t, priority: AccessibilityService.Priority = .high, ignoringCircuit: Bool = false, operation: @escaping @Sendable () throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
         switch workers {
-        case let workers?: try await workers(pid).perform(priority: priority, operation: operation)
+        case let workers?: try await workers(pid).perform(priority: priority, ignoringCircuit: ignoringCircuit, operation: operation)
         case nil: try operation()
         }
     }

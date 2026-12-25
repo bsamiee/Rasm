@@ -42,14 +42,16 @@ extension ServerConnection {
         }
     }
 
-    public func setFrames(_ requests: [FrameWriteRequest], motion: FrameMotion = .instant, in displays: [Display]? = nil, clock: some Clock<Duration> = ContinuousClock()) async -> FrameWriteReport {
-        let moving = motion == .instant ? [] : requests.filter { request in request.lane == .ordinary }.map(\.windowID)
+    public func setFrames(
+        _ requests: [FrameWriteRequest], motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), in displays: [Display]? = nil, clock: some Clock<Duration> = ContinuousClock()
+    ) async -> FrameWriteReport {
+        let moving = motion == .instant ? [] : requests.filter(\.animates).map(\.windowID)
         let frames = moving.isEmpty ? [:] : Dictionary(windows(moving, reading: []).map { window in (window.id, window.bounds) }) { first, _ in first }
-        return await frameWriter.write(requests, from: frames, motion: motion, displays: displays, clock: clock)
+        return await frameWriter.write(requests, from: frames, motion: motion, policy: policy, displays: displays, clock: clock)
     }
 
     public func setFrame(
-        _ requested: CGRect, for window: WindowRecord, motion: FrameMotion = .instant, clock: some Clock<Duration> = ContinuousClock()
+        _ requested: CGRect, for window: WindowRecord, motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> (change: WindowFrameChange, restorationFailure: WindowServerError?) {
         try WindowServerError.checkCancellation()
         let target = try currentWindow(matching: window)
@@ -57,7 +59,7 @@ extension ServerConnection {
         case _ where !requested.isFiniteNonEmpty || !requested.size.isPositiveFinite: throw .invalidValue(.rect(requested))
         case target.bounds: return (WindowFrameChange(windowID: target.id, previous: target.bounds, requested: requested, achieved: target.bounds), nil)
         default:
-            let report = await setFrames([FrameWriteRequest(windowID: target.id, pid: target.ownerPID, targetFrame: requested)], motion: motion, clock: clock)
+            let report = await setFrames([FrameWriteRequest(target, to: requested)], motion: motion, policy: policy, clock: clock)
             let restorationFailure = report.restorationFailures[target.ownerPID]
             let achieved: CGRect =
                 switch report.outcomes[target.id] {

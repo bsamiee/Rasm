@@ -150,7 +150,7 @@ struct TilingZoneStashWorkspaceTests {
         let isStashed = state.stash[id: 40] != nil
         #expect(isStashed)
         let stashWrites = stashEffects.compactMap { effect in effect[case: \.writeFrames] }.flatMap(\.self)
-        expectNoDifference(stashWrites.first?.lane, .park)
+        expectNoDifference(stashWrites.first?.animates, false)
 
         let hoverSchedule = state.reduce(.input(.pointerMoved(location: CGPoint(x: 4, y: 250), timestamp: .milliseconds(100))))
         expectNoDifference(state.stash[id: 40]?.isRevealed, false)
@@ -191,7 +191,7 @@ struct TilingZoneStashWorkspaceTests {
         let restoredOnSpace = state.reduce(.windowServer(.activeSpaceChanged))
         #expect(state.deferredUnstashFrames.isEmpty)
         expectNoDifference(state.windows[40]?.frame, initialFrame)
-        #expect(restoredOnSpace.contains(.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: initialFrame, lane: .ordinary)])))
+        #expect(restoredOnSpace.contains(.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: initialFrame)])))
 
         _ = state.reduce(.execute(command: .stash(edge: .left), target: .window(id: 40)))
         _ = state.reduce(.windowServer(.frontmostApplicationChanged(pid: 400)))
@@ -200,7 +200,7 @@ struct TilingZoneStashWorkspaceTests {
         let shutdownEffects = state.reduce(.shutdown)
         #expect(state.stash.isEmpty)
         expectNoDifference(state.windows[40]?.frame, initialFrame)
-        #expect(shutdownEffects.contains(.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: initialFrame, lane: .closing)])))
+        #expect(shutdownEffects.contains(.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: initialFrame, animates: false)])))
     }
 
     // --- [ZONES]

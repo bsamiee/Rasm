@@ -25,12 +25,12 @@ struct WindowControlReducerTests {
         let expectedLeft = CGRect(x: 0, y: 40, width: 960, height: 1_040)
         expectNoDifference(state.windows[1]?.frame, expectedLeft)
         let placement = WindowPlacement(.region(rect: WindowPlacement.gridRegion(columns: 2)), in: DesktopFixtures.primaryDisplay.usableBounds)
-        #expect(snapEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: expectedLeft, lane: .ordinary, placement: placement)])))
+        #expect(snapEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: expectedLeft, placement: placement)])))
         #expect(snapEffects.contains { effect in effect.is(\.presentFocusBorder) })
 
         let undoEffects = state.reduce(.execute(command: .undo))
         expectNoDifference(state.windows[1]?.frame, initialFrame)
-        #expect(undoEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: initialFrame, lane: .ordinary)])))
+        #expect(undoEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: initialFrame)])))
         #expect(undoEffects.contains { effect in effect.is(\.presentFocusBorder) })
 
         _ = state.reduce(.execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1)))))

@@ -137,7 +137,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let placement = WindowPlacement(.region(rect: WindowPlacement.gridRegion()), in: usableBounds)
         let before = try #require(initialState.windows[77])
         expectNoDifference(summary.frames, [WindowFrameChange(windowID: 77, previous: before.frame, requested: usableBounds, achieved: usableBounds)])
-        expectNoDifference(written, [FrameWriteRequest(windowID: 77, pid: 700, targetFrame: usableBounds, lane: .ordinary, placement: placement)])
+        expectNoDifference(written, [FrameWriteRequest(windowID: 77, pid: 700, targetFrame: usableBounds, placement: placement)])
 
         _ = await controller.dispatch(.execute(command: .stash(edge: .left)))
         let snapshots = await controller.snapshots()

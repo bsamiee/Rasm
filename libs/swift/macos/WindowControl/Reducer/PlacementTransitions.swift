@@ -163,7 +163,7 @@ extension DesktopState {
     }
 
     mutating func move(
-        _ id: WindowSnapshot.ID, to frame: CGRect, on display: Display? = nil, space: Tagged<Space, UInt64>? = nil, lane: WriteLane = .ordinary, history: FrameHistoryPolicy = .skip,
+        _ id: WindowSnapshot.ID, to frame: CGRect, on display: Display? = nil, space: Tagged<Space, UInt64>? = nil, animates: Bool = true, history: FrameHistoryPolicy = .skip,
         placement: WindowPlacement? = nil, reasserting: Bool = false
     ) -> FrameWriteRequest? {
         (frame.isFiniteNonEmpty ? windows[id] : nil).flatMap { (window: WindowSnapshot) -> FrameWriteRequest? in
@@ -173,7 +173,7 @@ extension DesktopState {
             case nil: ()
             }
             windows[id] = positioning(window, at: frame, on: target, in: space, from: window)
-            return frame != window.frame || reasserting ? FrameWriteRequest(windowID: id.rawValue, pid: window.pid, targetFrame: frame, lane: lane, placement: placement) : nil
+            return frame != window.frame || reasserting ? FrameWriteRequest(windowID: id.rawValue, pid: window.pid, targetFrame: frame, animates: animates, placement: placement) : nil
         }
     }
 

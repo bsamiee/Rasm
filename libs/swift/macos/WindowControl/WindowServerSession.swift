@@ -97,7 +97,7 @@ struct WindowServerSession: Sendable {
         case (.instant, _), (.frame, _), (.proxy, .instant): return await apply(motion: eased)
         case (.proxy(_, _, let mode, let rendering), .eased):
             let items = requests.compactMap { request -> ProxyAnimationItem? in
-                let source = request.lane == .ordinary ? connection.window(id: request.windowID) : nil
+                let source = request.animates ? connection.window(id: request.windowID) : nil
                 return source.map { window in
                     let proxy = WindowProxyInstanceInput(
                         bounds: window.bounds.applying(.quartzToAppKit), targetBounds: request.targetFrame.applying(.quartzToAppKit), progress: 0,

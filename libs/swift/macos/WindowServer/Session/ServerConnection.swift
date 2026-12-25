@@ -353,20 +353,16 @@ public final class ServerConnection: Sendable {
     private let eventConnection: OwnedConnection
     package let sharedConnectionID: Int32
 
-    public convenience init(accessibility policy: AccessibilityService.Policy = .init(), frames: FrameWritePolicy = .init()) throws(WindowServerError) {
-        try self.init(transport: .live, accessibility: policy, frames: frames)
-    }
+    public convenience init(accessibility policy: AccessibilityService.Policy = .init()) throws(WindowServerError) { try self.init(transport: .live, accessibility: policy) }
 
-    package init(
-        transport: ServerTransport, accessibility policy: AccessibilityService.Policy = .init(), frames: FrameWritePolicy = .init(), eventThread: DedicatedRunLoopThread = .notifications
-    ) throws(WindowServerError) {
+    package init(transport: ServerTransport, accessibility policy: AccessibilityService.Policy = .init(), eventThread: DedicatedRunLoopThread = .notifications) throws(WindowServerError) {
         self.transport = transport
         self.eventThread = eventThread
         let mainConnection = try transport.mainConnectionID()
         sharedConnectionID = mainConnection
         accessibility = AccessibilityService(connectionID: mainConnection, policy: policy)
         windowAccess = .live(in: accessibility)
-        frameWriter = FrameWriter(accessor: windowAccess, policy: frames)
+        frameWriter = FrameWriter(accessor: windowAccess)
         queryConnection = Mutex(OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection))
         eventConnection = OwnedConnection(
             id: try eventThread.runLoop.run(transport.openConnection), release: { [eventThread] connection in eventThread.runLoop.run { transport.releaseConnection(connection) } })

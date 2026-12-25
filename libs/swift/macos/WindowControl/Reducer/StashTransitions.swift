@@ -35,7 +35,7 @@ extension DesktopState {
                 deferredStashEdges[window.id] = nil
                 deferredUnstashFrames[window.id] = nil
                 let timers = ([window.id] + evicted.ids.sorted()).compactMap { id in cancelReveal(id) }
-                let writes = settle(evicted.restoredFrames, lane: .ordinary, within: Set(activeSpaceByDisplay.values)) + [park(window.id, lane: .park)]
+                let writes = settle(evicted.restoredFrames, animates: true, within: Set(activeSpaceByDisplay.values)) + [park(window.id, animates: false)]
                 return timers + written(writes)
             }
         } ?? []
@@ -45,7 +45,7 @@ extension DesktopState {
         let released = stash.filter { stashed in stashed.edge == edge }.restoredFrames
         deferredStashEdges = deferredStashEdges.filter { _, pendingEdge in pendingEdge != edge }
         let timers = forgetStash(released.keys.sorted())
-        let writes = settle(released, lane: .ordinary, within: Set(activeSpaceByDisplay.values))
+        let writes = settle(released, animates: true, within: Set(activeSpaceByDisplay.values))
         return timers + written(writes)
     }
 
@@ -58,7 +58,7 @@ extension DesktopState {
 
     mutating func restoreDeferredStash() -> [DesktopEffect] {
         let active = Set(activeSpaceByDisplay.values)
-        let writes = settle(deferredUnstashFrames, lane: .ordinary, within: active)
+        let writes = settle(deferredUnstashFrames, animates: true, within: active)
         let replay = deferredStashEdges.sorted { lhs, rhs in lhs.key < rhs.key }.filter { id, _ in windows[id].map { window in active.contains(window.spaceID) } == true }
         let restashed = replay.flatMap { id, edge in stashWindow(.window(id: id), at: edge) }
         return written(writes) + restashed
@@ -66,12 +66,12 @@ extension DesktopState {
 
     mutating func restoreStashOnShutdown() -> [DesktopEffect] {
         let timers = pendingStashReveals.sorted().compactMap { id in cancelReveal(id) }
-        let lane: WriteLane? = policy.stash.restoreOnShutdown ? .closing : nil
-        let writes = lane.map { lane in settle(exchange(&stash, with: []).restoredFrames.merging(deferredUnstashFrames) { stashed, _ in stashed }, lane: lane, within: nil) }
+        let restored = policy.stash.restoreOnShutdown ? exchange(&stash, with: []).restoredFrames : nil
+        let writes = restored.map { frames in settle(frames.merging(deferredUnstashFrames) { stashed, _ in stashed }, animates: false, within: nil) }
         return timers + written(writes ?? [])
     }
 
-    private mutating func settle(_ frames: [WindowSnapshot.ID: CGRect], lane: WriteLane, within spaces: Set<Tagged<Space, UInt64>>?) -> [FrameWriteRequest?] {
+    private mutating func settle(_ frames: [WindowSnapshot.ID: CGRect], animates: Bool, within spaces: Set<Tagged<Space, UInt64>>?) -> [FrameWriteRequest?] {
         let (due, waiting) = frames.sorted { lhs, rhs in lhs.key < rhs.key }.partitioned { id, _ in
             switch (windows[id]?.spaceID, spaces) {
             case (let windowSpace?, let active?) where !active.isEmpty: !active.contains(windowSpace)
@@ -80,12 +80,12 @@ extension DesktopState {
             }
         }
         deferredUnstashFrames = deferredUnstashFrames.filter { id, _ in frames[id] == nil }.merging(waiting.map { id, frame in (id, frame) }) { _, waiting in waiting }
-        return due.map { id, frame in move(id, to: frame, lane: lane) }
+        return due.map { id, frame in move(id, to: frame, animates: animates) }
     }
 
-    mutating func park(_ id: WindowSnapshot.ID, lane: WriteLane) -> FrameWriteRequest? {
+    mutating func park(_ id: WindowSnapshot.ID, animates: Bool) -> FrameWriteRequest? {
         stash[id: id].flatMap { stashed in
-            display(holding: stashed).flatMap { display in move(id, to: stashed.frame(in: display.usableBounds, policy: policy.stash.geometry), on: display, lane: lane) }
+            display(holding: stashed).flatMap { display in move(id, to: stashed.frame(in: display.usableBounds, policy: policy.stash.geometry), on: display, animates: animates) }
         }
     }
 
@@ -151,7 +151,7 @@ extension DesktopState {
 
     private mutating func place(_ id: WindowSnapshot.ID, revealed: Bool) -> FrameWriteRequest? {
         stash[id: id]?.isRevealed = revealed
-        return park(id, lane: .ordinary)
+        return park(id, animates: true)
     }
 
     private mutating func scheduleReveal(_ id: WindowSnapshot.ID) -> DesktopEffect {
