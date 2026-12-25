@@ -280,11 +280,12 @@ public enum ParticleEffect: DrawnEffect {
     // --- [ENCODING]
 
     public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         switch self {
         case .simulation: try encode(session: session, destination: destination, context: context, budget: budget, into: &graph)
-        case .fluidDust, .bokehParticles: try encode(source: source, image: nil, destination: destination, context: context, budget: budget, into: &graph)
+        case .fluidDust, .bokehParticles:
+            try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image)
         }
     }
 

@@ -89,13 +89,9 @@ extension BlurEffect {
     }
 
     public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) { try encode(source: .texture(source), destination: destination, budget: budget, session: session, into: &graph, context: context) }
-
-    public func encode(source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
-    {
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
         let field = image.map { texture in Coverage.Raster(texture, pixelExtent: CGRect(x: 0, y: 0, width: texture.width, height: texture.height)) }
-        let session = ComputeEffectSession(device: graph.commandQueue.device)
         try encode(source: .texture(source), destination: destination, budget: budget, session: session, into: &graph, context: context, radiusField: field)
     }
 

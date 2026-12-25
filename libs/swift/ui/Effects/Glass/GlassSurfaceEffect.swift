@@ -142,7 +142,7 @@ public enum GlassEffect: DrawnEffect {
     // --- [ENCODING]
 
     public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         let backdrop: (any MTLTexture)? =
             switch self {
@@ -150,7 +150,7 @@ public enum GlassEffect: DrawnEffect {
                 try frosted(source, radius: context.reduceTransparency ? 0 : max(0, frost) * budget.sampleScale / context.pixelLength, context: context, session: session, into: &graph)
             case .liquidLens, .enclosureBevel, .reliefSurface: nil
             }
-        try encode(source: source, image: backdrop, destination: destination, context: context, budget: budget, into: &graph)
+        try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: backdrop)
     }
 
     private func frosted(_ source: any MTLTexture, radius: CGFloat, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {

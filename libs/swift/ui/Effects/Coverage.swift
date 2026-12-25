@@ -280,11 +280,7 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
             try allocator.texture(width: destination.width, height: destination.height, pixelFormat: format, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
         }
         let working = context.withTime(context.time, destination: context.destination.stored(in: destination.pixelFormat))
-        _ =
-            switch image {
-            case let image?: try base.encode(source: source, image: image, destination: picture, context: working, budget: budget, into: &graph)
-            case nil: try base.encode(source: source, destination: picture, context: working, budget: budget, session: session, into: &graph)
-            }
+        try base.encode(source: source, image: image, destination: picture, context: working, budget: budget, session: session, into: &graph)
         try destination.validateWrite(inputs: [source, picture, coverage].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         let pass = EffectLibrary.pass(
             "limited_image", textures: [destination, source, coverage, picture],

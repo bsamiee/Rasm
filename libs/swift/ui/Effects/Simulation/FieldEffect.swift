@@ -211,22 +211,8 @@ public enum FieldEffect: DrawnEffect {
 
     // --- [ENCODING]
 
-    public func encode(source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
-    {
-        switch self {
-        case .starfield(let sky):
-            let pictures = sky.stars.pictures
-            try RenderingError.require(pictures.dropFirst().allSatisfy { $0 == pictures.first }, .requiredInput)
-            let session = ComputeEffectSession(device: graph.commandQueue.device)
-            try sky.encode(
-                source: source, destination: destination, context: context, session: session, into: &graph, densityCoverage: sky.stars.density.follows?.picture != nil ? image : nil,
-                sizeCoverage: sky.stars.size.follows?.picture != nil ? image : nil, brightnessCoverage: sky.stars.brightness.follows?.picture != nil ? image : nil)
-        default: try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image)
-        }
-    }
-
     public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         switch self {
         case .reactionDiffusion:
@@ -260,8 +246,14 @@ public enum FieldEffect: DrawnEffect {
                 try EffectLibrary.encode([field], into: &graph, label: "Effects.Noise")
             }
             try exposure.encode(source: source, destination: destination, context: context, into: &graph, image: light, constants: [0: .bool(light != nil)])
-        case .starfield(let sky): try sky.encode(source: source, destination: destination, context: context, session: session, into: &graph)
-        case .themeBackdrop, .mist, .patternGrid, .sdfComposer, .plasma, .plasmaBands: try encode(source: source, image: nil, destination: destination, context: context, budget: budget, into: &graph)
+        case .starfield(let sky):
+            let pictures = sky.stars.pictures
+            try RenderingError.require(pictures.dropFirst().allSatisfy { $0 == pictures.first }, .requiredInput)
+            try sky.encode(
+                source: source, destination: destination, context: context, session: session, into: &graph, densityCoverage: sky.stars.density.follows?.picture != nil ? image : nil,
+                sizeCoverage: sky.stars.size.follows?.picture != nil ? image : nil, brightnessCoverage: sky.stars.brightness.follows?.picture != nil ? image : nil)
+        case .themeBackdrop, .mist, .patternGrid, .sdfComposer, .plasma, .plasmaBands:
+            try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image)
         }
     }
 

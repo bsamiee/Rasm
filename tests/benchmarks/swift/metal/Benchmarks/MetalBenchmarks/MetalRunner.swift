@@ -349,10 +349,13 @@ internal func registerEffect(
 ) {
     registerSurfaceEffect(name, tags: tags, evolves: evolves) { surfaces throws(RenderingError) in
         let effect = try make(surfaces)
+        let session = ComputeEffectSession(device: surfaces.device)
         let input = try image(surfaces)
         return (
             inputs: input.map { texture -> [any MTLAllocation] in [texture] } ?? [],
-            encode: { source, context, graph throws(RenderingError) in try effect.encode(source: source, image: input, destination: surfaces.output, context: context, budget: .full, into: &graph) }
+            encode: { source, context, graph throws(RenderingError) in
+                try effect.encode(source: source, image: input, destination: surfaces.output, context: context, budget: .full, session: session, into: &graph)
+            }
         )
     }
 }
