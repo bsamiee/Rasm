@@ -207,7 +207,7 @@ private func taking(_ codes: CGKeyCode...) -> BindingStore<KeyChord> {
     @Test(.temporaryFolder, .timeLimit(.minutes(1)), arguments: [false, true]) func aKilledProcessStartsItsRecoveryUnlessItGaveEverythingBack(gaveBack: Bool) async throws {
         let folder = try TemporaryFolder.current.url.path(percentEncoded: false)
         _ = try fileCall { unsafe FilePath(folder).appending("recovered").withPlatformString { path in unsafe mkfifo(path, S_IRUSR | S_IWUSR) } }
-        let reading = OwnedFileDescriptor(try FileDescriptor.open(folder + "/recovered", .readWrite))
+        let reading = OwnedFileDescriptor(try FileDescriptor.open(FilePath(folder).appending("recovered"), .readWrite))
         await #expect(processExitsWith: .signal(SIGKILL)) { [folder = folder as String, gaveBack] in
             try await MainActor.run {
                 let registrar = HotkeyRegistrar(

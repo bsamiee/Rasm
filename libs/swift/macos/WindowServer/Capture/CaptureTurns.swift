@@ -115,26 +115,26 @@ public final class CaptureTurns: Sendable {
 
     private static func askForPermission() { if #_hasSymbol(TCCAccessPreflight) { _ = TCCServiceIdentifier.screenCapture.name.map { service in TCCAccessPreflight(service, nil) } } }
 
+    private func ask(for turn: Deferred<Void, WindowServerError>, since started: Duration, within limit: Duration) async -> Result<Void, WindowServerError>? {
+        let answer = Deferred<Void, WindowServerError>()
+        let watch = watch(turn, for: limit) { refusal in answer.resolve(with: .failure(refusal)) }
+        checks.async { [self] in
+            check()
+            watch.cancel()
+            let now = elapsed()
+            let outcome: Result<Void, WindowServerError> = now - started < limit ? .success(()) : .failure(interrupt(turn))
+            switch (outcome, answer.resolve(with: outcome)) {
+            case (.success, true): state.withLock { held in held.checkedAt = now }
+            case (.success, false), (.failure, _): leave(turn)
+            }
+        }
+        return await withTaskCancellationShield(operation: { await answer.outcome() })
+    }
+
     private func confirm(_ turn: Deferred<Void, WindowServerError>) async throws(WindowServerError) {
         let started = elapsed()
         let (limit, isFresh) = state.withLock { held in (held.policy.slowCheck, held.checkedAt.map { at in started - at < held.policy.checkLifetime } == true) }
-        let answer = Deferred<Void, WindowServerError>()
-        switch isFresh {
-        case true: answer.resolve()
-        case false:
-            let watch = watch(turn, for: limit) { refusal in answer.resolve(with: .failure(refusal)) }
-            checks.async { [self] in
-                check()
-                watch.cancel()
-                let now = elapsed()
-                let outcome: Result<Void, WindowServerError> = now - started < limit ? .success(()) : .failure(interrupt(turn))
-                switch (outcome, answer.resolve(with: outcome)) {
-                case (.success, true): state.withLock { held in held.checkedAt = now }
-                case (.success, false), (.failure, _): leave(turn)
-                }
-            }
-        }
-        switch await withTaskCancellationShield(operation: { await answer.outcome() }) {
+        switch isFresh ? .success(()) : await ask(for: turn, since: started, within: limit) {
         case .success? where !Task.isCancelled: ()
         case .failure(let refusal)?: throw refusal
         case .success?, nil:

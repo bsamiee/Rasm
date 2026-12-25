@@ -58,55 +58,55 @@ extension ApplicationSession {
             entry, read throws(AutomationError) -> (root: AccessibilityElement, menu: AXUIElement, control: Control?)? in
             try read.available(as: AutomationError.init).flatMap { root in root.role == .menu ? (root: root, menu: entry.menu, control: entry.opener) : nil }
         }.compactMap(\.self)
-        switch shown.isEmpty {
-        case true: return nil
-        case false:
-            let rows = try await rows(drawing: shown.map { entry in (root: entry.root, menu: entry.menu) })
-            _ = Set(rows.values.map(\.number)).isSubset(of: reconciliation.rows.map(\.number)) ? nil : refresh()
-            let openers: [AccessibilityElement.ID: (control: Control, container: Int)] = Dictionary(
-                shown.compactMap { entry -> (AccessibilityElement.ID, (control: Control, container: Int))? in
-                    let listing: Int? = handleStore.owners[entry.root.id].flatMap { ref in handleStore.locators.firstIndex(of: Locator(steps: Array(handleStore.locators[ref].steps.dropLast()))) }
-                    let parent: Int? = entry.root.values[.parent]?.element.flatMap { parent in handleStore.owners[parent] }
-                    return [entry.control?.ref, listing, parent].firstNonNil { ref in ref.flatMap { ref in handleStore.controls[ref] } }.map { opener in (entry.root.id, opener) }
-                }
-            ) { first, _ in first }
-            let depth: Int = policy.menuWalkDepth - 1
-            let starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)] = depth < 0 ? [] : shown.flatMap(\.root.elementChildren).map { child in (id: child, reach: .menu, depth: depth) }
-            let walked = try await walk(starts, page: nil, trees: shown.count)
-            let headed: [AccessibilityElement] = shown.map(\.root).map { (root: AccessibilityElement) -> AccessibilityElement in
-                rows[root.id].map { row in
-                    AccessibilityElement(
-                        id: root.id, values: root.merging([.position: .point(value: row.frame.origin), .size: .size(value: row.frame.size)]).values, actions: root.actions, window: row.number,
-                        descriptions: root.descriptions, settable: root.settable, rows: root.rows)
-                } ?? root
+        return shown.isEmpty ? nil : try await tree(of: shown)
+    }
+
+    private func tree(of shown: [(root: AccessibilityElement, menu: AXUIElement, control: Control?)]) async throws(AutomationError) -> InterfaceTree {
+        let rows = try await rows(drawing: shown.map { entry in (root: entry.root, menu: entry.menu) })
+        _ = Set(rows.values.map(\.number)).isSubset(of: reconciliation.rows.map(\.number)) ? nil : refresh()
+        let openers: [AccessibilityElement.ID: (control: Control, container: Int)] = Dictionary(
+            shown.compactMap { entry -> (AccessibilityElement.ID, (control: Control, container: Int))? in
+                let listing: Int? = handleStore.owners[entry.root.id].flatMap { ref in handleStore.locators.firstIndex(of: Locator(steps: Array(handleStore.locators[ref].steps.dropLast()))) }
+                let parent: Int? = entry.root.values[.parent]?.element.flatMap { parent in handleStore.owners[parent] }
+                return [entry.control?.ref, listing, parent].firstNonNil { ref in ref.flatMap { ref in handleStore.controls[ref] } }.map { opener in (entry.root.id, opener) }
             }
-            reconciliation.walked.merge(headed.map { root in (root.id, ContinuousClock.now) }) { _, latest in latest }
-            let anchors: [AccessibilityElement.ID: AccessibilitySnapshot.Anchor] = openers.mapValues { opener in
-                AccessibilitySnapshot.Anchor(
-                    locator: opener.control.opens.map { ref in handleStore.locators[ref] } ?? opener.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole)),
-                    parent: opener.container, window: nil, title: opener.control.label?.text)
-            }
-            let elements = walked.elements.merging(headed.map { root in (root.id, root) }) { _, latest in latest }
-            let tree = InterfaceTree(
-                AccessibilitySnapshot(
-                    elements: Array(elements.values), roots: headed.map(\.id), windows: windows(blocking: false), documents: Array(openCommandDocuments),
-                    regular: instance.activationPolicy == .regular, focused: nil, truncated: walked.truncated, bars: [:], full: Set(headed.map(\.id)), anchors: anchors), sequence: sequence,
-                windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
-            locate(tree)
-            let parents: [Int: Int] = Dictionary(tree.containers.compactMap { container in container.parent.map { parent in (container.ref, parent) } }) { first, _ in first }
-            _ = try tree.containers.map { container throws(AutomationError) in
-                let held: Container? = open.updateValue(container, forKey: container.ref)
-                openedBy[container.ref] = Swift.sequence(first: container.ref) { ref in parents[ref] }.prefix(tree.containers.count).firstNonNil { ref in
-                    tree.located[ref].flatMap { root in openers[root] }
-                }
-                switch !container.closed && (held?.closed ?? true) {
-                case true: emit(InstanceEvent.Change(opened: container, active: instance.isActive))
-                case false: ()
-                }
-                try observe(container)
-            }
-            return tree
+        ) { first, _ in first }
+        let depth: Int = policy.menuWalkDepth - 1
+        let starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)] = depth < 0 ? [] : shown.flatMap(\.root.elementChildren).map { child in (id: child, reach: .menu, depth: depth) }
+        let walked = try await walk(starts, page: nil, trees: shown.count)
+        let headed: [AccessibilityElement] = shown.map(\.root).map { (root: AccessibilityElement) -> AccessibilityElement in
+            rows[root.id].map { row in
+                AccessibilityElement(
+                    id: root.id, values: root.merging([.position: .point(value: row.frame.origin), .size: .size(value: row.frame.size)]).values, actions: root.actions, window: row.number,
+                    descriptions: root.descriptions, settable: root.settable, rows: root.rows)
+            } ?? root
         }
+        reconciliation.walked.merge(headed.map { root in (root.id, ContinuousClock.now) }) { _, latest in latest }
+        let anchors: [AccessibilityElement.ID: AccessibilitySnapshot.Anchor] = openers.mapValues { opener in
+            AccessibilitySnapshot.Anchor(
+                locator: opener.control.opens.map { ref in handleStore.locators[ref] } ?? opener.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole)), parent: opener.container,
+                window: nil, title: opener.control.label?.text)
+        }
+        let elements = walked.elements.merging(headed.map { root in (root.id, root) }) { _, latest in latest }
+        let tree = InterfaceTree(
+            AccessibilitySnapshot(
+                elements: Array(elements.values), roots: headed.map(\.id), windows: windows(blocking: false), documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular,
+                focused: nil, truncated: walked.truncated, bars: [:], full: Set(headed.map(\.id)), anchors: anchors), sequence: sequence, windowFrameTolerance: policy.windowFrameMatchTolerance,
+            ref: intern)
+        locate(tree)
+        let parents: [Int: Int] = Dictionary(tree.containers.compactMap { container in container.parent.map { parent in (container.ref, parent) } }) { first, _ in first }
+        _ = try tree.containers.map { container throws(AutomationError) in
+            let held: Container? = open.updateValue(container, forKey: container.ref)
+            openedBy[container.ref] = Swift.sequence(first: container.ref) { ref in parents[ref] }.prefix(tree.containers.count).firstNonNil { ref in
+                tree.located[ref].flatMap { root in openers[root] }
+            }
+            switch !container.closed && (held?.closed ?? true) {
+            case true: emit(InstanceEvent.Change(opened: container, active: instance.isActive))
+            case false: ()
+            }
+            try observe(container)
+        }
+        return tree
     }
 
     private func rows(drawing menus: [(root: AccessibilityElement, menu: AXUIElement)]) async throws(AutomationError) -> [AccessibilityElement.ID: InstanceState.Window] {

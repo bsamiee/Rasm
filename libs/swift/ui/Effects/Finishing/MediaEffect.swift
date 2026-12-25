@@ -157,7 +157,7 @@ public enum MediaEffect: DrawnEffect {
 
     // --- [DRAWING]
 
-    public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+    public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let shortSide = Float(max(1, min(size.width, size.height)))
         let pixel = Float(context.pixelLength)
         let pixels = shortSide / pixel
