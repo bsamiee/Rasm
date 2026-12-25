@@ -117,8 +117,8 @@ const InputField = Object.assign(draw, {
             Effect.map((scope) =>
                 scope.pipe(
                     Option.filter((node): node is Element => Predicate.hasProperty(node, 'querySelector')),
-                    Option.flatMapNullishOr((node) => node.querySelector(`[data-path="${CSS.escape(encodePath(path))}"]`)),
-                    Option.flatMap((field) => Array.findFirst(['[aria-invalid="true"]:not([type="hidden"])', ':checked', '[part~="Field-control"]', '[part~="Field-member"]'], (selector) => Option.fromNullOr(field.querySelector<HTMLElement>(selector)))),
+                    Option.flatMap((node) => Array.findFirst([`[data-path="${CSS.escape(encodePath(path))}"]`, `[data-path^="${CSS.escape(`${encodePath(path).slice(0, -1)},`)}"]`], (selector) => Option.fromNullOr(node.querySelector(selector)))),
+                    Option.flatMap((field) => Array.findFirst(['[aria-invalid="true"]:not([type="hidden"])', ':checked', '[part~="Field-control"]', '[part~="Field-member"]', 'button:not(:disabled)'], (selector) => Option.fromNullOr(field.querySelector<HTMLElement>(selector)))),
                 ),
             ),
             Effect.flatMap(

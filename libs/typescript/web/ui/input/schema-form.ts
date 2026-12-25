@@ -7,6 +7,7 @@ import { Command, Subscription, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import type { ListItem } from '#/display/list-item';
 import { InputField } from '#/input/field';
+import { schemaOptions } from '#/input/schema-options';
 import { UnsavedChangesGuard } from '#/input/unsaved-changes-guard';
 import type { Localized } from '#/localization';
 
@@ -66,7 +67,7 @@ type FormFields<Fields, Msg> = { readonly [Name in keyof Fields & string]: Field
 type Opened<S, Msg> = S extends { readonly literals: readonly (infer Value)[] }
     ? { readonly options: readonly { readonly value: Value; readonly label: string }[] }
     : S extends { readonly cases: infer Cases extends Readonly<Record<string, Schema.Top>> }
-      ? { readonly tag: InputField<keyof Cases & string, Msg> & { readonly options: readonly { readonly value: keyof Cases & string; readonly label: string }[] }; readonly cases: { readonly [Name in keyof Cases]?: FormField<Cases[Name], Msg> } }
+      ? { readonly tag: DraftField<keyof Cases & string, Msg> & { readonly options: readonly { readonly value: keyof Cases & string; readonly label: string }[] }; readonly cases: { readonly [Name in keyof Cases]?: FormField<Cases[Name], Msg> } }
       : S extends { readonly fields: infer Fields }
         ? { readonly fields: FormFields<Fields, Msg> }
         : S extends Schema.$Array<infer Item extends Schema.Top> | Schema.NonEmptyArray<infer Item extends Schema.Top>
@@ -81,7 +82,13 @@ type Opened<S, Msg> = S extends { readonly literals: readonly (infer Value)[] }
             ? Opened<Inner, Msg>
             : unknown;
 
-type FormField<S extends Schema.Top, Msg> = InputField<NonNullable<S['Type']>, Msg> & { readonly of: Described } & Opened<S, Msg>;
+interface DraftField<Value, Msg> extends Omit<InputField<Value, Msg>, 'onUpdate' | 'onCommit'> {
+    readonly of: Described;
+    readonly onUpdate: (value: unknown) => Msg;
+    readonly onCommit: (value: unknown) => Msg;
+}
+
+type FormField<S extends Schema.Top, Msg> = DraftField<NonNullable<S['Type']>, Msg> & Opened<S, Msg>;
 
 type Status = 'saved' | 'edited' | 'saving' | 'refused';
 
@@ -97,7 +104,7 @@ interface Form<Fields extends Schema.Struct.Fields, Msg> {
     readonly summary: { readonly message: string | undefined; readonly errors: readonly { readonly path: Path; readonly label: string; readonly message: string; readonly focus: Msg }[] };
     readonly submit: FormAction<Msg>;
     readonly reset: FormAction<Msg>;
-    readonly step: { readonly index: number; readonly count: number; readonly title: string; readonly fields: readonly (InputField<unknown, Msg> & { readonly of: Described })[]; readonly back?: FormAction<Msg> | undefined; readonly next: FormAction<Msg>; readonly skip?: FormAction<Msg> | undefined };
+    readonly step: { readonly index: number; readonly count: number; readonly title: string; readonly fields: readonly DraftField<unknown, Msg>[]; readonly back?: FormAction<Msg> | undefined; readonly next: FormAction<Msg>; readonly skip?: FormAction<Msg> | undefined };
 }
 
 interface Options {
@@ -198,12 +205,13 @@ const issues = (locale: Intl.Locale | undefined) => {
     return (issue: SchemaIssue.Issue) => format(issue).issues.map(({ path = [], message }) => ({ path: path.map((segment) => (Predicate.hasProperty(segment, 'key') ? segment.key : segment)).map((segment) => (Predicate.isNumber(segment) ? segment : String(segment))), message }));
 };
 
-const optionsOf = ({ control, text: codec }: Described) => {
-    const decode = Schema.decodeUnknownOption(codec);
-    return Match.value(control).pipe(
-        Match.tag('Choice', ({ options }) => options.flatMap(({ value, title }) => Option.toArray(Option.map(decode(value), (option) => ({ value: option, label: title }))))),
-        Match.tag('Choices', ({ options }) => options.flatMap(({ value, title }) => itemsOf(Option.getOrUndefined(decode([value]))).map((option) => ({ value: option, label: title })))),
-        Match.orElse(() => undefined),
+const rowPathAfter = (draft: Draft, edit: Edit): Option.Option<Path> => {
+    const lastIndex = (path: Path) => itemsOf(path.reduce<FieldNode>(childOf, draft).value).length - 1;
+    return Match.value(edit).pipe(
+        Match.withReturnType<Option.Option<Path>>(),
+        Match.tag('Removed', ({ path, index }) => Option.some(lastIndex(path) < 0 ? path : [...path, Math.min(index, lastIndex(path))])),
+        Match.tag('Inserted', ({ path, before = Number.POSITIVE_INFINITY }) => Option.some([...path, Math.min(before, lastIndex(path))])),
+        Match.orElse(() => Option.none()),
     );
 };
 
@@ -240,7 +248,7 @@ interface FieldContext<Msg> {
 
 const messagesFor = (entries: readonly { readonly path: Path; readonly message: string }[], path: Path) => entries.filter((entry) => Equal.equals(entry.path, path)).map(Struct.get('message'));
 
-const describeField = <Msg>(context: FieldContext<Msg>, of: Described, node: FieldNode, path: Path, label = of.title): InputField<unknown, Msg> & { readonly of: Described } => {
+const describeField = <Msg>(context: FieldContext<Msg>, of: Described, node: FieldNode, path: Path, label = of.title): DraftField<unknown, Msg> => {
     const { send, locale, errors, warnings, showsErrors, busy } = context;
     const { value, state } = node;
     const words = text(locale);
@@ -286,7 +294,7 @@ const describeField = <Msg>(context: FieldContext<Msg>, of: Described, node: Fie
             const least = Number(limits.minimum?.value ?? 0);
             const most = Number(limits.maximum?.value ?? Number.POSITIVE_INFINITY);
             const digits = new Intl.NumberFormat(locale);
-            const move = (index: number, by: -1 | 1) => (index + by < 0 || index + by >= states.length ? undefined : { id: `${record.key}.${index}.${by}`, label: by === -1 ? words.earlier : words.later, message: send(Edit.Moved({ path, index, by })) });
+            const move = (index: number, by: -1 | 1) => (index + by < 0 || index + by >= states.length ? undefined : { id: `${record.key}.${states[index]?.id}.${by}`, label: by === -1 ? words.earlier : words.later, message: send(Edit.Moved({ path, index, by })) });
             const insert = (fresh: unknown = item.control._tag === 'Record' || item.control._tag === 'Union' ? {} : undefined, before?: number) => send(Edit.Inserted({ path, value: fresh, before }));
             return {
                 ...record,
@@ -295,13 +303,13 @@ const describeField = <Msg>(context: FieldContext<Msg>, of: Described, node: Fie
                 rows: states.map(({ id }, index) => ({
                     key: `${id}`,
                     field: { ...describeField(context, item, childOf(node, index), [...path, index], `${label} ${digits.format(index + 1)}`), key: `${id}` },
-                    remove: states.length > least ? { id: `${record.key}.${index}.remove`, label: words.remove, message: send(Edit.Removed({ path, index })) } : undefined,
+                    remove: states.length > least ? { id: `${record.key}.${id}.remove`, label: words.remove, message: send(Edit.Removed({ path, index })) } : undefined,
                     earlier: move(index, -1),
                     later: move(index, 1),
                 })),
             };
         }),
-        Match.orElse(() => ({ ...record, options: optionsOf(of) })),
+        Match.orElse(() => ({ ...record, options: schemaOptions(of) })),
     );
 };
 
@@ -413,7 +421,8 @@ const SchemaForm = {
                     Edited: ({ edit }) => {
                         const draft = after(model.draft, edit, mode);
                         const ends = edit._tag !== 'Updated' && edit._tag !== 'Left';
-                        return props.commit === 'field' && ends ? submit(draft, { ...model, formError: null }) : settle({ ...model, formError: null, draft });
+                        const next = props.commit === 'field' && ends ? submit(draft, { ...model, formError: null }) : settle({ ...model, formError: null, draft });
+                        return Option.match(rowPathAfter(draft, edit), { onNone: () => next, onSome: (path) => next.run(InputField.Focus.make({ within: FormRef, path })) });
                     },
                     Requested: ({ request }) => (request === 'save' ? submit(model.draft, { ...model, formError: null }) : settle({ ...model, draft: start(model.sent?.value ?? model.saved), formError: null, step: 0, skipped: [] })),
                     Received: ({ value }) => {

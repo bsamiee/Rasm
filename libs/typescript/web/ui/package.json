@@ -74,6 +74,7 @@
         "./input/one-time-code": "./input/one-time-code.ts",
         "./input/schema-form": "./input/schema-form.ts",
         "./input/rich-text": "./input/rich-text.ts",
+        "./input/schema-input": "./input/schema-input.ts",
         "./input/select": "./input/select.ts",
         "./input/slider": "./input/slider.ts",
         "./input/text": "./input/text.ts",
