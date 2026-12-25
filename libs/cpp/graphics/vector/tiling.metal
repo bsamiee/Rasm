@@ -55,11 +55,14 @@ auto transposed(const uint bits, const uint lane) -> uint {
 
 [[kernel, required_threads_per_threadgroup(simd_lanes, 1U, 1U)]] void vector_tiles(const device vector_placement* const placements [[buffer(2)]],
     device vector_tile* const tiles [[buffer(3)]],
+    device vector_totals& totals [[buffer(4)]],
+    device vector_tile_reference* const dense [[buffer(5)]],
     const uint shape [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
     struct Row {
         int winding;
         uint slot;
+        uint dense;
     };
 
     const uint first = placements[shape].first_tile;
@@ -67,12 +70,18 @@ auto transposed(const uint bits, const uint lane) -> uint {
     const Steps<vector_grid_limit> steps(extent.x);
     each(Steps<vector_grid_limit / simd_lanes>((metal::subsat(extent.y, lane) + simd_lanes - 1U) / simd_lanes), [&](const uint round) {
         device vector_tile* const held = tiles + first + (round * simd_lanes + lane) * extent.x;
-        const uint count = fold(steps, 0U, [&](const uint column, const uint sum) { return sum + held[column].count; });
-        const uint start = reserved(reinterpret_cast<device metal::atomic_uint&>(tiles->first), count);
-        fold(steps, Row{0, start}, [&](const uint column, const Row before) {
+        const uint3 counts = fold(steps, uint3(0U), [&](const uint column, const uint3 sum) {
+            const uint count = held[column].count;
+            return uint3(sum.x + count, sum.y + uint(count > vector_tile_segments), metal::max(sum.z, count));
+        });
+        metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&totals.most), counts.z, metal::memory_order_relaxed);
+        const Row start{0, reserved(reinterpret_cast<device metal::atomic_uint&>(totals.segments), counts.x), reserved(reinterpret_cast<device metal::atomic_uint&>(totals.dense), counts.y)};
+        fold(steps, start, [&](const uint column, const Row before) {
             const vector_tile counted = held[column];
-            const Row next{before.winding + counted.backdrop, before.slot + counted.count};
-            held[column] = {next.winding, next.slot, counted.count};
+            const bool crowded = counted.count > vector_tile_segments;
+            const Row next{before.winding + counted.backdrop, before.slot + counted.count, before.dense + uint(crowded)};
+            held[column] = {next.winding, next.slot, counted.count, crowded ? before.dense : uint(vector_none)};
+            crowded ? void(dense[before.dense] = {shape, uint(&held[column] - tiles)}) : void();
             return next;
         });
     });

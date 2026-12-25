@@ -31,7 +31,7 @@ template <typename Store>
     const Sprite stamp{sprite, step_after(layer), pixel_length(sprite.frame)};
     const float2 at = transform(sprite.frame) * float3(shading::sample_position(position), 1.0F);
     const auto tint = [&](const float draw) { return ramp_sample(colors, 0U, sprite.colors, 0.0F, draw); };
-    output.write(population_light(layer.population, stamp, at, Scatter_frame{transform(sprite.within)}, tint, colors.read(uint2(sprite.colors, 0U))), position);
+    output.write(population_light<population_most_painted>(layer.population, stamp, at, Scatter_frame{transform(sprite.within)}, tint, colors.read(uint2(sprite.colors, 0U))), position);
 }
 
 [[kernel]] void population_count(
@@ -104,7 +104,8 @@ INSTANTIATE_STAGE("population_quads", mesh, element_quads, population_sprite);
     const bool shown = stamp.framed(held, stamp.reach(held.size, element.scale));
     const auto painted = [&] {
         const float4 fill = ramp_sample(colors, 0U, sprite.colors, 0.0F, held.draw.x);
-        return stamp.painted(float4(0.0F), held, unpacked_turn(element.attitude), drawn.place - held.site - stamp.swayed(held.site), element.scale, fill, colors.read(uint2(sprite.colors, 0U)));
+        const Stamp placed{held, unpacked_turn(element.attitude), drawn.place - held.site - stamp.swayed(held.site), element.scale};
+        return stamp.painted(float4(0.0F), placed, fill, colors.read(uint2(sprite.colors, 0U)));
     };
     return shown ? painted() : float4(0.0F);
 }

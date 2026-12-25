@@ -1,4 +1,7 @@
 [
-    { "name": "bamboo-ambientcg-bamboo-001a", "title": "Bamboo 001A_ambientCG", "width": 1.3, "chain": "material_poles/green+material_culm/green" },
-    { "name": "bamboo-polyhaven-bamboo-wall", "title": "Bamboo Wall_Poly Haven", "width": 2.0, "chain": "material_poles/fence+material_culm/dried", "missing": "Lines of wire that tie the poles every 0.45 m: material_fasteners along rows" }
+    {"name": "ambientcg-bamboo-001a", "title": "Bamboo 001A_ambientCG", "width": 1.3, "formed": [{"stage": "poles", "base": "green"}, {"stage": "culm", "base": "green"}]},
+    {"name": "polyhaven-bamboo-wall", "title": "Bamboo Wall_Poly Haven", "width": 2.0, "missing": "Lines of wire that tie the poles every 0.45 m: material_fasteners along rows", "formed": [
+        {"stage": "poles", "base": "fence"},
+        {"stage": "culm", "base": "dried"}
+    ]}
 ]

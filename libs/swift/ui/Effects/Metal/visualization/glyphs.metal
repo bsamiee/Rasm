@@ -57,7 +57,7 @@ struct Glyph_footprint {
     static auto monotone(const Quadratic_arc arc) -> float {
         const float2 low = metal::min(arc.start, arc.end);
         const float2 high = metal::max(arc.start, arc.end);
-        return Pixel_segment(vector_segment{packed_float2(arc.start), packed_float2(metal::clamp(arc.control, low, high)), packed_float2(arc.end), NAN}, float2(0.0F)).area();
+        return Pixel_segment(vector_segment{packed_float2(arc.start), packed_float2(metal::clamp(arc.control, low, high)), packed_float2(arc.end), NAN, 0U}, float2(0.0F)).area();
     }
 
     auto area(const Quadratic_arc pixels) const -> float {

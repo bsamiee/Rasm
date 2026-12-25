@@ -353,7 +353,7 @@ auto particle_layer_workload(const Compute_harness& harness, const benchmark::St
     const auto samples = static_cast<std::uint32_t>(state.range(2));
     constexpr std::uint32_t band = 64U;
     const Extent candidates{.width = lattice_candidates, .height = 1U + ((extent.height - 1U) / band)};
-    const Extent field_extent{.width = lattice_candidates, .height = 5U * candidates.height};
+    const Extent field_extent{.width = lattice_candidates, .height = particle_field_planes * candidates.height};
     static_assert(lattice_candidates <= sort_row_texels);
     constexpr std::uint32_t network = std::max(2U, std::bit_ceil(lattice_candidates));
     constexpr std::int32_t descending = -1;

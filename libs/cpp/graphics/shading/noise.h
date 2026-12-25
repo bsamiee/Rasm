@@ -206,7 +206,7 @@ static inline auto octave_fold(const T initial, const metal_octaves_parameters s
     return fold(Steps<Most>(metal::ceil(detail) + 1.0F), Held{initial, 1.0F, 1.0F}, stepped, [](const Held held) { return held.amplitude != 0.0F; }).value;
 }
 
-template <metal_fractal_code Law = metal_fractal_code_fbm>
+template <metal_fractal_code Law = metal_fractal_code_fbm, uint Most = metal_octaves_limit_count>
 struct Octaves {
     metal_octaves_parameters spectrum;
     float offset = 0.0F;
@@ -252,7 +252,8 @@ struct Octaves {
             }
         };
         const Terrain start{float(multiplying), float(feeding || Law == metal_fractal_code_multifractal), 0.0F};
-        const Terrain formed = octave_fold(start, {.detail = ridged ? metal::floor(spectrum.detail) : spectrum.detail, .roughness = spectrum.roughness, .lacunarity = spectrum.lacunarity}, raised);
+        const Terrain formed =
+            octave_fold<Most>(start, {.detail = ridged ? metal::floor(spectrum.detail) : spectrum.detail, .roughness = spectrum.roughness, .lacunarity = spectrum.lacunarity}, raised);
         return feeding || multiplying ? formed.level : formed.level * safe_div(1.0F, formed.control.value);
     }
 };
@@ -278,7 +279,7 @@ static inline auto fbm(const Point point, const metal_octaves_parameters spectru
 
 // --- [WAVELETS]
 
-template <typename Heading = Steady_heading>
+template <typename Heading = Steady_heading, uint Most = 8U>
 struct Wavelets {
     float frequency;
     float spread;
@@ -312,14 +313,14 @@ struct Wavelets {
             float2 energy;
         };
 
-        const float gain = noise_deviation / metal::sqrt(0.5F * float(metal::max(Steps<impulse_limit>(impulses).count, 1U)) * envelope.energy);
-        const Packet summed = splatted<L>(Packet{}, place, Steps<impulse_limit>(impulses), [&](const Packet sum, const Impulse<L> impulse) {
+        const float gain = noise_deviation / metal::sqrt(0.5F * float(metal::max(Steps<Most>(impulses).count, 1U)) * envelope.energy);
+        const Packet summed = splatted<L>(Packet{}, place, Steps<Most>(impulses), [&](const Packet sum, const Impulse<L> impulse) {
             const float4 draw = unit_draws(pcg(impulse.words));
             const metal::vec<float, L> wave = aimed(draw, impulse.site.xy);
             const float kept = Filtered ? passed(wave) : 1.0F;
             const float2 energy = sum.energy + impulse.window.value * impulse.window.value * float2(kept * kept, 1.0F);
             const auto lit = [&] {
-                const Dual<L> phase = 2.0F * (dot(impulse.delta, wave) + draw.w);
+                const Dual<L> phase = impulse.along(2.0F * wave, 2.0F * draw.w);
                 const Dual<L> wavelet = impulse.window * (gain * kept);
                 const float2 circle(metal::cospi(phase.value), metal::sinpi(phase.value));
                 const float2 rate = M_PI_F * float2(-circle.y, circle.x);
@@ -333,13 +334,13 @@ struct Wavelets {
     }
 };
 
-template <typename Heading>
-static inline auto gabor_noise(const Wavelets<Heading> wavelets, const uint seed) {
+template <typename Heading, uint Most>
+static inline auto gabor_noise(const Wavelets<Heading, Most> wavelets, const uint seed) {
     return field_of([wavelets](const auto at) { return wavelets(at)[1]; }).branched(seed);
 }
 
-template <typename Heading>
-static inline auto phasor_noise(const Wavelets<Heading> wavelets, const uint seed) {
+template <typename Heading, uint Most>
+static inline auto phasor_noise(const Wavelets<Heading, Most> wavelets, const uint seed) {
     return field_of([wavelets](const auto at) {
         const auto wave = wavelets(at);
         return turn(wave[0], wave[1]);
@@ -355,7 +356,7 @@ static inline auto shard_noise(const float sharpness, const uint seed, const uin
         const float gain = noise_deviation * metal::sqrt((1.0F + contrast) / (contrast * envelope.energy * float(shards.count)));
         const auto summed = [&](const auto place) {
             return splatted<rank>(decltype(place.at[0])(), place, shards, [&](const auto sum, const auto impulse) {
-                return sum + impulse.window * place.averaged(Profile<Sigmoid_shape>{{sharpness}}, dot(impulse.delta, unit_gradient<rank>(pcg(impulse.words), place.phase)));
+                return sum + impulse.window * place.averaged(Profile<Sigmoid_shape>{{sharpness}}, impulse.along(unit_gradient<rank>(pcg(impulse.words), place.phase)));
             }) * gain;
         };
         return at.resolved({0.0F, noise_deviation * noise_deviation, envelope.width, 1.0F}, [&] { return at.local(summed); });
@@ -424,7 +425,7 @@ static inline auto voronoi_sample(
         } else {
             const auto blended = [&] {
                 const auto soft = found.softened(0.125F * record.smoothness / M_LN2_F);
-                return Measured{soft.distance.value, soft.from};
+                return Measured{soft.distance, soft.from};
             };
             return record.smoothness > 0.0F ? blended() : Measured{found.distance().value, found.first.from};
         }
@@ -572,7 +573,15 @@ static inline auto basis_sample(const metal_noise_source_parameters source, cons
             };
         } else if constexpr (Basis == metal_noise_basis_code_shard) {
             constexpr float dullest = 0x1p-6F;
-            return {0.5F + 0.5F * shard_noise(metal::max(source.shard.sharpness, dullest), branch(field, 1U), source.shard.count).octaves(Octaves<>{source.octaves})(at).value, point, displacement};
+            return {
+                0.5F
+                    + 0.5F
+                          * shard_noise(metal::max(source.shard.sharpness, dullest), branch(field, 1U), source.shard.count)
+                              .octaves(Octaves<metal_fractal_code_fbm, metal_octaves_limit_cells>{source.octaves})(at)
+                              .value,
+                point,
+                displacement
+            };
         } else {
             return {white(at, field), point, displacement};
         }

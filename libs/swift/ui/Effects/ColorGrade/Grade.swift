@@ -1,5 +1,4 @@
 public import Color
-internal import CoreGraphics
 public import EffectsLayout
 internal import Foundation
 internal import ImagingLayout

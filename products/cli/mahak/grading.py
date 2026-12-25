@@ -1,6 +1,6 @@
 """The ten values, the scale, the views with their lights and the kinds of thing a grade is given for, typed as a renderer needs them and written from here into a judge's brief."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from enum import auto, Enum, StrEnum
 from importlib import resources
 import math
@@ -49,27 +49,39 @@ class Value(StrEnum):
 
 
 class Size(StrEnum):
-    """Size of a place, from the moment a judge finds it."""
+    """Size of a place from the moment a judge finds it, with the highest grade one, two or three such places leave a value.
 
-    LARGE = "large", "From the whole picture, before any crop is open"
-    MEDIUM = "medium", "In a crop at 1:1, without enlarging"
-    SMALL = "small", "After enlarging, after comparing with the photograph, or after hearing which one is ours"
+    A place counts once in each view it shows in.
+    """
+
+    LARGE = "large", "From the whole picture, before any crop is open", (7.0, 6.0, 5.0)
+    MEDIUM = "medium", "In a crop at 1:1, without enlarging", (9.0, 8.0)
+    SMALL = "small", "After enlarging, or after comparing with the photograph", (9.5, 9.3, 9.0)
 
     found: str
+    leaves: tuple[float, ...]
 
-    def __new__(cls, name: str, found: str) -> Self:
-        """Builds a size that holds when it is found."""
+    def __new__(cls, name: str, found: str, leaves: tuple[float, ...]) -> Self:
+        """Builds a size that holds when it is found and what it leaves."""
         member = str.__new__(cls, name)
-        member._value_, member.found = name, found
+        member._value_, member.found, member.leaves = name, found, leaves
         return member
 
 
-class Step(msgspec.Struct, frozen=True):
-    """One grade of the scale with the places that give it and how the thing reads then."""
+class Seen(StrEnum):
+    """When a judge saw which half of a pair is real, with the highest grade of a thing told that way in most pairs."""
 
-    grade: float
-    places: str
-    reads_as: str
+    AT_ONCE = "at once", 6.0
+    AFTER_A_LOOK = "after a look", 8.0
+    NOT_AT_ALL = "not at all", 10.0
+
+    leaves: float
+
+    def __new__(cls, name: str, leaves: float) -> Self:
+        """Builds a moment that holds what it leaves."""
+        member = str.__new__(cls, name)
+        member._value_, member.leaves = name, leaves
+        return member
 
 
 class Lamp(msgspec.Struct, frozen=True, kw_only=True):
@@ -162,16 +174,31 @@ class View(StrEnum):
     """The eleven views a thing is judged in, each with its shot."""
 
     WALL = "wall", Shot(across=4.0, lights=(Light.OVERCAST, Light.SUN), values=(Value.VARIETY, Value.BEAUTY))
-    ARM = "arm", Shot(across=1.0, lights=(Light.OVERCAST, Light.SUN), values=(Value.COLOR, Value.FORMATION, Value.HISTORY))
-    HAND = "hand", Shot(across=0.1, lights=(Light.OVERCAST, Light.RAKING), values=(Value.RELIEF, Value.DETAIL, Value.FORMATION))
-    LENS = "lens", Shot(across=0.01, lights=(Light.OVERCAST, Light.RAKING), values=(Value.DETAIL, Value.FORMATION))
+    ARM = (
+        "arm",
+        Shot(across=1.0, lights=(Light.OVERCAST, Light.SUN), values=(Value.COLOR, Value.FORMATION, Value.VARIETY, Value.HISTORY, Value.BEAUTY)),
+    )
+    HAND = "hand", Shot(across=0.1, lights=(Light.OVERCAST, Light.RAKING), values=(Value.COLOR, Value.RELIEF, Value.LIGHT_WITHIN, Value.FORMATION, Value.DETAIL, Value.HISTORY))
+    LENS = "lens", Shot(across=0.01, lights=(Light.OVERCAST, Light.RAKING), values=(Value.FORMATION, Value.DETAIL))
     PORE = "pore", Shot(across=0.001, lights=(Light.OVERCAST, Light.RAKING), values=(Value.DETAIL,), pixels=STILL // 2)
-    GRAZING = "grazing", Shot(across=1.0, elevation=math.radians(15.0), lights=(Light.STUDIO, Light.SUN), values=(Value.RELIEF, Value.SHINE), mirrored=True)
-    BODY = "body", Shot(across=0.1, elevation=math.radians(35.0), lights=(Light.STUDIO, Light.SUN, Light.TRANSMITTED), values=(Value.SHINE, Value.LIGHT_WITHIN, Value.BEAUTY), form=Form.BODY)
-    SWEEP = "sweep", Shot(across=0.1, lights=(Light.RAKING,), values=(Value.SHINE, Value.MOTION), seconds=6.0, turn=math.tau)
-    WALK = "walk", Shot(across=4.0, lights=(Light.SUN,), values=(Value.MOTION,), seconds=6.0, closes=0.1)
-    KIN = "kin", Shot(across=1.0, lights=(Light.OVERCAST,), values=(Value.VARIETY,), seeds=4)
-    MAPS = "maps", Shot(across=1.0, values=(Value.COLOR, Value.RELIEF, Value.SHINE, Value.FORMATION))
+    GRAZING = (
+        "grazing",
+        Shot(across=1.0, elevation=math.radians(15.0), lights=(Light.STUDIO, Light.SUN), values=(Value.RELIEF, Value.SHINE, Value.LIGHT_WITHIN, Value.HISTORY), mirrored=True),
+    )
+    BODY = (
+        "body",
+        Shot(
+            across=0.1,
+            elevation=math.radians(35.0),
+            lights=(Light.STUDIO, Light.SUN, Light.TRANSMITTED),
+            values=(Value.RELIEF, Value.SHINE, Value.LIGHT_WITHIN, Value.BEAUTY),
+            form=Form.BODY,
+        ),
+    )
+    SWEEP = "sweep", Shot(across=0.1, lights=(Light.RAKING,), values=(Value.SHINE, Value.MOTION, Value.HISTORY), seconds=6.0, turn=math.tau, pixels=CROP)
+    WALK = "walk", Shot(across=4.0, lights=(Light.SUN,), values=(Value.MOTION,), seconds=6.0, closes=0.1, pixels=CROP)
+    KIN = "kin", Shot(across=1.0, lights=(Light.OVERCAST,), values=(Value.VARIETY,), seeds=4, pixels=CROP)
+    MAPS = "maps", Shot(across=1.0, values=(Value.COLOR, Value.RELIEF, Value.SHINE, Value.FORMATION), pixels=CROP)
 
     shot: Shot
 
@@ -180,11 +207,6 @@ class View(StrEnum):
         member = str.__new__(cls, name)
         member._value_, member.shot = name, shot
         return member
-
-    @property
-    def still(self) -> bool:
-        """Whether the view is one picture of a flat panel under a light."""
-        return bool(self.shot.lights) and self.shot.form is Form.PANEL and self.shot.seeds == 1 and self.shot.seconds == 0.0
 
 
 class Kind(StrEnum):
@@ -207,21 +229,22 @@ class Kind(StrEnum):
         return member
 
 
-SCALE: Final = (
-    Step(10.0, "None in any view", "Best photograph, or better"),
-    Step(9.5, "One small, in one view", "Real. The place needs a search"),
-    Step(9.3, "Two small, or one small in several views", "Real. The place needs a hint"),
-    Step(9.0, "Three or more small, or one medium in one view", "Real until a second look"),
-    Step(8.0, "One medium in several views, or several medium", "Good render, picked out after a look"),
-    Step(7.0, "One large in one view", "Render, right in most views"),
-    Step(6.0, "One large in several views", "Render, picked out at once"),
-    Step(5.0, "Several large. Subject and main form are right", "Plain render of the right thing"),
-    Step(4.0, "Several large, and one main trait of the subject is wrong", "Rough version of the thing"),
-    Step(3.0, "Reads as another substance, or as a drawing", "Known by its name alone"),
-    Step(2.0, "One trace of the value", "Placeholder"),
-    Step(1.0, "Value is absent, or its map is constant where the real one varies", "Nothing to grade"),
-)
+SCALE: Final[Mapping[float, str]] = {
+    10.0: "Best photograph, or better",
+    9.5: "Real. The place needs a search",
+    9.3: "Real. The place needs a hint",
+    9.0: "Real until a second look",
+    8.0: "Good render, picked out after a look",
+    7.0: "Render, right in most views",
+    6.0: "Render, picked out at once",
+    5.0: "Plain render of the right thing",
+    4.0: "Rough version of the thing. One main trait of the subject is wrong",
+    3.0: "Reads as another substance, or as a drawing",
+    2.0: "Placeholder with one trace of the value",
+    1.0: "Value is absent, or its map is constant where the real one varies",
+}
 HALVES: Final = 9.0
+UNNAMED: Final = 3.0
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -232,10 +255,12 @@ def overall(grades: Iterable[float], /) -> float:
     return math.floor(10.0 * min(statistics.fmean(held), min(held) + 1.0) + 1e-9) / 10.0
 
 
-def scaled(grade: float, /) -> float:
-    """Returns the grade the scale holds at or below one a judge wrote: half steps below 9, the listed steps from there."""
-    steps = {step.grade for step in SCALE} | {half / 2.0 for half in range(2, int(2 * HALVES))}
-    return max((step for step in steps if step <= grade + 1e-9), default=min(steps))
+def scaled(grade: float, sizes: Iterable[Size], /) -> float:
+    """Returns the grade the scale holds at or below one a judge wrote and what the places found leave: half steps below 9, the listed steps from there."""
+    found = tuple(sizes)
+    least = min((grade, *(size.leaves[min(found.count(size), len(size.leaves)) - 1] for size in set(found))))
+    steps = SCALE.keys() | {half / 2.0 for half in range(2, int(2 * HALVES))}
+    return max((step for step in steps if step <= least + 1e-9), default=min(steps))
 
 
 def tables() -> str:
@@ -269,8 +294,8 @@ def tables() -> str:
 
     return "\n\n".join((
         table(("Key", "Value", "Question it answers"), ((value.value, value.label, value.question) for value in Value)),
-        table(("Place", "Found"), ((size.value, size.found) for size in Size)),
-        table(("Grade", "Places", "Reads as"), ((f"{step.grade:g}", step.places, step.reads_as) for step in SCALE)),
+        table(("Place", "Found", "Highest grade with one, two, three or more"), ((size.value, size.found, ", ".join(f"{grade:g}" for grade in size.leaves)) for size in Size)),
+        table(("Grade", "Reads as"), ((f"{grade:g}", reading) for grade, reading in SCALE.items())),
         f"Half steps are allowed below {HALVES:g}. A thing passes from {PASS:g} overall with no value below {FLOOR:g}.",
         table(("View", "Across", "Camera", "Light", "Grades first", "Still"), map(shown, View)),
         table(("Light", "Setup"), ((light.value, lit(light)) for light in Light)),
@@ -279,4 +304,4 @@ def tables() -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CROP", "DOCUMENT", "FLOOR", "PASS", "SCALE", "STILL", "Channel", "Form", "Kind", "Lamp", "Light", "Rig", "Shot", "Size", "Step", "Value", "View", "overall", "scaled", "tables"]
+__all__ = ["CROP", "DOCUMENT", "FLOOR", "PASS", "SCALE", "STILL", "UNNAMED", "Channel", "Form", "Kind", "Lamp", "Light", "Rig", "Seen", "Shot", "Size", "Value", "View", "overall", "scaled", "tables"]

@@ -1727,13 +1727,15 @@ dependencies = [
     { name = "anyio" },
     { name = "cyclopts" },
     { name = "expression" },
-    { name = "markdown-it-py" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "openimageio" },
     { name = "platformdirs" },
+    { name = "rasm-materials" },
+    { name = "rasm-nodes" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
+    { name = "rasm-textures" },
 ]
 
 [[package]]

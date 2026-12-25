@@ -54,9 +54,10 @@ static inline auto wrap_hash_cell(const Coordinate whole) -> Words {
     return metal::select(residue, Words(0U) - residue, finite < 0.0F);
 }
 
-static inline auto mixed_word(const uint word) -> uint {
-    const uint first = (word ^ (word >> 16U)) * 0x21F0AAADU;
-    const uint second = (first ^ (first >> 15U)) * 0x735A2D97U;
+template <typename Words>
+static inline auto mixed_word(const Words word) -> Words {
+    const Words first = (word ^ (word >> 16U)) * 0x21F0AAADU;
+    const Words second = (first ^ (first >> 15U)) * 0x735A2D97U;
     return second ^ (second >> 15U);
 }
 
@@ -73,8 +74,15 @@ constexpr constant uint golden_ratio = 0x9E3779B9U;
 
 static inline auto cell_root(const uint field) -> uint { return field * golden_ratio + 0x6A09E667U; }
 
+constexpr constant uint4 word_factors(1U, golden_ratio, 0x85EBCA77U, 0xC2B2AE3DU);
+
 static inline auto cell_words(const uint mixed) -> uint4 {
-    const uint4 lanes = mixed * uint4(1U, golden_ratio, 0x85EBCA77U, 0xC2B2AE3DU);
+    const uint4 lanes = mixed * word_factors;
+    return lanes ^ (lanes >> 16U);
+}
+
+static inline auto cell_word(const uint4 mixed, const int word) -> uint4 {
+    const uint4 lanes = mixed * word_factors[word];
     return lanes ^ (lanes >> 16U);
 }
 
@@ -94,14 +102,15 @@ static inline auto uniform_cdf(const float level, const float2 widths) -> float 
     return level < 0.5F * end ? fraction : 1.0F - fraction;
 }
 
-static inline auto normal_survival(const float standard) -> float {
+template <typename T>
+static inline auto normal_survival(const T standard) -> T {
     constexpr float coefficient = 0.147F;
-    const float squared = 0.5F * standard * standard;
-    const float exponent = squared * (1.0F + (4.0F * M_1_PI_F - 1.0F) / (1.0F + coefficient * squared));
-    const float window = metal::fast::exp(-exponent);
-    const float root = exponent < metal::sqrt(FLT_EPSILON) ? metal::sqrt(exponent) * (1.0F - 0.25F * exponent) : metal::sqrt(1.0F - window);
-    const float tail = 0.5F * window / (1.0F + root);
-    return standard < 0.0F ? 1.0F - tail : tail;
+    const T squared = 0.5F * standard * standard;
+    const T exponent = squared * (1.0F + (4.0F * M_1_PI_F - 1.0F) / (1.0F + coefficient * squared));
+    const T window = metal::fast::exp(-exponent);
+    const T root = metal::select(metal::sqrt(1.0F - window), metal::sqrt(exponent) * (1.0F - 0.25F * exponent), exponent < metal::sqrt(FLT_EPSILON));
+    const T tail = 0.5F * window / (1.0F + root);
+    return metal::select(tail, 1.0F - tail, standard < 0.0F);
 }
 
 // --- [QUANTILES]

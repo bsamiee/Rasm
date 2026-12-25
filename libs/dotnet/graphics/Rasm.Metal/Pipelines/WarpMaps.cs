@@ -10,22 +10,56 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class WarpMaps {
+    internal static Seq<Seq<WarpSample>> Groups(Seq<WarpSample> samples)
+        => samples.Filter(static sample => sample.Gains != Vector4.Zero).Fold(Seq<Seq<WarpSample>>(), static (groups, sample) =>
+            groups.Last.Filter(open => open.Count < (int)InternalMetalTypes.warp_group_samples && Grouped(sample) && Grouped(open[0]))
+                .Map(open => groups.Init.Add(open.Add(sample))).IfNone(() => groups.Add([sample])));
+
     internal static Fin<KernelDispatch> Encode(PixelPass.Warped warped)
         => from samples in warped.Samples.Filter(static sample => sample.Gains != Vector4.Zero).TraverseM(sample =>
-               from map in Lower(sample.Map)
+               from map in Lower(Baked(map => new PixelPass.Placed(warped.Input, map), sample.Map, kept: 0))
                let record = Parameters.Of(new Warp_sample_parameters { gains = sample.Gains }).Record(map.Steps)
                let trace = map.Work + (warped.Share.IsVarying ? 4L : 0L)
                select (Record: record, Work: WarpCost(sample.Map, trace, map.FinalReads, warped.Share))).As()
            let arguments = Parameters.Of(bind => new Warped_parameters {
                share = warped.Share.IsVarying ? warped.Share.Parameters(plane => bind(plane)) : new metal_varying_parameters { value = warped.Share.Value },
-               samples = (uint)samples.Count,
+               weight = warped.Weight, samples = (uint)samples.Count,
            })
-           select arguments.Record(samples.Map(static sample => sample.Record)).Called(warped, taps: samples.Sum(static sample => sample.Work));
+           select arguments.Record(samples.Map(static sample => sample.Record))
+               .Called(samples.Count > 1 ? "warped_group" : "warped", taps: samples.Sum(static sample => sample.Work));
 
-    internal static Fin<Work> Encode(ProceduralField.STMap field)
-        => from map in Lower(field.Map)
-           let arguments = Parameters.Of(new St_map_parameters { width = (uint)field.Source.Width, height = (uint)field.Source.Height })
-           select (Work)new Work.Kernel(arguments.Record(Parameters.NoArguments.Record(map.Steps)).Called(field, taps: map.Work));
+    internal static Fin<KernelDispatch> Encode(PixelPass.Placed placed)
+        => Coordinates(new St_map_parameters { open = 1u }, map => new PixelPass.Placed(placed.Input, map), placed.Map);
+
+    internal static Fin<Work> Encode(ProceduralField.STMap field, PixelExtent extent)
+        => Coordinates(new St_map_parameters { width = (uint)field.Source.Width, height = (uint)field.Source.Height, open = field.Open.Flag },
+                map => new PixelPass.Generated(extent, new ProceduralField.STMap(map, extent) { Open = true }), field.Map)
+            .Map<Work>(static dispatch => new Work.Kernel(dispatch));
+
+    private static Fin<KernelDispatch> Coordinates(St_map_parameters record, Func<CoordinateMap, PixelPass> placed, CoordinateMap map)
+        => Lower(Baked(placed, map, kept: 1)).Map(lowered =>
+            Parameters.Of(record).Record(Parameters.NoArguments.Record(lowered.Steps)).Called("st_map", taps: lowered.Work));
+
+    private static CoordinateMap Baked(Func<CoordinateMap, PixelPass> placed, CoordinateMap map, int kept) {
+        Seq<CoordinateMap> parts = Components([map], []).Run().Strict();
+        Seq<int> turbulent = parts.Map(static (part, index) => (part, index)).Filter(static held => held.part is CoordinateMap.Displacement { Field: Displacement.Turbulence })
+            .Map(static held => held.index).Strict();
+        return turbulent.Count <= kept ? map : Composed(
+            new CoordinateMap.STMap(placed(Composed(parts.Take(turbulent[^(kept + 1)] + 1))), parts[turbulent[^(kept + 1)]].Sampling, parts[turbulent[^(kept + 1)]].Wrap)
+                .Cons(parts.Skip(turbulent[^(kept + 1)] + 1)));
+    }
+
+    private static CoordinateMap Composed(Seq<CoordinateMap> parts)
+        => parts.Tail.Fold(parts[0], static (applied, next) => new CoordinateMap.Composed(First: next, Second: applied));
+
+    private static bool Grouped(WarpSample sample)
+        => 2 * int.Max(1, sample.Map.Sampling.Reach) + 1 <= (int)InternalMetalTypes.warp_group_axis
+            && Components([sample.Map], []).Run() is { Count: <= (int)InternalMetalTypes.warp_group_maps } parts
+            && parts[^1] switch {
+                CoordinateMap.Gradient gradient => gradient.Light.IsNone && gradient.Dispersion is 0f,
+                CoordinateMap.Polar polar => !polar.Inverse || polar.Feather.Revolutions <= 0,
+                _ => true,
+            };
 
     private static Trampoline<Seq<CoordinateMap>> Components(Seq<CoordinateMap> pending, Seq<CoordinateMap> steps)
         => pending switch {
@@ -41,7 +75,7 @@ internal static class WarpMaps {
             ? Axis(matrix.M11, matrix.M12, matrix.M44) * Axis(matrix.M21, matrix.M22, matrix.M44)
             : (long)(limit * limit);
         return map.Sampling == Sampling.Nearest ? trace + sample
-            : 5L * trace + (footprint is 1L ? sample : footprint * (trace + sample));
+            : 5L * trace + footprint * sample;
 
         long Axis(float x, float y, float divisor) => long.CreateSaturating(double.Clamp(double.Ceiling(double.Hypot(x, y) / divisor), 1d, limit));
     }
@@ -92,10 +126,12 @@ internal static class WarpMaps {
                 map = header with { kind = Coordinate_map_code.polar },
                 inverse = polar.Inverse.Flag, center = polar.Center, feather = (float)polar.Feather.Revolutions,
             })), 1L, (polar.Inverse && polar.Feather.Revolutions > 0 ? 2L : 1L) * read),
-            CoordinateMap.Shaken shaken => (Seq(Parameters.Of(new Shaken_map_parameters {
-                map = header with { kind = Coordinate_map_code.shaken },
-                shake = shaken.Shake.Parameters(), time = shaken.Time, motion = shaken.Motion, placed = shaken.Placed,
-            })), 1L + 3L * (1L + (long)float.Ceiling(shaken.Shake.Octaves.Detail)), read),
+            CoordinateMap.Shaken shaken => PixelExtent.Validated(1, 1).Map(texel => (Seq(Parameters.Of(bind => new Posed_map_parameters {
+                map = header with { kind = Coordinate_map_code.posed },
+                pose = bind(new PixelPass.Kernel(new PixelKernel<Shake_pose>(
+                    new Shake_pose { shake = shaken.Shake.Parameters(), time = shaken.Time }, 8L * (1L + (long)float.Ceiling(shaken.Shake.Octaves.Detail))), [], texel)),
+                motion = shaken.Motion, placed = shaken.Placed,
+            })), 1L, read)),
         };
     }
 

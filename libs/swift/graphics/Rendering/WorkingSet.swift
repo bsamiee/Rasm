@@ -29,7 +29,7 @@ struct WorkingSet: Sendable {
 
     mutating func update(adding allocations: some Sequence<any MTLAllocation>, removing released: some Sequence<any MTLAllocation>, owner: ObjectIdentifier?) -> Change {
         var change = Change()
-        allocations.filter { $0.isBacked }.forEach { allocation in
+        allocations.filter(\.isBacked).forEach { allocation in
             let id = ObjectIdentifier(allocation)
             switch entries[id]?.owners.isEmpty {
             case nil:
@@ -61,7 +61,7 @@ struct WorkingSet: Sendable {
     // --- [FRAMES]
 
     mutating func acquire(_ allocations: [any MTLAllocation], limit: Int) throws(RenderingError) -> Change {
-        let backed = allocations.filter { $0.isBacked }
+        let backed = allocations.filter(\.isBacked)
         let unused = idle.subtracting(backed.lazy.map(ObjectIdentifier.init))
         let added = Array(backed.filter { entries[ObjectIdentifier($0)] == nil }.uniqued(on: ObjectIdentifier.init))
         let kept = unused.reduce(size) { total, id in total - (entries[id]?.size ?? 0) }

@@ -18,7 +18,7 @@ import { Rounds } from '#/executors/analyze/rounds';
 
 const REFRESH_INSTRUCTIONS = 21_300_000;
 const SEARCH = /^-(?:F|I|isystem)/v;
-const PREAMBLE = /^(?:In file included from [^\n]*|\d+ (?:error|warning)s? (?:and \d+ errors? )?generated\.)\n?/gmv;
+const PREAMBLE = /^(?:In (?:file included|module '[^\n']+' imported) from [^\n]*|\d+ (?:error|warning)s? (?:and \d+ errors? )?generated\.)\n?/gmv;
 const LOCATED = /^[^\s:][^\n:]*(?=:\d+:\d+: )/gmv;
 const DIAGNOSTIC = /^(?=[^\n\r:\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): )/mv;
 const INSPECTION = hashFile(fileURLToPath(import.meta.resolve('#/executors/analyze/air')));

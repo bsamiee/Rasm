@@ -13,9 +13,16 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { volume_most_lights = 64, volume_most_shadow_samples = 256, volume_most_screen_samples = 16384 };
+enum { volume_most_lights = 64, volume_most_shadow_samples = 128, volume_most_screen_samples = 128, volume_most_cells = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum Volume_source : uint32_t { volume_source_dome, volume_source_sun, volume_source_lamp } Volume_source;
+
+typedef struct Volume_light {
+    Volume_source source MEANING("Light one pass gathers. The dome comes first and brings the glow of the medium");
+    uint32_t lamp MEANING("Place of a lamp among the lamps bound");
+} Volume_light;
 
 typedef struct Volume_density {
     metal_table_texture_3d grid MEANING("Density relative to the medium across the box. No texture fills it evenly");
@@ -25,7 +32,7 @@ typedef struct Volume_density {
     float base PARAMETER("m", -INFINITY, INFINITY, "Height below which density stays full");
     float falloff PARAMETER("1/m", 0.0F, INFINITY, "Thinning with height. The inverse is the rise that divides density by e") USUAL(0.0F, 0.5F);
     float feather PARAMETER("m", 0.0F, INFINITY, "Distance over which the faces of the box fade");
-    metal_noise_source_parameters noise MEANING("Texture of the density over meters");
+    metal_noise_source_parameters noise MEANING("Texture of the density over meters, which volume_density stores in the grid");
     metal_seed_parameters seed;
     float variation PARAMETER("1", 0.0F, INFINITY, "Swing of density around its mean") USUAL(0.0F, 2.0F);
 } Volume_density;
@@ -46,7 +53,7 @@ typedef struct Volume_layer {
     metal_depth_view sunward MEANING("Camera at the sun, for the depth of the scene drawn from there. It cuts shafts by what the picture does not show");
 } Volume_layer;
 
-static_assert(5 * metal_march_most_samples * metal_octaves_limit_count <= metal_march_most_noise && 4 * volume_most_shadow_samples * metal_octaves_limit_count <= metal_march_most_noise);
+static_assert(sizeof(Volume_light) == 8U && alignof(Volume_light) == 4U);
 static_assert(sizeof(Volume_density) == 200U && alignof(Volume_density) == 8U);
 static_assert(__builtin_offsetof(Volume_density, noise) == 56U && __builtin_offsetof(Volume_density, variation) == 196U);
 static_assert(sizeof(Volume_layer) == 672U && alignof(Volume_layer) == 8U);
@@ -75,30 +82,18 @@ struct Volume {
         return faded * metal::exp(-density.falloff * height);
     }
 
-    auto operator()(const float3 point, const float width) const -> shading::Medium {
-        const auto stored = [&] {
-            constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-            return metal::max(density.grid.sample(linear, across(point), metal::level(0.0F)).r, 0.0F);
-        };
-        const auto textured = [&] { return shading::swung(noise_sample(density.noise, float4(point, 0.0F), seeded(density.seed), width).value, density.variation); };
-        const float shaped = shape(point);
-        const float filled = shaped > 0.0F && !metal::is_null_texture(density.grid) ? shaped * stored() : shaped;
-        return medium * (filled > 0.0F && density.variation != 0.0F ? filled * textured() : filled);
+    auto stored(const float3 point) const -> float {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        return metal::is_null_texture(density.grid) ? 1.0F : metal::max(density.grid.sample(linear, across(point), metal::level(0.0F)).r, 0.0F);
     }
-};
 
-struct Volume_budget {
-    uint lights;
-    uint shadow_samples;
-    uint screen_samples;
+    auto textured(const float3 point, const float width) const -> float {
+        return stored(point) * shading::swung(noise_sample(density.noise, float4(point, 0.0F), seeded(density.seed), width).value, density.variation);
+    }
 
-    static auto within(constant Volume_layer& layer, const uint samples, const bool stored) -> Volume_budget {
-        const uint octaves = layer.density.variation != 0.0F ? Steps<metal_octaves_limit_count>(metal::ceil(layer.density.noise.octaves.detail) + 1.0F).count : 1U;
-        const uint densities = metal_march_most_noise / (metal::max(Steps<metal_march_most_samples>(samples).count, 1U) * metal::max(octaves, 1U)) - 1U;
-        const uint fixed = stored ? 0U : 4U;
-        const uint lights = metal::min3(layer.lights, uint(volume_most_lights), (densities - fixed) / 2U);
-        const uint screen = volume_most_screen_samples / (metal::max(Steps<metal_march_most_samples>(samples).count, 1U) * (lights + 1U));
-        return {lights, metal::clamp(densities / metal::max(2U * lights + fixed, 1U), 1U, metal::max(layer.shadow_samples, 1U)), metal::min(layer.screen.steps, screen)};
+    auto operator()(const float3 point, const float) const -> shading::Medium {
+        const float shaped = shape(point);
+        return medium * (shaped > 0.0F ? shaped * stored(point) : 0.0F);
     }
 };
 
@@ -114,7 +109,9 @@ struct Scene_shade {
 
     auto passed(const float3 point, const float3 toward, const float distance) const -> float {
         const auto read = [&](const uint2 at) { return shading::Blocker{view.depth(surfaces.read(at).r), 1.0F}; };
-        const auto open = [&] { return 1.0F - shading::contact_occlusion(view, texture_extent(surfaces), pixel, contact, draw, point, toward * metal::min(distance, reach), read); };
+        const auto open = [&] {
+            return 1.0F - shading::contact_occlusion<volume_most_screen_samples>(view, texture_extent(surfaces), pixel, contact, draw, point, toward * metal::min(distance, reach), read);
+        };
         return metal::is_null_texture(surfaces) || contact.thickness <= contact.bias || contact.steps == 0U ? 1.0F : open();
     }
 

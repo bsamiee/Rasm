@@ -8,6 +8,7 @@ Tags:
     # --- [COVERAGE]
 
     - { Name: shader_texture_channel, SwiftName: TextureChannel, EnumKind: CFClosedEnum }
+    - { Name: Volume_source, SwiftName: VolumeSource, EnumKind: CFClosedEnum }
     - { Name: shader_coverage_kind, SwiftName: CoverageKind, EnumKind: CFClosedEnum }
     - { Name: shader_effect_frame, SwiftName: EffectFrame }
     - { Name: shader_coverage, SwiftName: CoverageUniforms }
@@ -667,6 +668,7 @@ Tags:
     - { Name: fire_medium, SwiftName: FireMedium }
     - { Name: fire_layer, SwiftName: FireLayer }
     - { Name: Volume_density, SwiftName: VolumeDensity }
+    - { Name: Volume_light, SwiftName: VolumeLight }
     - Name: Volume_layer
       SwiftName: VolumeLayer
       Fields:

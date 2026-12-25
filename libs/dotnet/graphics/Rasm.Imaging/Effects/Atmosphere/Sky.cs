@@ -26,7 +26,7 @@ public sealed record CloudCover(metal_cloud_parameters Form) {
     [Description("Farthest distance drawn")]
     public UnitsNet.Length Reach { get; init; } = UnitsNet.Length.FromKilometers(60);
 
-    [Range(1, 192)] public int Samples { get; init; } = 96;
+    [Range(1, 128)] public int Samples { get; init; } = 96;
 
     [Description("Stages over which scattered light spreads")]
     [Range(0, 5)] public int Scatterings { get; init; } = 3;
@@ -117,7 +117,7 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from valid in Fault.Unless(
                Sun.LengthSquared() > 0f && float.IsFinite(Radiance) && Haze is >= 0f and <= 20f && Limb is >= 0f and <= 1f && Samples is >= 1 and <= 256 && SolarRadius > Angle.Zero
-                   && Clouds.ForAll(static cover => cover.Samples is >= 1 and <= 192 && cover.Scatterings is >= 0 and <= 5 && cover.Cells is >= 8 and <= 256),
+                   && Clouds.ForAll(static cover => cover.Samples is >= 1 and <= 128 && cover.Scatterings is >= 0 and <= 5 && cover.Cells is >= 8 and <= 256),
                ImagingReason.Range, this)
            from camera in context.View
            from depth in context.Required(GuideRole.Depth)

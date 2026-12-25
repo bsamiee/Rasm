@@ -43,9 +43,10 @@ internal static class Particles {
                from lattice in PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan())
                from nodes in PixelTable.Row([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))])
                from quadrature in Quadrature
-               from block in PixelExtent.Validated(1, 5)
+               from block in PixelExtent.Validated(1, (int)InternalMetalTypes.particle_field_planes)
                from planes in PixelExtent.Validated(motes.Width, block.Height * motes.Height)
                let placement = lattices.Count + (windy ? (particles.Shutter > 0d ? 4L : 2L) * (1L + (long)float.Ceiling(wind.octaves.detail)) : 0L)
+                   + (particles.Twinkle is 0f || particles.Radiance.IsNone ? 0L : particles.Shutter > 0d ? 4L : 1L)
                let arcs = (particles.Gravity is 0f ? 1L : 2L) * (emitted ? 2L : 1L)
                let paints = particles.Shutter is 0d ? 1L : arcs * (stationary ? 1L : nodes.Width)
                let field = new PixelPass.Kernel(Parameters.Bound(

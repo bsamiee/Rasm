@@ -229,7 +229,7 @@ internal static class ProceduralKernels {
                 Parameters.Of(new metal_noise_parameters {
                     source = source, frame = noise.Frame, seed = noise.Seed.Parameters(), fourth_coordinate = noise.FourthCoordinate,
                 }).Called(noise, taps: source.Units))),
-            ProceduralField.STMap stMap => WarpMaps.Encode(stMap),
+            ProceduralField.STMap stMap => WarpMaps.Encode(stMap, generated.Extent),
             ProceduralField.CloudLayer layer =>
                 from noise in layer.Source.Parameters(layer.Time)
                 from bend in layer.Warp is 0f ? default(metal_noise_source_parameters) : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time)

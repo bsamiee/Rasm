@@ -41,7 +41,7 @@ inline auto material_bevel::operator()(const Surface_state held) const -> Surfac
     const bool breaking = section.breaks.share * section.breaks.size > 0.0F && held.edge.value > -section.breaks.size - metal::length(slope);
     const Dual<2> loss = breaking ? section.breaks.lost(held.edge, toward, held.stock, held.element) : Dual<2>();
     const float worn = loss.value > 0.0F ? coverage(-loss).value : 0.0F;
-    return held.with<&Surface_state::wear>(metal::max(held.wear, worn)).raised(section.fall(held.edge, drop) - loss);
+    return held.with<&Surface_state::wear, &Surface_state::gap_depth>(metal::max(held.wear, worn), held.gap_depth + drop).raised(section.fall(held.edge, drop) - loss);
 }
 
 inline auto material_unit_variety::operator()(const Surface_state held) const -> Surface_state {

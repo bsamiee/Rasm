@@ -16,7 +16,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_weather_maximum_layers = 8, shader_weather_maximum_planes = 4096, shader_weather_most_megacells = 30000 };
+enum { shader_weather_maximum_layers = 8, shader_weather_maximum_planes = 4096, shader_weather_most_visits = 640, shader_weather_most_megacells = 30000 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import Encoding
-internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import MetalFX
 internal import Synchronization

@@ -197,68 +197,91 @@ struct Shape_outlines {
     const device vector_placement* placements;
     const device vector_tile* tiles;
     const device vector_segment* segments;
+    const device float* areas;
 
     auto reference(const uint shape, const uint2 pixel) const -> vector_tile_reference { return {shape, outline_tile(placements[shape], pixel / view.tile_size)}; }
 
-    template <uint Most = vector_tile_segment_limit, typename State, typename Step>
-    [[gnu::always_inline]] auto over_segments(const vector_tile tile, const State state, const Step step) const -> State {
-        const Steps<Most> steps(metal::min(tile.count, metal::subsat(view.segment_capacity, tile.first)));
-        return fold(steps, state, [&](const uint index, const State held) { return step(segments[tile.first + index], held); });
+    auto stored(const uint dense, const uint2 pixel) const -> uint {
+        const uint2 at = pixel % view.tile_size;
+        return (dense * view.tile_size + at.y) * view.tile_size + at.x;
     }
 
+    template <uint Most, typename State, typename Step>
+    [[gnu::always_inline]] auto over_segments(const vector_tile tile, const State state, const Step step, const uint first = 0U) const -> State {
+        const uint held = metal::min(tile.count, metal::subsat(view.segment_capacity, tile.first));
+        return fold(Steps<Most>(metal::subsat(held, first)), state, [&](const uint index, const State before) { return step(segments[tile.first + first + index], before); });
+    }
+
+    template <uint Most = vector_tile_segments>
     auto filled(const uint shape, const float2 at) const -> bool {
         const float2 pixel = metal::floor(metal::clamp(at, 0.0F, float2(view.width, view.height) - 1.0F));
         const vector_tile tile = tiles[reference(shape, uint2(pixel)).tile];
-        const int winding = over_segments(tile, tile.backdrop, [&](const vector_segment segment, const int sum) { return sum + Pixel_segment(segment, pixel).winding(at - pixel); });
+        const int winding = over_segments<Most>(tile, tile.backdrop, [&](const vector_segment segment, const int sum) { return sum + Pixel_segment(segment, pixel).winding(at - pixel); });
         return winding_filled(winding, shapes[shape].fill_rule);
     }
 
-    template <uint Depth>
+    template <uint Most, uint Depth>
     auto counted(const vector_tile tile, const float2 pixel) const -> Winding_counts<Depth> {
         Winding_counts<Depth> counts{{}, tile.backdrop};
-        over_segments<crowded>(tile, 0U, [&](const vector_segment segment, const uint) { return (counts.add(Pixel_segment(segment, pixel)), 0U); });
+        over_segments<Most>(tile, 0U, [&](const vector_segment segment, const uint) { return (counts.add(Pixel_segment(segment, pixel)), 0U); });
         return counts;
     }
 
-    template <uint Depth>
+    template <uint Most, uint Depth>
     [[gnu::noinline]] auto overlapped(const vector_tile tile, const Pixel_winding winding, const vector_fill_rule rule, const float2 pixel) const -> float {
-        const auto counts = counted<Depth>(tile, pixel);
+        const auto counts = counted<Most, Depth>(tile, pixel);
         return counts.within(int(metal::floor(winding.mean))) ? winding.area(rule) : counts.filled(rule).area();
     }
 
+    template <uint Most>
     auto winding(const vector_tile tile, const float2 pixel) const -> Pixel_winding {
-        return over_segments(tile, Pixel_winding{float(tile.backdrop), 0U, 0U, 0U, float2(0.0F), float2(0.0F)}, [&](const vector_segment segment, const Pixel_winding held) {
+        return over_segments<Most>(tile, Pixel_winding{float(tile.backdrop), 0U, 0U, 0U, float2(0.0F), float2(0.0F)}, [&](const vector_segment segment, const Pixel_winding held) {
             return held.with(Pixel_segment(segment, pixel));
         });
+    }
+
+    template <uint Most>
+    auto exact_area(const vector_tile tile, const vector_fill_rule rule, const uint2 pixel) const -> float {
+        const float2 origin = float2(pixel);
+        const Pixel_winding held = winding<Most>(tile, origin);
+        return rule == vector_fill_rule_disjoint || held.divided_once()    ? held.area(rule)
+               : held.unsettled < uint(Winding_counts<shallowest>::limit) ? overlapped<Most, shallowest>(tile, held, rule, origin)
+                                                                          : overlapped<Most, deepest>(tile, held, rule, origin);
     }
 
     [[gnu::noinline]] auto samples(const vector_tile_reference at, const uint2 pixel) const -> Pixel_samples {
         const vector_tile tile = tiles[at.tile];
         const vector_fill_rule rule = shapes[at.shape].fill_rule;
         const auto spread = [&] {
-            const float bare = 1.0F - winding(tile, float2(pixel)).area(rule);
+            const float bare = 1.0F - areas[stored(tile.dense, pixel)];
             return Pixel_samples::of([&](const uint group) { return Pixel_samples::beyond(float4(bare), group); });
         };
         const float2 origin = float2(pixel);
         const bool open = winding_filled(tile.backdrop, rule);
         return tile.count == 0U                                            ? (open ? Pixel_samples::whole() : Pixel_samples{})
-               : tile.count > crowded                                      ? spread()
-               : rule == vector_fill_rule_even_odd                         ? counted<1U>(tile, origin).filled(rule)
-               : 2U * tile.count < uint(Winding_counts<shallowest>::limit) ? counted<shallowest>(tile, origin).filled(rule)
-                                                                           : counted<deepest>(tile, origin).filled(rule);
+               : tile.dense != vector_none                                 ? spread()
+               : rule == vector_fill_rule_even_odd                         ? counted<vector_tile_segments, 1U>(tile, origin).filled(rule)
+               : 2U * tile.count < uint(Winding_counts<shallowest>::limit) ? counted<vector_tile_segments, shallowest>(tile, origin).filled(rule)
+                                                                           : counted<vector_tile_segments, deepest>(tile, origin).filled(rule);
     }
 
     auto area(const vector_tile_reference at, const uint2 pixel) const -> float {
         const vector_tile tile = tiles[at.tile];
         const vector_fill_rule rule = shapes[at.shape].fill_rule;
-        const auto edged = [&] {
-            const float2 origin = float2(pixel);
-            const Pixel_winding held = winding(tile, origin);
-            return rule == vector_fill_rule_disjoint || tile.count > crowded || held.divided_once() ? held.area(rule)
-                   : held.unsettled < uint(Winding_counts<shallowest>::limit)                       ? overlapped<shallowest>(tile, held, rule, origin)
-                                                                                                    : overlapped<deepest>(tile, held, rule, origin);
+        return tile.count == 0U ? float(winding_filled(tile.backdrop, rule)) : tile.dense != vector_none ? areas[stored(tile.dense, pixel)] : exact_area<vector_tile_segments>(tile, rule, pixel);
+    }
+
+    auto dense_area(const vector_tile_reference at, const uint2 pixel, const uint round) const -> float {
+        const vector_tile tile = tiles[at.tile];
+        const vector_fill_rule rule = shapes[at.shape].fill_rule;
+        const uint first = round * uint(vector_dense_segments);
+        const auto gathered = [&] {
+            const float before = round == 0U ? float(tile.backdrop) : areas[stored(tile.dense, pixel)];
+            const float mean = over_segments<vector_dense_segments>(
+                tile, before, [&](const vector_segment segment, const float sum) { return sum + Pixel_segment(segment, float2(pixel)).area(); }, first);
+            return first + uint(vector_dense_segments) < tile.count ? mean : Pixel_winding{mean, 0U, 0U, 0U, float2(0.0F), float2(0.0F)}.area(rule);
         };
-        return tile.count != 0U ? edged() : float(winding_filled(tile.backdrop, rule));
+        return tile.count <= crowded ? exact_area<crowded>(tile, rule, pixel) : gathered();
     }
 };
 

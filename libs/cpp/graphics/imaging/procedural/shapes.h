@@ -159,20 +159,26 @@ static inline auto bolt_corona(const Field_sample stroke, const float reach) -> 
     return stroke.width > 0.0F && reach > 0.0F ? stroke.width / (stroke.width + away) * metal::fast::exp(-away / reach) : 0.0F;
 }
 
-static inline auto shape_coverages(const Shape_layer style, const Field_sample field, const float2 point, const uint key, const float pixel = 0.0F) -> float2 {
-    const Field_sample shape = style.inverted != 0U ? field_inverted(field) : field;
+static inline auto shape_coverages(const Shape_layer style, const Field_sample shape, const float growth) -> float2 {
+    const auto coverage = [&](const float offset) { return field_coverage(shape, offset + growth, style.band); };
+    const float fill = coverage(0.0F);
+    const float inner = style.outline_offset == 0.0F ? fill : coverage(style.outline_offset);
+    return float2(fill, style.outline_width > 0.0F ? coverage(style.outline_offset + style.outline_width) - inner : 0.0F);
+}
+
+static inline auto shape_banded(const Shape_layer style, const Field_sample shape) -> bool {
     const float margin = metal::abs(style.roughness) + style.band * 0.5F;
     const float outer = style.outline_offset + style.outline_width;
-    const bool banded = shape.distance >= metal::min(style.outline_offset, 0.0F) - margin && shape.distance <= metal::max(outer, 0.0F) + margin;
+    return style.roughness != 0.0F && shape.distance >= metal::min(style.outline_offset, 0.0F) - margin && shape.distance <= metal::max(outer, 0.0F) + margin;
+}
+
+static inline auto shape_coverages(const Shape_layer style, const Field_sample field, const float2 point, const uint key, const float pixel = 0.0F) -> float2 {
+    const Field_sample shape = style.inverted != 0U ? field_inverted(field) : field;
     const auto gated = [&] {
         const float frequency = style.roughness_frequency;
         return metal::saturate(basis_sample(style.gate, float4(frequency * point, 0.0F, 0.0F), key, metal::abs(frequency) * pixel).value);
     };
-    const float growth = style.roughness == 0.0F || !banded ? 0.0F : -style.roughness * (2.0F * gated() - 1.0F);
-    const auto coverage = [&](const float offset) { return field_coverage(shape, offset + growth, style.band); };
-    const float fill = coverage(0.0F);
-    const float inner = style.outline_offset == 0.0F ? fill : coverage(style.outline_offset);
-    return float2(fill, style.outline_width > 0.0F ? coverage(outer) - inner : 0.0F);
+    return shape_coverages(style, shape, shape_banded(style, shape) ? -style.roughness * (2.0F * gated() - 1.0F) : 0.0F);
 }
 
 static inline auto shape_paint(const float2 coverage, const float4 fill, const float4 ink) -> float4 { return blend_normal_premul(premultiply(fill, coverage.x), premultiply(ink, coverage.y)); }

@@ -28,7 +28,8 @@ public static class Populations {
             },
         };
 
-    internal static Fin<long> Visits(ProceduralField.PopulationLayer layer) => Visits(layer.Points, layer.Points.Elements.Largest, Pixel(layer.Frame), layer.Crowding);
+    internal static Fin<long> Visits(ProceduralField.PopulationLayer layer) =>
+        Visits(layer.Points, layer.Points.Elements.Largest, Pixel(layer.Frame), layer.Crowding, PopulationTypes.population_most_painted);
 
     internal static Fin<long> Visits(ProceduralField.Starfield field) {
         (Starfield sky, PointScatter stars, double pixel) = (field.Settings, field.Stars.Elements, Pixel(field.Frame));
@@ -37,12 +38,12 @@ public static class Populations {
         double smeared = Vector2.Transform(Vector2.Zero, field.Frame).Length() * double.Abs(approach);
         return Visits(field.Stars,
             level => (sky.Reach(stars, level, pixel) + sky.Velocity.Length() * shutter * double.Exp2(double.Max(sky.Parallax, 0f) * (level + 1)) + smeared) / double.Max(1d - double.Max(approach, 0d), float.Epsilon),
-            pixel, sky.Crowding);
+            pixel, sky.Crowding, ShadingTypes.metal_star_budget);
     }
 
     private static double Pixel(Matrix3x2 frame) => double.Sqrt(float.Abs(frame.GetDeterminant()));
 
-    private static Fin<long> Visits(PointPopulation points, Func<int, double> reach, double margin, double crowding = 0d) {
+    private static Fin<long> Visits(PointPopulation points, Func<int, double> reach, double margin, double crowding = 0d, long most = ShadingTypes.metal_population_budget) {
         metal_population_parameters population = (points with {
             Clusters = points.Clusters.Map(static held => held with {
                 Places = held.Places with { Places = held.Places.Places with { Sizes = Ended(held.Places.Places.Sizes), Lights = Ended(held.Places.Places.Lights) } },
@@ -57,7 +58,7 @@ public static class Populations {
             (visits.members, nameof(Clustering), nameof(Clustering.Members)),
             (visits.elements, nameof(PointPopulation.Elements), nameof(Scatter.Spacing)),
             (visits.clusters, nameof(PointPopulation.Clusters), nameof(Scatter.Spacing))).MaxBy(static row => row.Item1);
-        return Fault.Unless(count <= ShadingTypes.metal_population_budget, ImagingReason.Range, new { Visits = count, Limit = ShadingTypes.metal_population_budget, Part = part, Control = control })
+        return Fault.Unless(count <= most, ImagingReason.Range, new { Visits = count, Limit = most, Part = part, Control = control })
             .Map(_ => (long)count);
 
         static Distribution Ended(Distribution law) => law with { Most = (float)law.Largest(0d) };

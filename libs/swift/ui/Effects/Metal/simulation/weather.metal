@@ -51,8 +51,9 @@
             const float2 window = metal::min(float2(2.0F * (length + width) + 1.0F, 2.0F * (M_SQRT2_F * width + 1.0F)), float(metal_scatter_cells));
             return held + window.x * window.y;
         });
+        const float whole = metal::max(float(shader_weather_most_visits) / (cells + float(scatter_strata(drops.scatter))), 1.0F);
         const float affordable = float(shader_weather_most_megacells) * 1e6F / (cells * float(size.x) * float(size.y));
-        frame = {axes, camera.z, pitch, angle, first, count, uint(metal::min(float(weather.layers), affordable))};
+        frame = {axes, camera.z, pitch, angle, first, count, uint(metal::min3(float(weather.layers), affordable, whole))};
     });
 }
 
@@ -76,52 +77,81 @@
             constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
             return source.read(edge, int2(position));
         };
-        const auto passed = [&](const uint index, const float held) __attribute__((always_inline)) -> float {
+        const Scatter_population shape(weather.scatter.elements);
+        const uint strata = scatter_strata(weather.scatter.elements);
+
+        struct Sheet {
+            Scatter_band plan;
+            float2 point;
+            float2 heading;
+            float length;
+            float footprint;
+            float edge;
+            uint field;
+            uint index;
+            uint count;
+
+            auto pixel() const -> float { return 0.65F * footprint; }
+        };
+
+        struct Shed {
+            float passed;
+            float covered;
+            float edge;
+            uint sheet;
+
+            auto closed(const float tint) const -> float { return passed * (1.0F - covered * tint * edge); }
+        };
+
+        const auto trail = [&](const float length, const Scatter_lattice lattice) __attribute__((always_inline)) { return metal::min(length, lattice.cell * weather.trail_cells); };
+        const auto opened = [&](const uint group) __attribute__((always_inline)) {
+            const uint index = group / strata;
             const int plane = first + int(index);
             const uint slot = uint(plane - frame.first);
             const float depth = float(plane) * frame.pitch - frame.depth;
-            const auto layer = [&]() __attribute__((always_inline)) {
+            const auto fallen = [&]() __attribute__((always_inline)) {
                 const shader_weather_plane moved = planes[slot];
-                const float footprint = depth * frame.angle;
                 const metal_seed_parameters seed = with<&metal_seed_parameters::stream>(weather.scatter.elements.seed, moved.key);
-                const Scatter_population drops(with<&metal_scatter_parameters::seed, &metal_scatter_parameters::travel>(weather.scatter.elements, seed, moved.travel));
-                const auto read =
-                    scatter_reader(weather.scatter, {float4(0.0F, 0.0F, extent), float2(at) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}}, color, 0.5F * extent, float2(1.0F / footprint));
-                const float pixel = 0.65F * footprint;
+                const metal_scatter_parameters scatter = with<&metal_scatter_parameters::seed, &metal_scatter_parameters::travel>(weather.scatter.elements, seed, moved.travel);
+                const Scatter_lattice lattice = scatter_lattice(scatter, scatter_start(scatter) + int(group % strata));
+                const float footprint = depth * frame.angle;
                 const float2 point = heading.xy * (depth / heading.z);
                 const float length = metal::fast::length(float2(moved.trail));
-                const float2 dir = safe_normalize(float2(moved.trail));
-                const auto trail = [&](const Scatter_lattice lattice) __attribute__((always_inline)) { return metal::min(length, lattice.cell * weather.trail_cells); };
-                const auto opacity = [&](const float covered, const Scattered drop, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
-                    const float streak_len = trail(lattice);
-                    const float width = metal::max(pixel, drop.size);
-                    const float resolved = metal::saturate(drop.size / width);
-                    const float clamped = metal::clamp(metal::dot(offset, dir), -streak_len, streak_len);
-                    const bool streak = streak_len > width;
-                    const float head = streak ? metal::saturate(0.5F + 0.5F * clamped / streak_len) : 1.0F;
-                    const float tapered_width = width * metal::mix(weather.tail_width, 1.0F, head);
-                    const float radial = metal::fast::length(offset - dir * clamped) / metal::max(tapered_width, FLT_MIN);
-                    const float rim = weather.edge_softness > 0.0F ? 1.0F - metal::smoothstep(1.0F - weather.edge_softness, 1.0F, radial) : float(radial < 1.0F);
-                    const float streak_fade = streak ? metal::mix(weather.tail_opacity, weather.head_opacity, metal::fast::powr(head, weather.trail_falloff)) : 1.0F;
-                    const float coverage = rim * metal::fast::exp(-1.2F * radial * radial) * streak_fade * resolved * metal::mix(resolved, 0.82F, metal::saturate(streak_len / width));
-                    return covered + (1.0F - covered) * metal::saturate(drop.gain * drop.share * coverage);
-                };
-                const auto planned = [&](const Scatter_lattice lattice) __attribute__((always_inline)) {
-                    const float width = metal::max(scatter_attribute_bound(drops, lattice).x, pixel);
-                    const float2 reach = metal::abs(dir) * trail(lattice) + width;
-                    return scatter_window(lattice, point, -reach, reach, drops.jitter, trail(lattice) > width ? dir : float2(0.0F), width, width);
-                };
-                const auto near = [&](const Scatter_band plan, const float2 site) __attribute__((always_inline)) {
-                    const float2 delta = site - point;
-                    return metal::abs(delta.x * dir.y - delta.y * dir.x) <= plan.reach && metal::abs(metal::dot(delta, dir)) <= trail(plan.lattice) + plan.reach;
-                };
-                const float shed = scatter_swept(drops, point, 0.0F, read, 0.0F, planned, opacity, near);
+                const float2 along = safe_normalize(float2(moved.trail));
+                const float width = metal::max(scatter_attribute_bound(shape, lattice).x, 0.65F * footprint);
+                const float2 reach = metal::abs(along) * trail(length, lattice) + width;
+                const Scatter_band plan = scatter_window(lattice, point, -reach, reach, shape.jitter, trail(length, lattice) > width ? along : float2(0.0F), width, width);
                 const float edge = metal::saturate((depth - visible.x) / frame.pitch) * metal::saturate((visible.y - depth) / frame.pitch);
-                return 1.0F - shed * weather.tint.a * edge;
+                return Sheet{plan, point, along, length, footprint, edge, branch(seeded(seed), 1U), index, plan.count};
             };
-            return slot < frame.planes && depth > visible.x && depth < visible.y ? held * layer() : held;
+            return slot < frame.planes && depth > visible.x && depth < visible.y ? fallen() : Sheet{{}, float2(0.0F), float2(0.0F), 0.0F, 0.0F, 0.0F, 0U, index, 0U};
         };
-        return fold(Steps<shader_weather_maximum_layers>(weather.tint.a > 0.0F ? frame.layers : 0U), metal::fast::exp(-weather.haze * far), passed);
+        const auto visited = [&](const Sheet sheet, const uint index, const Shed held) __attribute__((always_inline)) {
+            const Shed shed = held.sheet == sheet.index ? held : Shed{held.closed(weather.tint.a), 0.0F, sheet.edge, sheet.index};
+            const auto read =
+                scatter_reader(weather.scatter, {float4(0.0F, 0.0F, extent), float2(at) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}}, color, 0.5F * extent, float2(1.0F / sheet.footprint));
+            const auto opacity = [&](const float covered, const Scattered drop, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
+                const float streak_len = trail(sheet.length, lattice);
+                const float width = metal::max(sheet.pixel(), drop.size);
+                const float resolved = metal::saturate(drop.size / width);
+                const float clamped = metal::clamp(metal::dot(offset, sheet.heading), -streak_len, streak_len);
+                const bool streak = streak_len > width;
+                const float head = streak ? metal::saturate(0.5F + 0.5F * clamped / streak_len) : 1.0F;
+                const float tapered_width = width * metal::mix(weather.tail_width, 1.0F, head);
+                const float radial = metal::fast::length(offset - sheet.heading * clamped) / metal::max(tapered_width, FLT_MIN);
+                const float rim = weather.edge_softness > 0.0F ? 1.0F - metal::smoothstep(1.0F - weather.edge_softness, 1.0F, radial) : float(radial < 1.0F);
+                const float streak_fade = streak ? metal::mix(weather.tail_opacity, weather.head_opacity, metal::fast::powr(head, weather.trail_falloff)) : 1.0F;
+                const float coverage = rim * metal::fast::exp(-1.2F * radial * radial) * streak_fade * resolved * metal::mix(resolved, 0.82F, metal::saturate(streak_len / width));
+                return covered + (1.0F - covered) * metal::saturate(drop.gain * drop.share * coverage);
+            };
+            const auto near = [&](const Scatter_band plan, const float2 site) __attribute__((always_inline)) {
+                const float2 delta = site - sheet.point;
+                return metal::abs(wedge(delta, sheet.heading)) <= plan.reach && metal::abs(metal::dot(delta, sheet.heading)) <= trail(sheet.length, plan.lattice) + plan.reach;
+            };
+            return with<&Shed::covered>(shed, scatter_visited(with<&Scatter_population::field>(shape, sheet.field), sheet.plan, index, sheet.point, 0.0F, read, shed.covered, opacity, near));
+        };
+        const uint sheets = weather.tint.a > 0.0F ? Steps<shader_weather_maximum_layers>(frame.layers).count * strata : 0U;
+        return fold_groups(Steps<shader_weather_most_visits>(), sheets, Shed{metal::fast::exp(-weather.haze * far), 0.0F, 0.0F, 0U}, opened, visited).closed(weather.tint.a);
     };
     const float held = heading.z > 0.0F && far > 0.0F ? transmission() : 1.0F;
     output.write(blend_normal_premul(source.read(at), float4(weather.tint.rgb, 1.0F) * (1.0F - held)), at);

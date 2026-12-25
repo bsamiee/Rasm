@@ -228,6 +228,15 @@ static inline auto bilinear(const Texture texture, const float2 point, const met
     return opacity > 0.0F ? interpolated() * opacity : float4(0.0F);
 }
 
+static inline auto clamped_bilinear(const metal::texture2d<float, metal::access::read> texture, const float2 point) -> float4 {
+    const float2 at = point - 0.5F;
+    const float2 base = metal::floor(at);
+    const float2 share = at - base;
+    const auto [first, second] = clamped_pair<2, 1>(texture, int2(base));
+    const auto [third, fourth] = clamped_pair<2, 1>(texture, int2(base), int2(0, 1));
+    return metal::mix(metal::mix(first, second, share.x), metal::mix(third, fourth, share.x), share.y);
+}
+
 struct Texture_filter {
     metal_sampling_code sampling;
     int reach;

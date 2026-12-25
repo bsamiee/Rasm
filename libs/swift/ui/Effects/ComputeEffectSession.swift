@@ -5,20 +5,6 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal final class AlternatingFrames<Frame: Sendable>: Sendable {
-    private let turn: Mutex<(held: Frame, next: Frame)>
-
-    init(_ make: () throws(RenderingError) -> Frame) throws(RenderingError) { turn = Mutex((held: try make(), next: try make())) }
-
-    func advance(_ change: (inout Frame) -> Void = { _ in }) -> (held: Frame, next: Frame) {
-        turn.withLock { frames in
-            change(&frames.next)
-            defer { frames = (frames.next, frames.held) }
-            return frames
-        }
-    }
-}
-
 public final class ComputeEffectSession: Sendable {
     public final class Allocator: Sendable {
         public let device: any MTLDevice

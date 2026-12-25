@@ -2,7 +2,6 @@ internal import Algorithms
 public import Color
 public import CoreGraphics
 public import EffectsLayout
-internal import Foundation
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
@@ -10,7 +9,6 @@ internal import MemberwiseInit
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

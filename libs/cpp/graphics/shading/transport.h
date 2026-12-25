@@ -9,7 +9,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { metal_march_most_samples = 512, metal_march_most_octaves = 8, metal_march_most_noise = 100000 };
+enum { metal_march_most_samples = 256, metal_march_most_octaves = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

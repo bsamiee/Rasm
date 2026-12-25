@@ -1,78 +1,16 @@
 [
-    { "name": "onyx-ambientcg-onyx-015", "title": "Onyx 015_ambientCG", "width": null, "chain": "material_banded_stone/onyx" },
-    {
-        "name": "onyx-emerald-green",
-        "title": "Onyx Polished Marble Slab, Emerald Green_13123_Poliigon",
-        "width": 2.5,
-        "chain": "material_banded_stone/cipollino",
-        "values": {
-            "material_banded_stone": {
-                "rock.minerals[0].body.color": [0.27, 0.29, 0.19],
-                "rock.minerals[1].body.color": [0.1, 0.135, 0.055],
-                "rock.minerals[2].body.color": [0.25, 0.085, 0.02],
-                "rock.minerals[3].body.color": [0.16, 0.19, 0.105],
-                "rock.minerals[0].body.free_path": [0.0003, 0.0003, 0.0002],
-                "rock.minerals[1].share": 0.42,
-                "rock.minerals[2].share": 0.02,
-                "slabs.turn": 1.05,
-                "rock.layering.laminae.thickness": 0.003,
-                "rock.layering.folds[1].amplitude": 0.05,
-                "rock.layering.folds[1].wavelength": 0.4,
-                "rock.layering.folds[2].amplitude": 0.06,
-                "rock.layering.folds[2].wavelength": 1.2,
-                "rock.partings[0]": { "thickness": 0.0022, "occupancy": 0.03, "reach": 0.12, "swelling": 2.5, "mineral": 2 },
-                "rock.inclusions[0]": { "spacing": 0.22, "elongation": 2.6, "size": 0.45, "occupancy": 0.12, "gathering": 1.5, "cluster": 8, "raggedness": 0.35, "draping": 1, "concentration": 0.8, "scales": 2, "mineral": 0 }
-            }
-        }
-    },
-    { "name": "onyx-red-amber", "title": "Onyx Polished Stone, Red Amber_13160_Poliigon", "width": 2.5, "chain": "material_banded_stone/onyx_amber", "values": { "material_banded_stone": { "slabs.turn": 0.95, "rock.minerals[3].body.color": [0.62, 0.47, 0.36] } } },
-    {
-        "name": "onyx-red-swirl",
-        "title": "Polished Red Onyx Stone, Amber_13161_Poliigon",
-        "width": 2.5,
-        "chain": "material_banded_stone/onyx_amber",
-        "values": {
-            "material_banded_stone": {
-                "slabs.turn": 0.9,
-                "rock.minerals[3].body.color": [0.58, 0.4, 0.26],
-                "rock.minerals[1].body.color": [0.42, 0.12, 0.015],
-                "rock.layering.folds[0].amplitude": 0.01,
-                "rock.layering.folds[0].wavelength": 0.05,
-                "rock.layering.folds[1].amplitude": 0.16,
-                "rock.layering.folds[1].wavelength": 0.24,
-                "rock.layering.folds[1].hinge": 0.26,
-                "rock.layering.folds[1].persistence": 0.2,
-                "rock.layering.folds[1].vergence": 0.8,
-                "rock.layering.folds[1].cuspation": 0.15,
-                "cracks.aperture": 0
-            }
-        }
-    },
-    {
-        "name": "onyx-quartzite-black-gold",
-        "title": "Exotic Quartzite Polished Stone, Black And Gold_13118_Poliigon",
-        "width": 2.5,
-        "chain": "material_banded_stone/palissandro",
-        "values": {
-            "material_banded_stone": {
-                "rock.minerals[0].body.color": [0.64, 0.6, 0.53],
-                "rock.minerals[1].body.color": [0.055, 0.062, 0.072],
-                "rock.minerals[2].body.color": [0.2, 0.21, 0.22],
-                "rock.minerals[3].body.color": [0.72, 0.5, 0.2],
-                "rock.minerals[1].share": 0.5,
-                "rock.minerals[2].share": 0.18,
-                "rock.minerals[3].share": 0.12,
-                "rock.minerals[3].swing": -2,
-                "rock.minerals[3].body.metalness": 0,
-                "rock.minerals[3].body.free_path": [0.0003, 0.0002, 0.0001],
-                "rock.minerals[3].laminae": { "contrast": 2.8, "coherence": 0.36 },
-                "slabs.turn": 0.5,
-                "rock.partings[0].mineral": 1,
-                "rock.partings[1].occupancy": 0,
-                "rock.inclusions[0]": { "spacing": 0.3, "elongation": 1.9, "size": 0.6, "occupancy": 0.16, "gathering": 2, "cluster": 6, "raggedness": 0.7, "draping": 1, "rim": 0.004, "concentration": 0.95, "scales": 3, "mineral": 0 },
-                "cracks.aperture": 0
-            }
-        }
-    },
-    { "name": "onyx-quartzite-honed-banded", "title": "Quartzite Honed Banded Stone_13184_Poliigon", "width": 0.3, "chain": "material_banded/quartzite" }
+    {"name": "ambientcg-onyx-015", "title": "Onyx 015_ambientCG", "formed": [{"stage": "banded_stone", "base": "onyx"}]},
+    {"name": "emerald-green", "title": "Onyx Polished Marble Slab, Emerald Green_13123_Poliigon", "width": 2.5, "formed": [
+        {"stage": "banded_stone", "base": "cipollino", "rock": {"minerals": [{"body": {"color": [0.27, 0.29, 0.19], "free_path": [0.0003, 0.0003, 0.0002], "scattering": 1.0, "roughness": 0.1, "ior": 1.6}}, {"body": {"color": [0.1, 0.135, 0.055], "free_path": [7e-05, 5.6e-05, 4.9e-05], "scattering": 1.0, "roughness": 0.17, "ior": 1.6}, "laminae": {"contrast": 1.6, "coherence": 0.16}, "share": 0.42, "swing": 1.4}, {"body": {"color": [0.25, 0.085, 0.02], "free_path": [8e-05, 6.4e-05, 5.6e-05], "scattering": 1.0, "roughness": 0.12, "ior": 1.6}, "laminae": {"contrast": 3.0, "coherence": 0.2}, "share": 0.02, "swing": -1.8}, {"body": {"color": [0.16, 0.19, 0.105], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.12, "ior": 1.6}, "laminae": {"contrast": 1.6, "coherence": 0.3}, "share": 0.3, "swing": -1.2}], "layering": {"laminae": {"thickness": 0.003}, "folds": {"minor": {"amplitude": 0.05, "wavelength": 0.4}, "crenulation": {"amplitude": 0.06, "wavelength": 1.2}}}, "partings": [{"thickness": 0.0022, "occupancy": 0.03, "reach": 0.12, "swelling": 2.5, "mineral": 2}], "inclusions": [{"spacing": 0.22, "elongation": 2.6, "size": 0.45, "occupancy": 0.12, "gathering": 1.5, "cluster": 8, "raggedness": 0.35, "draping": 1, "concentration": 0.8, "scales": 2, "mineral": 0}]}, "slabs": {"turn": 1.05}}
+    ]},
+    {"name": "red-amber", "title": "Onyx Polished Stone, Red Amber_13160_Poliigon", "width": 2.5, "formed": [
+        {"stage": "banded_stone", "base": "onyx_amber", "slabs": {"turn": 0.95}, "rock": {"minerals": [{"body": {"color": [0.68, 0.52, 0.41], "free_path": [0.006, 0.0048, 0.0042], "scattering": 1.0, "roughness": 0.05, "ior": 1.6}}, {"body": {"color": [0.38, 0.085, 0.01], "free_path": [0.005, 0.004, 0.0035], "scattering": 1.0, "roughness": 0.04, "ior": 1.6}, "laminae": {"contrast": 1.6, "coherence": 0.2}, "share": 0.5, "swing": 1.4}, {"body": {"color": [0.14, 0.022, 0.005], "free_path": [0.002, 0.0016, 0.0014], "scattering": 1.0, "roughness": 0.05, "ior": 1.6}, "laminae": {"contrast": 2.2, "coherence": 0.2}, "share": 0.16, "swing": -0.8}, {"body": {"color": [0.62, 0.47, 0.36], "free_path": [0.004, 0.0032, 0.0028], "scattering": 1.0, "roughness": 0.07, "ior": 1.6}, "laminae": {"contrast": 2.4, "coherence": 0.2}, "share": 0.18, "swing": -2.4}]}}
+    ]},
+    {"name": "red-swirl", "title": "Polished Red Onyx Stone, Amber_13161_Poliigon", "width": 2.5, "formed": [
+        {"stage": "banded_stone", "base": "onyx_amber", "slabs": {"turn": 0.9}, "rock": {"minerals": [{"body": {"color": [0.68, 0.52, 0.41], "free_path": [0.006, 0.0048, 0.0042], "scattering": 1.0, "roughness": 0.05, "ior": 1.6}}, {"body": {"color": [0.42, 0.12, 0.015], "free_path": [0.005, 0.004, 0.0035], "scattering": 1.0, "roughness": 0.04, "ior": 1.6}, "laminae": {"contrast": 1.6, "coherence": 0.2}, "share": 0.5, "swing": 1.4}, {"body": {"color": [0.14, 0.022, 0.005], "free_path": [0.002, 0.0016, 0.0014], "scattering": 1.0, "roughness": 0.05, "ior": 1.6}, "laminae": {"contrast": 2.2, "coherence": 0.2}, "share": 0.16, "swing": -0.8}, {"body": {"color": [0.58, 0.4, 0.26], "free_path": [0.004, 0.0032, 0.0028], "scattering": 1.0, "roughness": 0.07, "ior": 1.6}, "laminae": {"contrast": 2.4, "coherence": 0.2}, "share": 0.18, "swing": -2.4}], "layering": {"folds": {"major": {"amplitude": 0.01, "wavelength": 0.05}, "minor": {"amplitude": 0.16, "wavelength": 0.24, "hinge": 0.26, "persistence": 0.2, "vergence": 0.8, "cuspation": 0.15}}}}, "cracks": {"aperture": 0}}
+    ]},
+    {"name": "quartzite-black-gold", "title": "Exotic Quartzite Polished Stone, Black And Gold_13118_Poliigon", "width": 2.5, "formed": [
+        {"stage": "banded_stone", "base": "palissandro", "rock": {"minerals": [{"body": {"color": [0.64, 0.6, 0.53], "free_path": [0.00046, 0.000368, 0.000322], "scattering": 1.0, "roughness": 0.12, "ior": 1.6}}, {"body": {"color": [0.055, 0.062, 0.072], "free_path": [5e-05, 4e-05, 3.5e-05], "scattering": 1.0, "roughness": 0.09, "ior": 1.6}, "laminae": {"contrast": 2.8, "coherence": 0.3}, "share": 0.5, "swing": 3.0}, {"body": {"color": [0.2, 0.21, 0.22], "free_path": [0.0002, 0.00016, 0.00014], "scattering": 1.0, "roughness": 0.13, "ior": 1.6}, "laminae": {"contrast": 2.0, "coherence": 0.3}, "share": 0.18, "swing": -3.0}, {"body": {"color": [0.72, 0.5, 0.2], "free_path": [0.0003, 0.0002, 0.0001], "scattering": 1.0, "roughness": 0.24, "ior": 1.6, "metalness": 0}, "share": 0.12, "swing": -2, "laminae": {"contrast": 2.8, "coherence": 0.36}}], "partings": [{"thickness": 0.0007, "occupancy": 0.22, "reach": 0.1, "swelling": 3.0, "mineral": 1}, {"thickness": 0.005, "occupancy": 0, "reach": 0.03, "swelling": 4.0, "mineral": 3}], "inclusions": [{"spacing": 0.3, "elongation": 1.9, "size": 0.6, "occupancy": 0.16, "gathering": 2, "cluster": 6, "raggedness": 0.7, "draping": 1, "rim": 0.004, "concentration": 0.95, "scales": 3, "mineral": 0}]}, "slabs": {"turn": 0.5}, "cracks": {"aperture": 0}}
+    ]},
+    {"name": "quartzite-honed-banded", "title": "Quartzite Honed Banded Stone_13184_Poliigon", "width": 0.3, "formed": [{"stage": "banded", "base": "quartzite"}]}
 ]

@@ -12,7 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { population_batch = 32 };
+enum { population_batch = 32, population_most_painted = 2048 };
 
 typedef struct population_element {
     uint32_t draw MEANING("Four uniform draws of 16 bits. The first two follow rank as far as the population ties tint and phase to it")[2];
@@ -164,6 +164,28 @@ static inline auto scattered(const population_element element) -> Scattered {
 
 // --- [SPRITES]
 
+struct Stamp {
+    Scattered element;
+    float4 attitude;
+    float2 offset;
+    float scale;
+};
+
+struct Stamped_shape {
+    Shape_layer style;
+    Field_sample field;
+    float2 local;
+    uint key;
+    float pixel;
+    float kept;
+
+    auto seen() const -> Field_sample { return style.inverted != 0U ? field_inverted(field) : field; }
+
+    auto smooth() const -> float2 { return shape_coverages(style, seen(), 0.0F) * kept; }
+
+    auto rough() const -> float2 { return shape_coverages(style, field, local, key, pixel) * kept; }
+};
+
 struct Sprite {
     population_sprite drawn;
     const device uchar* outline;
@@ -196,6 +218,8 @@ struct Sprite {
         return drawn.wind.strength > 0.0F && drawn.wind.eddy > 0.0F ? carried() : float2(0.0F);
     }
 
+    auto carried(const Stamp placed) const -> Stamp { return with<&Stamp::offset>(placed, placed.offset - swayed(placed.element.site)); }
+
     auto filled(const metal_scatter_parameters elements) const -> float {
         return lensed() ? 1.0F : metal::max(scatter_facing(elements), drawn.thinness) * (plain() ? soft_disc_share(drawn.softness) : 1.0F);
     }
@@ -205,26 +229,41 @@ struct Sprite {
         return drawn.whole == 0U || metal::all(metal::abs(within * float3(element.site, 1.0F) - 0.5F) + limit * (metal::abs(within[0]) + metal::abs(within[1])) <= 0.5F);
     }
 
-    auto covered(const Scattered element, const float4 attitude, const float2 offset) const -> float2 {
-        const Facing facing(attitude, drawn.thinness);
-        const auto rounded = [&] {
-            const float2 axis = facing.upright() ? float2(1.0F, 0.0F) : facing.lean;
-            const float2 along(metal::dot(offset, axis) / facing.squeeze, metal::dot(offset, float2(-axis.y, axis.x)));
-            return float2(soft_disc_coverage(element.size, along, drawn.softness, float2(pixel / facing.squeeze, pixel)), 0.0F);
+    auto outer_size(const Scattered element) const -> float { return metal::max(element.size, pixel); }
+
+    auto disc(const float2 local, const float size) const -> Field_sample { return {metal::length(local) - size, INFINITY}; }
+
+    auto shaped(const Stamp stamped, const Field_sample field, const float steepness) const -> Stamped_shape {
+        const float size = outer_size(stamped.element);
+        const float scale = drawn.program.count == 0U ? 1.0F : size / drawn.radius;
+        const float kept = stamped.element.size / size;
+        return {
+            with<&Shape_layer::band>(drawn.style, metal::max(drawn.style.band, pixel) * steepness),
+            {field.distance * scale, field.width * scale},
+            Facing(stamped.attitude, drawn.thinness).local(stamped.offset),
+            branch(seeded(drawn.style.seed), stamped.element.key),
+            pixel,
+            kept * kept
         };
-        const auto outlined = [&] {
-            const float size = metal::max(element.size, pixel);
-            const float scale = size / drawn.radius;
-            const auto sampled = [&](const float2 place) {
-                const float2 local = facing.local(place);
-                const Field_sample held = drawn.program.count == 0U ? Field_sample{metal::length(local) - size, INFINITY} : field_sample(outline, drawn.program, local / scale);
-                return drawn.program.count == 0U ? held : Field_sample{held.distance * scale, held.width * scale};
-            };
-            const float band = metal::max(drawn.style.band, pixel) * facing.steepness([&](const float2 place) { return sampled(place).distance; }, offset, pixel);
-            const float kept = element.size / size;
-            return shape_coverages(with<&Shape_layer::band>(drawn.style, band), sampled(offset), facing.local(offset), branch(seeded(drawn.style.seed), element.key), pixel) * (kept * kept);
+    }
+
+    auto rounded(const Stamp stamped) const -> float2 {
+        const Facing facing(stamped.attitude, drawn.thinness);
+        const float2 axis = facing.upright() ? float2(1.0F, 0.0F) : facing.lean;
+        const float2 along(metal::dot(stamped.offset, axis) / facing.squeeze, metal::dot(stamped.offset, float2(-axis.y, axis.x)));
+        return float2(soft_disc_coverage(stamped.element.size, along, drawn.softness, float2(pixel / facing.squeeze, pixel)), 0.0F);
+    }
+
+    auto outlined(const Stamp stamped) const -> float2 {
+        const Facing facing(stamped.attitude, drawn.thinness);
+        const float size = outer_size(stamped.element);
+        const float scale = size / drawn.radius;
+        const auto sampled = [&](const float2 place) {
+            const float2 local = facing.local(place);
+            return drawn.program.count == 0U ? disc(local, size) : field_sample(outline, drawn.program, local / scale);
         };
-        return plain() ? rounded() : outlined();
+        const float unit = drawn.program.count == 0U ? 1.0F : scale;
+        return shaped(stamped, sampled(stamped.offset), facing.steepness([&](const float2 place) { return unit * sampled(place).distance; }, stamped.offset, pixel)).rough();
     }
 
     auto spread(const Scattered element, const float2 offset, const float scale) const -> float4 {
@@ -244,19 +283,100 @@ struct Sprite {
         return float4(bright.rgb, disc.a) * safe_div(core * core, radius * radius);
     }
 
-    auto painted(const float4 held, const Scattered element, const float4 attitude, const float2 offset, const float scale, const float4 fill, const float4 ink) const -> float4 {
-        const auto blurred = [&] {
-            const float4 light = spread(element, offset, scale) * (element.share * fill.a);
-            return float4(light.rgb * fill.rgb * element.gain, metal::saturate(light.a) * (1.0F - drawn.additivity));
+    auto laid(const float4 held, const float4 front) const -> float4 { return drawn.style.inverted == 0U ? blend_normal_premul(held, front) : metal::max(held, front); }
+
+    auto stamped(const Scattered element, const float2 cover, const float4 fill, const float4 ink) const -> float4 {
+        const float4 over = shape_paint(metal::saturate(cover), fill, ink) * element.share;
+        const float4 lit(over.rgb * element.gain, over.a * (1.0F - drawn.additivity));
+        return drawn.style.inverted == 0U ? lit : float4(1.0F - cover.x, cover.y, 0.0F, 0.0F) * metal::saturate(element.gain * element.share);
+    }
+
+    auto blurred(const Stamp stamp, const float4 fill) const -> float4 {
+        const float4 light = spread(stamp.element, stamp.offset, stamp.scale) * (stamp.element.share * fill.a);
+        return float4(light.rgb * fill.rgb * stamp.element.gain, metal::saturate(light.a) * (1.0F - drawn.additivity));
+    }
+
+    auto simple() const -> bool { return lensed() || plain(); }
+
+    auto simply(const Stamp stamp, const float4 fill, const float4 ink) const -> float4 { return lensed() ? blurred(stamp, fill) : stamped(stamp.element, rounded(stamp), fill, ink); }
+
+    auto painted(const float4 held, const Stamp stamp, const float4 fill, const float4 ink) const -> float4 {
+        return laid(held, simple() ? simply(stamp, fill, ink) : stamped(stamp.element, outlined(stamp), fill, ink));
+    }
+};
+
+struct Stamps {
+    enum : uint { most = 24U, most_steps = 4096U, most_rough = 2U, taps = 5U };
+
+    metal::array<Stamp, most> latest;
+    uint found = 0U;
+
+    auto add(const Stamp stamp) -> void {
+        latest[found % most] = stamp;
+        ++found;
+    }
+
+    auto count() const -> uint { return metal::min(found, uint(most)); }
+
+    auto place(const uint rank) const -> uint { return (metal::subsat(found, uint(most)) + rank) % most; }
+
+    template <typename Tint>
+    auto painted(const float4 under, const Sprite sprite, const Tint tint, const float4 ink) const -> float4 {
+        struct Tap {
+            float2 local;
+            uint place;
+            uint tap;
+            uint count;
         };
-        const auto stamped = [&] {
-            const float2 cover = covered(element, attitude, offset);
-            const float4 drawn_over = shape_paint(metal::saturate(cover), fill, ink) * element.share;
-            const float4 lit(drawn_over.rgb * element.gain, drawn_over.a * (1.0F - drawn.additivity));
-            return drawn.style.inverted == 0U ? lit : float4(1.0F - cover.x, cover.y, 0.0F, 0.0F) * metal::saturate(element.gain * element.share);
+
+        const uint steps = metal::max(sprite.drawn.program.count, 1U);
+        metal::array<Field_sample, most> fields;
+        metal::array<float2, most> slopes;
+        metal::array<float2, most> covers;
+        metal::array<Stamp, most> placed;
+        each(Steps<most>(count()), [&](const uint rank) {
+            placed[place(rank)] = sprite.carried(latest[place(rank)]);
+            fields[place(rank)] = field_empty();
+            slopes[place(rank)] = float2(0.0F);
+        });
+        const auto opened = [&](const uint group) {
+            constexpr metal::array<float2, taps> beside{{float2(0.0F), float2(0.5F, 0.0F), float2(-0.5F, 0.0F), float2(0.0F, 0.5F), float2(0.0F, -0.5F)}};
+            const uint at = place(count() - 1U - group / taps);
+            const uint tap = group % taps;
+            const Facing facing(placed[at].attitude, sprite.drawn.thinness);
+            return Tap{facing.local(placed[at].offset + sprite.pixel * beside[tap]), at, tap, tap == 0U || !facing.upright() ? steps : 0U};
         };
-        const float4 front = lensed() ? blurred() : stamped();
-        return drawn.style.inverted == 0U ? blend_normal_premul(held, front) : metal::max(held, front);
+        fold_groups(Steps<most_steps>(), count() * taps, Field_stack<>{sprite.outline}, opened, [&](const Tap tap, const uint step, const Field_stack<> held) {
+            const float size = sprite.outer_size(placed[tap.place].element);
+            const bool programmed = sprite.drawn.program.count > 0U;
+            const Field_stack<> begun = step == 0U ? Field_stack<>{sprite.outline} : held;
+            const Field_stack<> stack = programmed ? begun.stepped(tap.local * sprite.drawn.radius / size) : begun;
+            const auto closed = [&] {
+                const Field_sample field = programmed ? stack.samples[0] : sprite.disc(tap.local, size);
+                const float side = (tap.tap & 1U) != 0U ? field.distance : -field.distance;
+                const float2 slope = tap.tap < 3U ? float2(side, 0.0F) : float2(0.0F, side);
+                fields[tap.place] = tap.tap == 0U ? field : fields[tap.place];
+                slopes[tap.place] += tap.tap == 0U ? float2(0.0F) : (programmed ? size / sprite.drawn.radius : 1.0F) * slope;
+                return stack;
+            };
+            return step + 1U == steps ? closed() : stack;
+        });
+        const auto shape = [&](const uint at) {
+            const bool upright = Facing(placed[at].attitude, sprite.drawn.thinness).upright();
+            return sprite.shaped(placed[at], fields[at], upright ? 1.0F : metal::max(metal::length(slopes[at]) / sprite.pixel, 1.0F));
+        };
+        const uint2 rough = fold(Steps<most>(count()), uint2(~0U), [&](const uint rank, const uint2 held) {
+            const uint at = place(rank);
+            const Stamped_shape stamped = shape(at);
+            covers[at] = stamped.smooth();
+            return shape_banded(stamped.style, stamped.seen()) ? uint2(at, held.x) : held;
+        });
+        each(Steps<most_rough>(), [&](const uint index) { rough[index] < most ? void(covers[rough[index]] = shape(rough[index]).rough()) : void(); });
+        return fold(Steps<most>(count()), under, [&](const uint rank, const float4 held) {
+            const uint at = place(rank);
+            const Scattered element = placed[at].element;
+            return sprite.laid(held, sprite.stamped(element, covers[at], tint(element.draw.x), ink));
+        });
     }
 };
 
@@ -265,28 +385,42 @@ static inline auto element_bounds(const population_sprite sprite, const populati
     return float2(element.site).xyxy + float4(-reach, -reach, reach, reach);
 }
 
-template <typename Read, typename Tint>
+template <uint Most = metal_population_budget, typename Read, typename Tint>
 [[gnu::always_inline]] static inline auto population_light(const metal_population_parameters population, const Sprite stamp, const float2 at, const Read read, const Tint tint, const float4 ink)
     -> float4 {
     const metal_scatter_parameters elements = population.elements;
     const auto reach = [&](const float size, const float, const Scatter_lattice lattice) { return stamp.reach(size, lattice.scale); };
-    const auto painted = [&](const float4 held, const Scattered element, const float2 offset, const Scatter_lattice lattice) {
-        const float limit = stamp.reach(element.size, lattice.scale);
-        const auto stamped = [&] {
-            const float4 attitude = scatter_attitude(elements, element, scatter_stream(elements, read, element.site));
-            return stamp.painted(held, element, attitude, offset - stamp.swayed(element.site), lattice.scale, tint(element.draw.x), ink);
-        };
-        return metal::length(offset) < limit && stamp.framed(element, limit) ? stamped() : held;
+
+    struct Average {
+        float2 moments;
+        float4 color;
     };
-    const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice) {
+
+    const Scatter_population drawn(elements);
+    const auto mean = [&](const Scatter_lattice level) { return Average{scatter_moments(drawn, level), scatter_tint(elements, level, [&](const float draw) { return premultiply(tint(draw)); })}; };
+    const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice, const Average seen) {
         const float2 values = scatter_values(elements, read, at);
-        const float2 moments = scatter_moments(elements, lattice) * float2(values.x * values.x, values.y);
-        const float4 color = scatter_tint(elements, lattice, [&](const float draw) { return premultiply(tint(draw)); });
-        const float cover = 1.0F - metal::exp(-M_PI_F * stamp.filled(elements) * count * moments.x);
-        return blend_normal_premul(held, cover * float4(color.rgb * moments.y, color.a * (1.0F - stamp.drawn.additivity)));
+        const float side = values.x * lattice.scale;
+        const float cover = 1.0F - metal::exp(-M_PI_F * stamp.filled(elements) * count * seen.moments.x * side * side);
+        return blend_normal_premul(held, cover * float4(seen.color.rgb * seen.moments.y * values.y, seen.color.a * (1.0F - stamp.drawn.additivity)));
     };
     const bool holed = stamp.drawn.style.inverted != 0U;
-    const float4 found = population_fold(population, Population_view{at, stamp.pixel * stamp.pixel, holed ? 0.0F : stamp.drawn.crowding}, reach, read, float4(0.0F), painted, averaged);
+    const Population_view view{at, stamp.pixel * stamp.pixel, holed ? 0.0F : stamp.drawn.crowding};
+    const auto walked = [&](const auto paint) {
+        const auto near = [&](const float4 held, const Scattered element, const float2 offset, const Scatter_lattice lattice) {
+            const float limit = stamp.reach(element.size, lattice.scale);
+            const auto stamped = [&] { return paint(held, Stamp{element, scatter_attitude(elements, element, scatter_stream(elements, read, element.site)), offset, lattice.scale}); };
+            return metal::length(offset) < limit && stamp.framed(element, limit) ? stamped() : held;
+        };
+        return population_fold<Most>(population, view, reach, read, float4(0.0F), near, mean, averaged);
+    };
+    const auto simply = [&] { return walked([&](const float4 held, const Stamp placed) { return stamp.laid(held, stamp.simply(stamp.carried(placed), tint(placed.element.draw.x), ink)); }); };
+    const auto outlined = [&] {
+        Stamps stamps;
+        const float4 under = walked([&](const float4 held, const Stamp placed) { return (void(stamps.add(placed)), held); });
+        return stamps.painted(under, stamp, tint, ink);
+    };
+    const float4 found = stamp.simple() ? simply() : outlined();
     return holed ? shape_paint(float2(1.0F - found.x, found.y), tint(0.0F), ink) : found;
 }
 

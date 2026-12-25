@@ -39,6 +39,8 @@ struct Transition_location {
 
     auto excursion() const -> float { return 4.0F * progress * (1.0F - progress); }
 
+    auto exposed() const -> float2 { return progress + 0.5F * span * float2(-1.0F, 1.0F); }
+
     auto during(const float2 moments, const float2 iris, const float share, const float2 inside) const -> Transition_location {
         return {uv, extent, pixel, iris, inside, 0.5F * (moments.x + moments.y), share, moments.y - moments.x};
     }
@@ -180,38 +182,83 @@ static inline auto channel_times(const shader_transition_frame& frame) -> float3
     return metal::saturate((frame.progress - delay) / (1.0F - metal::max3(delay.x, delay.y, delay.z)));
 }
 
-template <typename Transition, typename Pictures>
-[[gnu::always_inline]] static inline auto transitioned(const shader_transition_frame& frame, const Transition& transition, const Transition_location at, const Pictures pictures) -> float4 {
-    constexpr uint most_taps = shader_transition_limit_taps;
-    constexpr uint most_reads = uint(shader_transition_limit_visits) / uint(Transition::visits);
-    constexpr uint most_samples = most_reads < 3U ? 3U : most_reads < 3U * most_taps ? most_reads : 3U * most_taps;
-    const float3 times = channel_times(frame);
-    const uint channels = metal::any(times != times.x) ? 3U : 1U;
-    const uint affordable = metal::max(most_reads / channels, 1U);
-    const uint taps = metal::min(metal::clamp(frame.taps, uint(Transition::least_taps), most_taps), affordable);
-    const float share = metal::rsqrt(float(taps));
-    const float reach = frame.shutter.reach();
-    const auto draws = sample_sequence(uint2(at.uv * at.extent / at.pixel), frame.index, frame.seed, taps);
-    constexpr bool swept = Transition::slabs > 0U;
-    const uint slabs = swept ? uint(Transition::slabs) : taps;
-    const float phase = !swept && taps > 1U ? draws(0U, 1U).square.x - 0.5F : 0.0F;
-    const auto gathered = fold(Steps<most_samples>(channels * taps), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
+template <typename Transition>
+struct Exposures {
+    enum : uint {
+        most_taps = shader_transition_limit_taps,
+        most_reads = uint(shader_transition_limit_visits) / uint(Transition::visits),
+        most_samples = most_reads < 3U ? 3U
+        : most_reads < 3U * most_taps  ? most_reads
+                                       : 3U * most_taps
+    };
+
+    const shader_transition_frame& frame;
+    Transition_location at;
+    Sample_sequence draws;
+    float3 times;
+    uint channels;
+    uint taps;
+
+    static auto of(const shader_transition_frame& frame, const Transition_location at, const uint affordable = most_reads) -> Exposures {
+        const float3 times = channel_times(frame);
+        const uint channels = metal::any(times != times.x) ? 3U : 1U;
+        const uint taps = metal::min(metal::clamp(frame.taps, uint(Transition::least_taps), uint(most_taps)), metal::max(affordable / channels, 1U));
+        return {frame, at, sample_sequence(uint2(at.uv * at.extent / at.pixel), frame.index, frame.seed, taps), times, channels, taps};
+    }
+
+    auto count() const -> uint { return channels * taps; }
+
+    auto moments(const float time, const float2 light) const -> float2 {
+        const float reach = frame.shutter.reach();
+        const auto opened = [&] { return float2(frame.shutter(light.x, at.uv), frame.shutter(light.y, at.uv)) * metal::min(1.0F, metal::min(time, 1.0F - time) / reach); };
+        return time + (reach > 0.0F ? opened() : float2(0.0F));
+    }
+
+    auto span() const -> float2 {
+        const float2 ends(metal::min3(times.x, times.y, times.z), metal::max3(times.x, times.y, times.z));
+        const float2 first = moments(ends.x, float2(0.0F, 1.0F));
+        const float2 last = moments(ends.y, float2(0.0F, 1.0F));
+        const float2 middle = moments(metal::clamp(0.5F, ends.x, ends.y), float2(0.0F, 1.0F));
+        return float2(metal::min3(first.x, last.x, middle.x), metal::max3(first.y, last.y, middle.y));
+    }
+
+    auto operator()(const uint index) const -> Transition_location {
+        constexpr bool swept = Transition::slabs > 0U;
         const uint tap = index / channels;
+        const uint slabs = swept ? uint(Transition::slabs) : taps;
         const uint place = swept ? tap / slabs : tap;
-        const uint channel = index % channels;
-        const float4 seen = channels == 1U ? float4(1.0F) : float4(float3(uint3(0U, 1U, 2U) == channel), 1.0F);
-        const float time = times[channel];
-        const auto exposed = [&] {
-            const float2 light = metal::saturate((float(tap % slabs) + phase + float2(0.0F, 1.0F)) / float(slabs));
-            return float2(frame.shutter(light.x, at.uv), frame.shutter(light.y, at.uv)) * metal::min(1.0F, metal::min(time, 1.0F - time) / reach);
-        };
-        const float2 moments = reach > 0.0F ? exposed() : float2(0.0F);
+        const float phase = !swept && taps > 1U ? draws(0U, 1U).square.x - 0.5F : 0.0F;
+        const float2 light = metal::saturate((float(tap % slabs) + phase + float2(0.0F, 1.0F)) / float(slabs));
         const float2 lens = taps > 1U ? draws(place).square : float2(0.5F, 0.0F);
         const float2 inside = taps > 1U ? draws(place, 2U).square - 0.5F : float2(0.0F);
-        const float4 color = transition(at.during(time + moments, lens, share, inside), pictures);
+        return at.during(moments(times[index % channels], light), lens, metal::rsqrt(float(taps)), inside);
+    }
+
+    auto weighed(const uint index, const float4 color) const -> metal::float2x4 {
+        const float4 seen = channels == 1U ? float4(1.0F) : float4(float3(uint3(0U, 1U, 2U) == index % channels), 1.0F);
         const float4 weight = seen * (1.0F + frame.highlights * metal::max(rec709_luma(color.rgb), 0.0F));
-        return sum + metal::float2x4(color * weight, weight);
-    });
+        return metal::float2x4(color * weight, weight);
+    }
+
+    template <typename Shown>
+    auto gathered(const Shown shown) const -> metal::float2x4 {
+        return fold(Steps<most_samples>(count()), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) { return sum + weighed(index, shown((*this)(index))); });
+    }
+};
+
+template <typename Transition, typename Pictures>
+[[gnu::always_inline]] static inline auto exposed(const Transition& transition, const Exposures<Transition> shots, const Pictures pictures, int) -> decltype(transition.exposed(shots, pictures)) {
+    return transition.exposed(shots, pictures);
+}
+
+template <typename Transition, typename Pictures>
+[[gnu::always_inline]] static inline auto exposed(const Transition& transition, const Exposures<Transition> shots, const Pictures pictures, long) -> metal::float2x4 {
+    return shots.gathered([&](const Transition_location at) { return transition(at, pictures); });
+}
+
+template <typename Transition, typename Pictures>
+[[gnu::always_inline]] static inline auto transitioned(const shader_transition_frame& frame, const Transition& transition, const Transition_location at, const Pictures pictures) -> float4 {
+    const metal::float2x4 gathered = exposed(transition, Exposures<Transition>::of(frame, at), pictures, 0);
     return gathered[0] / gathered[1];
 }
 

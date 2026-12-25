@@ -254,6 +254,8 @@ struct Dyadic_interval {
     }
 
     auto pending() const -> bool { return index >> level == 0U; }
+
+    auto beyond() const -> uint { return level - metal::popcount(index); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -289,6 +291,7 @@ static inline auto widest_gap(const Gap gap) -> float {
 template <typename State, typename Sample, typename Error, typename Step>
 [[gnu::always_inline]] static inline auto subdivided(const float2 range, const float tolerance, const State state, const Sample sample, const Error error, const Step step) -> State {
     constexpr uint deepest = 9U;
+    constexpr uint nodes = 1U << 8U;
 
     struct Traversal {
         Dyadic_interval interval;
@@ -298,13 +301,14 @@ template <typename State, typename Sample, typename Error, typename Step>
 
     const auto at = [&](const float share) { return share >= 1.0F ? range.y : metal::mix(range.x, range.y, share); };
     return fold(
-        Steps<(2U << deepest)>(),
+        Steps<nodes>(),
         Traversal{{0U, 0U}, sample(range.x), state},
-        [&](const uint, const Traversal held) {
+        [&](const uint node, const Traversal held) {
             const auto interval = held.interval;
             const float2 part(at(interval.low()), at(interval.high()));
             const decltype(sample(0.0F)) to = sample(part.y);
-            const bool accepted = interval.level == deepest || error(part, held.from, to) <= tolerance;
+            const bool spent = nodes - node <= interval.beyond() + 2U;
+            const bool accepted = spent || interval.level == deepest || error(part, held.from, to) <= tolerance;
             return accepted ? Traversal{interval.next(), to, step(held.from, to, held.state)} : Traversal{interval.halved(), held.from, held.state};
         },
         [](const Traversal held) { return held.interval.pending(); })
@@ -519,19 +523,6 @@ struct Outline_source {
     const device float* dashes;
     const device vector_width* widths;
 
-    auto neighbor(const vector_contour contour, const uint index, const bool ahead) const -> uint {
-        const uint own = index - contour.first_curve;
-        const uint others = contour.closed != 0U ? contour.curve_count : ahead ? contour.curve_count - own - 1U : own;
-        return fold(
-            Steps<vector_contour_limit / 2U>(others),
-            uint(vector_none),
-            [&](const uint step, const uint) {
-                const uint at = contour.first_curve + (ahead ? own + step + 1U : own + contour.curve_count - step - 1U) % contour.curve_count;
-                return cubic_curve(curves[at]).extended() ? at : uint(vector_none);
-            },
-            [](const uint found) { return found == vector_none; });
-    }
-
     auto width_at(const vector_stroke stroke, const float share) const -> float4 {
         const auto entry = [&](const uint index) { return widths[stroke.first_width + index]; };
         const uint beyond = partition_point(0U, stroke.width_count, [&](const uint index) { return entry(index).position <= share; });
@@ -548,8 +539,7 @@ struct Outline_source {
 
 template <typename Emit>
 static inline auto stroke_outline(
-    const Outline_source source, const vector_stroke stroke, const uint index, const uint shape, const Projection projection, const Region region, const float tolerance, const Emit emit) -> void {
-    constexpr uint most_dashes = 4096U;
+    const Outline_source source, const vector_stroke stroke, const uint index, const uint slice, const uint shape, const Projection projection, const Region region, const float tolerance, const Emit emit) -> void {
     const vector_station station = source.stations[index];
     const vector_contour contour = source.contours[station.contour];
     const bool on_path = stroke.space == vector_width_space_path;
@@ -564,8 +554,8 @@ static inline auto stroke_outline(
     const bool extended = cubic_curve(source.curves[index]).extended();
     const bool dot = !extended && contour.length == 0.0F && index == contour.first_curve;
     const auto drawn = [&] {
-        const uint next = extended ? source.neighbor(contour, index, true) : uint(vector_none);
-        const uint previous = extended ? source.neighbor(contour, index, false) : uint(vector_none);
+        const uint next = extended ? station.next : uint(vector_none);
+        const uint previous = extended ? station.previous : uint(vector_none);
         const bool last = next == vector_none || (contour.closed != 0U && next <= index);
         const float unit = metal::sqrt(metal::abs(metal::determinant(placed.matrix)));
         const float whole = unit * contour.length;
@@ -608,7 +598,7 @@ static inline auto stroke_outline(
         const auto cycle_at = [&](const float2 at) { return metal::floor(safe_div(at + phase, float2(period))); };
         const float2 cycles = cycle_at(float2(traveled(shown_range.x), traveled(shown_range.y)) + reach * float2(-1.0F, 1.0F)) + float2(-1.0F, 0.0F);
         const float count = float(pairs) * metal::max(cycles.y - cycles.x + 1.0F, 0.0F);
-        const bool broken = dashed && count <= float(most_dashes);
+        const bool broken = dashed && count <= float(vector_curve_dash_limit);
         const auto dash = [&](const float cycle, const uint pair) {
             const float start = metal::fma(cycle, period, until(2U * pair) - phase);
             return float2(start, start + entry(2U * pair));
@@ -625,7 +615,10 @@ static inline auto stroke_outline(
         const uint seed = pcg(uint3(shape, index, 0U)).x;
         const metal::array<float, 9> lengths = broken && !curve.straight() ? curve.lengths(length) : metal::array<float, 9>{};
         const auto parameter_at = [&](const float distance) { return distance <= before ? 0.0F : distance >= after ? 1.0F : curve.parameter((distance - before) / (after - before), lengths); };
-        each(Steps<most_dashes>(broken ? count : 1.0F), [&](const uint slot) {
+        const uint first = slice * uint(vector_slice_dashes);
+        const uint dashes = broken ? uint(count) : 1U;
+        const bool joining = fold(Steps<uint(vector_slice_dashes)>(metal::subsat(dashes, first)), false, [&](const uint step, const bool held) {
+            const uint slot = first + step;
             const float2 span = broken ? dash(cycles.x + float(slot / pairs), slot % pairs) : float2(-INFINITY, INFINITY);
             const float2 kept(metal::max(span.x, 0.0F), metal::min(span.y, whole));
             const float2 own(metal::max(kept.x, before), metal::min(kept.y, after));
@@ -646,13 +639,14 @@ static inline auto stroke_outline(
                 const uint key = broken ? as_type<uint>(int(cycles.x)) * pairs + slot : 0U;
                 run_outline(stroke, curve, run, banding, branch(seed, key), shown, tolerance, emit);
             };
-            const auto join = [&] {
-                const Cubic_curve following = moved(next);
-                join_outline(stroke, Corner{curve.end, curve.direction(1.0F), following.start, following.direction(0.0F)}, banding(1.0F), continuous, shown, tolerance, emit);
-            };
             !broken || own.x < own.y || (dotted && starts && kept.x <= kept.y) ? body() : void();
-            next != vector_none && through && (!continuous || joined.y) ? join() : void();
+            return held || through;
         });
+        const auto join = [&] {
+            const Cubic_curve following = moved(next);
+            join_outline(stroke, Corner{curve.end, curve.direction(1.0F), following.start, following.direction(0.0F)}, banding(1.0F), continuous, shown, tolerance, emit);
+        };
+        next != vector_none && joining && (!continuous || joined.y) ? join() : void();
     };
     (extended || dot) && region.meets(curve, reach, shown) ? drawn() : void();
 }

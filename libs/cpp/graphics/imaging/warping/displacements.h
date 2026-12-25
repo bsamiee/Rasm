@@ -226,22 +226,26 @@ static inline auto displaced(const float2 point, const float2 center, const floa
     return point + side * (displaced(offset, field) - offset);
 }
 
-static inline auto shaken_point(const float2 at, const float2 extent, const Pose_shake_parameters shake, const float time) -> float2 {
+static inline auto shake_pose(const Pose_shake_parameters shake, const float time) -> float4 {
     const uint field = seeded(shake.seed);
     const auto channel = [&](const uint lane, const float rate) {
         const uint key = branch(field, lane);
         return fbm(time * rate + unit_draws(int4(0), key).x, shake.octaves, key);
     };
     const auto band = [&](const uint first, const float rate) { return float4(channel(first, rate), channel(first + 1U, rate), channel(first + 2U, rate), channel(first + 3U, rate)); };
-    const auto pose = [&] {
-        const float4 sway = shake.tremor < 1.0F || shake.coupling != 0.0F ? band(0U, shake.sway) : float4(0.0F);
-        const float4 channels = shake.tremor > 0.0F ? metal::mix(sway, band(4U, shake.rate), shake.tremor) : sway;
-        const float angle = shake.rotation * metal::mix(channels.z, sway.x, shake.coupling);
-        const float zoom = shake.zoom > 0.0F && shake.zoom != 1.0F ? metal::fast::powr(shake.zoom, channels.w) : 1.0F;
-        return float4(float2(shake.amplitude) * metal::min(extent.x, extent.y) * channels.xy, bearing(angle) / zoom);
-    };
-    const float4 camera = metal::simd_broadcast_first(metal::simd_is_first() ? pose() : float4(0.0F));
+    const float4 sway = shake.tremor < 1.0F || shake.coupling != 0.0F ? band(0U, shake.sway) : float4(0.0F);
+    const float4 channels = shake.tremor > 0.0F ? metal::mix(sway, band(4U, shake.rate), shake.tremor) : sway;
+    const float angle = shake.rotation * metal::mix(channels.z, sway.x, shake.coupling);
+    const float zoom = shake.zoom > 0.0F && shake.zoom != 1.0F ? metal::fast::powr(shake.zoom, channels.w) : 1.0F;
+    return float4(float2(shake.amplitude) * channels.xy, bearing(angle) / zoom);
+}
+
+static inline auto posed_point(const float2 at, const float2 extent, const float4 pose) -> float2 {
     const float2 pivot = 0.5F * extent;
-    return rotation(camera.zw) * (at - camera.xy - pivot) + pivot;
+    return rotation(pose.zw) * (at - metal::min(extent.x, extent.y) * pose.xy - pivot) + pivot;
+}
+
+static inline auto shaken_point(const float2 at, const float2 extent, const Pose_shake_parameters shake, const float time) -> float2 {
+    return posed_point(at, extent, metal::simd_broadcast_first(metal::simd_is_first() ? shake_pose(shake, time) : float4(0.0F)));
 }
 #endif

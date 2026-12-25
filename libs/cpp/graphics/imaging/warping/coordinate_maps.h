@@ -13,7 +13,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { warp_sample_limit = 256, warp_map_limit = 32, warp_axis_limit = 33, warp_trace_limit = 1 << 14 };
+enum { warp_sample_limit = 256, warp_map_limit = 32, warp_axis_limit = 33, warp_group_samples = 12, warp_group_maps = 3, warp_group_axis = 9 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,12 +27,14 @@ typedef enum Coordinate_map_code : uint32_t {
     coordinate_map_code_st_map,
     coordinate_map_code_offsets,
     coordinate_map_code_gradient,
-    coordinate_map_code_grid
+    coordinate_map_code_grid,
+    coordinate_map_code_posed
 } Coordinate_map_code;
 
 typedef struct Warped_parameters {
     metal_varying_parameters share;
-    uint32_t samples;
+    packed_float4 weight MEANING("Sum of the gains of all samples, those of other passes included");
+    uint32_t samples MEANING("Samples of this pass, one for warped and at most warp_group_samples of warp_group_maps maps for warped_group");
     uint32_t reserved;
 } Warped_parameters;
 
@@ -41,8 +43,9 @@ typedef struct Warp_sample_parameters {
 } Warp_sample_parameters;
 
 typedef struct St_map_parameters {
-    uint32_t width;
+    uint32_t width MEANING("Pixels of the source across, 0 for the extent of the map");
     uint32_t height;
+    uint32_t open MEANING("1 to keep places past the edges, for a map read again by warped");
 } St_map_parameters;
 
 typedef struct Fitted_edges {
@@ -117,14 +120,26 @@ typedef struct Shaken_map_parameters {
     metal_packed_float3x2 placed;
 } Shaken_map_parameters;
 
+typedef struct Posed_map_parameters {
+    Map_parameters map;
+    metal_table_texture pose MEANING("Texel the kernel shake_pose wrote");
+    metal_packed_float3x2 motion;
+    metal_packed_float3x2 placed;
+} Posed_map_parameters;
+
+typedef struct Shake_pose {
+    Pose_shake_parameters shake;
+    float time;
+} Shake_pose;
+
 typedef struct Grid_map_parameters {
     Map_parameters map;
     metal_table_texture points MEANING("Control points from corner to corner, each the place in the source it shows, 0 to 1");
 } Grid_map_parameters;
 
-static_assert(sizeof(Warped_parameters) == 24U && alignof(Warped_parameters) == 8U);
+static_assert(sizeof(Warped_parameters) == 40U && alignof(Warped_parameters) == 8U);
 static_assert(sizeof(Warp_sample_parameters) == 16U && alignof(Warp_sample_parameters) == 4U);
-static_assert(sizeof(St_map_parameters) == 8U && alignof(St_map_parameters) == 4U);
+static_assert(sizeof(St_map_parameters) == 12U && alignof(St_map_parameters) == 4U);
 static_assert(sizeof(Fitted_edges) == 88U && alignof(Fitted_edges) == 4U);
 static_assert(sizeof(Relief_slopes) == 4U && alignof(Relief_slopes) == 4U);
 static_assert(sizeof(Map_parameters) == 20U && alignof(Map_parameters) == 4U);
@@ -136,8 +151,10 @@ static_assert(sizeof(Reprojection_map_parameters) == 232U && alignof(Reprojectio
 static_assert(sizeof(Displacement_map_parameters) == 32U && alignof(Displacement_map_parameters) == 4U);
 static_assert(sizeof(Polar_map_parameters) == 36U && alignof(Polar_map_parameters) == 4U);
 static_assert(sizeof(Shaken_map_parameters) == 140U && alignof(Shaken_map_parameters) == 4U);
+static_assert(sizeof(Posed_map_parameters) == 80U && alignof(Posed_map_parameters) == 8U);
+static_assert(sizeof(Shake_pose) == 72U && alignof(Shake_pose) == 4U);
 static_assert(sizeof(Grid_map_parameters) == 32U && alignof(Grid_map_parameters) == 8U);
-static_assert(__builtin_offsetof(Warped_parameters, share) == 0U && __builtin_offsetof(Warped_parameters, samples) == 16U);
+static_assert(__builtin_offsetof(Warped_parameters, share) == 0U && __builtin_offsetof(Warped_parameters, samples) == 32U);
 static_assert(__builtin_offsetof(St_map_map_parameters, coordinates) == 24U && __builtin_offsetof(Offsets_map_parameters, plane) == 24U);
 static_assert(__builtin_offsetof(Gradient_map_parameters, slopes) == 24U && __builtin_offsetof(Gradient_map_parameters, plane) == 56U);
 static_assert(__builtin_offsetof(Reprojection_map_parameters, output_window) == 216U && __builtin_offsetof(Reprojection_map_parameters, input_window) == 224U);
@@ -151,12 +168,29 @@ struct Warp_frame {
     float2 source;
     float pixel;
     const device uchar* payload;
+    float2 drift = 0.0F;
 };
 
 struct Mapped {
     float3 point;
     const device uchar* last;
-    uint maps;
+    float2 drift;
+};
+
+struct Warp_side {
+    float2 before;
+    float2 after;
+    float2 weights;
+
+    auto reach() const -> float { return 2.0F * metal::sqrt(metal::max(metal::length_squared(before), metal::length_squared(after))); }
+
+    auto edge() const -> float { return metal::max(metal::abs(weights.x), metal::abs(weights.y)); }
+
+    auto moved(const float at) const -> float3 { return at * float3(before + after, weights.x + weights.y) + 2.0F * at * at * float3(after - before, weights.y - weights.x); }
+};
+
+struct Dispersed_map {
+    Gradient_map_parameters gradient;
 };
 
 // --- [COORDINATES]
@@ -177,6 +211,10 @@ static inline auto periodic_axes(const Map_parameters map) -> bool2 { return boo
 static inline auto plane_sample(const metal_table_texture plane, const Map_parameters map, const float2 at, const float2 extent) -> float4 {
     return sampled(plane, at / extent * float2(texture_extent(plane)), {map.sampling, map.reach, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp});
 }
+
+struct Unmoved {};
+
+static inline auto displaced(const float2 offset, const Unmoved) -> float2 { return offset; }
 
 template <typename First, typename... Rest, typename Visit>
 static inline auto with_record(const uint code, const device uchar* const record, const Visit visit) {
@@ -224,8 +262,19 @@ static inline auto traced(const Reprojection_map_parameters record, const float2
 
 static inline auto traced(const Displacement_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
     const auto moved = [&](const auto field) { return displaced(at, float2(record.center) * frame.source, metal::min(frame.source.x, frame.source.y), field); };
-    return float3(
-        with_record<Twirl_parameters, Bulge_parameters, Wave_parameters, Turbulence_parameters, Kaleidoscope_parameters, Poles, Brush_stroke, Edge_curl>(record.field, frame.payload, moved), 1.0F);
+    const auto known = [&] {
+        return with_record<Twirl_parameters, Bulge_parameters, Wave_parameters, Unmoved, Kaleidoscope_parameters, Poles, Brush_stroke, Edge_curl>(record.field, frame.payload, moved);
+    };
+    return float3(record.field == displacement_code_turbulence ? at + frame.drift : known(), 1.0F);
+}
+
+static inline auto turbulent_record(const device uchar* const record) -> bool {
+    return parameters_of<Map_parameters>(record).kind == coordinate_map_code_displacement && parameters_of<Displacement_map_parameters>(record).field == displacement_code_turbulence;
+}
+
+static inline auto turbulence_drift(const device uchar* const record, const float2 at, const float2 extent) -> float2 {
+    const float2 center = float2(parameters_of<Displacement_map_parameters>(record).center) * extent;
+    return displaced(at, center, metal::min(extent.x, extent.y), parameters_of<Turbulence_parameters>(payload_after<Displacement_map_parameters>(record))) - at;
 }
 
 static inline auto traced(const Polar_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
@@ -234,6 +283,11 @@ static inline auto traced(const Polar_map_parameters record, const float2 at, co
 
 static inline auto traced(const Shaken_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
     const float2 moved = shaken_point(transform(record.motion) * float3(at, 1.0F), frame.source, record.shake, record.time);
+    return float3(transform(record.placed) * float3(moved, 1.0F), 1.0F);
+}
+
+static inline auto traced(const Posed_map_parameters record, const float2 at, const Warp_frame frame) -> float3 {
+    const float2 moved = posed_point(transform(record.motion) * float3(at, 1.0F), frame.source, record.pose.read(uint2(0U)));
     return float3(transform(record.placed) * float3(moved, 1.0F), 1.0F);
 }
 
@@ -255,8 +309,10 @@ static inline auto traced(const Grid_map_parameters record, const float2 at, con
     return float3((place + shift) * frame.source, 1.0F);
 }
 
-template <typename... Records>
+template <uint Most, typename... Records>
 struct Map_records {
+    static constexpr constant uint most = Most;
+
     template <typename Visit>
     static auto with(const device uchar* const record, const Visit visit) {
         return with_record<Records...>(parameters_of<Map_parameters>(record).kind, record, visit);
@@ -275,7 +331,7 @@ static inline auto cyclic(const Map_parameters map) -> bool2 {
     return periodic_axes(map) && bool2(map.kind == coordinate_map_code_polar || map.kind == coordinate_map_code_reprojection || map.kind == coordinate_map_code_st_map);
 }
 
-template <typename Maps>
+template <typename Maps, bool Drifting = false>
 [[gnu::noinline]] inline auto mapped(const device uchar* const first, const device uchar* const end, const float2 point, const Warp_frame frame, const float share) -> Mapped {
     struct Cursor {
         Mapped mapped;
@@ -283,24 +339,36 @@ template <typename Maps>
     };
 
     const float2 still = point * (frame.source / frame.output);
-    const auto step = [&](const uint, const Cursor held) {
-        const float3 from = held.mapped.point;
-        const auto record = held.next;
-        const auto map = parameters_of<Map_parameters>(record);
-        const auto next = next_record(record);
-        const bool last = next >= end;
-        const auto trace = [&](const auto parameters) {
-            return float3(1.0F, 1.0F, from.z) * traced(parameters, from.xy, Warp_frame{frame.output, last ? frame.source : frame.output, frame.pixel, payload_after<decltype(parameters)>(record)});
+    const auto source_of = [&](const device uchar* const record) { return next_record(record) >= end ? frame.source : frame.output; };
+    const auto run = [&](const Cursor start, const bool held_back) {
+        const auto step = [&](const uint, const Cursor held) {
+            const float3 from = held.mapped.point;
+            const auto record = held.next;
+            const auto map = parameters_of<Map_parameters>(record);
+            const auto next = next_record(record);
+            const bool last = next >= end;
+            const auto trace = [&](const auto parameters) {
+                const Warp_frame within{frame.output, source_of(record), frame.pixel, payload_after<decltype(parameters)>(record), held.mapped.drift};
+                return float3(1.0F, 1.0F, from.z) * traced(parameters, from.xy, within);
+            };
+            const float3 reached = from.z > 0.0F ? Maps::with(record, trace) : from;
+            const float3 valid = present(reached) ? reached : float3(still, 0.0F);
+            const auto blended = [&] {
+                const float2 delta = valid.z > 0.0F ? shortest_way(valid.xy - still, frame.source, cyclic(map)) : float2(0.0F);
+                return float3(still + share * delta, map.kind == coordinate_map_code_gradient ? valid.z : metal::mix(1.0F, valid.z, share));
+            };
+            return Cursor{{!last ? bounded_point(valid, frame.output, map) : share == 1.0F ? valid : blended(), record, held.mapped.drift}, next};
         };
-        const float3 reached = from.z > 0.0F ? Maps::with(record, trace) : from;
-        const float3 valid = present(reached) ? reached : float3(still, 0.0F);
-        const auto blended = [&] {
-            const float2 delta = valid.z > 0.0F ? shortest_way(valid.xy - still, frame.source, cyclic(map)) : float2(0.0F);
-            return float3(still + share * delta, map.kind == coordinate_map_code_gradient ? valid.z : metal::mix(1.0F, valid.z, share));
-        };
-        return Cursor{{!last ? bounded_point(valid, frame.output, map) : share == 1.0F ? valid : blended(), record, held.mapped.maps + 1U}, next};
+        return fold(Steps<Maps::most>(), start, step, [&](const Cursor held) { return held.next < end && !(held_back && turbulent_record(held.next)); });
     };
-    return fold(Steps<uint(warp_map_limit)>(), Cursor{{float3(point, 1.0F), nullptr, 0U}, first}, step, [&](const Cursor held) { return held.next < end; }).mapped;
+    const Cursor start{{float3(point, 1.0F), nullptr, frame.drift}, first};
+    if constexpr (Drifting) {
+        const Cursor held = run(start, true);
+        const auto drifted = [&] { return run({{held.mapped.point, held.mapped.last, turbulence_drift(held.next, held.mapped.point.xy, source_of(held.next))}, held.next}, false); };
+        return (held.next < end ? drifted() : held).mapped;
+    } else {
+        return run(start, false).mapped;
+    }
 }
 
 // --- [LIGHT]
@@ -317,57 +385,109 @@ static inline auto shaded(const Polar_map_parameters record, const Picture pictu
     return at.z <= 0.0F ? float4(0.0F) : at.z * (joined ? polar_sample(at.xy, picture.extent.x, record.feather * share, tap) : tap(at.xy));
 }
 
-template <typename Picture>
-static inline auto shaded(const Gradient_map_parameters record, const Picture picture, const Map_parameters map, const float3 at, const float2 still, const float share) -> float4 {
+template <typename Picture, typename Bend>
+[[gnu::always_inline]] static inline auto gradient_light(
+    const Gradient_map_parameters record, const Picture picture, const Map_parameters map, const float3 at, const float2 still, const float share, const Bend bend) -> float4 {
     const bool lit = !metal::is_null_texture(record.light);
     const auto softened = [&](const float2 point) {
         return sampled_associated(record.light, point * float2(texture_extent(record.light)) / picture.extent, {map.sampling, map.reach, map.across, map.down});
     };
     const auto seen = [&](const float2 point) { return !lit ? picture(map, point) : share >= 1.0F ? softened(point) : metal::mix(picture(map, point), softened(point), metal::saturate(share)); };
     const auto bent = [&] {
-        const float2 fringe = record.dispersion * (still - at.xy);
-        const float4 color = metal::any(fringe != 0.0F) ? dispersed_along(seen, at.xy, fringe, 1.0F) : seen(at.xy);
+        const float4 color = bend(seen);
         return lit ? metal::mix(picture(map, still), color, metal::saturate(at.z)) : at.z * color;
     };
     return share > 0.0F && at.z > 0.0F ? bent() : lit || share == 0.0F ? picture(map, still) : float4(0.0F);
 }
 
+template <typename Picture>
+static inline auto shaded(const Gradient_map_parameters record, const Picture picture, const Map_parameters map, const float3 at, const float2 still, const float share) -> float4 {
+    return gradient_light(record, picture, map, at, still, share, [&](const auto seen) { return seen(at.xy); });
+}
+
+template <typename Picture>
+static inline auto shaded(const Dispersed_map record, const Picture picture, const Map_parameters map, const float3 at, const float2 still, const float share) -> float4 {
+    const float2 fringe = record.gradient.dispersion * (still - at.xy);
+    return gradient_light(record.gradient, picture, map, at, still, share, [&](const auto seen) { return dispersed_along(seen, at.xy, fringe, 1.0F); });
+}
+
+template <uint Reads>
+using Reads_of = metal::integral_constant<uint, Reads>;
+
+template <uint, typename Record, typename Draw>
+[[gnu::always_inline]] static inline auto with_reads(const Record record, const Draw draw) -> float4 {
+    return draw(record, Reads_of<1U>{});
+}
+
+template <uint, typename Draw>
+[[gnu::always_inline]] static inline auto with_reads(const Polar_map_parameters record, const Draw draw) -> float4 {
+    return draw(record, Reads_of<2U>{});
+}
+
+template <uint Most, typename Draw>
+[[gnu::always_inline]] static inline auto with_reads(const Gradient_map_parameters record, const Draw draw) -> float4 {
+    constexpr uint dispersed = 2U * uint(metal_spectral_most_wavelengths) + 1U;
+    if constexpr (Most >= dispersed) {
+        return record.dispersion != 0.0F ? draw(Dispersed_map{record}, Reads_of<dispersed>{}) : draw(record, Reads_of<3U>{});
+    } else {
+        return draw(record, Reads_of<3U>{});
+    }
+}
+
+template <uint Taps, uint Axis = 1U>
+constexpr auto widest_axis() -> uint {
+    if constexpr ((Axis + 1U) * (Axis + 1U) <= Taps) {
+        return widest_axis<Taps, Axis + 1U>();
+    } else {
+        return Axis;
+    }
+}
+
 template <uint Most, typename Trace, typename Shade>
-static inline auto footprint_light(const Map_parameters map, const float3 center, const float2 point, const Warp_frame frame, const Trace trace, const Shade shade, const uint traces = Most * Most)
-    -> float4 {
+static inline auto footprint_light(const Map_parameters map, const float3 center, const float2 point, const Warp_frame frame, const Trace trace, const Shade shade) -> float4 {
     const auto spanned = [&](const float2 axis) {
+        constexpr float torn = 4.0F;
         const float3 before = trace(point - 0.5F * frame.pixel * axis);
         const float3 after = trace(point + 0.5F * frame.pixel * axis);
         const float2 left = shortest_way(center.xy - before.xy, frame.source, cyclic(map));
         const float2 right = shortest_way(after.xy - center.xy, frame.source, cyclic(map));
-        const float reach = 2.0F * metal::sqrt(metal::max(metal::length_squared(left), metal::length_squared(right))) / frame.pixel;
-        const float edge = metal::max(metal::abs(before.z - center.z), metal::abs(after.z - center.z));
-        return edge > metal::sqrt(FLT_EPSILON) ? metal::max(reach, 2.0F) : reach;
+        const float2 lengths(metal::length(left), metal::length(right));
+        const bool2 apart = lengths > torn * lengths.yx + frame.pixel;
+        return Warp_side{apart.x ? right : left, apart.y ? left : right, float2(center.z - before.z, after.z - center.z)};
     };
-    const float most = metal::min3(2.0F * float(metal::max(1, map.reach)) + 1.0F, float(Most), metal::floor(metal::sqrt(float(metal::max(traces, 1U)))));
-    const auto covered = [&] { return uint2(metal::clamp(metal::ceil(float2(spanned(float2(1.0F, 0.0F)), spanned(float2(0.0F, 1.0F))) - metal::sqrt(FLT_EPSILON)), 1.0F, most)); };
-    const uint2 taps = map.sampling == metal_sampling_code_nearest ? uint2(1U) : covered();
-    const auto averaged = [&] {
-        return fold(Steps<Most * Most>(taps.x * taps.y), float4(0.0F), [&](const uint index, const float4 held) {
-            const float2 tap = point + frame.pixel * ((float2(uint2(index % taps.x, index / taps.x)) + 0.5F) / float2(taps) - 0.5F);
-            return held + shade(trace(tap), tap);
-        }) / float(taps.x * taps.y);
+    const float most = metal::min(2.0F * float(metal::max(1, map.reach)) + 1.0F, float(Most));
+    const auto filtered = [&] {
+        const Warp_side across = spanned(float2(1.0F, 0.0F));
+        const Warp_side down = spanned(float2(0.0F, 1.0F));
+        const auto wanted = [&](const Warp_side side) {
+            const float reach = side.reach() / frame.pixel;
+            return side.edge() > metal::sqrt(FLT_EPSILON) ? metal::max(reach, 2.0F) : reach;
+        };
+        const uint2 taps = uint2(metal::clamp(metal::ceil(float2(wanted(across), wanted(down)) - metal::sqrt(FLT_EPSILON)), 1.0F, most));
+        const auto averaged = [&] {
+            return fold(Steps<Most * Most>(taps.x * taps.y), float4(0.0F), [&](const uint index, const float4 held) {
+                const float2 offset = (float2(uint2(index % taps.x, index / taps.x)) + 0.5F) / float2(taps) - 0.5F;
+                const float3 seen = center + across.moved(offset.x) + down.moved(offset.y);
+                return held + shade(float3(seen.xy, metal::saturate(seen.z)), point + frame.pixel * offset);
+            }) / float(taps.x * taps.y);
+        };
+        return metal::any(taps > 1U) ? averaged() : shade(center, point);
     };
-    return metal::any(taps > 1U) ? averaged() : shade(center, point);
+    return map.sampling == metal_sampling_code_nearest ? shade(center, point) : filtered();
 }
 
-template <typename Maps, uint Most, typename Share, typename Picture>
-static inline auto resampled(
-    const device uchar* const first, const device uchar* const end, const float2 point, const Warp_frame frame, const Share share_at, const Picture picture, const uint traces = Most * Most)
-    -> float4 {
-    const Mapped center = mapped<Maps>(first, end, point, frame, share_at(point));
+template <typename Maps, uint Reads, bool Drifting = false, typename Share, typename Picture>
+static inline auto resampled(const device uchar* const first, const device uchar* const end, const float2 point, const Warp_frame frame, const Share share_at, const Picture picture) -> float4 {
+    const Mapped center = mapped<Maps, Drifting>(first, end, point, frame, share_at(point));
+    const Warp_frame drifted{frame.output, frame.source, frame.pixel, frame.payload, center.drift};
     const auto filtered = [&] {
         const auto map = parameters_of<Map_parameters>(center.last);
-        const auto trace = [&](const float2 at) { return mapped<Maps>(first, end, at, frame, share_at(at)).point; };
-        const auto shade = [&](const float3 at, const float2 tap) {
-            return Maps::with(center.last, [&](const auto parameters) { return shaded(parameters, picture, map, at, tap * (frame.source / frame.output), share_at(tap)); });
+        const auto trace = [&](const float2 at) { return mapped<Maps>(first, end, at, drifted, share_at(at)).point; };
+        const auto drawn = [&](const auto record, const auto reads) {
+            const auto shade = [&](const float3 at, const float2 tap) { return shaded(record, picture, map, at, tap * (frame.source / frame.output), share_at(tap)); };
+            return footprint_light<widest_axis<Reads / decltype(reads)::value>()>(map, center.point, point, frame, trace, shade);
         };
-        return footprint_light<Most>(map, center.point, point, frame, trace, shade, traces / center.maps);
+        return Maps::with(center.last, [&](const auto record) { return with_reads<Reads>(record, drawn); });
     };
     return center.last != nullptr ? filtered() : float4(0.0F);
 }

@@ -26,6 +26,11 @@ template <int L, typename T, typename Lane>
     return lanes_of<T>(lane, metal::make_integer_sequence<int, L>{});
 }
 
+template <int L>
+[[gnu::always_inline]] static inline auto highest_lane(const metal::vec<float, L> held) -> int {
+    return unrolled<1, L>(0, [&](const int axis, const int peak) { return held[axis] > held[peak] ? axis : peak; });
+}
+
 // --- [NUMBERS]
 
 template <int N>
@@ -49,10 +54,25 @@ struct Dual {
 
     static auto outer(const metal::vec<float, N> a, const metal::vec<float, N> b) -> metal::matrix<float, N, N> { return outer(a, b, metal::make_integer_sequence<int, N>{}); }
 
+    static auto diagonal(const metal::vec<float, N> held) -> metal::matrix<float, N, N> { return diagonal(held, metal::make_integer_sequence<int, N>{}); }
+
+    template <int... Axis>
+    static auto diagonal(const metal::vec<float, N> held, metal::integer_sequence<int, Axis...>) -> metal::matrix<float, N, N> {
+        return metal::matrix<float, N, N>(lanes_of<N, float>([&](const int lane) { return lane == Axis ? held[lane] : 0.0F; })...);
+    }
+
     template <int... Axis>
     static auto outer(const metal::vec<float, N> a, const metal::vec<float, N> b, metal::integer_sequence<int, Axis...>) -> metal::matrix<float, N, N> {
 #pragma METAL fp math_mode(fast)
         return metal::matrix<float, N, N>((a * b[Axis])...);
+    }
+
+    static auto rooted(const metal::vec<float, N> at, const metal::matrix<float, N, N> form) -> Dual {
+        const metal::vec<float, N> pulled = form * at;
+        const float root = metal::sqrt(metal::dot(at, pulled));
+        const float inverse = safe_div(1.0F, root);
+        const metal::vec<float, N> rate = inverse * pulled;
+        return {root, rate, inverse * (form - outer(rate, rate))};
     }
 
     auto mapped(const float level, const float rate, const float bend = 0.0F) const -> Dual {

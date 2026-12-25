@@ -51,8 +51,6 @@ extension SurfaceEffect where Self == WarpEffect.Ripple { public static var ripp
 extension WarpEffect.Ripple.Wave {
     private var decay: Double { 1 / max(.leastNormalMagnitude, Double(style.trail)) }
 
-    internal func offset(by margin: CGFloat) -> Self { Self(style: style, origin: CGPoint(x: origin.x + margin, y: origin.y + margin), startTime: startTime) }
-
     internal func lifetime(in size: CGSize) -> Range<Double>? {
         let far = Double(hypot(max(origin.x, size.width - origin.x), max(origin.y, size.height - origin.y)))
         let levels: Double = log(Double(abs(style.amplitude))) - log(max(1.0 / 65536, Double(style.threshold)))

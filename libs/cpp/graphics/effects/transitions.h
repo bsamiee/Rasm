@@ -21,8 +21,13 @@ struct Transition_location;
     enum : uint { least_taps = taps, visits = reads, slabs = 0U }; \
     template <typename Pictures> \
     auto operator()(const Transition_location at, const Pictures pictures) const->float4;
+#define SHARED_TRANSITION(taps, reads) \
+    TRANSITION(taps, reads) \
+    template <typename Shots, typename Pictures> \
+    auto exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4;
 #else
 #define TRANSITION(taps, reads)
+#define SHARED_TRANSITION(taps, reads)
 #endif
 
 // --- [FRAME]
@@ -134,7 +139,7 @@ typedef struct shader_order_transition {
     shader_front trailing MEANING("Opens the second picture");
     shader_flow flow;
     shader_transition_light light;
-    TRANSITION(1U, 64U)
+    SHARED_TRANSITION(1U, 64U)
 } shader_order_transition;
 
 static_assert(sizeof(shader_order) == 160U && alignof(shader_order) == 16U);
@@ -226,7 +231,7 @@ typedef struct shader_prism_transition {
     float recede PARAMETER("1", 0.0F, 4.0F, "Retreat from the eye halfway, in short sides");
     float mirror PARAMETER("1", 0.0F, 1.0F, "Share of light the floor returns straight on") USUAL(0.0F, 0.2F);
     uint32_t reserved[2];
-    TRANSITION(4U, 384U)
+    SHARED_TRANSITION(4U, 384U)
 } shader_prism_transition;
 
 typedef struct shader_panel_transition {

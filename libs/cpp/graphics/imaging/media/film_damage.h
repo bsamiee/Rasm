@@ -12,7 +12,7 @@ typedef enum film_mark_code : uint32_t { film_mark_code_stroke, film_mark_code_p
 
 typedef enum film_place_code : uint32_t { film_place_code_strip, film_place_code_gate, film_place_code_frame } film_place_code;
 
-typedef enum Film_damage_limit : uint32_t { film_damage_limit_populations = 12U, film_damage_limit_crowd = 128U } Film_damage_limit;
+typedef enum Film_damage_limit : uint32_t { film_damage_limit_populations = 12U, film_damage_limit_crowd = 128U, film_damage_limit_neighbors = 2U, film_damage_limit_overlap = 256U } Film_damage_limit;
 
 typedef struct Film_marks {
     film_mark_code shape;
@@ -235,6 +235,23 @@ struct Film_mark {
     float blur;
     uint key;
     float4 draw;
+    float2 local;
+
+    static auto drawn(const Film_marks kind, const float2 apart, const uint4 words, const float blur) -> Film_mark {
+        constexpr float widest = 2.5F;
+        const float4 shape = unit_draws(words);
+        const float size = kind.size * metal::exp(kind.size_spread * metal::clamp(normal_quantile(shape.x), -widest, widest));
+        const float turned = kind.angle_spread > 1.0F ? 2.0F * shape.y - 1.0F : normal_quantile(shape.y);
+        const auto across = metal::transpose(rotation(M_PI_2_F + kind.angle + kind.angle_spread * turned));
+        return {kind, size, kind.curl * (2.0F * shape.z - 1.0F), blur, words.w, unit_draws(pcg(words)), across * apart};
+    }
+
+    auto reached() const -> bool {
+        constexpr float tails = 6.0F;
+        const bool slender = kind.shape == film_mark_code_stroke;
+        const float2 bound = size * (slender ? float2(0.5F, 0.125F * metal::abs(turn) + 1.5F * kind.roughness) : float2(1.0F)) + tails * kind.width + blur;
+        return metal::all(metal::abs(local) < bound);
+    }
 
     template <typename Point>
     auto noise(const Point at, const float scale, const uint stream) const -> float {
@@ -261,9 +278,9 @@ struct Film_mark {
         return metal::isfinite(radius) ? float2(metal::precise::atan2(out.x * side, out.y * side) * radius, radius - side * metal::length(out)) : at;
     }
 
-    auto stroke(const float2 at) const -> Film_wear {
+    auto stroke() const -> Film_wear {
         constexpr float beats = 250.0F;
-        const float2 path = unrolled(at);
+        const float2 path = unrolled(local);
         const float tip = metal::saturate(1.0F - 2.0F * metal::abs(path.x) / size);
         const float narrowed = metal::sqrt(metal::saturate(safe_div(tip, kind.taper, float(tip > 0.0F))));
         const float rough = kind.roughness > 0.0F ? kind.roughness * size * tip * uneven(path.x, 0.3F * size, 0U) : 0.0F;
@@ -275,15 +292,15 @@ struct Film_mark {
         return {cut.depth, cut.density + lip * float(cut.depth < kind.depth)};
     }
 
-    auto fiber(const float2 at) const -> Film_wear {
+    auto fiber() const -> Film_wear {
         constexpr float waves = 0.7F * math_tau;
         const float swing = 0.04F * turn;
         constexpr float hooked = 0.2F;
-        const float along = metal::clamp(at.x / size, -0.5F, 0.5F);
+        const float along = metal::clamp(local.x / size, -0.5F, 0.5F);
         const float phase = waves * along + math_tau * draw.x;
         const float hook = 1.6F * turn * (2.0F * draw.y - 1.0F);
         const float past = metal::max(along - hooked, 0.0F);
-        const float2 path = unrolled(float2(at.x, at.y - size * (swing * (metal::sin(phase) - metal::sin(math_tau * draw.x)) + hook * past * past)));
+        const float2 path = unrolled(float2(local.x, local.y - size * (swing * (metal::sin(phase) - metal::sin(math_tau * draw.x)) + hook * past * past)));
         const float slope = swing * waves * metal::cos(phase) + 2.0F * hook * past;
         const float apart = metal::length(float2(metal::max(metal::abs(path.x) - 0.5F * size, 0.0F), path.y)) * metal::rsqrt(1.0F + slope * slope);
         const float width = kind.width * (0.8F + 0.35F * noise(path.x, 8.0F * kind.width, 2U));
@@ -298,19 +315,19 @@ struct Film_mark {
         return radius - 0.5F * size * metal::max(1.0F + kind.roughness * uneven(heading, 1.1F, 0U), 0.1F);
     }
 
-    auto particle(const float2 at) const -> Film_wear {
+    auto particle() const -> Film_wear {
         const float stretch = metal::mix(1.0F, 1.7F, draw.x * draw.x);
-        const Film_wear body = held(covered(outline(at * float2(1.0F / stretch, stretch)), size * size / blur), draw.y);
-        return {body.depth, body.density * (0.75F + 0.5F * noise(at, 0.3F * size, 2U))};
+        const Film_wear body = held(covered(outline(local * float2(1.0F / stretch, stretch)), size * size / blur), draw.y);
+        return {body.depth, body.density * (0.75F + 0.5F * noise(local, 0.3F * size, 2U))};
     }
 
-    auto mold(const float2 at) const -> Film_wear {
+    auto mold() const -> Film_wear {
         constexpr float trunks = 7.0F;
         constexpr float spacing = 14.0F;
-        const float radius = metal::length(at);
-        const float2 grew = at + 0.05F * size * metal::saturate(6.0F * radius / size) * float2(uneven(at, 0.22F * size, 0U), uneven(at, 0.22F * size, 1U));
+        const float radius = metal::length(local);
+        const float2 grew = local + 0.05F * size * metal::saturate(6.0F * radius / size) * float2(uneven(local, 0.22F * size, 0U), uneven(local, 0.22F * size, 1U));
         const float reach = metal::max(metal::length(grew), kind.width);
-        const float extent = 0.5F * size * (0.75F + 0.6F * noise(at / radius, 0.6F, 4U));
+        const float extent = 0.5F * size * (0.75F + 0.6F * noise(local / radius, 0.6F, 4U));
         const float turned = metal::precise::atan2(grew.y, grew.x) / math_tau + 0.5F;
         const float web = fold(Steps<6U>(), 0.0F, [&](const uint level, const float thickest) {
             const float arms = trunks * float(1U << level);
@@ -323,34 +340,89 @@ struct Film_mark {
             const float width = kind.width * metal::mix(0.35F, 0.9F, arm.z);
             return metal::max(thickest, born * ended * covered(metal::abs(offset) - 0.5F * width, width));
         });
-        const float haze = metal::saturate(1.0F - reach / extent) * metal::saturate(0.4F + 1.4F * noise(at, 0.1F * size, 6U));
+        const float haze = metal::saturate(1.0F - reach / extent) * metal::saturate(0.4F + 1.4F * noise(local, 0.1F * size, 6U));
         return held(web, draw.y) + held(0.12F * haze, 0.0F) + Film_wear{0.0F, kind.opacity * haze};
     }
 
-    auto water(const float2 at) const -> Film_wear {
-        const float edge = outline(at * float2(0.8F, 1.25F)) + 0.018F * size * uneven(at, 0.09F * size, 1U);
+    auto water() const -> Film_wear {
+        const float edge = outline(local * float2(0.8F, 1.25F)) + 0.018F * size * uneven(local, 0.09F * size, 1U);
         const auto rim = [&](const float inside, const float strength, const uint stream) {
-            const float from = edge + inside * size * (1.0F + 0.8F * noise(at, 0.25F * size, stream));
-            const float kept = metal::smoothstep(-0.25F, 0.45F, uneven(at, 0.18F * size, stream));
+            const float from = edge + inside * size * (1.0F + 0.8F * noise(local, 0.25F * size, stream));
+            const float kept = metal::smoothstep(-0.25F, 0.45F, uneven(local, 0.18F * size, stream));
             return strength * kept * metal::exp(-metal::abs(from) / metal::max(kind.width * (from > 0.0F ? 0.2F : 0.6F + 2.0F * draw.w), 0.5F * blur));
         };
-        const float silt = metal::saturate(-edge / (0.35F * size)) * metal::max(uneven(at, 0.06F * size, 2U), 0.0F);
+        const float silt = metal::saturate(-edge / (0.35F * size)) * metal::max(uneven(local, 0.06F * size, 2U), 0.0F);
         return {0.0F, kind.opacity * (rim(0.0F, 1.0F, 3U) + rim(0.06F * (1.0F + draw.x), 0.35F, 4U) + rim(0.17F * (1.0F + draw.y), 0.2F, 5U) + 0.35F * silt)};
     }
 
-    auto operator()(const float2 at) const -> Film_wear {
+    auto wear() const -> Film_wear {
         switch (kind.shape) {
         case film_mark_code_stroke:
-            return stroke(at);
+            return stroke();
         case film_mark_code_particle:
-            return particle(at);
+            return particle();
         case film_mark_code_fiber:
-            return fiber(at);
+            return fiber();
         case film_mark_code_mold:
-            return mold(at);
+            return mold();
         case film_mark_code_water:
-            return water(at);
+            return water();
         }
+    }
+};
+
+struct Film_population {
+    Film_marks kind;
+    float2 place;
+    float2 reach;
+    float2 cell;
+    int2 first;
+    uint2 span;
+    int row;
+    float expected;
+    uint places;
+    uint field;
+    float blur;
+    float shadow;
+    uint order;
+    uint count;
+
+    struct Candidate {
+        Film_mark mark;
+        float4 where;
+        float2 along;
+        bool near;
+    };
+
+    auto candidate(const uint step) const -> Candidate {
+        const uint corner = step / places;
+        const int2 at = first + int2(uint2(corner % span.x, corner / span.x));
+        const uint4 words = pcg(uint4(uint2(at + int2(0, row)), step % places, field));
+        const float4 where = unit_draws(words);
+        const float2 apart = place - (float2(at) + where.xy) * cell;
+        const bool single = kind.place == film_place_code_frame;
+        return {
+            Film_mark::drawn(kind, single ? place : apart, single ? pcg(uint4(field, kind.frame, 0U, 0U)) : pcg(words), blur),
+            where,
+            float2((float(at.x) + where.x) * cell.x, (float(at.y + row) + where.y) * cell.y) / kind.burst,
+            single || (where.z * float(places) < expected && metal::all(metal::abs(apart) < reach))
+        };
+    }
+
+    auto reached(const uint step) const -> bool {
+        const Candidate held = candidate(step);
+        return held.near && held.mark.reached();
+    }
+
+    auto wear(const uint step) const -> Film_wear {
+        const Candidate held = candidate(step);
+        const auto gathered = [&] {
+            const float level = normal_survival(-3.0F * gradient_noise(held.along, branch(field, 1U)));
+            return held.where.w * (1.0F - kind.gathering) < 4.0F * (level - kind.gathering);
+        };
+        const bool kept = kind.place == film_place_code_frame || kind.gathering == 0.0F || gathered();
+        const Film_wear own = kept ? held.mark.wear() : Film_wear{0.0F, 0.0F};
+        return shadow > 0.0F ? Film_wear{0.0F, shadow * own.density} : own;
     }
 };
 
@@ -358,70 +430,69 @@ struct Film_strip {
     Film_damage film;
     float2 at;
 
-    static auto placed(const Film_marks kind, const float2 apart, const uint4 words, const float blur) -> Film_wear {
-        constexpr float widest = 2.5F;
-        constexpr float tails = 6.0F;
-        const float4 shape = unit_draws(words);
-        const float size = kind.size * metal::exp(kind.size_spread * metal::clamp(normal_quantile(shape.x), -widest, widest));
-        const float turned = kind.angle_spread > 1.0F ? 2.0F * shape.y - 1.0F : normal_quantile(shape.y);
-        const float turn = kind.curl * (2.0F * shape.z - 1.0F);
-        const float2 local = metal::transpose(rotation(M_PI_2_F + kind.angle + kind.angle_spread * turned)) * apart;
-        const bool slender = kind.shape == film_mark_code_stroke;
-        const float2 bound = size * (slender ? float2(0.5F, 0.125F * metal::abs(turn) + 1.5F * kind.roughness) : float2(1.0F)) + tails * kind.width + blur;
-        return metal::all(metal::abs(local) < bound) ? Film_mark{kind, size, turn, blur, words.w, unit_draws(pcg(words))}(local) : Film_wear{0.0F, 0.0F};
-    }
-
-    auto scattered(const Film_marks kind, const float2 point, const float blur) const -> Film_wear {
+    auto population(const Film_marks kind, const uint order) const -> Film_population {
         constexpr float square_centimeter = 1.0e+8F;
         constexpr float largest = 2.5F;
         constexpr uint most = film_damage_limit_crowd;
-        constexpr uint neighbors = 2U;
-        const uint field = seeded(kind.seed);
+        const bool single = kind.place == film_place_code_frame;
+        const bool shaded = (order & 1U) != 0U;
+        const float2 point = at - (shaded ? float2(film.lamp) * kind.height : float2(0.0F));
+        const float blur = metal::length(float2(film.format.pixel, kind.height * (shaded ? 1.0F : film.defocus)));
         const float turned = kind.shape == film_mark_code_stroke ? metal::sin(metal::min(metal::abs(kind.angle) + largest * kind.angle_spread + 0.5F * kind.curl, M_PI_2_F)) : 1.0F;
         const float2 reach = 0.5F * kind.size * metal::exp(largest * kind.size_spread) * float2(turned, 1.0F) + 2.0F * kind.width + blur;
         const float crowd = kind.density / square_centimeter;
         const float tall = metal::ceil(2.0F * reach.y);
         const float2 cell(metal::max(2.0F * reach.x, 1.0F / (crowd * tall)), tall);
         const float expected = metal::min(crowd * cell.x * cell.y, float(most));
-        const uint places = uint(metal::ceil(expected));
+        const uint places = single ? 1U : metal::max(uint(metal::ceil(expected)), 1U);
         const ulong travelled = ulong(kind.place == film_place_code_strip ? film.index : 0U) * ulong(film.pitch);
-        const int row = int(travelled / ulong(tall));
         const float2 place = point + float2(0.0F, float(travelled % ulong(tall)));
         const float2 first = metal::floor((place - reach) / cell);
-        const uint2 span = uint2(metal::clamp(metal::floor((place + reach) / cell) - first + 1.0F, 1.0F, float(neighbors)));
-        return fold(Steps<neighbors * neighbors * most>(span.x * span.y * places), Film_wear{0.0F, 0.0F}, [&](const uint step, const Film_wear held) {
-            const uint order = step / places;
-            const int2 corner = int2(first) + int2(uint2(order % span.x, order / span.x));
-            const uint4 words = pcg(uint4(uint2(corner + int2(0, row)), step % places, field));
-            const float4 where = unit_draws(words);
-            const float2 apart = place - (float2(corner) + where.xy) * cell;
-            const auto gathered = [&] {
-                const float2 along = float2((float(corner.x) + where.x) * cell.x, (float(corner.y + row) + where.y) * cell.y) / kind.burst;
-                const float level = normal_survival(-3.0F * gradient_noise(along, branch(field, 1U)));
-                return kind.gathering == 0.0F || where.w * (1.0F - kind.gathering) < 4.0F * (level - kind.gathering);
-            };
-            const bool present = where.z * float(places) < expected && metal::all(metal::abs(apart) < reach);
-            return present && gathered() ? held + placed(kind, apart, pcg(words), blur) : held;
-        });
+        const uint2 span = uint2(metal::clamp(metal::floor((place + reach) / cell) - first + 1.0F, 1.0F, float(film_damage_limit_neighbors)));
+        const bool shown = (single ? kind.frame == film.index : kind.density > 0.0F) && (!shaded || (kind.height > 0.0F && kind.shadow > 0.0F));
+        return {
+            kind,
+            single ? point - float2(kind.position) : place,
+            reach,
+            cell,
+            int2(first),
+            span,
+            int(travelled / ulong(tall)),
+            expected,
+            places,
+            seeded(kind.seed),
+            blur,
+            shaded ? kind.shadow : 0.0F,
+            order,
+            !shown   ? 0U
+            : single ? 1U
+                     : span.x * span.y * places
+        };
     }
 
-    auto operator()(const Film_marks kind) const -> Film_wear {
-        const float pixel = film.format.pixel;
-        const auto worn = [&](const float2 point, const float blur) {
-            const auto single = [&] { return kind.frame == film.index ? placed(kind, point - float2(kind.position), pcg(uint4(seeded(kind.seed), kind.frame, 0U, 0U)), blur) : Film_wear{0.0F, 0.0F}; };
-            return kind.place == film_place_code_frame ? single() : kind.density > 0.0F ? scattered(kind, point, blur) : Film_wear{0.0F, 0.0F};
-        };
-        const Film_wear body = worn(at, metal::length(float2(pixel, kind.height * film.defocus)));
-        const auto shade = [&] { return Film_wear{0.0F, kind.shadow * worn(at - float2(film.lamp) * kind.height, metal::length(float2(pixel, kind.height))).density}; };
-        return kind.height > 0.0F && kind.shadow > 0.0F ? body + shade() : body;
+    template <typename Marks>
+    auto worn(const Marks marks) const -> Film_wear {
+        constexpr uint sides = 2U;
+        constexpr uint candidates = uint(film_damage_limit_neighbors) * uint(film_damage_limit_neighbors) * uint(film_damage_limit_crowd);
+        constexpr uint groups = sides * uint(film_damage_limit_populations);
+        const auto opened = [&](const uint order) { return population(marks[order / sides], order); };
+        metal::array<ushort, film_damage_limit_overlap> reached;
+        const uint found = fold_groups(Steps<groups*(candidates + 1U)>(), sides * Steps<film_damage_limit_populations>(film.populations).count, 0U, opened,
+            [&](const Film_population held, const uint step, const uint count) {
+                const bool kept = count < uint(film_damage_limit_overlap) && held.reached(step);
+                kept ? void(reached[count] = ushort(held.order * candidates + step)) : void();
+                return count + uint(kept);
+            });
+        return fold(Steps<film_damage_limit_overlap>(found), Film_wear{0.0F, 0.0F}, [&](const uint index, const Film_wear held) {
+            return held + opened(reached[index] / candidates).wear(reached[index] % candidates);
+        });
     }
 };
 
 template <typename Marks>
 static inline auto damaged(const float4 dyes, const uint2 at, const Film_damage film, const Marks marks, const float3 depths) -> float4 {
     const float2 point = shading::sample_position(at + uint2(film.origin.x, film.origin.y)) * film.format.pixel - 0.5F * float2(film.frame);
-    const Film_strip strip{film, point};
-    const Film_wear worn = fold(Steps<film_damage_limit_populations>(film.populations), Film_wear{0.0F, 0.0F}, [&](const uint index, const Film_wear held) { return held + strip(marks[index]); });
+    const Film_wear worn = Film_strip{film, point}.worn(marks);
     const auto uneven = [&] { return 2.0F * film.unevenness * gradient_noise((point + float2(0.0F, float(film.index) * film.pitch)) / film.unevenness_size, seeded(film.seed)); };
     const float developed = film.unevenness > 0.0F ? 1.0F + uneven() : 1.0F;
     const float3 tops = layered([&](const int layer) {

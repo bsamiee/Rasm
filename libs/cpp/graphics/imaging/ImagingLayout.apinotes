@@ -756,6 +756,8 @@ Tags:
     - { Name: Polar_map_parameters, SwiftName: PolarMapParameters }
     - { Name: Pose_shake_parameters, SwiftName: PoseShakeParameters }
     - { Name: Shaken_map_parameters, SwiftName: ShakeMapParameters }
+    - { Name: Posed_map_parameters, SwiftName: PosedMapParameters }
+    - { Name: Shake_pose, SwiftName: ShakePose }
     - Name: Twirl_parameters
       SwiftName: TwirlParameters
       Fields:
@@ -1064,6 +1066,7 @@ Enumerators:
     - { Name: coordinate_map_code_polar, SwiftName: polar }
     - { Name: coordinate_map_code_shaken, SwiftName: shaken }
     - { Name: coordinate_map_code_grid, SwiftName: grid }
+    - { Name: coordinate_map_code_posed, SwiftName: posed }
     - { Name: displacement_code_twirl, SwiftName: twirl }
     - { Name: displacement_code_bulge, SwiftName: bulge }
     - { Name: displacement_code_wave, SwiftName: wave }
@@ -1081,6 +1084,9 @@ Enumerators:
     - { Name: warp_sample_limit, SwiftName: WarpParameters.sampleLimit }
     - { Name: warp_map_limit, SwiftName: WarpParameters.mapLimit }
     - { Name: warp_axis_limit, SwiftName: WarpParameters.axisLimit }
+    - { Name: warp_group_samples, SwiftName: WarpParameters.groupSamples }
+    - { Name: warp_group_maps, SwiftName: WarpParameters.groupMaps }
+    - { Name: warp_group_axis, SwiftName: WarpParameters.groupAxis }
     - { Name: defocus_reach_limit, SwiftName: DefocusGather.reachLimit }
 
     # --- [PROCEDURAL]

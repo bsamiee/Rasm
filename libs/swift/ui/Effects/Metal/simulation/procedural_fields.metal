@@ -19,6 +19,11 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant uint starfield_most_visits = 544U;
+constexpr constant uint population_most_visits = 448U;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct Starfield {
@@ -30,7 +35,7 @@ struct Starfield {
         const shader_scatter placed{record.density, record.size, record.gain, record.attractor, sky.stars.population.elements};
         const auto read = scatter_reader(placed, at, [&](const float2 position) { return at.clamped(position); });
         const auto palette = [&](const uint index) __attribute__((always_inline)) { return site.linear(site.colors[index]).rgb; };
-        const float3 light = starfield_radiance(sky, site.centered() / site.side(), site.pixel / site.side(), record.colors, read, palette);
+        const float3 light = starfield_radiance<starfield_most_visits>(sky, site.centered() / site.side(), site.pixel / site.side(), record.colors, read, palette);
         const float4 source = site.linear(at.center());
         return site.shown(float4((1.0F - sky.dimming) * source.rgb + source.a * light, source.a));
     }
@@ -140,7 +145,7 @@ struct Population_field {
         const auto read = scatter_reader(record.elements, site, [&](const float2 position) { return at.clamped(position); });
         const auto tint = [&](const float draw) { return metal::mix(site.ink(0U), site.ink(1U), draw); };
         const Sprite stamp{record.sprite, site.payload, site.pixel / site.side()};
-        const float4 light = population_light({record.elements.elements, record.clusters, record.cluster}, stamp, site.centered() / site.side(), read, tint, site.ink(2U));
+        const float4 light = population_light<population_most_visits>({record.elements.elements, record.clusters, record.cluster}, stamp, site.centered() / site.side(), read, tint, site.ink(2U));
         return site.shown(blend_normal_premul(site.linear(at.center()), light));
     }
 };

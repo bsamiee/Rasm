@@ -23,10 +23,13 @@ enum : uint32_t {
     vector_shape_limit = 1U << 17U,
     vector_curve_limit = 1U << 24U,
     vector_contour_limit = 1U << 19U,
-    vector_mask_limit = 1U << 8U,
+    vector_mask_limit = 1U << 6U,
     vector_dash_limit = 1U << 6U,
-    vector_grid_limit = 1U << 12U,
-    vector_tile_segment_limit = 1U << 16U,
+    vector_curve_dash_limit = 1U << 12U,
+    vector_slice_dashes = 1U << 2U,
+    vector_grid_limit = 1U << 11U,
+    vector_tile_segments = 1U << 6U,
+    vector_dense_segments = 1U << 14U,
     vector_ring_limit = 1U << 8U
 };
 
@@ -51,7 +54,16 @@ typedef struct vector_contour {
 typedef struct vector_station {
     float distance;
     uint32_t contour;
+    uint32_t previous MEANING("Curve of some length before this one along the contour, vector_none where there is none");
+    uint32_t next MEANING("Curve of some length after this one along the contour, vector_none where there is none");
 } vector_station;
+
+typedef struct vector_arc {
+    packed_float2 start;
+    packed_float2 control;
+    packed_float2 end;
+    uint32_t shape;
+} vector_arc;
 
 // --- [STROKES]
 
@@ -93,6 +105,7 @@ typedef enum vector_fill_rule : uint16_t { vector_fill_rule_non_zero = 0U, vecto
 typedef struct vector_shape {
     metal_packed_float3x2 transform;
     packed_float4 bounds;
+    float longest_curve MEANING("Longest way along the control points of one curve, which dashes are counted from");
     uint32_t first_curve;
     uint32_t curve_count;
     uint32_t stroke;
@@ -122,6 +135,13 @@ typedef struct vector_distance_request {
     float reach;
 } vector_distance_request;
 
+typedef enum vector_resolve_kind : uint32_t { vector_resolve_kind_plain, vector_resolve_kind_masked, vector_resolve_kind_nested } vector_resolve_kind;
+
+typedef struct vector_resolve_request {
+    uint32_t first MEANING("Layers of each tile that earlier passes have drawn");
+    uint32_t last MEANING("1 for the pass that writes the picture");
+} vector_resolve_request;
+
 // --- [TILES]
 
 typedef struct vector_tile_range {
@@ -140,9 +160,17 @@ typedef struct vector_placement {
 
 typedef struct vector_tile {
     int32_t backdrop;
-    uint32_t first MEANING("First segment of this tile, and in tile 0 the number of segments of all tiles");
+    uint32_t first;
     uint32_t count;
+    uint32_t dense MEANING("Place of this tile among those with more than vector_tile_segments segments, vector_none for the others");
 } vector_tile;
+
+typedef struct vector_totals {
+    uint32_t arcs;
+    uint32_t segments;
+    uint32_t dense MEANING("Tiles with more than vector_tile_segments segments, each with a value for every pixel in the buffer of areas");
+    uint32_t most MEANING("Segments of the fullest tile");
+} vector_totals;
 
 typedef struct vector_tile_bin {
     uint32_t offset;
@@ -165,7 +193,13 @@ typedef struct vector_segment {
     packed_float2 control;
     packed_float2 end;
     float crossing;
+    uint32_t tile;
 } vector_segment;
+
+typedef struct vector_exposure {
+    uint8_t first MEANING("Part of each eighth of the segment within its tile that divides inside from outside, from first to last of 255, none where last is less")[8];
+    uint8_t last[8];
+} vector_exposure;
 
 typedef struct vector_storage {
     uint32_t curves;
@@ -174,28 +208,33 @@ typedef struct vector_storage {
     uint32_t row_shapes;
     uint32_t mask_depth;
     uint32_t dash_count;
+    uint32_t dash_slices MEANING("Threads one curve takes to draw its dashes");
 } vector_storage;
 
 static_assert(sizeof(vector_curve) == 32U && alignof(vector_curve) == 4U);
 static_assert(sizeof(vector_contour) == 16U && alignof(vector_contour) == 4U);
-static_assert(sizeof(vector_station) == 8U && alignof(vector_station) == 4U);
+static_assert(sizeof(vector_station) == 16U && alignof(vector_station) == 4U);
+static_assert(sizeof(vector_arc) == 28U && alignof(vector_arc) == 4U);
 static_assert(sizeof(vector_width) == 12U && alignof(vector_width) == 4U);
 static_assert(sizeof(vector_stroke) == 56U && alignof(vector_stroke) == 4U);
 static_assert(__builtin_offsetof(vector_stroke, first_dash) == 32U && __builtin_offsetof(vector_stroke, start_cap) == 48U);
-static_assert(sizeof(vector_shape) == 72U && alignof(vector_shape) == 4U);
-static_assert(__builtin_offsetof(vector_shape, bounds) == 24U && __builtin_offsetof(vector_shape, first_curve) == 40U && __builtin_offsetof(vector_shape, fill_rule) == 64U);
+static_assert(sizeof(vector_shape) == 76U && alignof(vector_shape) == 4U);
+static_assert(__builtin_offsetof(vector_shape, bounds) == 24U && __builtin_offsetof(vector_shape, first_curve) == 44U && __builtin_offsetof(vector_shape, fill_rule) == 68U);
 static_assert(sizeof(vector_view) == 84U && alignof(vector_view) == 4U);
 static_assert(__builtin_offsetof(vector_view, background) == 36U && __builtin_offsetof(vector_view, width) == 52U && __builtin_offsetof(vector_view, tolerance) == 72U);
 static_assert(sizeof(vector_distance_request) == 8U && alignof(vector_distance_request) == 4U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
 static_assert(sizeof(vector_placement) == 48U && alignof(vector_placement) == 8U);
 static_assert(__builtin_offsetof(vector_placement, shown) == 16U && __builtin_offsetof(vector_placement, first_tile) == 32U);
-static_assert(sizeof(vector_tile) == 12U && alignof(vector_tile) == 4U);
+static_assert(sizeof(vector_tile) == 16U && alignof(vector_tile) == 4U);
+static_assert(sizeof(vector_totals) == 16U && alignof(vector_totals) == 4U);
 static_assert(sizeof(vector_tile_bin) == 8U && alignof(vector_tile_bin) == 4U);
 static_assert(sizeof(vector_tile_row) == 12U && alignof(vector_tile_row) == 4U);
 static_assert(sizeof(vector_tile_reference) == 8U && alignof(vector_tile_reference) == 4U);
-static_assert(sizeof(vector_segment) == 28U && alignof(vector_segment) == 4U);
-static_assert(sizeof(vector_storage) == 24U && alignof(vector_storage) == 4U);
+static_assert(sizeof(vector_segment) == 32U && alignof(vector_segment) == 4U);
+static_assert(sizeof(vector_exposure) == 16U && alignof(vector_exposure) == 1U);
+static_assert(sizeof(vector_resolve_request) == 8U && alignof(vector_resolve_request) == 4U);
+static_assert(sizeof(vector_storage) == 28U && alignof(vector_storage) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -266,16 +305,20 @@ static inline vector_tile_range vector_tiles_shared(const vector_tile_range one,
 
 #pragma clang unsafe_buffer_usage begin
 
+static inline simd_float3x3 vector_shape_matrix(const vector_view view, const vector_shape shape) {
+    const metal_packed_float3x3 scene = view.transform;
+    return simd_mul(
+        simd_matrix(simd_make_float3(scene.c0.x, scene.c0.y, scene.c0.z), simd_make_float3(scene.c1.x, scene.c1.y, scene.c1.z), simd_make_float3(scene.c2.x, scene.c2.y, scene.c2.z)),
+        simd_matrix(simd_make_float3(shape.transform.rows[0], 0.0F), simd_make_float3(shape.transform.rows[1], 0.0F), simd_make_float3(shape.transform.rows[2], 1.0F)));
+}
+
 static inline vector_tile_range vector_outline_tiles(const vector_view view, const vector_shape shape, const vector_stroke* const strokes) {
     const vector_stroke plain = {};
     const vector_stroke stroke = shape.stroke != vector_none ? strokes[shape.stroke] : plain;
     const float reach = vector_stroke_reach(stroke);
     const float grown = stroke.space == vector_width_space_path ? reach : 0.0F;
     const float margin = reach - grown;
-    const metal_packed_float3x3 scene = view.transform;
-    const simd_float3x3 matrix =
-        simd_mul(simd_matrix(simd_make_float3(scene.c0.x, scene.c0.y, scene.c0.z), simd_make_float3(scene.c1.x, scene.c1.y, scene.c1.z), simd_make_float3(scene.c2.x, scene.c2.y, scene.c2.z)),
-            simd_matrix(simd_make_float3(shape.transform.rows[0], 0.0F), simd_make_float3(shape.transform.rows[1], 0.0F), simd_make_float3(shape.transform.rows[2], 1.0F)));
+    const simd_float3x3 matrix = vector_shape_matrix(view, shape);
     const simd_float4 sides = shape.bounds + simd_make_float4(-grown, -grown, grown, grown);
     const simd_float4 x = matrix.columns[0].x * sides.xzxz + matrix.columns[1].x * sides.yyww + matrix.columns[2].x;
     const simd_float4 y = matrix.columns[0].y * sides.xzxz + matrix.columns[1].y * sides.yyww + matrix.columns[2].y;
@@ -293,6 +336,20 @@ static inline vector_tile_range vector_outline_tiles(const vector_view view, con
     return vector_tiles_between(first, seen ? last : first);
 }
 
+static inline uint32_t vector_dash_slices(const vector_view view, const vector_shape shape, const vector_stroke* const strokes, const float* const dashes) {
+    const vector_stroke plain = {};
+    const vector_stroke stroke = shape.stroke != vector_none ? strokes[shape.stroke] : plain;
+    const uint32_t entries = stroke.dash_count < vector_dash_limit ? stroke.dash_count : vector_dash_limit;
+    const uint32_t doubled = (entries & 1U) + 1U;
+    float period = 0.0F;
+    for (uint32_t index = 0U; index < entries; ++index) { period += (float)doubled * (dashes[stroke.first_dash + index] > 0.0F ? dashes[stroke.first_dash + index] : 0.0F); }
+    const float unit = stroke.space == vector_width_space_path ? 1.0F : __builtin_sqrtf(__builtin_fabsf(simd_determinant(vector_shape_matrix(view, shape))));
+    const float cycles = period > 0.0F ? (unit * shape.longest_curve + 2.0F * vector_stroke_reach(stroke)) / period + 4.0F : 0.0F;
+    const float count = cycles * 0.5F * (float)(entries * doubled);
+    const float slices = __builtin_ceilf((count < (float)vector_curve_dash_limit ? count : (float)vector_curve_dash_limit) / (float)vector_slice_dashes);
+    return slices > 1.0F ? (uint32_t)slices : 1U;
+}
+
 static inline bool vector_drawable(const vector_view view, const vector_storage storage) {
     return view.tile_size != 0U && view.shape_count <= vector_shape_limit && storage.curves <= vector_curve_limit && storage.mask_depth <= vector_mask_limit && storage.dash_count <= vector_dash_limit
            && simd_reduce_max(vector_tile_grid(view)) <= vector_grid_limit;
@@ -301,7 +358,7 @@ static inline bool vector_drawable(const vector_view view, const vector_storage 
 MEANING("Places the shape after the ones before it, whose storage is given, and returns the storage up to and with it. Hosts fold it over all shapes from an empty storage")
 
 static inline vector_storage vector_arranged(
-    const vector_view view, const vector_shape* const shapes, const vector_stroke* const strokes, vector_placement* const placements, const vector_storage before, const uint32_t index) {
+    const vector_view view, const vector_shape* const shapes, const vector_stroke* const strokes, const float* const dashes, vector_placement* const placements, const vector_storage before, const uint32_t index) {
     const vector_shape shape = shapes[index];
     const vector_tile_range outline = vector_outline_tiles(view, shape, strokes);
     const vector_tile_range topped = shape.over != vector_none ? vector_tiles_joined(outline, vector_outline_tiles(view, shapes[shape.over], strokes)) : outline;
@@ -309,6 +366,7 @@ static inline vector_storage vector_arranged(
     const uint32_t nested = shape.mask < index ? placements[shape.mask].mask_depth : vector_none;
     const uint32_t mask_depth = shape.mask == vector_none ? 0U : nested == vector_none ? vector_none : nested + 1U;
     const uint32_t dash_count = shape.stroke != vector_none ? strokes[shape.stroke].dash_count : 0U;
+    const uint32_t dash_slices = vector_dash_slices(view, shape, strokes, dashes);
     const vector_placement placement = {outline, shown, before.tiles + 1U, before.curves, mask_depth, 0U};
     const vector_storage after = {
         before.curves + shape.curve_count,
@@ -316,11 +374,41 @@ static inline vector_storage vector_arranged(
         before.references + (shape.drawn != 0U ? shown.extent.x * shown.extent.y : 0U),
         before.row_shapes + (shape.drawn != 0U ? shown.extent.y : 0U),
         before.mask_depth > mask_depth ? before.mask_depth : mask_depth,
-        before.dash_count > dash_count ? before.dash_count : dash_count
+        before.dash_count > dash_count ? before.dash_count : dash_count,
+        before.dash_slices > dash_slices ? before.dash_slices : dash_slices
     };
     placements[index] = placement;
     return after;
 }
+
+MEANING("Most drawn shapes one tile can hold. changes has a place for each corner of the tile grid, one more a side than there are tiles, and starts at 0")
+
+static inline uint32_t vector_deepest_tile(const vector_view view, const vector_shape* const shapes, const vector_placement* const placements, int32_t* const changes) {
+    const simd_uint2 grid = vector_tile_grid(view);
+    const uint32_t stride = grid.x + 1U;
+    int32_t most = 0;
+    for (uint32_t index = 0U; index < view.shape_count; ++index) {
+        const simd_uint2 first = placements[index].shown.first;
+        const simd_uint2 last = first + placements[index].shown.extent;
+        const int32_t drawn = shapes[index].drawn != 0U && placements[index].shown.extent.x > 0U ? 1 : 0;
+        changes[first.y * stride + first.x] += drawn;
+        changes[first.y * stride + last.x] -= drawn;
+        changes[last.y * stride + first.x] -= drawn;
+        changes[last.y * stride + last.x] += drawn;
+    }
+    for (uint32_t row = 0U; row < grid.y; ++row) {
+        for (uint32_t column = 0U; column < grid.x; ++column) {
+            const int32_t left = column > 0U ? changes[row * stride + column - 1U] : 0;
+            const int32_t above = row > 0U ? changes[(row - 1U) * stride + column] : 0;
+            const int32_t corner = column > 0U && row > 0U ? changes[(row - 1U) * stride + column - 1U] : 0;
+            changes[row * stride + column] += left + above - corner;
+            most = changes[row * stride + column] > most ? changes[row * stride + column] : most;
+        }
+    }
+    return (uint32_t)most;
+}
+
+static inline uint32_t vector_resolve_layers(const vector_resolve_kind kind) { return kind == vector_resolve_kind_plain ? 32U : kind == vector_resolve_kind_masked ? 8U : 1U; }
 
 #pragma clang unsafe_buffer_usage end
 

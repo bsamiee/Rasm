@@ -14,6 +14,7 @@ typedef struct material_fracture_walls {
 #ifdef __METAL_VERSION__
 
 #include "../../shading/noise.h"
+#include "../../shading/numerics/iteration.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -43,6 +44,35 @@ struct Wander {
     auto uneven(const int lane) const -> Unevenness { return {shift[lane] / deviation, seen}; }
 
     auto relief(const int lane) const -> Dual<3> { return {shift[lane], float3(rate[0][lane], rate[1][lane], rate[2][lane]), metal::float3x3(0.0F), 0.0F, 3.0F * unseen_slope}; }
+};
+
+template <uint Most>
+struct Ranking {
+    static constexpr constant uint lanes = 4U;
+    metal::array<float4, Most / lanes> orders;
+    metal::array<uint4, Most / lanes> visits;
+
+    Ranking() {
+        each([&](const uint group) { orders[group] = INFINITY; }, metal::make_integer_sequence<uint, Most / lanes>{});
+    }
+
+    auto order(const uint rank) const -> float { return orders[rank / lanes][rank % lanes]; }
+
+    auto visit(const uint rank) const -> uint { return visits[rank / lanes][rank % lanes]; }
+
+    auto met(const float order, const uint visit) const -> Ranking {
+        Ranking next;
+        each(
+            [&](const uint group) {
+                const float4 before(group > 0U ? orders[group - 1U].w : -INFINITY, orders[group].xyz);
+                const uint4 earlier(group > 0U ? visits[group - 1U].w : 0U, visits[group].xyz);
+                const bool4 kept = orders[group] <= order;
+                next.orders[group] = metal::select(metal::max(before, order), orders[group], kept);
+                next.visits[group] = metal::select(metal::select(uint4(visit), earlier, before > order), visits[group], kept);
+            },
+            metal::make_integer_sequence<uint, Most / lanes>{});
+        return next;
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

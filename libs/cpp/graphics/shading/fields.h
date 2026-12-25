@@ -399,20 +399,25 @@ static inline auto field_composed(const metal_field_instruction_parameters instr
     }
 }
 
-template <ushort... Slot>
-[[gnu::always_inline]] static inline auto field_sample(const device uchar* const instructions, const uint count, const float2 pixel, const metal::integer_sequence<ushort, Slot...>) -> Field_sample {
-    struct Stack {
-        const device uchar* record;
-        metal::array<Field_sample, sizeof...(Slot)> samples;
-    };
+template <typename Slots = metal::make_integer_sequence<ushort, metal_field_limit_stack>>
+struct Field_stack;
 
-    const auto stepped = [&](const uint, const Stack stack) {
-        const auto instruction = parameters_of<metal_field_instruction_parameters>(stack.record);
+template <ushort... Slot>
+struct Field_stack<metal::integer_sequence<ushort, Slot...>> {
+    const device uchar* record;
+    metal::array<Field_sample, sizeof...(Slot)> samples = {{(void(Slot), field_empty())...}};
+
+    [[gnu::always_inline]] auto stepped(const float2 pixel) const -> Field_stack {
+        const auto instruction = parameters_of<metal_field_instruction_parameters>(record);
         const ushort drop = ushort(int(instruction.code >= metal_distance_field_code_placed) + int(instruction.code >= metal_distance_field_code_union));
-        const Field_sample top = field_composed(instruction, pixel, stack.samples[0], stack.samples[1]);
-        return Stack{next_record(stack.record), {{(Slot == 0U ? top : Slot + drop <= sizeof...(Slot) ? stack.samples[Slot + drop - 1U] : field_empty())...}}};
-    };
-    return fold(Steps<metal_field_limit_instructions>(count), Stack{instructions, {{(void(Slot), field_empty())...}}}, stepped).samples[0];
+        const Field_sample top = field_composed(instruction, pixel, samples[0], samples[1]);
+        return {next_record(record), {{(Slot == 0U ? top : Slot + drop <= sizeof...(Slot) ? samples[Slot + drop - 1U] : field_empty())...}}};
+    }
+};
+
+template <typename Slots>
+[[gnu::always_inline]] static inline auto field_sample(const device uchar* const instructions, const uint count, const float2 pixel, const Slots) -> Field_sample {
+    return fold(Steps<metal_field_limit_instructions>(count), Field_stack<Slots>{instructions}, [&](const uint, const Field_stack<Slots> stack) { return stack.stepped(pixel); }).samples[0];
 }
 
 [[gnu::always_inline]] static inline auto field_sample(const device uchar* const instructions, const metal_field_program_parameters program, const float2 pixel) -> Field_sample {

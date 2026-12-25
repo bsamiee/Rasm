@@ -1,490 +1,292 @@
-"""Draws the patches of one job inside Blender: ours evaluated on the processor from the shaders' own source, a reference from its maps, each lit by the rigs and seen by the cameras the job states.
+"""Draws one patch inside Blender: a surface formed by the shader build beside the job, or the maps beside it, lit by the rigs and seen by the cameras of its views."""
 
-Blender runs this file with the packages it bundles, so it reads the job as plain JSON and shares no module with the product that wrote it.
-"""
-
-from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
-from functools import partial
-import json
 import math
-import os
 from pathlib import Path
-import sys
-from typing import Final, NotRequired, TypedDict
+from typing import Final
 
 import bpy
+from expression import Ok
 from mathutils import Vector
+import msgspec
 import numpy
 from numpy.typing import NDArray
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Plane = NDArray[numpy.float32]
-type Bake = Mapping[str, Plane]
-
-
-class Channel(TypedDict):
-    """One property of a texel as the listing of the processor build states it."""
-
-    name: str
-    property: int
-    lanes: int
-    derived: bool
-    least: NotRequired[float | None]
-    most: NotRequired[float | None]
-
-
-class Stage(TypedDict):
-    """One stage of a chain with the record it takes."""
-
-    stage: str
-    record: str
-
-
-class Lamp(TypedDict):
-    """One lamp by its angles in radians, its share of the light and its color temperature."""
-
-    elevation: float
-    azimuth: float
-    width: float
-    share: float
-    kelvin: float
-
-
-class Rig(TypedDict):
-    """One light: the share an even sky gives with its color temperature, lamps for the rest and a black flag."""
-
-    illuminance: float
-    sky: float
-    kelvin: float
-    lamps: list[Lamp]
-    flag: Lamp | None
-
-
-class Render(TypedDict):
-    """One picture of a patch."""
-
-    file: str
-    light: str
-    rig: Rig
-    mirrored: float | None
-    elevation: float
-    across: float
-    pixels: int
-    border: list[float] | None
-
-
-class Patch(TypedDict):
-    """One square of a surface, drawn from the chain or from the maps of a set."""
-
-    across: float
-    origin: list[float]
-    texels: int
-    maps: dict[str, str] | None
-    relief: float | None
-    planes: str | None
-    renders: list[Render]
-
-
-class Job(TypedDict):
-    """What one sandbox draws."""
-
-    library: str
-    channels: str
-    out: str
-    samples: int
-    steps: list[Stage]
-    patches: list[Patch]
-
-
-class Found(TypedDict):
-    """What drawing one patch found: the void causes of its bake and what a gray card showed under each light."""
-
-    faults: list[str]
-    cards: dict[str, float]
-
-
-class Step(ctypes.Structure):
-    """One stage as the processor build takes it: the function that forms a row of states and the record it reads."""
-
-    _fields_ = (("form", ctypes.c_void_p), ("record", ctypes.c_void_p))
-
+from rasm.mahak.grading import Channel, Form, Rig
+from rasm.mahak.patches import Facts, Job, Patch, Relief, Render
+from rasm.materials.surfaces.fields import SurfaceFields
+from rasm.materials.surfaces.outputs import install_surface
+from rasm.materials.texture_maps.channels import MapKind
+from rasm.materials.texture_maps.sets import DisplacementMap, Textured
+from rasm.nodes.expressions.terms import Term
+from rasm.nodes.trees.editing import emptied
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
+from rasm.records.faults import Outcome
+from rasm.textures.materials.listing import Listing, Plane
+from rasm.textures.materials.maps import MaterialMaps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-HERE: Final = Path(sys.argv[-1]).parent
-JOB: Final[Job] = json.loads(Path(sys.argv[-1]).read_text(encoding="utf-8"))
-OUT: Final = HERE / JOB["out"]
-GRID: Final = 1024
-TRUSTED: Final = 0.5
+VERTICES: Final = 1024
+DISTANCES: Final = (0.25e-3, 1e-3, 4e-3)
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Plate(msgspec.Struct, frozen=True):
+    """The shaders of one design built for the processor, with the listing of what a texel holds."""
+
+    library: ctypes.CDLL
+    listing: Listing
+
+    def formed(self, points: NDArray[numpy.float32], width: float, /) -> Plane:
+        """Evaluates the texel of `width` meters around each of `(count, 2)` points in meters, one row of lanes a point."""
+        texels = numpy.empty((len(points), ctypes.c_uint.in_dll(self.library, "texel_size").value // 4), numpy.float32)
+
+        def ranged(start: int, /) -> None:
+            part, into = points[start : start + VERTICES], texels[start : start + VERTICES]
+            self.library.texels_formed(part.ctypes.data_as(ctypes.c_void_p), len(part), ctypes.c_float(width), into.ctypes.data_as(ctypes.c_void_p))
+
+        with ThreadPoolExecutor() as pool:
+            tuple(pool.map(ranged, range(0, len(points), VERTICES)))
+        return texels
+
+    def baked(self, patch: Patch, /) -> MaterialMaps:
+        """Evaluates a patch, the top row first."""
+        width = patch.across / patch.texels
+        steps = (numpy.arange(patch.texels) + 0.5) * width
+        points = numpy.stack(numpy.meshgrid(patch.origin[0] + steps, patch.origin[1] + steps), -1).reshape(-1, 2).astype(numpy.float32)
+        lanes = self.formed(numpy.ascontiguousarray(points), width).reshape(patch.texels, patch.texels, -1)
+        return MaterialMaps.of(self.listing, ((name, lanes[..., channel.property : channel.property + channel.lanes]) for name, channel in self.listing.stored.items()))
+
+    def moved(self, patch: Patch, /) -> dict[str, float]:
+        """Measures what a closing camera changes: the mean color between texels of `DISTANCES`, in shares of it, and the lightness of a texel over 16 shifts of a sixteenth of its width."""
+        points = numpy.random.default_rng(1).random((64 * 64, 2), numpy.float32) * 4.0 + patch.origin
+        means = numpy.array([seen(self.formed(numpy.ascontiguousarray(points, numpy.float32), width)).mean(0) for width in DISTANCES])
+        width = patch.across / patch.texels
+        shifted = [xyz_to_oklab(seen(self.formed(numpy.ascontiguousarray(points + (shift * width / 16.0, 0.0), numpy.float32), width)) @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
+        return {"drift": float(numpy.ptp(means, 0).max() / max(float(means.mean()), 1e-4)), "flicker": float(numpy.std(shifted, 0).mean())}
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [BAKES]
+# --- [SURFACES]
 
 
-def baked(library: ctypes.CDLL, channels: list[Channel], steps: list[Stage], across: float, texels: int, origin: list[float], /) -> Bake:
-    """Evaluates a chain of stages over a square of `across` meters and returns each stored property by its name in the listing, lanes first and the top row first."""
-    stored = [channel for channel in channels if not channel["derived"]]
-    count = -(-max(channel["property"] + channel["lanes"] for channel in stored) // 4)
-
-    def record(step: Stage, /) -> int:
-        names = (f"{step['stage']}_{step['record']}", f"material_{step['record']}", step["record"])
-        match next(filter(partial(hasattr, library), names), None):
-            case None:
-                raise LookupError(f"The build holds no record {step['record']} of {step['stage']}, so its presets did not compile")
-            case named:
-                return ctypes.addressof(ctypes.c_char.in_dll(library, named))
-
-    chain = (Step * len(steps))(*(Step(ctypes.cast(getattr(library, f"formed_{step['stage']}"), ctypes.c_void_p).value, record(step)) for step in steps))
-    rows = numpy.empty((count, texels, texels, 4), numpy.float32)
-    corner, size = (ctypes.c_float * 2)(*origin), ctypes.c_uint.in_dll(library, "plate_state_size").value
-
-    def drawn(y: int, /) -> None:
-        states = ctypes.create_string_buffer(size * texels + 64)
-        library.plate_row(chain, len(steps), corner, ctypes.c_float(across / texels), texels, y, ctypes.c_void_p((ctypes.addressof(states) + 63) & ~63), rows.ctypes.data_as(ctypes.c_void_p))
-
-    with ThreadPoolExecutor(os.cpu_count()) as pool:
-        for y in range(texels):
-            pool.submit(drawn, y)
-    lanes = rows.transpose(0, 3, 1, 2).reshape(4 * count, texels, texels)
-    return {channel["name"]: lanes[channel["property"] : channel["property"] + channel["lanes"]] for channel in stored}
+def seen(lanes: Plane, /) -> Plane:
+    """Color a texel shows: its body by its weight, or its conductor where it is metal."""
+    metal = lanes[..., 7:8]
+    return numpy.asarray((1.0 - metal) * lanes[..., :3] * lanes[..., 3:4] + metal * lanes[..., 4:7], numpy.float32)
 
 
-def seen(held: Bake, /) -> Plane:
-    """Color a surface shows: its body by its weight, or its conductor where it is metal."""
-    metal = held["metalness"][0]
-    return numpy.asarray((1 - metal) * held["base"][:3] * held["base"][3] + metal * held["conductor"][:3], numpy.float32)
+def colored(maps: MaterialMaps, /) -> Plane:
+    """Color each texel of a bake shows, one texel where it is the same everywhere."""
+    return seen(numpy.concatenate(numpy.broadcast_arrays(maps["base_color"], maps["conductor"]), -1))
 
 
-def faults(channels: list[Channel], held: Bake, /) -> list[str]:
+def faults(maps: MaterialMaps, /) -> tuple[str, ...]:
     """Names what makes a bake void: values that are not finite or leave the limits of their listing, a black surface, or one flat color without relief."""
-    limited = [(channel, held[channel["name"]]) for channel in channels if channel["name"] in held]
-    light = numpy.tensordot((0.2126, 0.7152, 0.0722), seen(held), 1)
+    listed = maps.listing.channels
 
-    def low(channel: Channel, /) -> float:
-        return -math.inf if channel.get("least") is None else float(channel.get("least") or 0.0)
+    def refused(name: str, plane: Plane, /) -> str | None:
+        least, most = (math.copysign(math.inf, sign) if bound is None else bound for bound, sign in ((listed[name].least, -1.0), (listed[name].most, 1.0)))
+        low, high = float(plane.min()), float(plane.max())
+        return None if least - 1e-5 <= low <= high <= most + 1e-5 else f"{name} runs from {low:.4g} to {high:.4g}, outside {least:g} to {most:g}"
 
-    def high(channel: Channel, /) -> float:
-        return math.inf if channel.get("most") is None else float(channel.get("most") or 0.0)
-
-    dark = bool(light.mean() < 0.004 and held["transmission"][3].max() == 0 and held["subsurface"][3].max() == 0)
-    level = bool(light.std() < 1e-4 and numpy.ptp(held["coat_height"]) < 1e-7)
-    return [
-        *(f"{channel['name']}: {int((~numpy.isfinite(values)).sum())} values are not finite" for channel, values in limited if not numpy.isfinite(values).all()),
-        *(
-            f"{channel['name']}: {float(values.min()):.4g} to {float(values.max()):.4g} leaves {low(channel)} to {high(channel)}"
-            for channel, values in limited
-            if numpy.isfinite(values).all() and (float(values.min()) < low(channel) - 1e-5 or float(values.max()) > high(channel) + 1e-5)
-        ),
-        *(f"black: mean reflectance {light.mean():.4f}" for _ in range(dark)),
-        *(f"flat: one color {light.mean():.3f} and {1e6 * numpy.ptp(held['coat_height']):.2f} um of relief" for _ in range(level)),
-    ]
+    color = colored(maps)
+    clear = any(float(maps[name][..., 3].max()) > 0.0 for name in ("transmission_color", "subsurface_color"))
+    return tuple(
+        filter(
+            None,
+            (
+                *(refused(name, plane) for name, plane in maps.values.items()),
+                f"black, with a mean reflectance of {color.mean():.4f}" if color.mean() < 0.004 and not clear else None,
+                "flat, one color without relief" if not {"base_color", "conductor", "height", "coat_height"} & maps.varying.keys() else None,
+            ),
+        )
+    )
 
 
-def planes(held: Bake, /) -> Mapping[str, Plane]:
-    """Linear color, roughness and height in meters of a bake."""
-    return {"color": seen(held).transpose(1, 2, 0), "roughness": held["roughness"][0], "height": held["coat_height"][0]}
+def installed(surface: Term, displacement: Term | None, /) -> Outcome[bpy.types.Material]:
+    """Makes a material of a shader and the relief that moves the mesh and shades what the mesh cannot hold."""
+    return emptied(bpy.data.materials.new(__name__)).bind(lambda held: install_surface(held, surface, __name__, displacement=displacement, method="BOTH"))
 
 
-# --- [MATERIALS]
+def formed(plate: Plate, patch: Patch, /) -> tuple[Outcome[bpy.types.Material], dict[Channel, Plane], Facts]:
+    """Bakes a patch into a material, with its color, roughness and height in meters and what makes it void."""
+    maps = plate.baked(patch)
+    terms = SurfaceFields.from_maps(maps, uv_map="UVMap", name="plate").outputs(1.0)
+    shown = {Channel.COLOR: colored(maps), Channel.ROUGHNESS: maps["specular_roughness"], Channel.HEIGHT: maps["coat_height"]}
+    planes = {channel: numpy.broadcast_to(plane, (patch.texels, patch.texels, plane.shape[-1])).squeeze() for channel, plane in shown.items()}
+    return installed(terms["surface"], terms["displacement"]), planes, Facts(faults=faults(maps), motion=plate.moved(patch))
 
 
-def picture(name: str, values: Plane, /) -> bpy.types.Image:
-    """Makes a float image of data from planes with the top row first."""
-    image = bpy.data.images.new(name, values.shape[1], values.shape[0], alpha=True, float_buffer=True, is_data=True)
-    image.alpha_mode = "CHANNEL_PACKED"
-    image.pixels.foreach_set(numpy.ascontiguousarray(values[::-1], numpy.float32).ravel())
-    return image
+def photographed(folder: Path, relief: Relief, /) -> tuple[Outcome[bpy.types.Material], dict[Channel, Plane], Facts]:
+    """Builds the material of the maps in a folder, with the planes those maps hold."""
 
+    def loaded(kind: MapKind, textured: Textured, /) -> Plane | None:
+        if kind not in textured.maps:
+            return None
+        image = bpy.data.images.load(textured.maps[kind], check_existing=True)
+        values = numpy.empty(image.size[0] * image.size[1] * image.channels, numpy.float32)
+        image.pixels.foreach_get(values)
+        return values.reshape(image.size[1], image.size[0], image.channels)[::-1]
 
-def surface(held: Bake, /) -> bpy.types.Material:
-    """Builds the OpenPBR material of a bake, each varying property a texture and each constant one a value."""
-    metal, moment, one = held["metalness"][0], held["anisotropy"], numpy.ones_like(held["metalness"][0])
-    stretch = numpy.clip(numpy.hypot(*moment), 0.0, 0.9999)
-    turn = 0.5 * numpy.arctan2(moment[1], moment[0])
-    rough: Callable[[str, str], Plane] = lambda gloss, hidden: numpy.clip(numpy.maximum(held[gloss][0], 0) ** 4 + held[hidden][0], 0, 1) ** 0.25
-    reach = max(float(held["subsurface_radius"][:3].max()), 1e-9)
-    slope, outer, height = held["slope"], held["coat_slope"], held["coat_height"][0]
-    colors = {
-        "Base Color": seen(held),
-        "Specular Color": (1 - metal) * held["specular"][:3] + metal * held["edge_tint"],
-        "Transmission Color": held["transmission"][:3],
-        "Transmission Scatter": -held["scattering"][:3] * numpy.log(numpy.maximum(held["transmission"][:3], 1e-30)),
-        "Subsurface Color": held["subsurface"][:3],
-        "Subsurface Radius Scale": held["subsurface_radius"][:3] / reach,
-        "Coat Color": held["coat"][:3],
-        "Fuzz Color": held["fuzz"][:3],
-        "Emission Color": held["emission"][:3],
-    }
-    values = {
-        "Base Metalness": metal,
-        "Base Diffuse Roughness": held["diffuse_roughness"][0],
-        "Specular Weight": held["specular"][3],
-        "Specular Roughness": rough("roughness", "slope_variance"),
-        "Specular Roughness Anisotropy": 1 - numpy.sqrt((1 - stretch) / (1 + stretch)),
-        "Specular IOR": held["ior"][0],
-        "Geometry Opacity": held["opacity"][0],
-        "Transmission Weight": held["transmission"][3],
-        "Transmission Scatter Anisotropy": held["scattering"][3],
-        "Transmission Depth": held["transmission_depth"][0],
-        "Subsurface Weight": held["subsurface"][3],
-        "Subsurface Scatter Anisotropy": held["subsurface_radius"][3],
-        "Coat Weight": held["coat"][3],
-        "Coat Roughness": rough("coat_roughness", "coat_slope_variance"),
-        "Coat IOR": held["coat_ior"][0],
-        "Fuzz Roughness": held["fuzz_roughness"][0],
-        "Fuzz Weight": held["fuzz"][3],
-        "Thin Film Weight": held["film_weight"][0],
-        "Thin Film Thickness": held["film_thickness"][0],
-        "Thin Film IOR": held["film_ior"][0],
-        "Emission Luminance": held["emission"][3],
-    }
-    material = bpy.data.materials.new("surface")
-    tree = material.node_tree
-    tree.nodes.clear()
-    shader, output = tree.nodes.new("ShaderNodeBsdfOpenPBR"), tree.nodes.new("ShaderNodeOutputMaterial")
-    tree.links.new(shader.outputs[0], output.inputs["Surface"])
-    shader.inputs["Subsurface Radius"].default_value = reach
+    def built(held: tuple[Textured, tuple[Path, ...]], /) -> tuple[Outcome[bpy.types.Material], dict[Channel, Plane], Facts]:
+        textured = msgspec.structs.replace(held[0], displacement=DisplacementMap(scale=relief.meters, midlevel=relief.datum) if relief.meters > 0.0 else None)
+        color, rough, gloss, height = (loaded(kind, textured) for kind in (MapKind.BASE_COLOR, MapKind.ROUGHNESS, MapKind.GLOSS, MapKind.DISPLACEMENT))
+        planes = {
+            Channel.COLOR: None if color is None else numpy.where(color[..., :3] <= 0.04045, color[..., :3] / 12.92, ((color[..., :3] + 0.055) / 1.055) ** 2.4),
+            Channel.ROUGHNESS: rough[..., 0] if rough is not None else 1.0 - gloss[..., 0] if gloss is not None else None,
+            Channel.HEIGHT: None if height is None else relief.meters * height[..., 0],
+        }
+        return installed(*textured.shader()), {channel: plane for channel, plane in planes.items() if plane is not None}, Facts()
 
-    def texture(name: str, lanes: tuple[Plane, ...] | Plane, /) -> bpy.types.NodeSocket:
-        node = tree.nodes.new("ShaderNodeTexImage")
-        node.image, node.extension = picture(name, numpy.stack((*lanes, one), 2)), "EXTEND"
-        return node.outputs["Color"]
-
-    varying = [(name, plane) for name, plane in values.items() if numpy.ptp(plane) > 1e-9]
-    for name, plane in values.items():
-        if numpy.ptp(plane) <= 1e-9:
-            shader.inputs[name].default_value = float(plane.flat[0])
-    for at in range(0, len(varying), 3):
-        group = varying[at : at + 3]
-        split = tree.nodes.new("ShaderNodeSeparateColor")
-        tree.links.new(texture(group[0][0], tuple(group[channel][1] if channel < len(group) else 0 * one for channel in range(3))), split.inputs[0])
-        for channel, (name, _) in enumerate(group):
-            tree.links.new(split.outputs[channel], shader.inputs[name])
-    for name, color in colors.items():
-        if numpy.ptp(color.reshape(3, -1), axis=1).max() <= 1e-9:
-            shader.inputs[name].default_value = (*map(float, color[:, 0, 0]), 1.0)
-        else:
-            tree.links.new(texture(name, color), shader.inputs[name])
-    if stretch.max() > 0:
-        tree.links.new(texture("tangent", (numpy.cos(turn), -numpy.sin(turn), 0 * turn)), shader.inputs["Geometry Tangent"])
-    if numpy.abs(slope - outer).max() > 1e-5:
-        facing = numpy.stack((-slope[0], slope[1], one))
-        tree.links.new(texture("facing", facing / numpy.linalg.norm(facing, axis=0)), shader.inputs["Geometry Normal"])
-    low, high = float(height.min()), float(height.max())
-    if high > low:
-        node = tree.nodes.new("ShaderNodeTexImage")
-        node.image, node.extension = picture("height", numpy.stack((*([(height - low) / (high - low)] * 3), one), 2)), "EXTEND"
-        shift = tree.nodes.new("ShaderNodeDisplacement")
-        shift.inputs["Scale"].default_value, shift.inputs["Midlevel"].default_value = high - low, 1.0
-        tree.links.new(node.outputs["Color"], shift.inputs["Height"])
-        tree.links.new(shift.outputs[0], output.inputs["Displacement"])
-        material.displacement_method = "BOTH"
-    return material
-
-
-def loaded(path: Path, /) -> Plane:
-    """Reads an image as rows of red, green, blue and alpha with the top row first."""
-    image = bpy.data.images.load(str(path), check_existing=False)
-    values = numpy.empty(image.size[0] * image.size[1] * 4, numpy.float32)
-    image.pixels.foreach_get(values)
-    held = values.reshape(image.size[1], image.size[0], 4)[::-1]
-    bpy.data.images.remove(image)
-    return held
-
-
-def relief_of(maps: Mapping[str, Path], across: float, stated: float | None, /) -> tuple[float, float]:
-    """Height in meters of the full range of a height map, as its set states it or as its normal map implies, and the level most of it lies under.
-
-    A height map whose slopes agree with the normal map below `TRUSTED` gives false relief, and the set is drawn without displacement.
-
-    Returns:
-        Meters the full range of the height map stands for, 0 for false relief, and the level between 0 and 1 the surface lies under.
-    """
-    if not (maps.get("height") and maps.get("normal")):
-        return stated or 0.0, 1.0
-    height, normal = (loaded(maps[key]) for key in ("height", "normal"))
-    side = min(*height.shape[:2], *normal.shape[:2])
-    level, facing = height[:side, :side, 0], 2 * normal[:side, :side, :2] - 1
-    inside, step = (slice(1, -1), slice(1, -1)), 2 * across / side
-    rise = numpy.stack([(numpy.roll(level, -1, 1) - numpy.roll(level, 1, 1))[inside] / step, (numpy.roll(level, 1, 0) - numpy.roll(level, -1, 0))[inside] / step])
-    lean = -facing[inside].transpose(2, 0, 1) / numpy.sqrt(numpy.maximum(1 - (facing[inside] ** 2).sum(2), 0.04))
-    agreement = float((rise * lean).sum() / max(float(numpy.sqrt((rise**2).sum() * (lean**2).sum())), 1e-30))
-    relief = stated or float((rise * lean).sum() / max(float((rise**2).sum()), 1e-30))
-    return (relief if agreement > TRUSTED else 0.0), float(numpy.percentile(level, 99.8))
-
-
-def photographed(maps: Mapping[str, Path], across: float, stated: float | None, /) -> bpy.types.Material:
-    """Builds the material of a set of maps."""
-    relief, datum = relief_of(maps, across, stated)
-    material = bpy.data.materials.new("reference")
-    tree = material.node_tree
-    shader = next(node for node in tree.nodes if node.type == "BSDF_PRINCIPLED")
-    output = next(node for node in tree.nodes if node.type == "OUTPUT_MATERIAL")
-
-    def texture(key: str, space: str, /) -> bpy.types.NodeSocket:
-        node = tree.nodes.new("ShaderNodeTexImage")
-        node.image = bpy.data.images.load(str(maps[key]))
-        node.image.colorspace_settings.name, node.interpolation, node.extension = space, "Cubic", "EXTEND"
-        return node.outputs["Color"]
-
-    if maps.get("base"):
-        tree.links.new(texture("base", "sRGB"), shader.inputs["Base Color"])
-    if maps.get("rough"):
-        tree.links.new(texture("rough", "Non-Color"), shader.inputs["Roughness"])
-    elif maps.get("gloss"):
-        node = tree.nodes.new("ShaderNodeInvert")
-        tree.links.new(texture("gloss", "Non-Color"), node.inputs["Color"])
-        tree.links.new(node.outputs[0], shader.inputs["Roughness"])
-    if maps.get("metal"):
-        tree.links.new(texture("metal", "Non-Color"), shader.inputs["Metallic"])
-    if maps.get("height") and relief > 0:
-        shift = tree.nodes.new("ShaderNodeDisplacement")
-        shift.inputs["Scale"].default_value, shift.inputs["Midlevel"].default_value = relief, datum
-        tree.links.new(texture("height", "Non-Color"), shift.inputs["Height"])
-        tree.links.new(shift.outputs[0], output.inputs["Displacement"])
-        material.displacement_method = "DISPLACEMENT" if maps.get("normal") else "BOTH"
-    if maps.get("normal"):
-        node = tree.nodes.new("ShaderNodeNormalMap")
-        tree.links.new(texture("normal", "Non-Color"), node.inputs["Color"])
-        tree.links.new(node.outputs[0], shader.inputs["Normal"])
-    return material
+    return Textured.from_paths(sorted(folder.iterdir())).map(built).default_with(lambda faults: (Ok(bpy.data.materials.new("none")), {}, Facts(faults=tuple(fault.message for fault in faults))))
 
 
 # --- [SCENE]
 
 
-def staged(across: float, /) -> bpy.types.Object:
-    """Opens an empty scene holding one panel of `across` meters, drawn by Cycles on the processor through the plain sRGB curve without a denoiser."""
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    scene = bpy.context.scene
-    bpy.ops.mesh.primitive_grid_add(x_subdivisions=GRID, y_subdivisions=GRID, size=across, calc_uvs=True)
-    panel = bpy.context.object
-    panel.data.shade_smooth()
-    scene.world = bpy.data.worlds.new("room")
-    render = scene.render
-    render.engine, scene.cycles.device, scene.cycles.samples, scene.cycles.use_denoising = "CYCLES", "CPU", JOB["samples"], False
-    scene.display_settings.display_device = "sRGB"
-    scene.view_settings.view_transform, scene.view_settings.look, scene.view_settings.exposure, scene.view_settings.gamma = "Standard", "None", 0.0, 1.0
-    render.image_settings.file_format, render.image_settings.color_mode = "PNG", "RGB"
-    render.use_persistent_data = True
-    return panel
+def panel(patch: Patch, /) -> bpy.types.Object:
+    """Adds the patch as a grid in the plane, facing up with its top row away from the camera."""
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=VERTICES, y_subdivisions=VERTICES, size=patch.across, calc_uvs=True)
+    held = bpy.context.object
+    held.data.shade_smooth()
+    return held
+
+
+def solid(patch: Patch, /) -> bpy.types.Object:
+    """Adds the patch as a slab half as wide with a closed bottom, the surface running over its rounded rim and down sides a break left uneven."""
+    held = panel(patch)
+    points = numpy.empty((len(held.data.vertices), 3), numpy.float32)
+    held.data.vertices.foreach_get("co", points.ravel())
+    plane, half, radius = points[:, :2], 0.25 * patch.across, 0.02 * patch.across
+    waves, turns = numpy.arange(1, 25), numpy.random.default_rng(1).uniform(0.0, math.tau, (2, 2, 24))
+
+    def broken(axis: int, /) -> NDArray[numpy.float64]:
+        along, side = plane[:, 1 - axis] / half, (plane[:, axis] > 0.0).astype(int)
+        return half * (1.0 - 0.03 * numpy.abs(numpy.sin(numpy.multiply.outer(along, waves) + turns[axis, side]) / waves**0.8).sum(-1) / 2.0)
+
+    edge = numpy.stack([broken(0), broken(1)], -1)
+    past = numpy.maximum(numpy.abs(plane) - (edge - radius), 0.0)
+    bend = numpy.minimum(past / radius, math.pi / 2.0)
+    down = radius * (1.0 - numpy.cos(bend)) + numpy.maximum(past - radius * math.pi / 2.0, 0.0)
+    points[:, :2] = numpy.sign(plane) * (numpy.minimum(numpy.abs(plane), edge - radius) + radius * numpy.sin(bend))
+    points[:, 2] = -numpy.minimum(down.max(-1), 0.2 * patch.across)
+    held.data.vertices.foreach_set("co", points.ravel())
+    held.data.update()
+    with bpy.context.temp_override(active_object=held, object=held, selected_editable_objects=[held]):
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.mesh.remove_doubles(threshold=1e-4 * patch.across)
+        bpy.ops.mesh.select_all(action="DESELECT")
+        bpy.ops.mesh.select_non_manifold()
+        bpy.ops.mesh.edge_face_add()
+        bpy.ops.object.mode_set(mode="OBJECT")
+    return held
 
 
 def toward(elevation: float, azimuth: float, /) -> Vector:
-    """Direction from the middle of the panel toward a point at an elevation above its plane and a turn around it."""
+    """Direction from the middle of the patch toward a point at an elevation above its plane and a turn around it."""
     return Vector((math.cos(elevation) * math.cos(azimuth), math.cos(elevation) * math.sin(azimuth), math.sin(elevation)))
 
 
-def lit(rig: Rig, across: float, mirrored: float | None, /) -> None:
-    """Replaces the lights of the scene by one rig, scaled so every rig puts the same light on a card facing up.
+def lit(scene: bpy.types.Scene, rig: Rig, render: Render, /) -> None:
+    """Replaces the lamps and the sky of the scene by one rig, scaled so every rig puts the same light on a card facing up.
 
-    Lamps are suns of the angle each spans, which light the whole panel alike. `mirrored` gives the height at which the first lamp mirrors into the camera.
+    Lamps are suns of the angle each spans, which light the whole patch alike and turn with a film.
+    The first stands where the plane mirrors it into the camera in a view that asks for it.
     """
-    scene = bpy.context.scene
-    for held in [item for item in scene.objects if item.type == "LIGHT" or item.name.startswith("flag")]:
-        bpy.data.objects.remove(held)
-    tree = scene.world.node_tree
-    background = next(node for node in tree.nodes if node.type == "BACKGROUND")
-    tint = tree.nodes.get("tint") or tree.nodes.new("ShaderNodeBlackbody")
-    tint.name = "tint"
-    tint.inputs[0].default_value = rig["kelvin"]
-    tree.links.new(tint.outputs[0], background.inputs[0])
-    background.inputs[1].default_value = rig["sky"]
-    for at, lamp in enumerate(rig["lamps"]):
-        elevation, azimuth = (mirrored, math.pi / 2) if at == 0 and mirrored is not None else (lamp["elevation"], lamp["azimuth"])
+    bpy.data.batch_remove([held for held in scene.collection.all_objects if held.type == "LIGHT" or held.name.startswith("flag")])
+    world = scene.world or bpy.data.worlds.new("sky")
+    scene.world, tree = world, world.node_tree
+    tree.nodes.clear()
+    tint, sky, output = (tree.nodes.new(kind) for kind in ("ShaderNodeBlackbody", "ShaderNodeBackground", "ShaderNodeOutputWorld"))
+    tint.inputs[0].default_value, sky.inputs[1].default_value = rig.kelvin, rig.sky
+    tree.links.new(tint.outputs[0], sky.inputs[0])
+    tree.links.new(sky.outputs[0], output.inputs[0])
+    shot, turn = render.shot, render.shot.turn * (render.frame.time or 0.0) / (render.shot.seconds or 1.0)
+    for at, lamp in enumerate(rig.lamps):
+        elevation, azimuth = (shot.elevation, math.pi / 2.0) if at == 0 and shot.mirrored else (lamp.elevation, lamp.azimuth + turn)
         sun = bpy.data.lights.new("lamp", "SUN")
-        sun.energy, sun.angle = lamp["share"] * math.pi / max(math.sin(elevation), 0.05), lamp["width"]
-        sun.use_temperature, sun.temperature = True, lamp["kelvin"]
+        sun.energy, sun.angle, sun.use_temperature, sun.temperature = lamp.share * math.pi / max(math.sin(elevation), 0.05), lamp.width, True, lamp.kelvin
         held = bpy.data.objects.new("lamp", sun)
-        held.rotation_euler = (-toward(elevation, azimuth)).to_track_quat("-Z", "Y").to_euler()
+        held.rotation_euler = toward(elevation, azimuth).to_track_quat("Z", "Y").to_euler()
         scene.collection.objects.link(held)
-    if rig.get("flag"):
-        flag, away = rig["flag"], 2.0 * across
-        bpy.ops.mesh.primitive_plane_add(size=2.0 * away * math.tan(flag["width"] / 2), location=away * toward(flag["elevation"], flag["azimuth"]))
-        card = bpy.context.object
-        card.name, card.rotation_euler = "flag", toward(flag["elevation"], flag["azimuth"]).to_track_quat("Z", "Y").to_euler()
-        card.data.materials.append(shade("black", 0.0))
+    if rig.flag is not None:
+        facing, away = toward(rig.flag.elevation, rig.flag.azimuth), 2.0 * render.across
+        bpy.ops.mesh.primitive_plane_add(size=2.0 * away * math.tan(rig.flag.width / 2.0), location=away * facing, rotation=facing.to_track_quat("Z", "Y").to_euler())
+        card, black = bpy.context.object, bpy.data.materials.new("black")
+        card.name = "flag"
+        emptied(black)
+        card.data.materials.append(black)
 
 
-def shade(name: str, level: float, /) -> bpy.types.Material:
-    """Makes a matte gray material of one level."""
-    material = bpy.data.materials.new(name)
-    shader = next(node for node in material.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
-    shader.inputs["Base Color"].default_value, shader.inputs["Roughness"].default_value = (level, level, level, 1.0), 1.0
-    shader.inputs["Specular IOR Level"].default_value = 0.0
-    return material
-
-
-def shot(elevation: float, across: float, pixels: int, border: list[float] | None, path: Path, /) -> None:
-    """Renders the panel from a camera in front of it or `elevation` above its plane, whole or the part `border` names, into a file."""
-    scene = bpy.context.scene
-    for held in [item for item in scene.objects if item.type == "CAMERA"]:
-        bpy.data.objects.remove(held)
-    camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
-    away = 3.0 * across
-    camera.location = away * toward(elevation, -math.pi / 2)
-    camera.rotation_euler = (-camera.location).to_track_quat("-Z", "Y").to_euler()
-    if elevation >= math.pi / 2 - 1e-6:
-        camera.data.type, camera.data.ortho_scale = "ORTHO", across
-    else:
-        camera.data.sensor_fit, camera.data.angle = "HORIZONTAL", 2.0 * math.atan(0.5 * across / away)
-    camera.data.clip_start, camera.data.clip_end = 0.01 * across, 100.0 * across
-    scene.collection.objects.link(camera)
-    scene.camera = camera
-    render = scene.render
-    render.resolution_x = render.resolution_y = pixels
-    render.use_border = render.use_crop_to_border = border is not None
-    if border is not None:
-        render.border_min_x, render.border_min_y, render.border_max_x, render.border_max_y = border
-    render.filepath = str(path)
+def shot(scene: bpy.types.Scene, render: Render, path: Path, /) -> None:
+    """Traces one frame from a camera straight above the patch or `elevation` above its plane."""
+    camera = scene.camera or bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
+    if scene.camera is None:
+        scene.collection.objects.link(camera)
+        scene.camera = camera
+    elevation, away = render.shot.elevation, 3.0 * render.across
+    camera.location = away * toward(elevation, -math.pi / 2.0)
+    camera.rotation_euler = camera.location.to_track_quat("Z", "Y").to_euler()
+    camera.data.type = "ORTHO" if elevation >= math.pi / 2.0 else "PERSP"
+    camera.data.ortho_scale, camera.data.angle = render.across, 2.0 * math.atan(0.5 * render.across / away)
+    camera.data.clip_start, camera.data.clip_end = 0.01 * render.across, 100.0 * render.across
+    frame, (left, low, side) = scene.render, render.window
+    frame.resolution_x = frame.resolution_y = render.pixels
+    frame.use_border = frame.use_crop_to_border = side < 1.0
+    frame.border_min_x, frame.border_max_x, frame.border_min_y, frame.border_max_y = left, left + side, low, low + side
+    scene.cycles.samples, frame.filepath = render.samples, str(path)
     bpy.ops.render.render(write_still=True)
 
 
-def card(panel: bpy.types.Object, rig: Rig, across: float, mirrored: float | None, /) -> float:
-    """Reads what an 18 percent gray card facing up shows under a rig, which every picture of one kit must agree on."""
-    drawn = panel.data.materials[0]
-    panel.data.materials[0] = shade("card", 0.18)
-    lit(rig, across, mirrored)
-    shot(math.pi / 2, 0.25 * across, 16, None, OUT / "card.png")
-    panel.data.materials[0] = drawn
-    seen = float(loaded(OUT / "card.png")[..., :3].mean())
-    (OUT / "card.png").unlink()
-    return seen
+def mapped(channel: Channel, plane: Plane, path: Path, /) -> None:
+    """Writes one plane as a picture: color through the sRGB curve, roughness as it is and height from its lowest to its highest."""
+    low, high = numpy.percentile(plane, (0.5, 99.5)) if channel is Channel.HEIGHT else (0.0, 1.0)
+    shown = numpy.clip((plane - low) / max(float(high - low), 1e-12), 0.0, 1.0)
+    rgb = srgb_oetf(shown) if channel is Channel.COLOR else numpy.repeat(shown[..., None], 3, -1)
+    image = bpy.data.images.new(channel, plane.shape[1], plane.shape[0], is_data=True)
+    image.pixels.foreach_set(numpy.dstack((rgb, numpy.ones(plane.shape[:2])))[::-1].astype(numpy.float32).ravel())
+    image.file_format = "PNG"
+    image.save(filepath=str(path))
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
-def drawn(library: ctypes.CDLL | None, channels: list[Channel], patch: Patch, /) -> Found:
-    """Draws one patch in each of its renders and returns what it found: faults of the bake and the gray card under each light."""
-    held = baked(library, channels, JOB["steps"], patch["across"], patch["texels"], patch["origin"]) if patch["maps"] is None else None
-    found = [] if held is None else faults(channels, held)
-    if held is not None and patch.get("planes"):
-        numpy.savez_compressed(OUT / patch["planes"], **planes(held))
-    if held is not None and not all(numpy.isfinite(values).all() for values in held.values()):
-        return {"faults": found, "cards": {}}
-    maps = {kind: HERE / name for kind, name in (patch["maps"] or {}).items()}
-    panel = staged(patch["across"])
-    panel.data.materials.append(surface(held) if held is not None else photographed(maps, patch["across"], patch.get("relief")))
-    cards = {}
-    for render in patch["renders"]:
-        cards.setdefault(render["light"], card(panel, render["rig"], patch["across"], render.get("mirrored")))
-        lit(render["rig"], patch["across"], render.get("mirrored"))
-        shot(render["elevation"], render["across"], render["pixels"], render.get("border"), OUT / render["file"])
-        sys.stdout.write(f"DRAWN {render['file']}\n")
-        sys.stdout.flush()
-    return {"faults": found, "cards": cards}
+def drawn(folder: str, /) -> None:
+    """Draws the patch of the job in a folder, and writes its planes and what it found beside the pictures."""
+    here, out = Path(folder), Path(folder, "out")
+    out.mkdir()
+    job = msgspec.json.decode(here.joinpath("job.json").read_bytes(), type=Job)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.engine, scene.cycles.device, scene.cycles.use_denoising, scene.render.use_persistent_data = "CYCLES", "CPU", False, True
+    scene.display_settings.display_device, scene.view_settings.view_transform = "sRGB", "Standard"
+    scene.render.image_settings.file_format, scene.render.image_settings.color_mode = "PNG", "RGB"
+    material, planes, facts = (
+        photographed(here / "maps", job.relief)
+        if job.relief is not None
+        else formed(Plate(ctypes.CDLL(str(here / "plate.so")), msgspec.json.decode(here.joinpath("channels.json").read_bytes(), type=Listing)), job.patch)
+    )
+    held = (panel if job.patch.form is Form.PANEL else solid)(job.patch)
+    held.data.materials.append(material.default_value(None))
+    if job.patch.renders[0].frame.view is None:
+        numpy.savez_compressed(out / "planes.npz", **{channel.value: plane for channel, plane in planes.items()})
+    out.joinpath("facts.json").write_bytes(msgspec.json.encode(facts))
+    for render in job.patch.renders:
+        frame = render.frame
+        if frame.channel is not None:
+            mapped(frame.channel, planes[frame.channel], out / frame.file)
+        elif frame.light is not None:
+            lit(scene, frame.light.rig, render)
+            shot(scene, render, out / frame.file)
 
 
-def main() -> None:
-    """Draws every patch of the job and writes what it found beside the pictures."""
-    OUT.mkdir(parents=True, exist_ok=True)
-    library, channels = (ctypes.CDLL(str(Path(JOB["library"]).resolve())), json.loads(Path(JOB["channels"]).read_text(encoding="utf-8"))["channels"]) if JOB["steps"] else (None, [])
-    (OUT / "facts.json").write_text(json.dumps({"blender": bpy.app.build_hash.decode(), "patches": [drawn(library, channels, patch) for patch in JOB["patches"]]}), encoding="utf-8")
+# --- [EXPORTS] --------------------------------------------------------------------------
 
-
-main()
+__all__ = ["drawn"]

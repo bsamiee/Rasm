@@ -1,4 +1,4 @@
 [
-    { "name": "lava-ambientcg-lava-004", "title": "Lava 004_ambientCG", "width": null, "chain": "material_lava/molten" },
-    { "name": "lava-ambientcg-lava-005", "title": "Lava 005_ambientCG", "width": null, "chain": "material_lava/crusting" }
+    {"name": "ambientcg-lava-004", "title": "Lava 004_ambientCG", "formed": [{"stage": "lava", "base": "molten"}]},
+    {"name": "ambientcg-lava-005", "title": "Lava 005_ambientCG", "formed": [{"stage": "lava", "base": "crusting"}]}
 ]

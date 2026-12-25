@@ -228,8 +228,7 @@ public enum ImageSource: Hashable, Sendable {
         let decoded = CIImage(cgImage: pixels)
         let image = decoded.oriented(orientation)
         let scale = CGAffineTransform(scaleX: bounds.width / image.extent.width, y: bounds.height / image.extent.height)
-        let stated =
-            pixels.width < width ? image.cropped(to: shown.applying(scale.inverted()).integral).clampedToExtent().transformed(by: scale).cropped(to: bounds) : image
+        let stated = pixels.width < width ? image.cropped(to: shown.applying(scale.inverted()).integral).clampedToExtent().transformed(by: scale).cropped(to: bounds) : image
         let layout: StreamingPixelLayout = decoded.contentHeadroom > 1 || pixels.bitsPerComponent > 8 ? .rgba16Float : .rgba8
         return try RasterRevision(stated, metadata: metadata, layout: layout, colorSpace: pixels.colorSpace)
     }
@@ -320,7 +319,8 @@ public enum ImageSource: Hashable, Sendable {
             options[kCGImageDestinationMergeMetadata] = merging
         case .capture? where removingLocation:
             try rewrite(to: url, removingLocation: true)
-            return try Self.file(url).rewrite(to: url, edit)
+            try Self.file(url).rewrite(to: url, edit)
+            return
         case .capture(let orientation, let date)?:
             options[kCGImageDestinationOrientation] = orientation?.rawValue
             options[kCGImageDestinationDateTime] = date

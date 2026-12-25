@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import Containers
-internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout

@@ -101,7 +101,9 @@ public closed record ProceduralField {
 
     public sealed record Surface(GlassSurface Glass, float Scale, HashSeed Seed, Option<PointScatter> Drops) : ProceduralField;
 
-    public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField;
+    public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField {
+        public bool Open { get; init; }
+    }
 
     // --- [ATMOSPHERE]
 

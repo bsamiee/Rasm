@@ -4,7 +4,6 @@ internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
-internal import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

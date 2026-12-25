@@ -247,8 +247,6 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         hasher.combine(seed)
     }
 
-    private static let mostLayers = 16
-
     private var coverages: [Coverage] { [density, size, brightness].compactMap(\.follows) + [attractor].compactMap(\.self) }
 
     internal var needsLight: Bool { coverages.contains(where: \.needsLight) }
@@ -261,7 +259,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
 
     public var drivers: EffectDriver { coverages.reduce(life > 0 || motion.wander > 0 || attitude.rate != .zero ? .clock : []) { drivers, coverage in drivers.union(coverage.drivers) } }
 
-    var effectiveLevels: Int { min(max(levels, 1), UInt32.bitWidth) }
+    var effectiveLevels: Int { min(max(levels, 1), Int(metal_scatter_levels)) }
     var effectiveSpacing: Double {
         let pitch = Float(spacing)
         return Double(pitch.isFinite ? max(pitch, .ulpOfOne) : .ulpOfOne)
@@ -311,7 +309,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         elements.zoom = finite(zoom ?? 0)
         elements.parallax = finite(parallax)
         elements.recession = max(1, finite(recession))
-        elements.layers = UInt32(min(max(layers, 1), Self.mostLayers))
+        elements.layers = UInt32(min(max(layers, 1), Int(metal_scatter_layers)))
         elements.fade = self.density.follows?.drivers.contains(.clock) == true ? 0.1 : 0
         elements.flying = zoom == nil ? 0 : 1
         return ScatterUniforms(density: density.coverage, size: radius.coverage, gain: gain.coverage, attractor: pull.coverage, elements: elements)

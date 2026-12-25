@@ -140,7 +140,7 @@ public struct ImageParticles: Sendable {
         try ImageGPU.requireDisjoint(textures, from: target)
         let bound = ImageGPU.attach(parameters, [(\.scene, depth), (\.elements.density.coverage, density), (\.elements.size.coverage, size), (\.elements.gain.coverage, brightness)])
         let bands = 1 + (target.height - 1) / Int(parameters.band)
-        let field = try ImageGPU.surface(target, width: candidateCount, height: 5 * bands)
+        let field = try ImageGPU.surface(target, width: candidateCount, height: Int(particle_field_planes) * bands)
         let placed = ImageGPU.kernel(
             "dust_field", into: field, reading: [lattice.texture], buffers: [.value(DustField(particles: bound, width: UInt32(target.width), height: UInt32(target.height)))],
             grid: .threads(MTLSize(width: candidateCount, height: bands, depth: 1)), indirectReads: textures)

@@ -175,7 +175,7 @@ inline auto material_timber::operator()(const Surface_state held) const -> Surfa
     const uint key = laid.state.element;
     const auto cut = [&](const material_gouging marks, const uint lane) { return marks.depth > 0.0F ? gouged(marks, face, branch(key, lane)) : Dual<2>(0.0F); };
     const Dual<2> shape = cut(tooling.blade, 1U) + cut(tooling.feed, 2U);
-    const Dual<2> eased = laid_out && laid.state.edge.value < 0.0F ? laid.state.height - held.height : Dual<2>(0.0F);
+    const Dual<2> eased = laid_out && laid.state.edge.value < 0.0F ? rimmed(laid.state).height - held.height : Dual<2>(0.0F);
     const Dual<2> level = shape + eased;
     const bool whole = sawing.match == material_match_continuous;
     const Surface_location stock = whole ? held.stock : face;

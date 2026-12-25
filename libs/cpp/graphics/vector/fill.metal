@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/blend.h"
+#include "graphics/shading/grid.h"
 #include "graphics/vector/coverage.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
@@ -26,14 +27,18 @@ struct Mask_product {
     uint partial;
 };
 
+template <uint Masks, bool Meshes>
 struct Vector_layers {
+    static constexpr constant uint mesh_masks = 4U;
+
     Shape_outlines outlines;
     const device vector_paint* paints;
-    const device vector_stop* stops;
+    const device vector_ramp_stop* stops;
     const device vector_mesh_point* mesh;
     const device packed_float4* hulls;
     metal::float3x3 unprojected;
 
+    template <bool Meshed = Meshes>
     auto ink(const uint shape, const uint2 pixel) const -> float4 {
         constant vector_view& view = outlines.view;
         const uint paint = outlines.shapes[shape].paint;
@@ -41,8 +46,10 @@ struct Vector_layers {
             const float3 scaled = unprojected * float3(at, 1.0F);
             return scaled.xy / scaled.z;
         };
-        return paint == vector_none ? float4(1.0F) : paint_color(paints[paint], stops, mesh, hulls, view.encoding, view.dither, shading::sample_position(pixel), scene);
+        return paint == vector_none ? float4(1.0F) : paint_color<Meshed>(paints[paint], stops, mesh, hulls, view.encoding, view.dither, shading::sample_position(pixel), scene);
     }
+
+    auto meshed(const uint shape) const -> bool { return outlines.shapes[shape].paint != vector_none && paints[outlines.shapes[shape].paint].kind == vector_paint_kind_mesh; }
 
     template <typename State, typename Step, typename... Continue>
     [[gnu::always_inline]] auto over_masks(const uint shape, const State state, const Step step, const Continue... continuing) const -> State {
@@ -52,13 +59,37 @@ struct Vector_layers {
             uint mask;
         };
 
-        const device vector_shape* const shapes = outlines.shapes;
-        return fold(
-            Steps<vector_mask_limit>(),
-            Link{state, shape, shapes[shape].mask},
-            [&](const uint, const Link held) { return Link{step(held.mask, held.state), held.mask, shapes[held.mask].mask}; },
-            [&](const Link held) { return held.mask < held.shape && (... && continuing(held.state)); })
-            .state;
+        if constexpr (Masks == 0U) {
+            return state;
+        } else {
+            const device vector_shape* const shapes = outlines.shapes;
+            return fold(
+                Steps<Masks>(),
+                Link{state, shape, shapes[shape].mask},
+                [&](const uint, const Link held) { return Link{step(held.mask, held.state), held.mask, shapes[held.mask].mask}; },
+                [&](const Link held) { return held.mask < held.shape && (... && continuing(held.state)); })
+                .state;
+        }
+    }
+
+    auto mesh_opacity(const uint shape, const uint2 pixel) const -> float {
+        struct Found {
+            uint mask;
+            uint passed;
+        };
+
+        const auto nth = [&](const uint wanted) {
+            return over_masks(
+                shape,
+                Found{vector_none, 0U},
+                [&](const uint mask, const Found held) { return meshed(mask) ? Found{held.passed == wanted ? mask : uint(vector_none), held.passed + 1U} : held; },
+                [&](const Found held) { return held.passed <= wanted; });
+        };
+        const auto masked = [&](const uint index, const float held) {
+            const Found found = nth(index);
+            return found.passed > index ? held * ink(found.mask, pixel).a : held;
+        };
+        return fold(Steps<mesh_masks>(), 1.0F, masked, [](const float held) { return held > 0.0F; });
     }
 
     auto operator()(const float4 backdrop, const vector_tile_reference own, const uint2 pixel) const -> float4 {
@@ -74,9 +105,16 @@ struct Vector_layers {
                 Mask_product{1.0F, 1.0F, partly(body) + partly(over)},
                 [&](const uint shape, const Mask_product held) {
                     const float area = outlines.area(outlines.reference(shape, pixel), pixel);
-                    return Mask_product{area > 0.0F ? held.opacity * ink(shape, pixel).a : 0.0F, held.area * area, held.partial + partly(area)};
+                    return Mask_product{area > 0.0F ? held.opacity * (meshed(shape) ? 1.0F : ink<false>(shape, pixel).a) : 0.0F, held.area * area, held.partial + partly(area)};
                 },
                 [](const Mask_product held) { return held.opacity > 0.0F; });
+            const float opacity = mask.opacity * [&] {
+                if constexpr (Meshes) {
+                    return mask.opacity > 0.0F ? mesh_opacity(own.shape, pixel) : 0.0F;
+                } else {
+                    return 1.0F;
+                }
+            }();
             const auto joint = [&] {
                 const auto masks =
                     over_masks(own.shape, Pixel_samples::whole(), [&](const uint shape, const Pixel_samples held) { return held.shared(outlines.samples(outlines.reference(shape, pixel), pixel)); });
@@ -93,27 +131,29 @@ struct Vector_layers {
                 const float4 source = areas.over > 0.0F ? ink(cover, pixel) : float4(0.0F);
                 const float4 line = areas.over > areas.shared ? blend_premultiplied(blending(cover), under, source) : under;
                 const float4 both = areas.shared > 0.0F ? blend_premultiplied(blending(cover), lower, source) : lower;
-                const float4 mixed = under + mask.opacity * ((lower - under) * areas.body + (line - under) * (areas.over - areas.shared) + (both - lower) * areas.shared);
+                const float4 mixed = under + opacity * ((lower - under) * areas.body + (line - under) * (areas.over - areas.shared) + (both - lower) * areas.shared);
                 return dissolve ? blend_normal_premul(backdrop, packed_layer(mixed).dissolved(dissolve_threshold(pixel, own.shape)).packed()) : mixed;
             };
-            return mask.opacity > 0.0F && (areas.body > 0.0F || areas.over > 0.0F) ? painted() : backdrop;
+            return opacity > 0.0F && (areas.body > 0.0F || areas.over > 0.0F) ? painted() : backdrop;
         };
         return body > 0.0F || over > 0.0F ? visible() : backdrop;
     }
 };
 
+template <uint Masks, bool Meshes>
 auto vector_layers(constant vector_view& view,
     const device vector_shape* const shapes,
     const device vector_placement* const placements,
     const device vector_tile* const tiles,
     const device vector_segment* const segments,
     const device vector_paint* const paints,
-    const device vector_stop* const stops,
+    const device vector_ramp_stop* const stops,
     const device vector_mesh_point* const mesh,
-    const device packed_float4* const hulls) -> Vector_layers {
+    const device packed_float4* const hulls,
+    const device float* const areas) -> Vector_layers<Masks, Meshes> {
     const metal::float3x3 matrix = transform(view.transform);
     const metal::float3x3 adjugate = metal::transpose(metal::float3x3(metal::cross(matrix[1], matrix[2]), metal::cross(matrix[2], matrix[0]), metal::cross(matrix[0], matrix[1])));
-    return {Shape_outlines{view, shapes, placements, tiles, segments}, paints, stops, mesh, hulls, adjugate};
+    return {Shape_outlines{view, shapes, placements, tiles, segments, areas}, paints, stops, mesh, hulls, adjugate};
 }
 
 }
@@ -140,15 +180,36 @@ auto vector_layers(constant vector_view& view,
     const device vector_tile* const tiles [[buffer(3)]],
     const device vector_segment* const segments [[buffer(4)]],
     const device vector_paint* const paints [[buffer(7)]],
-    const device vector_stop* const stops [[buffer(8)]],
+    const device vector_ramp_stop* const stops [[buffer(8)]],
     const device vector_mesh_point* const mesh [[buffer(9)]],
-    const device packed_float4* const hulls [[buffer(10)]]) -> float4 {
+    const device packed_float4* const hulls [[buffer(10)]],
+    const device float* const areas [[buffer(11)]]) -> float4 {
     const uint2 pixel = uint2(in.position.xy);
-    const auto layers = vector_layers(view, shapes, placements, tiles, segments, paints, stops, mesh, hulls);
+    const auto layers = vector_layers<uint(vector_mask_limit), true>(view, shapes, placements, tiles, segments, paints, stops, mesh, hulls, areas);
     return layers(backdrop, layers.outlines.reference(in.shape, pixel), pixel);
 }
 
-[[kernel]] void vector_resolve_compute(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void vector_dense_areas(constant vector_view& view [[buffer(0)]],
+    const device vector_shape* const shapes [[buffer(1)]],
+    const device vector_placement* const placements [[buffer(2)]],
+    const device vector_tile* const tiles [[buffer(3)]],
+    const device vector_segment* const segments [[buffer(4)]],
+    const device vector_tile_reference* const dense [[buffer(5)]],
+    device float* const areas [[buffer(6)]],
+    constant uint& round [[buffer(7)]]) {
+    const uint2 position = grid_position();
+    const vector_tile_reference own = dense[position.y];
+    const vector_placement placement = placements[own.shape];
+    const uint within = own.tile - placement.first_tile;
+    const uint2 tile = placement.outline.first + uint2(within % placement.outline.extent.x, within / placement.outline.extent.x);
+    const uint2 pixel = tile * view.tile_size + uint2(position.x % view.tile_size, position.x / view.tile_size);
+    const Shape_outlines outlines{view, shapes, placements, tiles, segments, areas};
+    const auto drawn = [&] { areas[outlines.stored(tiles[own.tile].dense, pixel)] = outlines.dense_area(own, pixel, round); };
+    round * uint(vector_dense_segments) < tiles[own.tile].count ? drawn() : void();
+}
+
+template <vector_resolve_kind Kind, uint Layers, uint Masks>
+[[kernel]] void vector_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     constant vector_view& view [[buffer(0)]],
     const device vector_shape* const shapes [[buffer(1)]],
     const device vector_placement* const placements [[buffer(2)]],
@@ -157,19 +218,49 @@ auto vector_layers(constant vector_view& view,
     const device vector_tile_bin* const bins [[buffer(5)]],
     const device vector_tile_reference* const references [[buffer(6)]],
     const device vector_paint* const paints [[buffer(7)]],
-    const device vector_stop* const stops [[buffer(8)]],
+    const device vector_ramp_stop* const stops [[buffer(8)]],
     const device vector_mesh_point* const mesh [[buffer(9)]],
     const device packed_float4* const hulls [[buffer(10)]],
+    const device float* const areas [[buffer(11)]],
+    device float4* const colors [[buffer(12)]],
+    constant vector_resolve_request& request [[buffer(13)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const float4 background = premultiply(float4(view.background));
-    const auto layers = vector_layers(view, shapes, placements, tiles, segments, paints, stops, mesh, hulls);
+    const bool inside = metal::all(pixel < uint2(view.width, view.height));
     const auto resolved = [&] {
+        const auto layers = vector_layers<Masks, Kind == vector_resolve_kind_nested>(view, shapes, placements, tiles, segments, paints, stops, mesh, hulls, areas);
         const uint2 tile = pixel / view.tile_size;
         const vector_tile_bin bin = bins[size_t(tile.y) * vector_tile_grid(view).x + tile.x];
-        return fold(Steps<vector_shape_limit>(metal::min(bin.count, view.shape_count)), background, [&](const uint slot, const float4 backdrop) {
-            return layers(backdrop, references[bin.offset + slot], pixel);
+        device float4& stored = colors[size_t(pixel.y) * view.width + pixel.x];
+        const float4 before = request.first == 0U ? background : stored;
+        const float4 drawn = fold(Steps<Layers>(metal::subsat(metal::min(bin.count, view.shape_count), request.first)), before, [&](const uint slot, const float4 backdrop) {
+            return layers(backdrop, references[bin.offset + request.first + slot], pixel);
         });
+        request.last == 0U ? void(stored = drawn) : void();
+        return drawn;
     };
-    const bool inside = metal::all(pixel < uint2(view.width, view.height));
-    metal::all(pixel < uint2(output.get_width(), output.get_height())) ? output.write(inside ? resolved() : background, pixel) : void();
+    const float4 color = inside ? resolved() : background;
+    request.last != 0U && metal::all(pixel < uint2(output.get_width(), output.get_height())) ? output.write(color, pixel) : void();
 }
+
+#define INSTANTIATE_RESOLVE(name, kind, layers, masks)                                                                                                                                               \
+    template [[host_name(name)]] [[kernel]] void vector_resolve<kind, layers, masks>(metal::texture2d<float, metal::access::write>,                                                                  \
+        constant vector_view&,                                                                                                                                                                       \
+        const device vector_shape*,                                                                                                                                                                  \
+        const device vector_placement*,                                                                                                                                                              \
+        const device vector_tile*,                                                                                                                                                                   \
+        const device vector_segment*,                                                                                                                                                                \
+        const device vector_tile_bin*,                                                                                                                                                               \
+        const device vector_tile_reference*,                                                                                                                                                         \
+        const device vector_paint*,                                                                                                                                                                  \
+        const device vector_ramp_stop*,                                                                                                                                                              \
+        const device vector_mesh_point*,                                                                                                                                                             \
+        const device packed_float4*,                                                                                                                                                                 \
+        const device float*,                                                                                                                                                                         \
+        device float4*,                                                                                                                                                                              \
+        constant vector_resolve_request&,                                                                                                                                                            \
+        uint2)
+
+INSTANTIATE_RESOLVE("vector_resolve_plain", vector_resolve_kind_plain, 32U, 0U);
+INSTANTIATE_RESOLVE("vector_resolve_masked", vector_resolve_kind_masked, 8U, 8U);
+INSTANTIATE_RESOLVE("vector_resolve_nested", vector_resolve_kind_nested, 1U, vector_mask_limit);

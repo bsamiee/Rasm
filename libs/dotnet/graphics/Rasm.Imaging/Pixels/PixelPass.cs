@@ -52,6 +52,12 @@ public closed class PixelPass {
     public sealed class Warped(PixelPass input, Seq<WarpSample> samples) : InputPass(input) {
         public Seq<WarpSample> Samples { get; } = samples;
         public VaryingNumber Share { get; init; } = new(1f);
+        public Vector4 Weight { get; init; } = samples.Fold(Vector4.Zero, static (sum, sample) => sum + sample.Gains);
+        public Option<PixelPass> Before { get; init; }
+    }
+
+    public sealed class Placed(PixelPass frame, CoordinateMap map) : InputPass(frame) {
+        public CoordinateMap Map { get; } = map;
     }
 
     public sealed class Generated(PixelExtent extent, ProceduralField procedure) : PixelPass {
@@ -150,6 +156,7 @@ public closed class PixelPass {
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap
                 or ProceduralField.Normals or ProceduralField.Surface
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Effects.Finishing.EncodeGain or Effects.Reprojection.Flow or Effects.Reprojection.Velocity ? s_values : s_colors,
+            Placed => s_values,
             InputPass pass when pass is Filtered or Warped or Convolved or Upscaled => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
         };

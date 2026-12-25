@@ -33,11 +33,11 @@ typedef struct shading_pattern_sample {
     packed_float2 difference;
     packed_float2 seen_slope;
     float slope_variance;
-    float mean;
-    float spread;
     float tiled;
     float shifted;
 } shading_pattern_sample;
+
+enum { shading_pattern_taps = 16 };
 
 typedef enum shading_dual_case : uint32_t {
     shading_dual_case_product,
@@ -71,7 +71,7 @@ typedef struct shading_cell_sample {
     packed_float2 site;
 } shading_cell_sample;
 
-static_assert(sizeof(shading_pattern_sample) == 52U && alignof(shading_pattern_sample) == 4U);
+static_assert(sizeof(shading_pattern_sample) == 44U && alignof(shading_pattern_sample) == 4U);
 static_assert(sizeof(shading_dual) == 32U && alignof(shading_dual) == 4U);
 static_assert(sizeof(shading_cell_sample) == 16U && alignof(shading_cell_sample) == 4U);
 
@@ -84,7 +84,7 @@ static inline auto cascade(const metal_fractal_code code, const float offset, co
 }
 
 template <typename Then>
-static inline auto with_pattern(const shading_pattern_case pattern, const Then then) -> shading_pattern_sample {
+static inline auto with_pattern(const shading_pattern_case pattern, const Then then) -> decltype(then(gradient_noise(0U))) {
     constexpr uint seed = 0x9E3779B9U;
     const auto noise = gradient_noise(seed);
     const Wavelets<> wavelets{3.0F, 0.2F, 8U, {0.4F}};
@@ -175,18 +175,12 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     constant float& step [[buffer(3)]],
     constant int& period [[buffer(4)]],
     uint index [[thread_position_in_grid]]) {
-    constexpr uint side = 16U;
     const float2 point = float2(points[index]);
     const metal::float2x2 frame(float4(pixel).xy, float4(pixel).zw);
     output[index] = with_pattern(shading_pattern_case(probe_case), [&](const auto pattern) {
         const auto level = pattern(point);
         const auto seen = pattern(point, frame);
         const auto across = [&](const float2 axis) { return (pattern(point + step * axis).value - pattern(point - step * axis).value) / (2.0F * step); };
-        const float2 sums = fold(Steps<side * side>(), float2(0.0F), [&](const uint tap, const float2 held) {
-            const float2 corner = (float2(tap % side, tap / side) + 0.5F) / float(side) - 0.5F;
-            const float drawn = pattern(point + frame * corner).value;
-            return held + float2(drawn, drawn * drawn) / float(side * side);
-        });
         const auto tiles = pattern.tiled(int2(period, 0));
         return shading_pattern_sample{
             seen.value,
@@ -195,12 +189,19 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
             packed_float2(across(float2(1.0F, 0.0F)), across(float2(0.0F, 1.0F))),
             packed_float2(seen.slope),
             seen.slope_variance,
-            sums.x,
-            sums.y - sums.x * sums.x,
             tiles(point).value,
             tiles(point + float2(-2 * period, 0)).value
         };
     });
+}
+
+[[kernel]] void pattern_taps(
+    device float* output [[buffer(0)]], const device packed_float2* points [[buffer(1)]], constant packed_float4& pixel [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    constexpr uint side = shading_pattern_taps;
+    const uint tap = index % (side * side);
+    const metal::float2x2 frame(float4(pixel).xy, float4(pixel).zw);
+    const float2 corner = (float2(tap % side, tap / side) + 0.5F) / float(side) - 0.5F;
+    output[index] = with_pattern(shading_pattern_case(probe_case), [&](const auto pattern) { return pattern(float2(points[index / (side * side)]) + frame * corner).value; });
 }
 
 [[kernel]] void cell_probe(

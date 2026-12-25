@@ -8,6 +8,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -19,6 +20,7 @@ namespace {
 
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
+using graphics::scheduling::each;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
@@ -139,50 +141,90 @@ struct Fog_pictures {
     id<MTLTexture> transmission;
 };
 
-auto shadow_cells(const atmosphere_fog& fog) -> MTLSize {
-    const auto& [lower, upper] = std::pair{fog.layer.density.lower, fog.layer.density.upper};
+auto box_cells(const Volume_density& density, std::uint32_t cells) -> MTLSize {
+    const auto& [lower, upper] = std::pair{density.lower, density.upper};
     const std::array sides{upper.x - lower.x, upper.y - lower.y, upper.z - lower.z};
     const auto longest = std::ranges::max(sides);
-    const auto along = [&](float side) { return std::max(static_cast<NSUInteger>(std::ceil(static_cast<float>(fog.cells) * side / longest)), NSUInteger{1U}); };
+    const auto along = [&](float side) { return std::max(static_cast<NSUInteger>(std::ceil(static_cast<float>(cells) * side / longest)), NSUInteger{1U}); };
     return {.width = along(sides[0]), .height = along(sides[1]), .depth = along(sides[2])};
+}
+
+auto lights_of(const Volume_layer& layer) -> std::vector<Volume_light> {
+    const auto& irradiance = layer.sun.irradiance;
+    std::vector lights{Volume_light{.source = volume_source_dome, .lamp = 0U}};
+    lights.insert(lights.end(), std::max({irradiance.x, irradiance.y, irradiance.z}) > 0.0F ? 1U : 0U, Volume_light{.source = volume_source_sun, .lamp = 0U});
+    lights.append_range(std::views::indices(layer.lights) | std::views::transform([](std::uint32_t lamp) static { return Volume_light{.source = volume_source_lamp, .lamp = lamp}; }));
+    return lights;
 }
 
 auto drawn(const simulation_library& library, const atmosphere_fog& fog, std::span<const metal_local_light> lamps, const Fog_pictures& held) -> std::expected<void, Failure> {
     const auto device = library.device();
     const bool ahead = fog.cells > 0U;
-    auto layer = fog.layer;
-    layer.lights = static_cast<std::uint32_t>(lamps.size());
-    layer.density.grid.handle = held.density != nil ? std::bit_cast<std::uint64_t>(held.density.gpuResourceID) : 0U;
+    const bool textured = fog.layer.density.variation != 0.0F;
+    auto stated = fog.layer;
+    stated.lights = static_cast<std::uint32_t>(lamps.size());
+    const auto sources = lights_of(stated);
     const auto lit = lamps.empty() ? bytes(metal_local_light{}) : std::as_bytes(lamps) | std::ranges::to<std::vector>();
-    const auto stored = ahead ? texture(device, volume(MTLPixelFormatRGBA16Float, shadow_cells(fog))) : std::expected<id<MTLTexture>, Failure>{nil};
-    return stored.and_then([&](id<MTLTexture> _Nullable shadow) {
-        return buffer(device, lit).and_then([&](id<MTLBuffer> lights) {
-            const auto reached = held.density != nil ? std::vector<id<MTLAllocation>>{held.density} : std::vector<id<MTLAllocation>>{};
-            const auto samples = static_cast<double>(layer.march.samples);
-            const auto shadows = static_cast<double>(layer.shadow_samples);
-            std::vector<Pass> passes{};
-            passes.insert(passes.end(),
-                ahead ? 1U : 0U,
-                Pass{
-                    .kernel = {.name = "volume_shading"},
-                    .grid = extent(shadow),
-                    .textures = {shadow},
-                    .arguments = {{.slot = 0U, .value = bytes(layer)}, {.slot = 3U, .value = bytes(fog.medium)}},
-                    .reached = reached,
-                    .weight = 4.0 * shadows
-                });
-            passes.push_back(Pass{
+    const auto given = [](bool wanted, const Shape& shape) static { return wanted ? std::optional{shape} : std::nullopt; };
+    const Shape flat{.format = MTLPixelFormatRGBA32Float, .extent = extent(held.radiance)};
+    const std::array wanted{
+        given(ahead, volume(MTLPixelFormatRGBA16Float, box_cells(stated.density, fog.cells))),
+        given(textured, volume(MTLPixelFormatR16Float, box_cells(stated.density, volume_most_cells))),
+        given(sources.size() > 1U, flat),
+        given(sources.size() > 2U, flat)
+    };
+    std::array<id<MTLTexture> _Nullable, wanted.size()> made{};
+    const auto filled = [&](std::size_t at) {
+        return wanted[at].transform([&](const Shape& shape) { return texture(device, shape).transform([&](id<MTLTexture> texture) { made[at] = texture; }); }).value_or(std::expected<void, Failure>{});
+    };
+    const auto encoded = [&](id<MTLBuffer> lights) {
+        const auto& [shadow, noise, even, odd] = made;
+        const std::array gathered{even, odd};
+        const id<MTLTexture> _Nullable density = textured ? noise : held.density;
+        const auto over = [&](id<MTLTexture> _Nullable grid) {
+            auto layer = stated;
+            layer.density.grid.handle = grid != nil ? std::bit_cast<std::uint64_t>(grid.gpuResourceID) : 0U;
+            return layer;
+        };
+        const auto reaching = [](id<MTLTexture> _Nullable grid) static { return grid != nil ? std::vector<id<MTLAllocation>>{grid} : std::vector<id<MTLAllocation>>{}; };
+        const auto layer = over(density);
+        const auto shadows = static_cast<double>(layer.shadow_samples);
+        std::vector<Pass> passes{};
+        const auto added = [&](bool needed, const Pass& pass) { passes.insert(passes.end(), needed ? 1U : 0U, pass); };
+        added(textured,
+            Pass{
+                .kernel = {.name = "volume_density"},
+                .grid = extent(noise),
+                .textures = {noise},
+                .arguments = {{.slot = 0U, .value = bytes(over(held.density))}},
+                .reached = reaching(held.density),
+                .weight = static_cast<double>(volume_most_shadow_samples)
+            });
+        added(ahead,
+            Pass{
+                .kernel = {.name = "volume_shading"},
+                .grid = extent(shadow),
+                .textures = {shadow},
+                .arguments = {{.slot = 0U, .value = bytes(layer)}, {.slot = 3U, .value = bytes(fog.medium)}},
+                .reached = reaching(density),
+                .weight = 4.0 * shadows
+            });
+        passes.append_range(std::views::indices(sources.size()) | std::views::transform([&](std::size_t at) {
+            const auto source = sources[at];
+            const bool stored = ahead && source.source != volume_source_lamp;
+            return Pass{
                 .kernel = {.name = "volume_layer", .constants = {{.index = 0U, .value = static_cast<std::uint32_t>(ahead), .type = MTLDataTypeBool}}},
                 .grid = extent(held.radiance),
-                .textures = {held.radiance, held.transmission, held.depth, shadow, held.sunward},
-                .arguments = {{.slot = 0U, .value = bytes(layer)}, {.slot = 2U, .value = Range{.buffer = lights}}, {.slot = 3U, .value = bytes(fog.medium)}},
-                .reached = reached,
-                .weight = samples * (1.0 + (2.0 * static_cast<double>(lamps.size()) + (ahead ? 0.0 : 4.0)) * shadows)
-            });
-            auto schedule = library.schedule();
-            return schedule.run(passes).and_then([&] { return schedule.finish(); });
-        });
-    });
+                .textures = {at + 1U == sources.size() ? held.radiance : gathered[at % 2U], held.transmission, held.depth, shadow, held.sunward, at == 0U ? nil : gathered[(at - 1U) % 2U]},
+                .arguments = {{.slot = 0U, .value = bytes(layer)}, {.slot = 2U, .value = Range{.buffer = lights}}, {.slot = 3U, .value = bytes(fog.medium)}, {.slot = 4U, .value = bytes(source)}},
+                .reached = reaching(density),
+                .weight = static_cast<double>(layer.march.samples) * (1.0 + (stored ? 0.0 : 2.0 * shadows))
+            };
+        }));
+        auto schedule = library.schedule();
+        return schedule.run(passes).and_then([&] { return schedule.finish(); });
+    };
+    return each(std::views::indices(wanted.size()), filled).and_then([&] { return buffer(device, lit); }).and_then(encoded);
 }
 
 }

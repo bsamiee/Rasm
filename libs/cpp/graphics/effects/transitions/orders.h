@@ -112,6 +112,11 @@ struct Outline {
 
 // --- [FIELD]
 
+struct Forks {
+    float nearest;
+    metal::float3x2 channels;
+};
+
 template <typename Pictures>
 struct Order_field {
     const Pictures& pictures;
@@ -186,18 +191,23 @@ struct Order_field {
             const float sway = order.roughness * gradient_noise(float2(radius * scale, around + 0.5F), branch(field, level)) / scale;
             return float2((spoke + metal::mix(0.5F, draw, order.roughness)) / spokes, sway);
         };
-        const auto joined = [&](const uint level, const float nearest) {
+        const auto joined = [&](const uint level, const Forks held) {
             const float spokes = trunks * metal::exp2(float(level));
+            const float first = metal::floor(turn * spokes) - 1.0F;
+            const float parents = metal::floor(0.5F * turn * spokes) - 1.0F;
             const float parted = level == 0U ? 1.0F : metal::smoothstep(forked(level), forked(level + 1U), radius);
-            const auto apart = [&](const float side) {
-                const float spoke = metal::floor(turn * spokes) + side;
-                const float2 own = channel(spokes, spoke, level);
-                const float2 line = parted < 1.0F ? metal::mix(channel(0.5F * spokes, metal::floor(0.5F * spoke), level - 1U), own, parted) : own;
-                return metal::abs((turn - line.x) * math_tau * radius - line.y) * spokes / finest;
+            const auto grown = [&] {
+                const metal::float3x2 own(channel(spokes, first, level), channel(spokes, first + 1.0F, level), channel(spokes, first + 2.0F, level));
+                const auto apart = [&](const int side) {
+                    const int parent = metal::clamp(int(metal::floor(0.5F * (first + float(side))) - parents), 0, 2);
+                    const float2 line = metal::mix(held.channels[parent], own[side], parted);
+                    return metal::abs((turn - line.x) * math_tau * radius - line.y) * spokes / finest;
+                };
+                return Forks{metal::min(held.nearest, metal::min3(apart(0), apart(1), apart(2))), own};
             };
-            return radius < forked(level) ? nearest : metal::min(nearest, metal::min3(apart(-1.0F), apart(0.0F), apart(1.0F)));
+            return radius < forked(level) ? held : grown();
         };
-        const float distance = fold(Steps<deepest + 1U>(levels + 1.0F), INFINITY, joined);
+        const float distance = fold(Steps<deepest + 1U>(levels + 1.0F), Forks{INFINITY, metal::float3x2(0.0F)}, joined).nearest;
         return opened(radius / reach, metal::sqrt(metal::saturate(finest * distance / (math_tau * metal::max(radius, step)))));
     }
 
@@ -222,18 +232,23 @@ struct Order_field {
     auto operator()(const Transition_location at) const -> float {
         const Piece held = piece(at.point());
         const float2 point = held.center - origin;
-        const float shape = order.branches > 0.0F ? forking(point) : metal::any(order.modes > 0.0F) ? standing(aligned * point) : outlined(point);
-        const float guided = metal::saturate(order.influence > 0.0F ? metal::mix(shape, pictures.coverage(order.coverage, metal::saturate(at.frame_uv(held.center))), order.influence) : shape);
-        const auto repeated = [&] {
-            const float last = metal::ceil(order.repeats) - 1.0F;
-            const float run = guided * order.repeats;
-            const float place = metal::min(metal::floor(run), last);
-            return metal::mix(run - place, place / last, order.stagger);
+        const auto run = [&](const float shape) {
+            const float guided = metal::saturate(order.influence > 0.0F ? metal::mix(shape, pictures.coverage(order.coverage, metal::saturate(at.frame_uv(held.center))), order.influence) : shape);
+            const auto repeated = [&] {
+                const float last = metal::ceil(order.repeats) - 1.0F;
+                const float course = guided * order.repeats;
+                const float place = metal::min(metal::floor(course), last);
+                return metal::mix(course - place, place / last, order.stagger);
+            };
+            return order.repeats > 1.0F ? repeated() : guided;
         };
-        const float plain = order.repeats > 1.0F ? repeated() : guided;
-        const float2 grained = aligned * held.center / float2(metal::max(order.stretch, 1.0F), 1.0F);
-        const Even_noise noise{.grain = order.grain, .smoothness = order.smoothness, .step = step};
-        const float rough = order.roughness > 0.0F && order.branches <= 0.0F ? metal::mix(plain, noise(grained, branch(seed, 2U)), order.roughness) : plain;
+        const auto roughened = [&] {
+            const float plain = run(metal::any(order.modes > 0.0F) ? standing(aligned * point) : outlined(point));
+            const float2 grained = aligned * held.center / float2(metal::max(order.stretch, 1.0F), 1.0F);
+            const Even_noise noise{.grain = order.grain, .smoothness = order.smoothness, .step = step};
+            return order.roughness > 0.0F ? metal::mix(plain, noise(grained, branch(seed, 2U)), order.roughness) : plain;
+        };
+        const float rough = order.branches > 0.0F ? run(forking(point)) : roughened();
         const auto drawn = [&] { return order.cell > 0.0F ? unit_draws(held.key, branch(seed, 3U)).x : sample_sequence(uint2(at.uv * at.extent / at.pixel), 0U, branch(seed, 3U))(0U).square.x; };
         const float strewn = order.scatter > 0.0F ? metal::mix(rough, drawn(), order.scatter) : rough;
         const float arrival = order.growth != 0.0F && order.cell > 0.0F ? opened(strewn, metal::saturate(hole(2.0F * held.offset) / opening)) : strewn;
@@ -243,38 +258,56 @@ struct Order_field {
 
 // --- [FRONTS]
 
-template <typename Pictures>
-static inline auto fronted(const shader_order_transition& transition, const Transition_location at, const Pictures& pictures) -> Front_sample {
-    constexpr metal::array<float2, 4> taps{{float2(-0.125F, -0.375F), float2(0.375F, -0.125F), float2(-0.375F, 0.125F), float2(0.125F, 0.375F)}};
-    constexpr float tap_moment = 0.3125F;
-    constexpr float gaps_over_kept = 3.0F / 2.0F;
-    const shader_front& leading = transition.leading;
-    const shader_front& trailing = transition.trailing;
-    const float start = metal::max(leading.ahead, trailing.ahead - trailing.lag);
-    const float whole = start + metal::max(leading.duration + leading.behind, trailing.lag + trailing.duration + trailing.behind);
-    const float hold = metal::max(1.0F - whole, 0.0F);
-    const auto measured = [&] {
-        const auto field = Order_field<Pictures>::of(transition.order, transition.frame.seed, at, pictures);
-        return fold(Steps<4U>(), float4(0.0F), [&](const uint tap, const float4 held) { return metal::select(held, float4(field(at.beside(taps[tap]))), uint4(0U, 1U, 2U, 3U) == tap); });
-    };
-    const float4 orders = hold > 0.0F ? measured() : float4(0.0F);
-    const float2 slope = (orders.x * taps[0] + orders.y * taps[1] + orders.z * taps[2] + orders.w * taps[3]) / tap_moment;
-    const float4 low = metal::min(orders, orders.yxwz);
-    const float4 high = metal::max(orders, orders.yxwz);
-    const float2 inner(metal::max(low.x, low.z), metal::min(high.x, high.z));
-    const float2 middle(metal::min(inner.x, inner.y), metal::max(inner.x, inner.y));
-    const float3 gaps(middle.x - metal::min(low.x, low.z), middle.y - middle.x, metal::max(high.x, high.z) - middle.y);
-    const float footprint = gaps_over_kept * hold * (gaps.x + gaps.y + gaps.z - metal::max3(gaps.x, gaps.y, gaps.z));
-    const float4 times = at.progress * metal::max(whole, 1.0F) - orders * hold - start;
-    const float4 later = times - trailing.lag;
-    return {
-        Front_state::at(leading, times, footprint),
-        Front_state::at(trailing, later, footprint),
-        safe_normalize(slope),
-        hold * metal::length(slope) * at.side() / at.pixel.y,
-        metal::dot(later, float4(1.0F / 4.0F))
-    };
-}
+struct Fronts {
+    float4 orders;
+    float2 slope;
+    float footprint;
+    float start;
+    float whole;
+    float hold;
+
+    template <typename Pictures>
+    static auto measured(const shader_order_transition& transition, const Transition_location at, const Pictures& pictures) -> Fronts {
+        constexpr metal::array<float2, 4> taps{{float2(-0.125F, -0.375F), float2(0.375F, -0.125F), float2(-0.375F, 0.125F), float2(0.125F, 0.375F)}};
+        constexpr float tap_moment = 0.3125F;
+        constexpr float gaps_over_kept = 3.0F / 2.0F;
+        const shader_front& leading = transition.leading;
+        const shader_front& trailing = transition.trailing;
+        const float start = metal::max(leading.ahead, trailing.ahead - trailing.lag);
+        const float whole = start + metal::max(leading.duration + leading.behind, trailing.lag + trailing.duration + trailing.behind);
+        const float hold = metal::max(1.0F - whole, 0.0F);
+        const auto drawn = [&] {
+            const auto field = Order_field<Pictures>::of(transition.order, transition.frame.seed, at, pictures);
+            return fold(Steps<4U>(), float4(0.0F), [&](const uint tap, const float4 held) { return metal::select(held, float4(field(at.beside(taps[tap]))), uint4(0U, 1U, 2U, 3U) == tap); });
+        };
+        const float4 orders = hold > 0.0F ? drawn() : float4(0.0F);
+        const float4 low = metal::min(orders, orders.yxwz);
+        const float4 high = metal::max(orders, orders.yxwz);
+        const float2 inner(metal::max(low.x, low.z), metal::min(high.x, high.z));
+        const float2 middle(metal::min(inner.x, inner.y), metal::max(inner.x, inner.y));
+        const float3 gaps(middle.x - metal::min(low.x, low.z), middle.y - middle.x, metal::max(high.x, high.z) - middle.y);
+        return {
+            .orders = orders,
+            .slope = (orders.x * taps[0] + orders.y * taps[1] + orders.z * taps[2] + orders.w * taps[3]) / tap_moment,
+            .footprint = gaps_over_kept * hold * (gaps.x + gaps.y + gaps.z - metal::max3(gaps.x, gaps.y, gaps.z)),
+            .start = start,
+            .whole = whole,
+            .hold = hold
+        };
+    }
+
+    auto operator()(const shader_order_transition& transition, const Transition_location at) const -> Front_sample {
+        const float4 times = at.progress * metal::max(whole, 1.0F) - orders * hold - start;
+        const float4 later = times - transition.trailing.lag;
+        return {
+            Front_state::at(transition.leading, times, footprint),
+            Front_state::at(transition.trailing, later, footprint),
+            safe_normalize(slope),
+            hold * metal::length(slope) * at.side() / at.pixel.y,
+            metal::dot(later, float4(1.0F / 4.0F))
+        };
+    }
+};
 
 // --- [FLOWS]
 
@@ -314,41 +347,75 @@ static inline auto flowed(const shader_flow& flow, const Transition_location at,
 // --- [TRANSITION]
 
 template <typename Pictures>
+struct Ordered {
+    const shader_order_transition& transition;
+    const Pictures& pictures;
+    Fronts fronts;
+    float2 travel;
+    float2 noise;
+
+    static auto of(const shader_order_transition& transition, const Transition_location at, const Pictures& pictures) -> Ordered {
+        const Fronts fronts = Fronts::measured(transition, at, pictures);
+        const auto grained = [&](const shader_front& side, const uint stream) {
+            return side.breakup > 0.0F ? Even_noise{.grain = side.grain, .smoothness = 0.0F, .step = at.step().y}(at.point(), branch(transition.frame.seed, stream)) : 1.0F;
+        };
+        return {
+            transition,
+            pictures,
+            fronts,
+            travel_of(transition.flow, transition.frame.seed, at, safe_normalize(fronts.slope), pictures),
+            float2(grained(transition.leading, 7U), grained(transition.trailing, 8U))
+        };
+    }
+
+    auto operator()(const Transition_location at) const -> float4 {
+        const shader_front& leading = transition.leading;
+        const shader_front& trailing = transition.trailing;
+        const shader_transition_light& light = transition.light;
+        const Front_sample front = fronts(transition, at);
+        const auto marked = [&](const shader_front& side, const Front_state state, const float amount, const float grained, const float4 color) {
+            const float3 stained = color.rgb * metal::mix(float3(1.0F), side.stain.rgb, side.stain.a * amount) * (1.0F - state.light * side.emission.a);
+            return float4(stained + side.emission.rgb * (state.light * color.a * metal::mix(1.0F, 2.0F * grained * grained, side.breakup)), color.a);
+        };
+        const auto refracted = [&](const auto picture, const float time, const float bend) {
+            const float2 place = flowed(transition.flow, at, travel, time);
+            const float4 color = picture(place + front.heading * bend / at.extent);
+            return bend != 0.0F ? color * metal::min(1.0F, safe_div(picture(place).a, color.a)) : color;
+        };
+        const bool relieved = trailing.relief > 0.0F;
+        const auto raised = [&](const float4 color) {
+            const float slope = trailing.relief * front.speed / trailing.ahead;
+            const float fall = front.trailing.bevel;
+            const float3 normal = metal::normalize(float3(-front.heading * (slope * fall), metal::sqrt(metal::saturate(1.0F - fall * fall)) + FLT_EPSILON));
+            return lit(light, color, normal, float3(0.0F, 0.0F, 1.0F), 1.0F, 1.0F);
+        };
+        const auto shaded = [&](const float4 color) {
+            const float reach = trailing.relief * metal::max(metal::dot(light.direction.xy, front.heading) / light.direction.z, 0.0F);
+            const float penumbra = trailing.relief * (light.direction.w + light.ambient) + at.step().y;
+            return dimmed(color, light.shadow * metal::saturate(0.5F + (reach - safe_div(front.passed, front.speed, INFINITY)) / penumbra));
+        };
+        const float share = front.trailing.changed;
+        const auto held = [&] {
+            const float singed = metal::max(front.leading.singed, front.leading.changed);
+            const float4 color = marked(leading, front.leading, singed, noise.x, refracted(pictures.first, share, front.leading.light * leading.refraction));
+            return relieved && front.trailing.bevel > 0.0F ? raised(color) : color;
+        };
+        const auto opened = [&] {
+            const float4 color = refracted(pictures.second, share - 1.0F, front.trailing.light * trailing.refraction);
+            return relieved ? shaded(color) : color;
+        };
+        return marked(trailing, front.trailing, front.trailing.light, noise.y, shading::mixed(share, held, opened));
+    }
+};
+
+template <typename Pictures>
 inline auto shader_order_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
-    const Front_sample front = fronted(*this, at, pictures);
-    const auto marked = [&](const shader_front& side, const Front_state state, const float amount, const uint stream, const float4 color) {
-        const float noise = side.breakup > 0.0F ? Even_noise{.grain = side.grain, .smoothness = 0.0F, .step = at.step().y}(at.point(), branch(frame.seed, stream)) : 1.0F;
-        const float3 stained = color.rgb * metal::mix(float3(1.0F), side.stain.rgb, side.stain.a * amount) * (1.0F - state.light * side.emission.a);
-        return float4(stained + side.emission.rgb * (state.light * color.a * metal::mix(1.0F, 2.0F * noise * noise, side.breakup)), color.a);
-    };
-    const float2 travel = travel_of(flow, frame.seed, at, front.heading, pictures);
-    const auto refracted = [&](const auto picture, const float time, const float bend) {
-        const float2 place = flowed(flow, at, travel, time);
-        const float4 color = picture(place + front.heading * bend / at.extent);
-        return bend != 0.0F ? color * metal::min(1.0F, safe_div(picture(place).a, color.a)) : color;
-    };
-    const bool relieved = trailing.relief > 0.0F;
-    const auto raised = [&](const float4 color) {
-        const float slope = trailing.relief * front.speed / trailing.ahead;
-        const float fall = front.trailing.bevel;
-        const float3 normal = metal::normalize(float3(-front.heading * (slope * fall), metal::sqrt(metal::saturate(1.0F - fall * fall)) + FLT_EPSILON));
-        return lit(light, color, normal, float3(0.0F, 0.0F, 1.0F), 1.0F, 1.0F);
-    };
-    const auto shaded = [&](const float4 color) {
-        const float reach = trailing.relief * metal::max(metal::dot(light.direction.xy, front.heading) / light.direction.z, 0.0F);
-        const float penumbra = trailing.relief * (light.direction.w + light.ambient) + at.step().y;
-        return dimmed(color, light.shadow * metal::saturate(0.5F + (reach - safe_div(front.passed, front.speed, INFINITY)) / penumbra));
-    };
-    const float share = front.trailing.changed;
-    const auto held = [&] {
-        const float4 color = marked(leading, front.leading, metal::max(front.leading.singed, front.leading.changed), 7U, refracted(pictures.first, share, front.leading.light * leading.refraction));
-        return relieved && front.trailing.bevel > 0.0F ? raised(color) : color;
-    };
-    const auto opened = [&] {
-        const float4 color = refracted(pictures.second, share - 1.0F, front.trailing.light * trailing.refraction);
-        return relieved ? shaded(color) : color;
-    };
-    return marked(trailing, front.trailing, front.trailing.light, 8U, shading::mixed(share, held, opened));
+    return Ordered<Pictures>::of(*this, at, pictures)(at);
+}
+
+template <typename Shots, typename Pictures>
+inline auto shader_order_transition::exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
+    return shots.gathered(Ordered<Pictures>::of(*this, shots.at, pictures));
 }
 
 #endif

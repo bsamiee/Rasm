@@ -40,15 +40,20 @@ struct Warp {
     shader_varying share;
 
     auto moved(const Layer_site at, const float amount) const -> half4 {
-        const auto share_at = [&](const float2 point) {
+        const auto measured = [&](const float2 point) {
             const Site place = place_at(at, point);
             return amount * varied(share, place, [&] { return at.clamped(place.position); });
         };
+        const float2 middle = at.site.position - at.site.bounds.xy;
+        const float level = measured(middle);
+        const float2 slope = share.least == 1.0F ? float2(0.0F) : central_difference(measured, middle, 0.5F * at.site.pixel) / at.site.pixel;
+        const auto share_at = [&](const float2 point) { return level + metal::dot(slope, point - middle); };
         const device uchar* const maps = at.site.payload;
         const Layer_picture picture{at, at.site.extent()};
         return at.site.shown(
-            resampled<Map_records<Map_parameters, Planar_map_parameters, Reprojection_map_parameters, Displacement_map_parameters, Polar_map_parameters, Shaken_map_parameters>, warp_most_taps>(
-                maps + sizeof(metal_step_header), next_record(maps), at.site.position - at.site.bounds.xy, layer_frame(at), share_at, picture));
+            resampled<Map_records<uint(warp_map_limit), Map_parameters, Planar_map_parameters, Reprojection_map_parameters, Displacement_map_parameters, Polar_map_parameters, Shaken_map_parameters>,
+                2U * warp_most_taps * warp_most_taps,
+                true>(maps + sizeof(metal_step_header), next_record(maps), at.site.position - at.site.bounds.xy, layer_frame(at), share_at, picture));
     }
 
     auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }

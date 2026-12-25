@@ -1,8 +1,8 @@
 """Statistics of a surface patch that tell two patches of one substance from a patch of another, where no pixel of one belongs to a pixel of the other."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from enum import StrEnum
-from itertools import accumulate, pairwise, starmap
+from itertools import accumulate, combinations, pairwise, product, starmap
 import math
 from typing import Final, Self
 
@@ -169,10 +169,35 @@ class Texture(Frozen, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def multiples(made: Sequence[Texture], reference: Sequence[Texture], /) -> Mapping[Measure, float]:
+    """Returns how far patches of one surface lie from patches of a reference of the same texel size, each measure over what tells the reference's own patches apart, at least its general limit."""
+
+    def each(pairs: Iterable[tuple[Texture, Texture]], /) -> Mapping[Measure, tuple[float, ...]]:
+        found = tuple(one.against(other) for one, other in pairs)
+        return {measure: tuple(held[measure] for held in found if measure in held) for measure in Measure if any(measure in held for held in found)}
+
+    own = each(combinations(reference, 2))
+    return {measure: float(numpy.median(apart)) / max((measure.limit, *own.get(measure, ()))) for measure, apart in each(product(made, reference)).items()}
+
+
 def bands(plane: Plane, /) -> tuple[Plane, ...]:
     """Splits a plane into octaves, each what one smoothing with kernel 1 4 6 4 1 removes, the next from every second texel of what it leaves."""
     lows = accumulate(range(OCTAVES - 1), lambda held, _: _smoothed(held)[::2, ::2], initial=plane)
     return tuple(level - _smoothed(level) for level in lows)
+
+
+def relief(height: NDArray[numpy.floating], normal: NDArray[numpy.floating], across: float, /) -> tuple[float, float]:
+    """Finds what a height map from 0 to 1 stands for beside the normal map, y up, of the same square of `across` meters.
+
+    Returns:
+        Meters of its full range that fit the slopes of the normal map best, and the correlation of both slopes, near 0 where the heights were made up.
+    """
+    side = min(*height.shape[:2], *normal.shape[:2])
+    level, facing = numpy.asarray(height[:side, :side], numpy.float64), 2.0 * numpy.asarray(normal[:side, :side, :2], numpy.float64) - 1.0
+    down, along = numpy.gradient(level, across / side)
+    rise, lean = numpy.stack((along, -down), -1), -facing / numpy.sqrt(numpy.maximum(1.0 - (facing**2).sum(-1, keepdims=True), 0.04))
+    shared, own = float((rise * lean).sum()), float((rise**2).sum())
+    return shared / max(own, _TINY), shared / max(math.sqrt(own * float((lean**2).sum())), _TINY)
 
 
 def _smoothed(plane: Plane, /) -> Plane:
@@ -256,4 +281,4 @@ def _weighted(terms: Plane, weights: Plane, /) -> float:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LEVELS", "OCTAVES", "OWN_SHARE", "Channel", "Measure", "Texture", "bands"]
+__all__ = ["LEVELS", "OCTAVES", "OWN_SHARE", "Channel", "Measure", "Texture", "bands", "multiples", "relief"]

@@ -57,7 +57,7 @@ static_assert(sizeof(Starfield_layer) == 1128U && alignof(Starfield_layer) == 8U
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Sky, typename Read, typename Palette>
+template <uint Most = metal_star_budget, typename Sky, typename Read, typename Palette>
 static inline auto starfield_radiance(const Sky& sky, const float2 at, const float pixel, const uint colors, const Read read, const Palette palette) -> float3 {
     const metal_star_parameters stars = sky.stars;
     const metal_scatter_parameters elements = stars.population.elements;
@@ -90,7 +90,7 @@ static inline auto starfield_radiance(const Sky& sky, const float2 at, const flo
         return strength > 0.0F ? absorbed() : float3(1.0F);
     };
     const auto tint = [&](const float draw) __attribute__((always_inline)) { return star_palette(star_colors, draw, palette); };
-    const float3 lit = (star_colors > 0U ? star_field(stars, at, pixel, read, tint) : float3(0.0F)) + (glowing ? emission() : float3(0.0F));
+    const float3 lit = (star_colors > 0U ? star_field<Most>(stars, at, pixel, read, tint) : float3(0.0F)) + (glowing ? emission() : float3(0.0F));
     return dusty ? lit * passed() : lit;
 }
 #endif

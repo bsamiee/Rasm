@@ -50,8 +50,6 @@ extension ChartVisualization {
             self.dimensions = cells
             self.shape = shape
         }
-
-        var packed: SIMD4<Float> { SIMD4(origin.x, origin.y, cellSize, shape == .hexagonal ? 1 : 0) }
     }
 }
 

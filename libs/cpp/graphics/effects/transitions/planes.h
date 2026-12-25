@@ -118,7 +118,7 @@ struct Lamp {
 };
 
 struct Cell_path {
-    enum : uint { most_slices = 16U, most_rows = 6U };
+    enum : uint { most_slices = 16U, most_cells = 72U };
 
     float2 start;
     float2 travel;
@@ -145,15 +145,21 @@ struct Cell_path {
 
     template <typename Held, typename Step>
     auto operator()(const Held initial, const Step step) const -> Held {
-        return fold(Steps<most_slices>(slices), initial, [&](const uint slice, const Held outer) {
+        struct Slice {
+            float2 cell;
+            uint count;
+        };
+
+        const auto opened = [&](const uint slice) {
             const float column = first + sense * float(slice);
             const float2 moments = metal::saturate(safe_div(float2(column - reach.x, column + 1.0F + reach.x) - start.x, float2(travel.x)));
             const float2 crossed = start.y + travel.y * moments;
             const float2 rows = metal::clamp(metal::floor(float2(metal::min(crossed.x, crossed.y) - reach.y, metal::max(crossed.x, crossed.y) + reach.y)), 0.0F, last.y);
-            return fold(Steps<most_rows>(rows.y - rows.x + 1.0F), outer, [&](const uint row, const Held held) {
-                const float2 cell(column, rows.x + float(row));
-                return step(upright ? cell.yx : cell, held);
-            });
+            return Slice{float2(column, rows.x), uint(rows.y - rows.x) + 1U};
+        };
+        return fold_groups(Steps<most_cells>(), Steps<most_slices>(slices).count, initial, opened, [&](const Slice slice, const uint row, const Held held) {
+            const float2 cell(slice.cell.x, slice.cell.y + float(row));
+            return step(upright ? cell.yx : cell, held);
         });
     }
 };
@@ -272,63 +278,160 @@ struct Prism {
     }
 };
 
+struct Prism_flight {
+    const shader_prism_transition& settings;
+    Prism_form form;
+    float2 progress;
+
+    auto turned(const float moment, const float wait) const -> float { return metal::saturate((moment - wait) / (1.0F - settings.stagger)); }
+
+    auto rise(const float time) const -> float { return 4.0F * settings.lift * time * (1.0F - time); }
+
+    auto away() const -> float2 {
+        const auto retreated = [&](const float moment) { return 4.0F * settings.recede * moment * (1.0F - moment); };
+        return float2(metal::min(retreated(progress.x), retreated(progress.y)), retreated(metal::clamp(0.5F, progress.x, progress.y)));
+    }
+
+    auto heights() const -> float2 {
+        const float latest = turned(progress.x, settings.stagger);
+        const float earliest = turned(progress.y, 0.0F);
+        const float2 risen(metal::min(rise(latest), rise(earliest)) + form.lowest, rise(metal::clamp(0.5F, latest, earliest)) + form.swing);
+        return risen - away().yx - form.apothem;
+    }
+
+    auto wall() const -> float { return -away().y - form.apothem - form.swing; }
+
+    auto sight(const Transition_location at) const -> Eye_ray {
+        const float walked = 2.0F * float(Cell_path::most_slices / 2U) * metal::min(form.half_size.x, form.half_size.y);
+        const float steepest = walked / (metal::length(at.half_size()) * (settings.lift + 2.0F * form.swing));
+        return Eye_ray::through(at, metal::min(Eye_ray::clear_of(settings.lift + form.swing - form.apothem, settings.perspective), steepest), at.jitter);
+    }
+
+    auto floored(const Eye_ray eye, const float bottom) const -> bool { return settings.mirror > 0.0F && eye.perspective > 0.0F && eye.at(wall()).y > bottom; }
+
+    auto cell(const float2 place) const -> float2 { return 0.5F * (place * rotation(form.heading) / form.half_size + form.count); }
+
+    auto reach(const float widening) const -> float2 { return 0.5F * (float2(form.overhang, 0.0F) + widening) / form.half_size; }
+};
+
+struct Prism_waits {
+    enum : uint { side = Cell_path::most_slices };
+
+    metal::array<float, side * side> waits;
+    float2 first;
+    float2 span;
+
+    template <typename Pictures>
+    Prism_waits(const Prism_flight flight, const Transition_location at, const Pictures& pictures) {
+        const Prism_form form = flight.form;
+        const shader_prism_transition& settings = flight.settings;
+        const Lamp lamp = Lamp::of(settings.light);
+        const Eye_ray eye = flight.sight(at);
+        const float2 heights = flight.heights();
+        const float wall = flight.wall();
+        const float bottom = at.half_size().y;
+        const float margin = 4.0F * at.step().y;
+        const float2 top = eye.at(heights.y).xy;
+        const float2 low = eye.at(heights.x).xy;
+        const float2 behind = eye.at(wall).xy;
+        const float2 mirrored = flight.floored(eye, bottom) ? float2(low.x, metal::min(low.y, 2.0F * bottom - low.y)) : low;
+        const auto bounds = [&](const float widening, const metal::float2x2 held, const float2 a, const float2 b, const float2 c) {
+            const metal::float3x2 cells(flight.cell(a), flight.cell(b), flight.cell(c));
+            const float2 reached = metal::min(flight.reach(widening), 2.0F);
+            const float2 least = metal::floor(metal::min3(cells[0], cells[1], cells[2]) - reached);
+            const float2 most = metal::floor(metal::max3(cells[0], cells[1], cells[2]) + reached);
+            return metal::float2x2(metal::min(held[0], metal::clamp(least, 0.0F, form.count - 1.0F)), metal::max(held[1], metal::clamp(most, 0.0F, form.count - 1.0F)));
+        };
+        const metal::float2x2 seen = bounds(margin, metal::float2x2(form.count, float2(0.0F)), top, low, mirrored);
+        const metal::float2x2 lit = bounds(
+            margin + lamp.travel(heights.y - wall) * lamp.radius, seen, behind + lamp.slide(heights.x - wall), behind + lamp.slide(heights.y - wall), mirrored + lamp.slide(heights.y - heights.x));
+        const metal::float2x2 whole = lamp.depth > 0.0F ? lit : seen;
+        first = metal::max(metal::min(metal::max(whole[0], seen[1] - float(side - 1U)), seen[0]), 0.0F);
+        span = metal::min(whole[1] - first + 1.0F, float(side));
+        const auto field = Order_field<Pictures>::of(settings.order, settings.frame.seed, at, pictures);
+        const metal::float2x2 lattice = rotation(form.heading);
+        each(Steps<side * side>(settings.stagger > 0.0F ? span.x * span.y : 0.0F), [&](const uint index) {
+            const uint2 local(index % uint(span.x), index / uint(span.x));
+            const float2 home = lattice * ((2.0F * (first + float2(local)) + 1.0F - form.count) * form.half_size);
+            waits[local.y * side + local.x] = settings.stagger * field(Transition_location{at.frame_uv(home), at.extent, at.pixel});
+        });
+    }
+
+    auto held(const float2 cell) const -> bool { return metal::all(cell >= first) && metal::all(cell < first + span); }
+
+    auto operator()(const float2 cell) const -> float {
+        const uint2 local = uint2(cell - first);
+        return waits[local.y * side + local.x];
+    }
+};
+
 template <typename Pictures>
-inline auto shader_prism_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
-    const float2 frame_half = at.half_size();
-    const Prism_form form = Prism_form::of(*this, at);
+static inline auto prisms_drawn(const Prism_flight flight, const Prism_waits& waits, const Transition_location at, const Pictures& pictures) -> float4 {
+    const shader_prism_transition& settings = flight.settings;
+    const shader_transition_light& light = settings.light;
+    const Prism_form form = flight.form;
+    const float bottom = at.half_size().y;
     const metal::float2x2 lattice = rotation(form.heading);
     const Lamp lamp = Lamp::of(light);
-    const float away = recede * at.excursion();
+    const float away = flight.away().y;
     const float rest = -away - form.apothem;
-    const float wall = rest - form.swing;
-    const auto turned = [&](const float wait) { return metal::saturate((at.progress - wait) / (1.0F - stagger)); };
-    const auto rise = [&](const float time) { return 4.0F * lift * time * (1.0F - time); };
-    const float latest = turned(stagger);
-    const float earliest = turned(0.0F);
-    const float low = metal::min(rise(latest), rise(earliest)) + rest + form.lowest;
-    const float top = rise(metal::clamp(0.5F, latest, earliest)) + rest + form.swing;
-    const auto field = Order_field<Pictures>::of(order, frame.seed, at, pictures);
+    const float wall = flight.wall();
+    const float2 heights = flight.heights();
     const auto placed = [&](const float2 cell) -> Prism {
         const float2 home = lattice * ((2.0F * cell + 1.0F - form.count) * form.half_size);
-        const float time = turned(stagger > 0.0F ? stagger * field(Transition_location{at.frame_uv(home), at.extent, at.pixel}) : 0.0F);
-        return {&form, float3(home, rise(time) + rest), bearing(time * turn)};
+        const float time = flight.turned(at.progress, settings.stagger > 0.0F ? waits(cell) : 0.0F);
+        return {&form, float3(home, flight.rise(time) + rest), bearing(time * settings.turn)};
     };
-    const auto along = [&](const shading::Ray_segment ray, const float2 heights, const float widening) {
-        const auto cell = [&](const float height) { return 0.5F * (place_at(ray, height) * lattice / form.half_size + form.count); };
-        const Cell_path path = Cell_path::between(cell(heights.x), cell(heights.y), 0.5F * (float2(form.overhang, 0.0F) + widening) / form.half_size, form.count);
-        return [&, path](const auto initial, const auto step) { return path(initial, [&](const float2 place, const auto held) { return step(placed(place), held); }); };
+    const auto along = [&](const shading::Ray_segment ray, const float2 ends, const float widening) {
+        const Cell_path path = Cell_path::between(flight.cell(place_at(ray, ends.x)), flight.cell(place_at(ray, ends.y)), flight.reach(widening), form.count);
+        return [&, path](const auto initial, const auto step) {
+            return path(initial, [&](const float2 cell, const auto held) { return settings.stagger <= 0.0F || waits.held(cell) ? step(placed(cell), held) : held; });
+        };
     };
     const auto occluded = [&](const float3 point, const float3 normal) {
         const float3 start = point + normal * at.step().y;
-        return shaded(along({start, lamp.direction}, float2(metal::max(start.z, low), metal::max(start.z, top)), lamp.travel(metal::max(top - start.z, 0.0F)) * lamp.radius + at.step().y),
-            lamp,
-            start,
-            at.step().y);
+        const float widening = lamp.travel(metal::max(heights.y - start.z, 0.0F)) * lamp.radius + at.step().y;
+        return shaded(along({start, lamp.direction}, metal::max(start.z, heights), widening), lamp, start, at.step().y);
     };
-    const auto shown = [&](const Traced<Prism> found, const float3 view, const auto print) {
+    const auto shown = [&](const Traced<Prism> found, const float3 view, const float shade, const auto print) {
         const auto picture = [&](const float2 uv, const metal::float2x2 steps) { return found.hit.face == 1U ? pictures.second(uv, steps) : pictures.first(uv, steps); };
         const float crowd = metal::any(form.count > 1.0F) ? metal::saturate((-away - found.point.z) / (-away - wall)) : 0.0F;
-        return lit(light, found.hit.face == 2U ? side : print(picture), found.hit.normal, view, 1.0F - occluded(found.point, found.hit.normal), 1.0F - light.shadow * crowd);
+        return lit(light, found.hit.face == 2U ? settings.side : print(picture), found.hit.normal, view, 1.0F - shade, 1.0F - light.shadow * crowd);
     };
-    const float walked = 2.0F * float(Cell_path::most_slices / 2U) * metal::min(form.half_size.x, form.half_size.y);
-    const float steepest = walked / (metal::length(frame_half) * (lift + 2.0F * form.swing));
-    const Eye_ray sight = Eye_ray::through(at, metal::min(Eye_ray::clear_of(lift + form.swing - form.apothem, perspective), steepest), at.jitter);
-    const shading::Ray_segment falling = sight.falling(1.0F + top + away);
-    const Traced<Prism> found = nearest<Prism>(along(falling, float2(top, low), at.step().y), falling);
+    const Eye_ray sight = flight.sight(at);
+    const shading::Ray_segment falling = sight.falling(1.0F + heights.y + away);
+    const Traced<Prism> found = nearest<Prism>(along(falling, heights.yx, at.step().y), falling);
+    const bool met = found.hit.met();
+    const bool floored = flight.floored(sight, bottom);
+    const float3 beyond = sight.at(floored ? (1.0F - bottom / sight.point.y) / sight.perspective : wall);
+    const float shade = occluded(met ? found.point : beyond, met ? found.hit.normal : floored ? float3(0.0F, -1.0F, 0.0F) : float3(0.0F, 0.0F, 1.0F));
     const auto background = [&] {
-        const bool floored = mirror > 0.0F && sight.perspective > 0.0F && sight.at(wall).y > frame_half.y;
-        const float3 point = sight.at(floored ? (1.0F - frame_half.y / sight.point.y) / sight.perspective : wall);
+        const float4 ground = settings.ground;
         const float4 behind = blend_normal_premul(ground.a < 1.0F ? metal::mix(pictures.first(at.uv), pictures.second(at.uv), at.progress) : float4(0.0F), premultiply(ground));
-        const float4 stood = dimmed(behind, occluded(point, floored ? float3(0.0F, -1.0F, 0.0F) : float3(0.0F, 0.0F, 1.0F)));
+        const float4 stood = dimmed(behind, shade);
         const auto reflected = [&] {
-            const shading::Ray_segment bounced{point, sight.rising() * float3(-1.0F, 1.0F, -1.0F)};
-            const Traced<Prism> image = nearest<Prism>(along(bounced, float2(metal::max(point.z, low), low), at.step().y), bounced);
+            const shading::Ray_segment bounced{beyond, sight.rising() * float3(-1.0F, 1.0F, -1.0F)};
+            const Traced<Prism> image = nearest<Prism>(along(bounced, float2(metal::max(beyond.z, heights.x), heights.x), at.step().y), bounced);
             const auto print = [&](const auto picture) { return picture(at.frame_uv(image.solid.source(image.point, image.hit.face)), metal::float2x2(0.0F)); };
-            return image.hit.met() ? blend_normal_premul(stood, shown(image, -metal::normalize(bounced.direction), print) * fresnel_schlick(metal::saturate(-sight.toward().y), mirror)) : stood;
+            const auto seen = [&] { return shown(image, -metal::normalize(bounced.direction), occluded(image.point, image.hit.normal), print); };
+            return image.hit.met() ? blend_normal_premul(stood, seen() * fresnel_schlick(metal::saturate(-sight.toward().y), settings.mirror)) : stood;
         };
         return floored ? reflected() : stood;
     };
-    return found.hit.met() ? shown(found, sight.toward(), [&](const auto picture) { return printed(at, sight.perspective, found, picture); }) : background();
+    return met ? shown(found, sight.toward(), shade, [&](const auto picture) { return printed(at, sight.perspective, found, picture); }) : background();
+}
+
+template <typename Pictures>
+inline auto shader_prism_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+    const Prism_flight flight{*this, Prism_form::of(*this, at), float2(at.progress)};
+    return prisms_drawn(flight, Prism_waits(flight, at, pictures), at, pictures);
+}
+
+template <typename Shots, typename Pictures>
+inline auto shader_prism_transition::exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
+    const Prism_flight flight{*this, Prism_form::of(*this, shots.at), shots.span()};
+    const Prism_waits waits(flight, shots.at, pictures);
+    return shots.gathered([&](const Transition_location at) { return prisms_drawn(with<&Prism_flight::progress>(flight, float2(at.progress)), waits, at, pictures); });
 }
 
 // --- [PANELS]

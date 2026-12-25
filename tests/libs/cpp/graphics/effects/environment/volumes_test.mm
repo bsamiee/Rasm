@@ -61,7 +61,11 @@ TEST_CASE("A lit box of fog attenuates and scatters by its closed form up to the
         const std::array steps{imaging::Step{test::metal::Dispatch{
             .entry = "volume_layer",
             .grid = MTLSizeMake(side, side, 1),
-            .buffers = {{.index = 0, .buffer = image.uniform(layer)}, {.index = 2, .buffer = image.uniform(metal_local_light{})}, {.index = 3, .buffer = image.uniform(medium)}},
+            .buffers =
+                {{.index = 0, .buffer = image.uniform(layer)},
+                    {.index = 2, .buffer = image.uniform(metal_local_light{})},
+                    {.index = 3, .buffer = image.uniform(medium)},
+                    {.index = 4, .buffer = image.uniform(Volume_light{.source = volume_source_sun, .lamp = 0})}},
             .textures = {{.index = 0, .texture = radiance}, {.index = 1, .texture = target}, {.index = 2, .texture = depth}},
             .constants = {{.index = 0, .value = false}}
         }}};

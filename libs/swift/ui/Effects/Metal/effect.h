@@ -56,10 +56,6 @@ struct Limit_share {
 
 // --- [LIMITS]
 
-static inline auto neutral(const shader_limit limit) -> bool {
-    return limit.mix >= 1.0F && limit.coverage.kind == shader_coverage_kind_constant && limit.coverage.inverted == 0U && limit.coverage.shape.x >= 1.0F && replaces(limit.blending.mode);
-}
-
 static inline auto dissolve_at(const Site at, const uint seed) -> float { return dissolve_threshold(uint2(int2(metal::floor((at.position - at.bounds.xy) / at.pixel))), seed); }
 
 static inline auto blended(const Site at, const half4 under, const half4 over, const Blending_parameters blending) -> half4 {
@@ -117,7 +113,7 @@ template <typename Effect, typename At>
     -> half4 {
     const auto missing = [&] { return at.center(); };
     const auto held = [&](const Effect effect) {
-        return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return neutral(found) ? effect(at) : limited(effect, at, share_of(at, found, mask)); });
+        return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return limited(effect, at, share_of(at, found, mask)); });
     };
     return load_record<Effect>(record, size, missing, held);
 }

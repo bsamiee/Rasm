@@ -15,6 +15,10 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float halo_extent = 2.55F;
+constexpr constant uint mote_arcs = 4U;
+constexpr constant uint particle_least_lanes = 16U;
+constexpr constant uint particle_most_overlaps = 512U;
+constexpr constant uint particle_most_samples = 3U << 11U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,14 +57,17 @@ struct Mote_path {
     }
 };
 
-struct Mote_stack {
-    float4 color;
-    uint nodes;
+struct Mote_scan {
+    float4 entry;
+    metal::simd_vote::vote_t mask;
+    uint block;
+    uint found;
+    bool remaining;
 };
 
-struct Mote_row {
-    Mote_stack stack;
-    bool remaining;
+struct Mote_stack {
+    float4 color;
+    float4 light;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -214,10 +221,29 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
     return metal::mix(share < 1.0F ? subpixel() : float3(0.0F), share > 0.0F ? resolved() : float3(0.0F), share);
 }
 
+inline auto mote_twinkles(constant Particle_layer& particles, const Mote mote) -> float4 {
+    constexpr float last = 3.0F;
+    const uint glint = branch(seeded(particles.elements.seed), 4U);
+    const float2 spark = 1024.0F * unit_draws(as_type<int4>(mote.draw), glint).xy;
+    const auto level = [&](const uint step) {
+        const float delay = -particles.shutter * float(step) / last;
+        return noise_sample(particles.glint, float4(spark, 0.0F, particles.twinkle_rate * (particles.elements.time + delay)), glint).value;
+    };
+    const bool twinkling = particles.twinkle != 0.0F && particles.radiance > 0.0F;
+    const float still = twinkling ? level(0U) : 0.0F;
+    return twinkling && particles.shutter > 0.0F ? float4(still, level(1U), level(2U), level(3U)) : float4(still);
+}
+
+inline auto mote_twinkle(const float4 levels, const float elapsed) -> float {
+    const float4 away = 3.0F * elapsed - float4(0.0F, 1.0F, 2.0F, 3.0F);
+    return metal::dot(levels, float4(away.y * away.z * away.w, away.x * away.z * away.w, away.x * away.y * away.w, away.x * away.y * away.z) * float4(-1.0F, 3.0F, -3.0F, 1.0F) / 6.0F);
+}
+
 [[gnu::always_inline]] inline auto mote_paint(constant Particle_layer& particles,
     const metal_table_texture table,
     const Mote mote,
     const Mote_path path,
+    const float4 twinkles,
     const float coat,
     const float3 area,
     const float2 pixel,
@@ -232,13 +258,11 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
     const float gain = spectrum.a * mote.gain * mote.share * spread_squared;
     const float3 emitted = spectrum.rgb * gain;
     const bool luminous = gain > 0.0F && particles.radiance > 0.0F;
-    const uint glint = branch(seeded(particles.elements.seed), 4U);
-    const float2 spark = luminous && particles.twinkle != 0.0F ? 1024.0F * unit_draws(as_type<int4>(mote.draw), glint).xy : float2(0.0F);
     const float heat = metal::mix(mote.draw.x, 1.0F - mote.age, particles.cooling);
     const float opacity_gain = mote.share * coat * (particles.incandescence > 0.0F ? metal::mix(spread_squared, spread, 0.72F) : spread_squared);
     const float char_blend = particles.covering != 0U && particles.incandescence > 0.0F ? metal::smoothstep(1.25F, 2.8F, optical) : 0.0F;
     return
-        [emitted, flux, area, path, pixel, extent, reach, spark, table, &particles, optical, opacity_gain, char_blend, heat, glint, tint, luminous](const float delay) __attribute__((always_inline)) {
+        [emitted, flux, area, path, pixel, extent, reach, twinkles, table, &particles, optical, opacity_gain, char_blend, heat, tint, luminous](const float delay) __attribute__((always_inline)) {
             const float2 path_at = path.at(delay);
             const float2 site(path_at.x, metal::min(path_at.y, path.reflected_y(path_at.y)));
             const float2 at = pixel - site;
@@ -252,8 +276,7 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
                 const float opacity = metal::saturate(iris_channels(covered).a * opacity_gain);
                 const auto lit = [&] {
                     const float3 rim = particles.rim > 0.0F && metal::any(covered > 0.0F) ? metal::max(covered - opening(optical * 0.78F, metal::max(particles.softness, 0.34F)), 0.0F) : float3(0.0F);
-                    const float4 glint_at(spark, 0.0F, particles.twinkle_rate * (particles.elements.time + delay));
-                    const float twinkle = particles.twinkle != 0.0F ? 1.0F - particles.twinkle * metal::saturate(noise_sample(particles.glint, glint_at, glint).value) : 1.0F;
+                    const float twinkle = 1.0F - particles.twinkle * metal::saturate(mote_twinkle(twinkles, safe_div(-delay, particles.shutter)));
                     const float3 energy = covered + particles.rim * rim;
                     const auto hot = [&] {
                         const float trail = metal::saturate(safe_div(-delay, particles.shutter));
@@ -273,46 +296,46 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
         };
 }
 
-template <typename Sample>
-inline auto mote_integral(const Sample sample, const metal_table_texture rule, constant Particle_layer& particles, const Mote_path path, const float2 pixel, const float2 reach, const bool crowded)
-    -> float4 {
-    const bool open = particles.shutter > 0.0F;
-    const bool incandescent = particles.covering != 0U && particles.incandescence > 0.0F;
-    const bool still = !open || (metal::all(path.velocity == 0.0F) && path.gravity == 0.0F && particles.twinkle == 0.0F && (!incandescent || particles.fade == 0.0F));
-    const bool single = still || crowded;
-    const uint nodes = single ? 1U : rule.get_width();
-    const auto integrated = [&](const uint index, const float4 held) {
-        const float2 interval = open ? mote_interval(path, pixel, reach, index) : float2(0.0F);
+struct Mote_exposure {
+    Mote_path path;
+    float2 reach;
+    uint nodes;
+    uint arcs;
+    bool single;
+
+    static auto of(constant Particle_layer& particles, const Mote_path path, const float2 reach, const uint nodes, const uint order) -> Mote_exposure {
+        const uint arcs = particles.shutter > 0.0F ? (path.gravity != 0.0F ? 2U : 1U) * (metal::isfinite(path.reflector) ? 2U : 1U) : 1U;
+        const bool still = particles.shutter <= 0.0F
+                           || (metal::all(path.velocity == 0.0F) && path.gravity == 0.0F && particles.twinkle == 0.0F
+                               && (particles.covering == 0U || particles.incandescence <= 0.0F || particles.fade == 0.0F));
+        const bool single = still || (order + 1U) * arcs * nodes > particle_most_samples;
+        return {path, reach, single ? 1U : nodes, arcs, single};
+    }
+
+    template <typename Sample>
+    auto operator()(const Sample sample, const metal_table_texture rule, constant Particle_layer& particles, const float2 pixel, const uint index, const float4 held) const -> float4 {
+        const bool open = particles.shutter > 0.0F;
+        const bool incandescent = particles.covering != 0U && particles.incandescence > 0.0F;
+        const uint arc = (index / nodes) * (metal::isfinite(path.reflector) ? 1U : 2U) + (path.gravity != 0.0F ? 0U : 2U);
+        const float2 interval = open ? mote_interval(path, pixel, reach, arc) : float2(0.0F);
         const float duration = interval.y - interval.x;
         const float portion = open ? duration / (particles.shutter * (1.0F - particles.fade / 2.0F)) : 1.0F;
-        const auto accumulate = [&](const uint node, const float4 sum) {
-            const float2 term = single ? float2(0.5F, 1.0F) : rule.read(uint2(node, 0U)).xy;
+        const auto exposed = [&] {
+            const float2 term = single ? float2(0.5F, 1.0F) : rule.read(uint2(index % nodes, 0U)).xy;
             const float delay = metal::mix(interval.x, interval.y, term.x);
             const float fade = safe_div(-particles.fade * delay, particles.shutter);
             const float weight = term.y * (1.0F - fade) * portion;
             const float4 light = sample(delay);
-            const float alpha = incandescent ? metal::max(sum.a, light.a * (1.0F - 0.32F * fade)) : metal::fma(light.a, weight, sum.a);
-            return float4(metal::fma(light.rgb, float3(weight), sum.rgb), alpha);
+            const float alpha = incandescent ? metal::max(held.a, light.a * (1.0F - 0.32F * fade)) : metal::fma(light.a, weight, held.a);
+            return float4(metal::fma(light.rgb, float3(weight), held.rgb), alpha);
         };
-        return fold(Steps<particle_most_nodes>(!open || duration > 0.0F ? nodes : 0U), held, accumulate);
-    };
-    return fold(Steps<4U>(open ? 4U : 1U), float4(0.0F), integrated);
-}
+        return !open || duration > 0.0F ? exposed() : held;
+    }
+};
 
 // --- [COMPOSITING]
 
 inline auto mote_over(const float4 held, const float3 coat, const float4 light) -> float4 { return metal::mix(held, float4(coat, 1.0F), light.a) + float4(light.rgb, 0.0F); }
-
-template <typename Texel, typename Compose>
-inline auto mote_masked(const Texel texel, const Compose compose, const metal::simd_vote::vote_t mask, const Mote_stack held) -> Mote_stack {
-    struct Sweep {
-        Mote_stack stack;
-        metal::simd_vote::vote_t remaining;
-    };
-
-    const auto consume = [&](const uint, const Sweep state) { return Sweep{compose(state.stack, texel(ushort(metal::ctz(state.remaining)))), state.remaining & (state.remaining - 1U)}; };
-    return fold(Steps<uint(metal::numeric_limits<metal::simd_vote::vote_t>::digits)>(), Sweep{held, mask}, consume, [](const Sweep state) { return state.remaining != 0U; }).stack;
-}
 
 }
 
@@ -334,6 +357,7 @@ inline auto mote_masked(const Texel texel, const Compose compose, const metal::s
     output.write(float4(mote.site, mote.gain, mote.age), position + uint2(0U, bands * 2U));
     output.write(float4(mote.velocity, mote.core, mote.share), position + uint2(0U, bands * 3U));
     output.write(float4(swept.yw, mote.scale, mote.optical), position + uint2(0U, bands * 4U));
+    output.write(shown ? mote_twinkles(particles, mote) : float4(0.0F), position + uint2(0U, bands * 5U));
 }
 
 [[kernel, max_total_threads_per_threadgroup(256)]] void particle_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -359,43 +383,69 @@ inline auto mote_masked(const Texel texel, const Compose compose, const metal::s
     const uint row = position.y / particles.band;
     const uint count = motes.get_width();
     const auto site = [&](const uint index) { return index < count ? motes.read(uint2(index, row)) : float4(-INFINITY); };
-    const auto deposit = [&](const Mote_stack held, const Mote mote) {
-        constexpr uint most_nodes = 1U << 13U;
-        const Mote_path path = mote_path(particles, mote, extent);
-        const float4 coat = particles.covering != 0U ? coat_at(mote.draw.x) : float4(0.0F);
-        const float2 reach = mote_extent(particles, mote.optical) + 0.5F;
-        const auto sampled = mote_paint(particles, table, mote, path, coat.a, area, pixel, extent, reach);
-        const float4 light = mote_integral(sampled, rule, particles, path, pixel, reach, held.nodes >= most_nodes);
-        return Mote_stack{mote_over(held.color, coat.rgb, float4(light.rgb, metal::saturate(light.a))), held.nodes + 4U * rule.get_width()};
-    };
-    const auto compose = [&](const Mote_stack held, const float4 texel) __attribute__((always_inline)) {
-        const auto spanned = [&] {
-            const auto plane = [&](const uint index) { return field.read(uint2(uint(texel.w), row + index * bands)); };
-            const float4 span = plane(4U);
-            const auto draw = [&] {
-                const float4 emitter = plane(2U);
-                const float4 motion = plane(3U);
-                return deposit(held, Mote{plane(1U), emitter.xy, motion.xy, texel.x, span.z, motion.z, span.w, emitter.z, motion.w, emitter.w});
-            };
-            return span.x < pixel.y + 0.5F && span.y > pixel.y - 0.5F && particles.nearest < scene * span.z ? draw() : held;
-        };
-        return texel.y < pixel.x + 0.5F && texel.z > pixel.x - 0.5F ? spanned() : held;
-    };
+    const auto plane = [&](const uint column, const uint index) { return field.read(uint2(column, row + index * bands)); };
     const uint lanes = metal::simd_sum(1U);
     const uint lane = metal::simd_prefix_exclusive_sum(1U);
     const float left = float(metal::simd_min(position.x));
     const float right = float(metal::simd_max(position.x) + 1U);
-    const bool aligned = metal::simd_min(row) == metal::simd_max(row);
+    const bool aligned = lanes >= particle_least_lanes && metal::simd_min(row) == metal::simd_max(row);
     const uint stride = aligned ? lanes : 1U;
-    const auto sweep = [&](const uint block, const Mote_row held) {
-        const uint base = block * stride;
+    metal::array<ushort, particle_most_overlaps> overlaps;
+    const auto crossed = [&](const float4 texel) {
+        const auto within = [&] {
+            const float4 span = plane(uint(texel.w), 4U);
+            return span.x < pixel.y + 0.5F && span.y > pixel.y - 0.5F && particles.nearest < scene * span.z;
+        };
+        return texel.y < pixel.x + 0.5F && texel.z > pixel.x - 0.5F && within();
+    };
+    const auto loaded = [&](const Mote_scan held) {
+        const uint base = held.block * stride;
         const float4 entry = site(aligned ? base + lane : base);
         const bool present = metal::isfinite(entry.x);
         const auto mask =
             aligned ? metal::extract_bits(static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(present && entry.y < right && entry.z > left)), 0U, width) : metal::simd_vote::vote_t(present);
-        const auto texel = [&](const ushort source) { return aligned ? metal::simd_broadcast(entry, source) : entry; };
-        return Mote_row{mote_masked(texel, compose, mask, held.stack), aligned ? metal::simd_all(present) : present};
+        return Mote_scan{entry, mask, held.block + 1U, held.found, (aligned ? metal::simd_all(present) : present) && held.block + 1U < (count + stride - 1U) / stride};
     };
-    const auto drawn = fold(Steps<particle_most_candidates>((count + stride - 1U) / stride), Mote_row{{behind, 0U}, true}, sweep, [](const Mote_row held) { return held.remaining; });
-    output.write(drawn.stack.color, position);
+    const auto scanned = [&](const uint, const Mote_scan before) {
+        const Mote_scan held = before.mask == 0U ? loaded(before) : before;
+        const auto visited = [&] {
+            const float4 texel = aligned ? metal::simd_broadcast(held.entry, ushort(metal::ctz(held.mask))) : held.entry;
+            const bool kept = crossed(texel);
+            kept ? void(overlaps[held.found % particle_most_overlaps] = ushort(texel.w)) : void();
+            return Mote_scan{held.entry, held.mask & (held.mask - 1U), held.block, held.found + uint(kept), held.remaining};
+        };
+        return held.mask != 0U ? visited() : held;
+    };
+    const uint found = fold(Steps<uint(particle_most_candidates) + uint(particle_most_candidates) / particle_least_lanes>(),
+        Mote_scan{float4(0.0F), 0U, 0U, 0U, count > 0U},
+        scanned,
+        [](const Mote_scan held) { return held.remaining || held.mask != 0U; }).found;
+    const uint hidden = metal::subsat(found, uint(particle_most_overlaps));
+    const uint nodes = metal::min(rule.get_width(), uint(particle_most_nodes));
+
+    struct Overlap {
+        Mote mote;
+        Mote_exposure exposure;
+        float4 twinkles;
+        uint count;
+    };
+
+    const auto opened = [&](const uint order) {
+        const uint column = overlaps[(hidden + order) % particle_most_overlaps];
+        const float4 span = plane(column, 4U);
+        const float4 emitter = plane(column, 2U);
+        const float4 motion = plane(column, 3U);
+        const Mote mote{plane(column, 1U), emitter.xy, motion.xy, 0.0F, span.z, motion.z, span.w, emitter.z, motion.w, emitter.w};
+        const auto exposure = Mote_exposure::of(particles, mote_path(particles, mote, extent), mote_extent(particles, mote.optical) + 0.5F, nodes, order);
+        return Overlap{mote, exposure, plane(column, 5U), exposure.nodes * exposure.arcs};
+    };
+    const auto exposed = [&](const Overlap held, const uint index, const Mote_stack stack) {
+        const float4 coat = particles.covering != 0U ? coat_at(held.mote.draw.x) : float4(0.0F);
+        const auto sampled = mote_paint(particles, table, held.mote, held.exposure.path, held.twinkles, coat.a, area, pixel, extent, held.exposure.reach);
+        const float4 light = held.exposure(sampled, rule, particles, pixel, index, stack.light);
+        return index + 1U < held.count ? Mote_stack{stack.color, light} : Mote_stack{mote_over(stack.color, coat.rgb, float4(light.rgb, metal::saturate(light.a))), float4(0.0F)};
+    };
+    constexpr uint budget = particle_most_samples + (mote_arcs + 1U) * particle_most_overlaps;
+    const Mote_stack drawn = fold_groups(Steps<budget>(), found - hidden, Mote_stack{behind, float4(0.0F)}, opened, exposed);
+    output.write(drawn.color, position);
 }

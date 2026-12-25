@@ -106,27 +106,28 @@ static inline auto covered(const shader_coverage field, const Site at, const Col
         return 1.0F - metal::smoothstep(-0.5F, 0.5F, distance / metal::max(field.feather * side, 1e-4F));
     };
     const auto clouded = [&] {
-        return metal::smoothstep(-0.16F, 0.16F, fbm((point - field.shape.zw) / field.shape.x, {.detail = field.shape.y - 1.0F, .roughness = 0.5F, .lacunarity = 2.0F}, field.seed));
+        constexpr uint most_octaves = 8U;
+        const float2 place = (point - field.shape.zw) / field.shape.x;
+        const float2 level = octave_fold<most_octaves>(float2(0.0F), {.detail = field.shape.y - 1.0F, .roughness = 0.5F, .lacunarity = 2.0F}, [&](const float2 sum, const Octave octave) {
+            return sum + octave.weight * octave.amplitude * float2(gradient_noise(place * octave.frequency, branch(branch(0U, octave.index), field.seed)), 1.0F);
+        });
+        return metal::smoothstep(-0.16F, 0.16F, safe_div(level.x, level.y));
     };
     const auto clustered = [&] {
-        const auto plain = [](const float value) { return metal_varying_parameters{{}, value, 1.0F}; };
-        const auto law = [](const float most) { return metal_distribution_parameters{{}, metal_distribution_code_power, 0.0F, 2.0F, 1.0F, most, 0U}; };
-        const metal_distribution_parameters fixed{{}, metal_distribution_code_fixed, 0.0F, 0.0F, 0.0F, 1.0F, 0U};
-        const metal_scatter_parameters scatter{
-            .density = plain(field.shape.z),
-            .size = plain(field.shape.y),
-            .gain = plain(1.0F),
-            .size_spread = law(2.0F),
-            .gain_spread = fixed,
-            .ranks = packed_float4(1.0F, 1.0F, 0.0F, 0.0F),
-            .seed = {as_type<int>(field.seed), 0U, 0U},
-            .spacing = field.shape.x,
-            .onset = 0.5F,
-            .recession = 1.0F,
-            .levels = 1U,
-            .layers = 1U
-        };
-        return scatter_covered(scatter, 1.0F, point, at.pixel / side, [](const metal_varying_parameters number, const float2) __attribute__((always_inline)) { return number.value; });
+        constexpr uint across = 4U;
+        constexpr float smallest_share = 0.25F;
+        const uint seed = seeded({as_type<int>(field.seed), 0U, 0U});
+        const float2 place = point / field.shape.x + unit_draws(int4(0), branch(seed, 0U)).xy;
+        const float2 finest_widest = float2(2.0F * at.pixel / side, field.shape.y * metal::rsqrt(smallest_share)) / field.shape.x;
+        const int2 first = int2(metal::floor(place - metal::max(finest_widest.x, finest_widest.y)));
+        return fold(Steps<across * across>(), 0.0F, [&](const uint index, const float held) {
+            const int2 cell = first + int2(uint2(index % across, index / across));
+            const float4 draw = unit_draws(int4(cell, 0, 0), branch(seed, 1U));
+            const float radius = finest_widest.y * metal::sqrt(smallest_share / metal::mix(smallest_share, 1.0F, draw.w));
+            const float seen = metal::max(radius, finest_widest.x);
+            const float cover = (radius * radius) / (seen * seen) * (1.0F - metal::smoothstep(0.0F, seen, metal::distance(place, float2(cell) + draw.xy)));
+            return draw.z < field.shape.z ? held + (1.0F - held) * cover : held;
+        });
     };
     const auto imaged = [&] {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);

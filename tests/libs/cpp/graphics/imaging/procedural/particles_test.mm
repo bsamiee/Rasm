@@ -34,7 +34,7 @@ TEST_CASE("Particle layers walk a sorted mote row as wide as a texture to its la
         const auto quadrature = image.solid({0.0F, 2.0F, 0.0F, 0.0F});
         const auto settings = image.uniform(layer);
         const NSUInteger bands = 1U + ((image.extent.height - 1U) / layer.band);
-        constexpr std::array<std::array<float, 4>, 5> lit{{{}, {0.5F, 0.5F, 0.5F, 0.5F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 3.0F, 1.0F}, {-1.0F, 9.0F, 1.0F, 3.0F}}};
+        constexpr std::array<std::array<float, 4>, particle_field_planes> lit{{{}, {0.5F, 0.5F, 0.5F, 0.5F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 3.0F, 1.0F}, {-1.0F, 9.0F, 1.0F, 3.0F}, {}}};
         const auto drawn = [&](NSUInteger count) {
             const auto motes = image.plane(count, bands, [count](NSUInteger x, NSUInteger) {
                 return x + 1U == count ? std::array{1.0F, -1.0F, 9.0F, static_cast<float>(x)} : std::array{1.0F, -100.0F, -90.0F, static_cast<float>(x)};

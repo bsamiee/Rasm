@@ -5,6 +5,7 @@
 #include "../stage.h"
 #ifdef __METAL_VERSION__
 #include "../composition.h"
+#include "../structure/relief.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,7 +49,15 @@ inline auto material_joint::bedded(const Surface_state unit) const -> Surface_st
     return unit.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::wear>(unit.site, level, level, -unit.edge, 0.0F);
 }
 
-static inline auto pointed(const Surface_state unit, const Surface_state filling) -> Surface_state { return blended(unit, filling, max(coverage(unit.coat - filling.coat), coverage(-unit.edge))); }
+static inline auto rimmed(const Surface_state unit) -> Surface_state {
+    const Dual<2> sunk = swept([depth = unit.gap_depth](const float at) { return at > 0.0F ? depth : 0.0F; }, unit.edge);
+    return unit.raised(with<&Dual<2>::slope_variance>(sunk, 0.0F)).with<&Surface_state::gap_depth>(0.0F);
+}
+
+static inline auto pointed(const Surface_state unit, const Surface_state filling) -> Surface_state {
+    const Surface_state rim = rimmed(unit);
+    return blended(rim, filling, max(coverage(rim.coat - filling.coat), coverage(-rim.edge))).with<&Surface_state::gap_depth>(0.0F);
+}
 
 inline auto material_pointing::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state bed = joint.bedded(held);

@@ -55,8 +55,8 @@ inline auto material_drywall::operator()(const Surface_state held) const -> Surf
     const auto coat = surfaced(paint, held.surface);
     const auto drunk = with<&metal_surface_properties::roughness>(coat, metal::saturate(coat.roughness + flashing * filled.value));
     return hung
-        .with<&Surface_state::surface, &Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::constituent>(
-            phase_mixed(lined, drunk, hiding), held.stock, hung.bed, hung.bed, uint(filled.value > 0.5F))
+        .with<&Surface_state::surface, &Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::gap_depth, &Surface_state::constituent>(
+            phase_mixed(lined, drunk, hiding), held.stock, hung.bed, hung.bed, 0.0F, uint(filled.value > 0.5F))
         .raised(taped * compound.relief + spotted * dish + rolled);
 }
 

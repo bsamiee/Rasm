@@ -84,6 +84,7 @@ struct Surface_state {
     Dual<2> edge;
     Dual<2> bed;
     float gap;
+    float gap_depth;
     float pores;
     float moisture;
     float oxide;

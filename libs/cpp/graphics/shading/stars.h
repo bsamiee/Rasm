@@ -6,6 +6,8 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+enum { metal_star_budget = 2048 };
+
 typedef struct metal_star_parameters {
     metal_population_parameters population MEANING("Places, core radii and central light of the stars");
     metal_table_texture instrument MEANING("Light an instrument spreads each star over, a share of the whole in each texel and the widest reach of a level of light in the first row's alpha");
@@ -101,7 +103,7 @@ static inline auto star_reach(const metal_star_parameters stars, const float siz
     const auto recorded = [&] {
         const uint half_width = stars.instrument.get_width() / 2U;
         const float texel = stars.instrument_radius / float(half_width);
-        const uint ring = partition_point(0U, half_width, [&](const uint index) { return stars.instrument.read(uint2(index, 0U)).a * light > stars.floor * texel * texel; });
+        const uint ring = partition_point<14U>(0U, half_width, [&](const uint index) { return stars.instrument.read(uint2(index, 0U)).a * light > stars.floor * texel * texel; });
         return texel * float(ring);
     };
     return metal::is_null_texture(stars.instrument) ? metal::max3(core, halo, spikes) : recorded() + pixel;
@@ -141,17 +143,38 @@ static inline auto star_glare(const metal_star_parameters stars, const Star_spre
     return float3(spread.halo_height > 0.0F ? scattered() : 0.0F) + (spread.spike_height > 0.0F ? rayed() : float3(0.0F));
 }
 
-static inline auto star_recorded(const metal_table_texture instrument, const float radius, const float2 offset, const float pixel) -> float3 {
-    const float2 extent = float2(texture_extent(instrument));
-    const float2 texel = 2.0F * radius / extent;
-    const float2 at = offset / texel + 0.5F * extent;
-    return metal::all(at > 0.0F && at < extent) ? area_average(instrument, at, metal::max(pixel / texel, 1.0F)).rgb / (texel.x * texel.y) : float3(0.0F);
+struct Star_picture {
+    metal_table_texture instrument;
+    float2 extent;
+    float2 texel;
+
+    static auto of(const metal_table_texture instrument, const float radius) -> Star_picture {
+        const float2 extent = float2(texture_extent(instrument));
+        return {instrument, extent, 2.0F * radius / extent};
+    }
+
+    auto operator()(const float2 offset) const -> float3 {
+        const float2 at = offset / texel + 0.5F * extent;
+        return metal::all(at > 0.0F && at < extent) ? clamped_bilinear(instrument, at).rgb / (texel.x * texel.y) : float3(0.0F);
+    }
+
+    auto spread(const float pixel) const -> float2 { return metal::max(pixel - texel, 0.0F); }
+};
+
+static inline auto star_recorded(const Star_picture picture, const float2 offset, const float pixel) -> float3 {
+    constexpr uint side = 4U;
+    const float2 spread = picture.spread(pixel) / float(side);
+    return fold(Steps<side * side>(), float3(0.0F), [&](const uint tap, const float3 held) {
+        const float2 place = float2(tap % side, tap / side) - 0.5F * float(side - 1U);
+        return held + picture(offset + place * spread) / float(side * side);
+    });
 }
 
-[[gnu::noinline]] static inline auto star_recorded(const metal_table_texture instrument, const float radius, const float2 offset, const float2 along, const float span, const float pixel) -> float3 {
+[[gnu::noinline]] static inline auto star_recorded(const Star_picture picture, const float radius, const float2 offset, const float2 along, const float span, const float pixel) -> float3 {
     constexpr uint taps = 32U;
     const float reach = M_SQRT2_F * radius;
     const float middle = -metal::dot(offset, along);
+    const float2 beside = float2(-along.y, along.x) * picture.spread(pixel);
     const auto rooted = [&](const float at) {
         const float share = metal::clamp((at - middle) / reach, -1.0F, 1.0F);
         return metal::copysign(metal::sqrt(metal::abs(share)), share);
@@ -160,7 +183,8 @@ static inline auto star_recorded(const metal_table_texture instrument, const flo
     const float step = (rooted(span) - first) / float(taps);
     const float3 sum = fold(Steps<taps>(), float3(0.0F), [&](const uint index, const float3 held) {
         const float root = first + (float(index) + 0.5F) * step;
-        return held + star_recorded(instrument, radius, offset + (middle + reach * root * metal::abs(root)) * along, pixel) * metal::abs(root);
+        const float across = metal::fract((float(index) + 0.5F) * (math_golden_angle / math_tau)) - 0.5F;
+        return held + picture(offset + (middle + reach * root * metal::abs(root)) * along + across * beside) * metal::abs(root);
     });
     return sum * (2.0F * reach * step / span);
 }
@@ -190,7 +214,8 @@ template <typename Tint>
         };
         const auto recorded = [&] {
             const float reach = stars.instrument_radius;
-            return (moving ? star_recorded(stars.instrument, reach, offset, smear / length, length, pixel) : star_recorded(stars.instrument, reach, offset, pixel)) * (edge * edge);
+            const Star_picture picture = Star_picture::of(stars.instrument, reach);
+            return (moving ? star_recorded(picture, reach, offset, smear / length, length, pixel) : star_recorded(picture, offset, pixel)) * (edge * edge);
         };
         const float3 seen = metal::is_null_texture(stars.instrument) ? modeled() : recorded();
         const float air = air_mass(metal::dot(float3(stars.zenith), float3(star.site, 1.0F)));
@@ -201,7 +226,7 @@ template <typename Tint>
     return squared < radius * radius && star.gain > 0.0F ? shone() : float3(0.0F);
 }
 
-template <typename Read, typename Tint>
+template <uint Most = metal_star_budget, typename Read, typename Tint>
 [[gnu::always_inline]] static inline auto star_field(const metal_star_parameters stars, const float2 at, const float pixel, const Read read, const Tint tint) -> float3 {
     constexpr float widest = 4.0F;
     const metal_scatter_parameters elements = stars.population.elements;
@@ -215,13 +240,16 @@ template <typename Read, typename Tint>
     };
     const auto lit = [&](const float3 held, const Scattered star, const float2 offset, const Scatter_lattice lattice)
                          __attribute__((always_inline)) { return held + star_radiance(stars, star, offset, smeared(star.site, lattice), radius(star.size, star.gain, lattice), pixel, tint); };
-    const auto averaged = [&](const float3 held, const float count, const Scatter_lattice lattice) {
-        const float2 moments = scatter_moments(elements, lattice);
-        const float2 values = scatter_values(elements, read, at);
-        const float mean = star_light(values.x, values.y) * moments.x * moments.y;
-        const float air = air_mass(metal::dot(float3(stars.zenith), float3(at, 1.0F)));
-        return held + scatter_tint(elements, lattice, tint) * metal::exp(-air * float3(stars.extinction)) * (count * mean);
+    const Scatter_population drawn(elements);
+    const auto mean = [&](const Scatter_lattice level) {
+        const float2 moments = scatter_moments(drawn, level);
+        return scatter_tint(elements, level, tint) * (moments.x * moments.y);
     };
-    return population_fold(stars.population, Population_view{at, pixel * pixel, stars.crowding}, reach, read, float3(0.0F), lit, averaged, sweep);
+    const auto averaged = [&](const float3 held, const float count, const Scatter_lattice lattice, const float3 light) {
+        const float2 values = scatter_values(elements, read, at);
+        const float air = air_mass(metal::dot(float3(stars.zenith), float3(at, 1.0F)));
+        return held + light * metal::exp(-air * float3(stars.extinction)) * (count * lattice.scale * lattice.scale * star_light(values.x, values.y));
+    };
+    return population_fold<Most>(stars.population, Population_view{at, pixel * pixel, stars.crowding}, reach, read, float3(0.0F), lit, mean, averaged, sweep);
 }
 #endif

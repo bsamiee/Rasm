@@ -10,6 +10,13 @@ namespace {
 
 constexpr constant uint simd_lanes = 32U;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto snapped(const float2 at) -> float2 {
+    constexpr float grid = float(vector_pixel_steps);
+    return metal::rint(at * grid) / grid;
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Tile_sink {
@@ -31,7 +38,7 @@ struct Tile_sink {
         const auto counted = [&] { metal::atomic_fetch_add_explicit(&reinterpret_cast<device metal::atomic_uint&>(own.count), 1U, metal::memory_order_relaxed); };
         const auto stored = [&] {
             const uint slot = metal::atomic_fetch_sub_explicit(&reinterpret_cast<device metal::atomic_uint&>(own.first), 1U, metal::memory_order_relaxed) - 1U;
-            const auto written = [&] { segments[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), crossing}; };
+            const auto written = [&] { segments[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), crossing, uint(&own - tiles)}; };
             slot < capacity ? written() : void();
         };
         counting() ? counted() : stored();
@@ -82,22 +89,12 @@ struct Tile_sink {
             [&](const Walk at) { return at.row <= rows.y; });
     }
 
-    auto operator()(const Quadratic_arc traced) const -> void {
-        constexpr float grid = float(vector_pixel_steps);
-        const auto snapped = [](const float2 at) { return metal::rint(at * grid) / grid; };
-        const float2 start = snapped(traced.start);
-        const float2 end = snapped(traced.end);
-        const float2 low = metal::min3(start, traced.control, end);
-        const float2 high = metal::max3(start, traced.control, end);
-        const float2 first = float2(placement.outline.first) * side;
-        const float2 last = first + float2(placement.outline.extent) * side;
-        const bool reached = metal::any(low != high) && metal::all(low <= last) && high.y >= first.y;
-        const Quadratic_arc arc{start, high.x < first.x ? 0.5F * (start + end) : traced.control, end};
+    auto operator()(const Quadratic_arc arc) const -> void {
         const float2 rise = arc.control - arc.start;
         const float2 bend = (arc.end - arc.control) - rise;
         const float2 turns = metal::select(metal::saturate(-rise / bend), float2(0.0F), bend == 0.0F);
         const float3 cuts(metal::min(turns.x, turns.y), metal::max(turns.x, turns.y), 1.0F);
-        fold(Steps<3U>(reached ? 3U : 0U), float3(start, 0.0F), [&](const uint index, const float3 from) {
+        fold(Steps<3U>(), float3(arc.start, 0.0F), [&](const uint index, const float3 from) {
             const auto piece = [&] {
                 const Quadratic_arc part = arc.between(float2(from.z, cuts[index]));
                 const float2 to = snapped(part.end);
@@ -106,6 +103,27 @@ struct Tile_sink {
             };
             return cuts[index] > from.z ? piece() : from;
         });
+    }
+};
+
+struct Arc_sink {
+    Region region;
+    device vector_arc* arcs;
+    device metal::atomic_uint* used;
+    uint capacity;
+    uint shape;
+
+    auto operator()(const Quadratic_arc traced) const -> void {
+        const float2 start = snapped(traced.start);
+        const float2 end = snapped(traced.end);
+        const float2 low = metal::min3(start, traced.control, end);
+        const float2 high = metal::max3(start, traced.control, end);
+        const float2 control = high.x < region.low.x ? 0.5F * (start + end) : traced.control;
+        const auto stored = [&] {
+            const uint slot = metal::atomic_fetch_add_explicit(used, 1U, metal::memory_order_relaxed);
+            slot < capacity ? void(arcs[slot] = {packed_float2(start), packed_float2(control), packed_float2(end), shape}) : void();
+        };
+        metal::any(low != high) && metal::all(low <= region.high) && high.y >= region.low.y ? stored() : void();
     }
 };
 
@@ -118,48 +136,97 @@ struct Tile_sink {
     device vector_station* const stations [[buffer(2)]],
     const uint index [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
+    struct Walk {
+        float distance;
+        uint first;
+        uint last;
+    };
+
     const vector_contour contour = contours[index];
-    const Steps<vector_contour_limit / simd_lanes> steps((contour.curve_count + simd_lanes - 1U) / simd_lanes);
-    const float whole = fold(steps, 0.0F, [&](const uint round, const float before) {
+    const uint rounds = (contour.curve_count + simd_lanes - 1U) / simd_lanes;
+    const Steps<vector_contour_limit / simd_lanes> steps(rounds);
+    const auto extended_at = [&](const uint at) { return uint(static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(at < contour.curve_count && cubic_curve(curves[contour.first_curve + at]).extended()))); };
+    const Walk whole = fold(steps, Walk{0.0F, vector_none, vector_none}, [&](const uint round, const Walk held) {
+        const uint base = contour.first_curve + round * simd_lanes;
         const uint at = round * simd_lanes + lane;
         const bool own = at < contour.curve_count;
         const float length = own ? cubic_curve(curves[contour.first_curve + at]).length(1.0F) : 0.0F;
-        const float preceding = before + metal::simd_prefix_exclusive_sum(length);
-        const auto placed = [&] { stations[contour.first_curve + at] = {preceding, index}; };
+        const float preceding = held.distance + metal::simd_prefix_exclusive_sum(length);
+        const uint extended = extended_at(at);
+        const uint below = metal::extract_bits(extended, 0U, lane);
+        const uint previous = below != 0U ? base + metal::numeric_limits<uint>::digits - 1U - metal::clz(below) : held.last;
+        const auto placed = [&] { stations[contour.first_curve + at] = {preceding, index, previous, vector_none}; };
         own ? placed() : void();
-        return before + metal::simd_sum(length);
+        return Walk{
+            held.distance + metal::simd_sum(length),
+            held.first == vector_none && extended != 0U ? base + metal::ctz(extended) : held.first,
+            extended != 0U ? base + metal::numeric_limits<uint>::digits - 1U - metal::clz(extended) : held.last
+        };
     });
-    lane == 0U ? void(contours[index].length = whole) : void();
+    const bool closed = contour.closed != 0U;
+    fold(steps, closed ? whole.first : uint(vector_none), [&](const uint step, const uint held) {
+        const uint round = rounds - 1U - step;
+        const uint base = contour.first_curve + round * simd_lanes;
+        const uint at = round * simd_lanes + lane;
+        const uint extended = extended_at(at);
+        const uint above = lane + 1U < simd_lanes ? extended >> (lane + 1U) : 0U;
+        device vector_station& station = stations[contour.first_curve + metal::min(at, contour.curve_count - 1U)];
+        const auto linked = [&] {
+            station.next = above != 0U ? contour.first_curve + at + 1U + metal::ctz(above) : held;
+            station.previous = closed && station.previous == vector_none ? whole.last : station.previous;
+        };
+        at < contour.curve_count ? linked() : void();
+        return extended != 0U ? base + metal::ctz(extended) : held;
+    });
+    lane == 0U ? void(contours[index].length = whole.distance) : void();
 }
 
-[[kernel]] void vector_segments(constant vector_view& view [[buffer(0)]],
+[[kernel]] void vector_arcs(constant vector_view& view [[buffer(0)]],
     const device vector_shape* const shapes [[buffer(1)]],
     const device vector_placement* const placements [[buffer(2)]],
-    device vector_tile* const tiles [[buffer(3)]],
-    device vector_segment* const segments [[buffer(4)]],
+    device vector_totals& totals [[buffer(3)]],
+    device vector_arc* const arcs [[buffer(4)]],
     const device vector_curve* const curves [[buffer(5)]],
     const device vector_contour* const contours [[buffer(6)]],
     const device vector_station* const stations [[buffer(7)]],
     const device vector_stroke* const strokes [[buffer(8)]],
     const device float* const dashes [[buffer(9)]],
-    const device vector_width* const widths [[buffer(10)]]) {
-    const uint position = grid_index().x;
-    const uint at = partition_point(0U, view.shape_count, [&](const uint index) { return placements[index].preceding_curves <= position; }) - 1U;
+    const device vector_width* const widths [[buffer(10)]],
+    constant uint& capacity [[buffer(11)]]) {
+    const uint2 position = grid_position();
+    const uint at = partition_point(0U, view.shape_count, [&](const uint index) { return placements[index].preceding_curves <= position.x; }) - 1U;
     const device vector_shape& shape = shapes[at];
     const vector_placement placement = placements[at];
-    const uint index = shape.first_curve + position - placement.preceding_curves;
+    const uint index = shape.first_curve + position.x - placement.preceding_curves;
     const metal::float3x2 place = transform(shape.transform);
     const Projection projection{transform(view.transform) * metal::float3x3(float3(place[0], 0.0F), float3(place[1], 0.0F), float3(place[2], 1.0F))};
     const float tolerance = metal::max(view.tolerance, 1.0F / float(vector_pixel_steps));
-    const Tile_sink sink{placement, tiles, segments, view.segment_capacity, float(view.tile_size)};
-    const float2 low = float2(placement.outline.first) * sink.side;
-    const Region region{low, low + float2(placement.outline.extent) * sink.side};
+    const float side = float(view.tile_size);
+    const float2 low = float2(placement.outline.first) * side;
+    const Region region{low, low + float2(placement.outline.extent) * side};
+    const Arc_sink sink{region, arcs, reinterpret_cast<device metal::atomic_uint*>(&totals.arcs), capacity, at};
     const auto filled = [&] {
         const vector_contour contour = contours[stations[index].contour];
         const Cubic_curve curve = cubic_curve(curves[index]);
         fill_outline(curve, projection, region, tolerance, sink);
         index + 1U == contour.first_curve + contour.curve_count ? emit_line(projection.point(curve.end), projection.point(float2(curves[contour.first_curve].start)), sink) : void();
     };
-    const auto stroked = [&] { stroke_outline(Outline_source{curves, contours, stations, dashes, widths}, strokes[shape.stroke], index, at, projection, region, tolerance, sink); };
-    metal::all(placement.outline.extent > 0U) ? (shape.stroke == vector_none ? filled() : stroked()) : void();
+    const auto stroked = [&] { stroke_outline(Outline_source{curves, contours, stations, dashes, widths}, strokes[shape.stroke], index, position.y, at, projection, region, tolerance, sink); };
+    const bool line = shape.stroke != vector_none;
+    metal::all(placement.outline.extent > 0U) && (line || position.y == 0U) ? (line ? stroked() : filled()) : void();
+}
+
+[[kernel]] void vector_segments(constant vector_view& view [[buffer(0)]],
+    const device vector_placement* const placements [[buffer(2)]],
+    device vector_tile* const tiles [[buffer(3)]],
+    device vector_segment* const segments [[buffer(4)]],
+    const device vector_arc* const arcs [[buffer(5)]],
+    const device vector_totals& totals [[buffer(6)]]) {
+    const uint index = grid_index().x;
+    const auto placed = [&] {
+        const vector_arc arc = arcs[index];
+        const Tile_sink sink{placements[arc.shape], tiles, segments, view.segment_capacity, float(view.tile_size)};
+        sink({float2(arc.start), float2(arc.control), float2(arc.end)});
+    };
+    index < totals.arcs ? placed() : void();
 }

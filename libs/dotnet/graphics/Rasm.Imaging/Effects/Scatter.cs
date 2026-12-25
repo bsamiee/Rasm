@@ -50,7 +50,7 @@ public sealed record Scatter(
     public float Attraction { get; init; }
 
     [Description("Levels of elements, each a quarter as many as the level before it and holding the rarer ones")]
-    [Range(1, 32)]
+    [Range(1, 16)]
     public int Levels { get; init; } = 1;
 
     [Description("Copies of the field in depth, each farther, smaller and slower")]
@@ -140,7 +140,7 @@ public sealed record Scatter(
 
     internal bool IsValid
         => this is {
-            Density.Value: >= 0f and <= 1f, Evenness: >= 0f and <= 1f, Levels: >= 1 and <= 32, Layers: >= 1 and <= 16, Recession: >= 1f and < float.PositiveInfinity,
+            Density.Value: >= 0f and <= 1f, Evenness: >= 0f and <= 1f, Levels: >= 1 and <= 16, Layers: >= 1 and <= 16, Recession: >= 1f and < float.PositiveInfinity,
             SizeByRank: >= -1f and <= 1f, LightByRank: >= -1f and <= 1f, TintByRank: >= -1f and <= 1f, PhaseByRank: >= -1f and <= 1f, Onset: >= 0f and <= 1f,
         }
             && Spacing > 0f && Sizes.IsValid && Lights.IsValid && float.IsFinite(BrightnessVariation) && double.IsFinite(float.Exp2(Brightness.Value) * Lights.Largest(0d))

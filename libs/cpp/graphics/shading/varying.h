@@ -18,10 +18,7 @@ static_assert(sizeof(metal_varying_parameters) == 16U && alignof(metal_varying_p
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-static inline auto coverage_read(const metal_table_texture plane, const float2 uv) -> float {
-    const float2 point = metal::saturate(uv) * float2(texture_extent(plane));
-    return metal::saturate(bilinear(plane, point, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp).r);
-}
+static inline auto coverage_read(const metal_table_texture plane, const float2 uv) -> float { return metal::saturate(clamped_bilinear(plane, metal::saturate(uv) * float2(texture_extent(plane))).r); }
 
 static inline auto varied(const float value, const float least, const float coverage) -> float { return value * metal::fma(1.0F - coverage, least, coverage); }
 

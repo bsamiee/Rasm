@@ -247,7 +247,12 @@ internal sealed class PassGraph {
                 var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step]))),
             },
             PixelPass.Filtered filtered => Lower(filtered, Filtering.Plan(filtered)),
-            PixelPass.Warped warped => WarpMaps.Encode(warped).Bind(dispatch => Lower(warped, new Work.Kernel(dispatch, [warped.Input]))),
+            PixelPass.Warped warped => WarpMaps.Groups(warped.Samples) switch {
+                [] or [_] => WarpMaps.Encode(warped).Bind(dispatch => Lower(warped, new Work.Kernel(dispatch, warped.Input.Cons(warped.Before.ToSeq())))),
+                var groups => Digest(groups.Fold(warped.Before, (before, samples) =>
+                    Some<PixelPass>(new PixelPass.Warped(warped.Input, samples) { Share = warped.Share, Weight = warped.Weight, Before = before })).IfNone(warped)),
+            },
+            PixelPass.Placed placed => WarpMaps.Encode(placed).Bind(dispatch => Lower(placed, new Work.Kernel(dispatch, [placed.Input]))),
             PixelPass.Generated { Field: ProceduralField.CloudLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
                 Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),

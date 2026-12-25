@@ -1,6 +1,5 @@
 public import CoreGraphics
 internal import EffectsLayout
-internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering

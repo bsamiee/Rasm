@@ -35,7 +35,7 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
 inline auto material_terrazzo::operator()(const Surface_state held) const -> Surface_state {
     const bool divided = metal::all(layout.size > 0.0F);
     const bool between = divided && inlaid != 0U;
-    const Surface_state unit = divided ? layout(held) : held.with<&Surface_state::edge>(Dual<2>(-FLT_MAX));
+    const Surface_state unit = divided ? rimmed(layout(held)) : held.with<&Surface_state::edge>(Dual<2>(-FLT_MAX));
     const Surface_state gap = joint.bedded(unit);
     const Surface_state ground = between ? gap : unit;
     const Surface_state other = between ? unit : gap;

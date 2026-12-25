@@ -53,6 +53,8 @@ static inline auto released(const float4 turn, const float3 vector) -> float3 { 
 
 // --- [SHARDS]
 
+constexpr constant float farthest_eye = 64.0F;
+
 static inline auto pane_thickness(const shader_shatter_transition& settings) -> float {
     constexpr float thinnest = 0x1p-10F;
     return metal::max(settings.thickness / settings.side, thinnest);
@@ -187,59 +189,59 @@ struct Shard_light {
     float left;
 };
 
-template <typename Held>
-struct Bit_walk {
-    uint left;
-    Held held;
+struct Shard_list {
+    enum : uint { most = 192U };
+
+    metal::array<ushort, most> pieces;
+    uint count = 0U;
+
+    auto add(const uint piece) -> void {
+        pieces[metal::min(count, uint(most) - 1U)] = ushort(piece);
+        count = metal::min(count + 1U, uint(most));
+    }
 };
 
-template <typename Held>
-Bit_walk(uint, Held) -> Bit_walk<Held>;
+struct Shard_walk {
+    Shard_layers layers{{.index = 0U, .near = INFINITY, .span = {.share = 0.0F, .time = 0.0F}}, {.index = 0U, .near = INFINITY, .span = {.share = 0.0F, .time = 0.0F}}};
+    float shade = 0.0F;
+    metal::float2x4 sum = metal::float2x4(0.0F);
+};
 
 struct Shattered {
-    enum : uint { least_taps = 4U, visits = 64U, slabs = 2U };
+    enum : uint { least_taps = 4U, visits = 64U, slabs = 2U, most_pairs = 768U };
 
     const shader_shatter_transition& settings;
     const shader_shard* shards;
     const shader_shard_pose* poses;
     const uint* tiles;
 
+    auto placed(const uint index, const float2 progress) const -> Placed_shard {
+        return Placed_shard::at(shards, poses, index, settings, (progress - settings.frame.progress) * settings.frame.shutter.interval);
+    }
+
+    template <typename Reached>
+    auto listed(const uint start, const uint words, const Reached reached) const -> Shard_list {
+        Shard_list found;
+        each(Steps<Shard_tiles::most_words>(words), [&](const uint word) {
+            const uint mask = tiles[start + word];
+            fold(Steps<32U>(metal::popcount(mask)), mask, [&](const uint, const uint left) {
+                const uint index = 32U * word + metal::ctz(left);
+                return (reached(index) ? found.add(index) : void(), left & (left - 1U));
+            });
+        });
+        return found;
+    }
+
     template <typename Pictures>
-    auto operator()(const Transition_location at, const Pictures pictures) const -> float4 {
-        constexpr float farthest_eye = 64.0F;
+    auto drawn(const Transition_location at, const Shard_layers layers, const float shade, const Pictures& pictures) const -> float4 {
         const shader_transition_light& light = settings.light;
         const float interval = settings.frame.shutter.interval;
         const float seconds = at.progress * interval;
-        const float2 moments = (at.progress - settings.frame.progress + 0.5F * at.span * float2(-1.0F, 1.0F)) * interval;
         const float wall = pane_wall(settings);
-        const Lamp lamp = Lamp::leaving(light, at.progress);
         const Eye_ray sight = Eye_ray::through(at, settings.perspective, at.jitter);
         const shading::Ray_segment falling = sight.falling(farthest_eye);
-        const Shard_tiles lists = Shard_tiles::of(settings, at.extent);
-        const uint tile = lists.start(uint2(at.uv * at.extent) / uint(shader_transition_limit_tile));
-        const auto placed = [&](const uint index) { return Placed_shard::at(shards, poses, index, settings, moments); };
-        const auto listed = [&](const uint start) {
-            return [&, start](const auto initial, const auto step) {
-                return fold(Steps<Shard_tiles::most_words>(lists.words), initial, [&](const uint word, const auto outer) {
-                    const uint mask = tiles[start + word];
-                    return fold(Steps<32U>(metal::popcount(mask)), Bit_walk{mask, outer}, [&](const uint, const auto walk) {
-                        return Bit_walk{walk.left & (walk.left - 1U), step(placed(32U * word + metal::ctz(walk.left)), walk.held)};
-                    }).held;
-                });
-            };
-        };
-        const Shard_layer none{.index = 0U, .near = INFINITY, .span = {.share = 0.0F, .time = 0.0F}};
-        const Shard_layers layers = listed(tile)(Shard_layers{none, none}, [&](const Placed_shard piece, const Shard_layers held) {
-            const auto crossed = [&] {
-                const Shard_ray ray = piece.met(falling);
-                const Shard_span span = piece.crossing_span(ray, at.lens.x);
-                const Solid_hit hit = piece.struck(ray.at(span.time));
-                return hit.met() && falling.origin.z + hit.near * falling.direction.z > wall && span.share > 0.0F ? held.with({piece.index, hit.near, span}) : held;
-            };
-            return piece.bounds().passed(falling).margin >= 0.0F ? crossed() : held;
-        });
         const auto shown = [&](const Shard_layer layer) {
-            const Placed_shard early = placed(layer.index);
+            const Placed_shard early = placed(layer.index, at.exposed());
             const Placed_shard piece = early.after(layer.span.time);
             const Traced<Placed_shard> found{piece, early.struck(early.met(falling).at(layer.span.time)), falling.origin + layer.near * falling.direction};
             const shader_shard& shard = *piece.shard;
@@ -281,11 +283,55 @@ struct Shattered {
             const float share = sum.left * held * layer.span.share;
             return share > 0.0F ? Shard_light{sum.color + share * shown(layer), sum.left - share} : sum;
         });
-        const auto bared = [&] {
-            const float shade = held * shaded(listed(tile + lists.words), lamp, float3(at.point(), wall), at.step().y);
-            return dimmed(pictures.second(at.uv), 1.0F - (1.0F - shade) * (settings.reveal > 0.0F ? ramp(at.progress, settings.reveal) : 1.0F));
+        const float open = settings.reveal > 0.0F ? ramp(at.progress, settings.reveal) : 1.0F;
+        return gathered.left > 0.0F ? gathered.color + gathered.left * dimmed(pictures.second(at.uv), 1.0F - (1.0F - held * shade) * open) : gathered.color;
+    }
+
+    template <typename Shots, typename Pictures>
+    auto exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
+        const Transition_location middle = shots.at;
+        const float footprint = middle.step().y;
+        const float wall = pane_wall(settings);
+        const float3 bared(middle.point(), wall);
+        const Shard_tiles lists = Shard_tiles::of(settings, middle.extent);
+        const uint tile = lists.start(uint2(middle.uv * middle.extent) / uint(shader_transition_limit_tile));
+        const float2 progress = shots.span();
+        const shading::Ray_segment eye = Eye_ray::through(middle, settings.perspective, float2(0.0F)).falling(farthest_eye);
+        const Lamp lamp = Lamp::of(settings.light);
+        const Shard_list seen = listed(tile, lists.words, [&](const uint index) {
+            const Solid_bounds bounds = placed(index, progress).bounds();
+            return bounds.passed(eye).margin > -footprint * metal::max(1.0F - settings.perspective * (bounds.center.z - bounds.radius), 0.0F);
+        });
+        const Shard_list casting =
+            listed(tile + lists.words, lists.words, [&](const uint index) { return lamp.reached(placed(index, progress).bounds().passed({bared, lamp.direction}), footprint) > 0.0F; });
+        const uint rounds = metal::max3(seen.count, casting.count, 1U);
+        const Shots held = Shots::of(settings.frame, middle, most_pairs / rounds);
+        const auto walked = [&](const uint round, const Shard_walk walk) {
+            const uint piece = round % rounds;
+            const uint shot = round / rounds;
+            const Transition_location at = held(shot);
+            const auto crossed = [&] {
+                const Placed_shard shard = placed(seen.pieces[piece], at.exposed());
+                const shading::Ray_segment falling = Eye_ray::through(at, settings.perspective, at.jitter).falling(farthest_eye);
+                const auto met = [&] {
+                    const Shard_ray ray = shard.met(falling);
+                    const Shard_span span = shard.crossing_span(ray, at.lens.x);
+                    const Solid_hit hit = shard.struck(ray.at(span.time));
+                    const bool before = hit.met() && falling.origin.z + hit.near * falling.direction.z > wall && span.share > 0.0F;
+                    return before ? walk.layers.with({shard.index, hit.near, span}) : walk.layers;
+                };
+                return shard.bounds().passed(falling).margin >= 0.0F ? met() : walk.layers;
+            };
+            const auto cast = [&] {
+                const Placed_shard shard = placed(casting.pieces[piece], at.exposed());
+                return metal::max(walk.shade, shaded([&](const float none, const auto step) { return step(shard, none); }, Lamp::leaving(settings.light, at.progress), bared, footprint));
+            };
+            const Shard_layers layers = piece < seen.count ? crossed() : walk.layers;
+            const float shade = piece < casting.count ? cast() : walk.shade;
+            const auto finished = [&] { return with<&Shard_walk::sum>(Shard_walk{}, walk.sum + held.weighed(shot, drawn(at, layers, shade, pictures))); };
+            return piece + 1U < rounds ? Shard_walk{layers, shade, walk.sum} : finished();
         };
-        return gathered.left > 0.0F ? gathered.color + gathered.left * bared() : gathered.color;
+        return fold(Steps<most_pairs>(held.count() * rounds), Shard_walk{}, walked).sum;
     }
 };
 
@@ -379,6 +425,11 @@ struct Sanded {
             return field.loose(home) <= 0.0F ? pictures.first(at.uv) : dimmed(pictures.second(at.uv), settings.light.shadow * cast());
         };
         return key != UINT_MAX ? flying() : resting();
+    }
+
+    template <typename Shots, typename Pictures>
+    auto exposed(const Shots shots, const Pictures pictures) const -> metal::float2x4 {
+        return metal::float2x4((*this)(shots.at, pictures), float4(1.0F));
     }
 };
 

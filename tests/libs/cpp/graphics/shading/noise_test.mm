@@ -291,9 +291,21 @@ TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the 
         return std::array{(float(index % 64U) * 0.79F) - 25.0F, (float(row) * 0.83F) - 26.0F};
     }) | std::ranges::to<std::vector>();
     const auto samples = probe<shading_pattern_sample, patterns>("pattern_probe", points.size(), points, pixel, std::array{step}, std::array{period});
+    constexpr std::size_t taps = std::size_t{shading_pattern_taps} * shading_pattern_taps;
+    const auto drawn = probe<float, patterns>("pattern_taps", points.size() * taps, points, pixel);
     const auto examined = [&]<shading_pattern_case Pattern> {
         CAPTURE(Pattern);
         const auto values = samples.template values<Pattern>();
+        const auto pixels = std::views::indices(points.size()) | std::views::transform([seen = drawn.template values<Pattern>()](std::size_t point) {
+            const auto pixel = seen.subspan(point * taps, taps);
+            const auto moment = [&](auto power) { return std::ranges::fold_left(pixel | std::views::transform(power), 0.0, std::plus{}) / double(taps); };
+            const double mean = moment([](float value) static { return double(value); });
+            return std::array{mean, moment([](float value) static { return double(value) * double(value); }) - (mean * mean)};
+        }) | std::ranges::to<std::vector>();
+        const auto gathered = [&](auto read) {
+            return std::ranges::fold_left(std::views::zip_transform([&](const auto& item, const auto& pixel) { return read(item, pixel[0], pixel[1]); }, values, pixels), 0.0, std::plus{})
+                   / double(values.size());
+        };
         const auto averaged = [&](auto read) { return std::ranges::fold_left(values | std::views::transform(read), 0.0, std::plus{}) / double(values.size()); };
         const auto quantile = [&](auto read, double share) {
             auto sorted = values | std::views::transform(read) | std::ranges::to<std::vector>();
@@ -305,12 +317,13 @@ TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the 
         CHECK(quantile([](const auto& item) { return std::hypot(double(item.slope.x - item.difference.x), double(item.slope.y - item.difference.y)); }, 0.95) <= 0.02 * steepness);
         CHECK_THAT(averaged([&](const auto& item) { return energy(item.seen_slope) + double(item.slope_variance); }), Catch::Matchers::WithinRel(steepness * steepness, 0.3));
         CHECK(quantile([](const auto& item) { return std::abs(double(item.tiled - item.shifted)); }, 1.0) <= 1e-3);
-        const double mean = averaged([](const auto& item) { return double(item.mean); });
-        const double total = averaged([=](const auto& item) { return std::pow(double(item.mean) - mean, 2) + double(item.spread); });
+        const double mean = gathered([](const auto&, double seen, double) static { return seen; });
+        const double total = gathered([=](const auto&, double seen, double spread) { return std::pow(seen - mean, 2) + spread; });
         const double kept = averaged([=](const auto& item) { return std::pow(double(item.value) - mean, 2) + double(item.variance); });
         CHECK(std::abs(averaged([](const auto& item) { return double(item.value); }) - mean) <= 0.15 * std::sqrt(total));
         CHECK(std::abs(kept - total) <= 0.2 * total);
-        CHECK(averaged([](const auto& item) { return std::pow(double(item.value - item.mean), 2); }) <= 0.5 * averaged([](const auto& item) { return double(item.spread); }));
+        CHECK(gathered([](const auto& item, double seen, double) static { return std::pow(double(item.value) - seen, 2); })
+              <= 0.5 * gathered([](const auto&, double, double spread) static { return spread; }));
     };
     [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<patterns[At]>(), ...); }(std::make_index_sequence<patterns.size()>{});
 }

@@ -1,7 +1,6 @@
 public import CasePaths
 public import CoreGraphics
 internal import EffectsLayout
-internal import Foundation
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
