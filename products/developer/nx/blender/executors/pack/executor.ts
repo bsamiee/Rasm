@@ -45,7 +45,7 @@ const pack = executor(
         const store = yield* UndefinedOr.match(wheelStore, { onUndefined: () => Effect.map(UserDirectories.make().cache('blender'), (cache) => path.join(cache, 'wheels')), onDefined: (at) => Effect.succeed(path.resolve(root, at)) });
         const manifest = path.join(project.data.root, Manifest.file);
         const pyprojectFile = path.join(project.data.root, Pyproject.file);
-        const [text, lock, python, owned] = yield* Effect.all(
+        const [text, lock, python, projectFiles] = yield* Effect.all(
             [
                 fs.readFileString(path.join(root, manifest)),
                 UndefinedOr.match(workspace, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(Manifest.Lock, path.join(root, at, 'uv.lock'), { parse: Toml.parse }) }),
@@ -65,7 +65,7 @@ const pack = executor(
         const [built, delivery, stage] = yield* Effect.all([
             fs.makeTempDirectoryScoped({ directory: output, prefix: '.pack-' }),
             fs.makeTempDirectoryScoped({ directory: output, prefix: '.pack-' }),
-            install.stage((owned[project.name] ?? []).map(({ file }) => [path.relative(project.data.root, file), path.join(root, file)] as const).filter(([staged]) => staged !== Pyproject.file && staged !== 'uv.lock')),
+            install.stage((projectFiles[project.name] ?? []).map(({ file }) => [path.relative(project.data.root, file), path.join(root, file)] as const).filter(([staged]) => staged !== Pyproject.file && staged !== 'uv.lock')),
         ]);
         const bundled = yield* Option.match(python, {
             onNone: () => Effect.succeed([]),

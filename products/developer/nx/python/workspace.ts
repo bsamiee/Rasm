@@ -43,7 +43,7 @@ const Metadata = Schema.Struct({
 }).pipe(Schema.fromJsonString);
 
 class UvWorkspace {
-    static readonly #graphs = new WeakMap<object, Map<string, ReturnType<typeof resolved>>>();
+    static readonly #graphs = new WeakMap<object, Map<string, ReturnType<typeof readWorkspace>>>();
     readonly id: string;
     readonly stale: string | undefined;
     readonly members: readonly { readonly id: string; readonly name: string; readonly root: string }[];
@@ -179,16 +179,16 @@ class UvWorkspace {
 
     // --- [READING]
 
-    static readonly read = ({ nxJsonConfiguration, workspaceRoot }: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, root: string) => UvWorkspace.#graphs.getOrInsertComputed(nxJsonConfiguration, () => new Map()).getOrInsertComputed(join(workspaceRoot, root), () => resolved(workspaceRoot, root));
+    static readonly read = ({ nxJsonConfiguration, workspaceRoot }: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, root: string) => UvWorkspace.#graphs.getOrInsertComputed(nxJsonConfiguration, () => new Map()).getOrInsertComputed(join(workspaceRoot, root), () => readWorkspace(workspaceRoot, root));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const resolved = (workspaceRoot: string, root: string) => {
+const readWorkspace = (workspaceRoot: string, root: string) => {
     const lock = posix.join(root, LOCK);
     const folder = join(workspaceRoot, root);
     const uv = (...args: readonly string[]) => run(['uv', '--color', 'never', 'workspace', ...args], { cwd: folder, env: { UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } });
-    const listed = (...form: readonly string[]) => Effect.map(uv('list', '--project', '.', '--preview', ...form), ({ stdout }) => stdout.split(/\r?\n/v).filter(String.isNonEmpty));
+    const list = (...form: readonly string[]) => Effect.map(uv('list', '--project', '.', '--preview', ...form), ({ stdout }) => stdout.split(/\r?\n/v).filter(String.isNonEmpty));
     return uv('metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet').pipe(
         Effect.flatMap(({ stdout }) => NxWorkspace.decode(Metadata, lock)(stdout)),
         Effect.tap(({ members }) =>
@@ -199,7 +199,7 @@ const resolved = (workspaceRoot: string, root: string) => {
         Effect.map((metadata) => new UvWorkspace(root, metadata)),
         Effect.catchIf(
             (error) => (Predicate.isTagged(error, 'NxError') ? error.reason._tag === 'Mismatch' : Predicate.isTagged(error, 'ExitError') && error.reason._tag === 'Exited' && error.reason.code === 1),
-            ({ message }) => Effect.map(Effect.all([listed(), listed('--paths')], { concurrency: 'unbounded' }), ([names, paths]) => new UvWorkspace(root, { members: Array.zipWith(names, paths, (name, path) => ({ id: path, name, path })), workspace: { path: folder, id: root }, resolution: {} }, message)),
+            ({ message }) => Effect.map(Effect.all([list(), list('--paths')], { concurrency: 'unbounded' }), ([names, paths]) => new UvWorkspace(root, { members: Array.zipWith(names, paths, (name, path) => ({ id: path, name, path })), workspace: { path: folder, id: root }, resolution: {} }, message)),
         ),
         Effect.mapError(NxError.undecodable(lock)),
         Effect.cached,

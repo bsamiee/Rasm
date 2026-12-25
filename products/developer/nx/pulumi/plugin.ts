@@ -30,10 +30,10 @@ const plugin = Plugin({
         const { workspaceRoot, isProject, targetName, readProjectName, glob } = context;
         const build = targetName('build');
         const codegen = targetName('codegen');
-        const runs = (spec: { readonly options: object; readonly stacks: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly before: NonNullable<TargetConfiguration['dependsOn']>; readonly after: (verb: keyof typeof RUNS) => NonNullable<TargetConfiguration['dependsOn']> }) =>
+        const runs = (spec: { readonly options: object; readonly stacks: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly prerequisites: NonNullable<TargetConfiguration['dependsOn']>; readonly upstream: (verb: keyof typeof RUNS) => NonNullable<TargetConfiguration['dependsOn']> }) =>
             Record.collect(RUNS, (verb, { options, applies, describe, ...configured }) => ({
                 verb,
-                target: { executor: context.executor('stack'), options: { ...spec.options, ...options }, cache: false, dependsOn: [...spec.before, ...(applies ? spec.after(verb) : [])], inputs: spec.inputs, ...configured, metadata: { description: describe(spec.stacks) } } satisfies TargetConfiguration,
+                target: { executor: context.executor('stack'), options: { ...spec.options, ...options }, cache: false, dependsOn: [...spec.prerequisites, ...(applies ? spec.upstream(verb) : [])], inputs: spec.inputs, ...configured, metadata: { description: describe(spec.stacks) } } satisfies TargetConfiguration,
             }));
         const buildNode = Effect.fnUntraced(function* (file: string, root: string) {
             const manifestFile = posix.join(root, 'package.json');
@@ -49,13 +49,7 @@ const plugin = Plugin({
                             const { files, packages: external, installed } = Plugin.imports({ workspaceRoot, file: entry, follow: true, exclude: posix.join(root, PulumiProject.sdks) });
                             const reached = files.map((at) => NxWorkspace.relativize(workspaceRoot, at));
                             const loaded = (yield* glob(reached.map(escapeGlob))).flat();
-                            return {
-                                entry,
-                                loaded,
-                                installed,
-                                builders: Array.difference(reached, loaded).flatMap((at) => Array.fromNullishOr(NxWorkspace.ancestors(at).find(isProject))),
-                                inputs: [...loaded.map((at) => NxWorkspace.fileset(at)), { externalDependencies: [...external] }],
-                            };
+                            return { entry, loaded, installed, builders: Array.difference(reached, loaded).flatMap((at) => Array.fromNullishOr(NxWorkspace.ancestors(at).find(isProject))), inputs: [...loaded.map((at) => NxWorkspace.fileset(at)), { externalDependencies: [...external] }] };
                         });
                         const buildsOf = (inspections: readonly { readonly builders: readonly string[] }[]) => Array.match(Array.dedupe(inspections.flatMap(Struct.get('builders'))), { onEmpty: () => [], onNonEmpty: (owners) => [{ projects: owners.map((owner) => readProjectName(owner)), target: build }] });
                         const listings = Array.fromNullishOr(appConfig).map((name) => `**/${escapeGlob(name)}`);
@@ -97,8 +91,8 @@ const plugin = Plugin({
                                     options: { cwd: root, hosted: hosted.map(Struct.get('entry')) },
                                     stacks: `the ${projectName} Pulumi stacks`,
                                     inputs: [...programInputs, ...hosted.flatMap(Struct.get('inputs')), ...buildsOf([program, ...hosted]).map(() => BUILT_INPUT)],
-                                    before: [...(hasPackages ? [codegen] : []), ...buildsOf([program, ...hosted])],
-                                    after: (verb) => [`^${targetName(verb)}`],
+                                    prerequisites: [...(hasPackages ? [codegen] : []), ...buildsOf([program, ...hosted])],
+                                    upstream: (verb) => [`^${targetName(verb)}`],
                                 }),
                             ],
                         };
@@ -109,8 +103,8 @@ const plugin = Plugin({
                                     options: { cwd: root, app: { config: host.entry, build } },
                                     stacks: `the ${readProjectName(posix.dirname(host.entry))} hosting stack of ${projectName}`,
                                     inputs: [...host.inputs, ...programInputs, BUILT_INPUT],
-                                    before: [...(hasPackages ? [{ projects: [projectName], target: codegen }] : []), build, ...buildsOf([program, host])],
-                                    after: (verb) => [`^${targetName(verb)}`, ...(verb === 'install' ? [{ projects: [projectName], target: targetName(verb) }] : [])],
+                                    prerequisites: [...(hasPackages ? [{ projects: [projectName], target: codegen }] : []), build, ...buildsOf([program, host])],
+                                    upstream: (verb) => [`^${targetName(verb)}`, ...(verb === 'install' ? [{ projects: [projectName], target: targetName(verb) }] : [])],
                                 }),
                             },
                         ]);

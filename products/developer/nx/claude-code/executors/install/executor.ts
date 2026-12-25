@@ -10,13 +10,13 @@ import { Manifest } from '#/manifest';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SESSIONS = '.in_use';
-const PLACED = `stage=$1; shift; installed=$(claude plugin install "$@" --json | tail -n 1) && target=$(claude plugin list --json | jq -er --argjson installed "$installed" --arg root "$PWD" '[.[] | select(.id == $installed.pluginId and .scope == $installed.scope and (.projectPath // $root) == $root)][0] | if .readFromFolder then error("Claude Code loads \\($installed.pluginId) in place from \\(.readFromFolder)") else .installPath // error("\\($installed.pluginId) states no installPath") end') && rsync -a --delete --exclude=/${SESSIONS} "$stage"/ "$target"/`;
+const INSTALL_SCRIPT = `stage=$1; shift; installed=$(claude plugin install "$@" --json | tail -n 1) && target=$(claude plugin list --json | jq -er --argjson installed "$installed" --arg root "$PWD" '[.[] | select(.id == $installed.pluginId and .scope == $installed.scope and (.projectPath // $root) == $root)][0] | if .readFromFolder then error("Claude Code loads \\($installed.pluginId) in place from \\(.readFromFolder)") else .installPath // error("\\($installed.pluginId) states no installPath") end') && rsync -a --delete --exclude=/${SESSIONS} "$stage"/ "$target"/`;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Installed = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ pluginId: Schema.String, scope: Schema.String })));
-const Added = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String }))));
-const Plugins = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String, scope: Schema.String, projectPath: Schema.optionalKey(Schema.String), installPath: Schema.optionalKey(Schema.String), readFromFolder: Schema.optionalKey(Schema.String) }))));
+const decodeInstall = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ pluginId: Schema.String, scope: Schema.String })));
+const decodeMarketplaces = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String }))));
+const decodePlugins = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String, scope: Schema.String, projectPath: Schema.optionalKey(Schema.String), installPath: Schema.optionalKey(Schema.String), readFromFolder: Schema.optionalKey(Schema.String) }))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,12 +47,12 @@ const install = executor(
                     onNone: () => Effect.succeed([name]),
                     onSome: (held) =>
                         claude(root, 'marketplace', 'list').pipe(
-                            Effect.flatMap(Added),
+                            Effect.flatMap(decodeMarketplaces),
                             Effect.map((added) => (added.some((row) => row.name === held.name) ? [`${name}@${held.name}`] : [name, '--marketplace', held.file])),
                         ),
                 });
-                const { pluginId, scope } = yield* Effect.flatMap(claude(root, 'install', ...selection, ...__unparsed__), (stdout) => Installed(Array.lastNonEmpty(String.split(stdout.trimEnd(), '\n'))));
-                const held = (yield* Effect.flatMap(claude(root, 'list'), Plugins)).find((row) => row.id === pluginId && row.scope === scope && (row.projectPath === undefined || path.resolve(row.projectPath) === path.resolve(root)));
+                const { pluginId, scope } = yield* Effect.flatMap(claude(root, 'install', ...selection, ...__unparsed__), (stdout) => decodeInstall(Array.lastNonEmpty(String.split(stdout.trimEnd(), '\n'))));
+                const held = (yield* Effect.flatMap(claude(root, 'list'), decodePlugins)).find((row) => row.id === pluginId && row.scope === scope && (row.projectPath === undefined || path.resolve(row.projectPath) === path.resolve(root)));
                 const target = yield* held?.readFromFolder === undefined
                     ? Effect.fromNullishOr(held?.installPath).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'installPath' }, pluginId)))
                     : NxError.of({ _tag: 'Refused', detail: `Claude Code loads this plugin in place from ${held.readFromFolder}` }, pluginId);
@@ -64,12 +64,12 @@ const install = executor(
                 const held = path.join(root, NxWorkspace.cacheRoot(root, nxJsonConfiguration), 'claude-code', name);
                 yield* deliver([[staged, held]]);
                 return Option.match(catalog, {
-                    onNone: () => ({ command: ['sh', '-c', PLACED, 'sh', held, name, ...__unparsed__] }),
+                    onNone: () => ({ command: ['sh', '-c', INSTALL_SCRIPT, 'sh', held, name, ...__unparsed__] }),
                     onSome: (stated) => ({
                         command: [
                             'sh',
                             '-c',
-                            `stage=$1 name=$2 catalog=$3 marketplace=$4; shift 4; claude plugin marketplace list --json | jq -e --arg catalog "$catalog" 'any(.[]; .name == $catalog)' >/dev/null && set -- "$stage" "$name@$catalog" "$@" || set -- "$stage" "$name" --marketplace "$marketplace" "$@"; ${PLACED}`,
+                            `stage=$1 name=$2 catalog=$3 marketplace=$4; shift 4; claude plugin marketplace list --json | jq -e --arg catalog "$catalog" 'any(.[]; .name == $catalog)' >/dev/null && set -- "$stage" "$name@$catalog" "$@" || set -- "$stage" "$name" --marketplace "$marketplace" "$@"; ${INSTALL_SCRIPT}`,
                             'sh',
                             held,
                             name,
