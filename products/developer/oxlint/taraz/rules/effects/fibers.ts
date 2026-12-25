@@ -1,19 +1,20 @@
 import type { ESTree } from '@oxlint/plugins';
-import { Edits } from '#/ast/edits';
-import { Nodes } from '#/ast/nodes';
+import { Node } from '#/ast/node';
 import type { Program } from '#/ast/program';
+import type { Selector } from '#/ast/selector';
+import { Template } from '#/ast/template';
 import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const EFFECTS = { Effect: ['fail', 'forkScoped', 'never', 'promise', 'sleep', 'succeed', 'suspend', 'sync', 'try', 'tryPromise', 'void'], Stream: /^(?:mk(?:ArrayBuffer|String|Uint8Array)|run(?:Collect|Count|Drain|Fold|ForEach|Head|Last))$/v };
-const FORKS = ['forkChild', 'forkDetach', 'forkScoped'];
+const EFFECTS = { Effect: ['fail', 'forkScoped', 'never', 'promise', 'sleep', 'succeed', 'suspend', 'sync', 'try', 'tryPromise', 'void'], Stream: /^(?:mk(?:ArrayBuffer|String|Uint8Array)|run(?:Collect|Count|Drain|Fold|ForEach|Head|Last))$/v } satisfies Selector;
+const FORKS = ['forkChild', 'forkDetach', 'forkScoped'] as const;
 const PROTECTED = { ...Object.fromEntries(FORKS.map((name) => [`Effect.${name}(Effect.uninterruptible($effect))`, `Effect.${name}($effect, { uninterruptible: true })`])), 'Effect.forkIn(Effect.uninterruptible($effect), $scope)': 'Effect.forkIn($effect, $scope, { uninterruptible: true })' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isEffectPipe = (program: Program, stage: ESTree.Node | undefined): boolean => {
-    const receiver = Nodes.receiver(stage?.parent, 'pipe');
+    const receiver = Node.receiver(stage?.parent, 'pipe');
     return receiver === undefined || program.is(program.made(receiver)?.callee, EFFECTS);
 };
 
@@ -30,11 +31,11 @@ const fibers = defineRules(import.meta.url, {
             const fork = applied?.node ?? member;
             const subject = applied?.subject;
             const isDeferred = ['startImmediately', 'uninterruptible'].every((field) => program.isOption(applied?.rest[0], field, [undefined, false]));
-            const next = program.next(Nodes.sole(program.reads(program.bound(program.result(fork)))) ?? fork);
+            const next = program.next(Node.sole(program.reads(program.bound(program.result(fork)))) ?? fork);
             const close = next !== undefined && program.is(next.callee, { Effect: ['as', 'asVoid'] }) ? program.next(next.node) : next;
             return (
                 subject !== undefined &&
-                !Nodes.is('ObjectExpression', 'SpreadElement')(subject) &&
+                !Node.is('ObjectExpression', 'SpreadElement')(subject) &&
                 !program.isGlobal(subject, 'undefined') &&
                 isDeferred &&
                 program.is(close?.callee, { Effect: ['scoped'] }) &&
@@ -55,7 +56,7 @@ const fibers = defineRules(import.meta.url, {
                 fork !== undefined &&
                 program.is(fork.callee, { Effect: [...FORKS, 'forkIn'] }) &&
                 program.isOption(options, 'startImmediately', [undefined, false]) &&
-                program.property(options, 'uninterruptible') === null && { node: fork.node, messageId: 'late', data: { name: program.text(fork.callee) }, to: Edits.rewrite(program, fork.node, PROTECTED) }
+                program.property(options, 'uninterruptible') === null && { node: fork.node, messageId: 'late', data: { name: program.text(fork.callee) }, to: Template.rewrite(program, fork.node, PROTECTED) }
             );
         },
     },

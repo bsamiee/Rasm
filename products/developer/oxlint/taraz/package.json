@@ -42,7 +42,11 @@
         "globals": "catalog:"
     },
     "devDependencies": {
+        "@effect/opentelemetry": "catalog:",
+        "@effect/platform-node": "catalog:",
+        "@effect/ui-opentui": "catalog:",
         "@types/node": "catalog:",
+        "effect": "catalog:",
         "oxlint": "catalog:"
     },
     "peerDependencies": {

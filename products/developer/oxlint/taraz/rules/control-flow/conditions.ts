@@ -1,7 +1,8 @@
 import type { ESTree } from '@oxlint/plugins';
-import { Edits, type Pieces } from '#/ast/edits';
-import { Nodes } from '#/ast/nodes';
+import { Edits } from '#/ast/edits';
+import { Node } from '#/ast/node';
 import type { Program } from '#/ast/program';
+import { Template } from '#/ast/template';
 import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -15,7 +16,7 @@ type Group = ESTree.LogicalExpression & { readonly operator: '&&' | '||' };
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const operands = (node: ESTree.Node): readonly ESTree.Node[] => {
-    const held = Nodes.unwrap(node);
+    const held = Node.unwrap(node);
     return held.type === 'LogicalExpression' && held.operator === '??' ? [held.left, held.right].flatMap(operands) : [held];
 };
 
@@ -37,7 +38,7 @@ const isGroup = (node: ESTree.Node | null): node is Group => node?.type === 'Log
 
 const testsTruth = (node: ESTree.Node): boolean => {
     const { parent } = node;
-    const isTest = Nodes.is('ConditionalExpression', 'DoWhileStatement', 'ForStatement', 'IfStatement', 'WhileStatement')(parent) && parent.test === node;
+    const isTest = Node.is('ConditionalExpression', 'DoWhileStatement', 'ForStatement', 'IfStatement', 'WhileStatement')(parent) && parent.test === node;
     return isTest || isNot(parent) || ((isGroup(parent) || parent?.type === 'ConditionalExpression') && testsTruth(parent));
 };
 
@@ -46,8 +47,13 @@ const negations = (node: ESTree.Node): number => {
     return isGroup(node) ? negations(node.left) + negations(node.right) : own;
 };
 
-const inverse = (program: Program, node: ESTree.Expression, isTruth: boolean, { label = '$', chain }: { readonly label?: string; readonly chain?: Group['operator'] } = {}): { readonly text: string; readonly pieces: Pieces; readonly negations: number; readonly operator?: Group['operator'] } => {
-    const bare = isNot(node) && (isTruth || Nodes.isBoolean(node.argument)) ? node.argument : undefined;
+const inverse = (
+    program: Program,
+    node: ESTree.Expression,
+    isTruth: boolean,
+    { label = '$', chain }: { readonly label?: string; readonly chain?: Group['operator'] } = {},
+): { readonly text: string; readonly pieces: Parameters<Template['write']>[2]; readonly negations: number; readonly operator?: Group['operator'] } => {
+    const bare = isNot(node) && (isTruth || Node.isBoolean(node.argument)) ? node.argument : undefined;
     const piece = bare ?? opposite(program, node) ?? node;
     const count = negations(node);
     const whole = { text: piece === node ? `!${label}` : label, pieces: { [label]: piece }, negations: piece === node ? count + 1 : Math.abs(count - 1) };
@@ -72,7 +78,7 @@ const conditions = defineRules(import.meta.url, {
         messages: { joined: 'A branch taken with a nullish value falls through to the next ternary. Choose once, from a table read by key or a match on the value the tests read' },
         check: {
             'LogicalExpression[operator="??"]': (node: ESTree.LogicalExpression, program) => {
-                const { parent } = Nodes.outer(node);
+                const { parent } = Node.outer(node);
                 return (parent?.type !== 'LogicalExpression' || parent.operator !== '??') && operands(node).filter((operand) => isBranch(program, operand)).length > 1 && { node, messageId: 'joined' };
             },
         },
@@ -84,10 +90,10 @@ const conditions = defineRules(import.meta.url, {
         check: {
             'ObjectExpression > SpreadElement[argument.type="ConditionalExpression"]': (node: ESTree.SpreadElement & { readonly argument: ESTree.ConditionalExpression }, program) => {
                 const { test, consequent, alternate } = node.argument;
-                const [holds, inverts] = [alternate, consequent].map((arm) => Nodes.as(arm, 'ObjectExpression')?.properties.length === 0);
+                const [holds, inverts] = [alternate, consequent].map((arm) => Node.as(arm, 'ObjectExpression')?.properties.length === 0);
                 const { text, pieces, operator } = holds === true ? { text: '$test', pieces: { $test: test }, operator: undefined } : inverse(program, test, false);
                 const $fields = holds === true ? consequent : alternate;
-                return (holds === true || inverts === true) && { node, messageId: 'empty', to: Nodes.isBoolean(test) ? Edits.to(program, node.argument, `${operator === '||' ? `(${text})` : text} && $fields`, { ...pieces, $fields }) : undefined };
+                return (holds === true || inverts === true) && { node, messageId: 'empty', to: Node.isBoolean(test) ? Template.of(`${operator === '||' ? `(${text})` : text} && $fields`).write(program, node.argument, { ...pieces, $fields }) : undefined };
             },
         },
     },

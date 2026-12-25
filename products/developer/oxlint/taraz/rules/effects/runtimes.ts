@@ -1,7 +1,7 @@
 import type { ESTree } from '@oxlint/plugins';
-import { Nodes } from '#/ast/nodes';
+import { Node } from '#/ast/node';
 import type { Program } from '#/ast/program';
-import { Templates } from '#/ast/templates';
+import { Template } from '#/ast/template';
 import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -10,17 +10,17 @@ const RUNNER = /^(?:context|run(?:Callback|Fork|(?:Promise|Sync)(?:Exit)?))$/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isExport = Nodes.is('ExportAllDeclaration', 'ExportDefaultDeclaration', 'ExportNamedDeclaration', 'TSExportAssignment');
+const isExport = Node.is('ExportAllDeclaration', 'ExportDefaultDeclaration', 'ExportNamedDeclaration', 'TSExportAssignment');
 
 const isEntry = (program: Program, node: ESTree.Node): boolean => {
     const { parent } = node;
-    const branch = Nodes.owner(node, 'IfStatement', 'consequent');
-    const isMain = branch?.parent.type === 'Program' && branch.alternate === null && Templates.match(program, 'import.meta.main', branch.test) !== undefined;
+    const branch = Node.owner(node, 'IfStatement', 'consequent');
+    const isMain = branch?.parent.type === 'Program' && branch.alternate === null && Template.of('import.meta.main').match(program, branch.test) !== undefined;
     const isLast = parent?.type === 'Program' && node.type === 'ExpressionStatement' && parent.body.at(-1) === node && !parent.body.some(isExport);
-    return isMain || isLast || (parent !== null && parent.type !== 'Program' && branch?.parent.type !== 'Program' && !Nodes.isCallable(node) && isEntry(program, parent));
+    return isMain || isLast || (parent !== null && parent.type !== 'Program' && branch?.parent.type !== 'Program' && !Node.isCallable(node) && isEntry(program, parent));
 };
 
-const invocations = (program: Program, node: ESTree.Node): readonly ESTree.CallExpression[] => program.uses(node).flatMap((use) => Nodes.call(use) ?? []);
+const invocations = (program: Program, node: ESTree.Node): readonly ESTree.CallExpression[] => program.uses(node).flatMap((use) => Node.call(use) ?? []);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -31,8 +31,8 @@ const runtimes = defineRules(import.meta.url, {
         messages: { abandoned: 'This ManagedRuntime loses its disposal handle. Provide the layer to the effect or own the runtime with acquireRelease and disposeEffect' },
         uses: { ManagedRuntime: ['make'] },
         member: (member, program) => {
-            const node = Nodes.call(member);
-            const { name, call } = Nodes.access(node);
+            const node = Node.call(member);
+            const { name, call } = Node.access(node);
             return node !== undefined && program.is(node.callee, { ManagedRuntime: ['make'] }) && (name === 'contextEffect' || (RUNNER.test(name) && call !== undefined)) && { node, messageId: 'abandoned' };
         },
     },
@@ -46,7 +46,7 @@ const runtimes = defineRules(import.meta.url, {
                 .flatMap((call) => {
                     const [given, ...others] = call.arguments;
                     const options = program.origin(given);
-                    const isConfigured = others.length === 0 && (options === undefined || options.type === 'ObjectExpression' || program.isGlobal(options, 'undefined') || Nodes.call(call) !== undefined);
+                    const isConfigured = others.length === 0 && (options === undefined || options.type === 'ObjectExpression' || program.isGlobal(options, 'undefined') || Node.call(call) !== undefined);
                     return isConfigured ? invocations(program, call) : [call];
                 })
                 .map((call) => !isEntry(program, call) && { node: call.callee, messageId: 'outside', data: { name: program.text(call.callee) } }),

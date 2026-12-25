@@ -1,10 +1,11 @@
-import type { Site } from '#/ast/nodes';
+import type { Schedule } from 'effect';
+import type { Node } from '#/ast/node';
 import type { Program } from '#/ast/program';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENDLESS = new Set(['cron', 'exponential', 'fibonacci', 'fixed', 'forever', 'identity', 'spaced', 'windowed']);
-const KEEPS_END = new Set(['addDelay', 'jittered', 'map', 'modifyDelay', 'passthrough', 'setInputType', 'tap']);
+const ENDLESS = new Set<string>(['cron', 'exponential', 'fibonacci', 'fixed', 'forever', 'identity', 'spaced', 'windowed'] satisfies readonly (keyof typeof Schedule)[]);
+const KEEPS_END = new Set<string>(['addDelay', 'jittered', 'map', 'modifyDelay', 'passthrough', 'setInputType', 'tap'] satisfies readonly (keyof typeof Schedule)[]);
 const FIRST = ['finite', 'unknown', 'ineffective', 'open'] as const;
 const LAST = ['ineffective', 'open', 'unknown', 'finite'] as const;
 
@@ -16,21 +17,21 @@ type End = (typeof FIRST)[number];
 
 const select = (order: readonly End[], ends: readonly End[]): End => order.find((end) => ends.includes(end)) ?? 'unknown';
 
-const bound = (program: Program, limit: Site): End => {
+const bound = (program: Program, limit: Node): End => {
     const known = limit === null ? { value: undefined } : program.value(limit);
-    const stated = typeof known?.value === 'number' || typeof known?.value === 'string' ? 'finite' : 'unknown';
-    const end = known !== undefined && known.value === undefined ? 'open' : stated;
+    const measured = typeof known?.value === 'number' || typeof known?.value === 'string' ? 'finite' : 'unknown';
+    const end = known !== undefined && known.value === undefined ? 'open' : measured;
     return program.isIndefinite(limit) ? 'ineffective' : end;
 };
 
-const recurrence = (program: Program, policy: Site): End => {
-    const schedule = (node: Site): End =>
+const recurrence = (program: Program, policy: Node): End => {
+    const schedule = (node: Node): End =>
         program.fold<End>(node, 'Schedule', 'unknown', ({ name, subject, rest: [other] }, previous, again) => {
             const branches = () => program.literal(subject, 'ArrayExpression')?.elements.map(again) ?? [];
             const joined = () => select(LAST, [previous(), again(other)]);
             const measured = () => bound(program, subject);
             const finite = (): End => 'finite';
-            const ends: Partial<Record<string, () => End>> = {
+            const ends = {
                 once: finite,
                 duration: finite,
                 recurs: measured,
@@ -46,9 +47,10 @@ const recurrence = (program: Program, policy: Site): End => {
                     );
                     return select(FIRST, [previous(), cap === 'open' ? 'ineffective' : cap]);
                 },
-            };
+            } satisfies Partial<Record<keyof typeof Schedule, () => End>>;
+            const read: Partial<Record<string, () => End>> = ends;
             const carried = KEEPS_END.has(name) ? previous : undefined;
-            return ENDLESS.has(name) ? 'open' : ((ends[name] ?? carried)?.() ?? 'unknown');
+            return ENDLESS.has(name) ? 'open' : ((read[name] ?? carried)?.() ?? 'unknown');
         });
     const options = program.literal(policy, 'ObjectExpression');
     const given = (name: string) => program.property(options, name);
