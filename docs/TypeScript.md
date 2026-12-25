@@ -157,7 +157,9 @@ export default vitestConfig(import.meta.dirname, {
 - Such a package belongs to the nearest configuration above it and takes the projects that configuration gives its other packages
 - Projects with a `metadata.host` other than `browser` run their suite as `test-host`, uncached
 - Hybrid Vitest and Playwright projects run both under `test`, each in its own task
-- `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
+- `playwrightConfig` of `@rasm/testing/playwright/config` runs every case in Chromium and those tagged `@engines` in each engine it names, and retries none
+- `test` of `@rasm/testing/playwright/test` fails a case on a problem its pages report, unless `problems.expect(/<pattern>/v)` states it
+- `appTest(serve)` of `@rasm/testing/playwright/app-test` starts an app once per worker, and a line the app writes is a problem too
 
 [RUNS]:
 - Node projects load `global-setup.ts` and `setup.ts` of their package, and each test file runs in a fork of its own

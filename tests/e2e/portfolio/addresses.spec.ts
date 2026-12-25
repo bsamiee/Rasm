@@ -152,7 +152,7 @@ portfolio('moves focus past the header by the skip link', ENGINES, async ({ page
     await expect(page.getByRole('region', { name: 'Projects and studies' })).toBeFocused();
 });
 
-portfolio('keeps the page whole, its links working and its drawings open without what Safari 18.2 and Firefox 133 lack', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
+portfolio('keeps the page whole, its links working and its drawings open without what Safari 18.2 and Firefox 133 lack', ENGINES, async ({ page }) => {
     await page.addInitScript(() => {
         const late: readonly (readonly [object, readonly string[]])[] = [
             [globalThis, ['navigation', 'CloseWatcher', 'cookieStore', 'scheduler', 'Temporal', 'DisposableStack', 'AsyncDisposableStack', 'SuppressedError']],
@@ -188,7 +188,7 @@ portfolio('keeps the page whole, its links working and its drawings open without
     await expect(page).toHaveURL(`/?project=${projects.harbour}`);
 });
 
-portfolio('says which chapter failed in its own place, keeps the others, and still leads to it from the index', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
+portfolio('says which chapter failed in its own place, keeps the others, and still leads to it from the index', ENGINES, async ({ page }) => {
     await page.addInitScript((failing) => {
         IntersectionObserver.prototype.observe = new Proxy(IntersectionObserver.prototype.observe, { apply: (observe, observer, [target]: [Element]) => observe.call(target.id === failing ? null : observer, target) });
     }, `entry-${projects.timber}`);

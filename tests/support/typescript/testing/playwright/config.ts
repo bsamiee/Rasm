@@ -14,7 +14,7 @@ const playwrightConfig = ({ engines = [], media, ...overrides }: PlaywrightTestC
             fullyParallel: true,
             projects: [
                 { name: 'chromium', testMatch: '**/*.spec.ts' },
-                ...engines.map((browserName) => ({ name: browserName, testMatch: '**/*.spec.ts', grep: /@engines/v, use: { browserName }, default: browserName !== 'webkit' })),
+                ...engines.map((browserName) => ({ name: browserName, testMatch: '**/*.spec.ts', grep: /@engines/v, use: { browserName } })),
                 ...(media === undefined
                     ? []
                     : [{ name: 'media', testMatch: '**/*.media.ts', ...(process.env['PLAYWRIGHT_OUTPUT_DIR'] !== undefined && { outputDir: join(process.env['PLAYWRIGHT_OUTPUT_DIR'], 'media') }), use: { colorScheme: 'light' as const, locale: 'en-US', timezoneId: 'UTC', screenshot: 'off' as const, ...media } }]),
