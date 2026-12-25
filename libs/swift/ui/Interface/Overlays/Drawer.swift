@@ -19,31 +19,31 @@ public enum DrawerExtent: Hashable, Sendable {
     }
 }
 
-public enum DrawerDragResolution: Equatable, Sendable {
+enum DrawerDragResolution: Equatable, Sendable {
     case snap(detent: DrawerExtent, velocity: Double)
     case dismiss(departureExtent: CGFloat, velocity: Double)
 }
 
-public struct DrawerStops: Equatable, Sendable {
-    public struct Stop: Equatable, Sendable {
-        public let detent: DrawerExtent
-        public let extent: CGFloat
+struct DrawerStops: Equatable, Sendable {
+    struct Stop: Equatable, Sendable {
+        let detent: DrawerExtent
+        let extent: CGFloat
     }
 
-    public let limit: CGFloat
-    public let gripDepth: CGFloat
-    public let resolvedStops: [Stop]
-    public let selected: Stop
-    public let minimum: CGFloat
-    public let maximum: CGFloat
-    public let canResize: Bool
+    let limit: CGFloat
+    let gripDepth: CGFloat
+    let resolvedStops: [Stop]
+    let selected: Stop
+    let minimum: CGFloat
+    let maximum: CGFloat
+    let canResize: Bool
 
     private let detents: [DrawerExtent]
     private let selection: DrawerExtent
     private let preferredGripDepth: CGFloat
     private let allowsDismissal: Bool
 
-    public init(_ detents: [DrawerExtent], selection: DrawerExtent, limit: CGFloat, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth) {
+    init(_ detents: [DrawerExtent], selection: DrawerExtent, limit: CGFloat, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth) {
         let safeLimit = limit.positiveFinite ?? 0
         self.detents = detents
         self.selection = selection
@@ -86,9 +86,9 @@ public struct DrawerStops: Equatable, Sendable {
         }
     }
 
-    public func resolved(in limit: CGFloat) -> Self { limit == self.limit ? self : Self(detents, selection: selection, limit: limit, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth) }
+    func resolved(in limit: CGFloat) -> Self { limit == self.limit ? self : Self(detents, selection: selection, limit: limit, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth) }
 
-    public func visibleExtent(outwardOffset: CGFloat, canDismiss: Bool, rubberBand: RubberBand = .standard) -> CGFloat {
+    func visibleExtent(outwardOffset: CGFloat, canDismiss: Bool, rubberBand: RubberBand = .standard) -> CGFloat {
         let proposed = selected.extent - (outwardOffset.isFinite ? outwardOffset : 0)
         let dimension = Double(max(1, limit))
         return switch (proposed > maximum, !canDismiss && proposed < minimum) {
@@ -98,18 +98,16 @@ public struct DrawerStops: Equatable, Sendable {
         }
     }
 
-    public func dimmingProgress(for extent: CGFloat) -> Double { maximum > 0 && extent.isFinite ? min(max(Double(extent / maximum), 0), 1) : 0 }
+    func dimmingProgress(for extent: CGFloat) -> Double { maximum > 0 && extent.isFinite ? min(max(Double(extent / maximum), 0), 1) : 0 }
 
-    public func nearest(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> DrawerExtent? { nearestStop(to: target, where: includes)?.detent }
+    func nearest(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> DrawerExtent? { nearestStop(to: target, where: includes)?.detent }
 
     private func nearestStop(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> Stop? {
         let candidate = resolvedStops.filter { stop in includes(stop.extent) }.min { lhs, rhs in (abs(lhs.extent - target), lhs.extent) < (abs(rhs.extent - target), rhs.extent) }
         return candidate.map { stop in includes(selected.extent) && abs(selected.extent - target) <= abs(stop.extent - target) ? selected : stop }
     }
 
-    public func resolveDragEnd(
-        outwardOffset: CGFloat, outwardVelocity: CGFloat, canDismiss: Bool, canResize: Bool, dismissVelocity: CGFloat = PanelMetrics().drawerDismissVelocity
-    ) -> DrawerDragResolution {
+    func resolveDragEnd(outwardOffset: CGFloat, outwardVelocity: CGFloat, canDismiss: Bool, canResize: Bool, dismissVelocity: CGFloat = PanelMetrics().drawerDismissVelocity) -> DrawerDragResolution {
         let current = visibleExtent(outwardOffset: outwardOffset, canDismiss: canDismiss)
         let velocity = outwardVelocity.isFinite ? outwardVelocity : 0
         let projected = current - CGFloat(QuarticMomentum(initialVelocity: Double(velocity)).totalOffset)
@@ -129,8 +127,8 @@ public struct DrawerStops: Equatable, Sendable {
     }
 }
 
-public struct DrawerScrollHandoff: Equatable, Sendable {
-    public enum WheelStep: Equatable, Sendable {
+struct DrawerScrollHandoff: Equatable, Sendable {
+    enum WheelStep: Equatable, Sendable {
         case update(outwardOffset: CGFloat)
         case finish(outwardOffset: CGFloat)
         case cancel
@@ -138,9 +136,9 @@ public struct DrawerScrollHandoff: Equatable, Sendable {
 
     private static let boundaryTolerance: CGFloat = 0.5
 
-    public private(set) var isAtScrollBoundary: Bool
+    private(set) var isAtScrollBoundary: Bool
 
-    public init(isAtScrollBoundary: Bool = true) { self.isAtScrollBoundary = isAtScrollBoundary }
+    init(isAtScrollBoundary: Bool = true) { self.isAtScrollBoundary = isAtScrollBoundary }
 
     fileprivate init(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection) {
         let tolerance = Self.boundaryTolerance
@@ -158,13 +156,11 @@ public struct DrawerScrollHandoff: Equatable, Sendable {
             }
     }
 
-    public mutating func updateScrollGeometry(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection = .leftToRight) {
-        self = Self(geometry, edge: edge, layoutDirection: layoutDirection)
-    }
+    mutating func updateScrollGeometry(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection = .leftToRight) { self = Self(geometry, edge: edge, layoutDirection: layoutDirection) }
 
-    public func canBeginDrawerDrag(outwardDelta: CGFloat) -> Bool { isAtScrollBoundary && outwardDelta > 0 }
+    func canBeginDrawerDrag(outwardDelta: CGFloat) -> Bool { isAtScrollBoundary && outwardDelta > 0 }
 
-    public func evaluateWheel(sample: WheelSample, sequence: WheelSequence<CGFloat>, outwardOffset: CGFloat, sign: CGFloat) -> (sequence: WheelSequence<CGFloat>, step: WheelStep, consumed: Bool)? {
+    func evaluateWheel(sample: WheelSample, sequence: WheelSequence<CGFloat>, outwardOffset: CGFloat, sign: CGFloat) -> (sequence: WheelSequence<CGFloat>, step: WheelStep, consumed: Bool)? {
         let delta = sample.delta * sign
         let next = sequence.receiving(sample, position: outwardOffset, advance: { (sample.startsSequence ? 0 : $0) + delta }, finalize: { $0 })
         return next.map { transition in
