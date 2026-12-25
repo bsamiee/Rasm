@@ -47,6 +47,13 @@ public import System
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HostQuery {
+    func require<Value>(_ answer: Value?) throws(HostError) -> Value {
+        switch answer {
+        case let value?: value
+        case nil: throw .absent(self)
+        }
+    }
+
     func check(size: Int, expected: Int) throws(HostError) {
         switch size {
         case expected: ()

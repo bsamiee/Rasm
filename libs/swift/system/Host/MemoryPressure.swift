@@ -16,20 +16,29 @@ public enum MemoryPressure: CaseIterable, Comparable, Sendable {
         }
     }
 
-    init(_ event: DispatchSource.MemoryPressureEvent) { self = Self.allCases.last { level in event.contains(level.event) } ?? .normal }
+    private static func levels(in event: DispatchSource.MemoryPressureEvent) -> [Self] { allCases.filter { level in event.contains(level.event) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MemoryPressure {
-    public static var current: Self { get throws(HostError) { try Self(DispatchSource.MemoryPressureEvent(rawValue: UInt(Sysctl("kern.memorystatus_vm_pressure_level").value(as: UInt32.self)))) } }
+    public static var current: Self {
+        get throws(HostError) {
+            let query = Sysctl("kern.memorystatus_vm_pressure_level")
+            return try HostQuery.sysctl(query.name).require(levels(in: .init(rawValue: UInt(query.value(as: UInt32.self)))).last)
+        }
+    }
 
     public static func levels() -> some AsyncSequence<Self, Never> & Sendable {
-        let (reports, continuation) = AsyncStream<Self>.makeStream()
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: .init(allCases.map(\.event)))
-        source.setEventHandler { continuation.yield(Self(source.data)) }
+        let (reports, continuation) = AsyncStream<[Self]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: .all)
+        source.setEventHandler { continuation.yield(levels(in: source.data)) }
         continuation.onTermination = { _ in source.cancel() }
         source.activate()
-        return chain([try? current].compactMap(\.self).async, reports)
+        return levels(in: reports) { try? current }
+    }
+
+    static func levels(in reports: some AsyncSequence<[Self], Never> & Sendable, now: @escaping @Sendable () -> Self?) -> some AsyncSequence<Self, Never> & Sendable {
+        chain([[now()].compactMap(\.self)].async, reports.map { joined in joined + (joined.count > 1 ? [now()].compactMap(\.self) : []) }).flatMap(\.async)
     }
 }
