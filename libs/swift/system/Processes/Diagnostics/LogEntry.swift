@@ -114,13 +114,11 @@ extension LogEntry.Source {
 
     private var executable: URL? {
         get throws(ProcessError) {
-            do throws(Errno) {
-                switch self {
-                case .process(let instance): return try instance.executable().url
-                case .executable(let url): return try url.canonical()
-                case .subsystem: return nil
-                }
-            } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil } catch { throw .system(error) }
+            switch self {
+            case .process(let instance): do { return try instance.executable().url } catch .noSuchProcess, .noSuchFileOrDirectory { return nil } catch { throw .system(error) }
+            case .executable(let url): return try ProcessError.catching { try FileError.ifPresent(url, url.canonical) }
+            case .subsystem: return nil
+            }
         }
     }
 
