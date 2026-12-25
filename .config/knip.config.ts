@@ -139,7 +139,7 @@ const configuration = Effect.gen(function* () {
         treatTagHintsAsErrors: true,
 
         ignoreBinaries: ['lsappinfo', 'osacompile', 'uv', 'xcode-select'],
-        ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
+        ignoreDependencies: ['@effect/language-service', 'adobe', 'uxp', Mod.module],
         ignoreIssues: { 'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'] },
 
         compilers: {
@@ -163,8 +163,6 @@ const configuration = Effect.gen(function* () {
                     project: [],
                 },
                 'libs/typescript/typography/harfbuzz': { entry: ['emscripten.d.ts'] },
-                'products/apps/adobe/atelier/server': { ignoreDependencies: ['es5-shim'] },
-                'tests/benchmarks/typescript/libraries/adobe': { ignoreDependencies: ['es5-shim'] },
                 'tests/libs/typescript/adobe/platform/object-model': { entry: ['press/index.d.ts'] },
                 'tests/support/typescript/bench': { entry: ['browser-provider.ts', 'provider.config.ts'] },
             },
