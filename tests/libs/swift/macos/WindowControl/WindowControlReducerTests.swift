@@ -318,4 +318,13 @@ struct WindowControlReducerTests {
         let received = await coalesced.reduce(into: []) { received, event in received.append(event) }
         expectNoDifference(received, [events[0], events[2], events[3], events[5], events[6]])
     }
+
+    @Test(arguments: [("Saved", Duration.milliseconds(1_200)), ("Couldn’t switch, The selected target is no longer available.", .milliseconds(3_600))]) func aMessageStaysAsLongAsItTakesToRead(
+        message: String, expected: Duration
+    ) {
+        var policy = DesktopPolicy()
+        expectNoDifference(policy.flashDuration(reading: message), expected)
+        policy.flashDuration = .zero
+        expectNoDifference(policy.flashDuration(reading: message), .zero)
+    }
 }

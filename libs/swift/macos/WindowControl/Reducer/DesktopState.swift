@@ -235,6 +235,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var cooperativeResizeTolerance = 6.0
     public var minimumWindowSize = CGSize(width: 100, height: 100)
     public var flashDuration = Duration.milliseconds(1_200)
+    public var flashDurationPerWord = Duration.milliseconds(400)
     public var defaultLayoutMode = LayoutMode.float
     public var spaceSwitchTimeout = Duration.milliseconds(250)
     public var focusHandoffDelay = Duration.milliseconds(12)
@@ -243,6 +244,8 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var windowReadinessTimeout = Duration.seconds(15)
 
     public init() {}
+
+    func flashDuration(reading text: String) -> Duration { flashDuration > .zero ? max(flashDuration, flashDurationPerWord * text.split(whereSeparator: \.isWhitespace).count) : flashDuration }
 
     var focusVerification: FocusVerification { FocusVerification(timeout: focusVerificationTimeout, interval: focusVerificationInterval) }
 
@@ -258,6 +261,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
         cooperativeResizeTolerance = max(0, cooperativeResizeTolerance)
         minimumWindowSize = CGSize(width: max(1, minimumWindowSize.width), height: max(1, minimumWindowSize.height))
         flashDuration = max(.zero, flashDuration)
+        flashDurationPerWord = max(.zero, flashDurationPerWord)
         spaceSwitchTimeout = max(.zero, spaceSwitchTimeout)
         focusHandoffDelay = max(.zero, focusHandoffDelay)
         focusVerificationTimeout = max(.zero, focusVerificationTimeout)

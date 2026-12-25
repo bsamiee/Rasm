@@ -55,7 +55,7 @@ struct WindowServerSession: Sendable {
             case .unparkWindow(let windowID, let spaceID): _ = try parkRegistry.unpark(windowID: windowID.rawValue, targetSpaceID: spaceID?.rawValue)
             case .flashToast(let title, let subtitle, let displayID):
                 let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.clearances() : []
-                await hud.flash(title: title, subtitle: subtitle, on: displayID, for: settings.policy.flashDuration, clearance: clearance.first { area in area.displayID == displayID ?? display?.id })
+                await hud.flash(title: title, subtitle: subtitle, on: displayID, under: settings.policy, clearance: clearance.first { area in area.displayID == displayID ?? display?.id })
             case .launchTarget(let target, let bundleID): _ = try await launch(target, bundleID: bundleID)
             case .switchNativeSpace, .writeFrames, .animateStrip, .persistWorkspaceLayout, .deleteWorkspaceLayout, .scheduleWorkspacePlacementExpiry, .scheduleStashReveal, .cancelStashReveal,
                 .reconcileHotKeys:
@@ -112,7 +112,7 @@ struct WindowServerSession: Sendable {
 
     func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: Display.ID?, settings: WindowSettings) async {
         let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.clearances() : []
-        await hud.presentSwitcherActivationFailure(failure, session: session, on: displayID, for: settings.policy.flashDuration, clearance: clearance.first { $0.displayID == displayID })
+        await hud.presentSwitcherActivationFailure(failure, session: session, on: displayID, under: settings.policy, clearance: clearance.first { $0.displayID == displayID })
     }
 
     private func accent(_ source: WindowAccent, on display: Display?) async -> PerceptualColor? {

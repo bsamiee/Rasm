@@ -327,7 +327,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     // --- [TOASTS]
 
-    func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: Display.ID?, for duration: Duration, clearance: MenuBarClearance?) {
+    func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: Display.ID?, under policy: DesktopPolicy, clearance: MenuBarClearance?) {
         let detail: String? =
             switch (failure, failure[case: \.windowServer]) {
             case _ where latestSwitcherSession != session: nil
@@ -336,16 +336,16 @@ final class ActiveGlassPanel: GlassVariantPanel {
             default: failure.localizedDescription
             }
         switch detail {
-        case let subtitle?: flash(FlashToast(title: String(localized: "Couldn’t switch"), subtitle: subtitle), on: displayID, for: duration, clearance: clearance, switcherSession: session)
+        case let subtitle?: flash(FlashToast(title: String(localized: "Couldn’t switch"), subtitle: subtitle), on: displayID, under: policy, clearance: clearance, switcherSession: session)
         case nil: ()
         }
     }
 
-    func flash(title: String, subtitle: String?, on displayID: Display.ID?, for duration: Duration, clearance: MenuBarClearance?) {
-        flash(FlashToast(title: title, subtitle: subtitle), on: displayID, for: duration, clearance: clearance)
+    func flash(title: String, subtitle: String?, on displayID: Display.ID?, under policy: DesktopPolicy, clearance: MenuBarClearance?) {
+        flash(FlashToast(title: title, subtitle: subtitle), on: displayID, under: policy, clearance: clearance)
     }
 
-    private func flash(_ content: FlashToast, on displayID: Display.ID?, for duration: Duration, clearance: MenuBarClearance?, switcherSession: UInt64? = nil) {
+    private func flash(_ content: FlashToast, on displayID: Display.ID?, under policy: DesktopPolicy, clearance: MenuBarClearance?, switcherSession: UInt64? = nil) {
         menuSample = clearance
         toastSwitcherSession = switcherSession
         let clearAnchor = clearance.flatMap { clearance in
@@ -367,6 +367,8 @@ final class ActiveGlassPanel: GlassVariantPanel {
             }
         obsolete.dismiss(animated: false)
         show(toast, content, at: placement)
+        let duration = policy.flashDuration(reading: content.text)
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [.announcement: content.text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         exchange(
             &toastDismissal,
             with: duration > .zero
@@ -407,6 +409,8 @@ private struct FlashToast: View {
 
     let title: String
     let subtitle: String?
+
+    var text: String { [title, subtitle].compactMap(\.self).joined(separator: ", ") }
 
     var body: some View {
         VStack(spacing: theme.spacing.xxs) {
