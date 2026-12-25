@@ -156,7 +156,7 @@ const NavigationList = <Msg, R = never>(
             const drawLinks = ({ label: name, links: children = [] }: NavigationList<Msg, R>, path: string): View.Content<Msg, R> =>
                 h.ul
                     .key('links')
-                    .attrs({ part: 'links', 'aria-label': name })
+                    .attrs({ class: 'part-links', 'aria-label': name })
                     .children(children.map((link, index) => drawItem(link, `${path}-${index}`)));
             const drawAnchor = (link: NavigationList<Msg, R>) => {
                 const ariaCurrent = readAriaCurrent(link);
@@ -170,7 +170,7 @@ const NavigationList = <Msg, R = never>(
                     link.href === undefined ? undefined : drawAnchor(link),
                     link.href === undefined
                         ? ListItem(h, link, decorate(h.button.key('trigger'), 'item').attrs({ type: 'button', popovertarget: id, 'data-contains-current': hasCurrentLink(link) ? '' : undefined }))
-                        : h.button.key('trigger').attrs({ part: 'trigger', type: 'button', popovertarget: id, 'aria-label': link.label }),
+                        : h.button.key('trigger').attrs({ class: 'part-trigger', type: 'button', popovertarget: id, 'aria-label': link.label }),
                     decorate(h.div.key('panel'), 'popup').attrs({ id, popover: 'auto' }).children(drawLinks(link, path)),
                 ];
             };
@@ -178,7 +178,7 @@ const NavigationList = <Msg, R = never>(
                 link.href === undefined ? undefined : drawAnchor(link),
                 decorate(h.details.key('disclosure'), 'disclosure')
                     .attr('open', link.folds === 'open' || hasCurrentLink(link) || readAriaCurrent(link) !== undefined ? '' : undefined)
-                    .children(link.href === undefined ? ListItem(h, link, decorate(h.summary, 'item').attr('data-contains-current', hasCurrentLink(link) ? '' : undefined)) : h.summary.attrs({ part: 'trigger', 'aria-label': link.label }), drawLinks(link, path)),
+                    .children(link.href === undefined ? ListItem(h, link, decorate(h.summary, 'item').attr('data-contains-current', hasCurrentLink(link) ? '' : undefined)) : h.summary.attrs({ class: 'part-trigger', 'aria-label': link.label }), drawLinks(link, path)),
             ];
             const drawGroup = (link: NavigationList<Msg, R>, path: string): View.Input<Msg, R> => [link.href === undefined ? ListItem(h, link, decorate(h.div.key('heading'), 'item').attr('data-heading', '')) : drawAnchor(link), drawLinks(link, path)];
             const drawLink = (link: NavigationList<Msg, R>, path: string): View.Input<Msg, R> => {
@@ -188,15 +188,15 @@ const NavigationList = <Msg, R = never>(
                 return isSearching || link.links === undefined || link.links.length === 0 ? drawAnchor(link) : drawNested(link, path);
             };
             const hasPanels = presentation !== 'column' && links.some(({ links: children = [] }) => children.length > 0);
-            const list = h.ul.key('links').attrs({ part: 'links' });
+            const list = h.ul.key('links').attrs({ class: 'part-links' });
             return navigation
                 .root(h.nav)
-                .attrs({ part: 'NavigationList', 'aria-label': label, 'data-presentation': presentation })
+                .attrs({ class: 'part-NavigationList', 'aria-label': label, 'data-presentation': presentation })
                 .onMount(ClosePanels({ current }))
                 .children(
                     navigation
                         .body(h.div)
-                        .attr('part', 'navigation-body')
+                        .class('part-navigation-body')
                         .children(
                             rank === undefined ? undefined : decorate(h.div.key('search'), 'inputGroup', { size: 's' }).children(navigation.searchInput(h.input)),
                             isSearching && visibleLinks.length === 0 ? h.p.key('no-results').attr('role', 'status').children(navigation.noResults) : (hasPanels ? list : navigation.list(list)).children(visibleLinks.map((link, index) => drawItem(link, `-${index}`))),

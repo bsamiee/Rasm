@@ -60,7 +60,7 @@ const StatefulDialog = popup(Dialog, DialogProps.mapFields(Struct.assign(popup.f
 const Move = Command.make('PanelMove', { args: { position: Position, direction: Position, movesToEdge: Schema.Boolean } }, ({ position, direction, movesToEdge }) =>
     Renderer.Refs.use((refs) => refs.lookup(HeaderRef)).pipe(
         Effect.map((element) => {
-            const closest = (part: string) => Option.flatMapNullishOr(element, (header) => header.closest<HTMLElement>(`[part~='${part}']`));
+            const closest = (part: string) => Option.flatMapNullishOr(element, (header) => header.closest<HTMLElement>(`.part-${part}`));
             return Option.match(Option.all({ header: element, panel: closest('Panel-frame'), viewport: closest('Panel-viewport') }), {
                 onNone: () => Message.Moved({ position }),
                 onSome: ({ header, panel, viewport }) => {
@@ -110,7 +110,7 @@ const PanelWindow = Html.component({ name: 'PanelWindow', props: WindowProps, mo
     update: ($, message) => $.emit(message),
     view: (h) => {
         const { view, locale = new Intl.Locale('en'), title, hostName } = h.props;
-        return CommandRegistry(h, { view: () => LocaleProvider(h, { props: { locale }, view: (region) => h.main.attrs({ ...region, part: 'Panel-window', 'aria-label': title }).children(view(), OverlayTooltip(h, {}), Overlay(h, { props: { hostName } })) }) });
+        return CommandRegistry(h, { view: () => LocaleProvider(h, { props: { locale }, view: (region) => h.main.attrs({ ...region, class: 'part-Panel-window', 'aria-label': title }).children(view(), OverlayTooltip(h, {}), Overlay(h, { props: { hostName } })) }) });
     },
 });
 
@@ -120,7 +120,7 @@ const ShowInWindow: <Msg, R>(props: Omit<(typeof WindowProps)['Type'], 'view'> &
             function* (messages) {
                 const page = node.ownerDocument;
                 const signal = yield* Effect.abortSignal;
-                const { width, height } = (node.closest("[part~='Panel-frame']") ?? node).getBoundingClientRect();
+                const { width, height } = (node.closest('.part-Panel-frame') ?? node).getBoundingClientRect();
                 const panelWindow = yield* Effect.acquireRelease(openWindow(page.defaultView ?? globalThis.window, { width: Math.ceil(width), height: Math.ceil(height) }), (opened) => Effect.sync(() => opened.close()));
                 yield* Effect.acquireRelease(
                     Effect.sync(() => copyStyles(page, panelWindow.document)),
@@ -164,7 +164,7 @@ const Panel = Html.component({ name: 'Panel', props: Schema.Struct({ open: Schem
                 frame: p.part('div', (b) =>
                     b
                         .style({ '--drag-x': `${position.x}px`, '--drag-y': `${position.y}px` })
-                        .onMount(Drag({ handle: "[part~='Panel-header']", offset: position, bounds: { _tag: 'Within', selector: "[part~='Panel-viewport']" } }).pipe(Mount.map((event) => (event._tag === 'Released' ? Message.Moved({ position: event.target }) : Component.noop)))),
+                        .onMount(Drag({ handle: '.part-Panel-header', offset: position, bounds: { _tag: 'Within', selector: '.part-Panel-viewport' } }).pipe(Mount.map((event) => (event._tag === 'Released' ? Message.Moved({ position: event.target }) : Component.noop)))),
                 ),
                 header: p.part('div', (b) => b.ref(HeaderRef)),
                 move: p.part('button', (b) => b.attr('type', 'button').on('keydown', ({ key, shift }) => Option.getOrUndefined(Option.map(Record.get(directions, key), (direction) => Message.PressedArrow({ direction, movesToEdge: shift }))), { preventDefault: true })),
@@ -221,7 +221,7 @@ const FloatingPanel = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, 
                                                                     detachable ? windowButton : undefined,
                                                                     panel.close(drawButton(LocaleProvider.text(h.reads.locale).close)),
                                                                 ),
-                                                            h.div.attr('part', 'Panel-content').children(panel.isDetached ? h.p.children(text.detached) : drawContent()),
+                                                            h.div.class('part-Panel-content').children(panel.isDetached ? h.p.children(text.detached) : drawContent()),
                                                         ),
                                                 ),
                                         ),

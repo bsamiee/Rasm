@@ -9,7 +9,7 @@ import { SliderCases } from '#/input/slider.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const body = () => page.elementLocator(document.querySelector<HTMLElement>('[part~="InputSlider-control"]') ?? document.body);
+const body = () => page.elementLocator(document.querySelector<HTMLElement>('.part-InputSlider-control') ?? document.body);
 
 const along = (share: number) => {
     const { width, height } = body().element().getBoundingClientRect();
@@ -22,7 +22,7 @@ const openReady = (state: Parameters<typeof openCase>[0]) =>
             Effect.promise(() =>
                 expect
                     .poll(() => {
-                        const element = document.querySelector('[part~="InputSlider-control"]');
+                        const element = document.querySelector('.part-InputSlider-control');
                         return element instanceof HTMLElement ? element.style.touchAction : '';
                     })
                     .not.toBe(''),

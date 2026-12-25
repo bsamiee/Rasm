@@ -72,12 +72,12 @@ const InputXyPad = <Msg, R = never>(h: Localized<Msg>, options: InputXyPad<Msg, 
                 );
                 const corners = region === undefined ? regionCorners.slice(0, 1) : regionCorners;
                 return field.group(h.div.key('group')).children(
-                    root(h.div.attr('part', 'InputXyPad-control'))
+                    root(h.div.class('part-InputXyPad-control'))
                         .style({ '--region-left': `${Number.ReducerMin.combineAll(inline)}`, '--region-right': `${1 - Number.ReducerMax.combineAll(inline)}`, '--region-top': `${1 - Number.ReducerMax.combineAll(block)}`, '--region-bottom': `${Number.ReducerMin.combineAll(block)}` })
                         .children(
-                            h.div.key('content').attr('part', 'InputXyPad-content').children(children),
-                            region === undefined ? undefined : h.div.key('region').attrs({ part: 'InputXyPad-region', 'aria-hidden': 'true' }),
-                            corners.map(([inlineIndex, blockIndex]) => handle(h.span.key(`${inlineIndex}-${blockIndex}`).attr('part', 'InputXyPad-handle'), inlineIndex, blockIndex)),
+                            h.div.key('content').class('part-InputXyPad-content').children(children),
+                            region === undefined ? undefined : h.div.key('region').attrs({ class: 'part-InputXyPad-region', 'aria-hidden': 'true' }),
+                            corners.map(([inlineIndex, blockIndex]) => handle(h.span.key(`${inlineIndex}-${blockIndex}`).class('part-InputXyPad-handle'), inlineIndex, blockIndex)),
                             inputs,
                         ),
                 );

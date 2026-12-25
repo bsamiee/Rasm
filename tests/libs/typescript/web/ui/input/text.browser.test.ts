@@ -118,7 +118,7 @@ it.live(
         yield* Effect.promise(() => userEvent.click(field()));
         yield* keyboard('Ground');
         const { right, top, height } = control().getBoundingClientRect();
-        const box = document.querySelector('[part~="suggestion"]')?.getBoundingClientRect() ?? new DOMRect();
+        const box = document.querySelector('.part-suggestion')?.getBoundingClientRect() ?? new DOMRect();
         assert.isBelow(Math.abs(box.left - right) + Math.abs(box.top + box.height / 2 - top - height / 2), 2);
         yield* keyboard('{Control>}{ArrowRight}{/Control}');
         yield* expectStatus('Value', 'Ground floor');

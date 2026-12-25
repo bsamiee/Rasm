@@ -253,18 +253,18 @@ const Bar = Html.component({
         const closeMessage = isClosable ? Message.Closed() : undefined;
         const escapeMessage = query.pattern === '' ? closeMessage : Message.ChangedText({ field: 'pattern', value: '' });
         return h.search
-            .attrs({ part: 'FindBar', 'aria-label': label ?? labels.find })
+            .attrs({ class: 'part-FindBar', 'aria-label': label ?? labels.find })
             .onMount(FindShortcuts())
             .children(
                 h.div
                     .key('find')
-                    .attr('part', 'FindBar-row')
+                    .class('part-FindBar-row')
                     .children(
                         isReplaceable ? button(labels.showReplace, Message.ToggledReplace(), { icon: isReplaceOpen ? ChevronDown : ChevronRight }).attrs({ 'aria-expanded': `${isReplaceOpen}` }) : undefined,
                         textField('pattern', labels.find, (isShiftPressed) => ({ Enter: Message.Stepped({ direction: isShiftPressed ? -1 : 1 }), Escape: escapeMessage })),
                         h.output
                             .key('status')
-                            .attrs({ part: 'FindBar-status', 'aria-busy': isSearching ? 'true' : undefined })
+                            .attrs({ class: 'part-FindBar-status', 'aria-busy': isSearching ? 'true' : undefined })
                             .children(query.pattern === '' || Result.isFailure(result) ? '' : statusText),
                         options.map((option) => button(labels[option], Message.ToggledOption({ option }), { icon: icons[option], pressed: query.has(option) })),
                         button(labels.previous, Message.Stepped({ direction: -1 }), { icon: ChevronUp, disabled: count === 0 }),
@@ -274,7 +274,7 @@ const Bar = Html.component({
                 isReplaceable && isReplaceOpen
                     ? h.div
                           .key('replace')
-                          .attr('part', 'FindBar-row')
+                          .class('part-FindBar-row')
                           .children(
                               textField('replacement', labels.replaceWith, () => ({ Enter: Message.RequestedReplace({ scope: 'active' }), Escape: closeMessage })),
                               button(labels.replace, Message.RequestedReplace({ scope: 'active' }), { disabled: activeIndex === null }),

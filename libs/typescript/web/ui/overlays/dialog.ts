@@ -73,11 +73,11 @@ const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'descrip
     parts.title(titleHidden ? heading.attr('data-visually-hidden', '') : heading).children(title),
     description === undefined ? undefined : parts.description(h.p).children(description),
     h.div
-        .attr('part', 'overlay-body')
+        .class('part-overlay-body')
         .onMount(KeyboardScroll({ label: title }))
         .children(children(parts)),
     parts.dismissalStatus(h.output),
-    footer === undefined ? undefined : h.footer.attr('part', 'overlay-footer').children(footer(parts)),
+    footer === undefined ? undefined : h.footer.class('part-overlay-footer').children(footer(parts)),
     hasClose
         ? decorate(parts.close(initialFocus === 'close' ? parts.initialFocus(h.button) : h.button), 'button', { variant: 'ghost', size: 's' })
               .attr('aria-disabled', blockedReason === undefined ? undefined : 'true')

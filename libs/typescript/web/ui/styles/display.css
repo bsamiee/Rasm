@@ -3,27 +3,27 @@
 @layer components {
     /* --- [ROWS] */
 
-    [part~='leading'] { display: inline-flex; flex: none; align-items: center; min-block-size: 1lh; }
+    .part-leading { display: inline-flex; flex: none; align-items: center; min-block-size: 1lh; }
 
-    [part~='text'] { display: grid; min-inline-size: 0; overflow-wrap: anywhere; }
+    .part-text { display: grid; min-inline-size: 0; overflow-wrap: anywhere; }
 
-    [part~='trailing'] { display: inline-flex; flex: none; gap: var(--control-gap); align-items: center; font-variant-numeric: tabular-nums; }
+    .part-trailing { display: inline-flex; flex: none; gap: var(--control-gap); align-items: center; font-variant-numeric: tabular-nums; }
 
-    :is([part~='button'], [part~='item'], [part~='tab']) [part~='label'] { min-inline-size: 0; font-size: inherit; line-height: inherit; letter-spacing: inherit; }
+    :is(.part-button, .part-item, .part-tab) .part-label { min-inline-size: 0; font-size: inherit; line-height: inherit; letter-spacing: inherit; }
 
-    [part~='button'] [part~='description'] { color: inherit; }
+    .part-button .part-description { color: inherit; }
 
-    [part~='item'] {
-        [part~='label']:is(a, button) { &::after { position: absolute; inset: 0; content: ''; border-radius: inherit; } }
+    .part-item {
+        .part-label:is(a, button) { &::after { position: absolute; inset: 0; content: ''; border-radius: inherit; } }
 
-        > :is([part~='leading'], [part~='trailing']) :is(a, button, input, select, [tabindex]) { position: relative; z-index: 1; }
+        > :is(.part-leading, .part-trailing) :is(a, button, input, select, [tabindex]) { position: relative; z-index: 1; }
 
-        @media (hover: hover) { &:has([part~='label']:is(a[href], button):hover) { background: var(--tone-tint); } }
+        @media (hover: hover) { &:has(.part-label:is(a[href], button):hover) { background: var(--tone-tint); } }
     }
 
     /* --- [SIGNS] */
 
-    [part~='icon']:not([part*='-icon']) {
+    .part-icon:not(.part-Select-icon) {
         display: inline-block;
         flex: none;
         inline-size: 1em;
@@ -32,13 +32,13 @@
         &[data-directional]:dir(rtl) { scale: -1 1; }
     }
 
-    span[part~='icon']:not([part*='-icon']) { forced-color-adjust: preserve-parent-color; background: currentcolor; mask: none center / contain no-repeat; }
+    span.part-icon:not(.part-Select-icon) { forced-color-adjust: preserve-parent-color; background: currentcolor; mask: none center / contain no-repeat; }
 
-    [part~='shortcut'] { display: inline-block; padding-inline: 0.375em; font: 0.875em / 1.4 var(--font-body); white-space: nowrap; border: var(--border-width) solid color-mix(in oklab, currentcolor 35%, transparent); border-radius: calc(var(--radius-control) / 2); }
+    .part-shortcut { display: inline-block; padding-inline: 0.375em; font: 0.875em / 1.4 var(--font-body); white-space: nowrap; border: var(--border-width) solid color-mix(in oklab, currentcolor 35%, transparent); border-radius: calc(var(--radius-control) / 2); }
 
     /* --- [PEOPLE] */
 
-    [part~='avatar'] {
+    .part-avatar {
         --avatar-length: var(--avatar-size, var(--control-size));
         --avatar-corner: calc(var(--avatar-length) / 2);
 
@@ -51,7 +51,7 @@
 
         &[data-shape='entity'] { --avatar-corner: min(var(--radius-control), var(--avatar-length) / 4); }
 
-        > [part~='portrait'] {
+        > .part-portrait {
             position: absolute;
             inset: 0;
             display: grid;
@@ -69,15 +69,15 @@
             border-radius: var(--avatar-corner);
         }
 
-        &[data-tone] > [part~='portrait'] { color: var(--tone-text); background: var(--tone-tint-pressed); }
+        &[data-tone] > .part-portrait { color: var(--tone-text); background: var(--tone-tint-pressed); }
 
-        [part~='initials'] { translate: calc(var(--covered-side, 0) * -0.5 * var(--inline-direction, 1) * (var(--avatar-overlap, 0px) + var(--avatar-gap, 0px))); }
+        .part-initials { translate: calc(var(--covered-side, 0) * -0.5 * var(--inline-direction, 1) * (var(--avatar-overlap, 0px) + var(--avatar-gap, 0px))); }
 
-        &[part~='remaining'] [part~='initials'] { font-size: 0.8em; }
+        &.part-remaining .part-initials { font-size: 0.8em; }
 
-        [part~='picture'] { position: absolute; inset: 0; print-color-adjust: exact; background: none center / cover no-repeat; }
+        .part-picture { position: absolute; inset: 0; print-color-adjust: exact; background: none center / cover no-repeat; }
 
-        > [part~='presence'] {
+        > .part-presence {
             position: absolute;
             inset-block-end: 0;
             inset-inline-end: 0;
@@ -99,7 +99,7 @@
         }
     }
 
-    [part~='avatars'] {
+    .part-avatars {
         --avatar-length: var(--avatar-size, var(--control-size));
         --avatar-overlap: calc(var(--avatar-length) * var(--avatar-overlap-ratio, 0.3));
         --avatar-gap: calc(var(--avatar-length) / 16);
@@ -116,7 +116,7 @@
 
         &[data-topmost='last'] > :not(:last-child) { --covered-side: 1; }
 
-        [part~='portrait'] {
+        .part-portrait {
             --cutout-half: calc(var(--avatar-length) / 2 + var(--avatar-gap));
             --cutout-radius: calc(var(--avatar-corner) + var(--avatar-gap));
             --cutout-center: calc(var(--avatar-length) / 2 + var(--covered-side, 0) * var(--inline-direction, 1) * (var(--avatar-length) - var(--avatar-overlap)));
@@ -144,14 +144,14 @@
             );
         }
 
-        &:not([data-topmost='last']) > :first-child [part~='portrait'], &[data-topmost='last'] > :last-child [part~='portrait'] { clip-path: none; }
+        &:not([data-topmost='last']) > :first-child .part-portrait, &[data-topmost='last'] > :last-child .part-portrait { clip-path: none; }
 
-        @supports not (clip-path: shape(from 0 0, line to 1px 1px)) { [part~='portrait'] { box-shadow: 0 0 0 var(--avatar-gap) var(--color-canvas); } }
+        @supports not (clip-path: shape(from 0 0, line to 1px 1px)) { .part-portrait { box-shadow: 0 0 0 var(--avatar-gap) var(--color-canvas); } }
     }
 
     /* --- [PROSE] */
 
-    [part~='prose'] {
+    .part-prose {
         max-inline-size: var(--measure);
         overflow-wrap: break-word;
 

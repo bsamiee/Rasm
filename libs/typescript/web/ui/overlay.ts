@@ -43,7 +43,7 @@ const OverlayEntry = Html.component({ name: 'OverlayEntry', props: Schema.Struct
 const OverlayHost = Html.component({ name: 'Overlay', props: Schema.Struct({ hostName: Schema.optional(Schema.String) }), model: Schema.Null, message: Schema.Never, reads: { entries: { provider: Entries, select: (_model: null, { hostName = 'page' }: { readonly hostName?: string | undefined }) => hostName } } }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.div.attr('part', 'Overlay').children(h.reads.entries.map((entry) => OverlayEntry(h, { key: `${entry.id}`, props: { entry } }))),
+    view: (h) => h.div.class('part-Overlay').children(h.reads.entries.map((entry) => OverlayEntry(h, { key: `${entry.id}`, props: { entry } }))),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -394,7 +394,7 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                           })
                         : undefined,
                 ]);
-                return (hasSeveralInputs ? field.group(h.div) : h.div).attrs({ part: 'dateInputs' }).children(
+                return (hasSeveralInputs ? field.group(h.div) : h.div).attrs({ class: 'part-dateInputs' }).children(
                     inputs,
                     popover.trigger({ element: decorate(h.button, 'button', iconButton).attrs({ id: triggerId, 'aria-label': labels.open }), disabled: field.disabled }).children(Icon(h, CalendarDays)),
                     popover.portal(h.div)?.children(

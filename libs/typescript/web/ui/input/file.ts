@@ -215,8 +215,8 @@ const draw = <Msg, R = never>(h: Html.H<Msg>, { value, accept = [], directories 
             };
             return InputField(h, { ...frame, description: [frame.description, ...limits].filter(Predicate.isNotUndefined).join('. ') || undefined, errors: [...(frame.errors ?? []), ...errors], labelElement: 'legend', filled: (value ?? []).length > 0 }, (field) =>
                 target(field.group(h.div))
-                    .attr('part', 'files')
-                    .children(h.div.attr('part', 'dropZone').children(browse(field.member(decorate(h.button, 'button'))).children(labels.choose(multiple)), h.span.children(labels.hint(multiple))), value === null || value.length === 0 ? undefined : h.ul.attr('aria-label', frame.label).children(value.map(drawItem))),
+                    .attr('class', 'part-files')
+                    .children(h.div.class('part-dropZone').children(browse(field.member(decorate(h.button, 'button'))).children(labels.choose(multiple)), h.span.children(labels.hint(multiple))), value === null || value.length === 0 ? undefined : h.ul.attr('aria-label', frame.label).children(value.map(drawItem))),
             );
         },
     });

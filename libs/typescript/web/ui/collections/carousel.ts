@@ -154,30 +154,30 @@ const Carousel = <Msg, R = never>(h: Html.H<Msg>, { key, label, slides, current,
         view: (carousel) =>
             carousel
                 .root(h.section)
-                .attrs({ part: 'carousel', 'aria-label': label })
+                .attrs({ class: 'part-carousel', 'aria-label': label })
                 .children(
                     carousel.pages.length === 1
                         ? leading
                         : h.div
                               .key('controls')
-                              .attr('part', 'carousel-controls')
+                              .class('part-carousel-controls')
                               .children(
                                   leading,
                                   carousel.previous(decorate(h.button.key('previous'), 'button', { variant: 'ghost', shape: 'square' })).children(Icon(h, ArrowLeft, { directional: true })),
                                   dots
                                       ? h.div
                                             .key('dots')
-                                            .attr('part', 'dots')
-                                            .children(carousel.pages.map((page) => carousel.dot(h.button.key(`${page}`), page).attr('part', 'dot')))
+                                            .class('part-dots')
+                                            .children(carousel.pages.map((page) => carousel.dot(h.button.key(`${page}`), page).class('part-dot')))
                                       : undefined,
                                   carousel.next(decorate(h.button.key('next'), 'button', { variant: 'ghost', shape: 'square' })).children(Icon(h, ArrowRight, { directional: true })),
                                   carousel.status(h.span.key('status').attr('data-visually-hidden', '')),
                               ),
                     carousel
                         .slides(h.div.key('slides'))
-                        .attr('part', 'slides')
+                        .class('part-slides')
                         .style({ '--slides-per-view': `${slidesPerView}` })
-                        .children(slides.map((slide) => carousel.slide(h.div.key(slide.id), slide.id, slide.label).attr('part', 'slide').children(slide.children))),
+                        .children(slides.map((slide) => carousel.slide(h.div.key(slide.id), slide.id, slide.label).class('part-slide').children(slide.children))),
                 ),
     });
 

@@ -83,12 +83,12 @@ const renderField = <Msg, R = never>(
         onEmit: { Blurred: () => onBlur },
         view: (field) => {
             const renderAffix = (part: 'above' | 'leading' | 'trailing' | 'below', content: View.Input<Msg, R>) =>
-                labelElement === 'label' && Predicate.isString(content) ? field.unit(h.label.key(part)).attr('part', `${part} unit`).children(content) : Array.match(View.children([content]), { onEmpty: () => undefined, onNonEmpty: (nodes) => View.withContent(h.span.key(part).attr('part', part), nodes) });
+                labelElement === 'label' && Predicate.isString(content) ? field.unit(h.label.key(part)).attr('class', `part-${part} part-unit`).children(content) : Array.match(View.children([content]), { onEmpty: () => undefined, onNonEmpty: (nodes) => View.withContent(h.span.key(part).class(`part-${part}`), nodes) });
             const units = labelElement === 'label' ? [leading, trailing].filter(Predicate.isString) : [];
             const name = Predicate.isFunction(labelElement) ? labelElement(h.div) : { label: () => field.label(h.label), legend: () => field.legend(h.span), control: () => undefined }[labelElement]();
             const controlContent = [renderAffix('above', above), renderAffix('leading', leading), control(field), renderAffix('trailing', trailing), renderAffix('below', below)];
             return field.root(h.div.attr('data-path', path === undefined ? undefined : encodePath(path))).children(
-                name?.attrs({ 'data-visually-hidden': labelHidden ? '' : undefined }).children(label, units.length === 0 ? undefined : h.span.attr('data-visually-hidden', '').children(` ${units.join(' ')}`), required ? h.span.attrs({ part: 'required', 'aria-hidden': 'true' }).children('*') : undefined),
+                name?.attrs({ 'data-visually-hidden': labelHidden ? '' : undefined }).children(label, units.length === 0 ? undefined : h.span.attr('data-visually-hidden', '').children(` ${units.join(' ')}`), required ? h.span.attrs({ class: 'part-required', 'aria-hidden': 'true' }).children('*') : undefined),
                 described
                     ? field
                           .description(h.div)
@@ -118,7 +118,7 @@ const InputField = Object.assign(renderField, {
                 scope.pipe(
                     Option.filter((node): node is Element => Predicate.hasProperty(node, 'querySelector')),
                     Option.flatMap((node) => Array.findFirst([`[data-path="${CSS.escape(encodePath(path))}"]`, `[data-path^="${CSS.escape(`${encodePath(path).slice(0, -1)},`)}"]`], (selector) => Option.fromNullOr(node.querySelector(selector)))),
-                    Option.flatMap((field) => Array.findFirst(['[aria-invalid="true"]:not([type="hidden"])', ':checked', '[part~="Field-control"]', '[part~="Field-member"]', 'button:not(:disabled)'], (selector) => Option.fromNullOr(field.querySelector<HTMLElement>(selector)))),
+                    Option.flatMap((field) => Array.findFirst(['[aria-invalid="true"]:not([type="hidden"])', ':checked', '.part-Field-control', '.part-Field-member', 'button:not(:disabled)'], (selector) => Option.fromNullOr(field.querySelector<HTMLElement>(selector)))),
                 ),
             ),
             Effect.flatMap(

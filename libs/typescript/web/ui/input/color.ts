@@ -157,7 +157,7 @@ const Editor = Html.component({
         const paintedPlane = ColorPlane.make({ color: withHue(Color.black, gamut, hue), gamut });
         const gamutEdge = gamut === 'sRGB' ? Option.none() : paintedPlane.edge('sRGB', canvasSize.height);
         return h.div
-            .attr('part', 'InputColor-editor')
+            .class('part-InputColor-editor')
             .style({ '--swatch': color.toCss() })
             .children(
                 InputXyPad(h, {
@@ -172,13 +172,13 @@ const Editor = Html.component({
                     children: [
                         h.canvas
                             .key('paint')
-                            .attrs({ part: 'InputColor-paint', 'aria-hidden': 'true' })
+                            .attrs({ class: 'part-InputColor-paint', 'aria-hidden': 'true' })
                             .onMount(Paint({ plane: paintedPlane })),
                         Option.getOrUndefined(
                             Option.map(gamutEdge, (points) =>
                                 h.span
                                     .key('gamut-edge')
-                                    .attrs({ part: 'InputColor-gamutEdge', 'aria-hidden': 'true' })
+                                    .attrs({ class: 'part-InputColor-gamutEdge', 'aria-hidden': 'true' })
                                     .children(h.svg.attrs({ viewBox: '0 0 1 1', preserveAspectRatio: 'none', width: '100%', height: '100%' }).children(h.polyline.attrs({ points: points.map(({ x, y }) => `${x},${1 - y}`).join(' '), fill: 'none', 'vector-effect': 'non-scaling-stroke' }))),
                             ),
                         ),
@@ -186,20 +186,20 @@ const Editor = Html.component({
                 }),
                 h.div
                     .key('hue')
-                    .attr('part', 'InputColor-hue')
+                    .class('part-InputColor-hue')
                     .style({ '--hue-gradient': 'linear-gradient(to right in oklch longer hue, oklch(70% 0.15 0deg), oklch(70% 0.15 360deg))' })
                     .children(InputSlider(h, { ...common, key: 'hue', label: text.hue, value: hue, scale: hueScale, format: (degrees) => `${Math.round(degrees)}°`, onUpdate: (next) => Message.HueMoved({ hue: next, isCommitted: false }), onCommit: (next) => Message.HueMoved({ hue: next, isCommitted: true }) })),
                 opacity
                     ? h.div
                           .key('opacity')
-                          .attr('part', 'InputColor-opacity')
+                          .class('part-InputColor-opacity')
                           .children(InputSlider(h, { ...common, key: 'opacity', label: text.opacity, value: color.alpha ?? 1, scale: unitScale, format: formatPercent, onUpdate: (alpha) => Message.OpacityMoved({ alpha, isCommitted: false }), onCommit: (alpha) => Message.OpacityMoved({ alpha, isCommitted: true }) }))
                     : undefined,
                 h.div
                     .key('details')
-                    .attr('part', 'InputColor-details')
+                    .class('part-InputColor-details')
                     .children(
-                        h.span.attrs({ part: 'swatch InputColor-swatch', 'aria-hidden': 'true' }),
+                        h.span.attrs({ class: 'part-swatch part-InputColor-swatch', 'aria-hidden': 'true' }),
                         decorate(h.input.key('code'), 'inputGroup')
                             .attrs({ 'aria-label': text.code, 'aria-invalid': isCodeInvalid ? 'true' : undefined, 'aria-describedby': isCodeInvalid ? h.id('code-error') : undefined, dir: 'ltr', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' })
                             .disabled(disabled)
@@ -237,12 +237,12 @@ const Editor = Html.component({
                     onNonEmpty: (options) =>
                         h.div
                             .key('swatches')
-                            .attrs({ part: 'InputColor-swatches', role: 'group', 'aria-label': text.swatches })
+                            .attrs({ class: 'part-InputColor-swatches', role: 'group', 'aria-label': text.swatches })
                             .children(
                                 options.map((swatch) =>
                                     h.button
                                         .key(swatch.label)
-                                        .attrs({ type: 'button', part: 'swatch', 'aria-label': swatch.label, title: swatch.label, 'aria-pressed': `${value?.equals(swatch.color) === true}` })
+                                        .attrs({ type: 'button', class: 'part-swatch', 'aria-label': swatch.label, title: swatch.label, 'aria-pressed': `${value?.equals(swatch.color) === true}` })
                                         .style({ '--swatch': swatch.color.toCss() })
                                         .disabled(disabled)
                                         .on('click', Message.SwatchPressed({ color: swatch.color })),

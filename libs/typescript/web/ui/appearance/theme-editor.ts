@@ -271,7 +271,7 @@ const ThemeEditor = Html.component({
                     Record.collect(colors, (key, path) => {
                         const { trailing, ...field } = describeField(path, text[key]);
                         const color = colorValues[key] ?? null;
-                        const swatch = h.span.attrs({ part: 'swatch', 'aria-hidden': 'true' }).style({ '--swatch': color?.toCss() });
+                        const swatch = h.span.attrs({ class: 'part-swatch', 'aria-hidden': 'true' }).style({ '--swatch': color?.toCss() });
                         return decorate(h.div.key(field.key), 'stack', { axis: 'inline' }).children(
                             OverlayPopover(h, {
                                 key: field.key,

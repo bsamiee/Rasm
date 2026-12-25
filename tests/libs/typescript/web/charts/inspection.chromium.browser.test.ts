@@ -28,7 +28,7 @@ it.live(
         const { container, drag, middle, reported, surface } = yield* drawChart(StackedBarCases.brushed);
         const { left, top } = surface.getBoundingClientRect();
         const readRange = () => {
-            const range = container.querySelector('[part~=Chart-selection]')?.getBoundingClientRect() ?? new DOMRect();
+            const range = container.querySelector('.part-Chart-selection')?.getBoundingClientRect() ?? new DOMRect();
             return { start: range.left - left, end: range.right - left };
         };
         yield* drag(middle('Jan'), middle('Feb'), 60);

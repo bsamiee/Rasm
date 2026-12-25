@@ -61,7 +61,7 @@ const InlineEdit = {
                 const saveErrors = phase === 'sent' ? Array.fromNullishOr(error) : [];
                 const errors = isInvalid ? Result.match(decode(draft), { onSuccess: () => [], onFailure: ({ issue }) => formatIssue(issue).issues.map(({ message }) => message) }) : saveErrors;
                 return h.div
-                    .attr('part', 'inlineEdit')
+                    .class('part-inlineEdit')
                     .ref(Root)
                     .children(
                         open

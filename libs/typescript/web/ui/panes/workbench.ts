@@ -252,16 +252,16 @@ const Workbench = Object.assign(
                                 const isPinned = kind === 'pinned';
                                 return h.div
                                     .key(id)
-                                    .attrs({ part: 'Workbench-tab', role: 'presentation', 'data-selected': id === selected ? '' : undefined, 'data-kind': kind })
+                                    .attrs({ class: 'part-Workbench-tab', role: 'presentation', 'data-selected': id === selected ? '' : undefined, 'data-kind': kind })
                                     .children(
                                         drag
                                             .tab(parts.tab({ element: h.button.attrs({ type: 'button', 'aria-keyshortcuts': isPinned ? undefined : 'Delete', 'aria-busy': busy ? 'true' : undefined }), value: id }), id)
                                             .on('keydown', ({ key: pressedKey }) => (pressedKey === 'Delete' && !isPinned && !busy ? onClose(id) : undefined), { preventDefault: true })
                                             .children(
                                                 icon,
-                                                h.span.attr('part', 'Workbench-title').children(title),
-                                                dirty ? h.span.attrs({ part: 'Workbench-unsaved', role: 'img', 'aria-label': messages.unsaved }) : null,
-                                                isPinned ? h.span.attrs({ part: 'Workbench-pinned', role: 'img', 'aria-label': messages.pinned }) : null,
+                                                h.span.class('part-Workbench-title').children(title),
+                                                dirty ? h.span.attrs({ class: 'part-Workbench-unsaved', role: 'img', 'aria-label': messages.unsaved }) : null,
+                                                isPinned ? h.span.attrs({ class: 'part-Workbench-pinned', role: 'img', 'aria-label': messages.pinned }) : null,
                                             ),
                                         isPinned
                                             ? null
@@ -273,9 +273,9 @@ const Workbench = Object.assign(
                                     );
                             }),
                         ),
-                        drag.body(h.div.attr('part', 'Workbench-body'), pane).children(
+                        drag.body(h.div.class('part-Workbench-body'), pane).children(
                             items.map(({ id, content }) => parts.panel({ element: h.div, value: id })?.children(content())),
-                            tabs.length === 0 ? h.div.attr('part', 'Workbench-empty').children(empty) : null,
+                            tabs.length === 0 ? h.div.class('part-Workbench-empty').children(empty) : null,
                         ),
                     ),
             });
@@ -290,8 +290,8 @@ const Workbench = Object.assign(
                     onEmit: { Resized: ({ changes, divider, time }) => report(layout.resize(changes), { step: { kind: `resize ${divider}`, time } }), Equalized: ({ divider }) => report(layout.equalize(divider), {}), Activated: ({ pane }) => report(layout.activate(pane)) },
                     view: (frame) =>
                         frame.root(drag.root(h.div.attrs({ role: 'group', 'aria-label': label ?? messages.workbench }))).children(
-                            tree.panes.map((pane) => frame.pane(h.section.key(pane).attr('aria-label', getTitle(pane)), pane).children(pane in groups ? renderTabs(drag, pane) : h.div.attrs({ part: 'Workbench-body', role: 'group', tabindex: '0', 'aria-label': getTitle(pane) }).children(panes[pane]?.content()))),
-                            tree.panes.length === 0 ? h.div.attr('part', 'Workbench-empty').children(empty) : null,
+                            tree.panes.map((pane) => frame.pane(h.section.key(pane).attr('aria-label', getTitle(pane)), pane).children(pane in groups ? renderTabs(drag, pane) : h.div.attrs({ class: 'part-Workbench-body', role: 'group', tabindex: '0', 'aria-label': getTitle(pane) }).children(panes[pane]?.content()))),
+                            tree.panes.length === 0 ? h.div.class('part-Workbench-empty').children(empty) : null,
                             frame.dividers.map((divider) => {
                                 const formatTitles = (ids: readonly string[]) => Array.map(ids, getTitle).join(', ');
                                 return frame.divider(h.div.key(`divider ${divider.divider}`).attr('aria-label', messages.divider({ first: formatTitles(divider.panes.first), second: formatTitles(divider.panes.second) })), divider);

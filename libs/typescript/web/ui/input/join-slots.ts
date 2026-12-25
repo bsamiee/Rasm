@@ -3,7 +3,7 @@ import type { Html } from 'effect/ui/html';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const joinSlots = <Msg, R>(h: Html.H<Msg>, ...slots: readonly View.Input<Msg, R>[]) => h.span.attr('part', 'slots').children(...slots);
+const joinSlots = <Msg, R>(h: Html.H<Msg>, ...slots: readonly View.Input<Msg, R>[]) => h.span.class('part-slots').children(...slots);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

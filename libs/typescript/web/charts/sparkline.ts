@@ -19,7 +19,7 @@ const sparkline = <Data extends object, D, X extends ChartValue, Y extends Chart
     return Html.component({ name, props: Schema.Struct({ data, label: Schema.String }), model: Schema.Null, message: Schema.Never, reads: { environment: { provider: ChartProvider } } }).make({
         init: () => null,
         update: ($) => $.model,
-        view: (h) => h.span.attrs({ role: 'img', 'aria-label': h.props.label, part: 'root Sparkline-root' }).children(h.lazy(drawScene, h.props.data, h.reads.environment, `${h.id('scene')}-`)),
+        view: (h) => h.span.attrs({ role: 'img', 'aria-label': h.props.label, class: 'part-root part-Sparkline-root' }).children(h.lazy(drawScene, h.props.data, h.reads.environment, `${h.id('scene')}-`)),
     });
 };
 

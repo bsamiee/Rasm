@@ -256,7 +256,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
     #partSelectors(option: string, name?: string): readonly string[] {
         const parts = merge<typeof Part.Type>(base.parts, this.parts, {});
-        return Record.collect(parts, (part, { [option]: value }) => (Predicate.isString(value) && (name ?? value) === value ? [/^[A-Z]/v.test(part) ? `[part~='${part}']` : `:where([part~='${part}'])`] : [])).flat();
+        return Record.collect(parts, (part, { [option]: value }) => (Predicate.isString(value) && (name ?? value) === value ? [/^[A-Z]/v.test(part) ? `.part-${part}` : `:where(.part-${part})`] : [])).flat();
     }
 
     #controls(selector: string, spaces: Record.ReadonlyRecord<string, string>): readonly string[] {
@@ -291,7 +291,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         const color = (token: string) => (isChannel(token) ? `var(--tone-${token})` : `var(--color-${token})`);
         return [
             ...tones.map((tone) => this.#row('tone', tone, Record.fromEntries(ColorScheme.ToneRole.literals.map((channel) => [`--tone-${channel}`, `var(--color-${tone}-${channel})`] as const)), tone === 'neutral' ? schemeSelector : undefined)),
-            rule(':where([part])', { ...resetChannels, '--gap': 'initial' }),
+            rule(`:where([class*='part-'])`, { ...resetChannels, '--gap': 'initial' }),
             ...Record.collect(merge<typeof Paint.Type>(base.variants, this.variants, {}), (name, { edge, elevation, underline = false, material: isGlass = false, ...paint }) =>
                 this.#row('variant', name, {
                     ...resetChannels,
@@ -303,7 +303,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                 }),
             ),
             ...Record.collect(merge<typeof TextRole.Type>(base.text, this.text, { step: 0, font: 'body' }), (name, { step, font, weight, color: textColor, case: textTransform, tracking }) =>
-                rule(`:where([part~='${name}'])`, {
+                rule(`:where(.part-${name})`, {
                     'font-family': `var(--font-${font})`,
                     'font-size': `var(--text-${step})`,
                     'line-height': `var(--leading-${step})`,

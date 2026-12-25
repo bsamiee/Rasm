@@ -99,7 +99,7 @@ const Editor = Html.component({ name: 'InputGradient', props: Props, model: Sche
         const count = value.stops.length;
         const selectedIndex = Math.min(requestedIndex, count - 1);
         const drawButton = (label: string, message: typeof Message.Type, isDisabled = disabled) => decorate(h.button.key(label), 'button', { size: 's' }).attr('type', 'button').disabled(isDisabled).on('click', message).children(label);
-        return h.div.attr('part', 'InputGradient-editor').children(
+        return h.div.class('part-InputGradient-editor').children(
             Handles(h, {
                 key: 'stops',
                 props: { tracks: { inline: { scale: positionScale, values: value.stops.map(({ position }) => position) } }, disabled, trackPress: 'insert', activeIndex: selectedIndex },
@@ -112,13 +112,13 @@ const Editor = Html.component({ name: 'InputGradient', props: Props, model: Sche
                     RemoveRequested: () => Message.StopRemoved(),
                 },
                 view: ({ root, handle, input, values }) =>
-                    root(h.div.attrs({ part: 'InputGradient-track', dir: 'ltr' }))
+                    root(h.div.attrs({ class: 'part-InputGradient-track', dir: 'ltr' }))
                         .style({ '--gradient': value.toCss() })
                         .children(
-                            h.div.key('bar').attrs({ part: 'InputGradient-bar', 'aria-hidden': 'true' }),
+                            h.div.key('bar').attrs({ class: 'part-InputGradient-bar', 'aria-hidden': 'true' }),
                             value.stops.map(({ color }, index) =>
                                 handle(h.span.key(`stop-${index}`), index)
-                                    .attrs({ part: 'InputGradient-stop', 'data-selected': index === selectedIndex ? '' : undefined })
+                                    .attrs({ class: 'part-InputGradient-stop', 'data-selected': index === selectedIndex ? '' : undefined })
                                     .style({ '--swatch': color.toCss() }),
                             ),
                             value.stops.map((_, index) => input(h.input.key(`input-${index}`).attrs({ 'data-visually-hidden': '', 'aria-label': text.stop({ position: formatPosition({ position: index + 1, count }) }), 'aria-valuetext': `${Math.round((values.inline[index] ?? 0) * 100)}%` }), 'inline', index)),
@@ -126,7 +126,7 @@ const Editor = Html.component({ name: 'InputGradient', props: Props, model: Sche
             }),
             h.div
                 .key('actions')
-                .attr('part', 'InputGradient-actions')
+                .class('part-InputGradient-actions')
                 .children(drawButton(text.add, Message.StopAdded()), drawButton(text.distribute, Message.StopsDistributed(), disabled || count < 3), drawButton(text.remove, Message.StopRemoved(), disabled || count < 3)),
             InputColor(h, { key: 'color', label: text.color, value: value.stops[selectedIndex]?.color ?? null, opacity, gamuts, disabled, onUpdate: (color) => Message.ColorChanged({ color, isCommitted: false }), onCommit: (color) => Message.ColorChanged({ color, isCommitted: true }) }),
         );

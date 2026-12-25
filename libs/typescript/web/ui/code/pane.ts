@@ -523,7 +523,7 @@ const CodePane = (
             const settings = new Compartment();
             const languageSupport = new Compartment();
             const nonceExtensions = Array.fromNullishOr(node.ownerDocument.querySelector<HTMLElement>("meta[property='csp-nonce']")).map(({ nonce }) => EditorView.cspNonce.of(nonce));
-            const view = yield* document.attach(paneId, node.querySelector<HTMLElement>("[part~='CodeEditor-host']") ?? node, (text) => emit(EditorProps.Event.Updated({ value: text })), [
+            const view = yield* document.attach(paneId, node.querySelector<HTMLElement>('.part-CodeEditor-host') ?? node, (text) => emit(EditorProps.Event.Updated({ value: text })), [
                 keymap.of([{ key: 'Mod-Enter', run: () => emit(EditorProps.Event.Submitted()) }]),
                 nonceExtensions,
                 extensions({ language: initialLanguage, paneId }),

@@ -18,7 +18,7 @@ const attachTheme = Effect.fnUntraced(function* (rules: Parameters<typeof Theme.
     return yield* attachElement('style', { textContent: [css, baseCss, partsCss].join('\n') });
 });
 
-const attachMarkup = (markup: string) => Effect.map(attachElement('div', { innerHTML: markup }), (root) => (part: string) => root.querySelector<HTMLElement>(`[part~='${part}']`) ?? root);
+const attachMarkup = (markup: string) => Effect.map(attachElement('div', { innerHTML: markup }), (root) => (part: string) => root.querySelector<HTMLElement>(`.part-${part}`) ?? root);
 
 const readLength = (element: HTMLElement, token: string) => {
     element.style.setProperty('width', `var(${token})`);
@@ -47,7 +47,7 @@ it.effect(
     'adds a density to the height of each size without falling under the least target, and scales the space of its region alone',
     Effect.fnUntraced(function* () {
         yield* attachTheme({});
-        const findPart = yield* attachMarkup("<section part='card' data-density='compact'><button part='button' data-size='xs'></button><i part='m'></i></section><section part='stack'></section>");
+        const findPart = yield* attachMarkup("<section class='part-card' data-density='compact'><button class='part-button' data-size='xs'></button><i class='part-m'></i></section><section class='part-stack'></section>");
         const readSpace = (part: string) => readLength(findPart(part), '--space-m');
 
         assert.deepStrictEqual([readLength(findPart('button'), '--control-size'), readLength(findPart('m'), '--control-size')], [24, 32]);
@@ -59,7 +59,7 @@ it.effect(
     'keeps a hidden part out of the page, whatever its part lays out',
     Effect.fnUntraced(function* () {
         yield* attachTheme({});
-        const at = yield* attachMarkup("<section part='stack' hidden></section><section part='card' hidden></section><button part='button' hidden></button><i part='group'></i>");
+        const at = yield* attachMarkup("<section class='part-stack' hidden></section><section class='part-card' hidden></section><button class='part-button' hidden></button><i class='part-group'></i>");
 
         assert.deepStrictEqual(
             ['stack', 'card', 'button'].map((part) => getComputedStyle(at(part)).display),
@@ -75,7 +75,7 @@ it.effect(
     'keeps the paint of a surface off the parts inside it, and lets an option beat what a part rests in',
     Effect.fnUntraced(function* () {
         yield* attachTheme({ parts: { hero: { variant: 'glass' } } });
-        const findPart = yield* attachMarkup("<section part='card'><p part='title'></p><button part='button' data-variant='ghost'></button></section><section part='hero' data-variant='panel'></section>");
+        const findPart = yield* attachMarkup("<section class='part-card'><p class='part-title'></p><button class='part-button' data-variant='ghost'></button></section><section class='part-hero' data-variant='panel'></section>");
         const paint = (part: string) => {
             const { backgroundColor, borderTopWidth, backdropFilter } = getComputedStyle(findPart(part));
             return { backgroundColor, borderTopWidth, backdropFilter };
@@ -93,7 +93,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         yield* emulateMedia({ colorScheme: 'light' });
         yield* attachTheme({});
-        const card = "<article part='card' data-variant='elevated' data-tone='danger'><b part='badge'></b></article>";
+        const card = "<article class='part-card' data-variant='elevated' data-tone='danger'><b class='part-badge'></b></article>";
         const [light, dark] = yield* Effect.all([attachMarkup(card), attachMarkup(`<div data-scheme='dark'>${card}</div>`)]);
         const readColors = (findPart: typeof light) => [getComputedStyle(findPart('card')).backgroundColor, getComputedStyle(findPart('badge')).color];
         yield* attachElement('style', { textContent: ':root { color-scheme: dark; }' });
@@ -110,7 +110,7 @@ it.effect.each([
     'turns glass opaque for $person',
     Effect.fnUntraced(function* ({ features }) {
         yield* attachTheme({ material: { backdrops: ['black', 'white'] } });
-        const findPart = yield* attachMarkup("<div part='card' data-variant='glass'></div><div part='stack' data-variant='elevated'></div>");
+        const findPart = yield* attachMarkup("<div class='part-card' data-variant='glass'></div><div class='part-stack' data-variant='elevated'></div>");
         const glass = getComputedStyle(findPart('card'));
         assert.match(glass.backdropFilter, /^blur\(24px\)/v);
 
@@ -124,7 +124,7 @@ it.effect(
     'keeps the dot of a status in sight where the system sets the colors',
     Effect.fnUntraced(function* () {
         yield* attachTheme({});
-        const findPart = yield* attachMarkup("<div part='card' data-variant='elevated'><i part='badge' data-shape='dot' data-tone='danger'></i></div>");
+        const findPart = yield* attachMarkup("<div class='part-card' data-variant='elevated'><i class='part-badge' data-shape='dot' data-tone='danger'></i></div>");
         yield* emulateMedia({ forcedColors: 'active' });
 
         assert.notStrictEqual(getComputedStyle(findPart('badge')).backgroundColor, getComputedStyle(findPart('card')).backgroundColor);
@@ -135,7 +135,7 @@ it.effect(
     'leaves the joined letters of a Persian region together, and spaces the Latin heading beside it',
     Effect.fnUntraced(function* () {
         yield* attachTheme({});
-        const [latin, persian] = yield* Effect.all([attachMarkup("<h2 part='display'>Plan</h2>"), attachMarkup("<div lang='fa' dir='rtl'><h2 part='display'>نقشه</h2></div>")]);
+        const [latin, persian] = yield* Effect.all([attachMarkup("<h2 class='part-display'>Plan</h2>"), attachMarkup("<div lang='fa' dir='rtl'><h2 class='part-display'>نقشه</h2></div>")]);
         const spacing = (findPart: typeof latin) => Number.parseFloat(getComputedStyle(findPart('display')).letterSpacing) || 0;
 
         assert.deepStrictEqual([spacing(latin) < 0, spacing(persian)], [true, 0]);
@@ -146,7 +146,7 @@ it.effect(
     'prints a dark region in light colors',
     Effect.fnUntraced(function* () {
         yield* attachTheme({});
-        const findPart = yield* attachMarkup("<div part='card' data-scheme='dark'></div>");
+        const findPart = yield* attachMarkup("<div class='part-card' data-scheme='dark'></div>");
         const region = getComputedStyle(findPart('card'));
         assert.strictEqual(region.colorScheme, 'dark');
 
@@ -178,7 +178,7 @@ it.effect(
         const sheet = new CSSStyleSheet();
         sheet.replaceSync(`${yield* Effect.fromResult(Theme.of({ focusRing: 3 }).toCss({ selector: ':host', declarations: 'unregistered' }))}\n${baseCss}`);
         root.adoptedStyleSheets = [sheet];
-        root.innerHTML = "<section part='card'><p part='title'></p></section>";
+        root.innerHTML = "<section class='part-card'><p class='part-title'></p></section>";
         const outside = yield* attachElement('div');
         outside.style.width = 'var(--focus-ring, 7px)';
         const title = root.querySelector('p');

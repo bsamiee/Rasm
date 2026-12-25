@@ -50,7 +50,7 @@ const FocusField = Mount.makeStream('OptionSelection.focusField', {}, (button: H
     Stream.callback<never>(
         Effect.fnUntraced(function* () {
             const wasFocused = MutableRef.make(false);
-            const field = button.closest('[part~="Field-root"]');
+            const field = button.closest('.part-Field-root');
             yield* Renderer.onFlush({
                 before: () => {
                     MutableRef.set(wasFocused, button.ownerDocument.activeElement === button);
@@ -58,7 +58,7 @@ const FocusField = Mount.makeStream('OptionSelection.focusField', {}, (button: H
             });
             yield* Effect.addFinalizer(() =>
                 Effect.sync(() => {
-                    const control = MutableRef.get(wasFocused) ? field?.querySelector<HTMLElement>(':is([part~="Field-control"], [part~="Field-member"]):not([tabindex="-1"])') : undefined;
+                    const control = MutableRef.get(wasFocused) ? field?.querySelector<HTMLElement>(':is(.part-Field-control, .part-Field-member):not([tabindex="-1"])') : undefined;
                     control?.focus({ preventScroll: true });
                 }),
             );
@@ -131,7 +131,7 @@ class OptionSelection<Value, Msg, R> {
                   .attrs({ type: 'button', 'aria-label': this.#text.clear(label) })
                   .on('click', onClear)
                   .onMount(FocusField())
-                  .children(h.span.attrs({ part: 'cross', 'aria-hidden': 'true' }));
+                  .children(h.span.attrs({ class: 'part-cross', 'aria-hidden': 'true' }));
     }
     clearOnKey = ({ key }: Pick<Html.KeyPayload, 'key'>): Msg | undefined => (this.selectedRows.length > 0 && !isLocked(this.#input) && (key === 'Backspace' || key === 'Delete') ? this.#input.onClear : undefined);
     drawSelectAll(h: Localized<Msg>, visibleIds: readonly string[]): View.Content<Msg> | undefined {

@@ -211,9 +211,9 @@ const renderCard = (h: Localized<typeof Message.Type>, parts: Component.Headless
         .content({ element: h.div, toast })
         .onMount(Drag({ ...drag, disabled: !dismissible || dismissal !== undefined }).pipe(Mount.map((event) => Message.Dragged({ key, event }))))
         .children(
-            decorate(h.div.attr('part', 'Toasts-popup'), 'popup', { tone }).children(
-                h.span.attr('part', 'Toasts-swipe-area'),
-                revision === 0 ? undefined : h.span.key(`highlight-${revision}`).attrs({ part: 'Toasts-highlight', 'data-phase': 'once' }),
+            decorate(h.div.class('part-Toasts-popup'), 'popup', { tone }).children(
+                h.span.class('part-Toasts-swipe-area'),
+                revision === 0 ? undefined : h.span.key(`highlight-${revision}`).attrs({ class: 'part-Toasts-highlight', 'data-phase': 'once' }),
                 Notice(h, {
                     label,
                     description,
@@ -225,7 +225,7 @@ const renderCard = (h: Localized<typeof Message.Type>, parts: Component.Headless
                     leading: leading?.(h),
                     trailing: [
                         ...actions.map((action, index) => h.span.key(`action-${index}`).children(ActionButton(h, { label: action.label, size: 's', message: dismiss({ reason: 'action', index }) }))),
-                        dismissible ? ActionButton(h, { label: LocaleProvider.text(h.reads.locale).close, size: 's', variant: 'ghost', shape: 'square', element: h.button.attr('part', 'Toasts-close'), message: dismiss({ reason: 'close' }) }) : undefined,
+                        dismissible ? ActionButton(h, { label: LocaleProvider.text(h.reads.locale).close, size: 's', variant: 'ghost', shape: 'square', element: h.button.class('part-Toasts-close'), message: dismiss({ reason: 'close' }) }) : undefined,
                     ],
                 }),
                 parts.title({ element: h.span.attr('hidden', ''), toast }).children(toast.title),
@@ -262,7 +262,7 @@ const Host = Html.component({
         const origin = Snap.cases.Detents.make({ positions: [0], tolerance: SWIPE_THRESHOLD });
         const drag = {
             axis: inline === 'center' ? ('y' as const) : ('dominant' as const),
-            handle: `[part~='Toasts-swipe-area']`,
+            handle: '.part-Toasts-swipe-area',
             bounds: { _tag: 'Box' as const, x: (inline === 'end') === (inlineDirection === 1) ? limits.positive : limits.negative, y: block === 'end' ? limits.positive : limits.negative },
             snap: { x: origin, y: origin },
         };
@@ -279,7 +279,7 @@ const Host = Html.component({
                 const isPaused = isExpanded || !isWindowFocused || !isPageVisible;
                 const renderToast = renderCard(h, parts, drag);
                 return h.div
-                    .attrs({ part: 'Toasts', 'data-block': block, 'data-inline': inline, 'data-expanded': isExpanded ? '' : undefined })
+                    .attrs({ class: 'part-Toasts', 'data-block': block, 'data-inline': inline, 'data-expanded': isExpanded ? '' : undefined })
                     .onMount(VirtualKeyboard.TrackKeyboard().pipe(Mount.map(() => Component.noop)))
                     .children(
                         Relay(h, { key: 'relay', props: { ...(h.reads.locale !== undefined && { locale: h.reads.locale }), timerIds: isPaused ? [] : timedEntries.map(toTimerId) } }),

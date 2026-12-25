@@ -356,12 +356,12 @@ const Composer = <Msg, R = never>(
             const fileErrors = [input.unreadableCount > 0 ? text.unreadableFiles(input.unreadableCount) : '', input.refusedCount > 0 ? text.refusedFiles(input.refusedCount) : ''].filter(String.isNonEmpty).join('. ');
 
             return input
-                .dropTarget(h.div.attrs({ part: 'Composer', role: 'group', 'aria-label': label }))
+                .dropTarget(h.div.attrs({ class: 'part-Composer', role: 'group', 'aria-label': label }))
                 .children(
-                    queuedDrafts.length === 0 ? undefined : h.ol.attrs({ part: 'Composer-queue', 'aria-label': text.queue }).children(queuedDrafts.map((draft, index) => h.li.key(`${index}`).children([toTokenText(draft).label, ...draft.filter(isFile).map(getFileName)].filter(String.isNonEmpty).join(', ')))),
+                    queuedDrafts.length === 0 ? undefined : h.ol.attrs({ class: 'part-Composer-queue', 'aria-label': text.queue }).children(queuedDrafts.map((draft, index) => h.li.key(`${index}`).children([toTokenText(draft).label, ...draft.filter(isFile).map(getFileName)].filter(String.isNonEmpty).join(', ')))),
                     input.isListOpen ? input.list(decorate(h.ul.attr('aria-label', text.suggestions), 'popup')).children((mentions[input.sign] ?? []).filter(({ id }) => input.optionIds.includes(id)).map((option) => ListItem(h, option, input.option(decorate(h.li.key(option.id), 'item'), option.id)))) : undefined,
                     decorate(h.div, 'inputGroup').children(
-                        files.length === 0 ? undefined : h.ul.attr('part', 'Composer-files').children(files.map(({ name, index }) => decorate(h.li.key(`${index} ${name}`), 'badge').children(name, input.removeButton(drawGhostButton(text.removeFile(name), X), index)))),
+                        files.length === 0 ? undefined : h.ul.class('part-Composer-files').children(files.map(({ name, index }) => decorate(h.li.key(`${index} ${name}`), 'badge').children(name, input.removeButton(drawGhostButton(text.removeFile(name), X), index)))),
                         input.field(h.div.attrs({ 'aria-label': label, 'aria-placeholder': suggestedText === '' ? placeholder : undefined, 'aria-description': input.completion === '' ? undefined : input.completion, 'data-suggestion': suggestedText === '' ? undefined : suggestedText })),
                         input
                             .toolbar(h.div)
@@ -369,10 +369,10 @@ const Composer = <Msg, R = never>(
                                 leading,
                                 attachments === undefined
                                     ? undefined
-                                    : decorate(h.label.attr('part', 'Composer-attachButton'), 'button', { size: 's', shape: 'square', variant: 'ghost' }).children(input.fileInput(h.input.attrs({ accept: attachments.accept?.join(','), 'aria-label': text.attachFiles })), Icon(h, Paperclip)),
-                                h.span.attr('part', 'Composer-spacer'),
+                                    : decorate(h.label.class('part-Composer-attachButton'), 'button', { size: 's', shape: 'square', variant: 'ghost' }).children(input.fileInput(h.input.attrs({ accept: attachments.accept?.join(','), 'aria-label': text.attachFiles })), Icon(h, Paperclip)),
+                                h.span.class('part-Composer-spacer'),
                                 trailing,
-                                isListening ? h.span.attrs({ part: 'Composer-level', 'aria-hidden': 'true' }).style({ '--composer-level': `${voice?.level ?? 0}` }) : undefined,
+                                isListening ? h.span.attrs({ class: 'part-Composer-level', 'aria-hidden': 'true' }).style({ '--composer-level': `${voice?.level ?? 0}` }) : undefined,
                                 input.isPressed ? h.span.children(text.slideToCancel) : undefined,
                                 voice === undefined ? undefined : input.recordButton(isListening ? drawGhostButton(text.stopRecording, Square) : drawGhostButton(text.startRecording, Mic)),
                                 canStop ? ActionButton(h, { ...iconButton, label: text.stop, leading: Icon(h, Square), variant: isSubmittable ? 'ghost' : 'solid', part: (button) => input.stopButton(button) }).key('stop') : undefined,

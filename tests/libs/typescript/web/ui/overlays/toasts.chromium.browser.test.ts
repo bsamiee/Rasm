@@ -23,8 +23,8 @@ it.live(
         yield* Effect.promise(() => expect.element(frontToast).toBeVisible());
         yield* Effect.sleep('600 millis');
         yield* pointer(coordsIn(frontToast)(20, 10));
-        yield* Effect.promise(() => expect.poll(() => document.querySelector(`[part~='Toasts'][data-expanded]`)).not.toBeNull());
-        assert.isNotEmpty(document.querySelector(`[part~='ToastProvider-viewport']`)?.getAnimations({ subtree: true }) ?? []);
+        yield* Effect.promise(() => expect.poll(() => document.querySelector('.part-Toasts[data-expanded]')).not.toBeNull());
+        assert.isNotEmpty(document.querySelector('.part-ToastProvider-viewport')?.getAnimations({ subtree: true }) ?? []);
         assert.isAtMost(yield* countLayouts(Effect.sleep('200 millis')), 2);
     }),
 );

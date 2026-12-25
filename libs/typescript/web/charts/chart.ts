@@ -106,7 +106,7 @@ const messages = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const asPart = (part: string, ...kinds: readonly string[]): Readonly<Record<string, string>> => ({ part: [...kinds, part, `Chart-${part}`].join(' ') });
+const asPart = (part: string, ...kinds: readonly string[]): Readonly<Record<string, string>> => ({ class: [...kinds, part, `Chart-${part}`].map((name) => `part-${name}`).join(' ') });
 
 const frames = (interval: number) =>
     HtmlSubscription.AnimationFrames.pipe(

@@ -223,10 +223,10 @@ const PdfReader = Object.assign(
             const isFull = Mode.guards.Full(mode);
             const locked = Option.liftPredicate(State.guards.Locked)(model.state);
             const isPageMissing = Option.exists(model.pageText, ({ missing }) => missing);
-            return h.div.attrs({ part: 'PdfReader-root', inert: isFull ? undefined : '' }).children(
+            return h.div.attrs({ class: 'part-PdfReader-root', inert: isFull ? undefined : '' }).children(
                 isFull
                     ? [
-                          h.div.attr('part', 'PdfReader-header').children(
+                          h.div.class('part-PdfReader-header').children(
                               State.matchOrElse(
                                   model.state,
                                   {
@@ -262,7 +262,7 @@ const PdfReader = Object.assign(
                                                   { ...describeAction('download', Download, text.download), collapse: 'menu' as const, result: h.isRunning(Save) ? AsyncResult.initial(true) : undefined, message: Message.DownloadPressed() },
                                               ],
                                               trailing: (field) =>
-                                                  h.label.attr('part', 'PdfReader-page').children(
+                                                  h.label.class('part-PdfReader-page').children(
                                                       h.span(text.page),
                                                       Input(h, {
                                                           element: decorate(field, 'inputGroup', { size: 's' })
@@ -316,7 +316,7 @@ const PdfReader = Object.assign(
                               Option.map(({ query, status, matches }) =>
                                   h.div
                                       .key('find')
-                                      .attr('part', 'PdfReader-find')
+                                      .class('part-PdfReader-find')
                                       .onMount(ReturnFocus())
                                       .children(
                                           FindBar(h, {
@@ -333,10 +333,10 @@ const PdfReader = Object.assign(
                           ),
                       ]
                     : undefined,
-                h.div.attr('part', 'PdfReader-body').children(
+                h.div.class('part-PdfReader-body').children(
                     h.div
                         .key(`viewport-${model.attempt}`)
-                        .attrs({ part: 'PdfReader-viewport', 'data-pan': model.pan ? '' : undefined, role: isFull ? 'region' : undefined, 'aria-label': isFull ? text.document : undefined, tabindex: isFull ? '0' : undefined })
+                        .attrs({ class: 'part-PdfReader-viewport', 'data-pan': model.pan ? '' : undefined, role: isFull ? 'region' : undefined, 'aria-label': isFull ? text.document : undefined, tabindex: isFull ? '0' : undefined })
                         .on('dblclick', () => (model.pan ? requestAction(Pdfjs.Action.cases.StepScale.make({ delta: 1 })) : undefined))
                         .onMount(Viewer({ source, page, mode, password: model.password }))
                         .children(h.div.class('pdfViewer')),

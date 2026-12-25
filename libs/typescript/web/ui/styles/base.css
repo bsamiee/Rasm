@@ -23,7 +23,7 @@
 
     :where(mark) { color: inherit; background: var(--color-accent-tint-pressed); }
 
-    :where([part]) {
+    :where([class*='part-']) {
         color: var(--part-text, inherit);
         text-decoration-line: var(--part-underline, none);
         background: var(--part-background, none);
@@ -41,7 +41,7 @@
 @layer states {
     :is([hidden]:not([hidden='until-found']), [data-overflow-hidden]) { display: none; }
 
-    :where([part]:is(button:not([role='checkbox'], [role='radio'], [role='switch']), a, summary, [role='option'], [role^='menuitem'], [role='tab'], [role='treeitem'])) {
+    :where([class*='part-']:is(button:not([role='checkbox'], [role='radio'], [role='switch']), a, summary, [role='option'], [role^='menuitem'], [role='tab'], [role='treeitem'])) {
         cursor: var(--part-cursor, default);
         transition: color var(--motion-effects-fast), background-color var(--motion-effects-fast), border-color var(--motion-effects-fast);
 
@@ -54,21 +54,21 @@
         &:active { background: var(--part-background-pressed, var(--part-background-hover, var(--part-background, none))); }
     }
 
-    :where(a[part][href]) { cursor: pointer; }
+    :where(a[class*='part-'][href]) { cursor: pointer; }
 
-    :where([part][data-dragging]:not(:has([type='range']), [data-dragging]:has([type='range']) *)) { z-index: var(--z-index-raised); box-shadow: var(--shadow-floating); opacity: 0.85; }
+    :where([class*='part-'][data-dragging]:not(:has([type='range']), [data-dragging]:has([type='range']) *)) { z-index: var(--z-index-raised); box-shadow: var(--shadow-floating); opacity: 0.85; }
 
-    :where([part~='inputGroup']:has(> [aria-invalid='true']), [part][data-invalid]) { border-color: var(--color-danger-border); }
+    :where(.part-inputGroup:has(> [aria-invalid='true']), [class*='part-'][data-invalid]) { border-color: var(--color-danger-border); }
 
-    :where([part]:is(:disabled, [aria-disabled='true'], [data-disabled]):not([aria-busy='true'])) { color: var(--color-disabled); cursor: not-allowed; background: none; border-color: var(--color-separator); }
+    :where([class*='part-']:is(:disabled, [aria-disabled='true'], [data-disabled]):not([aria-busy='true'])) { color: var(--color-disabled); cursor: not-allowed; background: none; border-color: var(--color-separator); }
 
-    :where([part][aria-busy='true']) { cursor: progress; }
+    :where([class*='part-'][aria-busy='true']) { cursor: progress; }
 
     @media (forced-colors: active) {
-        :where([part]:is(button, a, [role='tab'])) { border: var(--border-width) solid ButtonBorder; }
+        :where([class*='part-']:is(button, a, [role='tab'])) { border: var(--border-width) solid ButtonBorder; }
 
-        :where([part]:is([data-checked], [data-selected], [data-pressed], [data-highlighted], [aria-pressed='true'], [aria-selected='true'], [aria-checked='true'])) { color: HighlightText; forced-color-adjust: none; background: Highlight; border-color: Highlight; }
+        :where([class*='part-']:is([data-checked], [data-selected], [data-pressed], [data-highlighted], [aria-pressed='true'], [aria-selected='true'], [aria-checked='true'])) { color: HighlightText; forced-color-adjust: none; background: Highlight; border-color: Highlight; }
 
-        :where([part]:is(:disabled, [aria-disabled='true'], [data-disabled])) { color: GrayText; border-color: GrayText; }
+        :where([class*='part-']:is(:disabled, [aria-disabled='true'], [data-disabled])) { color: GrayText; border-color: GrayText; }
     }
 }

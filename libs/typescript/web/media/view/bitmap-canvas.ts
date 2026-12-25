@@ -56,7 +56,7 @@ const BitmapCanvas = Html.component({
         const { source, subject, alt, color, placeholder } = h.props;
         const loading = status === 'loading';
         return h.canvas
-            .attrs({ part: 'root BitmapCanvas-root', 'data-status': status, ...Alt.match(alt, { Decorative: (): Html.Attributes => ({ 'aria-hidden': 'true' }), Described: ({ text }): Html.Attributes => ({ role: 'img', 'aria-label': text }) }) })
+            .attrs({ class: 'part-root part-BitmapCanvas-root', 'data-status': status, ...Alt.match(alt, { Decorative: (): Html.Attributes => ({ 'aria-hidden': 'true' }), Described: ({ text }): Html.Attributes => ({ role: 'img', 'aria-label': text }) }) })
             .style({ '--media-color': loading ? color : undefined, '--media-placeholder': loading && placeholder !== undefined ? `url("${placeholder.dataUrl()}")` : undefined })
             .onMount(BitmapDraw({ source, subject }));
     },

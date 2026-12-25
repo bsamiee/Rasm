@@ -17,7 +17,7 @@
 
         :where(& form > .quiet-link) { margin-block-start: var(--space-l); }
 
-        [part~='Menu-trigger'] { min-inline-size: 0; max-inline-size: 100%; text-align: start; overflow-wrap: anywhere; white-space: normal; }
+        .part-Menu-trigger { min-inline-size: 0; max-inline-size: 100%; text-align: start; overflow-wrap: anywhere; white-space: normal; }
     }
 
     :is(.editor-failure, .placement-fields, .placement-poster, .library-detail) > .button { align-self: start; }
@@ -58,13 +58,13 @@
     .entry-fields > div { padding-block: var(--space-xs); }
 
     .editor-sequence {
-        [part~='Collection-row'] { counter-increment: ordinal; border-block-start: var(--line); border-radius: 0; }
+        .part-Collection-row { counter-increment: ordinal; border-block-start: var(--line); border-radius: 0; }
 
-        [part~='Collection-row']:first-child { counter-set: ordinal var(--first-row, 1); }
+        .part-Collection-row:first-child { counter-set: ordinal var(--first-row, 1); }
 
-        @media (width < 37.5rem) { :is([part~='Collection-row'], [part~='Collection-selection']) { padding-inline: 0; } }
+        @media (width < 37.5rem) { :is(.part-Collection-row, .part-Collection-selection) { padding-inline: 0; } }
 
-        [part~='Collection-item']::before { display: block; font-family: var(--font-code); font-size: var(--text--2); line-height: var(--leading--2); color: var(--color-muted); white-space: nowrap; content: '[' counter(ordinal, decimal-leading-zero) ']' / ''; }
+        .part-Collection-item::before { display: block; font-family: var(--font-code); font-size: var(--text--2); line-height: var(--leading--2); color: var(--color-muted); white-space: nowrap; content: '[' counter(ordinal, decimal-leading-zero) ']' / ''; }
     }
 
     :is(.entry-open, .sequence-item, .library-file) { min-inline-size: 0; text-align: start; overflow-wrap: anywhere; }

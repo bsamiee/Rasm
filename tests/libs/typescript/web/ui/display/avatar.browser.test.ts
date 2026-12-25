@@ -33,14 +33,14 @@ it.effect(
     'writes counts and what is cut in the digits of the reader, and speaks the exact count',
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(AvatarCases.persian);
-        const badges = [...container.querySelectorAll('[part~="badge"]')].map((badge) => [...badge.children].map((child) => child.textContent));
+        const badges = [...container.querySelectorAll('.part-badge')].map((badge) => [...badge.children].map((child) => child.textContent));
 
         assert.deepStrictEqual(badges, [
             ['۹۹+', '1204 tasks'],
             ['۷', '7 notes'],
         ]);
         assert.deepStrictEqual(
-            [...container.querySelectorAll('[part~="initials"]')].map((initials) => initials.textContent),
+            [...container.querySelectorAll('.part-initials')].map((initials) => initials.textContent),
             ['EW', 'ع\u{200C}ر', 'N', '+۱۴۸', 'EW', 'A'],
         );
         yield* Effect.promise(() => expect.element(page.getByRole('img', { name: '۱۴۸ نفر دیگر' })).toBeVisible());
@@ -51,7 +51,7 @@ it.effect.each([{ state: 'english' }, { state: 'persian' }] as const)(
     'leaves the ground between two faces of a row in sight, in the $state case',
     Effect.fnUntraced(function* ({ state }) {
         const { container } = yield* openCase(AvatarCases[state], { style: 'background: rgb(0, 255, 0); zoom: 4' });
-        const row = container.querySelector('[part~="avatars"]');
+        const row = container.querySelector('.part-avatars');
         assert(row !== null);
         const pixels = yield* pixelsOf(row);
         const middle = Math.floor(pixels.height / 2);
@@ -67,7 +67,7 @@ it.effect(
     'leaves the initials clean where a picture fails, and covers them where it loaded',
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(AvatarCases.english);
-        const [loaded, failed, missing] = container.querySelectorAll('[part~="avatars"] [part~="portrait"]');
+        const [loaded, failed, missing] = container.querySelectorAll('.part-avatars .part-portrait');
         assert(loaded !== undefined && failed !== undefined && missing !== undefined);
         const [loadedPixels, failedPixels] = yield* Effect.all([pixelsOf(loaded), pixelsOf(failed)]);
         const getColors = (pixels: typeof loadedPixels) => Array.dedupe(pixels.sample(2).map((pixel) => pixel.join()));

@@ -94,10 +94,10 @@ const QuestionView = Html.component({
                 onPress: Message.Pressed({ index }),
             }).children(label),
         );
-        const footer = h.footer.attr('part', 'overlay-footer').children(buttons);
+        const footer = h.footer.class('part-overlay-footer').children(buttons);
         const titleId = h.id('title');
         const drawSection = () =>
-            HeadingLevel(h, { view: ({ heading }) => h.section.attrs({ part: 'Question', 'aria-labelledby': titleId }).children(decorate(heading, 'title').attr('id', titleId).children(title), description === undefined ? undefined : decorate(h.p, 'description').children(description), body, footer) });
+            HeadingLevel(h, { view: ({ heading }) => h.section.attrs({ class: 'part-Question', 'aria-labelledby': titleId }).children(decorate(heading, 'title').attr('id', titleId).children(title), description === undefined ? undefined : decorate(h.p, 'description').children(description), body, footer) });
         const drawOverlay = (isOpen: boolean) => {
             const options = { title, description, open: isOpen, blockedReason: isPending ? texts(h.reads.locale).pending : undefined, onOpen: (_open: boolean, reason: PopoverDismissReason) => Message.Dismissed({ reason }), onSettled: (hasOpened: boolean) => Message.Settled({ open: hasOpened }) };
             return anchor === undefined ? OverlayDialog(h, { ...options, alert: answers.some(({ tone }) => tone === 'danger'), children: () => body, footer: () => buttons }) : OverlayPopover(h, { ...options, anchor, modal: true, initialFocus: true, children: () => [body, footer] });

@@ -118,7 +118,7 @@ const drawAutocomplete = <Msg, R>(h: Localized<Msg>, { allowsCustomValue: _allow
         view: (field) =>
             InputField(h, { ...frame, labelElement: 'label', filled: text !== '', onBlur: value === null ? undefined : onCommit?.(value) }, (parts) =>
                 h.div
-                    .attr('part', 'choice')
+                    .class('part-choice')
                     .children(
                         decorate(field.inputGroup(h.div), 'inputGroup', { size, tone, variant, density, scheme }).children(field.input(parts.control(h.input.attr('type', 'text'))).attr('placeholder', placeholder), selection.drawClearButton(h)),
                         field.mounted
@@ -168,19 +168,19 @@ const drawCombobox = <Value, Msg, R>(h: Localized<Msg>, input: OptionInput<Value
             InputField(h, { ...frame, labelElement: 'label', filled: selectedRows.length > 0 }, (field) => {
                 const control = combobox.input(field.control(h.input.attr('type', 'text'))).attr('placeholder', selectedRows.length === 0 || !isMultiple ? placeholder : undefined);
                 const chip = ({ id, label, leading, disabled = false }: (typeof selectedRows)[number]) =>
-                    decorate(combobox.chip({ element: h.div, value: id }), 'badge').children(leading, h.span(label), disabled === false ? combobox.chipRemove({ element: h.button.attr('aria-label', text.remove(label)), value: id }).children(h.span.attrs({ part: 'cross', 'aria-hidden': 'true' })) : undefined);
+                    decorate(combobox.chip({ element: h.div, value: id }), 'badge').children(leading, h.span(label), disabled === false ? combobox.chipRemove({ element: h.button.attr('aria-label', text.remove(label)), value: id }).children(h.span.attrs({ class: 'part-cross', 'aria-hidden': 'true' })) : undefined);
                 const visibleIds = combobox.items.map(({ value }) => value).filter((id) => id !== NEW_OPTION);
-                return h.div.attr('part', 'choice').children(
+                return h.div.class('part-choice').children(
                     decorate(combobox.inputGroup(h.div), 'inputGroup', { size, tone, variant, density, scheme }).children(isMultiple ? combobox.chips(h.div).children(selectedRows.map(chip), control) : control, selection.drawClearButton(h)),
                     combobox.mounted
                         ? combobox.positioner(h.div).children(
                               combobox.popup(h.div).children(
-                                  h.div.attr('part', 'status-row').children(combobox.status(h.div).children(describeStatus(h.reads.locale, search?.result, visibleIds.length)), combobox.query === '' ? undefined : selection.drawSelectAll(h, visibleIds)),
+                                  h.div.class('part-status-row').children(combobox.status(h.div).children(describeStatus(h.reads.locale, search?.result, visibleIds.length)), combobox.query === '' ? undefined : selection.drawSelectAll(h, visibleIds)),
                                   combobox.list(h.div).children(
                                       combobox.groups.flatMap(({ key: group, items: groupItems }) => {
                                           const groupOptions = groupItems.map(({ value }) =>
                                               value === NEW_OPTION
-                                                  ? combobox.item({ element: h.div, value }).attr('part', 'item').children(text.create(combobox.query))
+                                                  ? combobox.item({ element: h.div, value }).class('part-item').children(text.create(combobox.query))
                                                   : Option.match(selection.get(value), { onNone: () => undefined, onSome: (row) => ListItem(h, { ...row, trailing: joinSlots(h, row.trailing, combobox.itemIndicator({ element: h.span, value })) }, combobox.item({ element: h.div, value })) }),
                                           );
                                           return group === undefined ? groupOptions : combobox.group({ element: h.div.key(group), group }).children(combobox.groupLabel({ element: h.div, group }).children(group), groupOptions);

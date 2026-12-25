@@ -19,7 +19,7 @@ const palette = page.getByRole('dialog', { name: 'Commands' });
 
 const getOption = (name: string) => page.getByRole('option', { name, exact: true });
 
-const getLabel = (row: Element | null) => row?.querySelector('[part~="text"] > span')?.textContent;
+const getLabel = (row: Element | null) => row?.querySelector('.part-text > span')?.textContent;
 
 const getHighlightedLabel = () => {
     const id = field.element().getAttribute('aria-activedescendant');

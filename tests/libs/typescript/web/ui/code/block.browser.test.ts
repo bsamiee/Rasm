@@ -9,7 +9,7 @@ import { BlockCases, source } from '#/code/block.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const parts = (container: HTMLElement, name: string) => [...container.querySelectorAll<HTMLElement>(`[part~='${name}']`)];
+const parts = (container: HTMLElement, name: string) => [...container.querySelectorAll<HTMLElement>(`.part-${name}`)];
 
 const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
 

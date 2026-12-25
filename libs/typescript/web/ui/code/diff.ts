@@ -381,19 +381,21 @@ const Diff = Html.component({
                 return highlightedLine?.map(([segment]) => segment).join('') === rowText ? highlightedLine : CodeLine.fromText(rowText);
             },
             root: p.part('section', (b) => {
-                const section = b.ref(RootRef).attrs({ part: 'CodeDiff', role: hasLineButtons || hasDecisions ? 'group' : 'region', tabindex: '0', translate: 'no', dir: 'ltr', 'aria-label': label, 'data-layout': layout, 'data-line-wrapping': lineWrapping ? '' : undefined, style: `--digits:${digits}` });
+                const section = b.ref(RootRef).attrs({ class: 'part-CodeDiff', role: hasLineButtons || hasDecisions ? 'group' : 'region', tabindex: '0', translate: 'no', dir: 'ltr', 'aria-label': label, 'data-layout': layout, 'data-line-wrapping': lineWrapping ? '' : undefined, style: `--digits:${digits}` });
                 return hasLineButtons ? section.onMount(RovingFocus({}).pipe(Mount.map(() => Message.FocusMoved()))) : section;
             }),
-            gap: 'file' in source ? undefined : p.part('button', (b, { from }: { readonly from: number }) => b.attrs({ part: 'CodeDiff-expand', type: 'button' }).on('click', Message.GapExpanded({ from }))),
+            gap: 'file' in source ? undefined : p.part('button', (b, { from }: { readonly from: number }) => b.attrs({ class: 'part-CodeDiff-expand', type: 'button' }).on('click', Message.GapExpanded({ from }))),
             changeGroup: p.part('div', (b, index: number) =>
                 b
                     .ref(ChangeRef.at(`${index}`))
-                    .attrs({ part: 'CodeDiff-change', role: 'group', tabindex: '-1', translate: 'yes', dir: 'auto', 'aria-label': text.change({ position: index + 1, count: changes.length }) })
+                    .attrs({ class: 'part-CodeDiff-change', role: 'group', tabindex: '-1', translate: 'yes', dir: 'auto', 'aria-label': text.change({ position: index + 1, count: changes.length }) })
                     .on('keydown', ({ key, ctrl, meta }) => (ctrl || meta ? Option.getOrUndefined(Option.map(Record.get(decisionKeys, key), (isKept) => Message.ChangeDecided({ index, isKept }))) : undefined), { preventDefault: true }),
             ),
             decisionButton: p.part('button', (b, { index, isKept }: { readonly index: number; readonly isKept: boolean }) => b.attr('type', 'button').on('click', Message.ChangeDecided({ index, isKept }))),
             lineButton: hasLineButtons
-                ? p.part('button', (b, { address, tag }: { readonly address: typeof Address.Type; readonly tag: Tag }) => b.attrs({ part: 'CodeDiff-lineButton', type: 'button', 'aria-label': text[tag](address.line), [RovingFocus.item]: `${address.side}-${address.line}` }).on('click', Message.LinePressed({ address })))
+                ? p.part('button', (b, { address, tag }: { readonly address: typeof Address.Type; readonly tag: Tag }) =>
+                      b.attrs({ class: 'part-CodeDiff-lineButton', type: 'button', 'aria-label': text[tag](address.line), [RovingFocus.item]: `${address.side}-${address.line}` }).on('click', Message.LinePressed({ address })),
+                  )
                 : undefined,
         };
     },
@@ -406,13 +408,13 @@ const renderDiff = <Msg>(
 ) => {
     const renderRow = (row: Row, address: typeof Address.Type, marks: MarksByRow, sides: readonly ('before' | 'after')[]) => {
         const { element, change, label } = rowKinds[row._tag];
-        const numbers = sides.map((side) => h.span.attrs({ part: 'CodeDiff-number', 'data-line': change === undefined || address.side === side ? `${row[side]}` : undefined }));
+        const numbers = sides.map((side) => h.span.attrs({ class: 'part-CodeDiff-number', 'data-line': change === undefined || address.side === side ? `${row[side]}` : undefined }));
         return h[element]
-            .attrs({ part: 'CodeDiff-row', 'data-change': change })
+            .attrs({ class: 'part-CodeDiff-row', 'data-change': change })
             .children([
-                lineButton === undefined ? h.span.attrs({ part: 'CodeDiff-numbers' }).children(numbers) : lineButton(h.button, { address, tag: row._tag }).children(numbers),
-                label === undefined ? undefined : h.span.attrs({ part: 'CodeDiff-changeLabel', 'data-visually-hidden': '' }).children(text[label]),
-                h.code.attrs({ part: 'CodeDiff-content' }).children(CodeLine.render(h, getHighlightedLine(address, row.text), marks.get(row) ?? []).segments),
+                lineButton === undefined ? h.span.attrs({ class: 'part-CodeDiff-numbers' }).children(numbers) : lineButton(h.button, { address, tag: row._tag }).children(numbers),
+                label === undefined ? undefined : h.span.attrs({ class: 'part-CodeDiff-changeLabel', 'data-visually-hidden': '' }).children(text[label]),
+                h.code.attrs({ class: 'part-CodeDiff-content' }).children(CodeLine.render(h, getHighlightedLine(address, row.text), marks.get(row) ?? []).segments),
             ]);
     };
     const renderDecision = (row: Row | undefined) =>
@@ -424,13 +426,13 @@ const renderDiff = <Msg>(
             ),
         );
     const renderPair = ([before, after]: readonly [Row | undefined, Row | undefined], marks: MarksByRow) => {
-        const renderCell = (row: Row | undefined, side: 'before' | 'after') => (row === undefined ? h.div.attrs({ part: 'CodeDiff-row', 'data-change': 'none' }) : renderRow(row, { side, line: row[side] }, marks, [side]));
+        const renderCell = (row: Row | undefined, side: 'before' | 'after') => (row === undefined ? h.div.attrs({ class: 'part-CodeDiff-row', 'data-change': 'none' }) : renderRow(row, { side, line: row[side] }, marks, [side]));
         const annotatedRows = Array.dedupeWith([before, after].filter(Predicate.isNotUndefined), (one, other) => one === other);
         return [...annotatedRows.map(renderDecision), renderCell(before, 'before'), renderCell(after, 'after'), ...annotatedRows.map((row) => renderAnnotation?.(getAddress(row)))];
     };
     return root(h.section).children(
         sections.flatMap(({ gap: hiddenRange, rows, marks }) => [
-            hiddenRange === undefined ? undefined : (gap?.(h.button, hiddenRange) ?? h.div.attrs({ part: 'CodeDiff-expand' })).children(text.unchanged(hiddenRange.count)),
+            hiddenRange === undefined ? undefined : (gap?.(h.button, hiddenRange) ?? h.div.attrs({ class: 'part-CodeDiff-expand' })).children(text.unchanged(hiddenRange.count)),
             ...(layout === 'split' ? pairRows(rows).flatMap((pair) => renderPair(pair, marks)) : rows.flatMap((row) => [renderDecision(row), renderRow(row, getAddress(row), marks, ['before', 'after']), renderAnnotation?.(getAddress(row))])),
         ]),
     );

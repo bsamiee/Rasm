@@ -9,7 +9,7 @@ import { XyPadCases } from '#/input/xy-pad.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const body = () => page.elementLocator(document.querySelector<HTMLElement>('[part~="InputXyPad-control"]') ?? document.body);
+const body = () => page.elementLocator(document.querySelector<HTMLElement>('.part-InputXyPad-control') ?? document.body);
 
 const place = (x: number, y: number) => {
     const { width, height } = body().element().getBoundingClientRect();
@@ -22,7 +22,7 @@ const openReady = (state: Parameters<typeof openCase>[0]) =>
             Effect.promise(() =>
                 expect
                     .poll(() => {
-                        const element = document.querySelector('[part~="InputXyPad-control"]');
+                        const element = document.querySelector('.part-InputXyPad-control');
                         return element instanceof HTMLElement ? element.style.touchAction : '';
                     })
                     .not.toBe(''),

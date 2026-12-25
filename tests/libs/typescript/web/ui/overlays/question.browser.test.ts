@@ -182,7 +182,7 @@ it.live(
         yield* expectVisible('Rename?', 'dialog');
         const deleteAnswer = yield* Effect.forkChild(Question.ask({ ...deletion, answers: deletionAnswers, dismissValue: 'later' }));
         yield* expectVisible('Delete sheet?');
-        const paintedBackdrops = [...container.querySelectorAll("[part~='backdrop']")].map((backdrop) => getComputedStyle(backdrop).backgroundColor).filter((color) => color !== 'rgba(0, 0, 0, 0)');
+        const paintedBackdrops = [...container.querySelectorAll('.part-backdrop')].map((backdrop) => getComputedStyle(backdrop).backgroundColor).filter((color) => color !== 'rgba(0, 0, 0, 0)');
         assert.lengthOf(paintedBackdrops, 1);
 
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
@@ -203,11 +203,11 @@ it.live(
         const answer = yield* Effect.forkChild(Question.ask({ ...deletion, anchor: 'delete-sheet', answers: deletionAnswers }));
         yield* expectVisible('Delete sheet?', 'dialog');
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Keep' })).toHaveFocus());
-        yield* Effect.promise(() => expect.poll(() => Math.abs((container.querySelector("[part~='Popover-popup']")?.getBoundingClientRect().top ?? 0) - (button?.getBoundingClientRect().bottom ?? 0))).toBeLessThan(24));
+        yield* Effect.promise(() => expect.poll(() => Math.abs((container.querySelector('.part-Popover-popup')?.getBoundingClientRect().top ?? 0) - (button?.getBoundingClientRect().bottom ?? 0))).toBeLessThan(24));
         yield* click('Keep', 'dialog');
         assert.strictEqual(yield* Fiber.join(answer), 'kept');
         yield* expectAbsent('Delete sheet?', 'dialog');
-        yield* Effect.promise(() => expect.poll(() => container.querySelector("[part~='Overlay']")?.childElementCount).toBe(0));
+        yield* Effect.promise(() => expect.poll(() => container.querySelector('.part-Overlay')?.childElementCount).toBe(0));
     }, Effect.provide(services)),
 );
 

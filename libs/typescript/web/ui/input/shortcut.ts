@@ -186,7 +186,7 @@ const drawShortcut = <Msg, R = never>(h: Localized<Msg>, options: InputShortcut<
                 recorder
                     .control(field.control(h.button))
                     .attr('aria-label', `${label}, ${spokenText === '' ? prompt : spokenText}`)
-                    .children(keysText === '' ? h.span.attr('part', 'InputShortcut-placeholder').children(prompt) : h.kbd.attrs({ 'aria-hidden': 'true', dir: 'ltr' }).children(keysText)),
+                    .children(keysText === '' ? h.span.class('part-InputShortcut-placeholder').children(prompt) : h.kbd.attrs({ 'aria-hidden': 'true', dir: 'ltr' }).children(keysText)),
             );
         },
     });

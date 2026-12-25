@@ -72,7 +72,7 @@ const waitForRender = Effect.promise(() => scheduler.postTask(Function.constVoid
 const waitForPlot = (node: HTMLElement, selector: string) =>
     Effect.promise(() =>
         vi.waitFor(() => {
-            assert.strictEqual(node.querySelector<SVGSVGElement>('[part~=Chart-plot] > svg')?.viewBox.baseVal.width, 720);
+            assert.strictEqual(node.querySelector<SVGSVGElement>('.part-Chart-plot > svg')?.viewBox.baseVal.width, 720);
             assert.isNotNull(node.querySelector(selector));
         }),
     );
@@ -105,7 +105,7 @@ describe('@rasm/web-charts', () => {
                                     root.setProps({ rows, markBudget });
                                 }).pipe(
                                     Effect.andThen(waitForRender),
-                                    Effect.map(() => ({ circles: node.querySelectorAll('[part~=Chart-marks] svg > g:not([data-ending-style]) circle').length, painted: node.querySelector('canvas') !== null })),
+                                    Effect.map(() => ({ circles: node.querySelectorAll('.part-Chart-marks svg > g:not([data-ending-style]) circle').length, painted: node.querySelector('canvas') !== null })),
                                 ),
                             ).pipe(run),
                         verify: (drawn, { here }) => {

@@ -19,7 +19,7 @@ it.effect(
 
         yield* Effect.promise(() => expect.element(page.getByLabelText('Pressed')).toHaveTextContent('retry'));
         assert.strictEqual(alert.getByRole('link', { name: 'Show original' }).element().getAttribute('href'), '#original');
-        assert.strictEqual(page.getByText('Read aloud on arrival alone').element().closest('[part~=Notice]')?.getAttribute('role'), null);
+        assert.strictEqual(page.getByText('Read aloud on arrival alone').element().closest('.part-Notice')?.getAttribute('role'), null);
     }),
 );
 
@@ -28,7 +28,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         yield* openCase(FeedbackCases.progress);
         const getProgress = (role: 'progressbar' | 'meter', name: string) => page.getByRole(role, { name }).element();
-        const percentages = [...(getProgress('meter', 'Storage').parentElement?.querySelectorAll('[part=FeedbackProgress-share]') ?? [])].map(({ textContent }) => globalThis.Number.parseInt(textContent, 10));
+        const percentages = [...(getProgress('meter', 'Storage').parentElement?.querySelectorAll('.part-FeedbackProgress-share') ?? [])].map(({ textContent }) => globalThis.Number.parseInt(textContent, 10));
         const indeterminate = getProgress('progressbar', 'Reading file');
 
         assert.strictEqual(getProgress('progressbar', 'Upload').getAttribute('aria-valuetext'), '42%');
@@ -57,7 +57,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(FeedbackCases.steps);
         yield* Effect.promise(() => expect.element(page.getByText('2 of 310 cases failed')).toBeVisible());
-        const current = [...container.querySelectorAll('[aria-current=step] > [part=Steps-row]')].map(({ textContent }) => textContent);
+        const current = [...container.querySelectorAll('[aria-current=step] > .part-Steps-row')].map(({ textContent }) => textContent);
 
         assert.deepStrictEqual(current, ['Running: Pages', 'Running: Plan']);
         yield* Effect.promise(() => expect.element(page.getByText('1 min, 15 sec')).toBeVisible());
@@ -88,7 +88,7 @@ it.effect.each([
     '$state',
     Effect.fnUntraced(function* ({ fallback, busy, message, visible, absent }) {
         const { container } = yield* openCase(fallback);
-        const region = container.querySelector('[part=Fallback]');
+        const region = container.querySelector('.part-Fallback');
 
         assert.strictEqual(region?.getAttribute('aria-busy'), busy);
         assert.include(container.querySelector('[role=status], [role=alert]')?.textContent ?? '', message);

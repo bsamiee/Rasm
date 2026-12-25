@@ -69,7 +69,7 @@ const drawToken = (document: Document, token: typeof TokenText.Token.Type): Elem
     const { type, description = '', data = {} } = token;
     const element = drawLabel(document, token);
     const descriptionElement = document.createElement('span');
-    Record.toEntries({ ...Record.mapKeys(data, (key) => `data-${key}`), 'data-type': type, part: 'token', contenteditable: 'false', dir: 'auto' }).forEach(([name, value]) => element.setAttribute(name, value));
+    Record.toEntries({ ...Record.mapKeys(data, (key) => `data-${key}`), 'data-type': type, class: 'part-token', contenteditable: 'false', dir: 'auto' }).forEach(([name, value]) => element.setAttribute(name, value));
     descriptionElement.style.cssText = 'position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;';
     descriptionElement.textContent = ` ${description}`;
     element.append(...(description === '' ? [] : [descriptionElement]));

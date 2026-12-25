@@ -9,7 +9,7 @@
 @property --sidebar-rail { inherits: true; initial-value: 0; syntax: '<number>'; }
 
 @layer components {
-    [part~='AppShell-root'] {
+    .part-AppShell-root {
         --app-shell-rail: calc(var(--control-size) + 2 * var(--space-2xs));
 
         display: flex;
@@ -24,11 +24,11 @@
 
     /* --- [BARS] */
 
-    [part~='AppShell-header'] { display: flex; flex: none; gap: var(--space-s); align-items: center; min-block-size: env(titlebar-area-height, 0); padding-block: 0; padding-inline: env(titlebar-area-x, 0) calc(100vi - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vi)); }
+    .part-AppShell-header { display: flex; flex: none; gap: var(--space-s); align-items: center; min-block-size: env(titlebar-area-height, 0); padding-block: 0; padding-inline: env(titlebar-area-x, 0) calc(100vi - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vi)); }
 
-    :is([part~='AppShell-pinned'], [part~='AppShell-header']:not(:has(+ [part~='AppShell-pinned']))) { position: sticky; inset-block-start: 0; z-index: var(--z-index-sticky); flex: none; background: var(--color-canvas); }
+    :is(.part-AppShell-pinned, .part-AppShell-header:not(:has(+ .part-AppShell-pinned))) { position: sticky; inset-block-start: 0; z-index: var(--z-index-sticky); flex: none; background: var(--color-canvas); }
 
-    [part~='AppShell-loading'] {
+    .part-AppShell-loading {
         position: fixed;
         inset-block: 0 auto;
         inset-inline: 0;
@@ -36,29 +36,29 @@
         block-size: var(--focus-ring);
         overflow: clip;
 
-        > [part~='Progress-indicator'] { inline-size: 50%; block-size: 100%; background: var(--color-accent-fill); animation: app-shell-loading var(--motion-cycle) linear infinite; animation-play-state: var(--motion-ambient); }
+        > .part-Progress-indicator { inline-size: 50%; block-size: 100%; background: var(--color-accent-fill); animation: app-shell-loading var(--motion-cycle) linear infinite; animation-play-state: var(--motion-ambient); }
     }
 
     /* --- [BODY] */
 
-    [part~='AppShell-body'] { display: grid; flex: 1; grid-template-rows: minmax(0, 1fr) auto; }
+    .part-AppShell-body { display: grid; flex: 1; grid-template-rows: minmax(0, 1fr) auto; }
 
-    [part~='AppShell-main'] { grid-area: 1 / var(--column, 1); min-inline-size: 0; }
+    .part-AppShell-main { grid-area: 1 / var(--column, 1); min-inline-size: 0; }
 
-    [data-fills] > [part~='AppShell-body'] {
+    [data-fills] > .part-AppShell-body {
         grid-template-rows: minmax(0, 1fr) auto;
         min-block-size: 0;
 
-        > [part~='AppShell-main'] { display: flex; flex-direction: column; overflow: auto; overscroll-behavior: contain; }
+        > .part-AppShell-main { display: flex; flex-direction: column; overflow: auto; overscroll-behavior: contain; }
 
-        > [part~='AppShell-main'] > * { flex: none; }
+        > .part-AppShell-main > * { flex: none; }
 
-        > [part~='AppShell-main'] > [part~='scroller'] { flex: 1 1 0; }
+        > .part-AppShell-main > .part-scroller { flex: 1 1 0; }
     }
 
     /* --- [SIDEBARS] */
 
-    :is([part~='AppShell-region'], [part~='AppShell-skip']) {
+    :is(.part-AppShell-region, .part-AppShell-skip) {
         display: contents;
 
         &:has(> :popover-open)::before { grid-area: 1 / var(--column, 1); inline-size: var(--sidebar-size, var(--app-shell-rail)); content: ''; }
@@ -66,9 +66,9 @@
         > a { display: none; }
     }
 
-    [part~='AppShell-folder'] { display: none; }
+    .part-AppShell-folder { display: none; }
 
-    [part~='AppShell-sidebar'] {
+    .part-AppShell-sidebar {
         inset-block: 0;
         inset-inline: 0 auto;
         inline-size: min(var(--sidebar-width, 100%), 100dvi - var(--target-touch));
@@ -101,15 +101,15 @@
     }
 
     @container style(--sidebar-fits: 1) {
-        [part~='AppShell-opener'] { display: none; }
+        .part-AppShell-opener { display: none; }
 
-        [part~='AppShell-folder'] { display: inline-flex; }
+        .part-AppShell-folder { display: inline-flex; }
     }
 
     @container style(--sidebar-expanded: 1) or style(--sidebar-rail: 1) {
-        [part~='AppShell-skip'] > a { display: block; }
+        .part-AppShell-skip > a { display: block; }
 
-        [part~='AppShell-sidebar']:not(:popover-open) {
+        .part-AppShell-sidebar:not(:popover-open) {
             position: sticky;
             inset-block: var(--app-shell-bar, 0) auto;
             inset-inline: auto;
@@ -121,17 +121,17 @@
             transition: none;
         }
 
-        [data-fills] [part~='AppShell-sidebar']:not(:popover-open) { block-size: auto; }
+        [data-fills] .part-AppShell-sidebar:not(:popover-open) { block-size: auto; }
     }
 
-    @container style(--sidebar-rail: 1) { [part~='AppShell-sidebar']:not(:popover-open) { :is([part~='label'], [part~='description'], [part~='trailing']) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); } } }
+    @container style(--sidebar-rail: 1) { .part-AppShell-sidebar:not(:popover-open) { :is(.part-label, .part-description, .part-trailing) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); } } }
 
     @container style(--sidebar-narrow: 1) {
-        [part~='AppShell-region'][data-narrow='bar'] > [part~='AppShell-opener'] { display: none; }
+        .part-AppShell-region[data-narrow='bar'] > .part-AppShell-opener { display: none; }
 
-        [part~='AppShell-skip'][data-narrow='bar'] > a { display: block; }
+        .part-AppShell-skip[data-narrow='bar'] > a { display: block; }
 
-        [part~='AppShell-sidebar'][data-narrow='bar'] {
+        .part-AppShell-sidebar[data-narrow='bar'] {
             position: sticky;
             inset-block: auto 0;
             inset-inline: 0;
@@ -153,29 +153,29 @@
 
     [data-skip-link] { display: block; padding-block: var(--space-2xs); padding-inline: var(--space-s); color: var(--color-neutral-on-fill); background: var(--color-neutral-fill); }
 
-    [part~='NavigationList'] {
+    .part-NavigationList {
         min-inline-size: 0;
 
-        [part~='navigation-body'] { display: grid; gap: var(--space-2xs); min-block-size: 0; }
+        .part-navigation-body { display: grid; gap: var(--space-2xs); min-block-size: 0; }
 
-        [part~='links'] {
+        .part-links {
             display: flex;
             flex-direction: column;
 
-            [part~='links'] { padding-inline-start: var(--space-s); }
+            .part-links { padding-inline-start: var(--space-s); }
         }
 
         li { position: relative; min-inline-size: 0; }
 
         [data-heading] { color: var(--color-muted); }
 
-        [part~='trigger'] { position: absolute; inset-block-start: 0; inset-inline-end: 0; z-index: var(--z-index-raised); display: grid; place-items: center; inline-size: var(--control-size); block-size: var(--control-size); list-style: ''; }
+        .part-trigger { position: absolute; inset-block-start: 0; inset-inline-end: 0; z-index: var(--z-index-raised); display: grid; place-items: center; inline-size: var(--control-size); block-size: var(--control-size); list-style: ''; }
 
-        li:has(> [part~='trigger'], > [part~='disclosure'] > [part~='trigger']) > a { padding-inline-end: var(--control-size); }
+        li:has(> .part-trigger, > .part-disclosure > .part-trigger) > a { padding-inline-end: var(--control-size); }
 
         [popovertarget]::after { grid-column: 3; justify-self: end; inline-size: 0.5em; aspect-ratio: 1; margin-inline-start: auto; content: ''; border-block-end: 2px solid; border-inline-end: 2px solid; rotate: calc(45deg * var(--inline-direction)); transition: rotate var(--motion-spatial-fast); }
 
-        :is(button, [part~='disclosure']:not([open]) > summary)[data-contains-current] { color: var(--color-accent-text); }
+        :is(button, .part-disclosure:not([open]) > summary)[data-contains-current] { color: var(--color-accent-text); }
 
         [popover] {
             inset-block: anchor(outside) auto;
@@ -192,23 +192,23 @@
             overscroll-behavior: contain;
         }
 
-        &:is([data-presentation='bar'], [data-presentation='path']) > [part~='navigation-body'] {
-            > [part~='links'] { flex-flow: row wrap; align-items: center; }
+        &:is([data-presentation='bar'], [data-presentation='path']) > .part-navigation-body {
+            > .part-links { flex-flow: row wrap; align-items: center; }
 
-            > [part~='links'] > li { display: flex; align-items: center; }
+            > .part-links > li { display: flex; align-items: center; }
         }
 
-        &[data-presentation='path'] > [part~='navigation-body'] > [part~='links'] > li:not(:last-child)::after { color: var(--color-muted); content: '/' / ''; }
+        &[data-presentation='path'] > .part-navigation-body > .part-links > li:not(:last-child)::after { color: var(--color-muted); content: '/' / ''; }
 
         @media (forced-colors: active) { [aria-current], [data-contains-current] { color: HighlightText; forced-color-adjust: none; background: Highlight; } }
     }
 
-    [part~='tabs'] {
+    .part-tabs {
         display: grid;
         gap: var(--space-s);
         min-inline-size: 0;
 
-        [part~='Tabs-list'] {
+        .part-Tabs-list {
             position: relative;
             display: flex;
             overflow-inline: auto;
@@ -222,7 +222,7 @@
             &:dir(rtl) { mask-image: linear-gradient(to left, transparent, currentcolor var(--fade-start), currentcolor calc(100% - var(--fade-end)), transparent); }
         }
 
-        [part~='Tabs-tab'] {
+        .part-Tabs-tab {
             display: inline-flex;
             flex: none;
             gap: var(--control-gap);
@@ -241,7 +241,7 @@
             &:not([aria-selected='true']) { color: var(--color-muted); }
         }
 
-        [part~='Tabs-indicator'] {
+        .part-Tabs-indicator {
             position: absolute;
             inset-block-start: 0;
             inset-inline-start: 0;
@@ -255,25 +255,25 @@
             &:dir(rtl) { translate: calc(-1 * var(--active-tab-right, 0px)) var(--active-tab-top, 0); }
         }
 
-        [part~='panels'] { display: grid; min-inline-size: 0; }
+        .part-panels { display: grid; min-inline-size: 0; }
 
-        [part~='Tabs-panel'] { min-inline-size: 0; }
+        .part-Tabs-panel { min-inline-size: 0; }
 
         &[data-presentation='tray'] {
-            [part~='Tabs-list'] { justify-self: start; max-inline-size: 100%; padding: var(--space-3xs); background: var(--color-panel); border-radius: calc(var(--control-radius) + var(--space-3xs)); }
+            .part-Tabs-list { justify-self: start; max-inline-size: 100%; padding: var(--space-3xs); background: var(--color-panel); border-radius: calc(var(--control-radius) + var(--space-3xs)); }
 
-            [part~='Tabs-indicator'] { background: var(--color-elevated); border-radius: var(--control-radius); box-shadow: var(--shadow-raised); }
+            .part-Tabs-indicator { background: var(--color-elevated); border-radius: var(--control-radius); box-shadow: var(--shadow-raised); }
         }
 
         &[data-presentation='line'] {
-            [part~='Tabs-list'] { box-shadow: inset 0 calc(-1 * var(--border-width)) var(--color-separator); }
+            .part-Tabs-list { box-shadow: inset 0 calc(-1 * var(--border-width)) var(--color-separator); }
 
-            [part~='Tabs-indicator'] { inset-block: auto 0; block-size: 0; border-block-end: 2px solid var(--tone-fill); translate: var(--active-tab-left, 0); &:dir(rtl) { translate: calc(-1 * var(--active-tab-right, 0px)); } }
+            .part-Tabs-indicator { inset-block: auto 0; block-size: 0; border-block-end: 2px solid var(--tone-fill); translate: var(--active-tab-left, 0); &:dir(rtl) { translate: calc(-1 * var(--active-tab-right, 0px)); } }
         }
 
-        &[data-height='longest'] [part~='Tabs-panel'] { grid-area: 1 / 1; &[data-hidden] { visibility: hidden; } }
+        &[data-height='longest'] .part-Tabs-panel { grid-area: 1 / 1; &[data-hidden] { visibility: hidden; } }
 
-        @media (forced-colors: active) { [part~='Tabs-tab'][aria-selected='true'] { color: HighlightText; forced-color-adjust: none; background: Highlight; } }
+        @media (forced-colors: active) { .part-Tabs-tab[aria-selected='true'] { color: HighlightText; forced-color-adjust: none; background: Highlight; } }
     }
 
     @property --fade-start { inherits: false; initial-value: 0; syntax: '<length>'; }

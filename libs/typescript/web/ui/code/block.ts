@@ -161,11 +161,11 @@ const reconcileLines = (previousLines: readonly Line[], { language, code }: Retu
 
 const renderLine = <Msg>(h: Html.H<Msg>, line: Line, marks: Marks, number: number, isLast: boolean) => {
     const { mark, segments } = CodeLine.render(h, line, marks);
-    return h.span.attrs({ part: 'CodeBlock-line', 'data-line': `${number}`, 'data-mark': mark }).children([...segments, isLast ? '' : '\n']);
+    return h.span.attrs({ class: 'part-CodeBlock-line', 'data-line': `${number}`, 'data-mark': mark }).children([...segments, isLast ? '' : '\n']);
 };
 
 const renderChunk = <Msg>(h: Html.H<Msg>, lines: readonly Line[], marks: readonly Marks[], start: number, isEnd: boolean) =>
-    h.span.attrs({ part: 'CodeBlock-chunk', style: `--lines:${lines.length}` }).children(lines.map((line, index) => h.lazy(renderLine, line, marks[index] ?? [], start + index, isEnd && index === lines.length - 1)));
+    h.span.attrs({ class: 'part-CodeBlock-chunk', style: `--lines:${lines.length}` }).children(lines.map((line, index) => h.lazy(renderLine, line, marks[index] ?? [], start + index, isEnd && index === lines.length - 1)));
 
 const Block = Html.component({
     name: 'CodeBlock',
@@ -203,12 +203,12 @@ const Block = Html.component({
         const first = (typeof lineNumbers === 'number' ? lineNumbers : 1) + startIndex;
         const chunkSize = 2 ** Math.floor(Math.log2(Math.max(1, lines.length)) / 2);
         const title = label ?? fence.title?.['double'] ?? fence.title?.['single'] ?? fence.title?.['bare'];
-        const expandButton = hiddenCount === 0 ? undefined : h.button.key('all').attrs({ part: 'CodeBlock-expand', type: 'button' }).on('click', Message.Expanded()).children(text.expand(lines.length));
+        const expandButton = hiddenCount === 0 ? undefined : h.button.key('all').attrs({ class: 'part-CodeBlock-expand', type: 'button' }).on('click', Message.Expanded()).children(text.expand(lines.length));
         const code = h.code.children(
             Array.zip(Array.chunksOf(lines.slice(startIndex, end), chunkSize), Array.chunksOf(marksByLine.slice(startIndex, end), chunkSize)).map(([chunk, chunkMarks], index, chunks) =>
                 h.span
                     .key(`${index}`)
-                    .attrs({ part: 'CodeBlock-chunkSlot' })
+                    .attrs({ class: 'part-CodeBlock-chunkSlot' })
                     .children(h.lazy(renderChunk, chunk, chunkMarks, first + index * chunkSize, index === chunks.length - 1)),
             ),
         );
@@ -216,7 +216,7 @@ const Block = Html.component({
             .key('code')
             .ref(CodeRef)
             .attrs({
-                part: 'CodeBlock-code',
+                class: 'part-CodeBlock-code',
                 role: 'group',
                 tabindex: '0',
                 translate: 'no',
@@ -229,16 +229,16 @@ const Block = Html.component({
                 style: `--digits:${`${first + end - startIndex - 1}`.length}`,
             })
             .children(code);
-        return h.figure.attrs({ part: 'CodeBlock', 'data-language': source.language }).children([
-            title === undefined ? undefined : h.figcaption.key('name').attrs({ part: 'CodeBlock-name' }).children(title),
-            h.button.key('copy').attrs({ part: 'CodeBlock-copy', type: 'button', 'aria-label': text.copy, 'data-copy-state': copyState }).on('click', Message.CopyPressed()).on('blur', Message.CopyBlurred()),
+        return h.figure.attrs({ class: 'part-CodeBlock', 'data-language': source.language }).children([
+            title === undefined ? undefined : h.figcaption.key('name').attrs({ class: 'part-CodeBlock-name' }).children(title),
+            h.button.key('copy').attrs({ class: 'part-CodeBlock-copy', type: 'button', 'aria-label': text.copy, 'data-copy-state': copyState }).on('click', Message.CopyPressed()).on('blur', Message.CopyBlurred()),
             h.span
                 .key('status')
-                .attrs({ part: 'CodeBlock-status', role: 'status' })
+                .attrs({ class: 'part-CodeBlock-status', role: 'status' })
                 .children(copyState === 'idle' ? '' : text[copyState]),
             collapsed?.from === 'end' ? expandButton : undefined,
             streaming ? pre.onMount(FollowEnd({ followsEnd }).pipe(Mount.map((isFollowing) => Message.FollowChanged({ followsEnd: isFollowing })))) : pre,
-            streaming && !followsEnd ? h.button.key('end').attrs({ part: 'CodeBlock-scrollToEnd', type: 'button' }).on('click', Message.EndPressed()).children(LocaleProvider.text(h.reads.locale).scrollToEnd) : undefined,
+            streaming && !followsEnd ? h.button.key('end').attrs({ class: 'part-CodeBlock-scrollToEnd', type: 'button' }).on('click', Message.EndPressed()).children(LocaleProvider.text(h.reads.locale).scrollToEnd) : undefined,
             collapsed?.from === 'end' ? undefined : expandButton,
         ]);
     },

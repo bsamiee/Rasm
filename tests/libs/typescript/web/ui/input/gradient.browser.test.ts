@@ -9,7 +9,7 @@ import { GradientCases } from '#/input/gradient.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const track = () => page.elementLocator(document.querySelector<HTMLElement>('[part~="InputGradient-track"]') ?? document.body);
+const track = () => page.elementLocator(document.querySelector<HTMLElement>('.part-InputGradient-track') ?? document.body);
 
 const along = (share: number) => {
     const { width, height } = track().element().getBoundingClientRect();
@@ -24,7 +24,7 @@ const openReady = (state: Parameters<typeof openCase>[0]) =>
             Effect.promise(() =>
                 expect
                     .poll(() => {
-                        const element = document.querySelector('[part~="InputGradient-track"]');
+                        const element = document.querySelector('.part-InputGradient-track');
                         return element instanceof HTMLElement ? element.style.touchAction : '';
                     })
                     .not.toBe(''),

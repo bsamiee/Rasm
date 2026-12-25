@@ -66,7 +66,14 @@ const PictureLoad = Mount.make('PictureLoad', {}, (node: HTMLImageElement) =>
 );
 
 const Picture = Object.assign(
-    Html.component({ name: 'Picture', props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority, retained: Schema.optionalKey(Schema.Boolean), failure: Schema.optionalKey(LoadState.Failure) }), model: LoadState, message: LoadState.Message, events: LoadState.Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+    Html.component({
+        name: 'Picture',
+        props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority, retained: Schema.optionalKey(Schema.Boolean), failure: Schema.optionalKey(LoadState.Failure) }),
+        model: LoadState,
+        message: LoadState.Message,
+        events: LoadState.Message,
+        reads: { locale: { provider: LocaleProvider, optional: true } },
+    }).make({
         init: () => LoadState.initial,
         onPropsChange: LoadState.reload(Struct.get('src')),
         update: ($, message) => $.evolve(LoadState.next($.model, message, $.props)).emit(message),
@@ -82,12 +89,16 @@ const Picture = Object.assign(
                 ? LoadState.failure(h, { kind: 'image', name, href: src, form: failure, extent: image, locale: h.reads.locale })
                 : h.picture
                       .key(`${attempt}`)
-                      .attrs({ part: 'root Picture-root', 'data-status': status })
+                      .attrs({ class: 'part-root part-Picture-root', 'data-status': status })
                       .children(
                           ...readSources(h.props).sources.map(({ media, mime, srcset }) => h.source.attrs({ media, type: mime, srcset, sizes: sizesAttribute })),
                           h.img
                               .attrs({ src, alt: name ?? '', width: `${image.width}`, height: `${image.height}`, loading: lazy ? 'lazy' : undefined, fetchpriority, decoding })
-                              .style({ '--media-object-position': focalPoint === undefined ? undefined : `${focalPoint.x * 100}% ${focalPoint.y * 100}%`, '--media-color': loading ? image.color : undefined, '--media-placeholder': loading && image.placeholder !== undefined ? `url("${image.placeholder.dataUrl()}")` : undefined })
+                              .style({
+                                  '--media-object-position': focalPoint === undefined ? undefined : `${focalPoint.x * 100}% ${focalPoint.y * 100}%`,
+                                  '--media-color': loading ? image.color : undefined,
+                                  '--media-placeholder': loading && image.placeholder !== undefined ? `url("${image.placeholder.dataUrl()}")` : undefined,
+                              })
                               .on('load', LoadState.Message.Loaded())
                               .on('error', LoadState.Message.FailedLoad())
                               .onMount(PictureLoad()),

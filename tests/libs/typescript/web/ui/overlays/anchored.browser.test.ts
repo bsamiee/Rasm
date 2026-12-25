@@ -20,7 +20,7 @@ const expectVisible = (locator: Locator) => Effect.promise(() => expect.element(
 
 const expectHidden = (locator: Locator) => Effect.promise(() => expect.poll(() => locator.query()?.checkVisibility() ?? false).toBe(false));
 
-const readHints = () => [...document.querySelectorAll<HTMLElement>("[part~='Tooltip-popup']")].filter((tooltip) => tooltip.checkVisibility()).map((tooltip) => [...tooltip.children].map((child) => child.firstElementChild?.textContent ?? child.textContent));
+const readHints = () => [...document.querySelectorAll<HTMLElement>('.part-Tooltip-popup')].filter((tooltip) => tooltip.checkVisibility()).map((tooltip) => [...tooltip.children].map((child) => child.firstElementChild?.textContent ?? child.textContent));
 
 const expectHint = (...texts: readonly unknown[]) => Effect.promise(() => expect.poll(readHints).toStrictEqual([texts]));
 

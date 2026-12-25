@@ -78,7 +78,7 @@ const Lightbox = Html.component({
                 element: h.button
                     .key(name)
                     .ref(Step.at(delta))
-                    .attrs({ 'aria-label': name, part: delta < 0 ? 'previous Lightbox-previous' : 'next Lightbox-next' }),
+                    .attrs({ 'aria-label': name, class: delta < 0 ? 'part-previous part-Lightbox-previous' : 'part-next part-Lightbox-next' }),
                 props: { disabled: getTargetIndex(delta) === index, focusableWhenDisabled: true },
                 onPress: Message.Moved({ delta, index: getTargetIndex(delta) }),
             }).children(Icon(h, icon, { directional: true }));
@@ -99,11 +99,11 @@ const Lightbox = Html.component({
                     view: ({ transform, frame, plane, content, actions }) => {
                         const keys = transform.isFitted ? arrowKeys : createPageShortcuts(ends);
                         return h.div
-                            .attrs({ part: 'root Lightbox-root' })
+                            .attrs({ class: 'part-root part-Lightbox-root' })
                             .on('keydown', keys, { preventDefault: true })
                             .children(
                                 h.div
-                                    .attr('part', 'slide Lightbox-slide')
+                                    .class('part-slide', 'part-Lightbox-slide')
                                     .on('dragstart', () => undefined, { preventDefault: 'always' })
                                     .onMount(
                                         Swipe.TrackSwipe({ directions: transform.isFitted ? Struct.keys(swipes).filter((direction) => swipes[direction] !== index) : [] }).pipe(
@@ -111,14 +111,14 @@ const Lightbox = Html.component({
                                         ),
                                     )
                                     .children(
-                                        frame(h.div.ref(Frame).attr('part', 'viewport Lightbox-viewport'))
+                                        frame(h.div.ref(Frame).class('part-viewport', 'part-Lightbox-viewport'))
                                             .on('keydown', keys, { preventDefault: true })
                                             .style(open ? TransitionPattern.style(pattern, `media-${popupId}`) : {})
                                             .children(plane(h.div).children(content(h.div).children(Picture(h, { key: `picture-${index}`, props: { ...current, sizes: `${Math.ceil(transform.scale * width)}px`, priority: 'visible' }, onEmit: ({ _tag }) => (_tag === 'Reloaded' ? Message.Retried() : undefined) })))),
                                     ),
                                 items.length > 1
                                     ? h.div
-                                          .attr('part', 'filmstrip Lightbox-filmstrip')
+                                          .class('part-filmstrip', 'part-Lightbox-filmstrip')
                                           .children(
                                               Filmstrip(h, {
                                                   key: 'filmstrip',
@@ -128,16 +128,18 @@ const Lightbox = Html.component({
                                                   itemAction: (entry) => ({ message: Message.Moved({ index: entry.index }) }),
                                                   item: ({ id, still, title }) =>
                                                       h.div
-                                                          .attr('part', 'thumbnail Lightbox-thumbnail')
+                                                          .class('part-thumbnail', 'part-Lightbox-thumbnail')
                                                           .children(Picture(h, { key: `thumbnail-${id}-${retries[id] ?? 0}`, props: { ...still, alt: Alt.cases.Decorative.make({}), sizes: `${strip.width}px`, priority: 'deferred', failure: 'icon' } }), h.span.attr('data-visually-hidden', '').children(title)),
                                                   layout: CollectionHero(strip),
                                               }),
                                           )
                                     : undefined,
                                 h.div
-                                    .attrs({ part: 'controls Lightbox-controls' })
+                                    .attrs({ class: 'part-controls part-Lightbox-controls' })
                                     .children(
-                                        items.length > 1 ? [renderStepButton(-1, text.previous, ChevronLeft), h.span.attrs({ role: 'status', part: 'position Lightbox-position' }).children(builtin.position({ position: index + 1, count: items.length })), renderStepButton(1, text.next, ChevronRight)] : undefined,
+                                        items.length > 1
+                                            ? [renderStepButton(-1, text.previous, ChevronLeft), h.span.attrs({ role: 'status', class: 'part-position part-Lightbox-position' }).children(builtin.position({ position: index + 1, count: items.length })), renderStepButton(1, text.next, ChevronRight)]
+                                            : undefined,
                                         h.div.attrs({ role: 'group', 'aria-label': text.zoom }).children(actions.out.part(h.button).children(Icon(h, Minus)), actions.fit.part(h.button).children(Icon(h, Maximize)), actions.in.part(h.button).children(Icon(h, Plus))),
                                         h.a.attrs({ href: current.src, rel: 'noreferrer', target: '_blank' }).children(text.original, Icon(h, ArrowUpRight)),
                                     ),

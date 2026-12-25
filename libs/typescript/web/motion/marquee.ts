@@ -120,11 +120,11 @@ const Marquee = Object.assign(
                 copies: Array.makeBy(count, Function.identity),
                 root: p.part(Html.containerTags, (b) =>
                     b
-                        .attrs({ part: 'root Marquee-root', 'data-axis': axis, 'data-trigger': runs ? trigger : 'none' })
+                        .attrs({ class: 'part-root part-Marquee-root', 'data-axis': axis, 'data-trigger': runs ? trigger : 'none' })
                         .style({ '--marquee-gap': `${gap}px`, ...(runs && moving) })
                         .onMount(HtmlMount.Size().pipe(Mount.map((size) => Message.Framed({ size })))),
                 ),
-                track: p.part(Html.containerTags, (b) => b.attr('part', 'track Marquee-track').onMount(Track({ axis, cycle: runs ? cycle : 0, rest, crossing, distance, reverse }))),
+                track: p.part(Html.containerTags, (b) => b.class('part-track', 'part-Marquee-track').onMount(Track({ axis, cycle: runs ? cycle : 0, rest, crossing, distance, reverse }))),
                 copy: p.part(Html.containerTags, (b, index: number) => (index === 0 ? b.onMount(BorderBox().pipe(Mount.map((size) => Message.Filled({ size })))) : b.attr('aria-hidden', 'true').onMount(Copy()))),
             };
         },

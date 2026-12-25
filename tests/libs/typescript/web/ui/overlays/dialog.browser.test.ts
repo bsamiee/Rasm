@@ -109,8 +109,8 @@ it.live(
         yield* attachElement('style', { textContent: ':root { --motion-spatial: 600s linear }' });
         yield* Effect.promise(() => userEvent.click(page.getByRole('combobox', { name: 'Size' })));
         const option = page.getByRole('option', { name: 'A3' });
-        const list = (yield* Effect.promise(() => option.findElement())).closest(`[part~='popup']`);
-        assert.strictEqual(list?.getBoundingClientRect().left, list?.closest(`[part~='positioner']`)?.getBoundingClientRect().left);
+        const list = (yield* Effect.promise(() => option.findElement())).closest('.part-popup');
+        assert.strictEqual(list?.getBoundingClientRect().left, list?.closest('.part-positioner')?.getBoundingClientRect().left);
         yield* Effect.promise(() => userEvent.click(option, { force: true }));
         yield* Effect.promise(() => expect.poll(() => container.querySelector('output')?.textContent).toBe('open trigger-press, open A3'));
     }),
@@ -123,7 +123,7 @@ it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
         yield* Effect.promise(() => expect.element(page.getByText('Format 0')).toBeVisible());
         yield* Effect.sleep('100 millis');
 
-        expect(container.querySelector("[part~='overlay-body'][tabindex]")).toBeNull();
+        expect(container.querySelector('.part-overlay-body[tabindex]')).toBeNull();
     }),
 );
 

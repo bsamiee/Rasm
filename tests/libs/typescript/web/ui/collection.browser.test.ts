@@ -17,7 +17,7 @@ const expectLog = (text: string) => Effect.promise(() => expect.element(page.get
 
 const expectRowFocus = (name: string) => Effect.promise(() => expect.element(row(name)).toHaveFocus());
 
-const itemTexts = (container: Element) => [...container.querySelectorAll(`[part~='Collection-item']`)].map(({ textContent }) => textContent);
+const itemTexts = (container: Element) => [...container.querySelectorAll('.part-Collection-item')].map(({ textContent }) => textContent);
 
 const expectItems = (container: Element, expected: readonly string[]) => Effect.promise(() => expect.poll(() => itemTexts(container)).toStrictEqual(expected));
 
@@ -134,7 +134,7 @@ it.effect(
     'draws every column of a board, one without cards too, and says which is full',
     Effect.fnUntraced(function* () {
         const { container, keyboard } = yield* openCase(CollectionCases.board);
-        const columns = [...container.querySelectorAll<HTMLElement>(`[part~='Collection-heading']`)].map((heading) => [heading.textContent, Object.hasOwn(heading.dataset, 'full')]);
+        const columns = [...container.querySelectorAll<HTMLElement>('.part-Collection-heading')].map((heading) => [heading.textContent, Object.hasOwn(heading.dataset, 'full')]);
         assert.deepStrictEqual(columns, [
             ['Paid3 of 3', true],
             ['Pending1 of 3', false],
@@ -198,7 +198,7 @@ it.effect(
     'moves, hides, widens and brings back a column by keys and menus',
     Effect.fnUntraced(function* () {
         const { container, keyboard } = yield* openCase(CollectionCases.table);
-        const headings = () => [...container.querySelectorAll(`[part~='CollectionTable-sort']`)].map(({ textContent }) => textContent);
+        const headings = () => [...container.querySelectorAll('.part-CollectionTable-sort')].map(({ textContent }) => textContent);
         const menu = (name: string) => Effect.promise(() => page.getByRole('button', { name: `Options for ${name}` }).click());
         const press = (name: string) => Effect.promise(() => page.getByRole('button', { name, exact: true }).click());
         yield* menu('Total');
@@ -310,7 +310,7 @@ it.effect(
                 assert.instanceOf(element, HTMLElement);
                 element.focus();
             });
-        const counts = () => [...container.querySelectorAll(`[part~='Collection-count']`)].map(({ textContent }) => textContent);
+        const counts = () => [...container.querySelectorAll('.part-Collection-count')].map(({ textContent }) => textContent);
         yield* focus('Ann');
         yield* keyboard('{Enter}{ArrowRight}{Enter}');
         yield* Effect.promise(() => expect.poll(counts).toStrictEqual(['2 of 3', '2 of 3', '0 of 3']));
@@ -443,7 +443,7 @@ it.live(
     'stays at its end while it grows, stands still once a person scrolled up, and goes back by its button',
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(CollectionCases.growing);
-        const scroller = container.querySelector(`[part~='Collection-scroller']`);
+        const scroller = container.querySelector('.part-Collection-scroller');
         assert.isNotNull(scroller);
         const isAtEnd = Effect.promise(() => expect.poll(() => Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop)).toBeLessThanOrEqual(1));
         const grow = Effect.promise(() => page.getByRole('button', { name: 'Add rows' }).click());
@@ -471,7 +471,7 @@ it.live.each([['longList'], ['longTree'], ['longTable']] as const)(
     'lays out the rows near the window alone, keeps the height of the page as it scrolls, and measures no far row for a key: %s',
     Effect.fnUntraced(function* ([state]) {
         const { container, keyboard } = yield* openCase(CollectionCases[state]);
-        const rows = [...container.querySelectorAll<HTMLElement>(`[part~='Collection-row']`)];
+        const rows = [...container.querySelectorAll<HTMLElement>('.part-Collection-row')];
         const countSkipped = () => rows.filter((element) => !element.checkVisibility({ contentVisibilityAuto: true })).length;
         const readFocusIndex = () => rows.findIndex((element) => element.matches(':focus'));
         yield* Effect.promise(() => expect.poll(countSkipped).toBeGreaterThan(rows.length / 2));
@@ -502,7 +502,7 @@ it.live(
     'names a group of a table once, takes a row past the edge of a chunk to its end and into the next group by keys, and to its start over the heading by pointer',
     Effect.fnUntraced(function* () {
         const { container, keyboard, pointer } = yield* openCase(CollectionCases.movableTable);
-        assert.isAbove(container.querySelectorAll(`[part~='Collection-chunk']`).length, 1);
+        assert.isAbove(container.querySelectorAll('.part-Collection-chunk').length, 1);
         assert.lengthOf(page.getByRole('rowgroup', { name: 'Paid' }).elements(), 1);
         assert.lengthOf(page.getByRole('row').elements(), 9);
         const handle = page.getByRole('button', { name: 'Move Customer 14' });

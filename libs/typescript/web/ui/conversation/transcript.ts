@@ -372,7 +372,7 @@ function Transcript<Msg, R>(
         const url = toFileUrl(part);
         const badge = decorate(h.span, 'badge', { tone: 'neutral' }).children(part.fileName ?? part.mediaType);
         const link = url.startsWith('http') && Markdown.isAllowedUrl(url) ? h.a.attr('href', url).children(badge) : badge;
-        return part.mediaType.startsWith('image/') ? h.img.attrs({ part: 'Transcript-image', src: url, alt: part.fileName ?? text.image, loading: 'lazy' }) : link;
+        return part.mediaType.startsWith('image/') ? h.img.attrs({ class: 'part-Transcript-image', src: url, alt: part.fileName ?? text.image, loading: 'lazy' }) : link;
     };
 
     const renderToolCall = (call: Prompt.ToolCallPart): View.Children<Msg, R>[number] => {
@@ -385,13 +385,13 @@ function Transcript<Msg, R>(
         const resultStatus = result?.isFailure === true ? 'failed' : 'done';
         const status = result === undefined ? pendingStatus : resultStatus;
         const title = { running: labels.running, done: labels.done, failed: labels.failed ?? text.failed(toolTitle), stopped: text.stopped(toolTitle) }[status];
-        const attributes = { part: 'Transcript-toolCall', 'data-status': status };
+        const attributes = { class: 'part-Transcript-toolCall', 'data-status': status };
         return labels.children === undefined ? h.p.key(call.id).attrs(attributes).children(title) : decorate(h.details.key(call.id).attrs(attributes), 'disclosure').children(h.summary.children(title), h.div.children(labels.children()));
     };
 
     const renderReasoning = (part: Prompt.ReasoningPart, id: string): View.Children<Msg, R>[number] => {
         const isActive = isStreaming && part === lastPart;
-        return decorate(h.details.key(id).attrs({ part: 'Transcript-reasoning', 'data-active': isActive ? '' : undefined }), 'disclosure').children(
+        return decorate(h.details.key(id).attrs({ class: 'part-Transcript-reasoning', 'data-active': isActive ? '' : undefined }), 'disclosure').children(
             h.summary.children(
                 h.span
                     .key(isActive ? 'active' : 'complete')
@@ -415,7 +415,7 @@ function Transcript<Msg, R>(
             .children(Icon(h, ChevronRight, { directional: true })),
     ];
 
-    const renderText = (part: Prompt.TextPart): View.Children<Msg, R>[number] => (Predicate.hasProperty(part.options, 'mention') ? decorate(h.span.attr('part', 'Transcript-mention'), 'badge', { tone: 'accent' }).children(part.text) : part.text);
+    const renderText = (part: Prompt.TextPart): View.Children<Msg, R>[number] => (Predicate.hasProperty(part.options, 'mention') ? decorate(h.span.class('part-Transcript-mention'), 'badge', { tone: 'accent' }).children(part.text) : part.text);
 
     const renderUserPart = (part: Prompt.UserMessagePart): View.Children<Msg, R>[number] => (part.type === 'file' ? renderFile(part) : renderText(part));
 
@@ -464,7 +464,7 @@ function Transcript<Msg, R>(
                             ? [
                                   canRemember ? h.label.children(thread.rememberCheckbox(h.input, approvalId), ' ', text.remember) : undefined,
                                   thread.reasonInput(decorate(h.input.attrs({ 'aria-label': text.reason, placeholder: text.reason }), 'inputGroup', { size: 's' }), approvalId),
-                                  h.div.attr('part', 'Transcript-approvalActions').children(thread.approvalButton(createButton('s', 'solid'), { approvalId, approved: true }).children(text.approve), thread.approvalButton(createButton('s', 'outline'), { approvalId, approved: false }).children(text.deny)),
+                                  h.div.class('part-Transcript-approvalActions').children(thread.approvalButton(createButton('s', 'solid'), { approvalId, approved: true }).children(text.approve), thread.approvalButton(createButton('s', 'outline'), { approvalId, approved: false }).children(text.deny)),
                               ]
                             : h.p.attr('role', 'status').children(outcome),
                     );
@@ -477,7 +477,7 @@ function Transcript<Msg, R>(
                         reasoning: (reasoning) => renderReasoning(reasoning, id),
                         'tool-call': renderToolCall,
                         'tool-approval-request': renderApproval,
-                        text: (textPart) => h.div.key(id).attrs({ part: 'Transcript-text', dir: 'auto' }).children(renderDocument(textPart, id)),
+                        text: (textPart) => h.div.key(id).attrs({ class: 'part-Transcript-text', dir: 'auto' }).children(renderDocument(textPart, id)),
                     }),
                     Match.orElse(() => undefined),
                 );
@@ -485,12 +485,12 @@ function Transcript<Msg, R>(
             const renderFooter = (message: ConversationMessage, index: number, { delivery, sources = [], versions }: MessageDetails<Msg>): View.Children<Msg, R> => [
                 sources.length === 0
                     ? undefined
-                    : decorate(h.details.attr('part', 'Transcript-sources'), 'disclosure').children(
-                          h.summary.children(h.span.attrs({ part: 'Transcript-sourceInitials', 'aria-hidden': 'true' }).children(sources.slice(0, 3).map(({ id, title }) => h.span.key(id).children(title.slice(0, 1)))), text.sources(sources.length)),
+                    : decorate(h.details.class('part-Transcript-sources'), 'disclosure').children(
+                          h.summary.children(h.span.attrs({ class: 'part-Transcript-sourceInitials', 'aria-hidden': 'true' }).children(sources.slice(0, 3).map(({ id, title }) => h.span.key(id).children(title.slice(0, 1)))), text.sources(sources.length)),
                           h.ul.children(sources.map((source) => h.li.key(source.id).children(source.sourceType === 'url' && Markdown.isAllowedUrl(source.url.href) ? h.a.attrs({ href: source.url.href, rel: 'noreferrer' }).children(source.title) : source.title))),
                       ),
                 h.div
-                    .attr('part', 'Transcript-footer')
+                    .class('part-Transcript-footer')
                     .children(
                         versions === undefined ? undefined : renderVersions(versions),
                         Predicate.isObject(delivery) ? [decorate(h.span.attr('role', 'alert'), 'error').children(delivery.error), thread.retryButton(createButton('xs', 'outline'), index).children(text.retry)] : undefined,
@@ -504,12 +504,12 @@ function Transcript<Msg, R>(
                 const time = details.createdAt === undefined ? undefined : text.time(details.createdAt);
                 const authorName = details.author?.name ?? (message.role === 'user' ? text.user : text.assistant);
                 const avatar = details.author === undefined ? undefined : DisplayAvatar(h, { ...details.author, size: 's' });
-                const header = details.author === undefined && time === undefined ? undefined : h.div.attrs({ part: 'Transcript-header', 'aria-hidden': 'true' }).children(avatar, h.span.children(authorName), time === undefined ? undefined : h.span.children(time));
+                const header = details.author === undefined && time === undefined ? undefined : h.div.attrs({ class: 'part-Transcript-header', 'aria-hidden': 'true' }).children(avatar, h.span.children(authorName), time === undefined ? undefined : h.span.children(time));
                 return thread
                     .message(h.article, index)
                     .key(`${index}`)
                     .attrs({ 'data-role': message.role, 'aria-label': [authorName, ...Array.fromNullishOr(time)].join(', ') })
-                    .children(header, message.role === 'user' ? h.div.attrs({ part: 'Transcript-bubble', dir: 'auto' }).children(message.content.map(renderUserPart)) : message.content.map((part, partIndex) => renderAssistantPart(part, `${index}-${partIndex}`)), renderFooter(message, index, details));
+                    .children(header, message.role === 'user' ? h.div.attrs({ class: 'part-Transcript-bubble', dir: 'auto' }).children(message.content.map(renderUserPart)) : message.content.map((part, partIndex) => renderAssistantPart(part, `${index}-${partIndex}`)), renderFooter(message, index, details));
             };
 
             const renderTurn = (turnIndex: number) =>
@@ -521,11 +521,11 @@ function Transcript<Msg, R>(
                 );
 
             return h.div
-                .attr('part', 'Transcript')
+                .class('part-Transcript')
                 .children(
                     thread.viewport(h.div.attrs({ role: 'region', 'aria-label': label })).children(turns.length === 0 ? empty : undefined, thread.list(h.ol).children(thread.items.flatMap(renderTurn))),
                     thread.scrollButton(decorate(h.button.attr('data-presence', 'initial'), 'button', { size: 's', variant: 'elevated' })).children(thread.unreadCount > 0 ? text.unread(thread.unreadCount) : text.scrollToEnd),
-                    h.output.attrs({ part: 'Transcript-status', 'data-visually-hidden': '' }).children(pendingApproval === undefined ? { streaming: text.responding, complete: text.responseComplete, idle: '' }[thread.status] : getApprovalQuestion(pendingApproval)),
+                    h.output.attrs({ class: 'part-Transcript-status', 'data-visually-hidden': '' }).children(pendingApproval === undefined ? { streaming: text.responding, complete: text.responseComplete, idle: '' }[thread.status] : getApprovalQuestion(pendingApproval)),
                 );
         },
     });

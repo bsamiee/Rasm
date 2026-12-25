@@ -287,10 +287,10 @@ const InputRichText = Object.assign(
                 InputField<Msg, R>(h, { ...options, key: undefined, labelElement: 'legend', hasFrame: true, filled: (value?.blocks.length ?? 0) > 0 }, (field) =>
                     h.div
                         .key('body')
-                        .attr('part', 'InputRichText-body')
+                        .class('part-InputRichText-body')
                         .children(
                             toolbar(h.div.key('toolbar'))
-                                .attrs({ part: 'InputRichText-toolbar', 'aria-label': labels.formatting })
+                                .attrs({ class: 'part-InputRichText-toolbar', 'aria-label': labels.formatting })
                                 .children(
                                     formats.map((format) =>
                                         toolbarButton({ element: formatButton(format)(decorate(h.button.key(format), 'button', { size: 'xs', variant: 'ghost', shape: 'square' })), value: format })
@@ -303,7 +303,7 @@ const InputRichText = Object.assign(
                                     h.div
                                         .key('editor')
                                         .attrs({
-                                            part: 'InputRichText-editor',
+                                            class: 'part-InputRichText-editor',
                                             role: 'textbox',
                                             'aria-multiline': 'true',
                                             'aria-placeholder': placeholder,

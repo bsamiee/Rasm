@@ -34,7 +34,7 @@ function ListItem<Msg>(h: Html.H<Msg>, { label, description, leading, trailing, 
     const descriptions = [description, disabled].filter(Predicate.isString);
     const control = [labelElement, element].find(isControl);
     const describe = (builder: Builder) => (builder === control ? builder.attr('aria-description', descriptions.length === 0 ? undefined : descriptions.join(', ')).attr('aria-disabled', disabled === false ? undefined : 'true') : builder);
-    const drawSlot = (part: string, content: View.Input<unknown, unknown>) => Array.match(View.children([content]), { onEmpty: () => undefined, onNonEmpty: (nodes) => View.withContent(h.span.key(part).attr('part', part), nodes) });
+    const drawSlot = (part: string, content: View.Input<unknown, unknown>) => Array.match(View.children([content]), { onEmpty: () => undefined, onNonEmpty: (nodes) => View.withContent(h.span.key(part).class(`part-${part}`), nodes) });
     const texts = [
         decorate(describe(labelElement), 'label').children(label),
         ...descriptions.map((text, index) =>

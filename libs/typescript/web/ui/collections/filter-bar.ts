@@ -300,7 +300,7 @@ const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Stru
                 Settled: () => undefined,
             },
             view: (popover) =>
-                h.div.attrs({ part: 'FilterBar', role: 'group', 'aria-label': text.filters }).children(
+                h.div.attrs({ class: 'part-FilterBar', role: 'group', 'aria-label': text.filters }).children(
                     conditions.length > 1 ? InputSelect(h, { key: 'match', label: text.match, labelHidden: true, size: 's', value: match, options: { all: text.all, any: text.any }, onUpdate: (next) => Message.Queried({ query: query.with({ match: next }) }) }) : undefined,
                     conditions.map((condition, index) => {
                         const label = describeField(schema, fields, condition.field)?.describe(condition, text, format, timeZone) ?? condition.field;
@@ -308,8 +308,8 @@ const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Stru
                         const { paused: _, ...active } = condition;
                         return decorate(h.span.key(`${index}`).attrs({ role: 'group', 'aria-label': label, 'data-paused': isPaused ? '' : undefined }), 'group', { axis: 'inline' }).children(
                             popover.trigger({ element: decorate(h.button.attr('id', triggerId(index)), 'button', { size: 's' }) }).children(label, isPaused ? h.span.attr('data-visually-hidden', '').children(`, ${text.paused}`) : undefined),
-                            Button(h, { element: decorate(h.button.attrs({ part: 'FilterBar-pause', 'aria-label': text.pause({ label }), 'aria-pressed': `${isPaused}` }), 'button', { size: 's', shape: 'square' }), onPress: replace(index, isPaused ? active : { ...condition, paused: true }) }),
-                            Button(h, { element: decorate(h.button.attrs({ part: 'FilterBar-remove', 'aria-label': text.remove({ label }) }), 'button', { size: 's', shape: 'square' }), onPress: replace(index) }),
+                            Button(h, { element: decorate(h.button.attrs({ class: 'part-FilterBar-pause', 'aria-label': text.pause({ label }), 'aria-pressed': `${isPaused}` }), 'button', { size: 's', shape: 'square' }), onPress: replace(index, isPaused ? active : { ...condition, paused: true }) }),
+                            Button(h, { element: decorate(h.button.attrs({ class: 'part-FilterBar-remove', 'aria-label': text.remove({ label }) }), 'button', { size: 's', shape: 'square' }), onPress: replace(index) }),
                         );
                     }),
                     popover.trigger({ element: decorate(h.button.key('new').attr('id', triggerId(null)), 'button', { size: 's', variant: 'ghost' }) }).children(text.add),
@@ -318,7 +318,7 @@ const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Stru
                         ?.children(
                             popover
                                 .positioner(h.div)
-                                .children(popover.popup(h.div).children(popover.title(h.h3.attr('data-visually-hidden', '')).children(text.condition), draft === null ? undefined : h.form.attr('part', 'FilterBar-form').on('submit', Message.Submitted(), { preventDefault: true }).children(drawEditor(draft)))),
+                                .children(popover.popup(h.div).children(popover.title(h.h3.attr('data-visually-hidden', '')).children(text.condition), draft === null ? undefined : h.form.class('part-FilterBar-form').on('submit', Message.Submitted(), { preventDefault: true }).children(drawEditor(draft)))),
                         ),
                 ),
         });

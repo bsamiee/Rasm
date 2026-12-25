@@ -37,7 +37,7 @@ it.effect(
         const { container } = yield* openCase(ProseCases.answer);
         yield* Effect.promise(() => expect.element(page.getByRole('checkbox', { name: 'Pile test' })).toBeChecked());
         yield* Effect.promise(() => expect.element(page.getByRole('checkbox', { name: 'Settlement' })).not.toBeChecked());
-        const scrollers = [...container.querySelectorAll<HTMLElement>('[part~="scroller"]')].map(({ localName, tabIndex, ariaLabel }) => ({ localName, tabIndex, ariaLabel }));
+        const scrollers = [...container.querySelectorAll<HTMLElement>('.part-scroller')].map(({ localName, tabIndex, ariaLabel }) => ({ localName, tabIndex, ariaLabel }));
 
         assert.deepStrictEqual(scrollers, [
             { localName: 'div', tabIndex: 0, ariaLabel: 'Pile, Load' },
@@ -53,8 +53,14 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(ProseCases.untitled);
 
-        assert.deepStrictEqual([...container.querySelectorAll('h2')].map(({ id }) => id), ['step', 'step-2', 'step-2-2']);
-        assert.deepStrictEqual([...container.querySelectorAll<HTMLElement>('[part~="scroller"]')].map(({ role, tabIndex, ariaLabel }) => ({ role, tabIndex, ariaLabel })), [{ role: null, tabIndex: 0, ariaLabel: null }]);
+        assert.deepStrictEqual(
+            [...container.querySelectorAll('h2')].map(({ id }) => id),
+            ['step', 'step-2', 'step-2-2'],
+        );
+        assert.deepStrictEqual(
+            [...container.querySelectorAll<HTMLElement>('.part-scroller')].map(({ role, tabIndex, ariaLabel }) => ({ role, tabIndex, ariaLabel })),
+            [{ role: null, tabIndex: 0, ariaLabel: null }],
+        );
         assert.deepStrictEqual(yield* Effect.promise(() => scanAccessibility(container)), []);
     }),
 );

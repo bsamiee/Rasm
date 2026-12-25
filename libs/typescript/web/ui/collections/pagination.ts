@@ -52,22 +52,22 @@ const Pagination = <Msg>(h: Localized<Msg>, { page, size, total, label, presenta
         Match.orElse(({ onPage }) => ({ disabled: button, createControl: (target: number) => button.on('click', () => onPage(target)) })),
     );
     const drawControl = (name: 'previous' | 'next' | 'page', target: number, controlLabel: string) =>
-        decorate((isPage(target) ? createControl(target) : disabled.attr('aria-disabled', 'true')).attr('part', `Pagination-${name}`), 'button', { variant: 'ghost', shape: 'square' }).children(
+        decorate((isPage(target) ? createControl(target) : disabled.attr('aria-disabled', 'true')).class(`part-Pagination-${name}`), 'button', { variant: 'ghost', shape: 'square' }).children(
             h.span.attr('data-visually-hidden', '').children(controlLabel),
             name === 'page' && presentation === 'numbers' ? h.span.attr('aria-hidden', 'true').children(format.number(target)) : undefined,
         );
     return h.nav
-        .attrs({ part: 'Pagination-root', 'aria-label': label ?? messages.pages, 'data-presentation': presentation, hidden: pageCount === 1 ? '' : undefined })
+        .attrs({ class: 'part-Pagination-root', 'aria-label': label ?? messages.pages, 'data-presentation': presentation, hidden: pageCount === 1 ? '' : undefined })
         .style({ '--digits': `${format.number(pageCount).length}` })
         .children(
-            h.ol.attr('part', 'Pagination-list').children(
+            h.ol.class('part-Pagination-list').children(
                 h.li.key('previous').children(drawControl('previous', currentPage - 1, messages.previous)),
                 listPages[presentation](currentPage, pageCount).map((target, index) =>
-                    target === null ? h.li.key(`ellipsis-${index}`).attrs({ part: 'Pagination-ellipsis', 'aria-hidden': 'true' }).children('…') : h.li.key(`${target}`).children(drawControl('page', target, messages.page(target)).attr('aria-current', target === currentPage ? 'page' : undefined)),
+                    target === null ? h.li.key(`ellipsis-${index}`).attrs({ class: 'part-Pagination-ellipsis', 'aria-hidden': 'true' }).children('…') : h.li.key(`${target}`).children(drawControl('page', target, messages.page(target)).attr('aria-current', target === currentPage ? 'page' : undefined)),
                 ),
                 h.li
                     .key('position')
-                    .attr('part', 'Pagination-position')
+                    .class('part-Pagination-position')
                     .children(LocaleProvider.text(h.reads.locale).position({ position: currentPage, count: pageCount })),
                 h.li.key('next').children(drawControl('next', currentPage + 1, messages.next)),
             ),

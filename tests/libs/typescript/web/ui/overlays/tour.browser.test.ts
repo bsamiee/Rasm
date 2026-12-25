@@ -17,7 +17,7 @@ const expectSpotlightOn = (id: string) =>
         expect
             .poll(
                 () => {
-                    const spotlight = document.querySelector("[part~='Tour-spotlight']")?.getBoundingClientRect();
+                    const spotlight = document.querySelector('.part-Tour-spotlight')?.getBoundingClientRect();
                     const target = document.getElementById(id)?.getBoundingClientRect();
                     return spotlight === undefined || target === undefined ? undefined : { differences: (['x', 'y', 'width', 'height'] as const).map((side) => Math.abs(Math.round(spotlight[side] - target[side]))), isInView: target.top >= 0 && target.bottom <= innerHeight };
                 },

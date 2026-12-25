@@ -115,7 +115,7 @@ it.live(
         yield* waitForValue(readSteps, ['done: Tested web-ui', 'failed: web-motion has failures', 'stopped: Remove files stopped']);
 
         assert.deepStrictEqual(
-            [...container.querySelectorAll('[part~=Transcript-mention]')].map(({ textContent }) => textContent),
+            [...container.querySelectorAll('.part-Transcript-mention')].map(({ textContent }) => textContent),
             ['@Ada'],
         );
 
@@ -152,7 +152,7 @@ it.live(
         yield* appears('Thought');
         yield* appears('Running RunTests');
         assert.strictEqual(container.querySelector('strong')?.textContent, 'works');
-        const readAnnouncement = () => container.querySelector('[part~=Transcript-status]')?.textContent;
+        const readAnnouncement = () => container.querySelector('.part-Transcript-status')?.textContent;
         assert.strictEqual(readAnnouncement(), 'Answering');
         yield* press('End');
 
@@ -223,11 +223,11 @@ it.live(
         yield* waitForValue(() => container.querySelector('[data-syntax=keyword]')?.textContent.trim(), 'const');
 
         assert.deepStrictEqual(
-            ['[part~=Transcript-bubble]', '[part~=Transcript-text] p', '[part~=Transcript-text] pre'].map((selector) => getComputedStyle(container.querySelector(selector) ?? container).direction),
+            ['.part-Transcript-bubble', '.part-Transcript-text p', '.part-Transcript-text pre'].map((selector) => getComputedStyle(container.querySelector(selector) ?? container).direction),
             ['ltr', 'rtl', 'ltr'],
         );
         assert.strictEqual(container.querySelector('figcaption')?.textContent, 'sum.ts');
-        assert.strictEqual(container.querySelector('[part~=Transcript-toolCall]')?.textContent, 'constructor stopped');
+        assert.strictEqual(container.querySelector('.part-Transcript-toolCall')?.textContent, 'constructor stopped');
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
     }, Effect.scoped),
@@ -237,7 +237,7 @@ it.live(
     'says what an agent waits for, one question after the other',
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(TranscriptCases.asks);
-        const status = () => container.querySelector('[part~=Transcript-status]')?.textContent;
+        const status = () => container.querySelector('.part-Transcript-status')?.textContent;
         yield* waitForValue(status, 'Allow RunTests?');
         yield* Effect.promise(() => userEvent.click(page.getByRole('group', { name: 'Allow RunTests?' }).getByRole('button', { name: 'Allow', exact: true })));
 

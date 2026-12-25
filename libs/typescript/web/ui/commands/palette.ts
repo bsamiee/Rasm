@@ -590,19 +590,19 @@ const CommandPalette = <Msg, R = never>(
                 return palette
                     .option(decorate(h.div, 'item').key(id), list, command)
                     .children(
-                        leading === undefined ? undefined : h.span.attrs({ part: 'leading', 'aria-hidden': 'true' }).children(leading(command)),
+                        leading === undefined ? undefined : h.span.attrs({ class: 'part-leading', 'aria-hidden': 'true' }).children(leading(command)),
                         h.span
-                            .attr('part', 'text')
+                            .class('part-text')
                             .children(
                                 h.span.children(SearchMatcher.segments(label, list.getMatchRanges(command)).map(({ text, matched }, index) => (matched ? h.mark.key(`${index}`).children(text) : text))),
                                 description === undefined ? undefined : palette.description(decorate(h.span, 'description'), list, id).children(disabledReason ?? description),
                             ),
                         parentLabel === undefined || parentLabel === list.pageCommand?.label ? undefined : decorate(h.span, 'description').attr('aria-hidden', 'true').children(parentLabel),
-                        commandShortcut === undefined || !(palette.hasVisibleShortcut(id) || list.kind === 'actions') ? undefined : h.span.attrs({ part: 'trailing', 'aria-hidden': 'true' }).children(DisplayShortcut(h, { keys: commandShortcut })),
+                        commandShortcut === undefined || !(palette.hasVisibleShortcut(id) || list.kind === 'actions') ? undefined : h.span.attrs({ class: 'part-trailing', 'aria-hidden': 'true' }).children(DisplayShortcut(h, { keys: commandShortcut })),
                     );
             };
             const frame = palette.frame(h.div).children(
-                h.div.attr('part', 'CommandPalette-header').children(
+                h.div.class('part-CommandPalette-header').children(
                     breadcrumbs.map(({ depth, title }) =>
                         palette
                             .breadcrumb(
@@ -616,8 +616,8 @@ const CommandPalette = <Msg, R = never>(
                     kind === 'list' ? undefined : decorate(h.span, 'badge').key('command').children(palette.title),
                     dialog.initialFocus(palette.field(h.input.key('field').attrs({ 'aria-label': fieldLabel ?? texts.search, placeholder: fieldLabel ?? texts.searchPlaceholder }))),
                 ),
-                h.div.attrs({ part: 'CommandPalette-progress', 'data-breathe': palette.isLoading ? '' : undefined, 'aria-hidden': 'true' }),
-                h.div.attr('part', 'CommandPalette-body').children(
+                h.div.attrs({ class: 'part-CommandPalette-progress', 'data-breathe': palette.isLoading ? '' : undefined, 'aria-hidden': 'true' }),
+                h.div.class('part-CommandPalette-body').children(
                     lists
                         .filter(({ sections }) => sections.length > 0)
                         .map((list) =>
@@ -629,12 +629,12 @@ const CommandPalette = <Msg, R = never>(
                                     ),
                                 ),
                         ),
-                    preview === undefined || highlightedCommand === undefined || kind !== 'list' ? undefined : h.aside.key('preview').attrs({ part: 'scroller CommandPalette-preview', 'aria-label': highlightedCommand.label }).children(preview(highlightedCommand)),
+                    preview === undefined || highlightedCommand === undefined || kind !== 'list' ? undefined : h.aside.key('preview').attrs({ class: 'part-scroller part-CommandPalette-preview', 'aria-label': highlightedCommand.label }).children(preview(highlightedCommand)),
                 ),
                 statusText === undefined ? undefined : palette.status(decorate(h.p, 'description')).children(statusText),
                 h.output.attr('data-visually-hidden', '').children(palette.announcement),
                 h.div
-                    .attr('part', 'CommandPalette-footer')
+                    .class('part-CommandPalette-footer')
                     .on('mousedown', () => undefined, { preventDefault: 'always' })
                     .children(
                         palette.selectButton(decorate(h.button, 'button', { size: 's', variant: 'ghost' })).children(defaultCommand?.label ?? highlightedCommand?.disabledReason ?? texts.noResults, ...drawShortcut('select')),
@@ -644,7 +644,7 @@ const CommandPalette = <Msg, R = never>(
             return h.div.children(
                 palette.trigger(h.span),
                 palette.isInline
-                    ? h.section.attrs({ part: 'CommandPalette-inline', 'aria-label': texts.commands }).children(frame)
+                    ? h.section.attrs({ class: 'part-CommandPalette-inline', 'aria-label': texts.commands }).children(frame)
                     : dialog.portal(h.div)?.children(dialog.backdrop(h.div.attr('data-presence', '')), dialog.viewport(h.div).children(dialog.popup(decorate(h.div, 'popup').attr('data-presence', '')).children(dialog.title(h.h2.attr('data-visually-hidden', '')).children(texts.commands), frame))),
             );
         },

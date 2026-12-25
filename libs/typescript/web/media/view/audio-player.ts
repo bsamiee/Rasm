@@ -109,20 +109,20 @@ const AudioPlayer = Html.component({
                 onEmit: { Moved: ({ value }) => (typeof value === 'number' ? Message.Dragged({ time: value }) : undefined), Committed: ({ value }) => (typeof value === 'number' ? Message.Released({ time: value }) : undefined) },
                 view: (slider) =>
                     slider
-                        .root(h.div.attrs({ dir: 'ltr', part: 'waveform AudioPlayer-waveform' }))
+                        .root(h.div.attrs({ dir: 'ltr', class: 'part-waveform part-AudioPlayer-waveform' }))
                         .onMount(WaveformDrag({ isDragging: slider.dragging }))
                         .children(
                             slider
                                 .control(slider.track(h.div))
                                 .children(
                                     h.svg.attrs({ viewBox: `0 0 ${audio.peaks.length} ${maximumLevel}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' }).children(h.path.attrs({ d: outline(audio.peaks), 'data-audio-peaks': '' }), slider.indicator(h.path.attrs({ d: outline(audio.peaks), 'data-audio-played': '' }))),
-                                    slider.thumb({ element: h.div.attr('part', 'playhead AudioPlayer-playhead'), input: h.input.attrs({ 'aria-label': text.position, 'aria-valuetext': text.progress({ time, total }) }) }),
+                                    slider.thumb({ element: h.div.class('part-playhead', 'part-AudioPlayer-playhead'), input: h.input.attrs({ 'aria-label': text.position, 'aria-valuetext': text.progress({ time, total }) }) }),
                                 ),
                         ),
             });
         return model.status === 'error'
             ? LoadState.failure(h, { kind: 'audio', name: label, href: src, extent: undefined, locale: h.reads.locale })
-            : h.div.attr('part', 'root AudioPlayer-root').children(
+            : h.div.class('part-root', 'part-AudioPlayer-root').children(
                   audio.peaks.length > 0 ? DirectionProvider(h, { key: 'timeline', props: { direction: 'ltr' }, view: waveform }) : undefined,
                   h.audio
                       .key(`${model.attempt}`)

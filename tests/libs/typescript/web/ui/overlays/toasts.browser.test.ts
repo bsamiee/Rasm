@@ -29,7 +29,7 @@ const waitForAnimations = Effect.andThen(
 const click = (name: string) => Effect.promise(() => getButton(name).click());
 
 const swipe = Effect.fnUntraced(function* (name: string, offsets: Array.NonEmptyReadonlyArray<number>, pause: Duration.Input) {
-    const swipeArea = getToast(name).element().querySelector(`[part~='Toasts-swipe-area']`);
+    const swipeArea = getToast(name).element().querySelector('.part-Toasts-swipe-area');
     assert.isNotNull(swipeArea);
     const { right, top } = swipeArea.getBoundingClientRect();
     const dispatch = (type: string, offset: number) =>
@@ -65,7 +65,7 @@ it.live(
         assert.isAbove(heights.size, 1);
 
         yield* Effect.promise(() => getToast('Sheet renamed').hover());
-        yield* Effect.promise(() => vi.waitUntil(() => document.querySelector(`[part~='Toasts'][data-expanded]`) !== null));
+        yield* Effect.promise(() => vi.waitUntil(() => document.querySelector('.part-Toasts[data-expanded]') !== null));
         yield* waitForEvenSpacing((front, behind) => front.top - behind.bottom, 1);
     }),
 );
@@ -78,7 +78,7 @@ it.live(
         yield* waitForAnimations;
         const front = getToast('Sheet renamed').element().getBoundingClientRect();
         const behind = getToast('Export finished').element();
-        const popup = behind.querySelector(`[part~='Toasts-popup']`);
+        const popup = behind.querySelector('.part-Toasts-popup');
         assert.isNotNull(popup);
         const { clipPath } = getComputedStyle(popup);
         assert.isAbove(behind.getBoundingClientRect().height, front.bottom - front.top);
@@ -132,7 +132,7 @@ it.live.each([
         yield* click('remove');
         yield* waitForToast('Sheet removed');
         yield* waitForAnimations;
-        const card = getToast('Sheet removed').element().querySelector(`[part~='ToastProvider-content']`);
+        const card = getToast('Sheet removed').element().querySelector('.part-ToastProvider-content');
         assert.isNotNull(card);
         const { left } = card.getBoundingClientRect();
         yield* swipe('Sheet removed', offsets, pause);
@@ -181,7 +181,7 @@ it.live.each([{ way: 'the pointer rests on it' }, { way: 'the keyboard is in it'
         yield* click('copy');
         yield* waitForToast('Link copied');
         yield* way === 'the keyboard is in it' ? keyboard('{F6}') : Effect.promise(() => getToast('Link copied').hover());
-        yield* Effect.promise(() => vi.waitUntil(() => document.querySelector(`[part~='Toasts'][data-expanded]`) !== null));
+        yield* Effect.promise(() => vi.waitUntil(() => document.querySelector('.part-Toasts[data-expanded]') !== null));
         yield* Effect.sleep('1600 millis');
         yield* waitForToast('Link copied');
         yield* way === 'the keyboard is in it' ? keyboard('{F6}') : pointer(coordsIn(getButton('publish'))(2, 2));
@@ -203,7 +203,7 @@ it.live(
         yield* click('replace');
         yield* Effect.promise(() => vi.waitUntil(() => !first.isConnected));
         yield* waitForToast('Sheet renamed');
-        assert.lengthOf(document.querySelectorAll(`[part~='ToastProvider-root']`), 1);
+        assert.lengthOf(document.querySelectorAll('.part-ToastProvider-root'), 1);
     }),
 );
 
@@ -224,13 +224,13 @@ it.live(
     'reads well to assistive technology, folded and open',
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(ToastsCases.tones);
-        yield* Effect.promise(() => expect.poll(() => container.querySelectorAll(`[part~='ToastProvider-root']`).length).toBe(3));
+        yield* Effect.promise(() => expect.poll(() => container.querySelectorAll('.part-ToastProvider-root').length).toBe(3));
         yield* waitForAnimations;
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 
         yield* Effect.promise(() => getToast('Success: Sheet published').hover());
-        yield* Effect.promise(() => vi.waitUntil(() => document.querySelector(`[part~='Toasts'][data-expanded]`) !== null));
+        yield* Effect.promise(() => vi.waitUntil(() => document.querySelector('.part-Toasts[data-expanded]') !== null));
         yield* waitForAnimations;
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);

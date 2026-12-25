@@ -974,30 +974,30 @@ const Collection = {
                             Predicate.isBoolean(row?.expanded) ? parts.expandButton(h.button.key('collapse'), id) : undefined,
                             onMove === undefined ? undefined : parts.dragHandle(h.button.key('handle'), id),
                             isSelectable ? parts.checkbox(h.button.key('checkbox'), [id], messages.select({ label: parts.getLabel(id) })) : undefined,
-                            Option.match(href, { onNone: () => undefined, onSome: (value) => h.a.key('link').attrs({ href: value, part: 'Collection-link', 'aria-label': parts.getLabel(id), [RovingFocus.widget]: '' }) }),
+                            Option.match(href, { onNone: () => undefined, onSome: (value) => h.a.key('link').attrs({ href: value, class: 'part-Collection-link', 'aria-label': parts.getLabel(id), [RovingFocus.widget]: '' }) }),
                         ];
                     };
                     const collection: CollectionParts<Item, Msg, R> = { ...parts, fields, controls, item, text };
                     const button = (name: string) => decorate(h.button, 'button', { size: 's', variant: 'ghost' }).attrs({ type: 'button', 'data-collection': name });
-                    const renderRow = (row: CollectionRow<Item>) => parts.row(h.div.key(row.id).style({ '--depth': `${row.depth}` }), row.id).children(parts.cell(h.div).children(controls(row.id), h.div.key('item').attr('part', 'Collection-item').children(item(row.id))));
+                    const renderRow = (row: CollectionRow<Item>) => parts.row(h.div.key(row.id).style({ '--depth': `${row.depth}` }), row.id).children(parts.cell(h.div).children(controls(row.id), h.div.key('item').class('part-Collection-item').children(item(row.id))));
                     const renderChunks = (rows: readonly CollectionRow<Item>[]) => parts.chunks(rows).map((chunk) => parts.chunk(h.div.key(chunk.id), chunk).children(chunk.rows.map(renderRow)));
                     const renderList = (list: CollectionList<Item>) => {
                         const limit = Predicate.isNumber(capacity) ? capacity : capacity?.[list.id];
                         const count = limit === undefined ? format.number(list.count) : messages.full({ count: list.count, capacity: limit });
                         const heading = h.div
                             .key(`heading:${list.id}`)
-                            .attrs({ part: 'Collection-heading', role: parts.isInteractive ? 'row' : undefined, 'data-full': limit !== undefined && list.count >= limit ? '' : undefined })
-                            .children(h.div.attr('role', parts.isInteractive ? 'gridcell' : undefined).children(groups === 'stacked' ? parts.expandButton(h.button, list.id) : undefined, h.span.attr('part', 'Collection-title').children(list.title ?? ''), h.span.attr('part', 'Collection-count').children(count)));
+                            .attrs({ class: 'part-Collection-heading', role: parts.isInteractive ? 'row' : undefined, 'data-full': limit !== undefined && list.count >= limit ? '' : undefined })
+                            .children(h.div.attr('role', parts.isInteractive ? 'gridcell' : undefined).children(groups === 'stacked' ? parts.expandButton(h.button, list.id) : undefined, h.span.class('part-Collection-title').children(list.title ?? ''), h.span.class('part-Collection-count').children(count)));
                         const body =
                             list.count === 0
                                 ? [
                                       h.div
                                           .key('empty')
-                                          .attrs({ part: 'Collection-emptyList', role: parts.isInteractive ? 'row' : 'listitem' })
+                                          .attrs({ class: 'part-Collection-emptyList', role: parts.isInteractive ? 'row' : 'listitem' })
                                           .children(h.div.attr('role', parts.isInteractive ? 'gridcell' : undefined).children(empty?.label ?? messages.empty)),
                                   ]
                                 : renderChunks(list.rows);
-                        return parts.isInteractive ? parts.list(h.div.key(list.id).attr('part', 'Collection-group'), list.id).children(heading, body) : h.div.key(list.id).attr('part', 'Collection-group').children(heading, parts.list(h.div, list.id).children(body));
+                        return parts.isInteractive ? parts.list(h.div.key(list.id).class('part-Collection-group'), list.id).children(heading, body) : h.div.key(list.id).class('part-Collection-group').children(heading, parts.list(h.div, list.id).children(body));
                     };
                     const isGrouped = parts.query.group !== null;
                     const renderRows = lanes === undefined ? renderChunks : Array.map(renderRow);
@@ -1026,7 +1026,7 @@ const Collection = {
                             )
                             .children(isGrouped ? visibleLists.map(renderList) : renderRows(parts.rows));
                     const drawRows = (): View.Input<Msg, R> =>
-                        anchor === 'end' ? [parts.scroller(h.div.key('scroller')).children(h.div.children(drawEntries())), parts.followsEnd ? undefined : parts.endButton(button('scroll-to-end').attr('part', 'Collection-scrollToEnd')).children(sharedMessages.scrollToEnd)] : drawEntries();
+                        anchor === 'end' ? [parts.scroller(h.div.key('scroller')).children(h.div.children(drawEntries())), parts.followsEnd ? undefined : parts.endButton(button('scroll-to-end').class('part-Collection-scrollToEnd')).children(sharedMessages.scrollToEnd)] : drawEntries();
                     const count = selection.count ?? 0;
                     const hasSelection = isSelectable && (selection.except !== null || selection.ids.size > 0);
                     const resultCount = parts.total ?? 0;
@@ -1035,7 +1035,7 @@ const Collection = {
                             ? undefined
                             : h.div
                                   .key('bar')
-                                  .attr('part', 'Collection-bar')
+                                  .class('part-Collection-bar')
                                   .children(
                                       search === undefined
                                           ? undefined
@@ -1047,7 +1047,7 @@ const Collection = {
                         isSelectable && !isEmpty
                             ? h.div
                                   .key('selection')
-                                  .attrs({ part: 'Collection-selection', role: 'group', 'aria-label': messages.selected(count) })
+                                  .attrs({ class: 'part-Collection-selection', role: 'group', 'aria-label': messages.selected(count) })
                                   .children(
                                       parts.checkbox(h.button, parts.ids, messages.selectAll).children(messages.selectAll),
                                       h.span.attrs({ role: 'status' }).children(hasSelection ? [messages.selected(count), parts.hidden > 0 ? messages.hidden(parts.hidden) : undefined].filter(Predicate.isNotUndefined).join(', ') : ''),
@@ -1056,11 +1056,11 @@ const Collection = {
                                           ? undefined
                                           : h.div
                                                 .key('moves')
-                                                .attr('part', 'Collection-actions')
+                                                .class('part-Collection-actions')
                                                 .children(
                                                     parts.moveTrigger(button('move-earlier').attr('aria-disabled', parts.movable.index === 0 ? 'true' : undefined), Math.max(parts.movable.index - 1, 0)).children(messages.moveEarlier),
                                                     parts.moveTrigger(button('move-later').attr('aria-disabled', parts.movable.index === parts.movable.count - 1 ? 'true' : undefined), Math.min(parts.movable.index + 1, parts.movable.count - 1)).children(messages.moveLater),
-                                                    parts.movePosition(h.select.key('position').attrs({ part: 'Collection-movePosition', 'aria-label': messages.moveTo }), parts.movable.index).children(
+                                                    parts.movePosition(h.select.key('position').attrs({ class: 'part-Collection-movePosition', 'aria-label': messages.moveTo }), parts.movable.index).children(
                                                         Array.makeBy(parts.movable.count, (index) =>
                                                             h.option
                                                                 .key(`${index}`)
@@ -1069,22 +1069,22 @@ const Collection = {
                                                         ),
                                                     ),
                                                 ),
-                                      hasSelection ? h.div.attr('part', 'Collection-actions').children(actions?.(h, selection)) : undefined,
+                                      hasSelection ? h.div.class('part-Collection-actions').children(actions?.(h, selection)) : undefined,
                                       hasSelection ? parts.allMatchingButton(button('clear-selection'), false).children(messages.clear) : undefined,
                                   )
                             : undefined,
                         isEmpty && groups === 'stacked' && layout?.isEmptyVisible !== true
                             ? h.div
                                   .key('empty')
-                                  .attr('part', 'Collection-empty')
+                                  .class('part-Collection-empty')
                                   .children(...emptyContent)
                             : drawRows(),
                         more?._tag === 'Available' ? parts.endSentinel(h.div.key(`end:${parts.rows.length}`)) : undefined,
-                        more?._tag === 'Loading' ? h.div.key('loading').attrs({ part: 'Collection-more', role: 'status', 'aria-busy': 'true' }).children(messages.loading) : undefined,
+                        more?._tag === 'Loading' ? h.div.key('loading').attrs({ class: 'part-Collection-more', role: 'status', 'aria-busy': 'true' }).children(messages.loading) : undefined,
                         more?._tag === 'Failed'
                             ? h.div
                                   .key('failed')
-                                  .attrs({ part: 'Collection-more', role: 'alert' })
+                                  .attrs({ class: 'part-Collection-more', role: 'alert' })
                                   .children(messages.failed, onEnd === undefined ? undefined : button('retry').on('click', onEnd).children(messages.retry))
                             : undefined,
                         h.div.key('drag').attrs({ role: 'status', 'aria-live': 'assertive', 'data-visually-hidden': '' }).children(dragMessage),

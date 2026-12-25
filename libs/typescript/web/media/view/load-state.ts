@@ -33,14 +33,21 @@ class LoadState extends Schema.Opaque<LoadState>()(Schema.Struct({ attempt: Sche
     static readonly reconnected = ({ status }: LoadState) => status === 'error' && Subscription.make('MediaReconnected', Stream.suspend(() => Stream.fromEventListener(globalThis.window, 'online')).pipe(Stream.as(LoadState.Message.Reloaded())));
     static readonly failure = <Msg>(
         h: Html.H<Msg | typeof LoadState.Message.Type>,
-        { kind, name, href, form = 'details', extent, locale }: { readonly kind: (typeof MediaAsset.Type)['kind']; readonly name?: string | undefined; readonly href: string | undefined; readonly form?: typeof LoadState.Failure.Type | undefined; readonly extent: { readonly width: number; readonly height: number } | undefined; readonly locale: Intl.Locale | undefined },
+        {
+            kind,
+            name,
+            href,
+            form = 'details',
+            extent,
+            locale,
+        }: { readonly kind: (typeof MediaAsset.Type)['kind']; readonly name?: string | undefined; readonly href: string | undefined; readonly form?: typeof LoadState.Failure.Type | undefined; readonly extent: { readonly width: number; readonly height: number } | undefined; readonly locale: Intl.Locale | undefined },
     ) => {
         const text = localization(locale);
-        const box = h.div.attrs({ part: 'failure LoadState-failure', 'data-kind': kind }).style({ aspectRatio: extent === undefined ? undefined : `${extent.width} / ${extent.height}` });
+        const box = h.div.attrs({ class: 'part-failure part-LoadState-failure', 'data-kind': kind }).style({ aspectRatio: extent === undefined ? undefined : `${extent.width} / ${extent.height}` });
         return form === 'icon'
             ? box.attrs({ role: 'img', 'aria-label': name ?? text[kind], title: text[kind] }).children(Icon(h, FileX))
             : box.attr('role', 'status').children(
-                  UndefinedOr.map(name, (subject) => h.p.attrs({ dir: 'auto', part: 'name LoadState-name' }).children(subject)),
+                  UndefinedOr.map(name, (subject) => h.p.attrs({ dir: 'auto', class: 'part-name part-LoadState-name' }).children(subject)),
                   h.p(text[kind]),
                   h.button.attr('type', 'button').on('click', LoadState.Message.Reloaded()).children(text.retry),
                   UndefinedOr.map(href, (address) => h.a.attrs({ href: address, rel: 'noreferrer', target: '_blank' }).children(text.original)),

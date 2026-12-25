@@ -71,7 +71,7 @@ it.live.each([
     Effect.fnUntraced(function* ({ drawn }) {
         const { container, marks, point, surface } = yield* drawn;
         const { left: origin } = surface.getBoundingClientRect();
-        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]'));
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('.part-Chart-tooltip'));
         const gaps = yield* Effect.forEach([marks()[0]?.x ?? 0, marks().at(-1)?.x ?? 0], (x) =>
             Effect.map(point(x, 60), () => {
                 const { left, right } = tooltip.getBoundingClientRect();
@@ -87,7 +87,7 @@ it.live(
     'keeps its tooltip inside the plot of a narrow chart, at every month and height',
     Effect.fnUntraced(function* () {
         const { act, container, marks, point, surface, ticks } = yield* drawChart(StackedBarCases.sales);
-        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]'));
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('.part-Chart-tooltip'));
         yield* act(() => {
             container.style.inlineSize = '300px';
             return vi.waitFor(() => assert.isBelow(ticks('x').at(-1)?.x ?? 0, 300));
@@ -115,7 +115,7 @@ it.live.each([
     'keeps its tooltip whole and at the plot inside a parent that clips and scrolls, on $page',
     Effect.fnUntraced(function* ({ drawn }) {
         const { act, container, marks, point, surface } = yield* drawn;
-        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]'));
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('.part-Chart-tooltip'));
         const visibleShare = Effect.callback<number>((resume) => {
             const observer = new IntersectionObserver(
                 ([entry]) => {
@@ -146,10 +146,10 @@ it.live(
     Effect.fnUntraced(function* () {
         const { container, point, surface } = yield* drawChart(LiveLineCases.dashed);
         yield* point(surface.clientWidth / 2, 60);
-        const keys = (rows: string) => [...container.querySelectorAll(`${rows} > [part~=Chart-key]`)].map(({ innerHTML }) => innerHTML);
+        const keys = (rows: string) => [...container.querySelectorAll(`${rows} > .part-Chart-key`)].map(({ innerHTML }) => innerHTML);
 
-        assert.lengthOf(new Set(keys('[part~=Chart-legendItem]')), 2);
-        assert.deepStrictEqual(keys('[part~=Chart-tooltip] dl > div'), keys('[part~=Chart-legendItem]'));
+        assert.lengthOf(new Set(keys('.part-Chart-legendItem')), 2);
+        assert.deepStrictEqual(keys('.part-Chart-tooltip dl > div'), keys('.part-Chart-legendItem'));
     }),
 );
 
@@ -285,8 +285,8 @@ it.live.each([
         const { container, keys, marks, surface } = yield* drawn;
         surface.focus();
         yield* keys('{Escape}{Home}{ArrowRight}');
-        const rest = yield* Effect.fromNullishOr(container.querySelector<SVGRectElement>('[part~=Chart-later]'));
-        const tooltip = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[part~=Chart-tooltip]'));
+        const rest = yield* Effect.fromNullishOr(container.querySelector<SVGRectElement>('.part-Chart-later'));
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('.part-Chart-tooltip'));
         const plot = yield* Effect.fromNullishOr(container.querySelector<SVGLineElement>('.ts-chart__grid line'));
         const start = plot.x1.baseVal.value;
         const x = Number.Number(tooltip.style.getPropertyValue('--chart-x')) * surface.clientWidth - start;
@@ -332,7 +332,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { act, container, keys, middle, press, tooltips } = yield* drawChart(StackedBarCases.sales);
         const away = yield* attachElement('button', { textContent: 'Elsewhere' });
-        const legend = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-legend] button'));
+        const legend = yield* Effect.fromNullishOr(container.querySelector('.part-Chart-legend button'));
         const keep = Effect.andThen(
             press(middle('Mar'), 120),
             Effect.sync(() => {
@@ -386,7 +386,7 @@ it.live(
             '0',
         );
         assert.approximately(middle('40'), spot, 1);
-        assert.lengthOf(container.querySelectorAll('[part~=Chart-marks]'), 1);
+        assert.lengthOf(container.querySelectorAll('.part-Chart-marks'), 1);
     }),
 );
 
@@ -447,7 +447,7 @@ it.live(
     'keeps its tooltip inside the plot for a reading beyond the range of its axis',
     Effect.fnUntraced(function* () {
         const { container, keys, surface, tooltips } = yield* drawChart(BarsCases.cut);
-        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]'));
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('.part-Chart-tooltip'));
         surface.focus();
         yield* keys('{End}');
         yield* animationsOf(container).finish;

@@ -20,6 +20,7 @@ Shared tools and package selection belong to the workspace root.
 - `@rasm/web-motion` moves HTML boxes and `<svg>` roots, which lays out no frame. Moving a mark inside an `<svg>` lays out each one
 - Such marks animate `opacity`, `clip-path`, colors or `stroke-dashoffset`
 - `track` of `@rasm/web-interaction` listens for every pointer event of a page at its first use, as WebKit styles all elements again once another type joins
+- Components name their parts by class (`.part-<name>`, which `decorate` writes), as engines keep rules by class and test each attribute rule on every element with that attribute
 - Declare imported or resolved dependencies in each member's `package.json`, including test tools
 - Keep shared versions in `pnpm-workspace.yaml` and project targets under `nx` in `package.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load

@@ -139,11 +139,11 @@ const OverlayTour = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, R>
                                             tour
                                                 .popup(decorate(h.div, 'popup', Struct.pick(options, ['size', 'tone', 'variant', 'density', 'scheme'])))
                                                 .children(
-                                                    h.p.attrs({ part: 'description Tour-position' }).children(`${label}, `, position),
+                                                    h.p.attrs({ class: 'part-description part-Tour-position' }).children(`${label}, `, position),
                                                     tour.title(heading).children(title),
                                                     children(),
                                                     h.div
-                                                        .attr('part', 'Tour-actions')
+                                                        .class('part-Tour-actions')
                                                         .children(
                                                             tour.close(decorate(h.button, 'button', { variant: 'ghost', size: 's' })).children(sharedText.close),
                                                             tour.step === 0 ? undefined : tour.back(decorate(h.button, 'button', { size: 's' })).children(text.back),

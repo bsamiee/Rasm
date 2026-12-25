@@ -73,41 +73,41 @@ const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
     const ranges = [...valueRanges.map((range) => ({ ...range, part: 'fill' })), ...secondaryRanges.map((range) => ({ ...range, part: 'secondary' }))];
     const renderRing = () =>
         h.svg.attrs({ viewBox: '0 0 36 36', 'aria-hidden': 'true' }).children(
-            h.el('circle').attrs({ part: 'FeedbackProgress-rail', cx: '18', cy: '18', r: '15', pathLength: '1' }),
+            h.el('circle').attrs({ class: 'part-FeedbackProgress-rail', cx: '18', cy: '18', r: '15', pathLength: '1' }),
             ranges.toReversed().map(({ id, part, end, tone: rangeTone }) =>
                 h
                     .el('circle')
                     .key(`${part}-${id}`)
-                    .attrs({ part: `FeedbackProgress-${part}`, 'data-tone': rangeTone, cx: '18', cy: '18', r: '15', pathLength: '1', style: `--end:${Math.min(1, end)}` }),
+                    .attrs({ class: `part-FeedbackProgress-${part}`, 'data-tone': rangeTone, cx: '18', cy: '18', r: '15', pathLength: '1', style: `--end:${Math.min(1, end)}` }),
             ),
         );
     const renderBar = () =>
         ranges.map(({ id, part, start, end, tone: rangeTone }) =>
             h.div
                 .key(`${part}-${id}`)
-                .attrs({ part: `FeedbackProgress-${part}`, 'data-tone': rangeTone })
+                .attrs({ class: `part-FeedbackProgress-${part}`, 'data-tone': rangeTone })
                 .style({ '--start': `${start}`, '--end': `${Math.min(1, end)}` }),
         );
     const valueText = options.text ?? (isDeterminate ? formatPercent(fraction) : undefined);
     const isLabelHidden = labels === 'hidden' || labels === 'value';
-    return h.div.attrs({ part: 'FeedbackProgress', 'data-tone': tone, 'data-size': size, 'data-variant': variant, 'data-density': density, 'data-scheme': scheme, 'data-presentation': presentation, 'data-labels': labels, 'data-stale': stale ? '' : undefined }).children(
-        h.div.attrs({ part: 'FeedbackProgress-root', role, 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': `${maximum}`, 'aria-valuenow': isDeterminate ? `${Math.min(total, maximum)}` : undefined, 'aria-valuetext': valueText }).children(
-            h.span.attrs({ part: 'FeedbackProgress-label', 'data-visually-hidden': isLabelHidden ? '' : undefined }).children(label),
-            labels === 'hidden' ? undefined : h.span.attr('part', 'FeedbackProgress-value').children(valueText),
+    return h.div.attrs({ class: 'part-FeedbackProgress', 'data-tone': tone, 'data-size': size, 'data-variant': variant, 'data-density': density, 'data-scheme': scheme, 'data-presentation': presentation, 'data-labels': labels, 'data-stale': stale ? '' : undefined }).children(
+        h.div.attrs({ class: 'part-FeedbackProgress-root', role, 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': `${maximum}`, 'aria-valuenow': isDeterminate ? `${Math.min(total, maximum)}` : undefined, 'aria-valuetext': valueText }).children(
+            h.span.attrs({ class: 'part-FeedbackProgress-label', 'data-visually-hidden': isLabelHidden ? '' : undefined }).children(label),
+            labels === 'hidden' ? undefined : h.span.class('part-FeedbackProgress-value').children(valueText),
             h.div
-                .attrs({ part: 'FeedbackProgress-track', 'data-indeterminate': isDeterminate ? undefined : '' })
+                .attrs({ class: 'part-FeedbackProgress-track', 'data-indeterminate': isDeterminate ? undefined : '' })
                 .style({ '--divisions': divisions === undefined ? undefined : `${divisions}` })
                 .children(presentation === 'ring' ? renderRing() : renderBar()),
         ),
         cancel === undefined ? undefined : Button(h, { element: decorate(h.button.attr('aria-label', text.cancelLabel({ label })), 'button', { size: 's', variant: 'ghost', tone: 'neutral' }), onPress: cancel }).children(text.cancel),
         legendRanges.length === 0
             ? undefined
-            : h.ul.attr('part', 'FeedbackProgress-legend').children(
+            : h.ul.class('part-FeedbackProgress-legend').children(
                   legendRanges.map(({ id, label: itemLabel, text: itemText, tone: itemTone, fraction: roundedFraction }) =>
                       h.li
                           .key(id)
                           .attr('data-tone', itemTone)
-                          .children(h.span.attrs({ part: 'FeedbackProgress-swatch', 'aria-hidden': 'true' }), h.span.children(itemLabel), h.span.attr('part', 'FeedbackProgress-share').children(itemText ?? formatPercent(roundedFraction))),
+                          .children(h.span.attrs({ class: 'part-FeedbackProgress-swatch', 'aria-hidden': 'true' }), h.span.children(itemLabel), h.span.class('part-FeedbackProgress-share').children(itemText ?? formatPercent(roundedFraction))),
                   ),
               ),
         status === undefined ? undefined : decorate(h.p.attrs({ role: 'status', 'aria-live': role === 'progressbar' && !isComplete ? 'off' : undefined }), 'description').children(status),

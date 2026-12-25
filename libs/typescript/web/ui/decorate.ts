@@ -52,8 +52,8 @@ type Component = NonElement & ((h: never, options: never) => unknown);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const addParts = (builder: Builder, tokens: readonly string[]): Builder => {
-    const current = builder.elementAttrs['part']?.split(' ') ?? [];
-    return builder.attrs({ part: Array.dedupe([...current, ...tokens]).join(' '), ...(tokens.some((token) => presenceParts.has(token)) && { 'data-presence': '' }) });
+    const classes = builder.elementAttrs['class']?.split(' ') ?? [];
+    return builder.attrs({ class: Array.dedupe([...classes, ...tokens.map((token) => `part-${token}`)]).join(' '), ...(tokens.some((token) => presenceParts.has(token)) && { 'data-presence': '' }) });
 };
 
 const nameParts = <Parts extends object>(parts: Parts, component: string): Parts => {

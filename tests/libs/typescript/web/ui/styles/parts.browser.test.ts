@@ -6,7 +6,7 @@ import { Array, Effect } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const button = (attributes = '') => `<button part="button" ${attributes}>Go</button>`;
+const button = (attributes = '') => `<button class="part-button" ${attributes}>Go</button>`;
 
 const members = {
     'three buttons': { markup: button() + button() + button(), gap: -1 },
@@ -14,7 +14,7 @@ const members = {
     'a popup behind the last': { markup: `${button()}${button()}${button()}<div popover>Menu</div>`, gap: -1 },
     'triggers in wrappers that attachMarkup no box': { markup: `${button()}<span style="display: contents">${button()}<div popover>Menu</div></span><span style="display: contents">${button()}<dialog>Card</dialog></span>`, gap: -1 },
     'a hidden native behind the last': { markup: `${button()}${button()}${button()}<select data-visually-hidden aria-label="Same"></select>`, gap: -1 },
-    'links in a list': { markup: '<li><a part="button" href="#a">1</a></li><li><a part="button" href="#b">2</a></li><li><a part="button" href="#c">3</a></li>', gap: -1 },
+    'links in a list': { markup: '<li><a class="part-button" href="#a">1</a></li><li><a class="part-button" href="#b">2</a></li><li><a class="part-button" href="#c">3</a></li>', gap: -1 },
 } as const;
 
 const attachMarkup = Effect.fnUntraced(function* (markup: string) {
@@ -29,7 +29,7 @@ const getCornerRadii = (element: Element) => {
 
 const isHit = (element: Element, x: number, y: number) => {
     const { left, top, width, height } = element.getBoundingClientRect();
-    return document.elementFromPoint(left + width / 2 + x, top + height / 2 + y)?.closest('[part~="button"]') === element;
+    return document.elementFromPoint(left + width / 2 + x, top + height / 2 + y)?.closest('.part-button') === element;
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -37,8 +37,8 @@ const isHit = (element: Element, x: number, y: number) => {
 it.effect.each(Array.cartesian(Object.entries(members), Array.cartesian(['inline', 'block'] as const, ['ltr', 'rtl'] as const)).map(([[kind, { markup, gap }], [axis, dir]]) => ({ kind, markup, gap, axis, dir })))(
     'rounds the outer corners of $kind alone and leaves one line between two, along $axis in $dir',
     Effect.fnUntraced(function* ({ markup, gap, axis, dir }) {
-        const { findAll } = yield* attachMarkup(`<div dir="${dir}" part="group" data-axis="${axis}">${markup}</div>${button()}`);
-        const [first, second, third, single] = findAll('[part~="button"]');
+        const { findAll } = yield* attachMarkup(`<div dir="${dir}" class="part-group" data-axis="${axis}">${markup}</div>${button()}`);
+        const [first, second, third, single] = findAll('.part-button');
         assert(first !== undefined && second !== undefined && third !== undefined && single !== undefined);
         const [radius = 0] = getCornerRadii(single);
         const direction = axis === 'block' ? axis : dir;
@@ -54,10 +54,10 @@ it.effect.each(Array.cartesian(Object.entries(members), Array.cartesian(['inline
 it.effect.each(Array.cartesian(['xs', 's', 'm', 'l'], ['compact', 'regular', 'comfortable']).map(([size, density]) => ({ size, density })))(
     'fits a button into a field as high as a lone button, and starts over in its popup, at $size and $density',
     Effect.fnUntraced(function* ({ size, density }) {
-        const { main, findAll } = yield* attachMarkup(`<div data-size="${size}" data-density="${density}">${button()}<span part="inputGroup"><input aria-label="Amount">${button('popovertarget="more"')}<div popover id="more">${button()}</div></span></div>`);
+        const { main, findAll } = yield* attachMarkup(`<div data-size="${size}" data-density="${density}">${button()}<span class="part-inputGroup"><input aria-label="Amount">${button('popovertarget="more"')}<div popover id="more">${button()}</div></span></div>`);
         main.querySelector<HTMLElement>('[popover]')?.showPopover();
-        const [single, nested, inside] = findAll('[part~="button"]');
-        const [field] = findAll('[part~="inputGroup"]');
+        const [single, nested, inside] = findAll('.part-button');
+        const [field] = findAll('.part-inputGroup');
         assert(single !== undefined && nested !== undefined && inside !== undefined && field !== undefined);
         const [own, outer, inner, free] = [single, field, nested, inside].map((element) => element.getBoundingClientRect());
         const inset = ((outer?.height ?? 0) - (inner?.height ?? 0)) / 2;
@@ -76,7 +76,7 @@ it.effect.each(Array.cartesian(['xs', 's', 'm', 'l'], ['compact', 'regular', 'co
 it.effect(
     'grows what a finger hits and no box, and stops at a joined neighbor',
     Effect.fnUntraced(function* () {
-        const { main, findAll } = yield* attachMarkup(`<div data-size="s" style="padding: 60px">${button()}<div style="block-size: 60px"></div><div part="group" data-axis="inline">${button()}${button()}</div></div>`);
+        const { main, findAll } = yield* attachMarkup(`<div data-size="s" style="padding: 60px">${button()}<div style="block-size: 60px"></div><div class="part-group" data-axis="inline">${button()}${button()}</div></div>`);
         const [single, left, right] = findAll('button');
         assert(single !== undefined && left !== undefined && right !== undefined);
         const getBoxes = () =>

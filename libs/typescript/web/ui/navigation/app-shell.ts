@@ -320,14 +320,14 @@ const AppShell = <Msg, R = never>(
             return shell.root(h.div.attr('data-fills', fills ? '' : undefined)).children(
                 h.div.key('skip').children(
                     skipLink(shell.mainHref, text.skip).key('main'),
-                    entries.map(([name, { label, narrow }]) => shell.region(h.div.key(name).attrs({ part: 'AppShell-skip', 'data-narrow': narrow }), name).children(skipLink(shell.sidebarHref(name), text.skipTo({ label })))),
+                    entries.map(([name, { label, narrow }]) => shell.region(h.div.key(name).attrs({ class: 'part-AppShell-skip', 'data-narrow': narrow }), name).children(skipLink(shell.sidebarHref(name), text.skipTo({ label })))),
                 ),
-                shell.loading ? LoadingLine(h, { key: 'loading', props: { value: null }, view: (progress) => progress.root(h.div.attr('part', 'AppShell-loading')).children(progress.label(h.span.attr('data-visually-hidden', '')).children(text.loading), progress.indicator(h.div)) }) : undefined,
+                shell.loading ? LoadingLine(h, { key: 'loading', props: { value: null }, view: (progress) => progress.root(h.div.class('part-AppShell-loading')).children(progress.label(h.span.attr('data-visually-hidden', '')).children(text.loading), progress.indicator(h.div)) }) : undefined,
                 header === undefined && entries.length === 0 ? undefined : shell.header(h.header.key('header')).children(headerContent),
-                pinned === undefined ? undefined : h.div.key('pinned').attrs({ part: 'AppShell-pinned', 'data-pinned': '' }).children(pinned),
+                pinned === undefined ? undefined : h.div.key('pinned').attrs({ class: 'part-AppShell-pinned', 'data-pinned': '' }).children(pinned),
                 h.div
                     .key('body')
-                    .attr('part', 'AppShell-body')
+                    .class('part-AppShell-body')
                     .style({ gridTemplateColumns: [...Array.map(starts ?? [], () => 'auto'), 'minmax(0, 1fr)'].join(' ') })
                     .children(drawSidebars(starts), shell.main(h.main.key('main').style({ '--column': `${mainColumn}` })).children(main), drawSidebars(ends, mainColumn + 1)),
                 footer === undefined ? undefined : shell.footer(h.footer.key('footer')).children(footer),
