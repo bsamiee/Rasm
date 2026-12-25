@@ -97,6 +97,22 @@ test.for([
     expect(existsSync(join(workspace.root, 'libs/a/__snapshots__/sum.test.ts.snap'))).toBe(false);
 });
 
+test.for([
+    { words: ['-t', 'adds'], outcome: { success: true, terminalOutput: '' } },
+    { words: ['-t', 'later'], outcome: { success: false, terminalOutput: 'FAIL  sum.test.ts > sums > later\nTest skipped' } },
+    { words: ['-t', 'absent'], outcome: { success: false, terminalOutput: 'No tests ran in libs/a/vitest.config.ts' } },
+])('judges under $words the cases the name selects, and none it leaves out', async ({ words, outcome }, { workspace }) => {
+    const graph = await workspace
+        .write({
+            ...A,
+            'libs/a/vitest.config.ts': 'export default {};\n',
+            'libs/a/sum.test.ts': "import { describe, expect, test } from 'vitest';\n\ndescribe('sums', () => {\n    test('adds', () => expect(1 + 1).toBe(2));\n    test('takes away', () => expect(1 - 1).toBe(2));\n    test.skip('later', () => expect(1).toBe(1));\n});\n",
+        })
+        .graph(plugin);
+
+    await expect(workspace.batch(run, { graph, projects: ['a'], target: 'test' }, { __unparsed__: words })).resolves.toMatchObject({ 'a:test': outcome });
+});
+
 test('passes where the configuration ignores the unhandled errors of a passing test', async ({ workspace }) => {
     const graph = await workspace.write({ ...A, 'libs/a/vitest.config.ts': 'export default { test: { dangerouslyIgnoreUnhandledErrors: true } };\n', 'libs/a/sum.test.ts': suite("test('holds', () => { void Promise.reject(new Error('stray')); expect(1 + 1).toBe(2); });") }).graph(plugin);
 
