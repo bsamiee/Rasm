@@ -104,9 +104,9 @@ class SubsetInput extends Owned {
         const { calls } = this.memory;
         const bytes = ENCODER.encode(text);
         const pointer = this.memory.write(bytes);
-        const held = calls.hb_subset_input_override_name_table(this.ptr, name, platform, encoding, language, pointer, bytes.byteLength) !== 0;
+        const isOverridden = calls.hb_subset_input_override_name_table(this.ptr, name, platform, encoding, language, pointer, bytes.byteLength) !== 0;
         calls.free(pointer);
-        return held;
+        return isOverridden;
     }
 
     // --- [AXES]
@@ -124,8 +124,8 @@ class SubsetInput extends Owned {
     }
 
     getAxisRange(tag: string): Readonly<Record<'min' | 'default' | 'max', number>> | undefined {
-        return this.memory.outputs(this.memory.calls.hb_subset_input_get_axis_range, [this.ptr, Memory.tag(tag)], 3, (held) => {
-            const [min = 0, max = 0, middle = 0] = new Float32Array(held);
+        return this.memory.outputs(this.memory.calls.hb_subset_input_get_axis_range, [this.ptr, Memory.tag(tag)], 3, (buffer) => {
+            const [min = 0, max = 0, middle = 0] = new Float32Array(buffer);
             return { min, default: middle, max };
         });
     }

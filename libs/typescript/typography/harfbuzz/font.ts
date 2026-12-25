@@ -67,18 +67,18 @@ class Font extends EngineFont {
     }
 
     extents(...placement: Placement): FontExtents {
-        return this.#placed(wasm.hb_ot_layout_get_font_extents2, [], placement, 12, (_stated, view) => ({ ascender: view.getInt32(0, true), descender: view.getInt32(4, true), lineGap: view.getInt32(8, true) }));
+        return this.#readPlacement(wasm.hb_ot_layout_get_font_extents2, [], placement, 12, (_stated, view) => ({ ascender: view.getInt32(0, true), descender: view.getInt32(4, true), lineGap: view.getInt32(8, true) }));
     }
 
     getBaseline(tag: string, ...placement: Placement): number | undefined {
-        return this.#placed(wasm.hb_ot_layout_get_baseline2, [Memory.tag(tag)], placement, 1, (stated, view) => (stated ? view.getInt32(0, true) : undefined));
+        return this.#readPlacement(wasm.hb_ot_layout_get_baseline2, [Memory.tag(tag)], placement, 1, (isDefined, view) => (isDefined ? view.getInt32(0, true) : undefined));
     }
 
     baseline(tag: string, ...placement: Placement): number {
-        return this.#placed(wasm.hb_ot_layout_get_baseline_with_fallback2, [Memory.tag(tag)], placement, 1, (_stated, view) => view.getInt32(0, true));
+        return this.#readPlacement(wasm.hb_ot_layout_get_baseline_with_fallback2, [Memory.tag(tag)], placement, 1, (_stated, view) => view.getInt32(0, true));
     }
 
-    #placed<A>(call: typeof wasm.hb_ot_layout_get_font_extents2, args: readonly number[], [direction, script, language]: Placement, count: number, read: (stated: boolean, view: DataView) => A): A {
+    #readPlacement<A>(call: typeof wasm.hb_ot_layout_get_font_extents2, args: readonly number[], [direction, script, language]: Placement, count: number, read: (isDefined: boolean, view: DataView) => A): A {
         return memory.words(count, (pointer, view) => read(call(this.ptr, ...args, direction, wasm.hb_script_from_iso15924_tag(Memory.tag(script)), language === undefined ? 0 : language_from_string(language), pointer) !== 0, view()));
     }
 

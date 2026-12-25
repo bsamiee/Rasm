@@ -25,16 +25,16 @@ it('keeps bytes and code points read from a face as they were once its memory ha
     const face = openFace({ tables: { 'cvt ': [100, -100, 300] } });
     const read = () => [face.referenceTable('cvt '), face.collectUnicodes()];
     const before = read();
-    const grown = new Blob(new Uint8Array(2 ** 25));
-    assert.isAbove(grown.ptr, 0);
+    const largeBlob = new Blob(new Uint8Array(2 ** 25));
+    assert.isAbove(largeBlob.ptr, 0);
     assert.deepStrictEqual([before, read(), face.referenceTable('GDEF')], [...Array.replicate([Uint8Array.of(0x00, 0x64, 0xff, 0x9c, 0x01, 0x2c), Uint32Array.of(0x41, 0x42, 0xe9)], 2), undefined]);
 });
 
 it.each([
-    { stated: 'no script', script: 'Latn', language: undefined, expected: { ascender: 800, descender: -200, lineGap: 0 } },
-    { stated: 'its script', script: 'Arab', language: 'fa', expected: { ascender: 900, descender: -300, lineGap: 0 } },
-    { stated: 'its language', script: 'Arab', language: 'ur', expected: { ascender: 1100, descender: -700, lineGap: 0 } },
-])('takes line extents of $script in $language from the BASE record of $stated, else from the font', ({ script, language, expected }) => {
+    { source: 'no script', script: 'Latn', language: undefined, expected: { ascender: 800, descender: -200, lineGap: 0 } },
+    { source: 'its script', script: 'Arab', language: 'fa', expected: { ascender: 900, descender: -300, lineGap: 0 } },
+    { source: 'its language', script: 'Arab', language: 'ur', expected: { ascender: 1100, descender: -700, lineGap: 0 } },
+])('takes line extents of $script in $language from the BASE record of $source, else from the font', ({ script, language, expected }) => {
     const minMax = (min: number, max: number) => [6, 10, 0, 1, min, 1, max];
     const font = new Font(openFace({ tables: { BASE: [1, 0, 8, 0, 0, 4, 1, 'arab', 8, 0, 12, 1, 'URD ', 26, ...minMax(-300, 900), ...minMax(-700, 1100)] } }));
     assert.deepStrictEqual(font.extents(Direction.LTR, script, language), expected);
@@ -45,7 +45,7 @@ it.each([
     { params: [120, 0, 0, 0, 0], expected: { designSize: 12, subfamily: undefined } },
     { params: undefined, expected: undefined },
 ])('reads size parameters $params, tenths of a point in the font, as $expected', ({ params, expected }) => {
-    const tables = Record.getSomes({ GPOS: Option.map(Option.fromUndefinedOr(params), (held) => layoutTable({ features: [{ tag: 'size', params: held }] })) });
+    const tables = Record.getSomes({ GPOS: Option.map(Option.fromUndefinedOr(params), (words) => layoutTable({ features: [{ tag: 'size', params: words }] })) });
     assert.deepStrictEqual(openFace({ tables }).opticalSize(), expected);
 });
 
