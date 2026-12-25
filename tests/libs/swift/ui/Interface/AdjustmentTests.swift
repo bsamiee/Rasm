@@ -255,8 +255,32 @@ struct AdjustmentTests {
         store.value = 9
         edit.write(6)
         #expect(store.value == 9)
-        edit.end(reverting: true)
+        #expect(edit.end(reverting: true) == nil)
         #expect(store.value == 9)
+    }
+
+    @Test func anEditIsUndoneInOneStepAndDoneAgain() throws {
+        let (store, manager) = (Store(), UndoManager())
+        var edit = Edit(of: store.binding, commit: .continuously)
+        edit.write(5)
+        edit.write(7)
+        let previous = try #require(edit.end(reverting: false))
+        manager.registerUndo(to: previous, in: store.binding, named: "Change Value")
+        #expect(manager.undoActionName == "Change Value")
+        manager.undo()
+        #expect(store.value == 1)
+        manager.redo()
+        #expect(store.value == 7)
+        manager.undo()
+        #expect(store.value == 1)
+    }
+
+    @Test func anEditThatChangesNothingLeavesNoStep() {
+        let store = Store()
+        var edit = Edit(of: store.binding, commit: .continuously)
+        edit.write(5)
+        edit.write(1)
+        #expect(edit.end(reverting: false) == nil)
     }
 }
 

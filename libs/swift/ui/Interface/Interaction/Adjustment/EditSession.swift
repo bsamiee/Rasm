@@ -1,3 +1,4 @@
+public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
 
@@ -31,9 +32,10 @@ public enum EditCommit: Hashable, CaseIterable, Sendable {
         (accepted, proposed) = isMine ? (source.wrappedValue, value) : (accepted, proposed)
     }
 
-    func end(reverting: Bool) {
-        let settled = reverting ? origin : value
-        source.commit(isUndisturbed ? settled : source.wrappedValue)
+    @discardableResult func end(reverting: Bool) -> Value? {
+        let isMine = isUndisturbed
+        source.commit(isMine ? reverting ? origin : value : source.wrappedValue)
+        return isMine && source.wrappedValue != origin ? origin : nil
     }
 }
 
@@ -75,13 +77,18 @@ public enum EditCommit: Hashable, CaseIterable, Sendable {
 
 @propertyWrapper @MainActor struct Edited<Value: Equatable>: DynamicProperty {
     private let source: Binding<Value>
+    private let isPart: Bool
     private let onEditingChanged: (Bool) -> Void
     @State private var edit: Edit<Value>?
     @Environment(\.editCommit) private var commit
+    @Environment(\.undoableEdit) private var undoableEdit
+    @Environment(\.undoManager) private var undoManager
 
-    init(_ source: Binding<Value>, onEditingChanged: @escaping (Bool) -> Void = { _ in }) { (self.source, self.onEditingChanged) = (source, onEditingChanged) }
+    private init(_ source: Binding<Value>, isPart: Bool, onEditingChanged: @escaping (Bool) -> Void) { (self.source, self.isPart, self.onEditingChanged) = (source, isPart, onEditingChanged) }
 
-    init(_ session: EditSession<Value>) { self.init(session.binding) { $0 ? session.begin() : session.end() } }
+    init(_ source: Binding<Value>, onEditingChanged: @escaping (Bool) -> Void = { _ in }) { self.init(source, isPart: false, onEditingChanged: onEditingChanged) }
+
+    init(_ session: EditSession<Value>) { self.init(session.binding, isPart: true) { $0 ? session.begin() : session.end() } }
 
     var wrappedValue: Value { edit?.value ?? source.wrappedValue }
 
@@ -89,20 +96,45 @@ public enum EditCommit: Hashable, CaseIterable, Sendable {
         EditSession(
             read: { (wrappedValue, edit?.origin) },
             begin: {
-                edit.take()?.end(reverting: false)
+                settle(edit.take(), reverting: false)
                 edit = Edit(of: source, commit: commit)
                 onEditingChanged(true)
             }, write: { edit?.write($0) },
             finish: { reverting in
                 let ended = edit.take()
-                ended?.end(reverting: reverting)
+                settle(ended, reverting: reverting)
                 (ended == nil ? nil : onEditingChanged)?(false)
             })
+    }
+
+    private func settle(_ ended: Edit<Value>?, reverting: Bool) {
+        switch (ended?.end(reverting: reverting), undoableEdit) {
+        case (let previous?, let name?) where !isPart: undoManager?.registerUndo(to: previous, in: source, named: name)
+        default: ()
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var editCommit = EditCommit.continuously }
+extension UndoManager {
+    @MainActor func registerUndo<Value>(to previous: Value, in source: Binding<Value>, named name: LocalizedStringResource) {
+        registerUndo(withTarget: self) { manager in
+            let current = source.wrappedValue
+            source.wrappedValue = previous
+            manager.registerUndo(to: current, in: source, named: name)
+        }
+        setActionName(name)
+    }
+}
 
-extension View { public func editCommit(_ commit: EditCommit) -> some View { environment(\.editCommit, commit) } }
+extension EnvironmentValues {
+    @Entry public var editCommit = EditCommit.continuously
+    @Entry public var undoableEdit: LocalizedStringResource?
+}
+
+extension View {
+    public func editCommit(_ commit: EditCommit) -> some View { environment(\.editCommit, commit) }
+
+    public func undoable(_ name: LocalizedStringResource?) -> some View { environment(\.undoableEdit, name) }
+}
