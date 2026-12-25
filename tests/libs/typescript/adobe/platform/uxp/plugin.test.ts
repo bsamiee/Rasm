@@ -7,7 +7,11 @@ import { fakeUxpRuntime } from '#/fake-uxp-runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Entrypoints = { readonly plugin: { readonly create: () => Promise<void> }; readonly commands: Record.ReadonlyRecord<string, { readonly run: () => Promise<void>; readonly cancel: () => Promise<void> }>; readonly panels: Record.ReadonlyRecord<string, { readonly show: (root: unknown) => Promise<void>; readonly hide: () => Promise<void>; readonly menuItems: readonly unknown[]; readonly invokeMenu: (id: string) => Promise<void> }> };
+type Entrypoints = {
+    readonly plugin: { readonly create: () => Promise<void> };
+    readonly commands: Record.ReadonlyRecord<string, { readonly run: () => Promise<void>; readonly cancel: () => Promise<void> }>;
+    readonly panels: Record.ReadonlyRecord<string, { readonly show: (root: unknown) => Promise<void>; readonly hide: () => Promise<void>; readonly menuItems: readonly unknown[]; readonly invokeMenu: (id: string) => Promise<void> }>;
+};
 
 class Greeting extends Context.Service<Greeting, string>()('@rasm/test-uxp/plugin.test/Greeting') {}
 class Root {
@@ -29,7 +33,7 @@ const served = Effect.fnUntraced(function* <E>(services: Layer.Layer<Greeting, E
         Deferred.doneUnsafe(registered, Schema.decodeUnknownEffect(Schema.declare((held): held is Entrypoints => typeof held === 'object'))(entrypoints).pipe(Effect.orDie));
     });
     yield* UxpPlugin.serve(services, options).pipe(Effect.provide(Logger.layer([Logger.make(({ cause }) => Queue.offerUnsafe(logged, Cause.pretty(cause)))])), Effect.forkScoped);
-    return { entrypoints: yield* Deferred.await(registered), logged, themes };
+    return { entrypoints: yield* Deferred.await(registered), logged, themes, events: callbacks };
 });
 const greeted = Layer.succeed(Greeting, 'salaam');
 
@@ -87,6 +91,36 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
     );
 
     suite.effect(
+        'runs what a host calls back for in the scope of its panel, logs the failure of one, and ends the rest when the panel is hidden',
+        Effect.fnUntraced(function* () {
+            const [callbacks, running, ended] = yield* Effect.all([Deferred.make<(work: Effect.Effect<unknown, string>) => void>(), Deferred.make<void>(), Deferred.make<string>()]);
+            const { entrypoints, logged } = yield* served(greeted, {
+                panels: {
+                    layers: () =>
+                        UxpPlugin.makeRuntime<never>().pipe(
+                            Effect.flatMap((run) => Deferred.succeed(callbacks, run)),
+                            Effect.asVoid,
+                        ),
+                },
+            });
+            const panel = yield* Effect.fromNullishOr(entrypoints.panels['layers']);
+            yield* Effect.promise(() => panel.show(new Root()));
+            const run = yield* Deferred.await(callbacks);
+            run(Effect.fail('no layer under the pointer'));
+            assert.include(yield* Queue.take(logged), 'no layer under the pointer');
+            run(
+                Deferred.succeed(running, undefined).pipe(
+                    Effect.andThen(Effect.never),
+                    Effect.onInterrupt(() => Deferred.succeed(ended, 'interrupted')),
+                ),
+            );
+            yield* Deferred.await(running);
+            yield* Effect.promise(() => panel.hide());
+            assert.deepStrictEqual([yield* Deferred.await(ended), yield* Queue.poll(logged)], ['interrupted', Option.none()]);
+        }),
+    );
+
+    suite.effect(
         'colors a panel for the theme of the host, and again when the theme changes',
         Effect.fnUntraced(function* () {
             const { entrypoints, themes } = yield* served(greeted, { panels: { layers: () => Effect.void } });
@@ -115,6 +149,16 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
                     .then(() => panel.invokeMenu('reload')),
             );
             assert.deepStrictEqual([yield* Queue.take(chosen), yield* Queue.take(chosen), yield* Queue.poll(chosen)], ['mm', 'reload', Option.none()]);
+        }),
+    );
+
+    suite.effect(
+        'logs a promise a plug-in left rejected, which the host reports as an event alone',
+        Effect.fnUntraced(function* () {
+            const { entrypoints, events, logged } = yield* served(greeted, {});
+            yield* Effect.promise(() => entrypoints.plugin.create());
+            events.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason: new Error('late') }));
+            assert.include(yield* Queue.take(logged), 'late');
         }),
     );
 

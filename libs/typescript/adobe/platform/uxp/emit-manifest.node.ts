@@ -61,7 +61,7 @@ const emitManifest = Effect.fnUntraced(
                 onNone: () => [],
                 onSome: (url): readonly (readonly [JSONPath, unknown])[] => [
                     [['host', 'data', 'loadEvent'], 'startup'],
-                    [['requiredPermissions', 'network', 'domains'], [Url.setProtocol(url, url.protocol === 'https:' ? 'wss:' : 'ws:').origin]],
+                    [['requiredPermissions', 'network', 'domains'], [Url.setProtocol(url, url.protocol.replace('http', 'ws')).origin]],
                 ],
             }),
         ];

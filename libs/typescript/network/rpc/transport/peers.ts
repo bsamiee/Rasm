@@ -26,7 +26,10 @@ type ListenServices<Rpcs extends Rpc.Any, R> = Scope.Scope | HttpRouter.HttpRout
 class Peers<Rpcs extends Rpc.Any, Identity = undefined> extends Data.Class<{ readonly current: Effect.Effect<readonly Peer<Rpcs, Identity>[]>; readonly changes: Stream.Stream<readonly Peer<Rpcs, Identity>[]> }> {
     // --- [LISTENING]
 
-    static make<Rpcs extends Rpc.Any, Identity = undefined, RI = never, EA = never, RA = never, EC = never, RC = never>(group: RpcGroup.RpcGroup<Rpcs>, options: ListenOptions<Rpcs, Identity, RI, EA, RA, EC, RC>): Effect.Effect<Peers<Rpcs, Identity>, never, ListenServices<Rpcs, RI | RA | RC>>;
+    static make<Rpcs extends Rpc.Any, Identity = undefined, RI = never, EA = never, RA = never, EC = never, RC = never>(
+        group: RpcGroup.RpcGroup<Rpcs>,
+        options: ListenOptions<Rpcs, Identity, RI, EA, RA, EC, RC>,
+    ): Effect.Effect<Peers<Rpcs, Identity>, never, ListenServices<Rpcs, RI | Exclude<RA, HttpRouter.Provided> | Exclude<RC, Scope.Scope>>>;
     static make<Rpcs extends Rpc.Any, Identity, RI, EA, RA, EC, RC>(
         group: RpcGroup.RpcGroup<Rpcs>,
         { path, identity, origin, authorize = () => Effect.void, onConnection = () => Effect.void, client: clientOptions, ...pings }: ListenOptions<Rpcs, Identity | undefined, RI, EA, RA, EC, RC>,

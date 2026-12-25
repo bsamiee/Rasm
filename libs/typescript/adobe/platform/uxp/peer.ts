@@ -17,6 +17,7 @@ const Exclusive = RpcMiddleware.Service<{ readonly _tag: '@rasm/uxp/peer/Exclusi
 const Events = RpcGroup.make(Rpc.make('events', { success: Event, error: Schema.ErrorInstance(), stream: true }));
 const Evaluate = RpcGroup.make(Rpc.make('evaluate', { payload: Schema.Struct({ code: Schema.String, label: Schema.String }), success: EvaluateResult, error: Failure }));
 const Render = RpcGroup.make(Rpc.make('render', { payload: Schema.Struct({ target: Specifier.FromString }), success: RenderResult, error: Failure }));
+const serving = <const Groups extends readonly RpcGroup.Any[]>(protocols: Groups) => Events.merge(Evaluate.merge(Render, ...protocols).middleware(Exclusive));
 
 class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('UxpPeer')({ application: Schema.Union([Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'file:')), Schema.String]), plugin: Schema.String }) {
     static readonly path = '/link' as const;
@@ -33,8 +34,12 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
         ({ url, name }: { readonly url: { readonly href: string }; readonly name: string }) =>
         ({ application }: { readonly application: { readonly href: string } | string }) =>
             Predicate.isString(application) ? application === name : application.href === url.href;
-    static readonly listen = <const Groups extends readonly RpcGroup.Any[]>({ protocols, origin = 'file://' }: { readonly protocols: Groups; readonly origin?: string | undefined }) =>
-        Peers.make(Events.merge(Evaluate.merge(Render, ...protocols).middleware(Exclusive)), { path: UxpPeer.path, origin: OriginPolicy.make({ trustedOrigins: [origin] }), identity: { schema: UxpPeer, key: ({ key }) => key } }).pipe(Effect.provide(RpcSerialization.layerJson));
+    static readonly listen = <const Groups extends readonly RpcGroup.Any[], EA = never, RA = never, EC = never, RC = never>({
+        protocols,
+        origin = 'file://',
+        ...options
+    }: Omit<Parameters<typeof Peers.make<RpcGroup.Rpcs<ReturnType<typeof serving<Groups>>>, UxpPeer, never, EA, RA, EC, RC>>[1], 'path' | 'identity' | 'origin'> & { readonly protocols: Groups; readonly origin?: string | undefined }) =>
+        Peers.make(serving(protocols), { ...options, path: UxpPeer.path, origin: OriginPolicy.make({ trustedOrigins: [origin] }), identity: { schema: UxpPeer, key: ({ key }) => key } }).pipe(Effect.provide(RpcSerialization.layerJson));
 
     get key(): string {
         return `${this.plugin} in ${Predicate.isString(this.application) ? this.application : this.application.href}`;

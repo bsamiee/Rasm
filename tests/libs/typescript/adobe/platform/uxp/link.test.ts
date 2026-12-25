@@ -13,7 +13,7 @@ import { UxpHost } from '@rasm/uxp/host';
 import { UxpLink } from '@rasm/uxp/link';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';
-import { Array, Context, Deferred, Effect, Fiber, Layer, Option, Ref, Stream, Struct } from 'effect';
+import { Array, Context, Deferred, Effect, Fiber, Layer, Logger, Option, Queue, Ref, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
@@ -29,9 +29,9 @@ class HostSocket extends WebSocket {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const listening = Effect.fnUntraced(function* () {
+const listening = Effect.fnUntraced(function* (options?: Omit<Parameters<typeof UxpPeer.listen<readonly [typeof InterfaceRpcs], string>>[0], 'protocols'>) {
     const ready = yield* Deferred.make<Effect.Success<ReturnType<typeof UxpPeer.listen<readonly [typeof InterfaceRpcs]>>>>();
-    const routes = UxpPeer.listen({ protocols: [InterfaceRpcs] }).pipe(
+    const routes = UxpPeer.listen({ ...options, protocols: [InterfaceRpcs] }).pipe(
         Effect.flatMap((listened) => Deferred.succeed(ready, listened)),
         Layer.effectDiscard,
     );
@@ -39,13 +39,8 @@ const listening = Effect.fnUntraced(function* () {
     assertTrue(NetAddress.isInetAddress(address), 'UXP peer listener must bind to IP address');
     return { ...(yield* Deferred.await(ready)), url: `ws://127.0.0.1:${address.port}` };
 });
-const linked = (domains: Array.NonEmptyReadonlyArray<string>, contract: Layer.Layer<UxpApplication, never, Layer.Success<typeof UxpHost.layer>>, options?: Parameters<typeof UxpLink.layer<never>>[0]) =>
-    UxpLink.layer(options).pipe(
-        Layer.provide([contract, Layer.succeed(UxpPlugin, { id: 'app.rasm.suite', host: { app: 'ID' }, requiredPermissions: { network: { domains } } }), Layer.succeed(Socket.WebSocketConstructor, (url) => new HostSocket(url))]),
-        Layer.provide(UxpHost.layer),
-        Layer.build,
-        Effect.map(Context.get(UxpLink)),
-    );
+const linked = (domains: Array.NonEmptyReadonlyArray<string>, contract: Layer.Layer<UxpApplication, never, Layer.Success<typeof UxpHost.layer>>, { id = 'app.rasm.suite', ...options }: Parameters<typeof UxpLink.layer<never>>[0] & { readonly id?: string } = {}) =>
+    UxpLink.layer(options).pipe(Layer.provide([contract, Layer.succeed(UxpPlugin, { id, host: { app: 'ID' }, requiredPermissions: { network: { domains } } }), Layer.succeed(Socket.WebSocketConstructor, (url) => new HostSocket(url))]), Layer.provide(UxpHost.layer), Layer.build, Effect.map(Context.get(UxpLink)));
 
 const dialed = Effect.fnUntraced(function* ({ suppressDialogs, events = Stream.empty }: { readonly suppressDialogs?: Effect.Effect<never, ObjectModelError>; readonly events?: Stream.Stream<never, ObjectModelError> } = {}) {
     yield* fakeUxpRuntime();
@@ -117,6 +112,20 @@ it.layer(layer, { excludeTestServices: true })('UxpLink', (suite) => {
             const refusal = ObjectModelError.refused('theme updates')();
             const { client } = yield* dialed({ events: Stream.fail(refusal) });
             assert.strictEqual((yield* client.events().pipe(Stream.runDrain, Effect.flip)).message, refusal.message);
+        }),
+    );
+
+    suite.effect(
+        'greets each plug-in a server admits, and lists none its check turns away',
+        Effect.fnUntraced(function* () {
+            yield* fakeUxpRuntime();
+            const [greeted, logged] = yield* Effect.all([Queue.unbounded<string>(), Queue.unbounded<string>()]);
+            const { url, current } = yield* listening({ authorize: ({ url: asked }) => (asked.includes('app.rasm.suite') ? Effect.void : Effect.fail('unknown plug-in')), onConnection: ({ identity }) => Effect.asVoid(Queue.offer(greeted, identity.plugin)) });
+            const contract = UxpApplication.layer({ bundle: Effect.succeed('Suite Host') });
+            yield* linked([url], contract, { id: 'app.other' }).pipe(Effect.provide(Logger.layer([Logger.map(Logger.formatSimple, (line) => Queue.offerUnsafe(logged, line))])));
+            assert.include(yield* Queue.take(logged), 'peer connection failed');
+            yield* linked([url], contract);
+            assert.deepStrictEqual([yield* Queue.take(greeted), Array.map(yield* current, Struct.get('key'))], ['app.rasm.suite', ['app.rasm.suite in Suite Host']]);
         }),
     );
 

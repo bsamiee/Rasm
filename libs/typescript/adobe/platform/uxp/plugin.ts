@@ -2,7 +2,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
 import { listen } from '@rasm/object-model/listen';
 import type { entrypoints } from 'adobe:uxp';
-import { Array, Cause, Context, Effect, Fiber, FiberMap, FileSystem, Layer, ManagedRuntime, Option, Predicate, Record, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Effect, Fiber, FiberMap, FiberSet, FileSystem, Layer, ManagedRuntime, Option, Predicate, Record, Schema, Scope, Stream, Struct } from 'effect';
 import { UxpHost } from '#/host';
 import { UxpManifest } from '#/manifest';
 
@@ -43,6 +43,10 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
             return current.pipe(Stream.fromEffect, Stream.concat(updates));
         }),
     ).pipe(Stream.mapEffect((theme) => decodeTheme(theme)));
+    static readonly makeRuntime = <R = never>() =>
+        Effect.map(FiberSet.makeRuntime<R>(), (run) => <A, E>(work: Effect.Effect<A, E, R>): void => {
+            run(Effect.ignoreCause(logFailure(work)));
+        });
     static readonly serve = Effect.fnUntraced(
         function* <S, E, F = never>(
             layer: Layer.Layer<S, E, Layer.Success<typeof UxpHost.layer> | UxpPlugin>,
@@ -56,9 +60,9 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
         ) {
             const { uxp } = yield* UxpHost;
             const host = yield* Effect.context<Layer.Success<typeof UxpHost.layer>>();
-            const rejections = Stream.runForEach(Stream.fromEventListener<PromiseRejectionEvent>(globalThis, 'unhandledrejection'), ({ reason }) => Effect.logError('unhandled rejection', Cause.die(reason))).pipe(Effect.forkScoped, Layer.effectDiscard);
+            yield* Stream.runForEach(Stream.fromEventListener<PromiseRejectionEvent>(globalThis, 'unhandledrejection'), ({ reason }) => Effect.logError('unhandled rejection', Cause.die(reason))).pipe(Effect.forkScoped({ startImmediately: true }));
             const runtime = yield* Effect.acquireRelease(
-                Effect.sync(() => layer.pipe(Layer.merge(rejections), Layer.provideMerge(UxpPlugin.layer), Layer.tapCause(Effect.logError), Layer.provideMerge(Layer.succeedContext(host)), ManagedRuntime.make)),
+                Effect.sync(() => layer.pipe(Layer.provideMerge(UxpPlugin.layer), Layer.tapCause(Effect.logError), Layer.provideMerge(Layer.succeedContext(host)), ManagedRuntime.make)),
                 Struct.get('disposeEffect'),
             );
             const running = yield* FiberMap.make<string, void, F>().pipe(Scope.provide(runtime.scope));

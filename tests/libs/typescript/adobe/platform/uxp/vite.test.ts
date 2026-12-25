@@ -59,10 +59,13 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string, optio
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
-    suite.effect(
-        'gives the plugin list and each panel, never a command, icons of both scales in every theme, black for light themes and white for dark ones',
-        Effect.fnUntraced(function* () {
-            const [{ out, text }, { join }] = yield* Effect.all([built({ ...STATED, entrypoints: [COMMAND, PANEL] }, 'export {};\n'), Path.Path]);
+    suite.effect.each([
+        { app: 'PS', opacity: 204 },
+        { app: 'ID', opacity: 166 },
+    ] as const)(
+        'gives the plugin list and each panel, never a command, icons of both scales in every theme, black for light themes and white for dark ones, at the opacity $opacity $app draws its own with',
+        Effect.fnUntraced(function* ({ app, opacity }) {
+            const [{ out, text }, { join }] = yield* Effect.all([built({ ...STATED, host: { app, minVersion: '27.11.0' }, entrypoints: [COMMAND, PANEL] }, 'export {};\n'), Path.Path]);
             const written = yield* Schema.decodeEffect(Written)(text);
             const [command, panel] = written.entrypoints;
             const rows = [...written.icons, ...panel.icons];
@@ -75,19 +78,30 @@ it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
                 Array.zipWith(variants, images, ({ file }, { data, info }) => [file, info.width, info.height, Array.dedupe(Array.filterMap(Array.chunksOf(Array.fromIterable(data), 4), ([red, green, blue, alpha = 0]) => (alpha > 0 ? Result.succeed(`${red},${green},${blue}`) : Result.failVoid)))]),
                 Array.map(variants, ({ file, side, tone }) => [file, side, side, tone]),
             );
+            const strongest = yield* Effect.forEach(
+                variants.filter(({ file }) => file.includes(PANEL.id)),
+                ({ file }) =>
+                    Effect.promise(() =>
+                        sharp(file)
+                            .stats()
+                            .then(({ channels }) => channels[3]?.max),
+                    ),
+            );
+            assert.deepStrictEqual(Array.dedupe(strongest), [opacity]);
         }),
     );
 
     suite.effect.each([
         { app: 'PS', link: new URL(LINK.url), domains: [LINK.domain], loadEvent: 'startup' },
         { app: 'PS', link: new URL('https://example.test:9443/app?q=1'), domains: ['wss://example.test:9443'], loadEvent: 'startup' },
+        { app: 'PS', link: new URL('wss://example.test:9443/app'), domains: ['wss://example.test:9443'], loadEvent: 'startup' },
         { app: 'ID', link: undefined, domains: ['https://already.test'], loadEvent: 'use' },
     ] as const)(
         'replaces the stated network domains with the WebSocket origin of link $link, keeping them with no link, and loads $app at $loadEvent',
         Effect.fnUntraced(function* ({ app, link, domains, loadEvent }) {
             const { text } = yield* built({ ...STATED, entrypoints: [PANEL], host: { app, minVersion: '27.11.0', data: { loadEvent: 'use' } }, requiredPermissions: { network: { domains: ['https://already.test'] } } }, 'export {};\n', { link });
             const decoded = yield* Schema.decodeEffect(UxpManifest.Json)(text);
-            assert.deepStrictEqual([decoded.requiredPermissions.network?.domains, decoded.host.data?.loadEvent], [domains, loadEvent]);
+            assert.deepStrictEqual([decoded.requiredPermissions.network?.domains, decoded.host.data?.loadEvent, decoded.featureFlags?.unhandledRejection], [domains, loadEvent, true]);
         }),
     );
 
