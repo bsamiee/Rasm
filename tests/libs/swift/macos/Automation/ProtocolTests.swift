@@ -47,7 +47,7 @@ private func assertDecodedRequest(_ method: String, _ request: AutomationRequest
         expectNoDifference(steps.count, 4)
         expectNoDifference(observe, [.files, .pixels])
     case ("activate", .activate): break
-    case ("quit", .quit(_, mode: .discarding)): break
+    case ("quit", .quit(_, mode: .discarding, within: let limit?)): #expect(limit.duration == .seconds(5))
     case ("dictionary", .dictionary): break
     case ("execute", .execute(_, arguments: let arguments)): expectNoDifference(arguments["flag"] != nil, true)
     case ("capture", .capture(_, _, longestSide: .some, mode: .still)): break
@@ -76,7 +76,7 @@ private enum WireFixture {
         #"{"jsonrpc":"2.0","id":"req-11","method":"launch","params":{"url":"file:///System/Applications/TextEdit.app","documents":["file:///tmp/notes.txt"],"arguments":["--clean"],"environment":{"LANG":"en_US.UTF-8"},"new":true,"opening":{"mode":"readOnly"}}}"#,
         #"{"jsonrpc":"2.0","id":"req-12","method":"act","params":{"instance":"42@1700000000","steps":[{"_tag":"key","key":"k","modifiers":["command"],"hold":120,"count":1,"from":"accessibility"},{"_tag":"pointer","pointer":[12.5,48.0,0.75,0.1,-0.2],"path":[[20.0,50.0,0.5,0.0,0.0]],"button":"left","modifiers":[],"windows":[101],"from":"window"},{"_tag":"press","at":7,"action":"AXPress","to":"Updated","range":{"location":0,"length":4},"from":"accessibility"},{"_tag":"hold","modifiers":["shift"],"hold":250}],"record":{"source":{"_tag":"windows","numbers":[101]},"longestSide":1280,"keyFrameLimit":4},"observe":["files","pixels"],"through":"window","batch":"independent"}}"#,
         #"{"jsonrpc":"2.0","id":"req-13","method":"activate","params":{"instance":"42@1700000000"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-14","method":"quit","params":{"instance":"42@1700000000","mode":"discarding"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-14","method":"quit","params":{"instance":"42@1700000000","mode":"discarding","within":5000}}"#,
         #"{"jsonrpc":"2.0","id":"req-15","method":"dictionary","params":{"url":"file:///System/Applications/Finder.app"}}"#,
         #"{"jsonrpc":"2.0","id":"req-16","method":"execute","params":{"instance":"42@1700000000","arguments":{"direct":{"_tag":"date","date":"2026-04-01T12:34:56.789Z"},"flag":true,"target":{"_tag":"file","url":"file:///tmp/notes.txt"}}}}"#,
         #"{"jsonrpc":"2.0","id":"req-17","method":"capture","params":{"instance":"42@1700000000","source":{"_tag":"region","frame":[[0,0],[1920,1080]]},"longestSide":1440,"mode":{"_tag":"still","annotations":[{"frame":[[10,20],[100,40]],"label":"Submit"}],"text":true}}}"#,

@@ -54,6 +54,25 @@ extension ApplicationSession {
             case .forcing: nil
             }
         }
+
+        func settled(in messages: some AsyncSequence<Message, Never> & Sendable, within limit: Duration, clock: some Clock<Duration>) async throws(AutomationError) -> InstanceState? {
+            let settled = await Task.withDeadline(in: limit, clock: clock) {
+                await messages.reductions((state: InstanceState?.none, prompted: false)) { watch, message in (message.state, watch.prompted || message.event?.change.is(\.prompting) == true) }.first {
+                    watch in
+                    switch (watch.state, self) {
+                    case (.exited(let termination), _): !termination.reportPending
+                    case (.failed, .forcing): false
+                    case (.failed, _): true
+                    case (.running, .asking), (.running, .saving), (.running, .discarding): watch.prompted
+                    case (.running, .forcing), (nil, _): false
+                    }
+                }
+            }
+            return switch settled??.state {
+            case .failed(let failure) where self != .forcing: throw failure
+            case let state: state
+            }
+        }
     }
 
     // --- [LIFECYCLE]
@@ -137,8 +156,11 @@ extension ApplicationSession {
         await sample?.value
     }
 
-    public func quit(_ mode: QuitMode) async throws(AutomationError) -> (state: InstanceState, released: AutomationError?) {
+    public func quit(
+        _ mode: QuitMode, within limit: Duration? = nil, clock: some Clock<Duration> = SuspendingClock()
+    ) async throws(AutomationError) -> (state: InstanceState, released: AutomationError?) {
         try requireOpen()
+        let limit = limit ?? policy.foregroundHoldLimit
         let options = mode.saveOptions
         let scripted: Installation? = try AutomationError.catching {
             try options.flatMap { _ in instance.bundleURL }.map { url throws(ApplicationError) in try Installation(at: url) }.flatMap { installation throws(ApplicationError) in
@@ -168,19 +190,7 @@ extension ApplicationSession {
             case (.forcing, _), (_, nil):
                 try await Task.race(
                     { () async throws(AutomationError) -> InstanceState in
-                        let settled = await stream.reductions((state: InstanceState?.none, prompted: false)) { watch, message in
-                            (message.state, watch.prompted || message.event?.change.is(\.prompting) == true)
-                        }.first { watch in
-                            switch (watch.state, mode) {
-                            case (.exited(let termination), _): !termination.reportPending
-                            case (.failed, .forcing): false
-                            case (.failed, _): true
-                            case (.running, .asking), (.running, .saving), (.running, .discarding): watch.prompted
-                            case (.running, .forcing), (nil, _): false
-                            }
-                        }
-                        return switch settled?.state {
-                        case .failed(let failure) where mode != .forcing: throw failure
+                        switch try await mode.settled(in: stream, within: limit, clock: clock) {
                         case let state?: state
                         case nil: await self.state
                         }

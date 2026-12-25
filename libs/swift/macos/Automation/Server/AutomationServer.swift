@@ -78,7 +78,7 @@ enum AutomationRequest: Decodable, Sendable {
     case launch(url: URL, documents: [URL], arguments: [String], environment: [String: String], new: Bool, opening: [String: AppleEventValue])
     case act(instance: ProcessInstance, steps: [ActionStep], record: Recording.Options?, observe: Set<ActionPolicy.Observation>?, through: InputRoute.Kind?, batch: ActionPolicy.Batch?)
     case activate(instance: ProcessInstance)
-    case quit(instance: ProcessInstance, mode: ApplicationSession.QuitMode)
+    case quit(instance: ProcessInstance, mode: ApplicationSession.QuitMode, within: Capture.Milliseconds?)
     case dictionary(url: URL)
     case execute(instance: ProcessInstance, arguments: [String: AppleEventValue])
     case capture(instance: ProcessInstance, source: Capture.Source, longestSide: Capture.LongestSide?, mode: Capture.Mode)
@@ -153,7 +153,7 @@ extension AutomationRequest {
             policy.batch = batch ?? policy.batch
             return try await .value(sessions.resolve(process, matching: matching).perform(steps, record: record, policy: policy, clock: clock))
         case .activate(let process): return try await .value(sessions.resolve(process, matching: matching).activate())
-        case .quit(let process, let mode): return try await .value(QuitResult(sessions.resolve(process, matching: matching).quit(mode)))
+        case .quit(let process, let mode, let limit): return try await .value(QuitResult(sessions.resolve(process, matching: matching).quit(mode, within: limit?.duration)))
         case .dictionary(let url): return try await .value(sessions.scriptingDictionary(of: AutomationError.catching { try Installation(at: url, matching: predicate) }))
         case .execute(let process, let arguments): return try await .value(ExecuteResult(sessions.resolve(process, matching: matching).execute(arguments: arguments)))
         case .capture(let process, let source, let longestSide, .still(let annotations, let text)):
