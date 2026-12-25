@@ -4,13 +4,13 @@ import { ResponsePolicy } from '@rasm/http/policy/response';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
+import { htmlRoutes } from '@rasm/web-hosting/html/routes';
 import { Preference } from '@rasm/web-ui/preference';
-import { Array, Effect, Layer, Match, Record, Schema, SchemaGetter } from 'effect';
-import { HttpRouter, HttpServerRequest, HttpStatus } from 'effect/http';
+import { Array, Effect, Match, Record, Schema, SchemaGetter } from 'effect';
+import { HttpServerRequest, HttpStatus } from 'effect/http';
 import { HttpApiBuilder, HttpApiError, HttpApiSchema } from 'effect/http-api';
 import { AtomRegistry } from 'effect/reactivity';
 import { SqlClient, SqlSchema } from 'effect/sql';
-import { Router } from 'effect/ui';
 import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
 import { Portfolio } from '#/model/portfolio';
@@ -121,17 +121,14 @@ const Documents = {
             publish: ({ payload, headers }) => writeDocument({ body: payload, publish: true, revision: headers['if-match'] }),
         }),
     ),
-    page: HttpRouter.add(
-        'GET',
-        '*',
-        Effect.fn('page')(function* () {
+    page: htmlRoutes(
+        SiteRoute,
+        Effect.fn('page')(function* (route, stated) {
             const [{ data }, session, request] = yield* Effect.all([readDocument('published'), Identity.session, HttpServerRequest.HttpServerRequest], { concurrency: 'unbounded' });
             const { origin } = yield* Effect.fromOption(HttpServerRequest.toURL(request), () => HttpApiError.BadRequest.make());
-            const services = yield* Layer.build(Layer.merge(Router.static({ routes: SiteRoute, url: request.url }), AtomRegistry.layerOptions({ initialValues: [Preference.initial(request)] })));
-            const route = yield* Effect.provideContext(Router.currentRoute(SiteRoute), services);
-            const found = SiteRoute.match(route, { Work: ({ search: { project } }) => project === undefined || data.portfolio.entries.some(({ id }) => id === project), NotFound: () => false });
+            const status = SiteRoute.match(route, { Work: ({ search: { project } }) => (project === undefined || data.portfolio.entries.some(({ id }) => id === project) ? stated.status : HttpStatus.fromLiteral('NotFound')), NotFound: () => stated.status });
             const contentSecurityPolicy = import.meta.env.PROD && session === 'allowed' ? ContentSecurityPolicy.merge(SITE_CSP, { 'connect-src': [(yield* ObjectStorage.use(({ endpoint }) => endpoint)).origin] }) : SITE_CSP;
-            return yield* HtmlRenderer.render(Site, { origin, published: data, route, session }, { status: HttpStatus.fromLiteral(found ? 'OK' : 'NotFound'), ...(import.meta.env.PROD && { responses: ResponsePolicy.make({ contentSecurityPolicy }) }) }).pipe(Effect.provideContext(services));
+            return yield* HtmlRenderer.render(Site, { origin, published: data, route, session }, { status, ...(import.meta.env.PROD && { responses: ResponsePolicy.make({ contentSecurityPolicy }) }) }).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Preference.initial(request)] })));
         }, guardStorage),
     ),
 } as const;

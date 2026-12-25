@@ -27,13 +27,13 @@ import { type CustomResource, type CustomResourceOptions, type Input, invokeOutp
 import { Array, Config, Duration, Effect, Equal, FileSystem, flow, Hash, identity, Match, Number, Option, Order, Path, pipe, Predicate, Record, Redacted, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { App } from '#/app';
-import { Reserved } from '#/app/reserved';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
 import { createR2BucketRules } from '#/deploy/create-r2-bucket-rules.node';
 import { createR2Credentials } from '#/deploy/create-r2-credentials.node';
 import { stageAssets } from '#/deploy/stage-assets.node';
 import { HostingError } from '#/errors';
+import { ReservedNames } from '#/reserved-names';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -151,10 +151,10 @@ const stageWorker = Effect.fnUntraced(function* ({ config, bundleDir, assetsDir 
         return Effect.andThen(fs.makeDirectory(path.dirname(file), { recursive: true }), write(file)).pipe(Effect.mapError(unavailable));
     };
     const assets = assetsDir === undefined ? undefined : { directory: yield* stageAssets(assetsDir, stagedAssetsDir), config: config.assets };
-    const headers = yield* Effect.filter(Array.fromNullishOr(UndefinedOr.map(assetsDir, (directory) => path.join(directory, Reserved.workerAssets.headers))), (file) => fs.exists(file)).pipe(Effect.mapError(unavailable));
+    const headers = yield* Effect.filter(Array.fromNullishOr(UndefinedOr.map(assetsDir, (directory) => path.join(directory, ReservedNames.workerAssets.headers))), (file) => fs.exists(file)).pipe(Effect.mapError(unavailable));
     const modules = [
         ...(UndefinedOr.map(bundleDir, (directory) => Record.collect(config.manifest?.modules ?? {}, (name, { type }) => ({ name, contentType: MODULE_CONTENT_TYPES[type], source: path.join(directory, name) }))) ?? []),
-        ...headers.map((source) => ({ name: Reserved.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, source })),
+        ...headers.map((source) => ({ name: ReservedNames.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, source })),
     ];
     yield* fs.remove(modulesDir, { recursive: true, force: true }).pipe(Effect.mapError(unavailable));
     yield* Effect.forEach(modules, ({ name, source }) => writeModule(name, (file) => fs.copyFile(source, file)), { concurrency: 'unbounded', discard: true });
@@ -483,10 +483,10 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
                 const access = directory === DEFAULT_WORKER_DIRECTORY_NAME ? UndefinedOr.map(app.access, ({ allowedEmails }) => createAccess(allowedEmails, worker, target)) : undefined;
                 const appBindings: Record.ReadonlyRecord<string, Omit<types.input.WorkerVersionBinding, 'name'>> = directory === DEFAULT_WORKER_DIRECTORY_NAME
                     ? {
-                          [Reserved.variables.environment]: { type: 'plain_text', text: environment },
+                          [ReservedNames.variables.environment]: { type: 'plain_text', text: environment },
                           ...Record.map(stores.hyperdrive, ({ id }) => ({ type: 'hyperdrive', id })),
                           ...stores.s3Variables,
-                          ...(access !== undefined && { [Reserved.variables.identityProvider]: { type: 'plain_text', text: access.apply((provider) => Effect.runPromiseWith(context)(Effect.map(Identity.encodeEnv(provider), Struct.get(Reserved.variables.identityProvider)))) } }),
+                          ...(access !== undefined && { [ReservedNames.variables.identityProvider]: { type: 'plain_text', text: access.apply((provider) => Effect.runPromiseWith(context)(Effect.map(Identity.encodeEnv(provider), Struct.get(ReservedNames.variables.identityProvider)))) } }),
                       }
                     : {};
                 const replacedAssets = worker.bindings.find(([variable, { type }]) => type === 'assets' && Record.has(appBindings, variable));

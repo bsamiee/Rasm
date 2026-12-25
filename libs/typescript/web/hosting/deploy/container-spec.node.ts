@@ -3,13 +3,14 @@ import process from 'node:process';
 import { Config, Effect, Formatter, Match, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpStatus } from 'effect/http';
 import { App } from '#/app';
-import { Reserved } from '#/app/reserved';
 import { HostingError } from '#/errors';
 import manifest from '#/package.json' with { type: 'json' };
+import { ReservedNames } from '#/reserved-names';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MOUNT = '/data';
+const databaseFiles: ReadonlySet<App['env'][string]['_tag']> = new Set(['Sqlite', 'Kv', 'Queue', 'Workflow', 'DurableObject'] as const);
 const ARCH_MAP = { amd64: 'x64', arm64: 'arm64' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -57,7 +58,7 @@ const containerSpec = Effect.fn('containerSpec')(function* ({
         ),
         { concurrency: 'unbounded' },
     );
-    const mounts = Record.map(Record.filter(app.env, Reserved.isStored), (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
+    const mounts = Record.map(Record.filter(app.env, ({ _tag }) => databaseFiles.has(_tag)), (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
     const volumes = Record.values(mounts);
     const release = `node-${version}-linux`;
     const readiness = ['bash', '-c', `exec 3<>/dev/tcp/127.0.0.1/${port} && printf 'GET ${App.probes.readiness} HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r _ status _ <&3 && [[ $status == ${HttpStatus.fromLiteral('NoContent')} ]]`] as const;
@@ -91,7 +92,7 @@ const containerSpec = Effect.fn('containerSpec')(function* ({
             context: { location: bundle },
         },
         readiness: { path: App.probes.readiness, command: ['CMD', ...readiness] as const },
-        env: { ...Record.map(mounts, ({ target }) => join(target, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [Reserved.variables.environment]: environment },
+        env: { ...Record.map(mounts, ({ target }) => join(target, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [ReservedNames.variables.environment]: environment },
         volumes,
         buckets: Record.mapEntries(bucketEntries, (rules, variable) => [app.bucketName(environment, variable, bucketScope), { ...Struct.omit(rules, ['_tag', 'notify']), protect, expire: rules.expire?.[environment] ?? {} }]),
     };

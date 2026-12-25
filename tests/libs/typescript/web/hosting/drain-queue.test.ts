@@ -1,29 +1,41 @@
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { drainQueue } from '@rasm/web-hosting/drain-queue';
-import { Array, Effect, Fiber, Layer, Ref, Schema } from 'effect';
+import { Clock, Duration, Effect, Fiber, Layer, Logger, Queue, Ref, Schema } from 'effect';
 import { PersistedQueue } from 'effect/persistence';
 import { TestClock } from 'effect/testing';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
-    'finishes work that outlasts its wait for the next element, each once, and ends when the queue stays empty for that wait',
+    'works each delivery to its end however long it takes, goes past one that dies and works it again, and ends once the queue stays empty',
     Effect.fnUntraced(
         function* () {
-            const queue = yield* PersistedQueue.make({ name: 'sheets', schema: Schema.String });
-            const printed = yield* Ref.make(Array.empty<readonly [sheet: string, attempts: number]>());
-            yield* Effect.forEach(['plan', 'section'], (sheet) => queue.offer(sheet), { discard: true });
-            const draining = yield* Effect.forkChild(drainQueue(queue, (sheet, { attempts }) => Ref.update(printed, Array.append([sheet, attempts] as const)).pipe(Effect.delay('1 minute')), { idle: '5 seconds' }));
-            yield* TestClock.adjust('2 minutes');
-            assert.deepStrictEqual(yield* Ref.get(printed), [
-                ['plan', 1],
-                ['section', 1],
-            ]);
-            yield* TestClock.adjust('4999 millis');
-            assert.isUndefined(draining.pollUnsafe());
-            yield* TestClock.adjust('1 millis');
-            yield* Fiber.join(draining);
+            const warnings = yield* Queue.unbounded<unknown>();
+            const handled = yield* Ref.make<readonly (readonly [string, number])[]>([]);
+            const queue = yield* PersistedQueue.make({ name: 'drawings', schema: Schema.String });
+            yield* Effect.forEach(['slow', 'broken', 'quick'], (id) => queue.offer(id, { id }));
+            const drain = drainQueue(
+                queue,
+                (value, { attempts }) => Ref.update(handled, (earlier) => [...earlier, [value, attempts] as const]).pipe(Effect.andThen(value === 'slow' ? Effect.sleep('1 minute') : Effect.void), Effect.andThen(value === 'broken' && attempts === 1 ? Effect.die('Lost its sheet') : Effect.void)),
+                { idle: '5 seconds' },
+            ).pipe(Effect.provide(Logger.layer([Logger.map(Logger.formatStructured, ({ level, message }) => Queue.offerUnsafe(warnings, [level, message]))])));
+            const ending = yield* Effect.forkChild(Effect.andThen(drain, Clock.currentTimeMillis));
+            yield* TestClock.adjust('10 minutes');
+            assert.deepStrictEqual(
+                { ended: Duration.format(Duration.millis(yield* Fiber.join(ending))), handled: yield* Ref.get(handled) },
+                {
+                    ended: '1m 6s',
+                    handled: [
+                        ['slow', 1],
+                        ['broken', 1],
+                        ['quick', 1],
+                        ['broken', 2],
+                    ],
+                },
+            );
+
+            expect(yield* Queue.clear(warnings)).toMatchObject([['WARN', { message: 'delivery broken, attempt 1: unavailable' }]]);
         },
-        Effect.provide(Layer.provide(PersistedQueue.layer, PersistedQueue.layerStoreMemory)),
+        Effect.provide(PersistedQueue.layer.pipe(Layer.provide(PersistedQueue.layerStoreMemory))),
     ),
 );

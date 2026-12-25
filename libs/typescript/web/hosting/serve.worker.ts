@@ -3,26 +3,26 @@ import { env, exports } from 'cloudflare:workers';
 import { Config, Duration, Effect, Function, Layer, Option, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse, HttpMiddleware, HttpRouter } from 'effect/http';
 import { App } from '#/app';
-import { Reserved } from '#/app/reserved';
 import { CloudflareWorker } from '#/cloudflare/worker';
 import { WorkersKv } from '#/cloudflare/workers-kv';
 import { HostingError } from '#/errors';
 import { WebHost } from '#/host';
 import { HtmlRenderer } from '#/html/renderer';
+import { ReservedNames } from '#/reserved-names';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const holding = <T>(member: keyof T & string, expected: string) => Schema.declare((value): value is T => Predicate.hasProperty(value, member) && Predicate.isFunction(value[member]), { expected });
+const declareBinding = <T>(member: keyof T & string, expected: string) => Schema.declare((value): value is T => Predicate.hasProperty(value, member) && Predicate.isFunction(value[member]), { expected });
 
-const Assets = holding<Fetcher>('fetch', 'Fetcher');
-const Database = holding<D1Database>('prepare', 'D1Database');
-const Bucket = holding<R2Bucket>('head', 'R2Bucket');
-const Kv = holding<KVNamespace>('getWithMetadata', 'KVNamespace');
-const Images = holding<ImagesBinding>('input', 'ImagesBinding');
-const Limiter = holding<RateLimit>('limit', 'RateLimit');
+const Assets = declareBinding<Fetcher>('fetch', 'Fetcher');
+const Database = declareBinding<D1Database>('prepare', 'D1Database');
+const Bucket = declareBinding<R2Bucket>('head', 'R2Bucket');
+const Kv = declareBinding<KVNamespace>('getWithMetadata', 'KVNamespace');
+const Images = declareBinding<ImagesBinding>('input', 'ImagesBinding');
+const Limiter = declareBinding<RateLimit>('limit', 'RateLimit');
 const Postgres = Schema.declare((value): value is Hyperdrive => Predicate.hasProperty(value, 'connectionString') && Predicate.isString(value.connectionString), { expected: 'Hyperdrive' });
 
-const decodeClusterObjects = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(Record.values(Reserved.clusterObjects), holding<DurableObjectNamespace>('getByName', 'DurableObjectNamespace'))));
+const decodeClusterObjects = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(Record.values(ReservedNames.clusterObjects), declareBinding<DurableObjectNamespace>('getByName', 'DurableObjectNamespace'))));
 
 const decode = <S extends Schema.Decoder<unknown>>(schema: S, variable: string) => Schema.decodeUnknownEffect(schema)(Reflect.get(env, variable)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`)));
 
@@ -30,7 +30,7 @@ const cluster = Effect.suspend(() => decodeClusterObjects(exports)).pipe(
     Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'exports')),
     Effect.zipWith(
         Effect.promise(() => import('#/cloudflare/cluster-layers')),
-        (objects, { clusterLayers }) => clusterLayers(Record.map(Reserved.clusterObjects, (exported) => objects[exported])),
+        (objects, { clusterLayers }) => clusterLayers(Record.map(ReservedNames.clusterObjects, (exported) => objects[exported])),
     ),
 );
 
@@ -39,14 +39,14 @@ const cluster = Effect.suspend(() => decodeClusterObjects(exports)).pipe(
 const serveApp = Function.flow(
     WebHost.runtime(({ app, options }) =>
         Effect.gen(function* () {
-            const configured = yield* decode(Schema.NullishOr(Schema.NonEmptyString), Reserved.variables.assetsBinding);
-            const assets = configured === null ? undefined : yield* decode(configured === undefined ? Schema.UndefinedOr(Assets) : Assets, configured ?? Reserved.workerAssets.binding);
+            const assetsBinding = yield* decode(Schema.NullishOr(Schema.NonEmptyString), ReservedNames.variables.assetsBinding);
+            const assets = assetsBinding === null ? undefined : yield* decode(assetsBinding === undefined ? Schema.UndefinedOr(Assets) : Assets, assetsBinding ?? ReservedNames.workerAssets.binding);
             return {
                 bindings: (variable: string) => ({
                     Sqlite: () => Effect.all([decode(Database, variable), Effect.promise(() => import('@rasm/database/dialects/sqlite/d1'))]).pipe(Effect.map(([db, { D1 }]) => D1.layer({ db }))),
                     Bucket: () =>
                         Effect.all([
-                            Config.Literals(Struct.keys(App.environments), Reserved.variables.environment).pipe(Config.withDefault('production')),
+                            Config.Literals(Struct.keys(App.environments), ReservedNames.variables.environment).pipe(Config.withDefault('production')),
                             decode(Bucket, variable),
                             Effect.promise(() => import('@rasm/object-storage/signature-v4')),
                             Effect.promise(() => import('@rasm/object-storage/providers/r2')),
@@ -61,7 +61,7 @@ const serveApp = Function.flow(
                         ),
                     Postgres: () => Effect.map(decode(Postgres, variable), ({ connectionString }) => Redacted.make(connectionString)),
                     Kv: () => Effect.map(decode(Kv, variable), WorkersKv.layer),
-                    Json: ({ value }: Parameters<typeof App.Binding.Json>[0]) => Effect.map(decode(Schema.UndefinedOr(Schema.Json), variable), (held) => held ?? value),
+                    Json: ({ value }: Parameters<typeof App.Binding.Json>[0]) => Effect.map(decode(Schema.UndefinedOr(Schema.Json), variable), (json) => json ?? value),
                     Images: () => decode(Images, variable),
                     Queue: () => Effect.flatMap(cluster, ({ Queue }) => Queue()),
                     Workflow: () => Effect.flatMap(cluster, ({ Workflow }) => Workflow()),

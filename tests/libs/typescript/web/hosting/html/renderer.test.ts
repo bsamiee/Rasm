@@ -6,7 +6,7 @@ import { validateHtml } from '@rasm/testing/web/validate-html';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
 import { htmlRoutes } from '@rasm/web-hosting/html/routes';
-import { Array, Deferred, Duration, Effect, Layer, Number, Option, pipe, Record, Ref, Schema, String, UndefinedOr } from 'effect';
+import { Array, Deferred, Duration, Effect, Layer, Number, Logger, Option, pipe, Record, Ref, Schema, String, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Cookies, HttpRouter, HttpServerResponse } from 'effect/http';
 import { AsyncResult } from 'effect/reactivity';
@@ -35,9 +35,21 @@ const SchedulePage = Html.component({ name: 'SchedulePage', model: Schema.Struct
     view: (h) => h.p(AsyncResult.match(h.queries.rooms, { onInitial: () => 'Counting rooms', onFailure: () => 'Unknown', onSuccess: ({ value }) => value })),
 });
 
-const SiteRoute = Route.union({ Home: Route.make('/'), NotFound: Route.make('/*') });
+const SiteRoute = Route.union({ Home: Route.make('/'), Plan: Route.make('/plan', { search: { level: Schema.optionalKey(Schema.FiniteFromString) } }), NotFound: Route.make('/*') });
 
-const SitePage = Html.component({ name: 'SitePage', props: Schema.Struct({ route: SiteRoute }), model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: (h) => h.h1(SiteRoute.match(h.props.route, { Home: () => 'Drawings', NotFound: () => 'Page not found' })) });
+const SitePage = Html.component({ name: 'SitePage', props: Schema.Struct({ route: SiteRoute }), model: Schema.Struct({}), message: Schema.Never }).make({
+    init: () => ({}),
+    update: ($) => $.model,
+    view: (h) => h.h1(SiteRoute.match(h.props.route, { Home: () => 'Drawings', Plan: ({ search: { level } }) => `Level ${level}`, NotFound: () => 'Page not found' })),
+});
+
+const BrokenSheet = Html.component({ name: 'BrokenSheet', model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: () => assert.fail('Lost its sheet') });
+
+const BrokenPage = Html.component({ name: 'BrokenPage', props: Schema.Struct({ broken: Schema.Literals(['child', 'root']) }), model: Schema.Struct({}), message: Schema.Never }).make({
+    init: () => ({}),
+    update: ($) => $.model,
+    view: (h) => (h.props.broken === 'root' ? assert.fail('Lost its page') : h.main(BrokenSheet(h, { key: 'sheet', props: {} }))),
+});
 
 const renderer = (options?: Parameters<typeof HtmlRenderer.make>[1]) => HtmlRenderer.layer(() => Effect.succeed(SHELL), { noncePlaceholder: NONCE_PLACEHOLDER, ...options }).pipe(Layer.merge(SecureRandom.layerWebCrypto));
 
@@ -160,7 +172,7 @@ it.effect(
 it.effect(
     'serves a routed app under one nonce per response, with 404 for its catch-all route',
     Effect.fnUntraced(function* () {
-        const pages = htmlRoutes(SitePage, { routes: SiteRoute, responses: ResponsePolicy.make({ contentSecurityPolicy: { 'script-src': ["'self'"] } }) }).pipe(Layer.provide(renderer()));
+        const pages = htmlRoutes(SiteRoute, (route, stated) => HtmlRenderer.render(SitePage, { route }, { ...stated, responses: ResponsePolicy.make({ contentSecurityPolicy: { 'script-src': ["'self'"] } }) })).pipe(HttpRouter.provideRequest(renderer()));
         const { handler } = yield* Effect.acquireRelease(
             Effect.sync(() => HttpRouter.toWebHandler(pages, { disableLogger: true })),
             ({ dispose }) => Effect.promise(dispose),
@@ -180,6 +192,34 @@ it.effect(
         );
         assert.strictEqual(new Set(answers.map(({ nonce }) => nonce)).size, 2);
     }, Effect.scoped),
+);
+
+it.effect(
+    'sends a reader on from an address that moved or holds a value no route reads, keeping the rest of its search',
+    Effect.fnUntraced(function* () {
+        const pages = htmlRoutes(SiteRoute, (route, stated) => HtmlRenderer.render(SitePage, { route }, stated)).pipe(HttpRouter.provideRequest(renderer()));
+        const { handler } = yield* Effect.acquireRelease(
+            Effect.sync(() => HttpRouter.toWebHandler(pages, { disableLogger: true })),
+            ({ dispose }) => Effect.promise(dispose),
+        );
+        const answers = yield* Effect.forEach(['/plan?level=2&utm_source=mail', '/plan/', '/plan?level=attic&utm_source=mail'], (path) => Effect.promise(() => handler(new Request(`https://drawing.example${path}`)).then(({ status, headers }) => ({ status, location: headers.get('location') }))));
+        assert.deepStrictEqual(answers, [
+            { status: 200, location: null },
+            { status: 301, location: '/plan' },
+            { status: 302, location: '/plan?utm_source=mail' },
+        ]);
+    }, Effect.scoped),
+);
+
+it.effect.each([
+    { broken: 'child', status: 200 },
+    { broken: 'root', status: 500 },
+] as const)(
+    'answers $status for a page whose $broken fails, and lets no cache keep it',
+    Effect.fnUntraced(function* ({ broken, status }) {
+        const response = yield* HtmlRenderer.render(BrokenPage, { broken }, { cacheTags: ['drawings'], headers: { 'Cache-Control': 'public, max-age=60' } }).pipe(Effect.provide(Layer.merge(renderer({ cacheControl: CacheControl.make({ public: true, 'max-age': Duration.minutes(2) }) }), Logger.layer([]))));
+        assert.deepStrictEqual({ status: response.status, cache: response.headers['cache-control'], tag: response.headers['cache-tag'] }, { status, cache: 'private, no-store', tag: undefined });
+    }),
 );
 
 it.effect(

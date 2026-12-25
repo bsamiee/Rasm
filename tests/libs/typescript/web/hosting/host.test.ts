@@ -98,6 +98,16 @@ it.effect(
 );
 
 it.effect(
+    'leaves the address of sign-in to an app that declares no access, in development too',
+    Effect.fnUntraced(function* () {
+        const { appLayer, state } = makeHost(App.make({ name: 'drawing' }), () => HttpRouter.add('GET', '/signin', HttpServerResponse.text('Sign in at the desk')));
+        const { handler } = yield* serve({ appLayer: Layer.provide(appLayer, ConfigProvider.layer(ConfigProvider.fromUnknown({ APP_DEVELOPMENT: 'true' }))), state });
+        const [signIn, signOut] = yield* Effect.forEach(['signin', 'signout'], (path) => Effect.promise(() => handler(new Request(`https://drawing.example/${path}`)).then(async (response) => [response.status, await response.text()])));
+        assert.deepStrictEqual([signIn, signOut?.[0]], [[200, 'Sign in at the desk'], 404]);
+    }),
+);
+
+it.effect(
     'fails to start an app that hands a declared schedule no task',
     Effect.fnUntraced(function* () {
         const host = makeHost(App.make({ name: 'drawing', schedules: { archive: '0 3 * * *' } }), () => Layer.empty);

@@ -1,28 +1,100 @@
 import { existsSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
-import { cloudflare, type PluginConfig } from '@cloudflare/vite-plugin';
+import { type BindingDevOptions, bindings, exports, type HyperdriveBindingOptions, triggers } from '@cloudflare/config/public';
+import { cloudflare, type PluginConfig, type WorkerConfig } from '@cloudflare/vite-plugin';
 import { exactRegex } from '@rolldown/pluginutils';
-import { Array, Formatter, Record } from 'effect';
-import type { Plugin, PluginOption } from 'vite';
+import { Array, Formatter, Hash, Option, Record, Result, Struct } from 'effect';
+import { CorePaths } from 'miniflare';
+import type { Plugin, PluginOption, ResolvedConfig } from 'vite';
 import { App } from '#/app';
-import { Reserved } from '#/app/reserved';
-import { cloudflareConfig } from '#/cloudflare/config.node';
-import { assetHeaders } from '#/vite/asset-headers.node';
+import { HostingError } from '#/errors';
+import { ReservedNames } from '#/reserved-names';
 import { nodeServer } from '#/vite/node-server.node';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const WORKER_ENTRY = 'virtual:@rasm/web-hosting/worker';
 const RESOLVED_ENTRY = `\0${WORKER_ENTRY}`;
+const addedFlags = [
+    { flag: 'enable_request_signal', builtInFrom: '2026-11-17', refusedBy: 'disable_request_signal' },
+    { flag: 'nodejs_compat', builtInFrom: '2026-08-04', refusedBy: 'no_nodejs_compat' },
+] as const;
+const clustered: ReadonlySet<App['env'][string]['_tag']> = new Set(['Queue', 'Workflow', 'DurableObject'] as const);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type WorkerOptions<E extends App['env']> = Omit<Parameters<typeof cloudflareConfig<E>>[1], 'entrypoint' | 'domains'> & { readonly vite?: Omit<PluginConfig, 'config' | 'types'> };
+type DevBindings<E extends App['env']> = { readonly [K in keyof E as E[K]['_tag'] extends 'Sqlite' | 'Postgres' | 'Bucket' | 'Kv' | 'Images' ? K : never]?: E[K]['_tag'] extends 'Postgres' ? HyperdriveBindingOptions['dev'] : BindingDevOptions };
+type WorkerOptions<E extends App['env']> = Omit<WorkerConfig, 'name' | 'entrypoint' | 'domains'> & { readonly devBindings?: DevBindings<E>; readonly vite?: Omit<PluginConfig, 'config' | 'types'> };
+type WorkerEnv = NonNullable<WorkerConfig['env']>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const workerBinding = (app: App, variable: string, dev: HyperdriveBindingOptions['dev'] | undefined) => {
+    const name = app.resourceName('production', variable);
+    const account = app.resourceName('production');
+    const local = dev === undefined ? {} : { dev };
+    return App.Binding.$match({
+        Sqlite: () => Option.some(bindings.d1({ name, ...local })),
+        Postgres: () => Option.some(bindings.hyperdrive({ id: name, ...local })),
+        Bucket: () => Option.some(bindings.r2({ name, dev: dev?.remote === true ? { remote: true } : { ...dev, experimentalS3Credentials: { accessKeyId: account, secretAccessKey: account } } })),
+        Kv: () => Option.some(bindings.kv(local)),
+        Secret: () => Option.some(bindings.secret()),
+        Webhook: () => Option.some(bindings.secret()),
+        Text: ({ value }) => Option.some(bindings.text(value)),
+        Json: ({ value }) => Option.some(bindings.json(value)),
+        Queue: () => Option.none(),
+        Workflow: () => Option.none(),
+        DurableObject: () => Option.none(),
+        Images: () => Option.some(bindings.images(local)),
+        RateLimit: (simple) => Option.some(bindings.rateLimit({ namespace: `${Math.abs(Hash.string(name))}`, simple: Struct.pick(simple, ['limit', 'period']) })),
+    });
+};
+
+const isAssets = ({ type }: WorkerEnv[string]) => type === 'assets';
+const isClustered = ({ _tag }: App['env'][string]) => clustered.has(_tag);
+
+const workerConfig = <const E extends App['env']>(app: App<E>, { devBindings, env = {}, compatibilityFlags, ...worker }: Omit<WorkerOptions<E>, 'vite'>): Omit<WorkerConfig, 'entrypoint'> =>
+    Result.gen(function* () {
+        const name = app.resourceName('production');
+        const dev: Record.ReadonlyRecord<string, HyperdriveBindingOptions['dev'] | undefined> = devBindings ?? {};
+        const flags: readonly string[] = compatibilityFlags ?? [];
+        const missing = addedFlags.filter(({ flag, builtInFrom, refusedBy }) => worker.compatibilityDate < builtInFrom && !flags.includes(flag) && !flags.includes(refusedBy)).map(({ flag }) => flag);
+        const { binding } = ReservedNames.workerAssets;
+        const stated: WorkerEnv = { ...(worker.assets !== undefined && !Record.some(env, isAssets) && { [binding]: bindings.assets() }), ...env };
+        const [assetsBinding, ...surplus] = Record.keys(Record.filter(stated, isAssets));
+        const refused = [...Record.keys(stated).filter((variable) => Record.has(app.env, variable) || variable === ReservedNames.variables.assetsBinding || variable === ReservedNames.variables.environment), ...surplus, ...(worker.assets !== undefined && assetsBinding === undefined ? [binding] : [])];
+        const secondly = Record.keys(Record.filter(app.schedules, ({ seconds }) => seconds.size !== 1 || !seconds.has(0)));
+        yield* Array.match(refused, { onEmpty: () => Result.void, onNonEmpty: ([variable]) => Result.fail(HostingError.of({ _tag: 'Invalid' }, `env.${variable}`)) });
+        yield* Array.match(secondly, { onEmpty: () => Result.void, onNonEmpty: (fields) => Result.fail(HostingError.of({ _tag: 'Unsupported', fields }, 'schedules')) });
+        return {
+            ...(Record.some(Struct.pick(app.cache, ['document', 'api']), ({ isShared }) => isShared) && { cache: { enabled: true } }),
+            ...worker,
+            ...(Record.some(app.env, isClustered) && { exports: { ...Record.fromIterableWith(Record.values(ReservedNames.clusterObjects), (exported) => [exported, exports.durableObject({ storage: 'sqlite' })]), ...worker.exports } }),
+            ...(Array.isReadonlyArrayNonEmpty(app.domains) && { domains: [...app.domains] }),
+            ...(!Record.isEmptyRecord(app.schedules) && { triggers: [...(worker.triggers ?? []), ...Record.keys(app.cronTriggers).map((schedule) => triggers.scheduled({ schedule }))] }),
+            ...((compatibilityFlags !== undefined || missing.length > 0) && { compatibilityFlags: Array.dedupe([...flags, ...missing]) }),
+            name,
+            env: {
+                ...(Record.some(app.env, (declared, variable) => App.Binding.$is('Bucket')(declared) && dev[variable]?.remote !== true) && {
+                    AWS_ENDPOINT_URL_S3: bindings.text<string>(CorePaths.R2_S3),
+                    AWS_REGION: bindings.text<string>('auto'),
+                    AWS_ACCESS_KEY_ID: bindings.text<string>(name),
+                    AWS_SECRET_ACCESS_KEY: bindings.text<string>(name),
+                }),
+                ...Record.getSomes(Record.map(app.env, (declared, variable) => workerBinding(app, variable, dev[variable])(declared))),
+                ...stated,
+                [ReservedNames.variables.assetsBinding]: assetsBinding === undefined ? bindings.json(null) : bindings.text(assetsBinding),
+                [ReservedNames.variables.environment]: bindings.text<keyof typeof App.environments>('production'),
+            },
+        };
+    }).pipe(Result.getOrThrow);
+
+const headersFile = ({ cache, responses }: App, { base, build: { assetsDir } }: Pick<ResolvedConfig, 'base' | 'build'>) =>
+    [`${base}*`, ...Record.collect({ ...(responses !== false && responses.headers('https')), 'Cache-Control': cache.publicAsset.header }, (name, value) => `  ${name}: ${value}`), `${base}${assetsDir}/*`, '  ! Cache-Control', `  Cache-Control: ${cache.hashedAsset.header}`, ''].join('\n');
+
 const workerServer = <const E extends App['env'], const A extends App['access'], const S extends App['schedules']>(app: App<E, A, S>, server: string, { vite, ...worker }: WorkerOptions<E>): PluginOption => {
     const state = { development: false, page: false };
+    const objects = Record.some(app.env, isClustered) ? Option.some('@effect/platform-cloudflare/CloudflareDurableObjects') : Option.none();
     return [
         {
             name: '@rasm/web-hosting/vite/hosted-app.node',
@@ -32,7 +104,7 @@ const workerServer = <const E extends App['env'], const A extends App['access'],
             config: ({ root = '.' }, { command }) => {
                 Object.assign(state, { development: command === 'serve', page: existsSync(resolve(root, 'index.html')) });
             },
-            configEnvironment: (name) => (name === (vite?.viteEnvironment?.name ?? 'ssr') ? { optimizeDeps: { entries: [server], include: Record.some(app.env, Reserved.isClustered) ? ['@effect/platform-cloudflare/CloudflareDurableObjects'] : [] } } : undefined),
+            configEnvironment: (name) => (name === (vite?.viteEnvironment?.name ?? 'ssr') ? { optimizeDeps: { entries: [server], include: Option.toArray(objects) } } : undefined),
             hotUpdate({ server: development, modules }) {
                 return this.environment.config.consumer === 'server' && modules.length > 0 ? development.restart().then(() => []) : undefined;
             },
@@ -40,21 +112,27 @@ const workerServer = <const E extends App['env'], const A extends App['access'],
             load: {
                 filter: { id: exactRegex(RESOLVED_ENTRY) },
                 handler() {
-                    return [...(Record.some(app.env, Reserved.isClustered) ? [`export { ${Record.values(Reserved.clusterObjects).join(', ')} } from '@effect/platform-cloudflare/CloudflareDurableObjects';`] : []), `export { default } from ${Formatter.formatJson(resolve(this.environment.config.root, server))};`].join(
-                        '\n',
-                    );
+                    const entry = Formatter.formatJson(resolve(this.environment.config.root, server));
+                    return [...Option.toArray(objects).map((source) => `export { ${Record.values(ReservedNames.clusterObjects).join(', ')} } from ${Formatter.formatJson(source)};`), `export * from ${entry};`, `export { default } from ${entry};`].join('\n');
                 },
+            },
+        },
+        {
+            name: '@rasm/web-hosting/vite/hosted-app.node/headers',
+            apply: 'build',
+            applyToEnvironment: (environment) => environment.name === 'client',
+            generateBundle() {
+                this.emitFile({ type: 'asset', fileName: ReservedNames.workerAssets.headers, source: headersFile(app, this.environment.config) });
             },
         },
         cloudflare({
             ...vite,
             types: { generate: false },
             config: () => {
-                const configured = cloudflareConfig(app, { ...(state.page && { assets: { runWorkerFirst: ['/'] } }), ...worker, entrypoint: WORKER_ENTRY, ...(Array.isReadonlyArrayNonEmpty(app.domains) && { domains: [...app.domains] }) });
-                return { worker: { ...configured, env: { ...configured.env, ...(state.development && { [Reserved.variables.development]: { type: 'text', value: 'true' } }) } } };
+                const configured = workerConfig(app, { ...(state.page && { assets: { runWorkerFirst: ['/'] } }), ...worker });
+                return { worker: { ...configured, entrypoint: WORKER_ENTRY, env: { ...configured.env, ...(state.development && { [ReservedNames.variables.development]: { type: 'text', value: 'true' } }) } } };
             },
         }),
-        assetHeaders(app),
     ];
 };
 
@@ -62,7 +140,7 @@ const builtApp: Plugin = {
     name: '@rasm/web-hosting/vite/hosted-app.node:build',
     apply: 'build',
     sharedDuringBuild: true,
-    config: () => ({ html: { cspNonce: Reserved.noncePlaceholder } }),
+    config: () => ({ html: { cspNonce: ReservedNames.noncePlaceholder } }),
     configEnvironment: (name) => (name === 'client' ? undefined : { build: { chunkImportMap: false } }),
     outputOptions(options) {
         const { name, config } = this.environment;

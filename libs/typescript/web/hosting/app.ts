@@ -3,8 +3,8 @@ import { CacheControl } from '@rasm/http/message/cache-control';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { Array, type ByteSize, Cron, Data, Duration, Number, Option, Record, Result, Schema, String, Struct } from 'effect';
 import type { Entity } from 'effect/cluster';
-import { Reserved } from '#/app/reserved';
 import { HostingError } from '#/errors';
+import { ReservedNames } from '#/reserved-names';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -72,7 +72,7 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
 
     static readonly #decodeBucket = Schema.decodeResult(App.Bucket, { errors: 'all' });
     static readonly #decodeAccess = Schema.decodeResult(Schema.UndefinedOr(Access), { errors: 'all' });
-    static readonly #reservedVariables: ReadonlySet<string> = new Set(Record.values(Reserved.variables));
+    static readonly #reservedVariables: ReadonlySet<string> = new Set(Record.values(ReservedNames.variables));
 
     private constructor(props: Pick<App<E, A, S>, 'name' | 'env' | 'access' | 'schedules' | 'domains' | 'cache' | 'responses' | 'limits' | 'gracefulShutdownTimeout'>) {
         super(props);

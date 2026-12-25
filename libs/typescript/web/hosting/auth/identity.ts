@@ -9,12 +9,12 @@ import { HttpApiError } from 'effect/http-api';
 import type { JoseError } from 'effect/jose';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlServer } from 'effect/ui/html';
-import { Reserved } from '#/app/reserved';
 import { CurrentUser } from '#/auth/current-user';
 import { RequireAllowed } from '#/auth/require-allowed';
 import { RequireSignedIn } from '#/auth/require-signed-in';
 import { Session } from '#/auth/session';
 import { HostingError } from '#/errors';
+import { ReservedNames } from '#/reserved-names';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -50,7 +50,7 @@ const ProviderJson = Schema.fromJsonString(Provider);
 
 class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/identity', {
     make: Effect.fnUntraced(function* ({ allowedEmails }: { readonly allowedEmails: readonly string[] }, options?: { readonly development?: boolean }) {
-        const [configured, emails] = yield* Effect.all([Config.option(Config.schema(ProviderJson, Reserved.variables.identityProvider)), Config.schema(Emails, Reserved.variables.allowedEmails).pipe(Config.withDefault(allowedEmails))]);
+        const [configured, emails] = yield* Effect.all([Config.option(Config.schema(ProviderJson, ReservedNames.variables.identityProvider)), Config.schema(Emails, ReservedNames.variables.allowedEmails).pipe(Config.withDefault(allowedEmails))]);
         const allowed = new Set(emails.map(String.toLowerCase));
         const htmlResponse = (status?: number) =>
             HtmlServer.renderToHtml(SignInPage, { emails }).pipe(
@@ -140,7 +140,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         });
 
     static readonly encodeEnv = Effect.fnUntraced(function* (provider: typeof Provider.Encoded, allowedEmails?: readonly string[]) {
-        return { [Reserved.variables.identityProvider]: yield* decodeProvider(provider).pipe(Effect.flatMap(encodeProvider)), ...(allowedEmails !== undefined && { [Reserved.variables.allowedEmails]: yield* encodeEmails(allowedEmails) }) };
+        return { [ReservedNames.variables.identityProvider]: yield* decodeProvider(provider).pipe(Effect.flatMap(encodeProvider)), ...(allowedEmails !== undefined && { [ReservedNames.variables.allowedEmails]: yield* encodeEmails(allowedEmails) }) };
     });
 }
 
