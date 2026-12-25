@@ -1,4 +1,5 @@
 public import AppKit
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
 public import CasePaths
 public import CoreGraphics
 public import Desktop
