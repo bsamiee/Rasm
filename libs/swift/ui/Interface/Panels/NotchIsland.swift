@@ -32,7 +32,7 @@ struct NotchIsland<Content: View>: View {
     }
 
     var body: some View {
-        let (scene, stage, message) = (behavior.scene, behavior.stage, message)
+        let (scene, stage, message) = (behavior.scene, behavior.stage, self.message)
         let (origin, shape) = (scene.origin, scene.shape(in: stage))
         let region = scene.frame(in: stage).below(origin)
         let outline = NotchOutline(region: region, shape: shape)
