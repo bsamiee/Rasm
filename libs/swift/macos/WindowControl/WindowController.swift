@@ -378,9 +378,10 @@ public actor WindowController: Service {
     private func loadSettings() throws(WindowControlError) {
         let saved = try (settingsLoaded ? nil : settingsFile).flatMap { file throws(WindowControlError) in try file.load() }
         switch saved {
-        case var loaded?:
+        case (var loaded, let refused)?:
             loaded.clamp()
             state.settings = loaded
+            _ = refused.map { refused in logger.warning("Settings this version cannot read keep their defaults: \(refused)") }
         case nil: ()
         }
         settingsLoaded = true

@@ -22,7 +22,7 @@ internal import Testing
         let file = try file()
         try file.save(WindowSettings())
         try (1...5).forEach { _ in
-            let loaded = try #require(try file.load())
+            let loaded = try #require(try file.load()).settings
             try file.save(loaded)
             expectNoDifference(try stored(in: file), .object([:]))
         }
@@ -36,7 +36,7 @@ internal import Testing
         var later = WindowSettings()
         later.input.eventTap.drag?.titlebarHeight = 80
         later.policy.undoDepth = 7
-        let loaded = try #require(try WindowSettingsFile(path: file.path, defaults: later).load())
+        let loaded = try #require(try WindowSettingsFile(path: file.path, defaults: later).load()).settings
         later.input.eventTap.drag?.moveModifiers = [.control, .command]
         expectNoDifference(loaded, later)
     }
@@ -44,7 +44,7 @@ internal import Testing
     @Test func aFileThatNamesOneFieldOfAPolicyLoads() throws {
         let file = try file()
         try Data(#"{policy: {stripDynamics: {response: 0.5}}, /* wider */ }"#.utf8).write(to: URL(filePath: file.path.string))
-        expectNoDifference(try file.load()?.policy.stripDynamics.response, 0.5)
+        expectNoDifference(try file.load()?.settings.policy.stripDynamics.response, 0.5)
     }
 
     @Test func turningAnOptionalSettingOffIsKept() throws {
@@ -52,7 +52,23 @@ internal import Testing
         var changed = WindowSettings()
         changed.input.eventTap.drag = nil
         try file.save(changed)
-        let loaded = try #require(try file.load())
+        let loaded = try #require(try file.load()).settings
         #expect(loaded.input.eventTap.drag == nil)
+    }
+
+    @Test func aSettingThisVersionCannotReadKeepsTheOthersAndItsText() throws {
+        let file = try file()
+        try Data(#"{"policy": {"undoDepth": 7}, "motion": {"warp": {"speed": 1}}, "overlays": {"accent": 3, "notchToasts": true}}"#.utf8).write(to: URL(filePath: file.path.string))
+        var expected = WindowSettings()
+        (expected.policy.undoDepth, expected.overlays.notchToasts) = (7, true)
+        let refused = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"motion": {"warp": {"speed": 1}}, "overlays": {"accent": 3}}"#.utf8))
+        let loaded = try #require(try file.load())
+        expectNoDifference(loaded.settings, expected)
+        expectNoDifference(loaded.refused, refused)
+        expected.policy.undoDepth = 9
+        try file.save(expected)
+        let next = try #require(try file.load())
+        expectNoDifference(next.settings, expected)
+        expectNoDifference(next.refused, refused)
     }
 }
