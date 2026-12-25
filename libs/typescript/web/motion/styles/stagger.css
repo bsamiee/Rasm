@@ -1,0 +1,26 @@
+@property --stagger-index { inherits: false; syntax: '*'; }
+
+@property --stagger-count { inherits: false; syntax: '*'; }
+
+@property --stagger-delay { inherits: false; initial-value: 0s; syntax: '<time>'; }
+
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@layer motion {
+    :where([data-stagger]) > * {
+        --stagger-place: var(--stagger-index, calc(sibling-index() - 1));
+        --stagger-last: calc(var(--stagger-count, sibling-count()) - 1);
+        --stagger-order: var(--stagger-place);
+        --stagger-delay: calc(var(--stagger-order) * min(var(--stagger-interval, var(--motion-stagger, 0s)), var(--motion-spatial-duration, 0s) / var(--stagger-last)));
+    }
+
+    :where([data-stagger='last']) > * { --stagger-order: calc(var(--stagger-last) - var(--stagger-place)); }
+
+    :where([data-stagger='center']) > * { --stagger-order: abs(var(--stagger-place) - var(--stagger-last) / 2); }
+
+    :where([data-stagger='edges']) > * { --stagger-order: min(var(--stagger-place), var(--stagger-last) - var(--stagger-place)); }
+
+    :where([data-stagger='grid']) > * { --stagger-order: hypot(mod(var(--stagger-place), var(--stagger-columns, 1)), round(down, var(--stagger-place) / var(--stagger-columns, 1), 1)); }
+
+    :where([data-stagger='random']) > * { --stagger-order: random(0, var(--stagger-last)); }
+}

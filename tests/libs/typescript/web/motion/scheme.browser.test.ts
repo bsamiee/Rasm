@@ -5,6 +5,7 @@ import { MotionScheme } from '@rasm/web-motion/scheme';
 import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
 import { Array, Effect, Number, Record } from 'effect';
+import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -92,5 +93,16 @@ it.effect(
         assert.deepStrictEqual(MotionToken.timing(inside, 'spatial'), { duration: 900, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
         assert.strictEqual(MotionToken.timing(inside, 'effects').duration, 250);
         assert.strictEqual(MotionToken.timing(yield* attachElement('div'), 'spatial').duration, 0);
+    }),
+);
+
+it.effect(
+    'gives a script no time and no travel while its tab is hidden, where no animation advances',
+    Effect.fnUntraced(function* () {
+        yield* attachElement('style', { textContent: scheme.toCss() });
+        const node = yield* attachElement('div');
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+
+        assert.deepStrictEqual(read(node), { ...Record.map(MotionToken.scale, () => 0), travels: false });
     }),
 );

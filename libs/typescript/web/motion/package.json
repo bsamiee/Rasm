@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-motion",
     "version": "0.1.0",
-    "description": "Motion for effect/ui: springs and curves as values and CSS, theme tokens that follow reduced motion, and keyed items held through their exit",
+    "description": "Motion for effect/ui: springs and curves as values and CSS, theme tokens that follow reduced motion, enter, exit, layout and view transitions, drags, pan and zoom, emphasis and endless scrolling",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -15,12 +15,15 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./arrival": "./arrival.ts",
+        "./emphasis": "./emphasis.ts",
         "./gestures/drag": "./gestures/drag.ts",
         "./gestures/pan-zoom": "./gestures/pan-zoom.ts",
         "./gestures/pointer-position": "./gestures/pointer-position.ts",
         "./gestures/presses": "./gestures/presses.ts",
         "./gestures/snap": "./gestures/snap.ts",
         "./layout-transition": "./layout-transition.ts",
+        "./marquee": "./marquee.ts",
         "./momentum": "./momentum.ts",
         "./policy": "./policy.ts",
         "./presence": "./presence.ts",
@@ -28,9 +31,11 @@
         "./scheme": "./scheme.ts",
         "./styles/loop.css": "./styles/loop.css",
         "./styles/motion.css": "./styles/motion.css",
+        "./styles/navigation.css": "./styles/navigation.css",
         "./styles/presence.css": "./styles/presence.css",
         "./styles/scroll.css": "./styles/scroll.css",
         "./styles/signal.css": "./styles/signal.css",
+        "./styles/stagger.css": "./styles/stagger.css",
         "./styles/view-transition.css": "./styles/view-transition.css",
         "./token": "./token.ts",
         "./transition": "./transition.ts",

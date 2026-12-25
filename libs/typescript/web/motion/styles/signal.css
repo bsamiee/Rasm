@@ -34,11 +34,11 @@
     [data-phase] {
         --phase-length: var(--phase-duration, var(--motion-cycle, 4s));
 
-        animation: phase var(--phase-length) var(--phase-easing, linear) infinite var(--motion-ambient, running);
+        animation: phase var(--phase-length) var(--phase-easing, linear) calc(-1 * var(--phase-rest, 0) * var(--phase-length)) infinite var(--motion-ambient, running);
 
-        &[data-phase='alternate'] { animation-duration: calc(var(--phase-length) / 2); animation-direction: alternate; }
+        &[data-phase='alternate'] { animation-duration: calc(var(--phase-length) / 2); animation-delay: calc(-1 * var(--phase-rest, 0) * var(--phase-length) / 2); animation-direction: alternate; }
 
-        &[data-phase='once'] { animation: phase var(--phase-duration, var(--motion-spatial-slow-duration, 0s)) var(--phase-easing, linear) both; }
+        &[data-phase='once'] { animation: phase calc(var(--phase-duration, var(--motion-spatial-slow-duration, 0s)) * var(--motion-travel, 1)) var(--phase-easing, linear) both; }
 
         &[data-phase='progress'] { animation: phase linear both; animation-timeline: view(); animation-range: var(--reveal-range, cover 0% cover 100%); }
     }

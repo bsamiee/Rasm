@@ -53,7 +53,7 @@ const Lightbox = Html.component({
         Closed: ($, event) => $.emit(event),
         Moved: ($, event) =>
             $.emit(event)
-                .viewTransition(TransitionPattern.between($.props.index, event.index))
+                .viewTransition(TransitionPattern.types($.props.index, event.index))
                 .run(HtmlCommand.focus(Stage, () => Component.noop)),
         Hidden: ($) => $.viewTransition(),
     },

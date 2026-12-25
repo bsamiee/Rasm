@@ -11,7 +11,9 @@ import { BrowserCase } from 'effect/ui/html/testing';
 import type { Case } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
 import { DisclosureCases } from '#/disclosure.cases';
+import { EmphasisCases } from '#/emphasis.cases';
 import { LayoutTransitionCases } from '#/layout-transition.cases';
+import { MarqueeCases } from '#/marquee.cases';
 import { PresenceCases } from '#/presence.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -23,6 +25,8 @@ const cases: readonly { readonly move: string; readonly state: Case.Case<Case.An
     { move: 'tiles that trade places', state: LayoutTransitionCases.reorder, press: 'Reverse' },
     { move: 'tiles on an arc', state: LayoutTransitionCases.arc, press: 'Reverse' },
     { move: 'a tile that grows by its clip', state: LayoutTransitionCases.clip, press: 'Grow the plan' },
+    { move: 'an endless band', state: MarqueeCases.held, press: 'Start' },
+    { move: 'a badge that swells', state: EmphasisCases.pulse, press: 'Count up' },
     { move: 'a tile that grows by its scale', state: LayoutTransitionCases.scale, press: 'Grow the plan' },
 ];
 
