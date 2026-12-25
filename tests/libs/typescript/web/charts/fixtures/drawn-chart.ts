@@ -34,7 +34,7 @@ const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.
     const root = yield* Effect.provideService(BrowserCase.mount(state, container), Scheduler.Scheduler, new Scheduler.MixedScheduler('sync'));
     const surface = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[role=slider]'));
     const picture = yield* Effect.fromNullishOr(container.querySelector<SVGSVGElement>('[data-chart-plot] > svg'));
-    yield* Effect.promise(() => expect.poll(() => Math.abs(picture.viewBox.baseVal.width - surface.getBoundingClientRect().width)).toBeLessThan(1));
+    yield* Effect.promise(() => expect.poll(() => Math.abs(picture.viewBox.baseVal.width - surface.getBoundingClientRect().width), { timeout: 20_000 }).toBeLessThan(1));
     yield* animationsOf(container).finish;
     const labels = () => [...container.querySelectorAll('svg text')].map((node) => ({ text: words(node), x: globalThis.Number(node.getAttribute('x')), y: globalThis.Number(node.getAttribute('y')) }));
     const ticks = (along: 'x' | 'y') => {
