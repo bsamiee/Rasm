@@ -101,12 +101,11 @@ enum WindowCommandAdmission: Equatable {
             }
         }
         let next = Dictionary(candidates, uniquingKeysWith: { first, latest in first.rank == latest.rank ? latest : first }).mapValues(\.route)
-        let (retired, retained) = runners.partitioned { key, _ in registrations[key.source]?.commands.contains { $0.id == key.id } == true }
-        runners = Dictionary(uniqueKeysWithValues: retained)
+        let retired = runners.filter { key, _ in registrations[key.source]?.commands.contains { $0.id == key.id } != true }
         routes = next
         let routed = Dictionary(uniqueKeysWithValues: ranked.map { contribution, _ in (contribution.source, contribution.commands.filter { next[$0.id]?.source == contribution.source }) })
         inventory = CommandInventory(ranked.flatMap { contribution, _ in routed[contribution.source] ?? [] })
-        retired.forEach { $0.value.cancel() }
+        retired.values.forEach { $0.cancel() }
 
         let contributions = registrations.values.filter { $0.scopeDepth != nil }
         let titles = contributions.map(\.title)
@@ -132,7 +131,7 @@ enum WindowCommandAdmission: Equatable {
         case .some: break
         case nil:
             shortcutSuspensions.removeAll()
-            exchange(&runners, with: [:]).values.forEach { $0.cancel() }
+            runners.values.forEach { $0.cancel() }
         }
     }
 

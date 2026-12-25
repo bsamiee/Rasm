@@ -194,19 +194,18 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
 @MainActor @Observable final class AsyncActionRunner<Failure: Error & Sendable> {
     private enum Phase {
         case idle
-        case running(ActionProgress, Task<Void, Never>)
+        case running(ActionProgress)
         case succeeded
         case failed(Failure)
     }
 
     private var phase: Phase = .idle
+    @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored var triggerAction: (@MainActor () -> Bool)?
 
-    isolated deinit { cancel() }
-
-    private var task: Task<Void, Never>? {
+    private var progress: ActionProgress? {
         switch phase {
-        case .running(_, let task): task
+        case .running(let progress): progress
         case .idle, .succeeded, .failed: nil
         }
     }
@@ -214,59 +213,53 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
     var presentation: (execution: ExecutionState<any Error>, statusMessage: String?) {
         switch phase {
         case .idle: (.idle, nil)
-        case .running(let progress, _): (.running(progress: progress.fractionCompleted), progress.statusMessage)
+        case .running(let progress): (.running(progress: progress.fractionCompleted), progress.statusMessage)
         case .succeeded: (.succeeded, nil)
         case .failed(let failure): (.failed(failure), nil)
         }
     }
 
-    func canStart(isEnabled: Bool, policy: ActionConcurrencyPolicy = .ignoreWhileRunning) -> Bool { isEnabled && (task == nil || policy == .restartLatest) }
+    func canStart(isEnabled: Bool, policy: ActionConcurrencyPolicy = .ignoreWhileRunning) -> Bool { isEnabled && (progress == nil || policy == .restartLatest) }
 
     @discardableResult func start(
         isEnabled: Bool, policy: ActionConcurrencyPolicy = .ignoreWhileRunning, action: @escaping @MainActor (ActionProgress) async throws(Failure) -> Void,
         onCompletion: @escaping @MainActor (Result<Void, Failure>?) -> Void
     ) -> Bool {
-        switch (isEnabled, task, policy) {
-        case (false, _, _), (true, .some, .ignoreWhileRunning): return false
-        case (true, let previous, _):
-            let progress = ActionProgress()
-            let next = Task { @MainActor in
-                switch phase {
-                case .running(let current, _) where current === progress && !Task.isCancelled:
-                    let outcome = await Result { () async throws(Failure) in try await action(progress) }
-                    settle(outcome, for: progress, onCompletion: onCompletion)
-                default: break
-                }
+        switch canStart(isEnabled: isEnabled, policy: policy) {
+        case false: return false
+        case true:
+            let started = ActionProgress()
+            phase = .running(started)
+            task.take()?.cancel()
+            let next = Task.immediate { @MainActor in
+                let outcome = await Result { () async throws(Failure) in try await action(started) }
+                settle(outcome, for: started, onCompletion: onCompletion)
             }
-            phase = .running(progress, next)
-            previous?.cancel()
+            switch progress === started {
+            case true: task = next
+            case false: next.cancel()
+            }
             return true
         }
     }
 
-    private func settle(_ outcome: Result<Void, Failure>, for progress: ActionProgress, onCompletion: @MainActor (Result<Void, Failure>?) -> Void) {
-        switch phase {
-        case .running(let current, _) where current === progress:
-            let (terminal, completion): (Phase, Result<Void, Failure>?) =
-                switch (outcome, Task.isCancelled) {
-                case (_, true), (.failure(is CancellationError), false): (.idle, nil)
-                case (.success, false): (.succeeded, outcome)
-                case (.failure(let failure), false): (.failed(failure), outcome)
-                }
+    private func settle(_ outcome: Result<Void, Failure>, for finished: ActionProgress, onCompletion: @MainActor (Result<Void, Failure>?) -> Void) {
+        let (terminal, completion): (Phase, Result<Void, Failure>?) =
+            switch (outcome, Task.isCancelled) {
+            case (_, true), (.failure(is CancellationError), false): (.idle, nil)
+            case (.success, false): (.succeeded, outcome)
+            case (.failure(let failure), false): (.failed(failure), outcome)
+            }
+        switch progress === finished {
+        case true:
             phase = terminal
+            task = nil
             onCompletion(completion)
-        default: break
+        case false: break
         }
     }
 
-    func cancel() {
-        switch phase {
-        case .running(_, let task):
-            phase = .idle
-            task.cancel()
-        case .idle, .succeeded, .failed: break
-        }
-    }
+    func cancel() { task?.cancel() }
 }
 
 // --- [TRIGGERS]
