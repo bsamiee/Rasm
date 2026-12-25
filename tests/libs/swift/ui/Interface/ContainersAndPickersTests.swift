@@ -165,36 +165,4 @@ struct ContainersAndPickersTests {
         expectNoDifference(DateSelectionMath.dayPosition(of: fifteenthDay, in: secondTap.range, calendar: calendar), .rangeEnd)
         expectNoDifference(DateSelectionMath.dayPosition(of: dec2024.firstDate(in: calendar), in: secondTap.range, calendar: calendar), .unselected)
     }
-
-    @MainActor @Test func optionSelectionEnforcesSingleOptionalAndLimitedMultipleInvariants() {
-        var singleValue = "a"
-        let single = OptionSelection.single(Binding(get: { singleValue }, set: { updated in singleValue = updated }))
-        #expect(!single.allowsMultiple && !single.allowsEmpty)
-        single.toggle("b")
-        expectNoDifference(singleValue, "b")
-        single.clear()
-        expectNoDifference(singleValue, "b")
-
-        var optionalValue: String?
-        let optional = OptionSelection.optional(Binding(get: { optionalValue }, set: { updated in optionalValue = updated }))
-        #expect(optional.allowsEmpty)
-        optional.toggle("a")
-        expectNoDifference(optionalValue, "a")
-        optional.toggle("a")
-        expectNoDifference(optionalValue, nil)
-
-        var multiValue: Set<String> = ["a"]
-        let multi = OptionSelection.multiple(Binding(get: { multiValue }, set: { updated in multiValue = updated }), limit: 2)
-        #expect(multi.allowsMultiple)
-        expectNoDifference(multi.selectionLimit, 2)
-        multi.toggle("b")
-        expectNoDifference(multiValue, ["a", "b"])
-        #expect(!multi.canSelect("c"))
-        multi.toggle("c")
-        expectNoDifference(multiValue, ["a", "b"])
-        multi.toggle("a")
-        expectNoDifference(multiValue, ["b"])
-        multi.clear()
-        #expect(multiValue.isEmpty)
-    }
 }

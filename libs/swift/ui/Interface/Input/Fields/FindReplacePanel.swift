@@ -368,9 +368,9 @@ public struct FindReplacePanel: View {
         return HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
             SearchField(LocalizedStringResource("Find", bundle: .module), text: $query.pattern, clearsOnEscape: false).fieldValidation(validation).focused($isFindFocused).onAppear {
                 isFindFocused = true
-            }.onKeyPress(.return, phases: [.down, .repeat]) { press in
+            }.onFieldKey([.return]) { press in
                 query.step(by: press.modifiers.contains(.shift) ? -1 : 1)
-                return .handled
+                return true
             }
             summary.font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors[validation.traits.role ?? .secondary]).frame(minWidth: metrics.summaryMinWidth, alignment: .trailing)
                 .accessibilityLabel(Text("Match count", bundle: .module)).accessibilityValue(Text(verbatim: announcement))

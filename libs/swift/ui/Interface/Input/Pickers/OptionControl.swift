@@ -71,6 +71,16 @@ public enum OptionSelection<ID: Hashable & Sendable>: ~Sendable {
         }
     }
 
+    func start(in eligible: [ID]) -> ID? { eligible.first(where: isSelected) ?? eligible.first }
+
+    func choose(_ id: ID) {
+        switch self {
+        case .single(let binding): binding.wrappedValue = id
+        case .optional(let binding): binding.wrappedValue = id
+        case .multiple: toggle(id)
+        }
+    }
+
     func clear() {
         switch self {
         case .single: break
@@ -218,7 +228,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
             }
         }.onChange(of: dropdown) { _, state in
             switch state {
-            case .open: break
+            case .open: highlightedID = highlightedID ?? start(query: draft ?? "")
             case .closed, .returningFocus:
                 draft = nil
                 highlightedID = nil
@@ -340,8 +350,8 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                     case .open: activateHighlighted(query: draft ?? "", dismiss: true)
                     case .closed, .returningFocus: dropdown = .open
                     }
-                }.onExitCommand(perform: dropdown == .open ? { dropdown = .returningFocus } : nil).onKeyPress(keys: [.upArrow, .downArrow, .delete], phases: [.down, .repeat]) { press in
-                    listKey(press, query: draft ?? "", opens: true)
+                }.onExitCommand(perform: dropdown == .open ? { dropdown = .returningFocus } : nil).onListStep { stepHighlight(by: $0, query: draft ?? "", opens: true) }.onFieldKey([.backspace]) { _ in
+                    draft?.isEmpty != false && removeLastToken()
                 }
                 FieldClearButton(LocalizedStringResource("Clear search", bundle: .module), isVisible: draft?.isEmpty == false) {
                     text.wrappedValue = ""
@@ -367,12 +377,13 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
             searchable
             ? SearchField(text: query).environment(\.fieldChrome, .inset).focused($searchFocused).onAppear { searchFocused = dismiss }.onSubmit {
                 activateHighlighted(query: query.wrappedValue, dismiss: dismiss)
-            }.onKeyPress(keys: [.upArrow, .downArrow, .delete], phases: [.down, .repeat]) { press in listKey(press, query: query.wrappedValue, opens: false) } : nil
+            }.onListStep { stepHighlight(by: $0, query: query.wrappedValue, opens: false) }.onFieldKey([.backspace]) { _ in query.wrappedValue.isEmpty && removeLastToken() } : nil
 
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             search
             showsTokens ? tokenStrip : nil
 
+            matches?.isEmpty == true ? ContentUnavailableView.search(text: query.wrappedValue) : nil
             ListBox(matches.map { Outline($0) } ?? hierarchy, highlighted: $highlightedID, expanded: $expanded, canActivate: canActivate, activate: { activate($0.id, dismiss: dismiss) }) {
                 item, isHighlighted in
                 CollectionRow(Text(item.title), subtitle: item.subtitle.map { Text($0) }, isSelected: selected.contains(item.id), isHighlighted: isHighlighted) {
@@ -450,17 +461,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         return candidates.compactMap { canActivate($0) ? $0.id : nil }
     }
 
-    private func listKey(_ press: KeyPress, query: String, opens: Bool) -> KeyPress.Result {
-        let handled =
-            switch press.key {
-            case .delete: query.isEmpty && removeLastToken()
-            case .upArrow, .downArrow: press.modifiers.isEmpty && stepHighlight(offset: press.key == .upArrow ? -1 : 1, query: query, opens: opens)
-            default: false
-            }
-        return handled ? .handled : .ignored
-    }
-
-    private func stepHighlight(offset: Int, query: String, opens: Bool) -> Bool {
+    private func stepHighlight(by offset: Int, query: String, opens: Bool) -> Bool {
         RovingFocus.step(in: isEnabled ? eligibleIDs(query: query) : [], current: highlightedID, offset: offset).map { next in
             highlightedID = next
             dropdown = opens ? .open : dropdown
@@ -469,11 +470,13 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
     }
 
     private func activateHighlighted(query: String, dismiss: Bool) {
+        let highlighted = highlightedID.flatMap { eligibleIDs(query: query).contains($0) ? $0 : nil }
+        activate(highlighted ?? start(query: query), dismiss: dismiss, with: selection.choose)
+    }
+
+    private func start(query: String) -> ID? {
         let eligible = eligibleIDs(query: query)
-        switch highlightedID.flatMap({ eligible.contains($0) ? $0 : nil }) ?? eligible.first {
-        case let target?: activate(target, dismiss: dismiss)
-        case nil: break
-        }
+        return query.isEmpty ? selection.start(in: eligible) : eligible.first
     }
 
     private func bulkOptionIDs(matching matches: [OptionItem<ID>]?) -> [ID] {
@@ -488,10 +491,10 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
 
     private func canActivate(_ item: OptionItem<ID>) -> Bool { isEnabled && isAvailable(item) && selection.canSelect(item.id) }
 
-    private func activate(_ id: ID, dismiss: Bool = false, transaction: Transaction = .init()) {
-        switch hierarchy[id] {
+    private func activate(_ id: ID?, dismiss: Bool = false, transaction: Transaction = .init(), with select: ((ID) -> Void)? = nil) {
+        switch id.flatMap({ hierarchy[$0] }) {
         case let row? where canActivate(row.item):
-            selection.toggle(id, transaction: transaction)
+            (select ?? { selection.toggle($0, transaction: transaction) })(row.id)
             switch (dropdown, selection) {
             case (.open, .single) where dismiss, (.open, .optional) where dismiss: dropdown = .returningFocus
             default: break

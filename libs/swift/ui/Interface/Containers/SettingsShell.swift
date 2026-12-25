@@ -193,17 +193,10 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 
         return VStack(alignment: .leading, spacing: theme.spacing.sm) {
             isSearchable
-                ? SearchField(text: $query).onSubmit { visit(highlightedID ?? fallback, from: activeID) }.onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                    let offset: Int? =
-                        switch (press.key, press.heldModifiers.isEmpty) {
-                        case (.upArrow, true): -1
-                        case (.downArrow, true): 1
-                        default: nil
-                        }
-                    return offset.flatMap { RovingFocus.step(in: ids, current: highlightedID ?? fallback, offset: $0, boundary: .clamp) }.map { next in
-                        highlighted = next
-                        return .handled
-                    } ?? .ignored
+                ? SearchField(text: $query).onSubmit { visit(highlightedID ?? fallback, from: activeID) }.onListStep { offset in
+                    let next = RovingFocus.step(in: ids, current: highlightedID ?? fallback, offset: offset)
+                    highlighted = next ?? highlighted
+                    return next != nil
                 }.padding([.horizontal, .top], theme.spacing.sm) : nil
 
             List(selection: Binding(get: { current }, set: { visit($0, from: activeID) })) {

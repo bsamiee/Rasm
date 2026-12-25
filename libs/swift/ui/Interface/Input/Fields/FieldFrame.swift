@@ -1,3 +1,4 @@
+internal import AppKit
 public import CoreFoundation
 public import Foundation
 internal import MemberwiseInit
@@ -130,10 +131,28 @@ struct FieldClearButton: View {
 
 extension EnvironmentValues { @Entry public var fieldChrome: FieldChrome = .glass }
 
+extension KeyEquivalent {
+    static let backspace = Self("\u{7F}")
+
+    func listOffset(with modifiers: EventModifiers) -> Int? {
+        switch (self, modifiers.isDisjoint(with: [.shift, .control, .option, .command])) {
+        case (.upArrow, true): -1
+        case (.downArrow, true): 1
+        default: nil
+        }
+    }
+}
+
 extension TextFieldStyle where Self == FramedTextFieldStyle { public static var framed: Self { Self() } }
 
 extension View {
     public nonisolated func fieldFrame(_ chrome: FieldChrome? = nil, isActive: Bool = false, pointerStyle: PointerStyle? = .horizontalText) -> some View {
         modifier(FieldFrame(chrome: chrome, isActive: isActive, pointerStyle: pointerStyle))
     }
+
+    func onFieldKey(_ keys: Set<KeyEquivalent>, perform: @escaping (KeyPress) -> Bool) -> some View {
+        onKeyPress(keys: keys, phases: [.down, .repeat]) { press in NSTextInputContext.current?.client.hasMarkedText() != true && perform(press) ? .handled : .ignored }
+    }
+
+    func onListStep(_ step: @escaping (Int) -> Bool) -> some View { onFieldKey([.upArrow, .downArrow]) { press in press.key.listOffset(with: press.modifiers).map(step) == true } }
 }

@@ -146,12 +146,11 @@ struct CommandPaletteView: View {
     private func activeHighlight(in order: [CommandID], eligible: Set<CommandID>) -> CommandID? { highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? order.first }
 
     private func searchField(eligible: [CommandID], active: CommandID?) -> some View {
-        SearchField(configuration.placeholder, text: $query).font(theme.typography.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit { active.map(onSelect) }.onKeyPress(
-            keys: [.upArrow, .downArrow], phases: [.down, .repeat]
-        ) { press in
-            let next = press.heldModifiers.isEmpty ? RovingFocus.step(in: eligible, current: highlightedID, offset: press.key == .upArrow ? -1 : 1) : nil
+        SearchField(configuration.placeholder, text: $query).font(theme.typography.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit { active.map(onSelect) }.onListStep {
+            offset in
+            let next = RovingFocus.step(in: eligible, current: highlightedID, offset: offset)
             highlightedID = next ?? highlightedID
-            return next == nil ? .ignored : .handled
+            return next != nil
         }
     }
 }
