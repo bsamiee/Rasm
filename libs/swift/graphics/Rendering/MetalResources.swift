@@ -4,7 +4,7 @@ internal import ImagingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTL4RenderPassDescriptor {
-    package static func color(
+    public static func color(
         _ target: any MTLTexture, load: MTLLoadAction, clear: MTLClearColor = MTLClearColorMake(0, 0, 0, 0), resolvingTo resolve: (any MTLTexture)? = nil
     ) -> sending MTL4RenderPassDescriptor {
         let descriptor = MTL4RenderPassDescriptor()

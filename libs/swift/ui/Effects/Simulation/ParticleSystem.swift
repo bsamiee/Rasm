@@ -407,15 +407,13 @@ extension ParticleSystem {
         let sprites = try sprites(in: context, session: session, into: graph)
         let look = shape.fragment
         let slices = UInt32(sprites?.arrayLength ?? 1)
-        let paint = Pass.render(
-            descriptor: .color(target, load: source == nil ? .clear : .load), label: "Effects.Particles",
-            [
-                .draw(
-                    .functions(vertex: Self.functions.vertex, fragment: look.name, library: .bundle(EffectLibrary.bundle), blendModes: [look.blend]),
-                    .primitives(.triangleStrip, vertexCount: 4, instances: slots),
-                    vertexBindings: Pass.bindings(buffers: [.buffer(particles), .array(looks.flights), .value(extent), .array(looks.stops), .array(looks.ramps), .value(slices)]),
-                    fragmentBindings: sprites.map { sprites in Pass.bindings([sprites], buffers: [.value(isTinted ? UInt32(1) : 0)]) } ?? [:])
-            ])
+        let paint = Pass.render(into: target, load: source == nil ? .clear : .load, label: "Effects.Particles") {
+            .draw(
+                .functions(vertex: Self.functions.vertex, fragment: look.name, library: .bundle(EffectLibrary.bundle), blendModes: [look.blend]),
+                .primitives(.triangleStrip, vertexCount: 4, instances: slots),
+                vertexBindings: Pass.bindings(buffers: [.buffer(particles), .array(looks.flights), .value(extent), .array(looks.stops), .array(looks.ramps), .value(slices)]),
+                fragmentBindings: sprites.map { sprites in Pass.bindings([sprites], buffers: [.value(isTinted ? UInt32(1) : 0)]) } ?? [:])
+        }
         try EffectLibrary.encode([ground, paint, isAttachment ? nil : Pass.copy(from: target, to: destination)].compactMap(\.self), into: &graph, label: "Effects.Particles")
     }
 

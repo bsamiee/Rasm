@@ -42,7 +42,7 @@ public struct FlowTrails: Sendable {
             extent: extent, lifetime: SIMD2(lifetime.lowerBound, lifetime.upperBound), seed: seed, encoding: picture.map { $0.space.stored(in: $0.texture.pixelFormat).displayEncoding } ?? .linearSRGB)
         let spawn = EffectLibrary.pass(
             "flow_trails_seed", textures: [picture?.texture], buffers: [.buffer(particles), .value(emission), .value(scatter)], grid: .threads(RasterVisualization.grid(count)))
-        let clear = Pass.render(descriptor: .color(first, load: .clear), label: "FlowTrails.Clear", [])
+        let clear = Pass.render(into: first, label: "FlowTrails.Clear")
         return (
             Self(texture: first, count: count, starts: starts, writing: second, particles: (particles, updating), emission: emission, picture: picture?.texture, frame: 0, elapsed: 0), [spawn, clear]
         )
@@ -84,7 +84,10 @@ public struct FlowTrails: Sendable {
                             .array(ramp.stops, accesses: []), .value(ramp.count), .value(SIMD2(ageFalloff.isFinite ? max(0, ageFalloff) : 1, feather.isFinite ? max(0, feather) : 1))
                         ]), fragmentBindings: [.buffer(0): .value(deposits)])
                 ] : []
-            let paint = Pass.render(descriptor: .color(writing, load: .dontCare), label: "FlowTrails", [fade] + trails)
+            let paint = Pass.render(into: writing, load: .dontCare, label: "FlowTrails") {
+                fade
+                trails
+            }
             let next = Self(
                 texture: writing, count: count, starts: starts, writing: texture, particles: (particles.writing, particles.reading), emission: emission, picture: picture, frame: tick, elapsed: elapsed
             )

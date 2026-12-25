@@ -48,10 +48,13 @@ internal import simd
         let conversion = try colorRecord(color, from: source, to: target)
         let corners = placement.map { area in SIMD4<Float>(Float(2 * area.minX - 1), Float(1 - 2 * area.minY), Float(2 * area.maxX - 1), Float(1 - 2 * area.maxY)) }
         try RenderingError.require(corners.map { edges in edges.indices.allSatisfy { edges[$0].isFinite } } ?? true, .region)
-        return Pass(
-            vertex: corners == nil ? "present_vertex" : "present_placed_vertex", fragment: conversion == nil ? "present_fragment" : "present_color_fragment", into: target,
-            vertexCount: corners == nil ? 3 : 6, blend: blend, load: load, library: .rendering, vertexBindings: corners.map { [.buffer(1): .value($0)] } ?? [:],
-            fragmentBindings: Pass.bindings([source], buffers: [.value(try uniforms(for: source)), conversion.map { .value($0) }]))
+        let (vertex, count) = corners == nil ? ("present_vertex", 3) : ("present_placed_vertex", 6)
+        let bindings = Pass.bindings([source], buffers: [.value(try uniforms(for: source)), conversion.map { .value($0) }])
+        return Pass.render(into: target, load: load) {
+            .draw(
+                .functions(vertex: vertex, fragment: conversion == nil ? "present_fragment" : "present_color_fragment", library: .rendering, blendModes: [blend]),
+                .primitives(.triangle, vertexCount: count), vertexBindings: corners.map { [.buffer(1): .value($0)] } ?? [:], fragmentBindings: bindings)
+        }
     }
 
     public func projected(
@@ -78,9 +81,12 @@ internal import simd
         record.presentation = try uniforms(for: source)
         let fragment = "present_projected_\(cuts.isEmpty ? "" : "clipped_")\(conversion == nil ? "fragment" : "color_fragment")"
         let fragmentBindings = Pass.bindings([source], buffers: [nil, conversion.map { .value($0) }]).merging(cuts) { _, cut in cut }
-        return Pass(
-            vertex: "present_projected_vertex", fragment: fragment, into: target, vertexCount: 6 * Int(grid.columns) * Int(grid.rows), blend: blend, load: load, library: .rendering,
-            vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: fragmentBindings, sharedBindings: [.buffer(0): .value(record)])
+        return Pass.render(into: target, load: load) {
+            .draw(
+                .functions(vertex: "present_projected_vertex", fragment: fragment, library: .rendering, blendModes: [blend]),
+                .primitives(.triangle, vertexCount: 6 * Int(grid.columns) * Int(grid.rows)), vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: fragmentBindings,
+                sharedBindings: [.buffer(0): .value(record)])
+        }
     }
 
     private static func cuts(_ planes: [SIMD4<Float>], through worldToClip: PackedFloat4x4) throws(RenderingError) -> [Pass.Binding: Pass.Argument] {

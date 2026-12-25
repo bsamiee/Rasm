@@ -79,8 +79,7 @@ extension HUDPipelineRegistry.Entry {
         let shader = HUDShaderPass.focusBorder(style: .rotatingGradient, glowEnabled: false)
         func pipeline(_ constants: FunctionConstants) async throws -> any MTLRenderPipelineState {
             try await library.pipeline(
-                for: RenderRequest(
-                    .vertex(shader.entryPoints.vertex), fragment: shader.entryPoints.fragment, attachments: [.init(.rgba8Unorm, blend: .premultipliedAlpha)], constants: constants))
+                for: RenderRequest(.vertex(shader.entryPoints.vertex), fragment: shader.entryPoints.fragment, attachments: [.init(.rgba8Unorm, blend: .premultipliedAlpha)], constants: constants))
         }
         let ordered = try await pipeline(shader.functionConstants)
         let reversed = try await pipeline(FunctionConstants([1: .bool(false), 0: .uint32(FocusBorderStyle.rotatingGradient.shaderValue.rawValue)]))

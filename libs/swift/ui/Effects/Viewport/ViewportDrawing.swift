@@ -63,7 +63,7 @@ extension ViewportGeometryBuffer where Element == ViewportLineSegment {
             .viewport("viewport_draft_vertex", "viewport_draft_fragment", constants: [0: .bool(positions != nil), 1: .bool(pencil != nil)]),
             .primitives(.triangleStrip, vertexCount: 4, instances: count * strokes), vertexBindings: [.buffer(1): .buffer(buffer)],
             fragmentBindings: positions.map { [.texture(0): .texture($0)] } ?? [:], sharedBindings: [.buffer(0): .value(settings)])
-        return .render(descriptor: .color(target, load: load), label: "Viewport.Drafting", [lines])
+        return .render(into: target, load: load, label: "Viewport.Drafting") { lines }
     }
 }
 
@@ -96,10 +96,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
         let fill = Pass.RenderCommand.draw(
             .viewport("viewport_fullscreen_vertex", "viewport_section_cap"), .primitives(.triangle, vertexCount: 3),
             fragmentBindings: [.buffer(0): settings, .texture(0): .texture(winding), .texture(1): .texture(positions)])
-        return [
-            .render(descriptor: .color(winding, load: .clear), label: "Viewport.Section.Winding", [crossings]),
-            .render(descriptor: .color(target, load: load), label: "Viewport.Section.Fill", [fill])
-        ]
+        return [.render(into: winding, label: "Viewport.Section.Winding") { crossings }, .render(into: target, load: load, label: "Viewport.Section.Fill") { fill }]
     }
 
     public func xray(
@@ -108,8 +105,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
     ) throws(RenderingError) -> Pass {
         try validate(over: positions, into: target)
         let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
-        descriptor.colorAttachments[1].texture = try target.device.texture(
-            .viewportPlane(like: target, format: .rgba32Float, usage: .renderTarget, storage: .memoryless), label: "Viewport.Density")
+        descriptor.colorAttachments[1].texture = try target.device.texture(.viewportPlane(like: target, format: .rgba32Float, usage: .renderTarget, storage: .memoryless), label: "Viewport.Density")
         descriptor.colorAttachments[1].loadAction = .clear
         descriptor.colorAttachments[1].storeAction = .dontCare
         let style = SIMD4(max(0, density), max(0.01, rimExponent), min(max(0, minimumDensity), 1), min(max(0, focus?.othersDensity ?? 1), 1))
@@ -119,7 +115,10 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
             vertexBindings: [.buffer(1): .buffer(buffer)], fragmentBindings: [.texture(0): .texture(positions)], sharedBindings: [.buffer(0): .value(settings)])
         let resolve = Pass.RenderCommand.draw(
             .viewport("viewport_fullscreen_vertex", "viewport_xray_resolve", blends: [.premultipliedAlpha, .additive], masks: [.all, []]), .primitives(.triangle, vertexCount: 3))
-        return .render(descriptor: descriptor, label: "Viewport.Xray", [accumulate, resolve])
+        return .render(descriptor: descriptor, label: "Viewport.Xray") {
+            accumulate
+            resolve
+        }
     }
 
     public func layeredTransparency(
@@ -129,8 +128,8 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
         try validate(over: positions, into: target)
         let settings = Pass.Argument.value(
             GlassLayersRecord(
-                camera: camera.uniforms, tint: tint, depthBias: max(0, depthBias), tailDepthFalloff: min(max(0, tailDepthFalloff), .greatestFiniteMagnitude),
-                tailOpacity: min(max(0, tailOpacity), 1), reserved: 0))
+                camera: camera.uniforms, tint: tint, depthBias: max(0, depthBias), tailDepthFalloff: min(max(0, tailDepthFalloff), .greatestFiniteMagnitude), tailOpacity: min(max(0, tailOpacity), 1),
+                reserved: 0))
         let fullscreen = Pass.Draw.primitives(.triangle, vertexCount: 3)
         let layers: [Pass.RenderCommand] = [
             .draw(.viewport("viewport_fullscreen_vertex", "viewport_glass_initialize", blends: [.disabled], masks: [[]]), fullscreen),
@@ -139,7 +138,7 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
                 vertexBindings: [.buffer(1): .buffer(buffer)], fragmentBindings: [.texture(0): .texture(positions)], sharedBindings: [.buffer(0): settings]),
             .draw(.viewport("viewport_fullscreen_vertex", "viewport_glass_resolve"), fullscreen, fragmentBindings: [.buffer(0): settings])
         ]
-        return .render(descriptor: .color(target, load: load), label: "Viewport.Transparency", layers)
+        return .render(into: target, load: load, label: "Viewport.Transparency") { layers }
     }
 
     private func validate(over positions: any MTLTexture, into target: any MTLTexture) throws(RenderingError) {
@@ -151,9 +150,9 @@ extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Pass.RenderShader {
-    static func viewport(
-        _ vertex: String, _ fragment: String, constants: FunctionConstants = [:], blends: [PipelineBlendMode] = [.premultipliedAlpha], masks: [MTLColorWriteMask] = []
-    ) -> Self { .functions(vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle), constants: constants, blendModes: blends, writeMasks: masks) }
+    static func viewport(_ vertex: String, _ fragment: String, constants: FunctionConstants = [:], blends: [PipelineBlendMode] = [.premultipliedAlpha], masks: [MTLColorWriteMask] = []) -> Self {
+        .functions(vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle), constants: constants, blendModes: blends, writeMasks: masks)
+    }
 }
 
 extension MTLTextureDescriptor {

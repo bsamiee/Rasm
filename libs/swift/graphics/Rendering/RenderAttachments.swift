@@ -5,9 +5,11 @@
 struct RenderAttachments: Sendable {
     let colorFormats: [MTLPixelFormat]
     let sampleCount: Int
+    let extent: SIMD2<Int>
+    let visibilityLength: Int
     let usages: [PassResourceUsage]
 
-    init(_ descriptor: MTL4RenderPassDescriptor, device: any MTLDevice, stages: MTLStages = .fragment, rasterization: Pass.Rasterization = .init()) throws(RenderingError) {
+    init(_ descriptor: MTL4RenderPassDescriptor, device: any MTLDevice, stages: MTLStages = .fragment) throws(RenderingError) {
         let attachmentStages: MTLStages = [.fragment, .tile]
         try RenderingError.require(!stages.isEmpty && attachmentStages.isSuperset(of: stages), .encoderStages(attachmentStages))
         let colors: [MTLRenderPassAttachmentDescriptor?] = (0..<maximumColorAttachmentCount).map { descriptor.colorAttachments[$0] }
@@ -52,26 +54,14 @@ struct RenderAttachments: Sendable {
                 }
             }
         }
-        try Self.validate(rasterization, descriptor: descriptor, attachments: attachments)
+        let sizes = attachments.compactMap { plane in plane.texture.map { SIMD2(max(1, $0.width >> plane.level), max(1, $0.height >> plane.level)) } }
+        extent = SIMD2(
+            descriptor.renderTargetWidth > 0 ? descriptor.renderTargetWidth : sizes.map(\.x).min() ?? 0, descriptor.renderTargetHeight > 0 ? descriptor.renderTargetHeight : sizes.map(\.y).min() ?? 0)
+        visibilityLength = descriptor.visibilityResultBuffer?.length ?? 0
         let visibility = descriptor.visibilityResultBuffer.map { buffer in
             let access: ResourceAccess = descriptor.visibilityResultType == .accumulate ? .readWrite(stages: .fragment) : .write(stages: .fragment)
             return PassResourceUsage(resource: buffer, access: access)
         }
         usages = outputs.flatMap(\.self) + (visibility.map { [$0] } ?? [])
-    }
-
-    private static func validate(_ state: Pass.Rasterization, descriptor: MTL4RenderPassDescriptor, attachments: [MTLRenderPassAttachmentDescriptor]) throws(RenderingError) {
-        _ = try state.viewport.map { viewport throws(RenderingError) in
-            try RenderingError.require(
-                [viewport.originX, viewport.originY, viewport.width, viewport.height].allSatisfy(\.isFinite) && viewport.width > 0 && viewport.height > 0 && (0...1).contains(viewport.znear)
-                    && (0...1).contains(viewport.zfar), .region)
-        }
-        _ = try state.scissor.map { clip throws(RenderingError) in
-            let limits = attachments.compactMap { plane in plane.texture.map { SIMD2(max(1, $0.width >> plane.level), max(1, $0.height >> plane.level)) } }
-            let width = descriptor.renderTargetWidth > 0 ? descriptor.renderTargetWidth : limits.lazy.map(\.x).min() ?? 0
-            let height = descriptor.renderTargetHeight > 0 ? descriptor.renderTargetHeight : limits.lazy.map(\.y).min() ?? 0
-            try RenderingError.require(
-                (0..<width).contains(clip.x) && (0..<height).contains(clip.y) && (1...(width - clip.x)).contains(clip.width) && (1...(height - clip.y)).contains(clip.height), .region)
-        }
     }
 }

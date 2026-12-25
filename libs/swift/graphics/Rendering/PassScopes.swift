@@ -41,14 +41,6 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
         encoder.setDepthStencilState(state)
     }
 
-    public func configure(_ state: Pass.Rasterization) {
-        _ = state.viewport.map(encoder.setViewport)
-        _ = state.scissor.map(encoder.setScissorRect)
-        _ = state.cullMode.map(encoder.setCullMode)
-        _ = state.frontFacing.map(encoder.setFrontFacing)
-        _ = state.triangleFill.map(encoder.setTriangleFillMode)
-    }
-
     public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?, atStages stages: MTLRenderStages) {
         _ = table.map { residency.retain(table: $0) }
         encoder.setArgumentTable(table, stages: stages)

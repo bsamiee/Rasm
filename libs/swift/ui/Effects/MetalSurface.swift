@@ -138,7 +138,7 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
 extension MetalSurface where State == EmptySurfaceState {
     public init(
         bundle: ShaderBundle? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .update,
-        @PassBuilder passes: @escaping @MainActor @Sendable (Frame) throws(RenderingError) -> [Pass]
+        @ListBuilder<Pass> passes: @escaping @MainActor @Sendable (Frame) throws(RenderingError) -> [Pass]
     ) {
         let program: MetalSurfaceProgram<State> = .main(.passes(bundle: bundle) { frame, _, _, _ throws(RenderingError) in try passes(frame) })
         self.init(MetalSurfaceContent(program: program, cadence: cadence, invalidation: invalidation), configuration: configuration)

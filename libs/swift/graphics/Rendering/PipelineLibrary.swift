@@ -282,8 +282,7 @@ public actor PipelineLibrary {
             descriptor.supportBinaryLinking = true
             dynamicLinking = try await Self.makeDynamicLinkingDescriptor(functionNames: functions, library: library, compiler: compiler, lookupArchives: archives)
         }
-        return try await Self.compileCompute(
-            compiler: compiler, descriptor: descriptor, taskOptions: Self.makeTaskOptions(archives: archives), label: request.function, dynamicLinking: dynamicLinking)
+        return try await Self.compileCompute(compiler: compiler, descriptor: descriptor, taskOptions: Self.makeTaskOptions(archives: archives), label: request.function, dynamicLinking: dynamicLinking)
     }
 
     private nonisolated static func makeDescriptor(_ request: ComputeRequest, library: any MTLLibrary) -> sending MTL4ComputePipelineDescriptor {

@@ -81,9 +81,7 @@ struct SurfaceTick: Sendable {
         (transactionally ? inTransaction : present)()
     }
 
-    func submit(
-        on ring: FrameRing, label: String, validate: () throws(RenderingError) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void
-    ) throws(RenderingError) -> GPUSubmission? {
+    func submit(on ring: FrameRing, label: String, validate: () throws(RenderingError) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission? {
         let nextDrawable = { drawable }
         do throws(RenderingError) {
             return try ring.trySubmit(drawable: nextDrawable, presentation: .manual, label: label) { graph throws(RenderingError) in
@@ -96,8 +94,7 @@ struct SurfaceTick: Sendable {
 
     func clear(on ring: FrameRing, validate: () throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission? {
         let label = "Clear drawable"
-        return try submit(on: ring, label: label, validate: validate) { graph throws(RenderingError) in
-            try graph.renderPass(descriptor: .color(drawable.texture, load: .clear), label: label) { _ in }
+        return try submit(on: ring, label: label, validate: validate) { graph throws(RenderingError) in try graph.renderPass(descriptor: .color(drawable.texture, load: .clear), label: label) { _ in }
         }
     }
 }

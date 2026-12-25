@@ -194,6 +194,7 @@ public struct Pass: Sendable {
         case threadgroups(MTLSize, threadsPerThreadgroup: MTLSize)
         case cooperative(MTLSize, simdgroups: Int)
         case indirect(arguments: any MTLBuffer, offset: Int = 0)
+        case indirectThreadgroups(arguments: any MTLBuffer, offset: Int = 0, threadsPerThreadgroup: MTLSize? = nil)
     }
 
     public enum Draw: Sendable {
@@ -213,7 +214,18 @@ public struct Pass: Sendable {
         case functions(
             vertex: String, fragment: String, library: Library? = nil, constants: FunctionConstants = [:], vertexConstants: FunctionConstants? = nil, blendModes: [PipelineBlendMode] = [],
             writeMasks: [MTLColorWriteMask] = [])
+        case mesh(
+            String, object: String? = nil, fragment: String? = nil, library: Library? = nil, constants: FunctionConstants = [:], blendModes: [PipelineBlendMode] = [],
+            writeMasks: [MTLColorWriteMask] = [])
         case compiled(any MTLRenderPipelineState)
+
+        var label: String {
+            switch self {
+            case .functions(let vertex, let fragment, _, _, _, _, _): "\(vertex)+\(fragment)"
+            case .mesh(let mesh, _, _, _, _, _, _): mesh
+            case .compiled(let pipeline): pipeline.label ?? "Compiled draw"
+            }
+        }
     }
 
     public struct RenderCommand: Sendable {
@@ -222,6 +234,7 @@ public struct Pass: Sendable {
             case object
             case mesh
             case fragment
+            case tile
 
             var stages: (hazards: MTLStages, table: MTLRenderStages) {
                 switch self {
@@ -229,6 +242,7 @@ public struct Pass: Sendable {
                 case .object: (.object, .object)
                 case .mesh: (.mesh, .mesh)
                 case .fragment: (.fragment, .fragment)
+                case .tile: (.tile, .tile)
                 }
             }
 
@@ -238,56 +252,59 @@ public struct Pass: Sendable {
                 case .object: reflection.objectBindings
                 case .mesh: reflection.meshBindings
                 case .fragment: reflection.fragmentBindings
+                case .tile: reflection.tileBindings
                 }
             }
         }
 
         enum Invocation: Sendable {
             case draw(RenderShader, Draw)
-            case mesh(any MTLRenderPipelineState, MeshGrid, meshThreads: MTLSize, objectThreads: MTLSize?)
+            case mesh(RenderShader, MeshGrid, meshThreads: MTLSize, objectThreads: MTLSize?)
+            case tile(String, library: Library?, constants: FunctionConstants, threads: MTLSize?)
         }
 
         let invocation: Invocation
         let stageArguments: [Stage: [Binding: Argument]]
         let sharedArguments: [Binding: Argument]
-        let depthStencil: (any MTLDepthStencilState)?
+        let state: RenderState
+
+        var label: String {
+            switch invocation {
+            case .draw(let shader, _), .mesh(let shader, _, _, _): shader.label
+            case .tile(let function, _, _, _): function
+            }
+        }
 
         public static func draw(
             _ shader: RenderShader, _ geometry: Draw, vertexBindings: [Binding: Argument] = [:], fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:],
-            depthStencil: (any MTLDepthStencilState)? = nil
-        ) -> Self { Self(invocation: .draw(shader, geometry), stageArguments: [.vertex: vertexBindings, .fragment: fragmentBindings], sharedArguments: sharedBindings, depthStencil: depthStencil) }
+            state: RenderState = RenderState()
+        ) -> Self { Self(invocation: .draw(shader, geometry), stageArguments: [.vertex: vertexBindings, .fragment: fragmentBindings], sharedArguments: sharedBindings, state: state) }
 
         public static func mesh(
-            _ pipeline: any MTLRenderPipelineState, _ grid: MeshGrid, meshThreads: MTLSize, objectThreads: MTLSize? = nil, objectBindings: [Binding: Argument] = [:],
-            meshBindings: [Binding: Argument] = [:], fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:], depthStencil: (any MTLDepthStencilState)? = nil
+            _ shader: RenderShader, _ grid: MeshGrid, meshThreads: MTLSize, objectThreads: MTLSize? = nil, objectBindings: [Binding: Argument] = [:], meshBindings: [Binding: Argument] = [:],
+            fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:], state: RenderState = RenderState()
         ) -> Self {
             Self(
-                invocation: .mesh(pipeline, grid, meshThreads: meshThreads, objectThreads: objectThreads), stageArguments: [.object: objectBindings, .mesh: meshBindings, .fragment: fragmentBindings],
-                sharedArguments: sharedBindings, depthStencil: depthStencil)
+                invocation: .mesh(shader, grid, meshThreads: meshThreads, objectThreads: objectThreads), stageArguments: [.object: objectBindings, .mesh: meshBindings, .fragment: fragmentBindings],
+                sharedArguments: sharedBindings, state: state)
         }
-    }
 
-    @MemberwiseInit(.public) public struct Rasterization: Sendable {
-        public var viewport: MTLViewport? = nil
-        public var scissor: MTLScissorRect? = nil
-        public var cullMode: MTLCullMode? = nil
-        public var frontFacing: MTLWinding? = nil
-        public var triangleFill: MTLTriangleFillMode? = nil
+        public static func tile(
+            _ function: String, bindings: [Binding: Argument] = [:], library: Library? = nil, constants: FunctionConstants = [:], threads: MTLSize? = nil, state: RenderState = RenderState()
+        ) -> Self { Self(invocation: .tile(function, library: library, constants: constants, threads: threads), stageArguments: [.tile: bindings], sharedArguments: [:], state: state) }
     }
 
     final class Render: Sendable {
         let descriptor: Mutex<MTL4RenderPassDescriptor>
         let label: String
-        let rasterization: Rasterization
 
-        init(descriptor: sending MTL4RenderPassDescriptor, label: String, rasterization: Rasterization) {
+        init(descriptor: sending MTL4RenderPassDescriptor, label: String) {
             self.descriptor = Mutex(descriptor)
             self.label = label
-            self.rasterization = rasterization
         }
 
         func attachments(on device: any MTLDevice) throws(RenderingError) -> RenderAttachments {
-            try descriptor.withLock { descriptor throws(RenderingError) in try RenderAttachments(descriptor, device: device, rasterization: rasterization) }
+            try descriptor.withLock { descriptor throws(RenderingError) in try RenderAttachments(descriptor, device: device) }
         }
     }
 
@@ -318,32 +335,18 @@ public struct Pass: Sendable {
 
     public init(pipeline: any MTLComputePipelineState, bindings: [Binding: Argument] = [:], grid: Grid? = nil) { operation = .compute(.compiled(pipeline), bindings, grid: grid) }
 
-    public init(
-        vertex: String, fragment: String, into target: any MTLTexture, vertexCount: Int, resolvingTo resolveTarget: (any MTLTexture)? = nil, primitive: MTLPrimitiveType = .triangle,
-        instances: Int = 1, blend: PipelineBlendMode = .disabled, load: MTLLoadAction = .clear, clear: MTLClearColor = MTLClearColorMake(0, 0, 0, 0), library: Library? = nil,
-        constants: FunctionConstants = [:], vertexBindings: [Binding: Argument] = [:], fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:],
-        rasterization: Rasterization = .init()
-    ) {
-        let command = RenderCommand.draw(
-            .functions(vertex: vertex, fragment: fragment, library: library, constants: constants, blendModes: [blend]), .primitives(primitive, vertexCount: vertexCount, instances: instances),
-            vertexBindings: vertexBindings, fragmentBindings: fragmentBindings, sharedBindings: sharedBindings)
-        self = .render(descriptor: .color(target, load: load, clear: clear, resolvingTo: resolveTarget), label: "\(vertex)+\(fragment)", [command], rasterization: rasterization)
-    }
-
     private init(_ operation: Operation) { self.operation = operation }
 
-    public static func render(descriptor: sending MTL4RenderPassDescriptor, label: String, _ commands: [RenderCommand], rasterization: Rasterization = .init()) -> Self {
-        Self(.render(Render(descriptor: descriptor, label: label, rasterization: rasterization), commands))
+    public static func render(
+        into target: any MTLTexture, load: MTLLoadAction = .clear, clear: MTLClearColor = MTLClearColorMake(0, 0, 0, 0), resolvingTo resolve: (any MTLTexture)? = nil, label: String? = nil,
+        @ListBuilder<RenderCommand> _ commands: () -> [RenderCommand] = { [] }
+    ) -> Self {
+        let commands = commands()
+        return render(descriptor: .color(target, load: load, clear: clear, resolvingTo: resolve), label: label ?? commands.first?.label ?? "Render", { commands })
     }
 
-    public static func mesh(
-        _ pipeline: any MTLRenderPipelineState, into target: any MTLTexture, threadgroups: MTLSize, meshThreads: MTLSize, objectThreads: MTLSize? = nil, load: MTLLoadAction = .clear,
-        objectBindings: [Binding: Argument] = [:], meshBindings: [Binding: Argument] = [:], fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:]
-    ) -> Self {
-        let command = RenderCommand.mesh(
-            pipeline, .threadgroups(threadgroups), meshThreads: meshThreads, objectThreads: objectThreads, objectBindings: objectBindings, meshBindings: meshBindings,
-            fragmentBindings: fragmentBindings, sharedBindings: sharedBindings)
-        return .render(descriptor: .color(target, load: load), label: pipeline.label ?? "Mesh draw", [command])
+    public static func render(descriptor: sending MTL4RenderPassDescriptor, label: String, @ListBuilder<RenderCommand> _ commands: () -> [RenderCommand] = { [] }) -> Self {
+        Self(.render(Render(descriptor: descriptor, label: label), commands()))
     }
 
     public static func copy(from source: any MTLTexture, to target: any MTLTexture) -> Self { Self(.copy(source: source, target: target)) }
@@ -405,9 +408,7 @@ public struct Pass: Sendable {
                 .render(
                     render,
                     commands.map { command in
-                        RenderCommand(
-                            invocation: command.invocation, stageArguments: command.stageArguments.mapValues(bound), sharedArguments: bound(command.sharedArguments), depthStencil: command.depthStencil
-                        )
+                        RenderCommand(invocation: command.invocation, stageArguments: command.stageArguments.mapValues(bound), sharedArguments: bound(command.sharedArguments), state: command.state)
                     }))
         case .fillTransient(let transient, let value): buffers[ObjectIdentifier(transient)].map { buffer in Self(.fill(buffer: buffer, range: 0..<transient.bytes, value: value)) } ?? self
         default: self
@@ -433,13 +434,13 @@ public struct Pass: Sendable {
     }
 }
 
-@resultBuilder public enum PassBuilder: Sendable {
-    public static func buildExpression(_ pass: Pass) -> [Pass] { [pass] }
-    public static func buildExpression(_ passes: [Pass]) -> [Pass] { passes }
-    public static func buildBlock(_ components: [Pass]...) -> [Pass] { components.flatMap(\.self) }
-    public static func buildOptional(_ component: [Pass]?) -> [Pass] { component ?? [] }
-    public static func buildEither(first: [Pass]) -> [Pass] { first }
-    public static func buildEither(second: [Pass]) -> [Pass] { second }
-    public static func buildArray(_ components: [[Pass]]) -> [Pass] { components.flatMap(\.self) }
-    public static func buildLimitedAvailability(_ component: [Pass]) -> [Pass] { component }
+@resultBuilder public enum ListBuilder<Element>: Sendable {
+    public static func buildExpression(_ element: Element) -> [Element] { [element] }
+    public static func buildExpression(_ elements: [Element]) -> [Element] { elements }
+    public static func buildBlock(_ components: [Element]...) -> [Element] { components.flatMap(\.self) }
+    public static func buildOptional(_ component: [Element]?) -> [Element] { component ?? [] }
+    public static func buildEither(first: [Element]) -> [Element] { first }
+    public static func buildEither(second: [Element]) -> [Element] { second }
+    public static func buildArray(_ components: [[Element]]) -> [Element] { components.flatMap(\.self) }
+    public static func buildLimitedAvailability(_ component: [Element]) -> [Element] { component }
 }

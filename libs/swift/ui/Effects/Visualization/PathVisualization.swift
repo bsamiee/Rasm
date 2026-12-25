@@ -128,7 +128,7 @@ public enum PathVisualization: Sendable {
         let active = tracks.filter { track in !track.geometry.vertices.isEmpty && track.geometry.length.isFinite }
         let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
         switch active.first {
-        case nil: return .render(descriptor: descriptor, label: "Strokes", [])
+        case nil: return .render(descriptor: descriptor, label: "Strokes")
         case .some: ()
         }
         let points = active.map(\.geometry.vertices)
@@ -151,6 +151,6 @@ public enum PathVisualization: Sendable {
             .primitives(.triangleStrip, vertexCount: 4, instances: pieces.count),
             vertexBindings: [.buffer(1): .value(RasterVisualization.extent(target)), .buffer(3): .buffer(try target.device.buffer(copying: pieces.span, label: "StrokePieces"))],
             fragmentBindings: substrate.map { [.texture(0): .texture($0.height), .buffer(3): $0.bounds, .buffer(4): $0.scale] } ?? [:], sharedBindings: [.buffer(0): paths, .buffer(2): vertices])
-        return .render(descriptor: descriptor, label: "Strokes", [draw])
+        return .render(descriptor: descriptor, label: "Strokes") { draw }
     }
 }

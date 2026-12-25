@@ -139,12 +139,12 @@ public struct ShardTransition: Equatable, Sendable {
         let constants: FunctionConstants = [0: .bool(!library.device.supports32BitFloatFiltering)]
         let pipeline = try await library.pipeline(
             for: RenderRequest(
-                .vertex("transition_shard_vertex"), fragment: "transition_shard_fragment",
-                attachments: [.init(pixelFormat, writeMask: []), .init(Prepared.workingFormat, blend: .premultipliedAlpha)], constants: constants))
+                .vertex("transition_shard_vertex"), fragment: "transition_shard_fragment", attachments: [.init(pixelFormat, writeMask: []), .init(Prepared.workingFormat, blend: .premultipliedAlpha)],
+                constants: constants))
         let resolvePipeline = try await library.pipeline(
             for: RenderRequest(
-                .vertex("transition_shard_resolve_vertex"), fragment: "transition_shard_resolve", attachments: [.init(pixelFormat), .init(Prepared.workingFormat, writeMask: [])],
-                constants: constants))
+                .vertex("transition_shard_resolve_vertex"), fragment: "transition_shard_resolve", attachments: [.init(pixelFormat), .init(Prepared.workingFormat, writeMask: [])], constants: constants)
+        )
         let buffer = try library.device.buffer(copying: mesh.span)
         return Prepared(settings: self, pipeline: pipeline, resolvePipeline: resolvePipeline, pixelFormat: pixelFormat, vertices: buffer, vertexCount: mesh.count)
     }

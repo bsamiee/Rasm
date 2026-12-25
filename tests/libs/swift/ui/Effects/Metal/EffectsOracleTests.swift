@@ -52,8 +52,8 @@ struct EffectsOracleTests {
             .init(normalizedRegion: try .init(minimum: .zero, extent: half), color: SIMD4(1, 0, 0, 1)),
             .init(normalizedRegion: try .init(minimum: SIMD2(0.5, 0), extent: half), color: SIMD4(0, 1, 0, 1))
         ]
-        let rasterization = Pass.Rasterization(scissor: MTLScissorRect(x: 2, y: 1, width: chart.width - 4, height: chart.height - 2))
-        let draw = try ChartVisualization.treemap(nodes, into: chart, height: 0, attenuation: 1, light: SIMD3(0, 0, 1), load: .clear, rasterization: rasterization)
+        let state = RenderState(scissors: [MTLScissorRect(x: 2, y: 1, width: chart.width - 4, height: chart.height - 2)])
+        let draw = try ChartVisualization.treemap(nodes, into: chart, height: 0, attenuation: 1, light: SIMD3(0, 0, 1), load: .clear, state: state)
         let present = try ImagePresentation().pass(chart, into: output)
         _ = try await renderer.run([draw, present])
         expectNoDifference(try output.raster(.rgba8)[3, 3], SIMD4<UInt8>(255, 0, 0, 255))
@@ -242,8 +242,7 @@ struct EffectsOracleTests {
         let effect = ColorGradeEffect.blend(color: .black, opacity: 1).limited(least: 0.25)
         let coverage = Coverage.Raster(mask, pixelExtent: CGRect(x: 1, y: 0, width: 2, height: 1))
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try effect.encode(
-                source: source, image: nil, coverage: coverage, destination: output, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+            try effect.encode(source: source, image: nil, coverage: coverage, destination: output, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
         }
         _ = try await ticket.completion()
         let light = try output.raster(.rgba32).values.map(\.x)

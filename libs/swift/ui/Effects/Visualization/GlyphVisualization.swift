@@ -547,9 +547,11 @@ public enum GlyphVisualization: Sendable {
             .buffer(try device.buffer(copying: colors.span, label: "GlyphAppearance")), .value(SIMD2(UInt32(count), antialiasing.rawValue)), .value(SIMD2(bold, softness)), .value(clipStep),
             .buffer(try device.buffer(copying: active.flatMap { $0.0.bitmap?.pixels ?? [] }.span, label: "GlyphBitmapPixels"))
         ])
-        return Pass(
-            vertex: "glyph_curves_vertex", fragment: "glyph_curves_fragment", into: target, vertexCount: 4, primitive: .triangleStrip, instances: active.count, blend: .premultipliedAlpha, load: load,
-            library: .bundle(EffectLibrary.bundle), sharedBindings: arguments)
+        return Pass.render(into: target, load: load) {
+            .draw(
+                .functions(vertex: "glyph_curves_vertex", fragment: "glyph_curves_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
+                .primitives(.triangleStrip, vertexCount: 4, instances: active.count), sharedBindings: arguments)
+        }
     }
 
     fileprivate static func geometry<Curve>(_ outlines: [[Curve]], uniforms: (Curve) -> [SIMD4<Float>]) throws(RenderingError) -> (spans: [SIMD2<UInt32>], curves: [SIMD4<Float>]) {

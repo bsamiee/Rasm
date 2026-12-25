@@ -37,7 +37,7 @@ public struct SeriesSamples: Sendable {
         let requested = range ?? 0..<count
         try RenderingError.require(requested.lowerBound >= 0 && requested.upperBound <= count, .parameters)
         return switch requested.isEmpty {
-        case true: load == .load ? [] : [Pass.render(descriptor: .color(target, load: load), label: "Empty series", [])]
+        case true: load == .load ? [] : [Pass.render(into: target, load: load, label: "Empty series")]
         case false:
             try { () throws(RenderingError) in
                 let bucketSize: UInt32 =
@@ -132,9 +132,11 @@ public enum ChartVisualization: Sendable {
         let bounds = try values.axis()
         let uniforms = SeriesStyleRecord(viewport: SIMD4(extent.x, extent.y, bounds.x, bounds.y), style: SIMD4(width * 0.5, baseline, RasterVisualization.unit(fillOpacity), 0), line: color)
         return try samples.plot(range, into: target, load: load) { columns, count throws(RenderingError) in
-            Pass(
-                vertex: "viewport_fullscreen_vertex", fragment: "series_line", into: target, vertexCount: 3, primitive: .triangle, blend: .premultipliedAlpha, load: load,
-                library: .bundle(EffectLibrary.bundle), fragmentBindings: Pass.bindings(buffers: [columns, .value(uniforms), .array(fill.stops, accesses: []), .value(SIMD2(count, fill.count))]))
+            Pass.render(into: target, load: load) {
+                .draw(
+                    .functions(vertex: "viewport_fullscreen_vertex", fragment: "series_line", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
+                    .primitives(.triangle, vertexCount: 3), fragmentBindings: Pass.bindings(buffers: [columns, .value(uniforms), .array(fill.stops, accesses: []), .value(SIMD2(count, fill.count))]))
+            }
         }
     }
 
@@ -154,9 +156,11 @@ public enum ChartVisualization: Sendable {
             viewport: SIMD4(extent.x, extent.y, peak, envelope), settings: SIMD4(RasterVisualization.unit(playhead), max(0, gap), width, RasterVisualization.unit(rmsContrast)), played: played,
             remaining: remaining)
         return try samples.plot(range, into: target, load: load, bucketWidth: bar, peak: peak) { columns, count in
-            Pass(
-                vertex: "viewport_fullscreen_vertex", fragment: "waveform_strip", into: target, vertexCount: 3, primitive: .triangle, blend: .premultipliedAlpha, load: load,
-                library: .bundle(EffectLibrary.bundle), fragmentBindings: Pass.bindings(buffers: [columns, .value(uniforms), .value(count)]))
+            Pass.render(into: target, load: load) {
+                .draw(
+                    .functions(vertex: "viewport_fullscreen_vertex", fragment: "waveform_strip", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
+                    .primitives(.triangle, vertexCount: 3), fragmentBindings: Pass.bindings(buffers: [columns, .value(uniforms), .value(count)]))
+            }
         }
     }
 
@@ -186,7 +190,7 @@ public enum ChartVisualization: Sendable {
         try RenderingError.require(
             marks.allSatisfy { mark in mark.radius.isFinite && mark.radius >= 0 && mark.category < palette.count && mark.location.x.isFinite && mark.location.y.isFinite }, .parameters)
         return switch marks.isEmpty {
-        case true: load == .load ? [] : [Pass.render(descriptor: .color(target, load: load), label: "Empty scatter", [])]
+        case true: load == .load ? [] : [Pass.render(into: target, load: load, label: "Empty scatter")]
         case false:
             try { () throws(RenderingError) in
                 let packed = marks.sorted { lhs, rhs in lhs.radius > rhs.radius }.map(\.packed)
@@ -194,10 +198,12 @@ public enum ChartVisualization: Sendable {
                 let reduced = try grid.accumulate(buffer, count: packed.count, packedMarks: true)
                 let extent = RasterVisualization.extent(target)
                 let uniforms = ScatterStyleRecord(style: SIMD4(extent.x, extent.y, max(0, outlineWidth), max(0, crowding)), view: viewport.packed, grid: grid.packed, outline: outline)
-                let render = Pass(
-                    vertex: "scatter_vertex", fragment: "scatter_marks", into: target, vertexCount: 4, primitive: .triangleStrip, instances: packed.count, blend: .premultipliedAlpha, load: load,
-                    library: .bundle(EffectLibrary.bundle),
-                    vertexBindings: Pass.bindings(buffers: [.buffer(buffer), .value(uniforms), .array(palette.stops, accesses: []), reduced.bins, .value(grid.dimensions)]))
+                let render = Pass.render(into: target, load: load) {
+                    .draw(
+                        .functions(vertex: "scatter_vertex", fragment: "scatter_marks", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
+                        .primitives(.triangleStrip, vertexCount: 4, instances: packed.count),
+                        vertexBindings: Pass.bindings(buffers: [.buffer(buffer), .value(uniforms), .array(palette.stops, accesses: []), reduced.bins, .value(grid.dimensions)]))
+                }
                 return reduced.passes + [render]
             }()
         }
@@ -205,19 +211,24 @@ public enum ChartVisualization: Sendable {
 
     public static func treemap(
         _ roots: [TreemapNode], into target: any MTLTexture, height: Float, attenuation: Float, light: SIMD3<Float>, ambient: Float = 0.3, inset: Float = 0, load: MTLLoadAction = .load,
-        rasterization: Pass.Rasterization = .init()
+        state: RenderState = .init()
     ) throws(RenderingError) -> Pass {
         try target.validateWrite(usage: .renderTarget)
         try RenderingError.require(height.isFinite && height >= 0 && simd_length_squared(light).isFinite && simd_length_squared(light) > 0, .parameters)
         let extent = RasterVisualization.extent(target)
         let vertices = TreemapNode.vertices(of: roots, height: height, attenuation: RasterVisualization.unit(attenuation), inset: max(0, inset), extent: extent)
         return switch vertices.isEmpty {
-        case true: Pass.render(descriptor: .color(target, load: load), label: "Empty treemap", [], rasterization: rasterization)
+        case true: Pass.render(into: target, load: load, label: "Empty treemap")
         case false:
-            Pass(
-                vertex: "treemap_vertex", fragment: "treemap_cushion", into: target, vertexCount: 4, primitive: .triangleStrip, instances: vertices.count, blend: .premultipliedAlpha, load: load,
-                library: .bundle(EffectLibrary.bundle), vertexBindings: Pass.bindings(buffers: [.buffer(try target.device.buffer(copying: vertices.span, label: "TreemapNodes")), .value(extent)]),
-                fragmentBindings: [.buffer(0): .value(SIMD4(simd_precise_normalize(light), RasterVisualization.unit(ambient)))], rasterization: rasterization)
+            try { () throws(RenderingError) in
+                let nodes = Pass.Argument.buffer(try target.device.buffer(copying: vertices.span, label: "TreemapNodes"))
+                return Pass.render(into: target, load: load) {
+                    .draw(
+                        .functions(vertex: "treemap_vertex", fragment: "treemap_cushion", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
+                        .primitives(.triangleStrip, vertexCount: 4, instances: vertices.count), vertexBindings: Pass.bindings(buffers: [nodes, .value(extent)]),
+                        fragmentBindings: [.buffer(0): .value(SIMD4(simd_precise_normalize(light), RasterVisualization.unit(ambient)))], state: state)
+                }
+            }()
         }
     }
 }

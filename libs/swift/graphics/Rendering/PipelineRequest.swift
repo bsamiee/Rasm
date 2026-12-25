@@ -82,7 +82,6 @@ extension ComputeRequest { public static func vector(coverage: VectorCoverage = 
 
 extension RenderRequest {
     public static func vector(into attachments: [Attachment], coverage: VectorCoverage = .init(), sampleCount: Int = 1) -> Self {
-        Self(
-            .vertex("vector_quad_vertex"), fragment: "vector_resolve_fragment", attachments: attachments, constants: coverage.functionConstants, geometryConstants: [:], sampleCount: sampleCount)
+        Self(.vertex("vector_quad_vertex"), fragment: "vector_resolve_fragment", attachments: attachments, constants: coverage.functionConstants, geometryConstants: [:], sampleCount: sampleCount)
     }
 }
