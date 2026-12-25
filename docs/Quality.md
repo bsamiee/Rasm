@@ -97,7 +97,7 @@ Rust's `NESTED_LOGIC` counts nested closures, branches, match arms and loops. `S
 
 Checks that need types, symbols, or resolved names use a rule API. Syntax patterns cannot resolve aliased imports, re-exports, or shadowed names.
 - Languages with a rule API (TypeScript, CSS, C#, Rust, Python, Java) take new rules there, and `ast-grep` keeps what that API misses
-- Shared matchers sit in `utilDirs` per language, and `ast-grep test` runs each rule's cases under `testConfigs`
+- Shared matchers sit in `utilDirs` per language, and `ast-grep test` runs each rule's cases under `testConfigs`, as `nx test @rasm/test-ast-grep` does
 - `hk` sends only `sgconfig.yml` and the ast-grep catalogs, rules and utilities to the YAML rules. Arbitre handles workflows and shell blocks
 - `hk check` writes rule fixes through `ast-grep scan --update-all`, so each `fix` holds in every file its rule reads, embedded Bash included
 - `outlineRules` extend the bundled extractors for navigation. The compiler and language server resolve symbols and references

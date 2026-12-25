@@ -67,7 +67,7 @@ Workspace configuration and operations for Nx plugins.
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
 - Nx skips dependencies whose targets are absent
-- Run `nx conformance:check` for graph rules and `ast-grep test` for rule fixtures
+- Run `nx conformance:check` for graph rules and `nx test @rasm/test-ast-grep` for the samples of ast-grep rules
 - Conformance rule `package-exports` reports `exports` rows naming a file nobody has or writes
 
 ## [02]-[HASHING]
