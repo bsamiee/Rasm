@@ -193,7 +193,7 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - Failed account operations log one error per account, operation, and cause, and `account failure cleared` states repeats once a usage read succeeds
 - First failures of a timeout, a reply without rate limits, or a Codex internal error log at `info`, and a second in a row logs the error
 - Sign-in failures log as `account marked for sign-in` alone, once per change
-- Account operations run in a span and an Instruments signpost interval named by the operation
+- Account operations run in a span and an Instruments signpost interval named by the operation, which MetricKit counts and times by the day
 - Main thread stalls over half a second log their stack when the limit passes and their whole length once the thread answers
 - MetricKit crash, hang, CPU exception, disk write, and launch reports log their measures, pid, version, build of macOS, and the operations that ran
 - Daily MetricKit reports log those fields and the whole report under `report`

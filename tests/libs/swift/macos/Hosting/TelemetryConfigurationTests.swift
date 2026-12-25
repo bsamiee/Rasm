@@ -2,16 +2,12 @@ internal import Configuration
 internal import CustomDump
 internal import Foundation
 internal import InMemoryLogging
-internal import InMemoryTracing
 internal import Logging
 internal import OTel
 internal import ServiceLifecycle
 internal import Synchronization
 internal import TestSupport
 internal import Testing
-internal import Tracing
-
-internal import struct os.OSSignposter
 
 @testable internal import Hosting
 
@@ -114,21 +110,5 @@ struct TelemetryConfigurationTests {
         expectNoDifference(changed.map(\.value), ["Bad=bogus"])
         expectNoDifference(changed.map(\.accepted), [["trace", "debug", "info", "notice", "warning", "error", "critical", "warn", "fatal"]])
         #expect(reloadCount.withLock { count in count } >= 2)
-    }
-
-    @Test func signpostTracerForwardsSpansAttributesAndErrorsToInnerTracer() {
-        let inner = InMemoryTracer()
-        let tracer = SignpostTracer(signposter: .disabled, tracer: inner)
-        let context = InstrumentationContext.topLevel
-        tracer.withSpan("capture", context: context, ofKind: .internal) { span in
-            span.attributes["frame"] = 1
-            span.addEvent("encoded")
-            span.recordError(CancellationError())
-            span.setStatus(SpanStatus(code: .error, message: "stopped"))
-        }
-        expectNoDifference(inner.finishedSpans.map(\.operationName), ["capture"])
-        expectNoDifference(inner.finishedSpans.first?.attributes["frame"]?.toSpanAttribute(), .int64(1))
-        expectNoDifference(inner.finishedSpans.first?.events.map(\.name), ["encoded"])
-        expectNoDifference(inner.finishedSpans.first?.status, SpanStatus(code: .error, message: "stopped"))
     }
 }

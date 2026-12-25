@@ -1,4 +1,7 @@
+internal import Containers
 internal import Instrumentation
+internal import MetricKit
+internal import Synchronization
 internal import Tracing
 
 internal import class os.OSSignpostIntervalState
@@ -6,12 +9,10 @@ internal import struct os.OSSignposter
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct SignpostTracer: Tracer {
+final class SignpostTracer: Tracer {
     struct Span: Tracing.Span {
-        let name: StaticString
         let span: any Tracing.Span
-        let signposter: OSSignposter
-        let interval: OSSignpostIntervalState
+        let intervals: [(signposter: OSSignposter, state: OSSignpostIntervalState)]
 
         var context: InstrumentationContext { span.context }
         var isRecording: Bool { span.isRecording }
@@ -33,28 +34,28 @@ struct SignpostTracer: Tracer {
         }
 
         func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) {
-            signposter.endInterval(name, interval)
+            intervals.forEach { interval in interval.signposter.endInterval("span", interval.state) }
             span.end(at: instant())
         }
     }
 
-    let signposter: OSSignposter
-    let tracer: any Tracer
-    let intervalName: StaticString
+    private let signposter: OSSignposter
+    private let tracer: any Tracer
+    private let reported = Mutex(BoundedCache<String, OSSignposter>(capacity: 128))
 
-    init(signposter: OSSignposter, tracer: any Tracer, intervalName: StaticString = "span") {
-        self.signposter = signposter
-        self.tracer = tracer
-        self.intervalName = intervalName
-    }
+    init(signposter: OSSignposter, tracer: any Tracer) { (self.signposter, self.tracer) = (signposter, tracer) }
 
     func startSpan<Instant: TracerInstant>(
         _ operationName: String, context: @autoclosure () -> InstrumentationContext, ofKind kind: SpanKind, at instant: @autoclosure () -> Instant, function: String, file fileID: String, line: UInt
     ) -> Span {
-        let interval = signposter.beginInterval(intervalName, id: signposter.makeSignpostID(), "\(operationName, privacy: .public)")
-        let span = tracer.startSpan(operationName, context: context(), ofKind: kind, at: instant(), function: function, file: fileID, line: line)
-        return Span(name: intervalName, span: span, signposter: signposter, interval: interval)
+        let metrics = reported.value(forKey: operationName) { OSSignposter(logHandle: MetricManager.logHandle(category: operationName)) }
+        let intervals = [signposter, metrics].map { signposter in
+            (signposter: signposter, state: signposter.beginInterval("span", id: signposter.makeSignpostID(), "\(operationName, privacy: .public)"))
+        }
+        return Span(span: tracer.startSpan(operationName, context: context(), ofKind: kind, at: instant(), function: function, file: fileID, line: line), intervals: intervals)
     }
+
+    func activeSpan(identifiedBy context: InstrumentationContext) -> Span? { tracer.activeSpan(identifiedBy: context).map { span in Span(span: span, intervals: []) } }
 
     @available(*, deprecated) func forceFlush() { tracer.forceFlush() }
 
