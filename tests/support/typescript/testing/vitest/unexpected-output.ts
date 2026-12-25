@@ -10,13 +10,19 @@ import type { TestCase, TestModule, TestSuite, Vitest } from 'vitest/node';
 
 const printed = new Map<string, Error>();
 
+const clockWarning = /^.*A test is using time, but is not advancing the test clock.*(?:\n|$)/gmv;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unexpected = (writer: string, output: string) => Object.assign(new Error(`${writer} prints\n${output.trimEnd()}`), { stack: '' });
 
 const refuse = (writer: string, state: string, entity: TestCase | TestModule | TestSuite) => {
-    const logs = entity.logs();
-    return state === 'passed' && logs.length > 0 ? Promise.reject(unexpected(writer, logs.map(({ content }) => content).join(''))) : undefined;
+    const output = entity
+        .logs()
+        .map(({ content }) => content)
+        .join('')
+        .replaceAll(clockWarning, '');
+    return state === 'passed' && output !== '' ? Promise.reject(unexpected(writer, output)) : undefined;
 };
 
 const listen = (listener: ChannelListener, change: typeof subscribe | typeof unsubscribe) => {

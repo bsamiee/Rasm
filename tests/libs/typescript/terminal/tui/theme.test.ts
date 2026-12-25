@@ -5,7 +5,7 @@ import { type CliRenderer, CliRenderEvents, RGBA, TextAttributes } from '@opentu
 import { createTestRenderer, setRendererCapabilities } from '@opentui/core/testing';
 import { TuiHost } from '@rasm/tui/host';
 import { TuiTheme } from '@rasm/tui/theme';
-import { Array, Context, Effect, Fiber, Formatter, Layer, Number, Option, Result, Schema, Stream } from 'effect';
+import { Array, Cause, Context, Effect, Fiber, Formatter, Layer, Logger, Number, Option, Queue, Result, Schema, Stream } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { AtomRegistry } from 'effect/reactivity';
 import { TestConsole } from 'effect/testing';
@@ -46,7 +46,12 @@ const attachTheme = Effect.fnUntraced(function* (renderer: CliRenderer, theme?: 
 const opened = Effect.acquireRelease(
     Effect.promise(() => createTestRenderer({ width: 30, height: 10 })),
     (setup) => Effect.promise(() => setup.dispose()),
-).pipe(Effect.map(({ renderer }) => renderer));
+).pipe(
+    Effect.map(({ renderer }) => {
+        vi.spyOn(renderer, 'getPalette').mockResolvedValue(terminalColors('#000000', 16));
+        return renderer;
+    }),
+);
 
 const MARKS = [
     { selected: false, disabled: false, mark: ' ' },
@@ -244,6 +249,21 @@ describe(TuiTheme, () => {
             assert.strictEqual(theme(), held);
             yield* setTheme({ mode: 'light' });
             assert.strictEqual(theme().mode, 'light');
+        }),
+    );
+
+    it.live(
+        'stands without the palette of a terminal that tells none, and says so',
+        Effect.fnUntraced(function* () {
+            const renderer = yield* opened;
+            const messages = yield* Queue.unbounded<string>();
+            const logger = Logger.make(({ cause }) => {
+                Queue.offerUnsafe(messages, Cause.pretty(cause));
+            });
+            vi.spyOn(renderer, 'getPalette').mockRejectedValue(new Error('no answer'));
+            const { theme } = yield* attachTheme(renderer).pipe(Effect.provide(Logger.layer([logger])));
+            assert.include(yield* Queue.take(messages), 'terminal palette: unavailable');
+            assert.isTrue(Option.isSome(theme().syntaxStyle));
         }),
     );
 
