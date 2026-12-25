@@ -163,16 +163,18 @@ struct EffectsOracleTests {
 
     // --- [REGIONS]
 
-    @Test func aPixelReadsNoMoreRegionsThanTheScreenHasTimeFor() {
+    @Test func aPixelReadsNoMoreRegionsOrPointsThanTheScreenHasTimeFor() {
         let regions = (0..<5000).map { index in SurfaceRegion(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
         let size = CGSize(width: 100, height: 100)
         let spotlight = InterfaceEffect.Spotlight(regions: regions).draw(in: size, context: .idle, budget: .full)
         let merge = InterfaceEffect.MergedContent(regions: regions).draw(in: size, context: .idle, budget: .full)
+        let gradient = PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) }).draw(in: size, context: .idle, budget: .full)
         let counts = unsafe [
             spotlight.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: SpotlightRecord.self).regions },
-            merge.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ControlMergeRecord.self).regions }
+            merge.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ControlMergeRecord.self).regions },
+            gradient.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ColorFieldRecord.self).points }
         ]
-        expectNoDifference(counts, [1024, 1024])
+        expectNoDifference(counts, [1024, 1024, 64])
     }
 
     // --- [LUMINANCE]

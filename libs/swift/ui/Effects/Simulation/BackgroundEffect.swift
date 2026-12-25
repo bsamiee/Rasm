@@ -46,12 +46,13 @@ public protocol BackgroundEffect: DrawnEffect { var generator: String { get } }
     public var authoredColors: Set<Color> { Set(points.map(\.color)) }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let tones = points.map { point in
+        let drawn = points.prefix(64)
+        let tones = drawn.map { point in
             let linear = context.resolveLinearSRGB(point.color)
             return PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(linear.x), Double(linear.y), Double(linear.z)), alpha: Double(linear.w)).oklch
         }
         let hue = tones.lazy.filter { $0.alpha > 0 }.compactMap(\.hue).first ?? 0
-        let items = zip(points, tones).enumerated().map { index, placed in
+        let items = zip(drawn, tones).enumerated().map { index, placed in
             let (point, tone) = placed
             let phase = context.time * Double(speed) + Double(index)
             return ColorPointRecord(
