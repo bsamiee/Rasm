@@ -2852,6 +2852,9 @@ importers:
       '@rasm/web-motion':
         specifier: workspace:*
         version: link:../motion
+      '@rasm/web-ui':
+        specifier: workspace:^
+        version: link:../ui
       '@types/d3-shape':
         specifier: 'catalog:'
         version: 3.2.0
