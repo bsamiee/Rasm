@@ -121,8 +121,8 @@ const reveal = (element: HTMLElement): void => {
 };
 
 const textOf = (node: Node): string => {
-    const shown = Array.fromIterable(node.childNodes).filter((child) => !(child instanceof Element && child.ariaHidden === 'true'));
-    return node instanceof Text ? node.data : shown.map(textOf).join('');
+    const visibleNodes = Array.fromIterable(node.childNodes).filter((child) => !(child instanceof Element && child.ariaHidden === 'true'));
+    return node instanceof Text ? node.data : visibleNodes.map(textOf).join('');
 };
 
 const isKeyHandled = (field: HTMLElement, { key, shiftKey }: KeyboardEvent): boolean => {
@@ -138,8 +138,8 @@ const laneOf = ({ node, row, args: { order } }: Press): Lane => {
     const { groups = [], lanes = 1 } = order ?? {};
     const start = node.getBoundingClientRect().left - node.scrollLeft;
     const { left, right } = row.getBoundingClientRect();
-    const at = Array.findFirst(groups, (ids) => Array.findFirstIndex(ids, (id) => id === idOf(row)));
-    return { column: Option.getOrElse(at, () => 0) % lanes, left: left - start, right: right - start };
+    const indexInGroup = Array.findFirst(groups, (ids) => Array.findFirstIndex(ids, (id) => id === idOf(row)));
+    return { column: Option.getOrElse(indexInGroup, () => 0) % lanes, left: left - start, right: right - start };
 };
 
 const lineOf = (node: HTMLElement, from: string, { key, ctrlKey }: KeyboardEvent, { order, wrap = false }: typeof Args.Type, column: number): Option.Option<HTMLElement | typeof Event.Type> => {
@@ -150,18 +150,18 @@ const lineOf = (node: HTMLElement, from: string, { key, ctrlKey }: KeyboardEvent
     const lineAt = (id: string) =>
         Array.findFirst(spans, ({ ids, first }) =>
             Option.map(
-                Array.findFirstIndex(ids, (held) => held === id),
-                (at) => first + Math.floor(at / lanes),
+                Array.findFirstIndex(ids, (candidate) => candidate === id),
+                (index) => first + Math.floor(index / lanes),
             ),
         );
     return lineAt(from).pipe(
         Option.flatMap((line) => {
             const { top, bottom } = viewOf(node);
-            const seen = rowsOf(node).filter((row) => {
+            const visibleRows = rowsOf(node).filter((row) => {
                 const box = row.getBoundingClientRect();
                 return Number.between((box.top + box.bottom) / 2, { minimum: top, maximum: bottom });
             });
-            const page = Number.max(1, new Set(seen.map((row) => Option.getOrUndefined(lineAt(idOf(row))))).size);
+            const page = Number.max(1, new Set(visibleRows.map((row) => Option.getOrUndefined(lineAt(idOf(row))))).size);
             const goals: Record.ReadonlyRecord<string, readonly [line: number, lane: number]> = {
                 ArrowUp: [line - 1, column],
                 ArrowDown: [line + 1, column],
@@ -214,8 +214,8 @@ const pressOf = (node: HTMLElement, { tabStop }: State, event: KeyboardEvent, ar
         const key = code === 'Space' ? ' ' : event.key;
         const isPageNavigation = altKey && (key === 'ArrowLeft' || key === 'ArrowRight');
         const focused = yield* Option.liftPredicate(target, (hit): hit is HTMLElement => hit instanceof HTMLElement && !(isComposing || metaKey || isPageNavigation));
-        const held = Option.fromNullishOr(focused === node ? stopOf(node, tabStop ?? args.current) : focused.closest<HTMLElement>(`[${item}]`));
-        const row = yield* Option.filter(held, ({ parentElement }) => parentElement?.closest(`[${area}]`) === node);
+        const targetRow = Option.fromNullishOr(focused === node ? stopOf(node, tabStop ?? args.current) : focused.closest<HTMLElement>(`[${item}]`));
+        const row = yield* Option.filter(targetRow, ({ parentElement }) => parentElement?.closest(`[${area}]`) === node);
         return { node, row, focused, event, key, args };
     });
 
@@ -282,10 +282,10 @@ const restoreFocus = (node: HTMLElement, state: State, { current, focus }: typeo
     const sought = focus === undefined || focus.request === state.request ? state.pendingId : focus.id;
     const removed = focusedItem !== undefined && (activeElement === body || focusedItem.focused.matches(':focus')) && !isReachable(focusedItem.focused) ? focusedItem : undefined;
     const rows = sought === undefined && removed === undefined ? [] : rowsOf(node);
-    const found = rows.find((row) => idOf(row) === sought);
+    const requestedRow = rows.find((row) => idOf(row) === sought);
     const replacement = removed && (rows.find((row) => idOf(row) === id) ?? rows[Number.min(removed.index, rows.length - 1)]);
-    const next = { ...state, current, tabStop: current === state.current ? state.tabStop : current, request: focus?.request ?? state.request, pendingId: found === undefined ? sought : undefined };
-    return { state: next, act: () => UndefinedOr.map(found ?? replacement, (row) => reveal(focusTargetOf(row))) };
+    const next = { ...state, current, tabStop: current === state.current ? state.tabStop : current, request: focus?.request ?? state.request, pendingId: requestedRow === undefined ? sought : undefined };
+    return { state: next, act: () => UndefinedOr.map(requestedRow ?? replacement, (row) => reveal(focusTargetOf(row))) };
 };
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> =>

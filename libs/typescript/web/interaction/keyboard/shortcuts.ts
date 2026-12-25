@@ -34,9 +34,9 @@ const bind = Effect.fnUntraced(function* (keys: Keys, options: Options, run: (id
                 const app = resolveAppHotkey({ '~appHotkey': true, id, defaultHotkey: key.hotkey, ...key }, appHotkeys.state);
                 const { requireReset = true, preventDefault = true, stopPropagation = true, eventType } = app.options ?? {};
                 const isChord = eventType !== 'keyup' && !resolveHotkeys(app.hotkey ?? []).some(isHotkeySequence);
-                const taken = MutableRef.make(false);
+                const isAccepted = MutableRef.make(false);
                 const callback = (event: KeyboardEvent) => {
-                    const isTaken = event.repeat ? MutableRef.get(taken) : MutableRef.setAndGet(taken, accepts(id));
+                    const isTaken = event.repeat ? MutableRef.get(isAccepted) : MutableRef.setAndGet(isAccepted, accepts(id));
                     const cancels = isTaken ? preventDefault !== false : preventDefault === 'always';
                     (cancels ? event : undefined)?.preventDefault();
                     (isTaken && stopPropagation ? event : undefined)?.stopPropagation();
@@ -72,23 +72,23 @@ const holds = ({ heldKeys, heldCodes }: KeyStateTrackerState, chord: HotkeyChord
     return modifiers.every((name) => heldKeys.includes(name)) && (code === undefined ? heldKeys.includes(key) : Record.values(heldCodes).includes(code));
 };
 
-const held = <const Rows extends HeldKeys>(rows: Rows, options: Options = {}): Stream.Stream<{ readonly id: keyof Rows & string; readonly held: boolean }> =>
-    Stream.callback<{ readonly id: string; readonly held: boolean }>((queue) =>
+const holdStream = <const Rows extends HeldKeys>(rows: Rows, options: Options = {}): Stream.Stream<{ readonly id: keyof Rows & string; readonly isHeld: boolean }> =>
+    Stream.callback<{ readonly id: string; readonly isHeld: boolean }>((queue) =>
         Effect.gen(function* () {
             const { store } = getKeyStateTracker();
             const down = MutableRef.make<readonly string[]>([]);
             const change = (next: readonly string[]) => {
                 const last = MutableRef.getAndSet(down, next);
-                Queue.offerAllUnsafe(queue, [...Array.difference(last, next).map((id) => ({ id, held: false })), ...Array.difference(next, last).map((id) => ({ id, held: true }))]);
+                Queue.offerAllUnsafe(queue, [...Array.difference(last, next).map((id) => ({ id, isHeld: false })), ...Array.difference(next, last).map((id) => ({ id, isHeld: true }))]);
             };
             const [chords, alone] = Record.partition(rows, ({ hotkey, ...row }) => (isModifier(hotkey) ? Result.fail({ ...row, name: resolveModifier(hotkey) }) : Result.succeed({ ...row, hotkey })));
             const follow = () => {
                 const { state } = store;
                 const { heldKeys } = state;
                 const wasHeld = (id: string) => MutableRef.get(down).includes(id);
-                const kept = Record.filter(chords, ({ hotkey }, id) => wasHeld(id) && holds(state, hotkey));
-                const reached = Record.filter(alone, ({ name, scope }, id) => heldKeys.includes(name) && (wasHeld(id) || (heldKeys.length === 1 && getHotkeyManager().isScopeActive(scope))));
-                change([...Record.keys(kept), ...Record.keys(reached)]);
+                const heldChords = Record.filter(chords, ({ hotkey }, id) => wasHeld(id) && holds(state, hotkey));
+                const heldModifiers = Record.filter(alone, ({ name, scope }, id) => heldKeys.includes(name) && (wasHeld(id) || (heldKeys.length === 1 && getHotkeyManager().isScopeActive(scope))));
+                change([...Record.keys(heldChords), ...Record.keys(heldModifiers)]);
             };
             yield* bind(chords, options, (id) => change([...MutableRef.get(down), id]));
             yield* Effect.acquireRelease(
@@ -103,10 +103,10 @@ const Shortcuts = Object.assign(
     {
         editsText,
         stream,
-        held: Object.assign(
-            <const Rows extends HeldKeys, Message>(rows: Rows, toMessage: (change: { readonly id: keyof Rows & string; readonly held: boolean }) => Message, options: Options = {}): Subscription.Subscription<Message> =>
-                Subscription.make('Shortcuts.held', [Formatter.formatJson(rows), options.whileModal ?? false], () => Stream.map(held(rows, options), toMessage)),
-            { stream: held },
+        hold: Object.assign(
+            <const Rows extends HeldKeys, Message>(rows: Rows, toMessage: (change: { readonly id: keyof Rows & string; readonly isHeld: boolean }) => Message, options: Options = {}): Subscription.Subscription<Message> =>
+                Subscription.make('Shortcuts.hold', [Formatter.formatJson(rows), options.whileModal ?? false], () => Stream.map(holdStream(rows, options), toMessage)),
+            { stream: holdStream },
         ),
     },
 );

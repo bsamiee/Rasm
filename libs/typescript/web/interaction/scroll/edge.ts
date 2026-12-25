@@ -5,7 +5,7 @@ import { scrollContainers } from '#/scroll/containers';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const axes = { x: { start: 'left', end: 'right', across: 'y', offset: 'scrollLeft' }, y: { start: 'top', end: 'bottom', across: 'x', offset: 'scrollTop' } } as const;
+const axes = { x: { start: 'left', end: 'right', crossAxis: 'y', offset: 'scrollLeft' }, y: { start: 'top', end: 'bottom', crossAxis: 'x', offset: 'scrollTop' } } as const;
 
 const still = { x: Option.none<Pull>(), y: Option.none<Pull>() };
 
@@ -18,7 +18,7 @@ interface Point {
     readonly y: number;
 }
 
-interface Held<A> {
+interface DragState<A> {
     readonly event: A;
     readonly point: Point;
     readonly low: Point;
@@ -33,27 +33,27 @@ interface Pull {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const follow = <A>(last: Held<A> | undefined, pulls: readonly Pull[], event: A, { x, y, over }: Point & { readonly over: Element }): Held<A> => {
-    const found = scrollContainers(over);
+const follow = <A>(last: DragState<A> | undefined, pulls: readonly Pull[], event: A, { x, y, over }: Point & { readonly over: Element }): DragState<A> => {
+    const containers = scrollContainers(over);
     const { low, high, around } = last ?? { low: { x, y }, high: { x, y }, around: [] };
-    const left = around.filter(({ element }) => found.every((inner) => inner.element !== element));
-    const isPast = left.length + found.length === around.length && left.some(({ element }) => pulls.some((pull) => pull.element === element));
-    return { event, point: { x, y }, low: { x: Number.min(low.x, x), y: Number.min(low.y, y) }, high: { x: Number.max(high.x, x), y: Number.max(high.y, y) }, around: isPast ? around : found };
+    const left = around.filter(({ element }) => containers.every((inner) => inner.element !== element));
+    const isPast = left.length + containers.length === around.length && left.some(({ element }) => pulls.some((pull) => pull.element === element));
+    return { event, point: { x, y }, low: { x: Number.min(low.x, x), y: Number.min(low.y, y) }, high: { x: Number.max(high.x, x), y: Number.max(high.y, y) }, around: isPast ? around : containers };
 };
 
-const pace = (axis: keyof typeof axes, { free, visible }: ReturnType<typeof scrollContainers>[number], { point, low, high }: Pick<Held<unknown>, 'point' | 'low' | 'high'>, edge: number): number => {
-    const { start, end, across } = axes[axis];
+const pace = (axis: keyof typeof axes, { free, visible }: ReturnType<typeof scrollContainers>[number], { point, low, high }: Pick<DragState<unknown>, 'point' | 'low' | 'high'>, edge: number): number => {
+    const { start, end, crossAxis } = axes[axis];
     const box = visible();
     const extent = box[end] - box[start];
     const depth = (edgeDistance: number, farthest: number) => {
         const band = Number.min(extent * edge, farthest);
-        const isBeside = Number.between(point[across], { minimum: box[axes[across].start] - band, maximum: box[axes[across].end] + band });
+        const isBeside = Number.between(point[crossAxis], { minimum: box[axes[crossAxis].start] - band, maximum: box[axes[crossAxis].end] + band });
         return isBeside && band > 0 && edgeDistance < band ? (1 - Number.max(edgeDistance, 0) / band) ** 2 : 0;
     };
     return free[axis] ? extent * (depth(box[end] - point[axis], box[end] - low[axis]) - depth(point[axis] - box[start], high[axis] - box[start])) : 0;
 };
 
-const pull = <A>(axis: keyof typeof axes, hand: Held<A>, last: Option.Option<Pull>, { edge, share, unsnap }: { readonly edge: number; readonly share: number; readonly unsnap: (element: Element) => void }): Option.Option<Pull> =>
+const pull = <A>(axis: keyof typeof axes, hand: DragState<A>, last: Option.Option<Pull>, { edge, share, unsnap }: { readonly edge: number; readonly share: number; readonly unsnap: (element: Element) => void }): Option.Option<Pull> =>
     Array.findFirst(hand.around, (container) => {
         const { element } = container;
         const { start, offset } = axes[axis];
@@ -68,12 +68,12 @@ const pull = <A>(axis: keyof typeof axes, hand: Held<A>, last: Option.Option<Pul
 
 const EdgeScroll = {
     Options,
-    stream: <A>(node: Element, events: Stream.Stream<A>, at: (event: A) => (Point & { readonly over: Element }) | undefined, options: () => typeof Options.Type = () => ({})): Stream.Stream<A> =>
+    stream: <A>(node: Element, events: Stream.Stream<A>, pointOf: (event: A) => (Point & { readonly over: Element }) | undefined, options: () => typeof Options.Type = () => ({})): Stream.Stream<A> =>
         Stream.callback<A>(
             Effect.fnUntraced(function* (queue) {
                 const { listen, now } = yield* HtmlSubscription.AnimationFrames;
                 const drag = yield* FiberHandle.make<never>();
-                const held = MutableRef.make<Held<A> | undefined>(undefined);
+                const dragState = MutableRef.make<DragState<A> | undefined>(undefined);
                 const pulls = MutableRef.make(still);
                 const pulling = Effect.callback<never>((_, signal) => {
                     const clock = MutableRef.make(now());
@@ -84,10 +84,10 @@ const EdgeScroll = {
                     const turn = (time: number): void => {
                         const { edge = 0.2, speed = 2 } = options();
                         const share = Number.min((speed * Number.max(time - MutableRef.getAndSet(clock, time), 0)) / 1000, 1);
-                        UndefinedOr.map(MutableRef.get(held), (hand) => MutableRef.update(pulls, ({ x, y }) => ({ x: pull('x', hand, x, { edge, share, unsnap }), y: pull('y', hand, y, { edge, share, unsnap }) })));
+                        UndefinedOr.map(MutableRef.get(dragState), (hand) => MutableRef.update(pulls, ({ x, y }) => ({ x: pull('x', hand, x, { edge, share, unsnap }), y: pull('y', hand, y, { edge, share, unsnap }) })));
                     };
                     const repeat = (): void => {
-                        UndefinedOr.map(MutableRef.get(held), ({ event }) => Queue.offerUnsafe(queue, event));
+                        UndefinedOr.map(MutableRef.get(dragState), ({ event }) => Queue.offerUnsafe(queue, event));
                     };
                     new Set(ancestors(node).map((element) => element.getRootNode())).forEach((root) => root.addEventListener('scroll', repeat, { capture: true, passive: true, signal }));
                     const stop = listen(turn);
@@ -98,9 +98,9 @@ const EdgeScroll = {
                     });
                 });
                 const hear = (event: A) => {
-                    const spot = at(event);
+                    const spot = pointOf(event);
                     const { x, y } = MutableRef.get(pulls);
-                    MutableRef.update(held, (last) => spot && follow(last, Array.getSomes([x, y]), event, spot));
+                    MutableRef.update(dragState, (last) => spot && follow(last, Array.getSomes([x, y]), event, spot));
                     Queue.offerUnsafe(queue, event);
                     return spot === undefined ? FiberHandle.clear(drag) : Effect.asVoid(FiberHandle.run(drag, pulling, { onlyIfMissing: true }));
                 };

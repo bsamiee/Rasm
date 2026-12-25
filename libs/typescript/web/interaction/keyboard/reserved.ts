@@ -4,7 +4,7 @@ import { Command, Renderer } from 'effect/ui';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const kept = {
+const reservedHotkeys = {
     chromium: {
         all: ['Mod+N', 'Mod+T', 'Mod+W', 'Mod+Shift+N', 'Mod+Shift+T', 'Mod+Shift+W', 'Control+Tab', 'Control+Shift+Tab', 'Control+PageDown', 'Control+PageUp'],
         mac: ['Meta+Q', 'Shift+Meta+[BracketRight]', 'Shift+Meta+[BracketLeft]', 'Alt+Meta+ArrowRight', 'Alt+Meta+ArrowLeft'],
@@ -17,7 +17,7 @@ const kept = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Engine = Schema.Literals(Struct.keys(kept));
+const Engine = Schema.Literals(Struct.keys(reservedHotkeys));
 
 const Surface = Schema.Literals(['tab', 'installed', 'fullscreen', 'locked']);
 
@@ -31,8 +31,8 @@ interface Place {
 
 const engineOf = (vendor: string): typeof Engine.Type => Option.getOrElse(Record.get<string, typeof Engine.Type>({ '': 'gecko', 'Apple Computer, Inc.': 'webkit' }, vendor), () => 'chromium');
 
-const at = ({ engine = engineOf(navigator.vendor), platform = detectPlatform(), surface = 'tab' }: Place = {}): readonly Hotkey[] => {
-    const tab: readonly Hotkey[] = [...kept[engine].all, ...kept[engine][platform]];
+const hotkeysOf = ({ engine = engineOf(navigator.vendor), platform = detectPlatform(), surface = 'tab' }: Place = {}): readonly Hotkey[] => {
+    const tab: readonly Hotkey[] = [...reservedHotkeys[engine].all, ...reservedHotkeys[engine][platform]];
     const open = engine === 'chromium' ? { installed: [], fullscreen: tab.filter((key) => key === 'Meta+Q') } : { installed: tab, fullscreen: tab };
     return { tab, ...open, locked: [] }[surface];
 };
@@ -49,7 +49,7 @@ const Lock = Command.make(
     'ReservedKeys.Lock',
     { args: { ref: Renderer.Ref, codes: Schema.optional(Schema.Array(Schema.String)) } },
     Effect.fnUntraced(function* ({ ref, codes }) {
-        const found = yield* Renderer.Refs.use((refs) => refs.lookup(ref));
+        const target = yield* Renderer.Refs.use((refs) => refs.lookup(ref));
         const understood = MutableRef.make(false);
         const options: FullscreenOptions = {
             get keyboardLock() {
@@ -57,18 +57,18 @@ const Lock = Command.make(
                 return 'browser' as const;
             },
         };
-        const entered = yield* Option.filter(found, (node) => node instanceof HTMLElement).pipe(
+        const isFullscreen = yield* Option.filter(target, (node) => node instanceof HTMLElement).pipe(
             Effect.fromOption,
             Effect.flatMap((element) => asks(() => element.requestFullscreen(options))),
             Effect.isSuccess,
         );
-        const captured = entered && (yield* Effect.isSuccess(capture(codes)));
-        const surface = captured || MutableRef.get(understood) ? ('locked' as const) : ('fullscreen' as const);
-        return entered ? surface : ('refused' as const);
+        const isCaptured = isFullscreen && (yield* Effect.isSuccess(capture(codes)));
+        const surface = isCaptured || MutableRef.get(understood) ? ('locked' as const) : ('fullscreen' as const);
+        return isFullscreen ? surface : ('refused' as const);
     }),
 );
 
-const ReservedKeys = { Engine, Surface, Lock, engineOf, at, has: (hotkey: Hotkey, place: Place = {}): boolean => at(place).some((key) => areHotkeysEqual(key, hotkey, place.platform ?? detectPlatform())) } as const;
+const ReservedKeys = { Engine, Surface, Lock, engineOf, hotkeysOf, has: (hotkey: Hotkey, place: Place = {}): boolean => hotkeysOf(place).some((key) => areHotkeysEqual(key, hotkey, place.platform ?? detectPlatform())) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

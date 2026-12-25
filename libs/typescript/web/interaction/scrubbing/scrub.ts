@@ -52,10 +52,10 @@ interface Report<Key extends string, Out> {
     readonly Reverted: (values: Record.ReadonlyRecord<Key, number>) => Out;
 }
 
-class Edit extends Data.Class<{ readonly origin: number; readonly sentValues: readonly number[]; readonly base: number; readonly anchor: number; readonly along: number; readonly rate: number; readonly isOverridden: boolean }> {
-    static readonly begin = (value: number, rate = 1): Edit => new Edit({ origin: value, sentValues: [value], base: value, anchor: 0, along: 0, rate, isOverridden: false });
+class Edit extends Data.Class<{ readonly origin: number; readonly sentValues: readonly number[]; readonly base: number; readonly anchor: number; readonly offset: number; readonly rate: number; readonly isOverridden: boolean }> {
+    static readonly begin = (value: number, rate = 1): Edit => new Edit({ origin: value, sentValues: [value], base: value, anchor: 0, offset: 0, rate, isOverridden: false });
 
-    shown(value: number): number {
+    currentValue(value: number): number {
         return this.sentValues.includes(value) ? (this.sentValues.at(-1) ?? value) : value;
     }
 
@@ -67,11 +67,11 @@ class Edit extends Data.Class<{ readonly origin: number; readonly sentValues: re
         return new Edit({ ...this, sentValues: [value, ...this.sentValues.slice(this.sentValues.indexOf(value) + 1), next] });
     }
 
-    drag(along: number, rate: number, { value, scale }: { readonly value: number; readonly scale: NumericScale }): Edit {
-        const { base, anchor } = rate === this.rate ? this : { base: this.shown(value), anchor: this.along };
-        const steps = (along - anchor) * rate;
+    drag(offset: number, rate: number, { value, scale }: { readonly value: number; readonly scale: NumericScale }): Edit {
+        const { base, anchor } = rate === this.rate ? this : { base: this.currentValue(value), anchor: this.offset };
+        const steps = (offset - anchor) * rate;
         const next = rate < 1 ? scale.advance(base, steps) : scale.drag(base, steps);
-        return this.isOverridden || !this.sentValues.includes(value) ? new Edit({ ...this, isOverridden: true }) : new Edit({ ...this.write(value, next), base, anchor, along, rate });
+        return this.isOverridden || !this.sentValues.includes(value) ? new Edit({ ...this, isOverridden: true }) : new Edit({ ...this.write(value, next), base, anchor, offset, rate });
     }
 }
 
@@ -86,47 +86,47 @@ const limitOf = ({ highest, lowest }: NumericScale, sign: number) => (sign > 0 ?
 const isSame = Record.makeEquivalence<string, number>(Object.is);
 
 const scrub = <Now extends typeof Feel.Type, Key extends string, Out>(node: HTMLElement, args: Now, changes: Stream.Stream<Now>, channelsOf: (now: Now) => Channels<Key>, report: Report<Key, Out>): Stream.Stream<Out> => {
-    interface Held {
+    interface Session {
         readonly edits: Record.ReadonlyRecord<Key, Edit>;
-        readonly at: number;
+        readonly time: number;
         readonly turning: boolean;
     }
-    type Step = (held: Held, now: Now) => readonly [Held, readonly Out[]];
-    const step = (held: Held, emit: readonly Out[] = []): readonly [Held, readonly Out[]] => [held, emit];
-    const aimed = (now: Now, axis: typeof Wheel.Axis.Type) => {
+    type Step = (session: Session, now: Now) => readonly [Session, readonly Out[]];
+    const step = (session: Session, emit: readonly Out[] = []): readonly [Session, readonly Out[]] => [session, emit];
+    const findChannel = (now: Now, axis: typeof Wheel.Axis.Type) => {
         const channels = Record.values(channelsOf(now));
         return Array.findFirst(channels, (channel) => channels.length === 1 || channel.axis === axis);
     };
-    const begin = (now: Now, at: number, rate?: number): Held => ({ edits: Record.map(channelsOf(now), ({ value }) => Edit.begin(value, rate)), at, turning: false });
-    const shown = ({ edits }: Held, now: Now) => Record.map(channelsOf(now), ({ value }, key) => edits[key].shown(value));
-    const edited = (held: Held, now: Now, edit: (edit: Edit, channel: Channels<Key>[Key]) => Edit): Held => ({ ...held, edits: Record.map(channelsOf(now), (channel, key) => edit(held.edits[key], channel)) });
-    const moved = (held: Held, next: Held, now: Now) => {
-        const values = shown(next, now);
-        return isSame(values, shown(held, now)) ? [] : [report.Updated(values)];
+    const begin = (now: Now, time: number, rate?: number): Session => ({ edits: Record.map(channelsOf(now), ({ value }) => Edit.begin(value, rate)), time, turning: false });
+    const valuesOf = ({ edits }: Session, now: Now) => Record.map(channelsOf(now), ({ value }, key) => edits[key].currentValue(value));
+    const updateEdits = (session: Session, now: Now, edit: (edit: Edit, channel: Channels<Key>[Key]) => Edit): Session => ({ ...session, edits: Record.map(channelsOf(now), (channel, key) => edit(session.edits[key], channel)) });
+    const reportUpdate = (session: Session, next: Session, now: Now) => {
+        const values = valuesOf(next, now);
+        return isSame(values, valuesOf(session, now)) ? [] : [report.Updated(values)];
     };
-    const ended = (held: Held, now: Now, write: Report<Key, Out>['Committed']) => {
-        const values = shown(held, now);
-        const from = Record.map(channelsOf(now), ({ value }, key) => held.edits[key].from(value));
+    const reportEnd = (session: Session, now: Now, write: Report<Key, Out>['Committed']) => {
+        const values = valuesOf(session, now);
+        const from = Record.map(channelsOf(now), ({ value }, key) => session.edits[key].from(value));
         return isSame(values, from) ? [] : [write(values, from)];
     };
-    const written = (held: Held, now: Now, axis: typeof Wheel.Axis.Type, next: (value: number, scale: NumericScale) => number) => {
-        const aim = aimed(now, axis);
-        return edited(held, now, (edit, channel) => (Option.exists(aim, (other) => other.axis === channel.axis) ? edit.write(channel.value, next(edit.shown(channel.value), channel.scale)) : edit));
+    const writeValue = (session: Session, now: Now, axis: typeof Wheel.Axis.Type, next: (value: number, scale: NumericScale) => number) => {
+        const aim = findChannel(now, axis);
+        return updateEdits(session, now, (edit, channel) => (Option.exists(aim, (other) => other.axis === channel.axis) ? edit.write(channel.value, next(edit.currentValue(channel.value), channel.scale)) : edit));
     };
 
-    const pressed = (event: KeyboardEvent, latest: Now) => {
+    const handleKey = (event: KeyboardEvent, latest: Now) => {
         const { key, shiftKey, altKey, timeStamp } = event;
         const mirrored = node.matches(':dir(rtl)') ? -1 : 1;
         const isOurs = latest.disabled !== true && event.composedPath()[0] === node && !(event.ctrlKey || event.metaKey);
         return Record.get(keys, key).pipe(
-            Option.filter(({ axis, sign, to }) => isOurs && (to !== 'end' || Option.exists(aimed(latest, axis), ({ scale }) => Number.isFinite(limitOf(scale, sign))))),
+            Option.filter(({ axis, sign, to }) => isOurs && (to !== 'end' || Option.exists(findChannel(latest, axis), ({ scale }) => Number.isFinite(limitOf(scale, sign))))),
             Option.map(({ axis, sign, to }) => {
                 const press: Step = (last, now) => {
-                    const held = timeStamp - last.at > Duration.toMillis(settleOf(now)) ? begin(now, timeStamp) : { ...last, at: timeStamp };
+                    const session = timeStamp - last.time > Duration.toMillis(settleOf(now)) ? begin(now, timeStamp) : { ...last, time: timeStamp };
                     const steps = sign * (to === 'page' ? (now.coarse ?? 10) : 1) * (axis === 'inline' ? mirrored : 1) * rateOf(now, { shift: shiftKey, alt: altKey });
-                    const next = written(held, now, axis, (value, scale) => (to === 'end' ? limitOf(scale, sign) : scale.advance(value, steps)));
-                    const values = shown(next, now);
-                    const from = shown(held, now);
+                    const next = writeValue(session, now, axis, (value, scale) => (to === 'end' ? limitOf(scale, sign) : scale.advance(value, steps)));
+                    const values = valuesOf(next, now);
+                    const from = valuesOf(session, now);
                     return step(next, isSame(values, from) ? [] : [report.Updated(values), report.Committed(values, from)]);
                 };
                 return { state: undefined, emit: [press], consume: true };
@@ -142,24 +142,24 @@ const scrub = <Now extends typeof Feel.Type, Key extends string, Out>(node: HTML
     const drags = Move.stream(node, moveOf(args), Stream.map(changes, moveOf)).pipe(
         Stream.map(
             (event): Step =>
-                (held, now) =>
+                (session, now) =>
                     Move.Event.matchOrElse(
                         event,
                         {
                             Started: ({ time, ...by }) => step(begin(now, time, rateOf(now, by))),
                             Moved: ({ offset, time, ...by }) => {
-                                const along = { inline: offset.inline, block: -offset.block };
-                                const next = edited({ ...held, at: time }, now, (edit, channel) => edit.drag(((now.inverted === true ? -1 : 1) * along[channel.axis]) / (now.pixelSensitivity ?? 4), rateOf(now, by), channel));
-                                return step(next, moved(held, next, now));
+                                const travel = { inline: offset.inline, block: -offset.block };
+                                const next = updateEdits({ ...session, time }, now, (edit, channel) => edit.drag(((now.inverted === true ? -1 : 1) * travel[channel.axis]) / (now.pixelSensitivity ?? 4), rateOf(now, by), channel));
+                                return step(next, reportUpdate(session, next, now));
                             },
-                            Ended: () => step(held, ended(held, now, report.Committed)),
+                            Ended: () => step(session, reportEnd(session, now, report.Committed)),
                             Cancelled: () =>
                                 step(
-                                    held,
-                                    ended(held, now, (_, from) => report.Reverted(from)),
+                                    session,
+                                    reportEnd(session, now, (_, from) => report.Reverted(from)),
                                 ),
                         },
-                        () => step(held),
+                        () => step(session),
                     ),
         ),
     );
@@ -167,7 +167,10 @@ const scrub = <Now extends typeof Feel.Type, Key extends string, Out>(node: HTML
     const wheelOf = (now: Now): typeof Wheel.Args.Type => {
         const axes = Wheel.Axis.literals.filter((axis) => now.disabled !== true && (now.wheel === 'both' || now.wheel === axis));
         const towards = axes.flatMap((axis) =>
-            Option.match(aimed(now, axis), { onNone: () => [], onSome: ({ value, scale }) => [...(scale.canMove(value, 1) ? [axis === 'inline' ? ('inline-end' as const) : ('block-start' as const)] : []), ...(scale.canMove(value, -1) ? [axis === 'inline' ? ('inline-start' as const) : ('block-end' as const)] : [])] }),
+            Option.match(findChannel(now, axis), {
+                onNone: () => [],
+                onSome: ({ value, scale }) => [...(scale.canMove(value, 1) ? [axis === 'inline' ? ('inline-end' as const) : ('block-start' as const)] : []), ...(scale.canMove(value, -1) ? [axis === 'inline' ? ('inline-start' as const) : ('block-end' as const)] : [])],
+            }),
         );
         return { towards, gap: settleOf(now), focused: true };
     };
@@ -177,21 +180,21 @@ const scrub = <Now extends typeof Feel.Type, Key extends string, Out>(node: HTML
                 (last, now) =>
                     Wheel.Event.match(event, {
                         Moved: ({ axis, steps, by, alt, time }) => {
-                            const held = last.turning ? { ...last, at: time } : { ...begin(now, time), turning: true };
+                            const session = last.turning ? { ...last, time } : { ...begin(now, time), turning: true };
                             const count = (axis === 'block' ? -1 : 1) * (alt ? steps * rateOf(now, { shift: false, alt }) : by);
-                            const next = written(held, now, axis, (value, scale) => scale.advance(value, count));
-                            return step(next, moved(held, next, now));
+                            const next = writeValue(session, now, axis, (value, scale) => scale.advance(value, count));
+                            return step(next, reportUpdate(session, next, now));
                         },
-                        Ended: () => step({ ...last, turning: false }, last.turning ? ended(last, now, report.Committed) : []),
+                        Ended: () => step({ ...last, turning: false }, last.turning ? reportEnd(last, now, report.Committed) : []),
                     }),
         ),
     );
 
-    const presses = track<Now, undefined, Step>({ initial: undefined, listeners: [[node, { keydown: (_, event, now) => pressed(event, now) }, { capture: true }]] }, args, changes);
+    const presses = track<Now, undefined, Step>({ initial: undefined, listeners: [[node, { keydown: (_, event, now) => handleKey(event, now) }, { capture: true }]] }, args, changes);
     return withLatest(args, changes, Stream.mergeAll<Step, never, never>([drags, turns, presses], { concurrency: 'unbounded' })).pipe(
         Stream.mapAccum(
             () => begin(args, -Infinity),
-            (held, [apply, now]) => apply(held, now),
+            (session, [apply, now]) => apply(session, now),
         ),
     );
 };

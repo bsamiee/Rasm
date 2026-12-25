@@ -40,8 +40,8 @@ const range = (ids: readonly string[], from: string, to: string): readonly strin
 };
 
 const replacementFor = (previous: readonly string[], ids: ReadonlySet<string>, id: string): Option.Option<string> => {
-    const at = previous.indexOf(id);
-    const neighbors = at === -1 ? [] : [...previous.slice(at + 1), ...previous.slice(0, at).toReversed()];
+    const index = previous.indexOf(id);
+    const neighbors = index === -1 ? [] : [...previous.slice(index + 1), ...previous.slice(0, index).toReversed()];
     return Array.findFirst([id, ...neighbors], (other) => ids.has(other));
 };
 

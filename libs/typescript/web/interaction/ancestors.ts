@@ -5,9 +5,9 @@ import { Array, Option } from 'effect';
 const ancestors = (element: Element): readonly Element[] =>
     Array.unfold(
         Option.some(element),
-        Option.map((at) => {
-            const root = at.getRootNode();
-            return [at, Option.fromNullOr(at.assignedSlot ?? at.parentElement ?? (root instanceof ShadowRoot ? root.host : null))] as const;
+        Option.map((current) => {
+            const root = current.getRootNode();
+            return [current, Option.fromNullOr(current.assignedSlot ?? current.parentElement ?? (root instanceof ShadowRoot ? root.host : null))] as const;
         }),
     );
 

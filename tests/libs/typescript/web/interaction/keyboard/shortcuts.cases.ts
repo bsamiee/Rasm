@@ -10,7 +10,7 @@ import { Case } from 'effect/ui/testing';
 
 const Message = UiSchema.TaggedEnum({ Ran: { command: Schema.String }, Toggled: {}, Shown: { open: Schema.Boolean } });
 
-const CanvasMessage = UiSchema.TaggedEnum({ Turned: { id: Schema.String, held: Schema.Boolean } });
+const CanvasMessage = UiSchema.TaggedEnum({ Turned: { id: Schema.String, isHeld: Schema.Boolean } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -37,8 +37,8 @@ const CommandKeys = Html.component({ name: 'CommandKeys', model: Schema.Struct({
 
 const PlanCanvas = Html.component({ name: 'PlanCanvas', model: Schema.Array(Schema.String), message: CanvasMessage }).make({
     init: () => [],
-    subscriptions: () => [Shortcuts.held({ pan: { hotkey: 'Space' }, measure: { hotkey: 'Alt' } }, CanvasMessage.Turned)],
-    update: { Turned: ($, { id, held }) => [...$.model, `${held ? 'takes' : 'leaves'} ${id}`] },
+    subscriptions: () => [Shortcuts.hold({ pan: { hotkey: 'Space' }, measure: { hotkey: 'Alt' } }, CanvasMessage.Turned)],
+    update: { Turned: ($, { id, isHeld }) => [...$.model, `${isHeld ? 'takes' : 'leaves'} ${id}`] },
     view: (h, log) => h.div.style({ minBlockSize: '1600px' }).children(h.input.attr('aria-label', 'Title'), h.output.attr('aria-label', 'Reports').children(log.join(', '))),
 });
 

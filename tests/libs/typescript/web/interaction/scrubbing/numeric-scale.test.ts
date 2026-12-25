@@ -13,7 +13,7 @@ const coarse = NumericScale.make({ minimum: 0, maximum: 10, step: 5 });
 
 const fine = NumericScale.make({ minimum: 0, maximum: 1e-6, step: 1e-7 });
 
-const zoom = NumericScale.make({ minimum: 0.25, maximum: 4, detents: { at: [1, 2], tolerance: 0.05 } });
+const zoom = NumericScale.make({ minimum: 0.25, maximum: 4, detents: { values: [1, 2], tolerance: 0.05 } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -140,7 +140,7 @@ it.each([
 it.each([
     { fields: { minimum: 4, maximum: 4 }, refusal: 'minimum below maximum' },
     { fields: { minimum: 0 }, refusal: 'step or stride on a scale open at one end' },
-    { fields: { minimum: 0, maximum: 1, detents: { at: [2], tolerance: 0.1 } }, refusal: 'detents between minimum and maximum' },
+    { fields: { minimum: 0, maximum: 1, detents: { values: [2], tolerance: 0.1 } }, refusal: 'detents between minimum and maximum' },
     { fields: { step: 5, stride: 2 }, refusal: 'stride no shorter than step' },
 ])('refuses $fields, naming what is missing', ({ fields, refusal }) => {
     assert.throws(() => {

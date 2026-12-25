@@ -27,8 +27,8 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                     Effect.match({ onFailure: (name) => [Event.Refused({ name })], onSuccess: () => [] }),
                 );
             const released = () => {
-                const lost = document.visibilityState === 'hidden' ? 'hidden' : 'browser';
-                return Event.Released({ reason: MutableRef.get(latest).locked ? lost : 'requested' });
+                const cause = document.visibilityState === 'hidden' ? 'hidden' : 'browser';
+                return Event.Released({ reason: MutableRef.get(latest).locked ? cause : 'requested' });
             };
             yield* Effect.addFinalizer(() => Effect.when(exit, Effect.sync(holds)));
             return Stream.mergeAll<typeof Event.Type, never, never>(
@@ -41,8 +41,8 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                     Stream.fromEventListener(document, 'pointerlockchange').pipe(
                         Stream.map(holds),
                         Stream.changes,
-                        Stream.tap((held) => (held && !MutableRef.get(latest).locked ? exit : Effect.void)),
-                        Stream.map((held) => (held ? Event.Locked() : released())),
+                        Stream.tap((isLocked) => (isLocked && !MutableRef.get(latest).locked ? exit : Effect.void)),
+                        Stream.map((isLocked) => (isLocked ? Event.Locked() : released())),
                     ),
                     Stream.fromEventListener<MouseEvent>(node, 'mousemove').pipe(
                         Stream.filter(({ movementX, movementY }) => holds() && (movementX !== 0 || movementY !== 0)),

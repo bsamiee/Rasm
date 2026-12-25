@@ -13,7 +13,7 @@ const stretch = 2 ** 14;
 
 interface Reading {
     readonly transforms: string;
-    readonly asked: DOMRect;
+    readonly measuredRect: DOMRect;
     readonly linear: DOMMatrixReadOnly;
     readonly map: DOMMatrixReadOnly;
 }
@@ -59,8 +59,8 @@ const linearOf = (node: Element, zoom: number): DOMMatrixReadOnly => {
 const middleOf = (node: HTMLElement): DOMPointReadOnly => {
     const { borderLeftWidth, borderRightWidth, borderTopWidth, direction } = getComputedStyle(node);
     const { left, right, top } = Record.map({ left: borderLeftWidth, right: borderRightWidth, top: borderTopWidth }, (width) => globalThis.Number.parseFloat(width));
-    const untold = direction === 'rtl' ? Math.round(node.offsetWidth - node.clientWidth - left - right) : 0;
-    const scrollbar = Math.ceil(node.clientLeft - left - 1 / 2) || untold;
+    const rtlScrollbar = direction === 'rtl' ? Math.round(node.offsetWidth - node.clientWidth - left - right) : 0;
+    const scrollbar = Math.ceil(node.clientLeft - left - 1 / 2) || rtlScrollbar;
     return new DOMPointReadOnly(node.offsetWidth / 2 - left - scrollbar, node.offsetHeight / 2 - top);
 };
 
@@ -68,14 +68,14 @@ const read = (node: HTMLElement, last?: Reading): Reading => {
     const rect = node.getBoundingClientRect();
     const styles = stylesAround(node);
     const transforms = styles.map(transformsOf).join();
-    const isSameShape = last?.transforms === transforms && Math.hypot(rect.width - last.asked.width, rect.height - last.asked.height) < layoutStep;
-    const { asked, linear } = isSameShape ? last : { asked: rect, linear: linearOf(node, Number.multiplyAll(styles.map(({ zoom }) => globalThis.Number.parseFloat(zoom)))) };
+    const isSameShape = last?.transforms === transforms && Math.hypot(rect.width - last.measuredRect.width, rect.height - last.measuredRect.height) < layoutStep;
+    const { measuredRect, linear } = isSameShape ? last : { measuredRect: rect, linear: linearOf(node, Number.multiplyAll(styles.map(({ zoom }) => globalThis.Number.parseFloat(zoom)))) };
     const { x, y } = middleOf(node);
     const map = new DOMMatrixReadOnly()
         .translate(x, y)
         .multiply(linear)
         .translate((rect.left + rect.right) / -2, (rect.top + rect.bottom) / -2);
-    return isSameShape && map.e === last.map.e && map.f === last.map.f ? last : { transforms, asked, linear, map };
+    return isSameShape && map.e === last.map.e && map.f === last.map.f ? last : { transforms, measuredRect, linear, map };
 };
 
 const frames = Stream.callback<number>(

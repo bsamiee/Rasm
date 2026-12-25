@@ -255,7 +255,7 @@ const SwitcherView = Html.component({ name: 'SwitcherView', props: Opening, mode
             Option.getOrUndefined,
         );
         const { activeIndex, capacity } = layoutOf({ activeKey, startIndex: 0, stripWidth: width }, SwitcherEntry.search(list, ''));
-        return $.set({ ready: false, focused: false, copyRefused: false, list, session: held ? Holding.make({}) : Latched.make({ query: '', held: false }), query: '', actions: Option.none(), previews: {}, activeKey, startIndex: activeIndex - Math.floor(capacity / 2), stripWidth: width }).run(
+        return $.set({ ready: false, focused: false, copyRefused: false, list, session: held ? Holding.make({}) : Latched.make({ query: '', isModifierHeld: false }), query: '', actions: Option.none(), previews: {}, activeKey, startIndex: activeIndex - Math.floor(capacity / 2), stripWidth: width }).run(
             reportPaint,
             ...(held ? [] : [focusQuery]),
             ...reveal(mode, activeKey),

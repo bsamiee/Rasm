@@ -43,7 +43,7 @@ interface Pressed {
     readonly down: PointerEvent;
     readonly waits: boolean;
     readonly recent: Array.NonEmptyReadonlyArray<PointerEvent>;
-    readonly along?: typeof Axis.Type | undefined;
+    readonly lockedAxis?: typeof Axis.Type | undefined;
 }
 
 type Press = Data.TaggedEnum<{ readonly Idle: { readonly last?: PointerEvent; readonly over: boolean; readonly space?: CoordinateSpace }; readonly Down: Pressed; readonly Moving: Pressed; readonly Escaped: Pressed; readonly Released: { readonly last: PointerEvent } }>;
@@ -60,7 +60,7 @@ const hasMoved = (last: PointerEvent | undefined, { clientX, clientY }: PointerE
 
 const isSamePointer = (press: Press, { pointerId }: PointerEvent): press is Extract<Press, Pressed> => 'down' in press && press.down.pointerId === pointerId;
 
-const within = (node: Element, event: globalThis.Event, selector: string) => {
+const isInside = (node: Element, event: globalThis.Event, selector: string) => {
     const path = event.composedPath();
     return path.slice(0, path.indexOf(node) + 1).some((element) => element instanceof Element && element.matches(selector));
 };
@@ -93,23 +93,23 @@ const travel = (node: HTMLElement, space: CoordinateSpace, from: PointerEvent, t
     return { inline: x * (isMirrored(node) ? -1 : 1), block: y };
 };
 
-const sampleDrag = (node: HTMLElement, { space, down, recent, along }: Pressed) => {
+const sampleDrag = (node: HTMLElement, { space, down, recent, lockedAxis }: Pressed) => {
     const last = Array.lastNonEmpty(recent);
     const oldest = Array.headNonEmpty(recent);
     const seconds = (last.timeStamp - oldest.timeStamp) / 1000;
-    const kept = ({ inline, block }: typeof Place.Type) => ({ inline: along === 'block' ? 0 : inline, block: along === 'inline' ? 0 : block });
+    const restrictToAxis = ({ inline, block }: typeof Place.Type) => ({ inline: lockedAxis === 'block' ? 0 : inline, block: lockedAxis === 'inline' ? 0 : block });
     const passed = travel(node, space, oldest, last);
-    return { ...sample(node, space, last), offset: kept(travel(node, space, down, last)), velocity: kept(seconds > 0 ? { inline: passed.inline / seconds, block: passed.block / seconds } : { inline: 0, block: 0 }) };
+    return { ...sample(node, space, last), offset: restrictToAxis(travel(node, space, down, last)), velocity: restrictToAxis(seconds > 0 ? { inline: passed.inline / seconds, block: passed.block / seconds } : { inline: 0, block: 0 }) };
 };
 
 const follow = (node: HTMLElement, press: Pressed, event: PointerEvent, args: typeof Args.Type): Pressed => {
-    const { space, down, recent, along } = press;
+    const { space, down, recent, lockedAxis } = press;
     const { inline, block } = travel(node, space, down, event);
     const leading = Math.abs(inline) >= Math.abs(block) ? 'inline' : 'block';
     const window = Duration.toMillis(args.velocityWindow ?? Duration.millis(100));
     return {
         ...press,
-        along: along ?? (args.axis === 'dominant' && hasMoved(down, event) ? leading : undefined),
+        lockedAxis: lockedAxis ?? (args.axis === 'dominant' && hasMoved(down, event) ? leading : undefined),
         recent: Array.append(
             recent.filter(({ timeStamp }) => event.timeStamp - timeStamp <= window),
             event,
@@ -140,8 +140,8 @@ const afterRelease = (press: Press, event: MouseEvent) => (Press.$is('Released')
 
 const pressDown = (node: HTMLElement, press: Press, event: PointerEvent, args: typeof Args.Type) => {
     const { button = 0, hold, grip, handle, ignore, disabled } = args;
-    const waits = isTouchHold(event, args) && (grip === undefined || !within(node, event, grip));
-    const begins = disabled !== true && !('down' in press) && event.button === button && event.isPrimary && !isVirtualPress(event) && (handle === undefined || within(node, event, handle)) && (ignore === undefined || !within(node, event, ignore));
+    const waits = isTouchHold(event, args) && (grip === undefined || !isInside(node, event, grip));
+    const begins = disabled !== true && !('down' in press) && event.button === button && event.isPrimary && !isVirtualPress(event) && (handle === undefined || isInside(node, event, handle)) && (ignore === undefined || !isInside(node, event, ignore));
     const down = () => {
         const pressed = { space: new CoordinateSpace(node), down: event, waits, recent: Array.of(event) };
         return thresholdOf(args, event) === 0 && !waits ? start(node, pressed) : { state: Press.Down(pressed), after: waits ? hold : undefined };
@@ -154,10 +154,10 @@ const drag = (node: HTMLElement, press: Extract<Press, Pressed>, event: PointerE
     const x = Math.abs(event.clientX - clientX);
     const y = Math.abs(event.clientY - clientY);
     const own = travel(node, press.space, press.down, event);
-    const shown = Math.hypot(x, y) / (Math.hypot(own.inline, own.block) || 1);
+    const screenScale = Math.hypot(x, y) / (Math.hypot(own.inline, own.block) || 1);
     const waiting = Press.$is('Down')(press) && press.waits;
     const strays = waiting && (x * 2 > width || y * 2 > height);
-    const travelled = { inline: Math.abs(own.inline) * shown, block: Math.abs(own.block) * shown, dominant: Math.hypot(x, y) }[axisOf(args, event.pointerType) ?? 'dominant'];
+    const travelled = { inline: Math.abs(own.inline) * screenScale, block: Math.abs(own.block) * screenScale, dominant: Math.hypot(x, y) }[axisOf(args, event.pointerType) ?? 'dominant'];
     const begins = Press.$is('Down')(press) && !waiting && travelled >= thresholdOf(args, press.down);
     const next = follow(node, press, event, args);
     const reports = [...(begins ? start(node, press).emit : []), ...((begins || Press.$is('Moving')(press)) && hasMoved(lastOf(press), event) ? [Event.Moved(sampleDrag(node, next))] : [])];
@@ -168,9 +168,9 @@ const drag = (node: HTMLElement, press: Extract<Press, Pressed>, event: PointerE
 const hoverOver = (node: HTMLElement, press: Press, event: PointerEvent, { hover, disabled }: typeof Args.Type) => {
     const watches = hover === true && disabled !== true && event.pointerType !== 'touch' && !('down' in press);
     const inside = watches && hasMoved(lastOf(press), event) && event.composedPath().includes(node);
-    const held = Press.$is('Idle')(press) ? press : idle;
-    const space = inside ? (held.space ?? new CoordinateSpace(node)) : undefined;
-    const entered = space === undefined ? held : { over: true, space };
+    const idlePress = Press.$is('Idle')(press) ? press : idle;
+    const space = inside ? (idlePress.space ?? new CoordinateSpace(node)) : undefined;
+    const entered = space === undefined ? idlePress : { over: true, space };
     return watches ? { state: Press.Idle({ ...entered, last: event }), emit: space === undefined ? [] : [Event.Hovered(sample(node, space, event))] } : undefined;
 };
 
