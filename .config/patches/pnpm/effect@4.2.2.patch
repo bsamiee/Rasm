@@ -74,6 +74,51 @@ index e447d98..ec64dd0 100644
  /**
   * Decodes an external span safely from HTTP trace propagation headers.
   *
+diff --git a/dist/ui/Component.d.ts b/dist/ui/Component.d.ts
+index 0c26a5f..04bfb9b 100644
+--- a/dist/ui/Component.d.ts
++++ b/dist/ui/Component.d.ts
+@@ -699,6 +699,9 @@ export type SharedValues<SR> = {
+  * shared state: `reads`, each provider's current value under its local name,
+  * or `undefined` for an optional provider that isn't above.
+  *
++ * In a headless child's `view` closure, `h.reads` holds what the providers
++ * around that child share, the child included.
++ *
+  * @stability experimental
+  * @category utility types
+  * @since 4.2.0
+diff --git a/dist/ui/Component.js b/dist/ui/Component.js
+index b8b080c..234e10e 100644
+--- a/dist/ui/Component.js
++++ b/dist/ui/Component.js
+@@ -413,12 +413,13 @@ const HeadlessProto = /*#__PURE__*/Object.assign(/*#__PURE__*/Object.create(Func
+     const view = inst.at.v.view;
+     // The closure uses the parent's helper, but its lazy calls live for the child's
+     // renders. A virtual list can scroll through many rows while its parent is idle.
++    // What it reads comes from the providers around the child, the child included.
+     const parent = inst.parent;
+     const saved = parent.lazy;
+     parent.lazy = inst.lazy;
+     try {
+       inst.lazy?.begin();
+-      const node = View.toNode(childCore.expand(parts, view, failed));
++      const node = sharedReads.drawIn(key => sharedRun.peek(inst, key), () => View.toNode(childCore.expand(parts, view, failed)));
+       inst.lazy = parent.lazy;
+       inst.lazy?.end();
+       return node;
+@@ -932,7 +933,10 @@ const finish = (definition, options) => {
+       const h = View.makeHelper(props, elements, running, path ?? "/" + definition.name, lazy);
+       if (definition.slots.length > 0) h.slots = outlets;
+       if (reads.length > 0) {
+-        h.reads = sharedReads.values(definition.name, reads, shared);
++        Object.defineProperty(h, "reads", {
++          enumerable: true,
++          get: sharedReads.readsWhereDrawn(definition.name, reads, shared)
++        });
+       }
+       if (bound !== undefined) {
+         const context = bound.context(model, props, results, h.reads);
 diff --git a/dist/ui/Router.js b/dist/ui/Router.js
 index 7bc645f..a3a57e5 100644
 --- a/dist/ui/Router.js
@@ -258,6 +303,119 @@ index 563109d..8cca37c 100644
  export const modifiers = event => {
    const e = event;
    return {
+diff --git a/dist/ui/internal/boundRun.js b/dist/ui/internal/boundRun.js
+index 6f38726..c780a7f 100644
+--- a/dist/ui/internal/boundRun.js
++++ b/dist/ui/internal/boundRun.js
+@@ -14,10 +14,11 @@ import * as childView from "./child.js";
+ import * as Kernel from "./kernel.js";
+ import * as lazy from "./lazy.js";
+ import { segment } from "./paths.js";
++import { drawLater } from "./shared.js";
+ const blankView = /*#__PURE__*/View.text("");
+ const placed = (view, options) => options === undefined ? view : {
+   ...view,
+-  fallback: options.fallback,
++  fallback: drawLater(options.fallback),
+   slots: options.slots
+ };
+ class Binding {
+diff --git a/dist/ui/internal/child.js b/dist/ui/internal/child.js
+index 4ac9f43..1e0eca5 100644
+--- a/dist/ui/internal/child.js
++++ b/dist/ui/internal/child.js
+@@ -1,3 +1,4 @@
++import { drawLater } from "./shared.js";
+ const noProps = /*#__PURE__*/Object.freeze({});
+ // Resolve new component objects to their original identities so hot updates
+ // keep existing children mounted.
+@@ -18,7 +19,7 @@ export const make = (component, options, bound, owner) => {
+     key: options.key ?? "",
+     props: options.props ?? noProps,
+     onEmit: typeof onEmit === "object" ? event => onEmit[event._tag](event) : onEmit ?? ignore,
+-    fallback: options.fallback,
++    fallback: drawLater(options.fallback),
+     onFailure: options.onFailure,
+     view: options.view,
+     slots: options.slots,
+diff --git a/dist/ui/internal/shared.js b/dist/ui/internal/shared.js
+index d01a859..666b22b 100644
+--- a/dist/ui/internal/shared.js
++++ b/dist/ui/internal/shared.js
+@@ -56,6 +56,51 @@ export const values = (name, reads, lookup) => {
+   for (const read of reads) out[read.name] = valueOf(name, read, lookup);
+   return out;
+ };
++let around;
++/**
++ * Runs `draw`, a headless child's view closure, with `peek` finding the providers around what it draws.
++ *
++ * @internal
++ */
++export const drawIn = (peek, draw) => {
++  const outer = around;
++  around = peek;
++  try {
++    return draw();
++  } finally {
++    around = outer;
++  }
++};
++/**
++ * Keeps a `fallback` with the providers around the closure that declared it, as it's drawn once that has returned.
++ *
++ * @internal
++ */
++export const drawLater = fallback => {
++  const peek = around;
++  return fallback === undefined || peek === undefined ? fallback : result => drawIn(peek, () => fallback(result));
++};
++/**
++ * Answers `h.reads`: what the component reads, and in a headless child's view closure what it would read there.
++ *
++ * @internal
++ */
++export const readsWhereDrawn = (name, reads, lookup) => {
++  const own = values(name, reads, lookup);
++  let peek;
++  let found = own;
++  return () => {
++    if (around === undefined) return own;
++    if (around !== peek) {
++      peek = around;
++      found = {};
++      for (const read of reads) found[read.name] = (peek(read.key) ?? {
++        value: own[read.name]
++      }).value;
++    }
++    return found;
++  };
++};
+ /** @internal */
+ export const noReports = [];
+ const notRunning = () => false;
+diff --git a/dist/ui/internal/story.js b/dist/ui/internal/story.js
+index 1863c79..24b079f 100644
+--- a/dist/ui/internal/story.js
++++ b/dist/ui/internal/story.js
+@@ -375,11 +375,14 @@ const expandRoot = (view, name, given, filled, shared, root, status, slotStatus,
+             },
+             shared: sharedLookup(shared, providers)
+           });
+-          const tree = View.toNode(childOf.expand(parts, node.view));
++          // A provider expanded here is the nearest one for the readers in its closure, and for the helper it uses.
++          const below = providersBelow(shared, providers, component, model, node.props, running);
++          const tree = sharedReads.drawIn(key => below.has(key) && !shared?.has(key) ? {
++            value: below.get(key)
++          } : undefined, () => View.toNode(childOf.expand(parts, node.view)));
+           const paths = checkChildPaths(childPath, tree);
+           if (own) written.push(paths);
+-          // A provider expanded here is the nearest one for the readers in its closure.
+-          const inner = expand(tree, childPath, depth + 1, own, providersBelow(shared, providers, component, model, node.props, running), label => checkChildPaths(label, tree), reads);
++          const inner = expand(tree, childPath, depth + 1, own, below, label => checkChildPaths(label, tree), reads);
+           return standsFor(node, false, inner);
+         }
+     }
 diff --git a/dist/ui/kit/Autocomplete.d.ts b/dist/ui/kit/Autocomplete.d.ts
 index 50d38ab..4d164c1 100644
 --- a/dist/ui/kit/Autocomplete.d.ts
