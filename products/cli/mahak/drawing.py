@@ -5,10 +5,12 @@ from collections.abc import Iterator, Mapping
 from functools import partial
 import glob
 import io
+import os
 from pathlib import Path
 import shlex
 import subprocess
 import tarfile
+import tempfile
 from typing import Final
 
 import anyio
@@ -43,10 +45,11 @@ MAPS: Final[Mapping[str, tuple[str, ...]]] = {
     "normal": ("normal",),
     "height": ("displacement", "height"),
 }
+DRAWN: Final = (SHADERS, BUILD.parent, BUILD.parent.with_name("msl"))
+BUILDS: Final = "mkdir -p values; cp -r $job/values/. values/ 2>/dev/null || true; flakenv exec -- bash {build} {folders}; "
 LINE: Final = (
-    "set -e; export PATH=$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH; job=$(mktemp -d); tar -x -C $job; "
-    "{{ VALUES=$job/values flakenv exec -- bash {build} {folders}; "
-    'flakenv exec -- bash -c \'cd "$1" && exec "$BLENDER_BIN" -b --factory-startup --python-exit-code 1 --python "$2" -- job.json\' draw $job $PWD/{scene}; }} 1>&2; '
+    "set -e; export PATH=$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH; job=$(mktemp -d); trap 'rm -rf values' EXIT; tar -x -C $job; "
+    '{{ {builds}flakenv exec -- bash -c \'exec "$BLENDER_BIN" -b --factory-startup --python-exit-code 1 --python "$1/scene.py" -- "$1/job.json"\' draw $job; }} 1>&2; '
     "tar -c -C $job/out ."
 )
 
@@ -166,22 +169,36 @@ def cut(source: Path, target: Path, origin: tuple[float, float], share: float, t
     return Ok(target) if sized.write(str(target)) else Error(Fault.of(Reason.UNWRITABLE, target, sized.geterror() or image.geterror()))
 
 
-def state(root: Path, commit: str, /) -> str:
-    """Names the shaders a kit is drawn from: the tree of a commit, or of the working tree with every change it holds."""
-    git = partial(subprocess.run, cwd=root, capture_output=True, check=True)
-    tree = git(("git", "rev-parse", f"{commit or 'HEAD'}:{SHADERS}")).stdout
-    return digest(tree, *(() if commit else (git(("git", "diff", "HEAD", "--", str(SHADERS))).stdout, git(("git", "status", "--porcelain", "--", str(SHADERS))).stdout)))
+def shaders(root: Path, commit: str, /) -> tuple[str, str]:
+    """Returns the commit whose shaders are drawn and the name of their content.
+
+    Without a named commit the working tree is drawn as it stands, on `HEAD`, and its shaders
+    are named through a private index, which leaves the checkout's own index untouched.
+    """
+
+    def git(*words: str, index: Path | None = None) -> str:
+        return subprocess.run(("git", *words), cwd=root, capture_output=True, text=True, check=True, env=None if index is None else {**os.environ, "GIT_INDEX_FILE": str(index)}).stdout.strip()
+
+    def standing(scratch: str, /) -> str:
+        index = Path(scratch) / "index"
+        git("read-tree", "HEAD", index=index)
+        git("add", "--all", "--", *map(str, DRAWN), index=index)
+        return git("write-tree", index=index)
+
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = git("rev-parse", f"{commit}^{{tree}}") if commit else standing(scratch)
+    return git("rev-parse", commit or "HEAD"), digest(*(git("rev-parse", f"{tree}:{path}") for path in DRAWN))
 
 
 async def sent(root: Path, commit: str, job: Job, files: Mapping[str, bytes], folders: tuple[str, ...], limiter: anyio.CapacityLimiter, target: Path, /) -> Outcome[Path]:
-    """Sends one job to a sandbox with the files it reads and unpacks the pictures it returns into `target`."""
+    """Sends one job to a sandbox holding the working tree or a commit, with the scene and the files it reads, and unpacks the pictures it returns into `target`."""
     packed = io.BytesIO()
     with tarfile.open(fileobj=packed, mode="w") as archive:
-        for name, content in {"job.json": msgspec.json.encode(job), **files}.items():
+        for name, content in {"job.json": msgspec.json.encode(job), SCENE.name: SCENE.read_bytes(), **files}.items():
             entry = tarfile.TarInfo(name)
             entry.size = len(content)
             archive.addfile(entry, io.BytesIO(content))
-    line = LINE.format(build=BUILD, folders=shlex.join(folders), scene=SCENE.resolve().relative_to(root.resolve()))
+    line = LINE.format(builds=BUILDS.format(build=BUILD, folders=shlex.join(folders)) if job.steps else "")
     async with limiter:
         run = await anyio.run_process(("boatparty", "run", *(("--commit", commit) if commit else ()), "--sh", line), input=packed.getvalue(), cwd=root, check=False, stderr=subprocess.PIPE)
     if run.returncode:
@@ -198,7 +215,8 @@ async def drawn(material: Material, root: Path, /, *, views: tuple[View, ...], s
     reference = None if sets is None or not material.title else next(iter(sets.glob(f"**/{glob.escape(material.title)}/")), None)
     stated = Source() if reference is None or not (reference / "source.json").exists() else msgspec.json.decode((reference / "source.json").read_bytes(), type=Source)
     span = material.width or (min(stated.size_m) if stated.size_m else None)
-    made = digest(state(root, commit), msgspec.json.encode(steps), unit or "", SCENE, root / "flake.lock", str(SAMPLES), str(seed))
+    drawn_at, content = await anyio.to_thread.run_sync(shaders, root, commit)
+    made = digest(content, msgspec.json.encode(steps), unit or "", SCENE, root / "flake.lock", str(SAMPLES), str(seed))
     plan = {
         Side.OURS: {view: tuple(shots(Side.OURS, view, seed)) for view in views if view.still},
         Side.REFERENCE: {view: tuple(shots(Side.REFERENCE, view, seed)) for view in views if view.still and reference is not None and span is not None and view.shot.across <= span},
@@ -234,7 +252,7 @@ async def drawn(material: Material, root: Path, /, *, views: tuple[View, ...], s
     async with asyncio.TaskGroup() as group:
         jobs = {(side, view): group.create_task(one(side, view, tuple(patch for patch, _ in patches))) for side, by_view in plan.items() for view, patches in by_view.items()}
     frames = tuple((frame, kept(side, view) / frame.file) for side, by_view in plan.items() for view, patches in by_view.items() for _, held_frames in patches for frame in held_frames)
-    kit = Kit(subject=material.name, kind=Kind.MATERIAL, digest=key, source=material.token, route=ROUTE, commit=commit or "working tree", frames=tuple(frame for frame, _ in frames))
+    kit = Kit(subject=material.name, kind=Kind.MATERIAL, digest=key, source=material.token, route=ROUTE, commit=drawn_at, frames=tuple(frame for frame, _ in frames))
     return completed(job.result() for job in jobs.values()).bind(lambda _: _assembled(kit, tuple(path for _, path in frames), {side: kept(side, View.ARM) for side in plan if View.ARM in plan[side]}, seed))
 
 

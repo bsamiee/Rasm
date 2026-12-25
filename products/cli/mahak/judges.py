@@ -5,8 +5,8 @@ from collections.abc import Iterator, Mapping
 from enum import StrEnum
 from functools import partial
 from itertools import chain
-import os
 from pathlib import Path
+import shutil
 import subprocess
 from typing import Final, Self
 
@@ -165,7 +165,7 @@ def structured(judge: Judge, printed: bytes, answer: Path, /) -> bytes:
 
 async def asked[T: msgspec.Struct](judge: Judge, kit: Kit, stage: str, prompt: str, form: type[T], files: Mapping[str, Path], limiter: anyio.CapacityLimiter, /) -> Outcome[T]:
     """Asks one judge one question in a fresh process inside a folder holding the pictures and `grading.md` alone, once per kit, question and model."""
-    key = digest(judge, judge.model, prompt, schema(form))
+    key = digest(judge, judge.model, prompt, schema(form), DOCUMENT.read_bytes())
     stored, room = kit.folder / "answers" / f"{judge}-{stage}-{key}.json", CACHE / "rounds" / f"{kit.digest}-{stage}"
     decode = catch(msgspec.json.Decoder(form).decode, exception=msgspec.DecodeError)
     if not files:
@@ -175,7 +175,7 @@ async def asked[T: msgspec.Struct](judge: Judge, kit: Kit, stage: str, prompt: s
     room.mkdir(parents=True, exist_ok=True)
     stored.parent.mkdir(exist_ok=True)
     for name, source in {**files, DOCUMENT.name: Path(str(DOCUMENT))}.items():
-        (room / name).exists() or os.link(source, room / name)
+        shutil.copyfile(source, room / name)
     (room / f"{form.__name__}.json").write_bytes(schema(form))
     written = stored.with_suffix(".out")
     line = command(judge, prompt, room / f"{form.__name__}.json", tuple(room / name for name in files), written)

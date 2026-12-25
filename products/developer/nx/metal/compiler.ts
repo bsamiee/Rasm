@@ -61,7 +61,7 @@ const MetalCompiler = Effect.fnUntraced(function* (root: string, stated?: string
                 Effect.flatMap(modules(options), (loaded) => invoke([...options, ...search, ...loaded, ...mode, ...source], output)).pipe(Effect.map((made) => ({ ...made, files: Option.filter(made.files, (files) => files.includes(located(root, unit))) }))),
             );
         });
-    return { xcrun, seat, remember, compile: compiling(['-fno-finite-loops', '-c'], textures), analyze: compiling(ANALYSIS, () => Effect.succeed([])) };
+    return { xcrun, seat, remember, compile: compiling(['-fno-finite-loops', '-gline-tables-only', '-frecord-sources', '-c'], textures), analyze: compiling(ANALYSIS, () => Effect.succeed([])) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
