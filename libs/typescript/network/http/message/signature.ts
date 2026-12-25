@@ -5,6 +5,7 @@ import { component, componentIdentity, createSignature, isSignatureError, type M
 import { isValidKeyStr, parseDictionary, serializeDictionary } from 'structured-headers';
 import { defaultField } from '#/default-field';
 import { HttpError } from '#/errors';
+import { isLifetime } from '#/lifetime';
 import { bodyBytes } from '#/message/body-bytes';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -52,7 +53,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
     components: defaultField(Schema.Array(Schema.Union([Schema.String, Schema.Struct({ name: Schema.String, parameters: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])) })])), ['@method', '@target-uri']),
     contentDigest: defaultField(Schema.Literals([...Record.keys(digestAlgorithms), false]), 'sha-256'),
     tag: Schema.String.pipe(Schema.optionalKey),
-    expires: Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMaximum: true })).pipe(Schema.optionalKey),
+    expires: Schema.DurationFromString.check(isLifetime).pipe(Schema.optionalKey),
 }) {
     readonly #covered = Array.dedupeWith([...this.components, ...(this.contentDigest === false || this.components.map(componentIdentity).includes(componentIdentity(component('content-digest', { key: this.contentDigest }))) ? [] : ['content-digest'])], Equivalence.mapInput(Equivalence.String, componentIdentity));
 

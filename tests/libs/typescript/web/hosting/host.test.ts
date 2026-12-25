@@ -1,4 +1,5 @@
 import { assert, it } from '@effect/vitest';
+import { CacheControl } from '@rasm/http/message/cache-control';
 import { App } from '@rasm/web-hosting/app';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { WebHost, WebHostState } from '@rasm/web-hosting/host';
@@ -53,7 +54,7 @@ it.effect(
 it.effect(
     'applies the API cache policy without replacing route-specific response headers',
     Effect.fnUntraced(function* () {
-        const app = App.make({ name: 'drawing', env: { TITLE: App.Binding.Text({ value: 'Architecture' }) }, cache: { api: { public: true, 'max-age': Duration.seconds(17) } } });
+        const app = App.make({ name: 'drawing', env: { TITLE: App.Binding.Text({ value: 'Architecture' }) }, cache: { api: CacheControl.make({ public: true, 'max-age': Duration.seconds(17) }) } });
         const host = makeHost(app, ({ TITLE }) => HttpRouter.addAll([HttpRouter.route('GET', '/drawing', HttpServerResponse.text(TITLE)), HttpRouter.route('GET', '/download', HttpServerResponse.text('Export', { headers: { 'Cache-Control': 'no-store' } }))]));
         const { handler } = yield* serve(host);
         const drawing = yield* Effect.promise(() => handler(new Request('https://drawing.example/drawing')));

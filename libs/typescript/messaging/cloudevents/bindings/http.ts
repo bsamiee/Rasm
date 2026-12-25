@@ -1,6 +1,7 @@
-import { EventSource } from '@rasm/http/event-source';
+import { decodeEvents } from '@rasm/http/events/decode';
+import { subscribeEvents } from '@rasm/http/events/subscribe';
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { Array, BigInt, ByteSize, Effect, Filter, Function, Match, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream, String, UndefinedOr } from 'effect';
+import { Array, BigInt, ByteSize, Effect, Filter, Function, Match, Option, Predicate, type Record, Result, Schema, SchemaTransformation, Stream, String, UndefinedOr } from 'effect';
 import { Sse } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpMethod, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { HttpApiSchema } from 'effect/http-api';
@@ -17,7 +18,7 @@ import { ProtobufFormat } from '#/formats/protobuf';
 
 const structuredFormats: readonly EventFormat[] = [JsonFormat.event, ProtobufFormat.event];
 const batchedFormats: readonly EventFormat<readonly CloudEvent[]>[] = [JsonFormat.batch, ProtobufFormat.batch];
-const eventStream = { contentType: `${HttpApiSchema.StreamSse({ events: Sse.Event }).contentType}; charset=${new TextEncoder().encoding}`, headers: { 'cache-control': Schema.encodeSync(CacheControl)({ 'no-cache': true, 'no-transform': true }) } };
+const eventStream = { contentType: `${HttpApiSchema.StreamSse({ events: Sse.Event }).contentType}; charset=${new TextEncoder().encoding}`, headers: { 'cache-control': CacheControl.make({ 'no-cache': true, 'no-transform': true }).header } };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -119,12 +120,12 @@ const HttpBinding = {
                 Stream.pipeThroughChannel(Sse.encode<E | CloudEventError, unknown>()),
             ),
         decode: <E, R>(chunks: Stream.Stream<string, E, R>, options?: Sse.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError | Sse.SseError, R> =>
-            EventSource.parse(chunks, options).pipe(
+            decodeEvents(chunks, options).pipe(
                 Stream.filterMap(Filter.tagged('Event')),
                 Stream.mapEffect((event) => Effect.fromResult(JsonFormat.event.decode(event.data))),
             ),
         response: <E = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry>): HttpServerResponse.HttpServerResponse => HttpServerResponse.stream(Stream.encodeText(HttpBinding.sse.encode(events)), eventStream),
-        client: (request: HttpClientRequest.HttpClientRequest, schedule: Schedule.Schedule<unknown, HttpClientError.HttpClientError | Sse.SseError>, options?: Sse.DecodeOptions) => EventSource.stream(request, schedule, options).pipe(Stream.mapEffect((event) => Effect.fromResult(JsonFormat.event.decode(event.data)))),
+        client: (...subscription: Parameters<typeof subscribeEvents>) => subscribeEvents(...subscription).pipe(Stream.mapEffect((event) => Effect.fromResult(JsonFormat.event.decode(event.data)))),
     },
 } as const;
 

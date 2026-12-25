@@ -2,13 +2,11 @@ import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { Effect, Exit, FileSystem, Option, PathFilter, Schema, Scope } from 'effect';
+import { Effect, Exit, FileSystem, Option, PathFilter, Scope } from 'effect';
 import { HttpServerRequest, HttpServerResponse, HttpStaticServer } from 'effect/http';
 import type { Plugin, ResolvedEnvironmentOptions, Rolldown } from 'vite';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const encodeCacheControl = Schema.encodeEffect(CacheControl);
 
 const select = (include: Iterable<string | PathFilter.Rule>) => PathFilter.select([...include, PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })]);
 
@@ -51,7 +49,7 @@ const emitFiles = Object.assign(
                                 Effect.runForkWith(services)(Scope.close(scope, Exit.void));
                             });
                             const files = new Set(yield* fs.glob(select(include), { root: folder }));
-                            const handler = yield* HttpStaticServer.make({ root: folder, index: undefined, cacheControl: yield* encodeCacheControl({ 'no-cache': true }).pipe(Effect.orDie), mimeTypes }).pipe(
+                            const handler = yield* HttpStaticServer.make({ root: folder, index: undefined, cacheControl: CacheControl.make({ 'no-cache': true }).header, mimeTypes }).pipe(
                                 Effect.map((app) =>
                                     Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
                                         HttpServerRequest.toURL(request).pipe(

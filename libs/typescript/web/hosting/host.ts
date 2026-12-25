@@ -1,5 +1,5 @@
 import type { Engine } from '@rasm/database/engine';
-import { CacheControl } from '@rasm/http/message/cache-control';
+import { ResponsePolicy } from '@rasm/http/policy/response';
 import type { ObjectStorage } from '@rasm/object-storage/storage';
 import { type Array, Config, Context, type Duration, Effect, Layer, Option, Predicate, Record, Ref, Schema, type Scope, Struct } from 'effect';
 import type { Sharding } from 'effect/cluster';
@@ -98,12 +98,8 @@ class WebHost extends Context.Service<WebHost, { readonly waitUntil: <A, E>(effe
                         );
                         const hosted = Layer.mergeAll(
                             HttpRouter.addAll([HttpRouter.route('GET', App.probes.liveness, noContent), HttpRouter.route('GET', App.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger)),
-                            app.responses === false ? Layer.empty : HttpRouter.middleware(app.responses.middleware(), { global: true }),
-                            encodeCacheControl(app.cache.api).pipe(
-                                Effect.orDie,
-                                Effect.map((header) => HttpRouter.middleware(HttpMiddleware.make(HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(Headers.has(response.headers, 'Cache-Control') ? response : HttpServerResponse.setHeader(response, 'Cache-Control', header)))), { global: true })),
-                                Layer.unwrap,
-                            ),
+                            app.responses === false ? Layer.empty : ResponsePolicy.layer(app.responses),
+                            HttpRouter.middleware(HttpMiddleware.make(HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(Headers.has(response.headers, 'Cache-Control') ? response : HttpServerResponse.setHeader(response, 'Cache-Control', app.cache.api.header)))), { global: true }),
                         );
                         const provided = Layer.merge(services, webCrypto);
                         return untracedProbes.pipe(Layer.provideMerge(Layer.merge(hosted, routes(bound))), HttpRouter.provideRequest(provided), Layer.provide(provided), Layer.provide(router));
@@ -124,8 +120,6 @@ class WebHost extends Context.Service<WebHost, { readonly waitUntil: <A, E>(effe
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const JsonString = Schema.fromJsonString(Schema.Json);
-
-const encodeCacheControl = Schema.encodeEffect(CacheControl);
 
 const layerOf = <A, E>() => Schema.declare((value): value is Layer.Layer<A, E> => Layer.isLayer(value));
 

@@ -2,7 +2,6 @@ import { createServer } from 'node:http';
 import process from 'node:process';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerConfig } from '@effect/platform-node/NodeHttpServer';
-import { CacheControl } from '@rasm/http/message/cache-control';
 import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, Record, Ref, Result, Schedule, Schema, String } from 'effect';
 import { ClusterWorkflowEngine, SingleRunner } from 'effect/cluster';
@@ -26,8 +25,6 @@ const Listen = Config.schema(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodePolicy = Schema.encodeEffect(CacheControl);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const queue = PersistedQueue.layer.pipe(Layer.merge(PersistedQueue.layerCleanup()), Layer.provide(PersistedQueue.layerStoreSql()));
@@ -36,7 +33,7 @@ const cluster = Layer.provideMerge(ClusterWorkflowEngine.layer, SingleRunner.lay
 const serveApp = Function.flow(
     WebHost.make(({ app, options }) =>
         Effect.gen(function* () {
-            const [fs, path, cacheControl] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.all(Record.map(app.cache, (policy) => encodePolicy(policy))).pipe(Effect.orDie)]);
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const root = path.resolve(options.assetsRoot ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), App.bundle.assets));
             return {
                 bindings: (variable: string) => {
@@ -67,8 +64,8 @@ const serveApp = Function.flow(
                 router: Layer.mergeAll(
                     HttpRouter.middleware<{ provides: WebHost }>()(WebHost.pipe(Effect.map((host) => (effect) => Effect.provideService(effect, WebHost, host))), { global: true }),
                     HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })),
-                    HttpStaticServer.layer({ root, index: undefined, cacheControl: cacheControl.publicAsset }),
-                    ...[App.bundle.assets, App.bundle.chunks].map((folder) => HttpStaticServer.layer({ root: path.join(root, folder), prefix: `/${folder}`, index: undefined, cacheControl: cacheControl.hashedAsset })),
+                    HttpStaticServer.layer({ root, index: undefined, cacheControl: app.cache.publicAsset.header }),
+                    ...[App.bundle.assets, App.bundle.chunks].map((folder) => HttpStaticServer.layer({ root: path.join(root, folder), prefix: `/${folder}`, index: undefined, cacheControl: app.cache.hashedAsset.header })),
                 ),
             };
         }),

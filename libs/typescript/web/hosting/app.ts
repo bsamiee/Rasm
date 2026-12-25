@@ -84,14 +84,19 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
             limits,
             schedules,
             gracefulShutdownTimeout,
-            cache: { document: { private: true, 'no-cache': true }, hashedAsset: { public: true, 'max-age': Duration.days(365), immutable: true }, publicAsset: { public: true, 'max-age': Duration.zero, 'must-revalidate': true }, api: CacheControl.noStore, ...cache },
+            cache: {
+                document: CacheControl.make({ private: true, 'no-cache': true }),
+                hashedAsset: CacheControl.make({ public: true, 'max-age': Duration.days(365), immutable: true }),
+                publicAsset: CacheControl.make({ public: true, 'max-age': Duration.zero, 'must-revalidate': true }),
+                api: CacheControl.noStore,
+                ...cache,
+            },
         });
         const fits = (...variables: readonly string[]) => Struct.keys(App.environments).every((environment) => app.resourceName(environment, ...variables).length <= 63);
         return Result.all([
             APP_NAME.test(name) && fits() ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, 'name')),
             App.#decodeAccess(access).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, 'access'))),
             ...Record.collect(schedules, (schedule, expression) => Cron.parse(expression).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `schedules.${schedule}`)))),
-            ...Record.collect(app.cache, (routeClass, policy) => encodeCacheControl(policy).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `cache.${routeClass}`)))),
             ...Record.collect(env, (variable, binding) =>
                 Result.all([ENV_VARIABLE.test(variable) && !App.#reservedVariables.has(variable) && fits(variable) ? Result.void : Result.failVoid, App.Binding.$is('Bucket')(binding) ? App.#decodeBucket(binding) : Result.void]).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`))),
             ),
@@ -109,10 +114,6 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
         return `${[this.name, ...variables].flatMap((part) => (String.isNonEmpty(part) ? [String.snakeToKebab(String.toLowerCase(part))] : [])).join('-')}${App.environments[environment].suffix}`;
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const encodeCacheControl = Schema.encodeResult(CacheControl);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

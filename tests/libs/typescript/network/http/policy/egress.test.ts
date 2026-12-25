@@ -1,14 +1,15 @@
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, it } from '@effect/vitest';
-import { assertInstanceOf } from '@effect/vitest/utils';
+import { assertInstanceOf, assertNone } from '@effect/vitest/utils';
 import { HttpError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
-import { Effect, Layer, Result, Schema } from 'effect';
+import { Config, ConfigProvider, Effect, Layer, Result, Schema } from 'effect';
 import { HttpClient, HttpClientResponse, HttpRouter, HttpServerResponse } from 'effect/http';
+import { IpNetwork } from 'effect/net';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const RESTRICTED = Schema.decodeSync(Egress)({ protocols: ['https:', 'wss:'], ports: [443, 8443], hosts: ['.bücher.example', 'exact.example', '93.184.216.34'], blockedNetworks: ['93.184.216.0/24'] });
+const RESTRICTED = Egress.make({ protocols: ['https:', 'wss:'], ports: [443, 8443], hosts: ['.bücher.example', 'exact.example', '93.184.216.34', '[2606:2800:220:1:248:1893:25C8:1946]'], blockedNetworks: [IpNetwork.fromStringUnsafe('93.184.216.0/24')] });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -38,7 +39,7 @@ it.each(['https://hooks.example.com/in', 'https://hooks.example.com./in', 'https
     assert.strictEqual(Schema.decodeSync(Egress.publicOnly.schema())(url).href, url);
 });
 
-it.each(['https://hooks.bücher.example/in', 'wss://hooks.bücher.example:8443/ws', 'https://exact.example./in'])('admits %s under listed protocols, ports, and hosts', (url) => {
+it.each(['https://hooks.bücher.example/in', 'wss://hooks.bücher.example:8443/ws', 'https://exact.example./in', 'https://[2606:2800:220:1:248:1893:25c8:1946]/in'])('admits %s under listed protocols, ports, and hosts', (url) => {
     assert.strictEqual(Result.getOrThrow(RESTRICTED.check(new URL(url))).href, new URL(url).href);
 });
 
@@ -52,8 +53,8 @@ it.each([
     assert.deepStrictEqual(RESTRICTED.check(new URL(url)).pipe(Result.flip, Result.getOrThrow).reason, reason);
 });
 
-it.each(['.', '.127.0.0.1'])('refuses host pattern %s', (pattern) => {
-    assert.isTrue(Result.isFailure(Schema.decodeResult(Egress)({ hosts: [pattern] })));
+it.each(['.', '..', '.127.0.0.1', '', 'exact example'])('refuses host pattern %s', (pattern) => {
+    assertNone(Egress.makeOption({ hosts: [pattern] }));
 });
 
 it.effect(
@@ -81,15 +82,12 @@ it.live.each([
     { redirects: 1, status: 302, location: '/last' },
     { redirects: 2, status: 204, location: undefined },
 ])(
-    'client following $redirects redirects returns $status from a chain of two',
+    'layerConfig following $redirects redirects returns $status from a chain of two',
     Effect.fnUntraced(function* ({ redirects, status, location }) {
         const routes = Layer.mergeAll(HttpRouter.add('GET', '/first', HttpServerResponse.redirect('/second')), HttpRouter.add('GET', '/second', HttpServerResponse.redirect('/last')), HttpRouter.add('GET', '/last', HttpServerResponse.empty()));
         yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.build);
-        const response = yield* HttpClient.HttpClient.use((http) =>
-            Egress.make({ protocols: ['http:'], allowPrivate: true, redirects })
-                .client(http)
-                .get('/first'),
-        );
+        const settings = ConfigProvider.fromUnknown({ egress: { protocols: ['http:'], hosts: ['127.0.0.1'], allowPrivate: 'true', redirects: `${redirects}` } });
+        const response = yield* HttpClient.get('/first').pipe(Effect.provide(Egress.layerConfig(Config.schema(Egress, 'egress')).pipe(Layer.provide(ConfigProvider.layer(settings)))));
         assert.deepStrictEqual([response.status, response.headers['location']], [status, location]);
     }, Effect.provide(layerTest)),
 );

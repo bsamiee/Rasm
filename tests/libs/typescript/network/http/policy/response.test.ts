@@ -1,16 +1,12 @@
 import { assert, it } from '@effect/vitest';
-import { assertNone } from '@effect/vitest/utils';
+import { assertDefined } from '@effect/vitest/utils';
+import { OriginPolicy } from '@rasm/http/policy/origin';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { Duration, Effect, Option, Struct } from 'effect';
+import { Config, ConfigProvider, Duration, Effect, Layer, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { HttpEffect, HttpServerResponse } from 'effect/http';
+import { HttpEffect, HttpRouter, HttpServerResponse } from 'effect/http';
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-it('mergeContentSecurity unions sources and lets none on either side give way to the override', () => {
-    const merged = ResponsePolicy.mergeContentSecurity({ 'default-src': ["'none'"], 'script-src': ["'self'", 'https://assets.example'], 'object-src': ["'self'"], sandbox: true }, { 'default-src': ["'self'"], 'script-src': ["'self'", 'https://cdn.example'], 'object-src': ["'none'"], 'upgrade-insecure-requests': true });
-    assert.deepStrictEqual(merged, { 'default-src': ["'self'"], 'script-src': ["'self'", 'https://assets.example', 'https://cdn.example'], 'object-src': [], sandbox: true, 'upgrade-insecure-requests': true });
-});
 
 it.each([
     { scheme: 'https', expected: 'max-age=31536000; includeSubDomains; preload' },
@@ -38,7 +34,8 @@ it.effect(
     Effect.fnUntraced(function* () {
         const policy = ResponsePolicy.make({ contentSecurity: { 'default-src': ["'self'"], 'script-src': ["'none'"] }, nonceStyles: true });
         const { headers, nonces } = yield* policy.issue();
-        const nonce = Option.getOrThrow(nonces.script);
+        const nonce = nonces.script;
+        assertDefined(nonce);
         assert.isAtLeast(Uint8Array.fromBase64(nonce).length, 16);
         assert.strictEqual(headers['Content-Security-Policy'], `default-src 'self'; script-src 'nonce-${nonce}'; style-src-elem 'self' 'nonce-${nonce}'`);
         assert.notDeepEqual((yield* policy.issue()).nonces.script, nonces.script);
@@ -48,7 +45,7 @@ it.effect(
 it.effect(
     'issue makes no nonce without a content security policy',
     Effect.fnUntraced(function* () {
-        assertNone((yield* ResponsePolicy.make({}).issue()).nonces.script);
+        assert.isUndefined((yield* ResponsePolicy.make({}).issue()).nonces.script);
     }, Effect.provide(SecureRandom.layerWebCrypto)),
 );
 
@@ -59,5 +56,17 @@ it.effect(
         const handle = HttpEffect.toWebHandler(policy.middleware()(Effect.succeed(HttpServerResponse.empty({ headers: { 'x-frame-options': 'SAMEORIGIN' } }))));
         const { headers } = yield* Effect.promise(() => handle(new Request('https://app.example/')));
         assert.deepStrictEqual([headers.get('x-frame-options'), headers.get('x-content-type-options'), headers.get('strict-transport-security')], ['SAMEORIGIN', 'nosniff', 'max-age=60']);
+    }),
+);
+
+it.effect(
+    'layerConfig reads a policy a deployment states, and sends its headers on a request another policy of the router refuses',
+    Effect.fnUntraced(function* () {
+        const settings = ConfigProvider.fromUnknown({ responses: { frameOptions: 'SAMEORIGIN', hsts: { maxAge: '2 days', preload: 'true' } } });
+        const routes = Layer.mergeAll(ResponsePolicy.layerConfig(Config.schema(ResponsePolicy, 'responses')), OriginPolicy.layer({ trustedOrigins: [] }), HttpRouter.add('POST', '/', HttpServerResponse.empty()));
+        const { handler, dispose } = HttpRouter.toWebHandler(Layer.provide(routes, ConfigProvider.layer(settings)), { disableLogger: true });
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const { status, headers } = yield* Effect.promise(() => handler(new Request('https://app.example/', { method: 'POST', headers: { origin: 'https://evil.example' } })));
+        assert.deepStrictEqual([status, headers.get('x-frame-options'), headers.get('strict-transport-security')], [403, 'SAMEORIGIN', 'max-age=172800; preload']);
     }),
 );

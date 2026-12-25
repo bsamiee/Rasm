@@ -1,10 +1,10 @@
 import type { LookupFunction } from 'node:net';
 import { layerUndiciOptions } from '@effect/platform-node/NodeHttpClient';
-import { Array, Cause, Effect, Exit, Layer, Option, type Record } from 'effect';
-import { HttpClient } from 'effect/http';
+import { Array, Cause, type Config, Effect, Exit, Layer, Option, type Record } from 'effect';
+import type { HttpClient } from 'effect/http';
 import { Dns, NetAddress } from 'effect/net';
 import { HttpError } from '#/errors';
-import type { Egress } from '#/policy/egress';
+import { Egress } from '#/policy/egress';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -13,12 +13,10 @@ const families: Record.ReadonlyRecord<string, NetAddress.IpFamily | undefined> =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const NodeEgress = {
-    layer: (egress: Egress): Layer.Layer<HttpClient.HttpClient, never, Dns.Dns> =>
-        Effect.map(Effect.all([Dns.Dns, Effect.context<never>()]), ([dns, context]) =>
-            Layer.effect(
-                HttpClient.HttpClient,
-                HttpClient.HttpClient.useSync((client) => egress.client(client)),
-            ).pipe(
+    layer: (policy: ConstructorParameters<typeof Egress>[0]): Layer.Layer<HttpClient.HttpClient, never, Dns.Dns> =>
+        Effect.map(Effect.all([Dns.Dns, Effect.context<never>()]), ([dns, context]) => {
+            const egress = Egress.make(policy);
+            return Egress.layer(egress).pipe(
                 Layer.provide(
                     layerUndiciOptions({
                         connect: {
@@ -46,8 +44,13 @@ const NodeEgress = {
                         },
                     }),
                 ),
-            ),
-        ).pipe(Layer.unwrap),
+            );
+        }).pipe(Layer.unwrap),
+    layerConfig: (policy: Config.Config<Egress>): Layer.Layer<HttpClient.HttpClient, Config.ConfigError, Dns.Dns> =>
+        policy.pipe(
+            Effect.map((egress) => NodeEgress.layer(egress)),
+            Layer.unwrap,
+        ),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

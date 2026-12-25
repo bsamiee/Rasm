@@ -1,5 +1,4 @@
 import { type BindingDevOptions, bindings, exports, type HyperdriveBindingOptions, triggers, type WorkerConfig } from '@cloudflare/config/public';
-import { CacheControl } from '@rasm/http/message/cache-control';
 import { Array, Function, Hash, Option, Predicate, Record, Result, Struct } from 'effect';
 import { CorePaths } from 'miniflare';
 import { App } from '#/app';
@@ -45,7 +44,7 @@ const cloudflareConfig = <const E extends Record.ReadonlyRecord<string, App['env
             onNone: () =>
                 Result.succeed({
                     worker: {
-                        ...(Record.some(Struct.pick(app.cache, ['document', 'api']), CacheControl.isShared) && { cache: { enabled: true } }),
+                        ...(Record.some(Struct.pick(app.cache, ['document', 'api']), ({ isShared }) => isShared) && { cache: { enabled: true } }),
                         ...worker,
                         ...(Record.some(app.env, App.isClustered) && { exports: { ...Record.fromIterableWith(Record.values(App.clusterObjects), (exported) => [exported, exports.durableObject({ storage: 'sqlite' })]), ...worker.exports } }),
                         name,

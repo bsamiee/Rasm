@@ -1,5 +1,5 @@
-import { Effect, Option, Record, Result, Schema, String } from 'effect';
-import { Headers, HttpMethod, HttpMiddleware, HttpServerRequest, Url } from 'effect/http';
+import { type Config, Effect, Layer, Option, Record, Result, Schema, String } from 'effect';
+import { Headers, HttpMethod, HttpMiddleware, HttpRouter, HttpServerRequest, Url } from 'effect/http';
 import { defaultField } from '#/default-field';
 import { HttpError } from '#/errors';
 
@@ -14,6 +14,10 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
     safeMethods: defaultField(Schema.Array(Schema.Literals([...HttpMethod.all])), ['GET', 'HEAD', 'OPTIONS', 'TRACE']),
     hosts: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
 }) {
+    static readonly layer = (policy: ConstructorParameters<typeof OriginPolicy>[0]): Layer.Layer<never, never, HttpRouter.HttpRouter | HttpRouter.Request<'GlobalError', HttpError>> => HttpRouter.middleware(OriginPolicy.make(policy).middleware(), { global: true });
+
+    static readonly layerConfig = (policy: Config.Config<OriginPolicy>): Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter | HttpRouter.Request<'GlobalError', HttpError>> => policy.pipe(Effect.map(OriginPolicy.layer), Layer.unwrap);
+
     readonly #trusted: ReadonlySet<string> = new Set(this.trustedOrigins.map(canonical));
 
     readonly #sites: Record<typeof Site.Type, boolean> = { 'same-origin': true, none: true, 'same-site': this.allowSameSite, 'cross-site': false };

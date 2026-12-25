@@ -1,5 +1,5 @@
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { Effect, Layer, Option } from 'effect';
+import { Effect, Layer } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpRouter, HttpServerResponse } from 'effect/http';
 import type { Component, Router, View } from 'effect/ui';
@@ -21,7 +21,7 @@ const htmlRoutes = <Name extends string, Model, Msg, Events, R, V extends View.E
             const issued = HttpRouter.middleware((respond) =>
                 responses.issue().pipe(
                     Effect.provideService(SecureRandom.SecureRandom, random),
-                    Effect.flatMap(({ headers, nonces }) => respond.pipe(Effect.provideService(HtmlServer.Nonce, Option.getOrUndefined(nonces.script)), Effect.map(HttpServerResponse.setHeaders({ ...headers, ...renderer.document })))),
+                    Effect.flatMap(({ headers, nonces }) => respond.pipe(Effect.provideService(HtmlServer.Nonce, nonces.script), Effect.map(HttpServerResponse.setHeaders({ ...headers, ...renderer.document })))),
                 ),
             );
             return layerHttp(component, { ...options, document: (page) => fill(page, page.nonce ?? '') }).pipe(Layer.provide(issued.layer));

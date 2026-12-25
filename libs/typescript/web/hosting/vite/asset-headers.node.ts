@@ -1,11 +1,8 @@
-import { CacheControl } from '@rasm/http/message/cache-control';
-import { Record, Schema } from 'effect';
+import { Record } from 'effect';
 import type { Plugin } from 'vite';
 import { App } from '#/app';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const encodePolicy = Schema.encodeSync(CacheControl);
 
 const assetHeaders = (app: App): Plugin => ({
     name: '@rasm/web-hosting/vite/asset-headers.node',
@@ -13,11 +10,11 @@ const assetHeaders = (app: App): Plugin => ({
     applyToEnvironment: (environment) => environment.name === 'client',
     generateBundle() {
         const { base, build } = this.environment.config;
-        const { publicAsset, hashedAsset } = Record.map(app.cache, (policy) => encodePolicy(policy));
+        const { publicAsset, hashedAsset } = app.cache;
         this.emitFile({
             type: 'asset',
             fileName: App.workerAssets.headers,
-            source: [`${base}*`, ...Record.collect({ ...(app.responses !== false && app.responses.headers('https')), 'Cache-Control': publicAsset }, (name, value) => `  ${name}: ${value}`), `${base}${build.assetsDir}/*`, '  ! Cache-Control', `  Cache-Control: ${hashedAsset}`, ''].join('\n'),
+            source: [`${base}*`, ...Record.collect({ ...(app.responses !== false && app.responses.headers('https')), 'Cache-Control': publicAsset.header }, (name, value) => `  ${name}: ${value}`), `${base}${build.assetsDir}/*`, '  ! Cache-Control', `  Cache-Control: ${hashedAsset.header}`, ''].join('\n'),
         });
     },
 });

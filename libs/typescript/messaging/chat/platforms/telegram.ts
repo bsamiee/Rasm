@@ -1,8 +1,8 @@
 import { TelegramBotApi, TelegramChat } from '@effect/chat-telegram';
+import { redactHeaders } from '@rasm/http/message/redact-headers';
 import { Egress } from '@rasm/http/policy/egress';
-import { Array, Config, Effect, Layer, Option, Schema } from 'effect';
+import { Config, Effect, Layer, Option, Schema } from 'effect';
 import { type ChatError, ChatThread } from 'effect/chat';
-import { Headers, HttpClient } from 'effect/http';
 import type { Persistence } from 'effect/persistence';
 import { BackingStore } from '#/platforms/backing-store';
 
@@ -13,12 +13,8 @@ const PersistedMigration = Schema.Struct({ thread: ChatThread.ChatThread });
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isMigration = Schema.is(TelegramBotApi.TelegramChatMigrated);
-const decodeEgress = Schema.decodeEffect(Egress);
 
-const layerRedactedSecretHeader: Layer.Layer<never> = Headers.CurrentRedactedNames.pipe(
-    Effect.map((current) => (Headers.isRedactedName(TelegramChat.secretHeader, current) ? current : Array.append(current, TelegramChat.secretHeader))),
-    Layer.effect(Headers.CurrentRedactedNames),
-);
+const layerRedactedSecretHeader = redactHeaders([TelegramChat.secretHeader]);
 
 const loadConfig = (prefix = 'telegram') =>
     Config.all({ token: Config.Redacted('botToken'), secretToken: Config.option(Config.Redacted('webhookSecret')), environment: Config.option(Config.Literals(['production', 'test'], 'environment')), apiUrl: Config.option(Config.schema(Schema.URLFromString, 'apiUrl')) }).pipe(Config.nested(prefix));
@@ -49,11 +45,9 @@ const Telegram = {
     loadConfig,
     layerFromConfig: ({ prefix, ...rest }: Omit<Parameters<typeof TelegramChat.layer>[0], 'token' | 'environment' | 'apiUrl'> & { readonly prefix?: string | undefined } = {}) =>
         loadConfig(prefix).pipe(
-            Effect.flatMap(({ token, environment, apiUrl }) =>
-                apiUrl.pipe(
-                    Option.match({ onNone: () => ({ hosts: [new URL(TelegramBotApi.defaultApiUrl).hostname] }), onSome: ({ hostname }) => ({ hosts: [hostname], protocols: ['https:', 'http:'] as const, allowPrivate: true }) }),
-                    decodeEgress,
-                    Effect.map((egress) => TelegramChat.layer({ token, environment: Option.getOrUndefined(environment), apiUrl: Option.getOrUndefined(apiUrl)?.href, ...rest }).pipe(Layer.updateService(HttpClient.HttpClient, (client) => egress.client(client)))),
+            Effect.map(({ token, environment, apiUrl }) =>
+                TelegramChat.layer({ token, environment: Option.getOrUndefined(environment), apiUrl: Option.getOrUndefined(apiUrl)?.href, ...rest }).pipe(
+                    Layer.provide(Egress.layer(Option.match(apiUrl, { onNone: () => ({ hosts: [new URL(TelegramBotApi.defaultApiUrl).hostname] }), onSome: ({ hostname }) => ({ hosts: [hostname], protocols: ['https:', 'http:'] as const, allowPrivate: true }) }))),
                 ),
             ),
             Layer.unwrap,

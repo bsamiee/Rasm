@@ -1,9 +1,11 @@
+import { CacheControl } from '@rasm/http/message/cache-control';
+import { redactHeaders } from '@rasm/http/message/redact-headers';
 import { Egress } from '@rasm/http/policy/egress';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { Array, type Cause, Config, Context, Duration, Effect, Function, Layer, Number, Option, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
-import { Headers, HttpClient, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
+import { Headers, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';
 import { Jwks, type JoseError, Jwt } from 'effect/jose';
 import { Head } from 'effect/ui';
@@ -22,6 +24,7 @@ const SCHEME_PREFIX = /^[a-z][\d+\-.a-z]*:/iv;
 const UNSAFE_PATH_CHAR = /[\p{Cc}\\]/v;
 const origins = OriginPolicy.make({});
 const signOutOrigins = OriginPolicy.make({ safeMethods: [] });
+const withNoStore = HttpServerResponse.setHeader('cache-control', CacheControl.noStore.header);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,7 +54,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         const htmlResponse = (status?: number) =>
             HtmlServer.renderToHtml(SignInPage, { emails }).pipe(
                 Effect.map((rendered) =>
-                    ResponsePolicy.withNoStore(HttpServerResponse.text(HtmlServer.document('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><!--app-html--></body></html>', rendered), { contentType: 'text/html; charset=utf-8', status })),
+                    withNoStore(HttpServerResponse.text(HtmlServer.document('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><!--app-html--></body></html>', rendered), { contentType: 'text/html; charset=utf-8', status })),
                 ),
             );
         const signInPost = Effect.gen(function* () {
@@ -74,8 +77,8 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             onSome: (provider) =>
                 Provider.match(provider, {
                     CloudflareAccess: Effect.fnUntraced(function* ({ teamDomain, audience }) {
-                        const [client, signature, egress] = yield* Effect.all([HttpClient.HttpClient, Signature.Signature, Effect.orDie(decodeEgress({ hosts: [teamDomain.hostname] }))]);
-                        const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provideService(HttpClient.HttpClient, egress.client(client)));
+                        const signature = yield* Signature.Signature;
+                        const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provide(Egress.layer({ hosts: [teamDomain.hostname] })));
                         const verified = Effect.gen(function* () {
                             const { headers, cookies } = yield* HttpServerRequest.HttpServerRequest;
                             const token = yield* Option.firstSomeOf([Headers.get(headers, CLOUDFLARE.header), Record.get(cookies, CLOUDFLARE.cookie)]).pipe(Option.filter(Function.flow(String.length, Number.isLessThanOrEqualTo(CLOUDFLARE.maxTokenLength))), Effect.fromOption);
@@ -89,13 +92,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                 }).pipe(
                     Effect.map(({ user: provided, logout, redactedHeaders }) => ({
                         user: resolveUser(provided),
-                        routes: Layer.mergeAll(
-                            HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), ...HttpServerResponse.redirect(logout).pipe(ResponsePolicy.withNoStore, Effect.succeed, signOut)]),
-                            Layer.effect(
-                                Headers.CurrentRedactedNames,
-                                Headers.CurrentRedactedNames.useSync((existing) => Array.dedupe([...existing, ...redactedHeaders])),
-                            ),
-                        ),
+                        routes: Layer.mergeAll(HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), ...HttpServerResponse.redirect(logout).pipe(withNoStore, Effect.succeed, signOut)]), redactHeaders(redactedHeaders)),
                     })),
                 ),
         });
@@ -131,7 +128,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             return <A, E2, R>(effect: Effect.Effect<A, E2, R>) =>
                 effect.pipe(
                     Effect.provideServiceEffect(CurrentUser, resolve),
-                    HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(ResponsePolicy.withNoStore(response))),
+                    HttpEffect.withPreResponseHandler((_, response) => response.pipe(withNoStore, Effect.succeed)),
                 );
         });
 
@@ -146,11 +143,10 @@ const encodeProvider = Schema.encodeEffect(ProviderJson);
 const decodeProvider = Schema.decodeEffect(Provider);
 const encodeUser = Schema.encodeEffect(UserJson);
 const decodeUser = Schema.decodeEffect(UserJson);
-const decodeEgress = Schema.decodeEffect(Egress);
 const encodeEmails = Schema.encodeEffect(Emails);
 const isNonEmpty = Schema.is(Schema.NonEmptyString);
 
-const signOut = <E, R>(response: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) => Array.map(['GET', 'POST'] as const, (method) => HttpRouter.route(method, Session.paths.signOut, signOutOrigins.checkCrossOrigin().pipe(Effect.andThen(response), Effect.map(ResponsePolicy.withClearSiteData))));
+const signOut = <E, R>(response: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) => Array.map(['GET', 'POST'] as const, (method) => HttpRouter.route(method, Session.paths.signOut, signOutOrigins.checkCrossOrigin().pipe(Effect.andThen(response), Effect.map(ResponsePolicy.clearSiteData()))));
 const isAllowed = (allowed: ReadonlySet<string>, user: typeof CurrentUser.Service): boolean => Option.exists(user.email, (value) => allowed.has(String.toLowerCase(value)));
 const nonEmpty = (value: string | undefined): Option.Option<string> => Option.filter(Option.fromUndefinedOr(value), String.isNonEmpty);
 const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe(
@@ -162,7 +158,7 @@ const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe
             Option.filter(({ origin, pathname }) => origin === LOCAL_ORIGIN && !pathname.startsWith('//')),
             Option.match({ onNone: () => '/', onSome: ({ pathname, search, hash }) => `${pathname}${search}${hash}` }),
             HttpServerResponse.redirect,
-            ResponsePolicy.withNoStore,
+            withNoStore,
         ),
     ),
 );

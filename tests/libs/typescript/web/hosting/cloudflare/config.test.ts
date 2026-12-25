@@ -1,5 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
+import { CacheControl } from '@rasm/http/message/cache-control';
 import { App } from '@rasm/web-hosting/app';
 import { cloudflareConfig } from '@rasm/web-hosting/cloudflare/config.node';
 import { HostingError } from '@rasm/web-hosting/errors';
@@ -34,7 +35,7 @@ it('declares application and static asset bindings when static assets are config
 });
 
 it('does not advertise an asset binding when no static assets are deployed and enables shared caching for public documents', () => {
-    const app = App.make({ name: 'drawing', env: {}, cache: { document: { public: true, 'max-age': Duration.seconds(19) } } });
+    const app = App.make({ name: 'drawing', env: {}, cache: { document: CacheControl.make({ public: true, 'max-age': Duration.seconds(19) }) } });
     const { worker } = cloudflareConfig(app, { compatibilityDate: '2026-11-17' });
     assert.deepStrictEqual(worker.env?.['APP_ASSETS_BINDING'], { type: 'json', value: null });
     assert.notProperty(worker.env, 'ASSETS');

@@ -1,4 +1,5 @@
 import { Engine } from '@rasm/database/engine';
+import { ContentSecurity } from '@rasm/http/policy/content-security';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
@@ -31,7 +32,7 @@ const SITE_CSP = {
     'img-src': ["'self'", 'data:', 'blob:'],
     'media-src': ["'self'", 'blob:'],
     'worker-src': ["'self'", 'blob:'],
-} as const satisfies NonNullable<ResponsePolicy['contentSecurity']>;
+} as const satisfies ContentSecurity;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -124,7 +125,7 @@ const Documents = {
         Effect.fn('page')(function* () {
             const [{ data }, session] = yield* Effect.all([readDocument('published'), Identity.session], { concurrency: 'unbounded' });
             const request = yield* HttpServerRequest.HttpServerRequest;
-            const contentSecurity = import.meta.env.PROD && session === 'allowed' ? ResponsePolicy.mergeContentSecurity(SITE_CSP, { 'connect-src': [(yield* ObjectStorage.use(({ endpoint }) => endpoint)).origin] }) : SITE_CSP;
+            const contentSecurity = import.meta.env.PROD && session === 'allowed' ? ContentSecurity.merge(SITE_CSP, { 'connect-src': [(yield* ObjectStorage.use(({ endpoint }) => endpoint)).origin] }) : SITE_CSP;
             return yield* HtmlRenderer.render(Site, { published: data, session }, { includeProps: true, ...(import.meta.env.PROD && { responses: ResponsePolicy.make({ contentSecurity }) }) }).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
         }, guardStorage),
     ),

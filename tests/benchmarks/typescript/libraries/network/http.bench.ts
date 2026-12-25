@@ -1,5 +1,5 @@
 import { Workload } from '@rasm/bench/workload';
-import { EventSource } from '@rasm/http/event-source';
+import { decodeEvents } from '@rasm/http/events/decode';
 import { Array, Effect, Stream } from 'effect';
 import { Sse } from 'effect/encoding';
 import { assert, describe, it } from 'vitest';
@@ -21,8 +21,8 @@ describe('@rasm/http', () => {
                 return [count, { events, chunks: Array.makeBy(Math.ceil(text.length / CHUNK), (index) => text.slice(index * CHUNK, (index + 1) * CHUNK)) }] as const;
             }),
             (workload) => [
-                workload('EventSource.parse events', {
-                    work: ({ chunks }) => Effect.runSync(EventSource.parse(Stream.fromIterable(chunks)).pipe(Stream.runCollect)),
+                workload('decodeEvents', {
+                    work: ({ chunks }) => Stream.fromIterable(chunks).pipe(decodeEvents, Stream.runCollect, Effect.runSync),
                     verify: (parsed, { events }) =>
                         assert.deepStrictEqual<unknown>(
                             parsed.map((item) => (Sse.Retry.is(item) ? item : { id: item.id, event: item.event, data: item.data })),

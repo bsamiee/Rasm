@@ -13,7 +13,7 @@ import { Tables } from '#/server/tables';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const { assets, generatedPaths, guardStorage, references, UploadAttempt } = Tables;
-const PUBLISHED_CACHE_CONTROL = Schema.encodeSync(CacheControl)({ private: true, 'max-age': Duration.days(1) });
+const PUBLISHED_CACHE_CONTROL = CacheControl.make({ private: true, 'max-age': Duration.days(1) }).header;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

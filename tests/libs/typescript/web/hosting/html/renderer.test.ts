@@ -1,4 +1,6 @@
 import { assert, it } from '@effect/vitest';
+import { CacheControl } from '@rasm/http/message/cache-control';
+import { ContentSecurity } from '@rasm/http/policy/content-security';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { HostingError } from '@rasm/web-hosting/errors';
@@ -85,7 +87,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const adversarial = { title: `Sheet ${NONCE_PLACEHOLDER}`, sheet: `User text ${NONCE_PLACEHOLDER}` };
         const { headers, html } = yield* renderPage(adversarial, {
-            responses: ResponsePolicy.make({ contentSecurity: ResponsePolicy.mergeContentSecurity({ 'script-src': ["'self'"], 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"], 'connect-src': ["'self'"] }, { 'connect-src': ['https://bucket.example'] }), nonceStyles: true }),
+            responses: ResponsePolicy.make({ contentSecurity: ContentSecurity.merge({ 'script-src': ["'self'"], 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"], 'connect-src': ["'self'"] }, { 'connect-src': ['https://bucket.example'] }), nonceStyles: true }),
         });
         const policy = yield* Effect.fromNullishOr(headers.get('content-security-policy'));
         const nonce = yield* String.match(/'nonce-(?<nonce>[^']+)'/v)(policy).pipe(Option.flatMap(Array.get(1)), Effect.fromOption);
@@ -178,7 +180,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const props: DrawingsProps = { title: 'Drawings', sheet: 'A-103' };
         const options = { status: 202, cacheTags: ['drawing-3', 'plans'], cookies: Cookies.setUnsafe(Cookies.empty, 'layout', 'grid', { path: '/' }) };
-        const services = yield* Layer.build(renderer({ cacheControl: { public: true, 'max-age': Duration.minutes(2) } }));
+        const services = yield* Layer.build(renderer({ cacheControl: CacheControl.make({ public: true, 'max-age': Duration.minutes(2) }) }));
         const normalResponse = yield* HtmlRenderer.render(DrawingsPage, props, options).pipe(Effect.provideContext(services));
         const overriddenResponse = yield* HtmlRenderer.render(DrawingsPage, props, { ...options, cacheTags: [], headers: { 'Cache-Control': 'no-store' } }).pipe(Effect.provideContext(services));
         const normal = HttpServerResponse.toWeb(normalResponse);

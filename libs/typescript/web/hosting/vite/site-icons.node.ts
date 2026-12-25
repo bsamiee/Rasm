@@ -13,7 +13,7 @@ import { HostingError } from '#/errors';
 
 const SIZES = { favicon: [48], touch: 180, any: [64, 192, 512], maskable: [512], monochrome: [512] } as const;
 const BODIES: Record.ReadonlyRecord<string, (bytes: Uint8Array) => Uint8Array | undefined> = { GET: Function.identity, HEAD: Function.constUndefined };
-const cacheControl = Schema.encodeSync(CacheControl)({ 'no-cache': true });
+const cacheControl = CacheControl.make({ 'no-cache': true }).header;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

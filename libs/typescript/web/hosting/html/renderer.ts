@@ -1,6 +1,6 @@
-import { CacheControl } from '@rasm/http/message/cache-control';
+import type { CacheControl } from '@rasm/http/message/cache-control';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { Array, Cache, Context, Duration, Effect, Exit, Option, Record, Schema, Stream } from 'effect';
+import { Array, Cache, Context, Duration, Effect, Exit, Option, Record, Stream } from 'effect';
 import { type Cookies, Headers, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlServer } from 'effect/ui/html';
@@ -18,7 +18,7 @@ interface PageOptions {
 class HtmlRenderer extends Context.Service<HtmlRenderer>()('@rasm/web-hosting/html/renderer/HtmlRenderer', {
     make: Effect.fnUntraced(function* (read: (template: string) => Effect.Effect<string, HostingError>, { cache = true, cacheControl, ...page }: PageOptions & { readonly cache?: boolean | undefined; readonly cacheControl?: CacheControl | undefined } = {}) {
         const cached = yield* Cache.makeWith(read, { capacity: 32, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
-        const document = Record.getSomes({ 'Cache-Control': yield* Option.fromUndefinedOr(cacheControl).pipe(Option.map(encodePolicy), Effect.transposeOption, Effect.orDie) });
+        const document = Record.getSomes({ 'Cache-Control': Option.map(Option.fromUndefinedOr(cacheControl), ({ header }) => header) });
         return {
             document,
             page,
@@ -48,25 +48,14 @@ class HtmlRenderer extends Context.Service<HtmlRenderer>()('@rasm/web-hosting/ht
         const renderer = yield* HtmlRenderer;
         const { responses = ResponsePolicy.make({}), noncePlaceholder, deadline, ...options } = { ...renderer.page, ...stated };
         const [issued, fill] = yield* Effect.all([responses.issue(), renderer.template(template, noncePlaceholder)]);
-        const settings = { ...options, nonce: Option.getOrUndefined(issued.nonces.style) };
+        const settings = { ...options, nonce: issued.nonces.style };
         const page = yield* deadline === undefined ? Effect.map(HtmlServer.renderToHtml(component, props, settings), (rendered) => ({ ...rendered, late: Stream.empty })) : HtmlServer.renderToStream(component, props, { ...settings, deadline });
         yield* Effect.forEach(page.failures, ({ cause, path, in: phase }) => Effect.logError('Server render reported a component failure', cause).pipe(Effect.annotateLogs({ component: component.definition.name, path, in: phase })), { discard: true });
-        const html = yield* Effect.try({
-            try: () =>
-                fill(
-                    page,
-                    Option.getOrElse(issued.nonces.script, () => ''),
-                ),
-            catch: HostingError.from({ _tag: 'Invalid' }, component.definition.name),
-        });
+        const html = yield* Effect.try({ try: () => fill(page, issued.nonces.script ?? ''), catch: HostingError.from({ _tag: 'Invalid' }, component.definition.name) });
         const response = { status, headers: { ...issued.headers, ...renderer.document, ...Record.getSomes({ 'Cache-Tag': Option.map(Option.liftPredicate(cacheTags, Array.isReadonlyArrayNonEmpty), Array.join(',')) }), ...Headers.fromInput(headers) }, cookies, contentType: 'text/html; charset=utf-8' };
         return page.state['~pending'] === undefined ? HttpServerResponse.text(html, response) : HttpServerResponse.stream(HtmlServer.streamDocument(html, page.late).pipe(Stream.encodeText), response);
     });
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const encodePolicy = Schema.encodeEffect(CacheControl);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

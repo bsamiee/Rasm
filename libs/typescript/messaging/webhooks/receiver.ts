@@ -12,7 +12,7 @@ import { WebhookError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const privateCacheControl = Schema.encodeSync(CacheControl)({ private: true });
+const privateCacheControl = CacheControl.make({ private: true }).header;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
