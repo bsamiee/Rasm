@@ -92,6 +92,21 @@ func aSideDrawerReadsTheEndOfItsOwnSide(edge: Edge, direction: LayoutDirection, 
     #expect(DrawerScrollHandoff(geometry, edge: edge, layoutDirection: direction).isAtScrollBoundary == isAtEnd)
 }
 
+@Test(arguments: [(CGFloat?.some(90), CGFloat(110), CGFloat(110)), (900, 420, 380), (nil, 380, 380)]) func aDrawerStopsWhereItsContentEnds(content: CGFloat?, selected: CGFloat, minimum: CGFloat) {
+    let stops = DrawerStops([.content, .fraction(0.9)], selection: .content, limit: 420, content: content, allowsDismissal: true, gripDepth: 20)
+    expectNoDifference([stops.selected.extent, stops.minimum], [selected, minimum])
+}
+
+@Test func aDrawerThatStandsStillKeepsItsMeasureWhileItsContentGrows() {
+    let stops = DrawerStops([.content], selection: .content, limit: 420, content: 90, allowsDismissal: false, gripDepth: 20)
+    expectNoDifference([stops.resolved(in: 420, content: 200), stops.resolved(in: 500, content: 200)].map(\.selected.extent), [90, 200])
+}
+
+@Test(arguments: [(CGFloat(0), CGFloat(120)), (120, 120), (120.4, 120), (121, 220), (300, 380), (460, 380)]) func contentKeepsTheLengthOfTheStopThatCoversIt(extent: CGFloat, settled: CGFloat) {
+    let stops = DrawerStops([.fraction(0.25), .fraction(0.5), .fraction(0.9)], selection: .fraction(0.5), limit: 420, allowsDismissal: true, gripDepth: 20)
+    expectNoDifference(stops.settledExtent(covering: extent), settled)
+}
+
 @Test func drawerScrollHandoffTracksWheelSequenceThroughUpdateFinishAndCancel() throws {
     let handoff = DrawerScrollHandoff()
     var sequence = WheelSequence<CGFloat>.idle

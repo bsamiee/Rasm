@@ -18,6 +18,7 @@ struct DrawerStops: Equatable, Sendable {
     }
 
     let limit: CGFloat
+    let content: CGFloat?
     let gripDepth: CGFloat
     let resolvedStops: [Stop]
     let selected: Stop
@@ -30,21 +31,22 @@ struct DrawerStops: Equatable, Sendable {
     private let preferredGripDepth: CGFloat
     private let allowsDismissal: Bool
 
-    init(_ detents: [Extent], selection: Extent, limit: CGFloat, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth) {
+    init(_ detents: [Extent], selection: Extent, limit: CGFloat, content: CGFloat? = nil, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics().drawerGripDepth) {
         let safeLimit = limit.positiveFinite ?? 0
         self.detents = detents
         self.selection = selection
         self.preferredGripDepth = gripDepth.isFinite && gripDepth >= 0 ? gripDepth : PanelMetrics().drawerGripDepth
         self.allowsDismissal = allowsDismissal
         self.limit = safeLimit
+        self.content = content
 
         let preferredDepth = min(preferredGripDepth, safeLimit * 0.5)
-        let insetStops = Self.resolvedStops(detents, in: safeLimit - preferredDepth)
+        let insetStops = Self.resolvedStops(detents, in: safeLimit - preferredDepth, content: content)
         let extrema = insetStops.minAndMax { lhs, rhs in lhs.extent < rhs.extent }
         let grip: (depth: CGFloat, stops: [Stop]) =
             switch extrema {
             case let bounds? where bounds.min.extent < bounds.max.extent: (preferredDepth, insetStops.map { stop in Stop(detent: stop.detent, extent: stop.extent + preferredDepth) })
-            default: Self.inlineStops(detents, limit: safeLimit, preferredDepth: preferredDepth, allowsDismissal: allowsDismissal, insetStops: insetStops)
+            default: Self.inlineStops(detents, limit: safeLimit, content: content, preferredDepth: preferredDepth, allowsDismissal: allowsDismissal, insetStops: insetStops)
             }
         self.gripDepth = grip.depth
         let stops = grip.stops
@@ -60,20 +62,26 @@ struct DrawerStops: Equatable, Sendable {
         selected = stops.first { stop in stop.detent == selection } ?? bounds?.min ?? Stop(detent: .fraction(1), extent: minStop)
     }
 
-    private static func resolvedStops(_ detents: [Extent], in limit: CGFloat) -> [Stop] {
-        detents.uniqued().compactMap { detent in detent.resolve(in: limit).map { Stop(detent: detent, extent: $0) } }
+    private static func resolvedStops(_ detents: [Extent], in limit: CGFloat, content: CGFloat?) -> [Stop] {
+        detents.uniqued().compactMap { detent in detent.resolve(in: limit, content: content).map { Stop(detent: detent, extent: $0) } }
     }
 
-    private static func inlineStops(_ detents: [Extent], limit: CGFloat, preferredDepth: CGFloat, allowsDismissal: Bool, insetStops: [Stop]) -> (CGFloat, [Stop]) {
-        let full = resolvedStops(detents, in: limit)
+    private static func inlineStops(_ detents: [Extent], limit: CGFloat, content: CGFloat?, preferredDepth: CGFloat, allowsDismissal: Bool, insetStops: [Stop]) -> (CGFloat, [Stop]) {
+        let full = resolvedStops(detents, in: limit, content: content.map { $0 + preferredDepth })
         return switch full.minAndMax(by: { lhs, rhs in lhs.extent < rhs.extent }) {
         case let extrema? where extrema.min.extent < extrema.max.extent: (min(preferredDepth, extrema.min.extent * 0.5), full)
         case _ where allowsDismissal: (preferredDepth, insetStops.map { stop in Stop(detent: stop.detent, extent: stop.extent + preferredDepth) })
-        default: (0, full)
+        default: (0, resolvedStops(detents, in: limit, content: content))
         }
     }
 
-    func resolved(in limit: CGFloat) -> Self { limit == self.limit ? self : Self(detents, selection: selection, limit: limit, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth) }
+    var measuresContent: Bool { detents.contains(.content) }
+
+    func resolved(in limit: CGFloat, content: CGFloat?) -> Self {
+        limit == self.limit ? self : Self(detents, selection: selection, limit: limit, content: content, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth)
+    }
+
+    func settledExtent(covering extent: CGFloat) -> CGFloat { resolvedStops.lazy.map(\.extent).filter { stop in stop + 0.5 >= extent }.min() ?? maximum }
 
     func visibleExtent(outwardOffset: CGFloat, canDismiss: Bool, rubberBand: RubberBand = .standard) -> CGFloat {
         let proposed = selected.extent - (outwardOffset.isFinite ? outwardOffset : 0)
@@ -181,27 +189,15 @@ public struct Drawer<Content: View>: View {
 
     private struct AxisProjection: Equatable {
         let isVertical: Bool
-        let gripEdge: CGRectEdge
-        let sign: CGFloat
+        let normal: CGVector
 
-        init(edge: Edge, direction: LayoutDirection) {
-            let normal = edge.physical(in: direction).outwardNormal
-            isVertical = !edge.isHorizontal
-            gripEdge =
-                switch edge {
-                case .top: .maxYEdge
-                case .bottom: .minYEdge
-                case .leading: .maxXEdge
-                case .trailing: .minXEdge
-                }
-            sign = normal.dx + normal.dy
-        }
+        init(edge: Edge, direction: LayoutDirection) { (isVertical, normal) = (!edge.isHorizontal, edge.physical(in: direction).outwardNormal) }
 
         var wheelAxis: Axis { isVertical ? .vertical : .horizontal }
         var dragAxis: Drag.AxisLock { isVertical ? .vertical : .horizontal }
+        var sign: CGFloat { normal.dx + normal.dy }
 
-        func extent(of size: CGSize) -> CGFloat { isVertical ? size.height : size.width }
-        func outward(_ velocity: CGVector) -> CGFloat { (isVertical ? velocity.dy : velocity.dx) * sign }
+        func outward(_ travel: CGVector) -> CGFloat { travel.dx * normal.dx + travel.dy * normal.dy }
     }
 
     private struct Controls {
@@ -219,7 +215,7 @@ public struct Drawer<Content: View>: View {
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.theme) private var theme
 
-    @State private var viewport: CGFloat = 0
+    @State private var measured = CGSize.zero
     @State private var interaction = Interaction.idle
     @State private var scrollHandoff = DrawerScrollHandoff()
     @FocusState private var isGripFocused: Bool
@@ -252,7 +248,9 @@ public struct Drawer<Content: View>: View {
     public var body: some View {
         let axis = AxisProjection(edge: edge, direction: direction)
         let allowsDismissal = presentation?.overlay.allowsInteractiveDismissal == true
-        let stops = DrawerStops(detents, selection: selection, limit: viewport, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth ?? theme.panels.drawerGripDepth)
+        let (limit, contentLength) = axis.isVertical ? (measured.height, measured.width) : (measured.width, measured.height)
+        let stops = DrawerStops(
+            detents, selection: selection, limit: limit, content: contentLength.positiveFinite, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth ?? theme.panels.drawerGripDepth)
         let acceptsInput =
             switch presentation?.phase {
             case nil, .presenting, .presented: isEnabled
@@ -263,12 +261,8 @@ public struct Drawer<Content: View>: View {
         let extent = interaction.extent(in: stops, canDismiss: controls.canDismiss, hasBegunDeparture: isDeparting)
         let vertical = axis.isVertical
 
-        DrawerLayout(vertical: vertical, gripEdge: axis.gripEdge, crossExtent: crossExtent, stops: stops, extent: extent) {
-            Color.clear.allowsHitTesting(false).accessibilityHidden(true).onGeometryChange(for: CGFloat.self) { proxy in
-                vertical ? proxy.size.height : proxy.size.width
-            } action: { length in
-                viewport = length
-            }
+        DrawerLayout(edge: edge, crossExtent: crossExtent, stops: stops, extent: extent) {
+            Color.clear.allowsHitTesting(false).accessibilityHidden(true).onGeometryChange(for: CGSize.self, of: \.size) { size in measured = size }
             bodyContainer(controls).accessibilityHidden(extent <= stops.gripDepth)
             gripperView(controls).accessibilityHidden(extent == 0 || !controls.isInteractive)
         }.surface(.panel, in: theme.surfaceShape(.panel)).onGeometryChange(for: Double.self) { proxy in
@@ -305,11 +299,12 @@ public struct Drawer<Content: View>: View {
     }
 
     private func bodyContainer(_ controls: Controls) -> some View {
-        VStack(spacing: 0) { content }.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipped().contentShape(.interaction, .rect).onScrollGeometryChange(
-            for: DrawerScrollHandoff.self, of: { DrawerScrollHandoff($0, edge: edge, layoutDirection: direction) }, action: { _, boundary in scrollHandoff = boundary }
-        ).onRoutedWheel { wheel($0, source: .scrollContent, controls: controls) }.pointerDrag(
-            Drag.Configuration(minimumDistance: 6, axisLock: controls.axis.dragAxis, isCancellableByScrollGesture: false), isEnabled: allowsScrollHandoff && controls.isInteractive,
-            shouldBegin: { _ in scrollHandoff.isAtScrollBoundary }, onTransition: { drag($0, source: .scrollContent, controls: controls) })
+        SettledLayout(edge: edge, stops: controls.stops) { VStack(spacing: 0) { content }.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity) }.clipped().contentShape(
+            .interaction, .rect
+        ).onScrollGeometryChange(for: DrawerScrollHandoff.self, of: { DrawerScrollHandoff($0, edge: edge, layoutDirection: direction) }, action: { _, boundary in scrollHandoff = boundary })
+            .onRoutedWheel { wheel($0, source: .scrollContent, controls: controls) }.pointerDrag(
+                Drag.Configuration(minimumDistance: 6, axisLock: controls.axis.dragAxis, isCancellableByScrollGesture: false), isEnabled: allowsScrollHandoff && controls.isInteractive,
+                shouldBegin: { _ in scrollHandoff.isAtScrollBoundary }, onTransition: { drag($0, source: .scrollContent, controls: controls) })
     }
 
     private func gripperView(_ controls: Controls) -> some View {
@@ -353,43 +348,29 @@ public struct Drawer<Content: View>: View {
     }
 
     private func handleGripKey(_ press: KeyPress, controls: Controls) -> KeyPress.Result {
-        switch (controls.isInteractive && press.modifiers.isDisjoint(with: [.command, .control, .option]), press.key) {
-        case (true, .home) where controls.canResize:
-            switch controls.stops.resolvedStops.min(by: { lhs, rhs in lhs.extent < rhs.extent })?.detent {
-            case let target?:
-                selection = target
-                return .handled
-            case nil: return .ignored
+        let stops = controls.stops
+        let selected = stops.selected.extent
+        let pointed: CGVector? =
+            switch press.key {
+            case .upArrow: CGVector(dx: 0, dy: -1)
+            case .downArrow: CGVector(dx: 0, dy: 1)
+            case .leftArrow: CGVector(dx: -1, dy: 0)
+            case .rightArrow: CGVector(dx: 1, dy: 0)
+            default: nil
             }
-        case (true, .end) where controls.canResize:
-            switch controls.stops.resolvedStops.max(by: { lhs, rhs in lhs.extent < rhs.extent })?.detent {
-            case let target?:
-                selection = target
-                return .handled
-            case nil: return .ignored
+        let target: Extent? =
+            switch (controls.canResize && press.modifiers.isDisjoint(with: [.command, .control, .option]), press.key, pointed.map(controls.axis.outward)) {
+            case (false, _, _): nil
+            case (true, .home, _): stops.nearest(to: stops.minimum)
+            case (true, .end, _): stops.nearest(to: stops.maximum)
+            case (true, _, let outward?) where outward != 0: stops.nearest(to: selected) { extent in outward < 0 ? extent > selected : extent < selected }
+            case (true, _, _): nil
             }
-        case (true, let key) where controls.canResize:
-            let stepDirection: Int? =
-                switch (edge, direction, key) {
-                case (.bottom, _, .upArrow), (.top, _, .downArrow): 1
-                case (.bottom, _, .downArrow), (.top, _, .upArrow): -1
-                case (.leading, .leftToRight, .rightArrow), (.leading, .rightToLeft, .leftArrow), (.trailing, .leftToRight, .leftArrow), (.trailing, .rightToLeft, .rightArrow): 1
-                case (.leading, .leftToRight, .leftArrow), (.leading, .rightToLeft, .rightArrow), (.trailing, .leftToRight, .rightArrow), (.trailing, .rightToLeft, .leftArrow): -1
-                default: nil
-                }
-            switch stepDirection {
-            case let delta?:
-                let stops = controls.stops
-                let constraint: (CGFloat) -> Bool = delta > 0 ? { $0 > stops.selected.extent } : { $0 < stops.selected.extent }
-                switch stops.nearest(to: stops.selected.extent, where: constraint) {
-                case let target?:
-                    selection = target
-                    return .handled
-                case nil: return .ignored
-                }
-            case nil: return .ignored
-            }
-        default: return .ignored
+        switch target {
+        case let target?:
+            selection = target
+            return .handled
+        case nil: return .ignored
         }
     }
 
@@ -424,7 +405,7 @@ public struct Drawer<Content: View>: View {
     }
 
     private func drag(_ transition: Drag.Transition, source: InputSource, controls: Controls) {
-        let outward = transition.sample.map { sample in controls.axis.extent(of: sample.translation) * controls.axis.sign }
+        let outward = transition.sample.map { sample in controls.axis.outward(CGVector(dx: sample.translation.width, dy: sample.translation.height)) }
         let canContinue = controls.isInteractive && (source == .grip || allowsScrollHandoff)
         switch (transition.phase, interaction, outward) {
         case (.active, .pointer(let owner, _), let offset?) where canContinue && owner == source: interaction = .pointer(source: source, offset: offset)
@@ -457,38 +438,63 @@ public struct Drawer<Content: View>: View {
     private func springAnimation(initialVelocity: Double = 0) -> Animation { .interpolatingSpring(theme.motion.snappy, initialVelocity: initialVelocity) }
 }
 
+private struct SettledLayout: Layout {
+    let edge: Edge
+    let stops: DrawerStops
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let ideal = proposal.width == nil || proposal.height == nil ? subviews.first?.sizeThatFits(proposal) ?? .zero : .zero
+        return CGSize(width: proposal.width ?? ideal.width, height: proposal.height ?? ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let (length, breadth) = edge.isHorizontal ? (bounds.width, bounds.height) : (bounds.height, bounds.width)
+        let settled = stops.limit > 0 ? stops.settledExtent(covering: length + stops.gripDepth) - stops.gripDepth : length
+        subviews.first?.place(at: bounds.point(at: edge.opposite.unitPoint), anchor: edge.opposite.unitPoint, proposal: edge.proposal(length: max(0, settled), breadth: breadth))
+    }
+}
+
 @Animatable private struct DrawerLayout: Layout {
-    let vertical: Bool
-    let gripEdge: CGRectEdge
+    let edge: Edge
     let crossExtent: Extent
     let stops: DrawerStops
     var extent: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
-        let available = availableSize(proposal, content: subviews.dropFirst().first)
-        let limit = vertical ? available.height : available.width
-        let cross = vertical ? available.width : available.height
-        let breadth = crossExtent.resolve(in: cross) ?? cross
-        let visible = stops.limit == limit ? min(limit, max(0, extent)) : stops.resolved(in: limit).selected.extent
-        return vertical ? CGSize(width: breadth, height: visible) : CGSize(width: visible, height: breadth)
+        let room = room(proposal, content: subviews.dropFirst().first)
+        let visible = stops.limit == room.limit ? min(room.limit, max(0, extent)) : stops.resolved(in: room.limit, content: room.content).selected.extent
+        return edge.isHorizontal ? CGSize(width: visible, height: room.breadth) : CGSize(width: room.breadth, height: visible)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         let content = subviews.dropFirst().first
-        let grip = subviews.dropFirst(2).first
-        let available = availableSize(proposal, content: content)
-        let limit = vertical ? available.height : available.width
-        let depth = min(stops.resolved(in: limit).gripDepth, vertical ? bounds.height : bounds.width)
-        let (gripFrame, contentFrame) = bounds.divided(atDistance: depth, from: gripEdge)
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(available))
-        content?.place(at: contentFrame.origin, anchor: .topLeading, proposal: ProposedViewSize(contentFrame.size))
-        grip?.place(at: gripFrame.origin, anchor: .topLeading, proposal: ProposedViewSize(gripFrame.size))
+        let room = room(proposal, content: content)
+        let (visible, breadth) = edge.isHorizontal ? (bounds.width, bounds.height) : (bounds.height, bounds.width)
+        let depth = min(stops.resolved(in: room.limit, content: room.content).gripDepth, visible)
+        let (start, anchor) = (bounds.point(at: edge.opposite.unitPoint), edge.opposite.unitPoint)
+        let inner = CGPoint(x: start.x + edge.outwardNormal.dx * depth, y: start.y + edge.outwardNormal.dy * depth)
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: edge.proposal(length: room.limit, breadth: room.content ?? 0))
+        content?.place(at: inner, anchor: anchor, proposal: edge.proposal(length: visible - depth, breadth: breadth))
+        subviews.dropFirst(2).first?.place(at: start, anchor: anchor, proposal: edge.proposal(length: depth, breadth: breadth))
     }
 
-    private func availableSize(_ proposal: ProposedViewSize, content: LayoutSubview?) -> CGSize {
-        let width = proposal.width.flatMap(\.nonnegativeFinite)
-        let height = proposal.height.flatMap(\.nonnegativeFinite)
-        let ideal = width == nil || height == nil ? content?.sizeThatFits(.unspecified) ?? .zero : .zero
-        return CGSize(width: width ?? (ideal.width.isFinite ? ideal.width : 0), height: height ?? (ideal.height.isFinite ? ideal.height : 0))
+    private func room(_ proposal: ProposedViewSize, content: LayoutSubview?) -> (limit: CGFloat, breadth: CGFloat, content: CGFloat?) {
+        let (width, height) = (proposal.width.flatMap(\.nonnegativeFinite), proposal.height.flatMap(\.nonnegativeFinite))
+        let ideal = width == nil || height == nil || crossExtent == .content ? content?.sizeThatFits(.unspecified) ?? .zero : .zero
+        let available = CGSize(width: width ?? ideal.width.nonnegativeFinite ?? 0, height: height ?? ideal.height.nonnegativeFinite ?? 0)
+        let (limit, cross, idealCross) = edge.isHorizontal ? (available.width, available.height, ideal.height) : (available.height, available.width, ideal.width)
+        let breadth = crossExtent.resolve(in: cross, content: idealCross) ?? cross
+        let fitted = stops.measuresContent ? content?.sizeThatFits(edge.proposal(length: nil, breadth: breadth)) : nil
+        return (limit, breadth, fitted.map { edge.isHorizontal ? $0.width : $0.height })
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Edge {
+    fileprivate func proposal(length: CGFloat?, breadth: CGFloat?) -> ProposedViewSize {
+        isHorizontal ? ProposedViewSize(width: length, height: breadth) : ProposedViewSize(width: breadth, height: length)
+    }
+}
+
+extension CGRect { fileprivate func point(at unit: UnitPoint) -> CGPoint { CGPoint(x: minX + width * unit.x, y: minY + height * unit.y) } }
