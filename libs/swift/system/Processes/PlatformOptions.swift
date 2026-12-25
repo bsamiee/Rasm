@@ -8,7 +8,7 @@ extension PlatformOptions {
     public static func session(shutDownWithin grace: Duration) -> Self {
         var options = Self()
         options.createSession = true
-        options.teardownSequence = [.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: max(.zero, grace))]
+        options.teardownSequence = [.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: grace)]
         return options
     }
 

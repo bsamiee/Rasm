@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import Concurrency
 internal import Darwin
 internal import Dispatch
@@ -81,7 +82,17 @@ extension ProcessInstance {
 }
 
 extension ProcessExit {
-    fileprivate static func openWatch(of pid: pid_t) throws(Errno) -> OwnedFileDescriptor {
+    init(reaping pid: pid_t, seenBy watch: FileDescriptor?) {
+        var status: Int32 = 0
+        let reaped = Result { () throws(Errno) in try fileCall(retryingInterrupts: true) { unsafe waitpid(pid, &status, 0) } }
+        let seen = watch.flatMap { queue -> Self? in
+            let owner = OwnedFileDescriptor(queue)
+            return Result { () throws(Errno) in try Self.readEvent(from: owner.descriptor) }[case: \.success].flatMap(\.self)
+        }
+        self = seen ?? (reaped == .success(pid) ? .exited(TerminationStatus(waitStatus: status), detail: []) : .unobserved(nil))
+    }
+
+    static func openWatch(of pid: pid_t) throws(Errno) -> OwnedFileDescriptor {
         let owner = OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { kqueue() }))
         try owner.descriptor.preventInheritance()
         let (queue, notes) = (owner.descriptor.rawValue, NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL))
@@ -94,15 +105,17 @@ extension ProcessExit {
         _ = try fileCall(retryingInterrupts: true) { unsafe kevent(queue, &change, 1, nil, 0, nil) }
     }
 
-    fileprivate static func readEvent(from queue: FileDescriptor) throws(Errno) -> Self? {
+    static func readEvent(from queue: FileDescriptor) throws(Errno) -> Self? {
         var event = unsafe kevent()
         var now = timespec()
         let received = try fileCall(retryingInterrupts: true) { unsafe kevent(queue.rawValue, nil, 0, &event, 1, &now) }
         return switch (received, unsafe event.flags & UInt16(EV_ERROR), unsafe event.fflags & UInt32(NOTE_EXITSTATUS), unsafe Int32(truncatingIfNeeded: event.data)) {
         case (0, _, _, _): nil
         case (_, 1..., _, let error): throw Errno(rawValue: error)
-        case (_, _, 1..., let data): .exited(data & _WSTOPPED == 0 ? .exited(data >> 8 & 0xff) : .signaled(data & _WSTOPPED), detail: Detail.all(in: data))
+        case (_, _, 1..., let data): .exited(TerminationStatus(waitStatus: data), detail: Detail.all(in: data))
         case (_, _, _, let data): .statusWithheld(detail: Detail.all(in: data))
         }
     }
 }
+
+extension TerminationStatus { init(waitStatus status: Int32) { self = status & _WSTOPPED == 0 ? .exited(status >> 8 & 0xff) : .signaled(status & _WSTOPPED) } }

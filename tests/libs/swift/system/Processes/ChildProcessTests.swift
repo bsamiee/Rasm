@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Concurrency
 internal import Darwin
 internal import Encoding
 internal import Files
@@ -12,15 +13,26 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = []) -> Configuration {
+private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = [], shutDownWithin grace: Duration = .zero) -> Configuration {
     Configuration(
         executable: .path("/bin/sh"), arguments: Arguments(["-c", script] + descriptors.map { descriptor in String(descriptor.rawValue) }),
-        platformOptions: .session(shutDownWithin: .zero).spawning(inheriting: descriptors))
+        platformOptions: .session(shutDownWithin: grace).spawning(inheriting: descriptors))
+}
+
+private func first(of lines: any AsyncSequence<String, ProcessError> & Sendable) async throws(ProcessError) -> String? {
+    var lines = lines.makeAsyncIterator()
+    return try await lines.next(isolation: #isolation)
+}
+
+private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) async throws(ProcessError) -> [String] {
+    var read: [String] = []
+    try await lines.forEach { line in read.append(line) }
+    return read
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1))) struct ChildProcessTests {
+@Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ChildProcessTests {
     @Test(arguments: [(#"printf 'first\nlast\n' >&2; exit 3"#, TerminationStatus.exited(3), "first\nlast\n"), ("kill -TERM $$", .signaled(SIGTERM), "")])
     func failsWithTheStatusAndWholeStandardErrorOfItsChild(script: String, status: TerminationStatus, standardError: String) async throws {
         let failure = try await #require(throws: ProcessError.self) { try await shell(script).output() }
@@ -36,9 +48,7 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
     }
 
     @Test func splitsLinesAtTheirSeparatorAlone() async throws {
-        let lines = try await shell(#"printf '{"text":"a\342\200\250b"}\n2\n'"#).lines { lines async throws(ProcessError) in
-            try await ProcessError.catching { try await lines.reduce(into: [String]()) { lines, line in lines.append(line) } }
-        }
+        let lines = try await shell(#"printf '{"text":"a\342\200\250b"}\n2\n'"#).lines(all)
         #expect(lines == ["{\"text\":\"a\u{2028}b\"}", "2"])
     }
 
@@ -46,7 +56,7 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
         let (readEnd, writeEnd) = try FileDescriptor.pipe()
         let reader = OwnedFileDescriptor(readEnd)
         let writer = OwnedFileDescriptor(writeEnd)
-        let first = try await shell(script, inheriting: [writeEnd]).lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.first { _ in true } } }
+        let first = try await shell(script, inheriting: [writeEnd]).lines(first)
         try writer.close()
         let written = try await reader.descriptor.chunks().reduce(into: Data()) { written, chunk in written.append(chunk) }
         #expect(first == "y")
@@ -55,37 +65,105 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
 
     @Test func failsWithTheSignalOfAChildThatWroteItsLastLine() async throws {
         let failure = try await #require(throws: ProcessError.self) {
-            try await shell("echo y; kill -PIPE $$").lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.reduce(0) { count, _ in count + 1 } } }
+            try await shell("echo y; kill -PIPE $$").lines(all)
         }
         #expect(failure[case: \.exit]?.1 == .signaled(SIGPIPE))
     }
 
     @Test func keepsTheStandardErrorOfAChildFailingUnderItsReader() async throws {
         let failure = try await #require(throws: ProcessError.self) {
-            try await shell("echo why >&2; exit 3").lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.reduce(0) { count, _ in count + 1 } } }
+            try await shell("echo why >&2; exit 3").lines(all)
         }
         #expect(failure[case: \.exit]?.standardError == "why\n")
     }
 
     @Test func refusesALineOverItsLimit() async throws {
-        let read: @Sendable (Int) async throws(ProcessError) -> Int = { limit async throws(ProcessError) in
-            try await shell("printf 12345").lines(maxLineBytes: limit) { lines async throws(ProcessError) in
-                try await ProcessError.catching { try await lines.reduce(0) { count, line in count + line.utf8.count } }
-            }
+        let read: @Sendable (Int) async throws(ProcessError) -> [String] = { limit async throws(ProcessError) in
+            try await shell("printf 12345").lines(maxLineBytes: limit, all)
         }
-        #expect(try await read(5) == 5)
+        #expect(try await read(5) == ["12345"])
         let failure = try await #require(throws: ProcessError.self) { try await read(4) }
         #expect(failure[case: \.subprocess]?.code == .outputLimitExceeded)
     }
 
     // --- [ENDINGS]
 
+    private static let departures: [@Sendable () async throws(ProcessError) -> Void] = [
+        {}, { () async throws(ProcessError) in throw .timedOut(.zero) },
+        { () async throws(ProcessError) in
+            unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
+            _ = await AsyncStream<Never>.makeStream().stream.first { _ in true }
+        }
+    ]
+
+    @Test(arguments: departures) func endsWhatItsChildStartedThoughThatIgnoresTheRequest(leave: @escaping @Sendable () async throws(ProcessError) -> Void) async throws {
+        let started = Deferred<ProcessInstance, Errno>()
+        _ = await Task {
+            await Result { () async throws(ProcessError) in
+                try await shell("trap '' TERM; sleep 5 & trap - TERM; echo $!; wait", shutDownWithin: .seconds(5)).lines { lines async throws(ProcessError) in
+                    let pid = try await first(of: lines).flatMap { line in pid_t(line) } ?? 0
+                    started.resolve(with: Result { () throws(Errno) in try ProcessInstance(of: pid) })
+                    try await leave()
+                }
+            }
+        }.value
+        let grandchild = try #require(await started.outcome()).get()
+        let ended = await Task.withDeadline(in: .seconds(2)) { await Result(catching: grandchild.waitForExit) }
+        #expect(ended != nil)
+    }
+
+    @Test(arguments: departures) func asksTheWholeSessionToEndBeforeItKillsIt(leave: @escaping @Sendable () async throws(ProcessError) -> Void) async throws {
+        let log = try TemporaryFolder.current.path.appending("log")
+        let script = "exec 2> /dev/null; trap 'wait; echo child >> \(log); exit' TERM; (trap 'echo grandchild >> \(log); exit' TERM; echo ready; sleep 5 & wait) & wait"
+        _ = await Task {
+            await Result { () async throws(ProcessError) in
+                try await shell(script, shutDownWithin: .seconds(5)).lines { lines async throws(ProcessError) in
+                    _ = try await first(of: lines)
+                    try await leave()
+                }
+            }
+        }.value
+        let endings = try String(contentsOf: log.url, encoding: .utf8)
+        #expect(endings == "grandchild\nchild\n")
+    }
+
+    @Test func asksACancelledChildOnce() async throws {
+        let folder = try TemporaryFolder.current.path
+        let requests = try await (0..<40).concurrentMap { index in
+            let log = folder.appending(String(index))
+            let script = "trap 'echo asked >> \(log)' TERM; echo ready; sleep 5 & wait; sleep 0.05; sleep 0.05"
+            _ = await Task {
+                await Result { () async throws(ProcessError) in
+                    try await shell(script, shutDownWithin: .seconds(5)).lines { lines async throws(ProcessError) in
+                        _ = try await first(of: lines)
+                        try await Self.departures[2]()
+                    }
+                }
+            }.value
+            return try String(contentsOf: log.url, encoding: .utf8)
+        }
+        #expect(requests.filter { log in log != "asked\n" } == [])
+    }
+
+    @Test func startsNoChildForACancelledCaller() async throws {
+        let log = try TemporaryFolder.current.path.appending("log")
+        var command = shell("echo started > \(log)")
+        command.platformOptions.teardownSequence = [.send(signal: .windowSizeChange, allowedDurationToNextStep: .seconds(5))]
+        let start = Task { [command] in
+            _ = await AsyncStream<Never>.makeStream().stream.first { _ in true }
+            return await Result { () async throws(ProcessError) in try await command.output() }
+        }
+        start.cancel()
+        let failure = try await #require(throws: ProcessError.self) { try await start.value.get() }
+        #expect(failure.is(\.cancelled))
+        #expect(!FileManager.default.fileExists(atPath: log.string))
+    }
+
     @Test func reportsCancellationInPlaceOfTheSignalThatEndedItsChild() async throws {
         let (started, start) = AsyncStream<Void>.makeStream()
         let child = Task {
             await Result { () async throws(ProcessError) in
-                try await shell("echo ready; exec sleep 60").lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.reduce(into: ()) { _, _ in start.yield() } }
-                }
+                try await shell("echo ready; exec sleep 60").lines { lines async throws(ProcessError) in try await lines.forEach { _ in start.yield() } }
             }
         }
         _ = await started.first { _ in true }

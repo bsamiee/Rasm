@@ -166,7 +166,7 @@ extension WorkspaceLaunchTarget {
             }.process
         case (let executable?, _):
             switch FilePath(executable) {
-            case let path?: return try ApplicationError.catching { try ProcessInstance.spawn(executable: path, arguments: arguments) }
+            case let path?: return try ApplicationError.catching { try ProcessInstance.spawn(executable: path, arguments: arguments).process }
             case nil: throw .noExecutable
             }
         case (nil, _):

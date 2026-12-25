@@ -1,5 +1,6 @@
 internal import AsyncAlgorithms
 internal import Concurrency
+internal import Darwin
 internal import Encoding
 public import Subprocess
 
@@ -26,7 +27,7 @@ extension Configuration {
     public func lines<Value: Sendable>(
         separatedBy separator: SubprocessOutputSequence.StringSequence<UTF8>.Separator = .unicodeScalarSequence(["\n"]), maxLineBytes: Int = Configuration.outputByteLimit,
         errorLimit: Int = Configuration.outputByteLimit, accepting accepts: (TerminationStatus) -> Bool = { status in status.isSuccess },
-        _ body: (any AsyncSequence<String, any Error> & Sendable) async throws(ProcessError) -> Value
+        _ body: (any AsyncSequence<String, ProcessError> & Sendable) async throws(ProcessError) -> Value
     ) async throws(ProcessError) -> Value {
         let end = Deferred<Void, Never>()
         let acceptsEnding = { (status: TerminationStatus) in !end.isResolved || accepts(status) }
@@ -38,10 +39,13 @@ extension Configuration {
                     AsyncThrowingStream {
                         end.resolve()
                         return nil
-                    }))
-            switch end.isResolved {
+                    }
+                ).mapError(ProcessError.init(classifying:)))
+            switch end.isResolved || Task.isCancelled {
             case true: ()
-            case false: await execution.teardown(using: platformOptions.teardownSequence)
+            case false:
+                await execution.teardown(using: platformOptions.teardownSequence)
+                killpg(execution.processIdentifier.value, SIGKILL)
             }
             return value
         }.closureResult
@@ -52,14 +56,27 @@ extension Configuration {
         body: (Execution<Input, Output, ErrorOutput>) async throws(ProcessError) -> Value
     ) async throws(ProcessError) -> ExecutionResult<Value, Output, ErrorOutput> {
         try ProcessError.checkCancellation()
-        let outcome = await Result { () async throws(ProcessError) in try await ProcessError.catching { try await Subprocess.run(self, input: input, output: output, error: error, body: body) } }
-        try ProcessError.checkCancellation()
-        let result = try outcome.get()
-        switch result.terminationStatus {
-        case let status where accepts(status): return result
-        case let status:
-            let diagnostics = result.standardError as? String ?? (result.standardError as? any Sequence<UInt8>).map { bytes in String(decoding: Array(bytes), as: UTF8.self) }
-            throw .exit(executable, status, standardError: diagnostics ?? "")
+        var leader: ProcessIdentifier?
+        do throws(ProcessError) {
+            let outcome = await Result { () async throws(ProcessError) in
+                try await ProcessError.catching {
+                    try await Subprocess.run(self, input: input, output: output, error: error) { execution in
+                        leader = execution.processIdentifier
+                        return try await body(execution)
+                    }
+                }
+            }
+            try ProcessError.checkCancellation()
+            let result = try outcome.get()
+            switch result.terminationStatus {
+            case let status where accepts(status): return result
+            case let status:
+                let diagnostics = result.standardError as? String ?? (result.standardError as? any Sequence<UInt8>).map { bytes in String(decoding: Array(bytes), as: UTF8.self) }
+                throw .exit(executable, status, standardError: diagnostics ?? "")
+            }
+        } catch {
+            _ = leader.map { leader in killpg(leader.value, SIGKILL) }
+            throw error
         }
     }
 }

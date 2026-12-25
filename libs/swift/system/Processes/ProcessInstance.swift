@@ -1,3 +1,5 @@
+internal import CasePathsCore
+public import Concurrency
 public import Darwin
 internal import Dispatch
 internal import Encoding
@@ -132,7 +134,7 @@ extension ProcessInstance {
     @discardableResult public static func spawn(
         executable: FilePath, arguments: [String] = [], environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false, discardStandardIO: Bool = true,
         input: FileDescriptor? = nil
-    ) throws(Errno) -> Self {
+    ) throws(Errno) -> (process: Self, exit: Deferred<ProcessExit, Never>) {
         var attributes: posix_spawnattr_t?
         try checkPOSIX(unsafe posix_spawnattr_init(&attributes))
         defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
@@ -167,13 +169,15 @@ extension ProcessInstance {
             case nil: try unsafe start(environ)
             }
         }
+        let exit = Deferred<ProcessExit, Never>()
+        let watch = Result { () throws(Errno) in try ProcessExit.openWatch(of: pid).relinquish() }[case: \.success]
         let reaper = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
         reaper.setEventHandler { [pid] in
-            _ = Result { () throws(Errno) in try fileCall(retryingInterrupts: true) { waitpid(pid, nil, 0) } }
+            exit.resolve(ProcessExit(reaping: pid, seenBy: watch))
             reaper.cancel()
         }
         defer { reaper.activate() }
-        return try record(of: pid, includingZombie: true).instance
+        return (try record(of: pid, includingZombie: true).instance, exit)
     }
 
     private static func withCStringArray<Value>(_ strings: [String], _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) -> Value) throws(Errno) -> Value {

@@ -18,6 +18,7 @@ public struct ExitCommand: ~Copyable, Sendable {
         try writing.descriptor.preventInheritance()
         _ = try fileCall { fcntl(writing.descriptor.rawValue, F_SETNOSIGPIPE, 1) }
         process = try ProcessInstance.spawn(executable: "/bin/sh", arguments: ["-c", #"read -r _ || exec "$0" "$@""#, executable.string] + arguments, createSession: true, input: reading.descriptor)
+            .process
         armed = writing
     }
 
