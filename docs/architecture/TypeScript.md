@@ -146,5 +146,5 @@ Export and file follow one derivation: `icc/profile.ts` exports `IccProfile`, `q
 
 | [INDEX] | [SMELL]                                                        | [REBUILD]                               |
 | :-----: | :------------------------------------------------------------- | :-------------------------------------- |
-|  [01]   | Folder and package name disagree (`typesetting`, `typography`) | One field term for both                 |
+|  [01]   | Folder and package name disagree (`lexer`, `@<scope>/parser`)  | One field term for both                 |
 |  [02]   | Export other packages name alike, unqualified (`Manifest`)     | Export takes its folder or package word |
