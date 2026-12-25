@@ -158,7 +158,7 @@ typedef struct shader_liquid_wipe {
 } shader_liquid_wipe;
 
 typedef struct shader_crosswarp {
-    float direction;
+    simd_float2 flow;
     float compression;
     float curvature;
     float feather;
@@ -174,9 +174,9 @@ typedef struct shader_radial_sweep {
 } shader_radial_sweep;
 
 typedef struct shader_wind_dissolve {
-    float direction;
+    simd_float2 flow;
+    simd_float2 grain;
     float reach;
-    float grain;
     float noise;
     float feather;
     uint32_t seed;
@@ -190,6 +190,7 @@ typedef struct shader_geometric_grid {
 } shader_geometric_grid;
 
 typedef struct shader_fluid_dust {
+    simd_float2 flow;
     float drift;
     float noise;
     float feather;
@@ -199,11 +200,11 @@ typedef struct shader_fluid_dust {
 
 static_assert(sizeof(shader_map_wipe) == 128U && alignof(shader_map_wipe) == 16U);
 static_assert(sizeof(shader_liquid_wipe) == 32U && alignof(shader_liquid_wipe) == 8U);
-static_assert(sizeof(shader_crosswarp) == 20U && alignof(shader_crosswarp) == 4U);
+static_assert(sizeof(shader_crosswarp) == 24U && alignof(shader_crosswarp) == 8U);
 static_assert(sizeof(shader_radial_sweep) == 24U && alignof(shader_radial_sweep) == 8U);
-static_assert(sizeof(shader_wind_dissolve) == 24U && alignof(shader_wind_dissolve) == 4U);
+static_assert(sizeof(shader_wind_dissolve) == 32U && alignof(shader_wind_dissolve) == 8U);
 static_assert(sizeof(shader_geometric_grid) == 96U && alignof(shader_geometric_grid) == 16U);
-static_assert(sizeof(shader_fluid_dust) == 20U && alignof(shader_fluid_dust) == 4U);
+static_assert(sizeof(shader_fluid_dust) == 32U && alignof(shader_fluid_dust) == 8U);
 
 // --- [FOLDS]
 
