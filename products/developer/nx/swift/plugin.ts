@@ -1,5 +1,5 @@
 import { machine } from 'node:os';
-import { basename, dirname, extname, join, posix, relative, resolve } from 'node:path';
+import { basename, dirname, extname, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
@@ -83,8 +83,8 @@ const plugin = Plugin({
         const reader = yield* SwiftPackage.open({ workspaceRoot, manifests, cacheRoot });
         const available = reader.installed.length > 0;
         const containerFiles = available ? configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))) : [];
-        const xcodeCache = join(cacheRoot, 'xcode');
-        const derivedData = join(xcodeCache, 'DerivedData');
+        const xcodeCache = posix.join(cacheRoot, 'xcode');
+        const derivedData = posix.join(xcodeCache, 'DerivedData');
         const analysis = yield* XcodeProject.analyze(workspaceRoot, containerFiles);
         const xcconfigs = yield* context.env('XCODE_XCCONFIG_FILE').pipe(
             Option.toArray,
@@ -182,7 +182,7 @@ const plugin = Plugin({
             const portable = Array.isReadonlyArrayNonEmpty(emitting) && emitting.every(({ binaries }) => binaries.length > 0) && NxWorkspace.isWorkspacePath(scratch);
             const outputsOf = (configuration: 'Debug' | 'Release') => {
                 const bin = SwiftPackage.products(scratch, configuration);
-                return portable ? [...products.flatMap(({ binaries }) => binaries.flatMap((at) => [at, `${at}.dSYM`])).map((at) => NxWorkspace.fileset(join(bin, at))), ...['*.bundle', '*.framework'].map((bundle) => NxWorkspace.fileset(bin, bundle))] : [];
+                return portable ? [...products.flatMap(({ binaries }) => binaries.flatMap((at) => [at, `${at}.dSYM`])).map((at) => NxWorkspace.fileset(posix.join(bin, at))), ...['*.bundle', '*.framework'].map((bundle) => NxWorkspace.fileset(bin, bundle))] : [];
             };
             const pin = ['--package-path', folder, '--scratch-path', scratch, ...(remote ? ['--force-resolved-versions'] : []), SwiftPackage.caching, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
             const debugBuild = ['swift', 'build', ...pin] as const;
@@ -304,10 +304,10 @@ const plugin = Plugin({
                               ];
                     const { plist } = target;
                     const delivery = Array.fromNullishOr(target.product).flatMap((product): readonly Plugin['TargetRow'][] => {
-                        const signed = { run: [...releaseBuild, '--product', product], sign: ['codesign', '--force', '--options', 'runtime', ...target.entitlements.flatMap((at) => ['--entitlements', at])], executable: join(releaseProducts, product) };
+                        const signed = { run: [...releaseBuild, '--product', product], sign: ['codesign', '--force', '--options', 'runtime', ...target.entitlements.flatMap((at) => ['--entitlements', at])], executable: posix.join(releaseProducts, product) };
                         const inputs = hashed(productTargets(local, [product]).filter(({ type }) => type !== 'test'));
-                        const productDir = options.outputPath === undefined ? releaseProducts : join(resolveOutput(options.outputPath, project.root, project.name), 'products', product);
-                        const outputs = [NxWorkspace.fileset(join(productDir, `${product}.zip`))];
+                        const productDir = options.outputPath === undefined ? releaseProducts : posix.join(resolveOutput(options.outputPath, project.root, project.name), 'products', product);
+                        const outputs = [NxWorkspace.fileset(posix.join(productDir, `${product}.zip`))];
                         return [
                             ...(products.some(({ name: held, shipped }) => shipped && held === product)
                                 ? []
@@ -364,9 +364,9 @@ const plugin = Plugin({
                 const output = options.outputPath === undefined ? undefined : resolveOutput(options.outputPath, root, name);
                 const lead = built.path === path ? schemes[0] : undefined;
                 const nested = extname(built.path) === '.xcworkspace';
-                const lock = join(built.path, nested ? '' : 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
+                const lock = posix.join(built.path, nested ? '' : 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
                 const flags = [nested ? '-workspace' : '-project', built.path, '-skipMacroValidation', '-skipPackagePluginValidation'] as const;
-                const stateIn = (folder: string) => ['-derivedDataPath', folder, '-clonedSourcePackagesDirPath', join(xcodeCache, 'SourcePackages')] as const;
+                const stateIn = (folder: string) => ['-derivedDataPath', folder, '-clonedSourcePackagesDirPath', posix.join(xcodeCache, 'SourcePackages')] as const;
                 const invokeIn = (folder: string, action: string, scheme: string, ...added: readonly string[]): Argv => ['xcodebuild', action, ...flags, ...stateIn(folder), '-onlyUsePackageVersionsFromResolvedFile', '-IDEBuildingContinueBuildingAfterErrors=YES', '-scheme', scheme, ...added];
                 const invoke = (action: string, scheme: string, ...added: readonly string[]) => invokeIn(derivedData, action, scheme, ...added);
                 const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`] as const;
@@ -395,7 +395,7 @@ const plugin = Plugin({
                 const suiteSchemes = schemes.filter(Struct.get('tests'));
                 const scopes = [buildScope, checkScope, scopeFor('test', suiteSchemes), archiveScope];
                 const packaged = Array.dedupe(scopes.flatMap(Struct.get('members'))).filter((node): node is LocalPackage => 'title' in node);
-                const seed = packaged[0] === undefined ? undefined : join(packaged[0].folder, 'Package.resolved');
+                const seed = packaged[0] === undefined ? undefined : posix.join(packaged[0].folder, 'Package.resolved');
                 const shared = [file, built.file, lock, ...container.inputs.filter((at) => extname(at) !== '.xctestplan'), ...Array.fromNullishOr(seed)];
                 const filesets = (files: readonly string[]) => files.filter(NxWorkspace.isContained).map((at) => NxWorkspace.fileset(at));
                 const inputsFor = ({ projects, files, members }: ReturnType<typeof scopeOf>, tested = false): NonNullable<TargetConfiguration['inputs']> => [
@@ -420,7 +420,7 @@ const plugin = Plugin({
                 const launches = Array.dedupe(schemes.flatMap(({ launch }) => Array.fromNullishOr(launch)));
                 const launched = Predicate.isTupleOf(launches, 1) ? { defaultConfiguration: launches[0].toLowerCase() } : {};
                 const configurationOf = (action: keyof AnalyzedScheme['configurations']) => schemes[0]?.configurations[action] ?? 'Debug';
-                const logOf = (configuration: string) => join(derivedData, 'Logs', `${configuration}.log`);
+                const logOf = (configuration: string) => posix.join(derivedData, 'Logs', `${configuration}.log`);
                 const logged = (configuration: string) => (options.swiftlint === undefined ? {} : { log: logOf(configuration) });
                 const builds = schemes.map(({ name: scheme }) => invoke('build', scheme, ...destination));
                 const analyses = (added: readonly string[]) => schemes.map(({ name: scheme }) => invoke('analyze', scheme, ...destination, ...added));
@@ -458,12 +458,12 @@ const plugin = Plugin({
                 const [primary, secondary] = Array.partition(tests, (row) => (row.primary ? Result.succeed(row) : Result.fail(row)));
                 const plans = Record.filter(Record.map(byPlan(secondary), portable), (rows) => rows.length > 0);
                 const defaults = Array.match(portable(primary), { onNonEmpty: (rows): readonly Row[] => rows, onEmpty: () => Record.values(plans).flat() });
-                const productsOf = (product: string, variant?: string) => join(xcodeCache, 'Products', `${joinDefined(product, variant)}.xctestproducts`);
+                const productsOf = (product: string, variant?: string) => posix.join(xcodeCache, 'Products', `${joinDefined(product, variant)}.xctestproducts`);
                 const planned = (plan: string | undefined) => (plan === undefined ? [] : ['-testPlan', plan]);
                 const runTests = (rows: readonly Row[], variant?: string) => ({
                     runs: [],
                     checks: rows.map(({ product, plan, selection }): Argv => ['xcodebuild', 'test-without-building', ...destination, '-testProductsPath', productsOf(product, variant), ...planned(plan), ...selection]),
-                    ...(output !== undefined && { results: rows.map(({ bundle }) => join(output, 'results', `${joinDefined(bundle, variant)}.xcresult`)), stage: join(xcodeCache, 'Results') }),
+                    ...(output !== undefined && { results: rows.map(({ bundle }) => posix.join(output, 'results', `${joinDefined(bundle, variant)}.xcresult`)), stage: posix.join(xcodeCache, 'Results') }),
                 });
                 const buildTests = (rows: readonly Row[], added: readonly string[] = [], variant?: string) => {
                     const selected = Array.dedupeWith(rows, (left, right) => left.product === right.product);
@@ -482,16 +482,16 @@ const plugin = Plugin({
                 const hostedTests = tests.filter(({ hosted }) => hosted.length > 0);
                 const testCounts: Array.NonEmptyReadonlyArray<number> = [defaults.length, ...Record.values(plans).map(Array.length)];
 
-                const installation = output === undefined ? join(xcodeCache, 'Installation', name) : join(output, 'installation');
+                const installation = output === undefined ? posix.join(xcodeCache, 'Installation', name) : posix.join(output, 'installation');
                 const installable = schemes.flatMap(({ name: scheme, archive, launch }) =>
                     Array.fromNullishOr(archive).map(({ configuration, feed }) => {
-                        const install = (selected: string, target: readonly string[]) => ({ run: invoke('install', scheme, ...target, '-configuration', selected), folder: join(installation, scheme, selected) });
-                        const archivePath = join(output ?? '', 'archives', scheme, `${scheme}.xcarchive`);
+                        const install = (selected: string, target: readonly string[]) => ({ run: invoke('install', scheme, ...target, '-configuration', selected), folder: posix.join(installation, scheme, selected) });
+                        const archivePath = posix.join(output ?? '', 'archives', scheme, `${scheme}.xcarchive`);
                         return {
                             feed,
                             install: install(configuration, generic),
                             launched: Array.fromNullishOr(launch).map((selected) => ({ configuration: selected.toLowerCase(), install: install(selected, destination) })),
-                            archive: { run: invoke('archive', scheme, ...generic, '-archivePath', archivePath, '-configuration', configuration), path: archivePath, folder: join(output ?? '', 'packages', scheme) },
+                            archive: { run: invoke('archive', scheme, ...generic, '-archivePath', archivePath, '-configuration', configuration), path: archivePath, folder: posix.join(output ?? '', 'packages', scheme) },
                         };
                     }),
                 );
@@ -575,7 +575,7 @@ const plugin = Plugin({
                                       ...compilation,
                                       dependsOn: compiling,
                                       inputs: archiveInputs,
-                                      options: { runs: installable.map(Struct.get('install')), ...(output !== undefined && { symbols: join(output, 'dSYMs') }) },
+                                      options: { runs: installable.map(Struct.get('install')), ...(output !== undefined && { symbols: posix.join(output, 'dSYMs') }) },
                                       configurations: Record.map(Array.groupBy(installable.flatMap(Struct.get('launched')), Struct.get('configuration')), (rows) => ({ runs: rows.map(Struct.get('install')) })),
                                       metadata: { help: Plugin.help('xcodebuild install -help', '-jobs', '4') },
                                   },
@@ -640,7 +640,7 @@ const plugin = Plugin({
                         : {
                               parallelism: false,
                               commands: [{ command: invoke('clean', lead.name), when: ['xcodebuild', '-version'] }],
-                              patterns: [Glob.escape(join(xcodeCache, 'Products')), ...installed],
+                              patterns: [Glob.escape(posix.join(xcodeCache, 'Products')), ...installed],
                               cachePatterns: [Glob.escape(xcodeCache)],
                               metadata: { description: `Removes the build folders of every scheme of ${built.path} and its installation folder, and under configuration cache the DerivedData, package checkouts, and test products of this checkout`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
                           };
@@ -712,7 +712,7 @@ const plugin = Plugin({
         const parts = [...packageParts, ...containerParts];
         const grouped = Record.toEntries(Array.groupBy(parts, Struct.get('root')));
         const conflicts = grouped.filter(([, group]) => group.some(({ name }) => name !== group[0].name)).map(([root, group]) => ({ file: group[0].file, error: new Cause.UnknownError(root, `${root} holds projects named ${group.map(Struct.get('name')).join(' and ')}`) }));
-        const legacy = (available ? configFiles : []).filter((file) => basename(file) === 'project.pbxproj' && !configFiles.includes(join(dirname(file), 'project.xcproj'))).map((file) => ({ file, error: new Cause.UnknownError(file, `${file}: no project.xcproj beside it`) }));
+        const legacy = (available ? configFiles : []).filter((file) => basename(file) === 'project.pbxproj' && !configFiles.includes(posix.join(dirname(file), 'project.xcproj'))).map((file) => ({ file, error: new Cause.UnknownError(file, `${file}: no project.xcproj beside it`) }));
         const failures = new Map<string, Error>([...legacy, ...analysis.failures, ...unreadable, ...conflicts].map(({ file, error }) => [file, error] as const));
         const projects = Record.fromIterableWith(grouped, ([root, group]) => {
             const owner = group.find(({ technology }) => technology === 'xcode') ?? group[0];
