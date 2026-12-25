@@ -313,6 +313,7 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
                 popover: decorate({ ...popover, popup: p.part(popover.popup, (b) => b.onMount(FocusSelectedDay())) }, 'Popover'),
                 calendar: decorate({ months, weekdays, dayNumber, root, previous, next, weekday }, 'Calendar'),
                 selectNight,
+                triggerId: p.id('trigger'),
                 describeUnavailable: (date: DateTime.Utc) => [unavailable(date)].find(Predicate.isString),
             };
         };
@@ -360,7 +361,7 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                     days.map((day, index) => replaceParts(instants[index] ?? toZoned(epoch, timeZone), { ...Struct.pick(DateTime.toPartsUtc(day), ['year', 'month', 'day']), ...(instants[index] === undefined && { hour: 0, minute: 0, second: 0, millisecond: 0 }) })),
                 ),
         },
-        view: ({ words, today, input, selectDays, errors, popover, calendar, selectNight, describeUnavailable }) =>
+        view: ({ words, today, input, selectDays, errors, popover, calendar, selectNight, triggerId, describeUnavailable }) =>
             InputField(h, { ...frame, errors: [...(frame.errors ?? []), ...errors], named: range || hasTime ? 'legend' : 'label', framed: true, filled: value !== null }, (field) => {
                 const hasSeveralInputs = range || hasTime;
                 const labelInput = (label: string) => (hasSeveralInputs ? field.member(h.input).attr('aria-label', label) : field.control(h.input));
@@ -391,7 +392,7 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                 ]);
                 return (hasSeveralInputs ? field.group(h.div) : h.div).attrs({ part: 'dateInputs' }).children(
                     inputs,
-                    popover.trigger({ element: decorate(h.button, 'button', iconButton).attr('aria-label', words.open), disabled: field.disabled }).children(Icon(h, CalendarDays)),
+                    popover.trigger({ element: decorate(h.button, 'button', iconButton).attrs({ id: triggerId, 'aria-label': words.open }), disabled: field.disabled }).children(Icon(h, CalendarDays)),
                     popover.portal(h.div)?.children(
                         popover.positioner(h.div).children(
                             decorate(popover.popup(h.div), 'popup')
