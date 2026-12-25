@@ -225,16 +225,13 @@ public enum ImageSource: Hashable, Sendable {
         let pixels = try read(CGImageSourceCreateImageAtIndex(source, index, options as CFDictionary))
         let metadata = CGImageSourceCopyMetadataAtIndex(source, index, nil)
         try RenderingError.checkCancellation()
-        let image = CIImage(cgImage: pixels)
-        let stated: CIImage =
-            switch factor {
-            case .some where pixels.width < width:
-                image.clampedToExtent().transformed(by: CGAffineTransform(scaleX: CGFloat(width) / CGFloat(pixels.width), y: CGFloat(height) / CGFloat(pixels.height))).cropped(
-                    to: CGRect(x: 0, y: 0, width: width, height: height))
-            default: image
-            }
-        let layout: StreamingPixelLayout = image.contentHeadroom > 1 || pixels.bitsPerComponent > 8 ? .rgba16Float : .rgba8
-        return try RasterRevision(stated.oriented(orientation), metadata: metadata, layout: layout, colorSpace: pixels.colorSpace)
+        let decoded = CIImage(cgImage: pixels)
+        let image = decoded.oriented(orientation)
+        let scale = CGAffineTransform(scaleX: bounds.width / image.extent.width, y: bounds.height / image.extent.height)
+        let stated =
+            pixels.width < width ? image.cropped(to: shown.applying(scale.inverted()).integral).clampedToExtent().transformed(by: scale).cropped(to: bounds) : image
+        let layout: StreamingPixelLayout = decoded.contentHeadroom > 1 || pixels.bitsPerComponent > 8 ? .rgba16Float : .rgba8
+        return try RasterRevision(stated, metadata: metadata, layout: layout, colorSpace: pixels.colorSpace)
     }
 
     private func page(_ index: Int, in region: CGRect?, longestSide: Int?, colorSpace: CGColorSpace?, within memory: PixelBudget) throws(RenderingError) -> CGImage {
@@ -321,10 +318,13 @@ public enum ImageSource: Hashable, Sendable {
         case .tags(let metadata, let merging)?:
             options[kCGImageDestinationMetadata] = metadata
             options[kCGImageDestinationMergeMetadata] = merging
+        case .capture? where removingLocation:
+            try rewrite(to: url, removingLocation: true)
+            return try Self.file(url).rewrite(to: url, edit)
         case .capture(let orientation, let date)?:
             options[kCGImageDestinationOrientation] = orientation?.rawValue
             options[kCGImageDestinationDateTime] = date
-        case nil: ()
+        case nil: options[kCGImageDestinationMetadata] = removingLocation ? CGImageSourceCopyMetadataAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) : nil
         }
         try withImageDestination(to: url, as: type, count: CGImageSourceGetCount(source)) { destination, _ throws(RenderingError) in
             var failure: Unmanaged<CFError>?

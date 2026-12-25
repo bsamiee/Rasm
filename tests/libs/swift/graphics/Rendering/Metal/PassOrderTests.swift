@@ -64,10 +64,15 @@ enum PassProgram: CaseIterable {
         case .sharesOnePlaceOfAHeap:
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Uint, width: Self.side, height: Self.side, mipmapped: false)
             (descriptor.storageMode, descriptor.usage) = (.private, [.shaderRead, .shaderWrite])
+            let alignment = device.minimumLinearTextureAlignment(for: .r32Uint)
+            let rowBytes = (Self.side * MemoryLayout<UInt32>.stride + alignment - 1) / alignment * alignment
             let layout = MTLHeapDescriptor()
-            (layout.type, layout.storageMode, layout.size) = (.placement, .private, device.heapTextureSizeAndAlign(descriptor: descriptor).size)
+            (layout.type, layout.storageMode, layout.size) = (.placement, .private, device.heapBufferSizeAndAlign(length: rowBytes * Self.side, options: .storageModePrivate).size)
             let heap = try #require(device.makeHeap(descriptor: layout))
-            let (one, other) = (try #require(heap.makeTexture(descriptor: descriptor, offset: 0)), try #require(heap.makeTexture(descriptor: descriptor, offset: 0)))
+            func placed() -> (any MTLTexture)? {
+                heap.makeBuffer(length: rowBytes * Self.side, options: .storageModePrivate, offset: 0)?.makeTexture(descriptor: descriptor, offset: 0, bytesPerRow: rowBytes)
+            }
+            let (one, other) = (try #require(placed()), try #require(placed()))
             return ([pass("early", first, one), pass("late", one, a), pass("early", second, other), pass("late", other, b)], [a, b])
         }
     }

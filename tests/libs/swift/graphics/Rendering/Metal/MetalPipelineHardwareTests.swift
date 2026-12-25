@@ -29,6 +29,12 @@ private struct GrownColor: BitwiseCopyable {
     let seed: UInt32
 }
 
+extension Trait where Self == ConditionTrait {
+    fileprivate static var withoutShaderValidation: Self {
+        .enabled(if: ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] != "1", "Metal's shader validation writes archives that its own loader refuses")
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .serialized) struct MetalPipelineHardwareTests {
@@ -219,8 +225,8 @@ private struct GrownColor: BitwiseCopyable {
 
     @Test func aPipelineSupportsIndirectCommandsOnlyWhereAsked() async throws {
         let library = try PipelineLibrary(device: GPU.current.device)
-        let direct = try await library.pipeline(for: ComputeRequest("signal_color"))
-        let indirect = try await library.pipeline(for: ComputeRequest("signal_color", supportsIndirectCommands: true))
+        let direct = try await library.pipeline(for: ComputeRequest("transport_accumulate"))
+        let indirect = try await library.pipeline(for: ComputeRequest("transport_accumulate", supportsIndirectCommands: true))
         #expect([direct, indirect].map(\.supportIndirectCommandBuffers) == [false, true])
     }
 
@@ -241,7 +247,7 @@ private struct GrownColor: BitwiseCopyable {
         await #expect(throws: RenderingError.functionNotFound(["missing"])) { try await library.machineLearningPipeline(functionName: "missing") }
     }
 
-    @Test(.temporaryFolder) func anArchiveHoldsThePipelinesThatWereMade() async throws {
+    @Test(.temporaryFolder, .withoutShaderValidation) func anArchiveHoldsThePipelinesThatWereMade() async throws {
         let device = try GPU.current.device
         let library = try PipelineLibrary(device: device, capture: .captureBinaries)
         _ = try await library.pipeline(for: ComputeRequest("signal_color"))
@@ -269,7 +275,7 @@ private struct GrownColor: BitwiseCopyable {
         #expect(!FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
     }
 
-    @Test(.temporaryFolder) func eachRunAddsItsPipelinesToTheArchivesOfTheRunsBefore() async throws {
+    @Test(.temporaryFolder, .withoutShaderValidation) func eachRunAddsItsPipelinesToTheArchivesOfTheRunsBefore() async throws {
         let device = try GPU.current.device
         let folder = try TemporaryFolder.current.url
         let (picture, output) = (try device.output(.rgba8, 4, 4), try device.output(.rgba8, 4, 4))
