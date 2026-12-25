@@ -73,18 +73,18 @@ it.live(
 it.live(
     'runs an action from the palette as its button and its menu do',
     Effect.fnUntraced(function* () {
-        const { keys, openPalette, reads } = yield* openDrawing(PaletteCases.files);
+        const { keyboard, openPalette, expectStatus } = yield* openDrawing(PaletteCases.files);
         yield* openPalette;
-        yield* keys('Export');
+        yield* keyboard('Export');
         yield* expectHighlighted('Export drawing');
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* Effect.promise(() => expect.poll(() => page.getByRole('button', { name: 'Export drawing' }).element().textContent).toBe('Export drawing Exported as a PDF'));
         yield* openPalette;
-        yield* keys('Clear drawing{Enter}');
-        yield* reads('Log', 'ask before clearing');
+        yield* keyboard('Clear drawing{Enter}');
+        yield* expectStatus('Log', 'ask before clearing');
         yield* openPalette;
-        yield* keys('Share drawing{Enter}');
-        yield* reads('Log', 'ask before clearing, share');
+        yield* keyboard('Share drawing{Enter}');
+        yield* expectStatus('Log', 'ask before clearing, share');
     }),
 );
 
