@@ -1,5 +1,5 @@
 internal import Dispatch
-public import MemberwiseInit
+internal import MemberwiseInit
 public import Metal
 public import Testing
 

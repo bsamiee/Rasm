@@ -1,4 +1,4 @@
-public import MemberwiseInit
+internal import MemberwiseInit
 public import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
