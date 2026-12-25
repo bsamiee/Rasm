@@ -6,7 +6,7 @@ import { forwardPageZoom } from '@rasm/web-extension/forward-page-zoom';
 import { listen } from '@rasm/web-extension/listen';
 import { Array, Effect, Function } from 'effect';
 import type messages from '#/_locales/en/messages.json';
-import { showToast } from '#/show-toast?injection';
+import { showToast } from '#/show-toast?function';
 
 // --- [VALUES] --------------------------------------------------------------------------
 

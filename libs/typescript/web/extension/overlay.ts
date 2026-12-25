@@ -21,17 +21,17 @@ const modalDialog = (root: DocumentOrShadowRoot): HTMLDialogElement | undefined 
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
-    readonly surface: HTMLElementTagNameMap[K];
+class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposable {
+    readonly popover: HTMLElementTagNameMap[K];
     readonly signal: AbortSignal;
     readonly #host: HTMLElement;
     readonly #root: ShadowRoot;
     readonly #observer: MutationObserver;
 
-    private constructor(host: HTMLElement, root: ShadowRoot, surface: HTMLElementTagNameMap[K]) {
+    private constructor(host: HTMLElement, root: ShadowRoot, popover: HTMLElementTagNameMap[K]) {
         const removed = new AbortController();
         const { signal } = removed;
-        this.surface = surface;
+        this.popover = popover;
         this.signal = signal;
         this.#host = host;
         this.#root = root;
@@ -43,32 +43,32 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
 
     static open<K extends keyof HTMLElementTagNameMap>({
         tag,
-        surface: name,
+        popover: name,
         mode = 'closed',
         css,
         zoom,
         deferred = false,
     }: {
         readonly tag: `${string}-${string}`;
-        readonly surface: K;
+        readonly popover: K;
         readonly mode?: ShadowRootMode;
         readonly css: string;
         readonly zoom: number;
         readonly deferred?: boolean;
-    }): Option.Option<ContentUi<K>> {
+    }): Option.Option<ExtensionOverlay<K>> {
         return Option.map(
             Option.liftPredicate(document, (held) => held instanceof HTMLDocument),
             () => {
                 const host = document.querySelector<HTMLElement>(tag) ?? modalDialog(document)?.querySelector<HTMLElement>(tag) ?? document.createElement(tag);
                 const root = browser.dom.openOrClosedShadowRoot(host) ?? host.attachShadow({ mode });
                 const held = root.querySelector(name);
-                const ui = held === null ? new ContentUi(host, root, document.createElement(name)).#connect() : new ContentUi(host, root, held);
-                const { surface } = ui;
-                ui.style(css);
-                surface.style.setProperty('--page-zoom', `${zoom}`);
-                surface.inert = deferred && (surface.inert || !surface.matches(':popover-open'));
-                ui.#place();
-                return ui;
+                const overlay = held === null ? new ExtensionOverlay(host, root, document.createElement(name)).#connect() : new ExtensionOverlay(host, root, held);
+                const { popover } = overlay;
+                overlay.style(css);
+                popover.style.setProperty('--page-zoom', `${zoom}`);
+                popover.inert = deferred && (popover.inert || !popover.matches(':popover-open'));
+                overlay.#place();
+                return overlay;
             },
         );
     }
@@ -80,12 +80,12 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
     }
 
     reveal(): boolean {
-        this.surface.inert = false;
-        return this.surface.isConnected && this.surface.togglePopover(true);
+        this.popover.inert = false;
+        return this.popover.isConnected && this.popover.togglePopover(true);
     }
 
     close(): void {
-        this.surface.hidePopover();
+        this.popover.hidePopover();
     }
 
     [Symbol.dispose](): void {
@@ -94,15 +94,15 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
 
     #connect(): this {
         const host = this.#host;
-        const surface: HTMLElement = this.surface;
+        const popover: HTMLElement = this.popover;
         const { signal } = this;
-        const zoomed = (message: unknown): void => (isPageZoom(message) ? surface.style.setProperty('--page-zoom', `${message.pageZoom}`) : undefined);
+        const zoomed = (message: unknown): void => (isPageZoom(message) ? popover.style.setProperty('--page-zoom', `${message.pageZoom}`) : undefined);
         this.#returnFocus();
-        surface.addEventListener(
+        popover.addEventListener(
             'toggle',
             ({ newState }) => {
-                Promise.allSettled(document.hidden || newState === 'open' ? [] : surface.getAnimations().map(({ finished }) => finished))
-                    .then(() => (surface.matches(':popover-open') ? undefined : host.remove()))
+                Promise.allSettled(document.hidden || newState === 'open' ? [] : popover.getAnimations().map(({ finished }) => finished))
+                    .then(() => (popover.matches(':popover-open') ? undefined : host.remove()))
                     .catch(reportError);
             },
             { signal },
@@ -110,24 +110,24 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
         browser.runtime.onMessage.addListener(zoomed);
         signal.addEventListener('abort', () => browser.runtime.onMessage.removeListener(zoomed), { once: true });
         host.style.setProperty('all', 'initial', 'important');
-        surface.popover = 'manual';
-        surface.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
-        localize(surface);
-        this.#root.append(surface);
+        popover.popover = 'manual';
+        popover.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
+        localize(popover);
+        this.#root.append(popover);
         return this;
     }
 
     #place(): void {
         const { documentElement } = document;
         const host = this.#host;
-        const surface: HTMLElement = this.surface;
+        const popover: HTMLElement = this.popover;
         const { isConnected, parentElement } = host;
         const parent = modalDialog(document) ?? [...document.querySelectorAll<HTMLDialogElement>('dialog:modal')].at(-1) ?? documentElement;
         const isMoving = !isConnected || parentElement !== parent;
         (isMoving && isConnected ? parent : undefined)?.moveBefore(host, null);
         (isConnected ? undefined : parent)?.append(host);
-        (isMoving && parent !== documentElement ? surface : undefined)?.hidePopover();
-        surface.togglePopover(true);
+        (isMoving && parent !== documentElement ? popover : undefined)?.hidePopover();
+        popover.togglePopover(true);
         [document, documentElement, host.getRootNode()].forEach((node) => this.#observer.observe(node, { childList: true, subtree: parent !== documentElement }));
         parent.addEventListener('beforetoggle', this.#leave, { signal: this.signal });
     }
@@ -138,7 +138,7 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
 
     #returnFocus(): void {
         const host = this.#host;
-        const surface: HTMLElement = this.surface;
+        const popover: HTMLElement = this.popover;
         const { signal } = this;
         const focused = () => ({ frame: document.activeElement instanceof HTMLIFrameElement, element: activeElement(document) });
         const prior = MutableRef.make(focused());
@@ -154,7 +154,7 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
             },
             { signal },
         );
-        surface.addEventListener(
+        popover.addEventListener(
             'beforetoggle',
             ({ newState }) => {
                 host.toggleAttribute('data-closing', newState === 'closed');
@@ -170,4 +170,4 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ContentUi };
+export { ExtensionOverlay };

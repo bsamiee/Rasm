@@ -13,7 +13,7 @@ import { Defaults } from '#/defaults';
 import manifest from '#/manifest.json' with { type: 'json' };
 import { Message } from '#/message';
 import { path } from '#/overlay/host?script';
-import { release } from '#/overlay/release?injection';
+import { release } from '#/overlay/release?function';
 import { Rank } from '#/rank';
 import { Tabs } from '#/tabs';
 import surfaceCss from '#/overlay/surface.css?inline';

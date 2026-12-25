@@ -359,6 +359,7 @@ catalog:
     '@vitest/ui': 5.2.0-beta.3
     ajv: 8.20.0 # JSON Schema validation of resolved Nx project configuration against Nx's own schema
     axe-core: 4.14.1
+    chrome-devtools-mcp: 1.17.0 # `chrome-devtools`, the command that drives a running Chrome
     html-validate: 11.30.0
     testcontainers: 12.2.3
     tinybench: 6.2.6 # High-resolution hrtimeNow timing engine and timer-overhead calibration for custom Vitest benchmark providers
@@ -503,6 +504,7 @@ catalogs:
         postcss: ^8.5.35
         ppu-paddle-ocr: ^6.12.0
         publint: ^0.3.25
+        sharp: ^0.35.6
         stylelint: ^18.0.0
         three: ^0.188.0
         tinybench: ^6.2.6

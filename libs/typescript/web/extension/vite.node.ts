@@ -1,47 +1,41 @@
-import { isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { hash } from 'node:crypto';
+import { join, posix, resolve } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { checks } from '@rasm/vite/checks';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { workspace } from '@rasm/vite/workspace';
-import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, SchemaGetter, Struct, UndefinedOr } from 'effect';
-import { BuildEnvironment, build, createIdResolver, normalizePath, type Plugin, type PluginOption, resolveConfig, type Rolldown, type UserConfig } from 'vite';
+import { Array, Effect, FileSystem, Formatter, Option, Predicate, Record, Schema, SchemaGetter, Struct, UndefinedOr } from 'effect';
+import { BuildEnvironment, build, createIdResolver, normalizePath, type PluginOption, resolveConfig, type Rolldown, type UserConfig } from 'vite';
 import { ExtensionError } from '#/errors';
-import { Manifest } from '#/manifest';
+import { ExtensionManifest } from '#/manifest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LAYOUT = { locales: '_locales', messages: 'messages.json', icons: 'icons', mark: 'mark', package: 'package.json' } as const;
-const LEADING_SLASHES = /^\/+/v;
-const HTML_RESOURCE = /^[^*]+\.html$/v;
-const SOURCE_EXT = /\.[cm]?[jt]sx?$/v;
+const ICONS = 'icons';
+const LOCALES = '_locales';
+const PACKAGE = 'package.json';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ManifestPath = Schema.NonEmptyString.pipe(Schema.decode({ decode: SchemaGetter.transform((path) => posix.normalize(path.replace(LEADING_SLASHES, ''))), encode: SchemaGetter.passthrough() }));
-const Chunk = Schema.Struct({ id: Schema.NonEmptyString });
-const Page = ManifestPath.pipe(Schema.decodeTo(Chunk, { decode: SchemaGetter.transform((id) => ({ id })), encode: SchemaGetter.transform(({ id }) => id) }));
-const Worker = ManifestPath.pipe(Schema.decodeTo(Schema.Struct({ ...Chunk.fields, fileName: Schema.NonEmptyString }), { decode: SchemaGetter.transform((fileName) => ({ id: posix.join(posix.dirname(fileName), posix.parse(fileName).name), fileName })), encode: SchemaGetter.transform(({ fileName }) => fileName) }));
-const Resource = ManifestPath.pipe(Schema.decodeTo(Schema.Option(Chunk), { decode: SchemaGetter.transform((resource) => Option.liftPredicate({ id: resource }, ({ id }) => HTML_RESOURCE.test(id))), encode: SchemaGetter.forbiddenEncoding }));
-const Icons = Schema.Record(Schema.String, ManifestPath).check(Schema.isMinProperties(1));
+const Path = Schema.NonEmptyString.pipe(Schema.decode({ decode: SchemaGetter.transform((path) => posix.normalize(path).replace(/^\/+/v, '')), encode: SchemaGetter.passthrough() }));
 const PackageBrand = Schema.fromJsonString(Schema.Struct({ config: Schema.Struct({ brand: Schema.NonEmptyString }) }));
 
-class BuildManifest extends Schema.Class<BuildManifest, { readonly brand: unique symbol }>('Manifest')({
-    manifest_version: Manifest.fields.manifest_version,
+class BuildManifest extends ExtensionManifest.extend<BuildManifest>('BuildManifest')({
+    icons: Schema.Record(Schema.String, Path).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     minimum_chrome_version: Schema.optionalKey(Schema.NonEmptyString),
     message_serialization: Schema.optionalKey(Schema.Literals(['json', 'structured_clone'])),
-    icons: Schema.optionalKey(Icons),
-    background: Schema.optionalKey(Schema.Struct({ service_worker: Worker, type: Schema.Literal('module') })),
-    action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Page), default_icon: Schema.optionalKey(Schema.Union([ManifestPath, Icons])) })),
-    options_page: Schema.optionalKey(Page),
-    options_ui: Schema.optionalKey(Schema.Struct({ page: Page })),
-    side_panel: Schema.optionalKey(Schema.Struct({ default_path: Page })),
-    devtools_page: Schema.optionalKey(Page),
-    chrome_url_overrides: Schema.optionalKey(Schema.Record(Schema.String, Page)),
-    mime_types_handler: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ handler_url: Page }))),
-    sandbox: Schema.optionalKey(Schema.Struct({ pages: Schema.Array(Page) })),
-    web_accessible_resources: Schema.Struct({ resources: Schema.Array(Resource) }).pipe(Schema.Array, Schema.optionalKey),
+    background: Schema.optionalKey(Schema.Struct({ service_worker: Path, type: Schema.Literal('module') })),
+    action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Path), default_icon: Schema.optionalKey(Schema.Union([Path, Schema.Record(Schema.String, Path)])) })),
+    options_page: Schema.optionalKey(Path),
+    options_ui: Schema.optionalKey(Schema.Struct({ page: Path })),
+    side_panel: Schema.optionalKey(Schema.Struct({ default_path: Path })),
+    devtools_page: Schema.optionalKey(Path),
+    chrome_url_overrides: Schema.optionalKey(Schema.Record(Schema.String, Path)),
+    mime_types_handler: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ handler_url: Path }))),
+    sandbox: Schema.optionalKey(Schema.Struct({ pages: Schema.Array(Path) })),
+    web_accessible_resources: Schema.Struct({ resources: Schema.Array(Path) }).pipe(Schema.Array, Schema.optionalKey),
 }) {
-    static readonly #text = (root: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, Manifest.file)));
+    static readonly #text = (root: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, ExtensionManifest.file)));
     static readonly #decode = Schema.decodeEffect(Schema.fromJsonString(BuildManifest));
     static readonly #inspect = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([BuildManifest, Schema.Struct({ manifest_version: Schema.optionalKey(Schema.Never) })])));
     static readonly #is = Schema.is(BuildManifest);
@@ -53,29 +47,28 @@ class BuildManifest extends Schema.Class<BuildManifest, { readonly brand: unique
         );
 
     chunks() {
-        return Array.dedupe([
-            ...Array.fromNullishOr(this.background?.service_worker),
-            ...Array.fromNullishOr(this.action?.default_popup),
-            ...Array.fromNullishOr(this.options_page),
-            ...Array.fromNullishOr(this.options_ui?.page),
-            ...Array.fromNullishOr(this.side_panel?.default_path),
-            ...Array.fromNullishOr(this.devtools_page),
+        const pages = [
+            this.action?.default_popup,
+            this.options_page,
+            this.options_ui?.page,
+            this.side_panel?.default_path,
+            this.devtools_page,
             ...Record.values(this.chrome_url_overrides ?? {}),
             ...Record.values(this.mime_types_handler ?? {}).map(Struct.get('handler_url')),
             ...(this.sandbox?.pages ?? []),
-            ...(this.web_accessible_resources ?? []).flatMap(({ resources }) => Array.getSomes(resources)),
-        ]);
+            ...(this.web_accessible_resources ?? []).flatMap(({ resources }) => resources.filter((resource) => /^[^*]+\.html$/v.test(resource))),
+        ];
+        return [...Array.fromNullishOr(this.background?.service_worker).map((fileName) => ({ id: fileName.replace(/\.js$/v, ''), fileName })), ...Array.dedupe(pages.filter(Predicate.isNotUndefined)).map((id) => ({ id }))];
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePackageBrand = Schema.decodeEffect(PackageBrand);
-const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
-const compileIife = (
+const compile = (
     context: { readonly environment: { readonly config: { readonly root: string; readonly build: { readonly target: NonNullable<UserConfig['build']>['target'] } } }; readonly addWatchFile: (id: string) => void; readonly error: (message: string) => never },
-    { entry, plugins, outputOptions = {} }: { readonly entry: string; readonly plugins: readonly PluginOption[]; readonly outputOptions?: Pick<Rolldown.OutputOptions, 'name' | 'exports'> },
+    { entry, plugins, output = {} }: { readonly entry: string; readonly plugins: readonly PluginOption[]; readonly output?: Pick<Rolldown.OutputOptions, 'name' | 'exports'> },
 ) =>
     Effect.promise(() =>
         build({
@@ -88,142 +81,109 @@ const compileIife = (
                 ...UndefinedOr.map(context.environment.config.build.target, (target) => ({ target })),
                 sourcemap: false,
                 assetsInlineLimit: () => true,
-                rolldownOptions: { input: entry, preserveEntrySignatures: outputOptions.name === undefined ? false : 'strict', output: { format: 'iife', codeSplitting: false, ...outputOptions } },
+                rolldownOptions: { input: entry, preserveEntrySignatures: output.name === undefined ? false : 'strict', output: { format: 'iife', codeSplitting: false, ...output } },
             },
         }),
     ).pipe(
         Effect.flatMap((built) => Effect.fromOption(Array.findFirst(Array.ensure(built), (result) => 'output' in result))),
         Effect.filterOrFail(
-            ({ output }) => output.length === 1,
-            ({ output }) => context.error(`${outputOptions.name ?? 'script'} ${entry} built ${output.map(Struct.get('fileName')).join(', ')}, where it takes one output`),
+            (result) => result.output.length === 1,
+            (result) => context.error(`${entry} built ${result.output.map(Struct.get('fileName')).join(', ')}, where a script takes one output`),
         ),
-        Effect.map(({ output }) => output[0]),
+        Effect.map((result) => result.output[0]),
         Effect.tap(({ moduleIds }) => Effect.sync(() => moduleIds.filter((module) => !module.startsWith('\0')).forEach((module) => context.addWatchFile(module.replace(/\?.*/v, ''))))),
     );
 
-const SCRIPT_MODES = {
-    injection: (context: Parameters<typeof compileIife>[0], { entry, plugins }: { readonly entry: string; readonly plugins: readonly PluginOption[] }) => {
-        const outputOptions = { name: 'injected', exports: 'named' } satisfies Rolldown.OutputOptions;
-        return compileIife(context, { entry, plugins, outputOptions }).pipe(
-            Effect.map(({ code, exports }) => ({ code: exports.map((name) => `${name === 'default' ? 'export default function' : `export const ${name} = function`} (...args) { ${code}; return ${outputOptions.name}.${name}(...args); }`).join('\n'), moduleType: 'js' as const })),
-            Effect.runPromise,
-        );
-    },
-    script: (context: Parameters<typeof compileIife>[0], { id, entry, plugins, scripts }: { readonly id: string; readonly entry: string; readonly plugins: readonly PluginOption[]; readonly scripts: Map<string, { readonly fileName: string; readonly entry: string; readonly code: string }> }) => {
-        const rel = normalizePath(relative(context.environment.config.root, entry));
-        const fileName = posix.join('scripts', rel.replace(SOURCE_EXT, '.js'));
-        return rel === '' || rel === '..' || rel.startsWith('../') || isAbsolute(rel)
-            ? context.error(`?script entry ${entry} must be inside root ${context.environment.config.root}`)
-            : compileIife(context, { entry, plugins }).pipe(
-                  Effect.map(({ code }) => {
-                      scripts.set(id, { fileName, entry, code });
-                      return { code: `export const path = ${encodeJsonString(fileName)};`, moduleType: 'js' as const };
-                  }),
-                  Effect.runPromise,
-              );
-    },
-} as const;
+const SCRIPTS = {
+    function: (context: Parameters<typeof compile>[0], { entry, plugins }: Pick<Parameters<typeof compile>[1], 'entry' | 'plugins'>) =>
+        Effect.map(compile(context, { entry, plugins, output: { name: 'injected', exports: 'named' } }), ({ code, exports }) => exports.map((name) => `${name === 'default' ? 'export default function' : `export const ${name} = function`} (...args) { ${code}; return injected.${name}(...args); }`).join('\n')),
+    script: (context: Parameters<typeof compile>[0] & Pick<Rolldown.PluginContext, 'emitFile'>, { entry, plugins }: Pick<Parameters<typeof compile>[1], 'entry' | 'plugins'>) =>
+        Effect.map(compile(context, { entry, plugins }), ({ code }) => {
+            const fileName = posix.join('scripts', `${posix.parse(normalizePath(entry)).name}-${hash('sha256', code).slice(0, 8)}.js`);
+            context.emitFile({ type: 'asset', fileName, source: code });
+            return `export const path = ${Formatter.formatJson(fileName)};`;
+        }),
+};
 
-const scriptModes = Struct.keys(SCRIPT_MODES);
-const scriptQuery = new RegExp(`\\?(?:${scriptModes.map(RegExp.escape).join('|')})$`, 'v');
+const drawIcons = Effect.fnUntraced(function* (root: string, { icons, action }: BuildManifest) {
+    const [{ chromeIcons }, { IconFamily }, { Resvg }, { IconTheme }] = yield* Effect.promise(() => Promise.all([import('@rasm/iconography/platforms/chrome'), import('@rasm/iconography/family'), import('@rasm/iconography/rendering/resvg.node'), import('@rasm/iconography/rendering/theme')]));
+    const [icon, { config }] = yield* Effect.all([IconFamily.fromDirectory(join(root, ICONS), 'mark'), FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, PACKAGE))).pipe(Effect.flatMap(decodePackageBrand))], { concurrency: 'unbounded' });
+    const theme = yield* Schema.decodeEffect(IconTheme)({ color: config.brand });
+    const files = yield* chromeIcons(icon, { icons, action: action?.default_icon, theme }).pipe(Effect.provide(Resvg.layer()));
+    return Record.toEntries(files).map(([fileName, source]) => ({ type: 'asset', fileName, source }) satisfies Rolldown.EmittedAsset);
+});
 
-const chromeExtension = Object.assign(
-    ({ plugins = [] }: { readonly plugins?: readonly PluginOption[] } = {}): UserConfig => {
-        const scripts = new Map<string, { readonly fileName: string; readonly entry: string; readonly code: string }>();
-        const extension: Plugin = {
-            name: '@rasm/web-extension/vite.node',
-            apply: 'build',
-            sharedDuringBuild: true,
-            config: ({ root = '.' }) =>
-                BuildManifest.read(resolve(root)).pipe(
-                    Effect.map(({ minimum_chrome_version }) => ({ build: { ...UndefinedOr.map(minimum_chrome_version, (version) => ({ target: `chrome${version}` })), assetsInlineLimit: () => true, modulePreload: { polyfill: false }, sourcemap: true, rolldownOptions: { input: [] } } }) satisfies UserConfig),
-                    Effect.provide(layer),
-                    Effect.runPromise,
-                ),
-            configResolved({ root, configFileDependencies }) {
-                configFileDependencies.push(normalizePath(join(root, Manifest.file)));
-            },
-            buildStart() {
-                const { root } = this.environment.config;
-                return Effect.gen({ self: this }, function* () {
-                    this.addWatchFile(join(root, Manifest.file));
-                    this.addWatchFile(join(root, LAYOUT.locales));
-                    const manifest = yield* BuildManifest.read(root);
-                    manifest.chunks().forEach((entry) => {
-                        this.emitFile({ type: 'chunk', ...entry, id: join(root, entry.id) });
-                    });
-                    const icons = Option.map(
-                        Option.liftPredicate({ icons: manifest.icons ?? {}, action: manifest.action?.default_icon }, ({ icons: listed, action }) => action !== undefined || !Record.isEmptyRecord(listed)),
-                        (request) =>
-                            Effect.gen({ self: this }, function* () {
-                                this.addWatchFile(join(root, LAYOUT.icons));
-                                this.addWatchFile(join(root, LAYOUT.package));
-                                const [{ chromeIcons }, { IconFamily }, { Resvg }, { IconTheme }] = yield* Effect.promise(() => Promise.all([import('@rasm/iconography/platforms/chrome'), import('@rasm/iconography/family'), import('@rasm/iconography/rendering/resvg.node'), import('@rasm/iconography/rendering/theme')]));
-                                const [icon, { config }] = yield* Effect.all([IconFamily.fromDirectory(join(root, LAYOUT.icons), LAYOUT.mark), FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, LAYOUT.package))).pipe(Effect.flatMap(decodePackageBrand))], { concurrency: 'unbounded' });
-                                const files = yield* chromeIcons(icon, { ...request, theme: yield* Schema.decodeEffect(IconTheme)({ color: config.brand }) }).pipe(Effect.provide(Resvg.layer()));
-                                Record.toEntries(files).forEach(([fileName, source]) => {
-                                    this.emitFile({ type: 'asset', fileName, source });
-                                });
-                            }),
-                    );
-                    yield* Effect.transposeOption(icons);
-                }).pipe(Effect.provide(layer), Effect.runPromise);
-            },
-        };
-        return {
-            plugins: [
-                checks(),
-                workspace(),
-                emitFiles({ files: { include: [Manifest.file, posix.join(LAYOUT.locales, '*', LAYOUT.messages)] } }),
-                ...plugins,
-                {
-                    name: `${extension.name}:scripts`,
-                    enforce: 'pre',
-                    sharedDuringBuild: true,
-                    resolveId: {
-                        order: 'pre',
-                        filter: { id: scriptQuery },
-                        handler(source, importer, options) {
-                            return this.resolve(source, importer, { ...options, skipSelf: true }).then((resolved) => (resolved?.external === false ? `\0${resolved.id}` : resolved));
-                        },
-                    },
-                    load: {
-                        filter: { id: new RegExp(`^\\0.*${scriptQuery.source}`, 'v') },
-                        handler(id) {
-                            const mode = scriptModes.find((name) => id.endsWith(`?${name}`));
-                            return mode === undefined ? undefined : SCRIPT_MODES[mode](this, { id, entry: id.slice(1, id.indexOf('?')), plugins, scripts });
-                        },
-                    },
-                    generateBundle() {
-                        Record.toEntries(
-                            Array.groupBy(
-                                scripts
-                                    .entries()
-                                    .filter(([id]) => this.getModuleInfo(id) !== null)
-                                    .map(([, script]) => script),
-                                Struct.get('fileName'),
-                            ),
-                        ).forEach(([fileName, [{ entry, code }, ...rest]]) => {
-                            rest.filter((other) => other.entry !== entry).forEach((other) => this.error(`?script output collision on ${fileName}: ${entry} and ${other.entry}`));
-                            this.emitFile({ type: 'asset', fileName, source: code });
-                        });
+const extensionVite = Object.assign(
+    ({ plugins = [] }: { readonly plugins?: readonly PluginOption[] } = {}): UserConfig => ({
+        plugins: [
+            checks(),
+            workspace(),
+            emitFiles({ files: { include: [ExtensionManifest.file, posix.join(LOCALES, '*', 'messages.json')] } }),
+            ...plugins,
+            {
+                name: '@rasm/web-extension/vite.node:scripts',
+                enforce: 'pre',
+                sharedDuringBuild: true,
+                resolveId: {
+                    order: 'pre',
+                    filter: { id: /\?(?:function|script)$/v },
+                    handler(source, importer, options) {
+                        return this.resolve(source, importer, { ...options, skipSelf: true }).then((resolved) => (resolved?.external === false ? `\0${resolved.id}` : resolved));
                     },
                 },
-                extension,
-            ],
-        };
-    },
+                load: {
+                    filter: { id: /^\0.*\?(?:function|script)$/v },
+                    handler(id) {
+                        const entry = id.slice(1, id.indexOf('?'));
+                        return SCRIPTS[id.endsWith('?script') ? 'script' : 'function'](this, { entry, plugins }).pipe(
+                            Effect.map((code) => ({ code, moduleType: 'js' as const })),
+                            Effect.runPromise,
+                        );
+                    },
+                },
+            },
+            {
+                name: '@rasm/web-extension/vite.node',
+                apply: 'build',
+                sharedDuringBuild: true,
+                config: ({ root = '.' }) =>
+                    BuildManifest.read(resolve(root)).pipe(
+                        Effect.map(({ minimum_chrome_version }) => ({ build: { ...UndefinedOr.map(minimum_chrome_version, (version) => ({ target: `chrome${version}` })), assetsInlineLimit: () => true, modulePreload: { polyfill: false }, sourcemap: true, rolldownOptions: { input: [] } } }) satisfies UserConfig),
+                        Effect.provide(layer),
+                        Effect.runPromise,
+                    ),
+                configResolved({ root, configFileDependencies }) {
+                    configFileDependencies.push(normalizePath(join(root, ExtensionManifest.file)));
+                },
+                buildStart() {
+                    const { root } = this.environment.config;
+                    return Effect.gen({ self: this }, function* () {
+                        [ExtensionManifest.file, LOCALES, ICONS, PACKAGE].forEach((path) => {
+                            this.addWatchFile(join(root, path));
+                        });
+                        const manifest = yield* BuildManifest.read(root);
+                        manifest.chunks().forEach((chunk) => {
+                            this.emitFile({ type: 'chunk', ...chunk, id: join(root, chunk.id) });
+                        });
+                        const iconless = manifest.action?.default_icon === undefined && Record.isEmptyReadonlyRecord(manifest.icons);
+                        const icons = iconless ? [] : yield* drawIcons(root, manifest);
+                        icons.forEach((icon) => {
+                            this.emitFile(icon);
+                        });
+                    }).pipe(Effect.provide(layer), Effect.runPromise);
+                },
+            },
+        ],
+    }),
     {
         entries: Effect.fnUntraced(function* (root: string) {
             return yield* Option.match(yield* BuildManifest.inspect(root), {
                 onNone: () => Effect.succeedNone,
                 onSome: Effect.fnUntraced(function* (manifest) {
-                    const config = yield* Effect.tryPromise({ try: () => resolveConfig({ root, configLoader: 'native', logLevel: 'silent' }, 'build'), catch: ExtensionError.from({ _tag: 'Unreadable' }, root) });
+                    const config = yield* ExtensionError.call(root, () => resolveConfig({ root, configLoader: 'native', logLevel: 'silent' }, 'build'), { _tag: 'Unreadable' });
                     const resolveId = createIdResolver(config);
                     const environment = new BuildEnvironment('client', config);
-                    return yield* Effect.forEach(manifest.chunks(), ({ id }) => Effect.tryPromise({ try: () => resolveId(environment, join(root, id)), catch: ExtensionError.from({ _tag: 'Unreadable' }, id) }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))), {
-                        concurrency: 'unbounded',
-                    });
+                    return yield* Effect.forEach(manifest.chunks(), ({ id }) => ExtensionError.call(id, () => resolveId(environment, join(root, id)), { _tag: 'Unreadable' }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))), { concurrency: 'unbounded' });
                 }, Effect.asSome),
             });
         }),
@@ -232,4 +192,4 @@ const chromeExtension = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { chromeExtension };
+export { extensionVite };

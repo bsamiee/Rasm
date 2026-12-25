@@ -6,8 +6,8 @@ import { Mod } from '@rasm/claude-harness/plugin/mod';
 import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
 import { Generator } from '@rasm/nx/generator';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Manifest } from '@rasm/web-extension/manifest';
-import { chromeExtension } from '@rasm/web-extension/vite.node';
+import { ExtensionManifest } from '@rasm/web-extension/manifest';
+import { extensionVite } from '@rasm/web-extension/vite.node';
 import { Array, Cause, Effect, FileSystem, Formatter, Function, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import type { KnipConfiguration, WorkspaceProjectConfig } from 'knip';
 import { defineConfig } from 'knip/config';
@@ -41,7 +41,7 @@ const configuration = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const workspaceRoot = dirname(import.meta.dirname);
     const [packageFile] = NxWorkspace.MANIFESTS;
-    const suffixes = { chromeManifests: Manifest.file, claudeManifests: Mod.manifest, generators: Generator.file, hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
+    const suffixes = { chromeManifests: ExtensionManifest.file, claudeManifests: Mod.manifest, generators: Generator.file, hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
     const [nxConfig, paths] = yield* Effect.all(
         [
             Effect.sync(() => readNxJsonFromDisk(workspaceRoot)),
@@ -75,7 +75,7 @@ const configuration = Effect.gen(function* () {
         chromeManifests,
         (file) => {
             const owner = workspaceOf(dirname(file));
-            return Effect.map(chromeExtension.entries(join(workspaceRoot, dirname(file))), (sources) =>
+            return Effect.map(extensionVite.entries(join(workspaceRoot, dirname(file))), (sources) =>
                 Result.fromOption(sources, Function.constVoid).pipe(Result.map((found): readonly [string, WorkspaceProjectConfig] => [owner, { entry: found.map((source) => NxWorkspace.relativize(join(workspaceRoot, owner), source)) }])),
             );
         },

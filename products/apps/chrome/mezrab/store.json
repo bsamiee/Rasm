@@ -1,5 +1,5 @@
 {
-    "item": "jokaglohgghnkbfpggnifminellndbjo",
+    "itemId": "jokaglohgghnkbfpggnifminellndbjo",
     "category": "Tools",
     "description": "Mezrab copies the link of the tab you're on with one shortcut and confirms it on the page with a toast like Chrome's own \"Link copied\".\n\n• Command+Shift+U on a Mac, Ctrl+Shift+U on Windows and ChromeOS, Alt+Shift+U on Linux, or the toolbar button. Rebind it at chrome://extensions/shortcuts.\n• On pages that support it, the toast ends in a Share link button that opens your system share sheet.\n• The toast follows your light or dark theme, and stays still when you prefer reduced motion.\n• Pages Chrome keeps from extensions copy nothing, and the toolbar button says why.\n\nMezrab reads only the link and title of the tab you act on, at the moment you act. It stores nothing and sends nothing anywhere.",
     "purpose": "Copy the current tab's link with one shortcut or toolbar click and confirm the copy with a toast on the page.",

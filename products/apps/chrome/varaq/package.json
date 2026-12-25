@@ -5,7 +5,7 @@
     "type": "module",
     "imports": {
         "#/*": "./*.ts",
-        "#/*?injection": "./*.ts",
+        "#/*?function": "./*.ts",
         "#/*.css": "./*.css",
         "#/*.json": "./*.json"
     },
