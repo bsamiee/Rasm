@@ -102,7 +102,8 @@ Each check compiles the files one project owns under each runtime listing them:
 - Generators (`codegen.ts`) run in Node, are checked with their project and stay out of its output and tarball
 - New folders of a runtime other than their parent's take an `include` line there and an `exclude` line in the config listing the parent
 - Nx hashes the first of a root `tsconfig.base.json` and `tsconfig.json` into every task of every language, so options sit outside both
-- Builds hash every config of the solution, those their programs reach without editor plugins and the others without `compilerOptions`. Oxlint reads the full configs, including plugins
+- Builds hash every config of the solution, those their programs reach without editor plugins and the others without `compilerOptions`
+- Oxlint reads the full configs, including plugins
 - Editors and Oxlint pick a file's program through the references of `tsconfig.json`, which requires `composite` in each runtime
 
 | [INDEX] | [OPTION]                             | [VALUE]                   | [REASON]                                                        |
@@ -130,37 +131,59 @@ Each check compiles the files one project owns under each runtime listing them:
 ## [04]-[TESTING]
 
 `@rasm/testing/vitest` declares projects, and `@rasm/nx-vitest` infers targets from Vitest's resolved config.
+
+[PROJECTS]:
 - Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,e2e}/`, and Vitest selects tests within each package
+- `tests/benchmarks/typescript/vitest.config.ts` discovers packages with `*.bench.ts`
+- Package manifests supply project names, and local Vitest or Vite configs own their suites
+- Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
 - Packages whose `os` leaves out the current system stay out of Vitest's project list, and of direct runs with it
 - `@rasm/nx-vitest` still states rows for such a package, from the workspace's package list, as rows the executor ends
 - Such a package belongs to the nearest configuration above it and takes the projects that configuration gives its other packages
-- `tests/benchmarks/typescript/vitest.config.ts` discovers packages with `*.bench.ts`
-- Package manifests supply project names, and local Vitest or Vite configs own their suites
+- Projects with a `metadata.host` other than `browser` run their suite as `test-host`, uncached
+- Hybrid Vitest and Playwright projects run both under `test`, each in its own task
+- `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
+
+[RUNS]:
 - Shared Node projects load existing `global-setup.ts` and `setup.ts`, and each test file runs in a fork of its own
-- `provideScoped(key, start)` of `@rasm/testing/provide-scoped` is a `setup` that runs one scoped effect for a whole run (a container, a compiler server)
+- `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
+- Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
+- `provideScoped(key, start)` of `@rasm/testing/provide-scoped` is a `setup` holding one scoped effect for a run (a container, a compiler server)
+- Files read its value by `inject(key)`, typed `Effect.Success<typeof start>` in `ProvidedContext` of `vitest`, and open a database or bucket each
+- Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
+
+[INTERFACES]: `@rasm/testing/web/<name>` holds each helper a case drives a page with, under its name in kebab case:
+- Browser suites run in Chromium, Firefox and WebKit, and a file naming an engine (`<module>.chromium.browser.test.ts`) runs in that one alone
+- WebKit on Linux names itself a Mac in its user agent, so pages expect Meta there while `ControlOrMeta` presses Control
+- Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`
+- `openCase(state)` mounts a named state and drives it by pointer, keys, focus and its outputs
+- `DeviceInput` sends touch and keys of other layouts through Chromium's protocol, so its cases sit in a file naming that engine
+- `emulateMedia` sets color scheme, reduced motion, contrast or forced colors in every engine until its scope ends
+- `animationsOf(root)` pauses transitions and animations under an element at a time (`seek`) or ends them (`finish`)
+- `scanAccessibility(target)` answers WCAG 2.2 AA violations of an element (Vitest) or a locator (Playwright)
+- Scans end every finite animation first, so a case pauses one that closes what its scan reads
+- `tests/support/typescript/workbench` serves each state under `tests/libs/typescript/web` at `/__workbench/<Component>/<state>`
+- Workbench query parameters become attributes of the page's root element (`?dir=rtl&lang=fa&style=color-scheme:dark`)
+
+[BUILT_APPS]: `@rasm/testing/web/<name>` starts what an app's build wrote, cold as production does:
+- Apps run one list of cases on each built host, as Vitest's own pool loads an app into a Worker already running
+- `startApp({ entry, env })` starts a built Node server on a free port
+- `startWorker({ root, state, env })` starts a built Worker in `workerd` over a copy of its output
+- Both answer a `client` for that address and the lines their app wrote (`written`), and a line no case reads fails its case
+- `implicitDependencies` of a suite names its app, so `test` builds that app first
+
+[NX_PLUGINS]:
 - `Workspace.it` of `@rasm/testing-nx/workspace` gives each case its own `process.env`, home, temporary folder and Nx root
 - Nx cases marked `concurrent` run side by side and await tools through `workspace.run`, as `execFileSync` stops every case of its file
 - Cases that spy on a global (`console`, `fetch`, `process.platform`) or ask Nx for affected tasks stay sequential, as one process holds that state
 - `workspace.printed` holds what `execute` and `batch` of a case printed, child processes included, and a failing case shows it
 - `shareTools()` as `setup` of an Nx package keeps one NuGet and uv store for a run, and `shareTools.dotnet` adds a compiler server
 - Runs with `shareTools` start as many cases at once as Vitest has workers, across all their files
-- Files read its value by `inject(key)`, typed `Effect.Success<typeof start>` in `ProvidedContext` of `vitest`, and open a database or bucket each
-- `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
-- Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
-- Each Adobe contract (`@rasm/testing-adobe/contracts/<application>`) holds cases its suite runs on the double (`onDouble`), and `tests/e2e/atelier` in the application (`inApplication`)
-- Browser suites run in Chromium, Firefox and WebKit, and a file naming an engine (`<module>.chromium.browser.test.ts`) runs in that one alone
-- `openCase(state)` of `@rasm/testing/web/open-case` mounts a named state and drives it by pointer, keys, focus and its outputs
-- `DeviceInput` of `@rasm/testing/web/device-input` sends touch and keys of other layouts through Chromium's protocol, so its cases sit in a file naming that engine
-- `emulateMedia` of `@rasm/testing/web/emulate-media` sets color scheme, reduced motion, contrast or forced colors in every engine until its scope ends
-- `animationsOf(root)` of `@rasm/testing/web/animations-of` pauses transitions and animations under an element at a time (`seek`) or ends them (`finish`)
-- Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`
-- `tests/support/typescript/workbench` serves each state under `tests/libs/typescript/web` at `/__workbench/<Component>/<state>`
-- Workbench query parameters become attributes of the page's root element (`?dir=rtl&lang=fa&style=color-scheme:dark`)
-- Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
-- Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
-- Hybrid Vitest and Playwright projects run both under `test`, each in its own task
-- Projects with a `metadata.host` other than `browser` run their suite as `test-host`, uncached
-- `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
+
+[ADOBE]:
+- `@rasm/testing-adobe/contracts/<application>` holds cases for the double (`onDouble`), and `tests/e2e/atelier` runs them in the app (`inApplication`)
+
+[BENCHMARKS]:
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
 - `@rasm/nx-typescript` infers `bench` on dependents of `benchHarness.package`, running `entry`
 - `bench` holds one configuration per mode `entry` exports in `modes` and compares with the merge base by default
