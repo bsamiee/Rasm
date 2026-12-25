@@ -43,6 +43,7 @@
             pkgs.gh
             pkgs.gh-token
             pkgs.git-lfs
+            pkgs.hyperfine
             pkgs.jq
             pkgs.local.hk
             pkgs.local.uv
