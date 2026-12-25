@@ -219,9 +219,7 @@ extension AutomationRequest {
                         }))
             ]
         }.map(\.pushed)
-        let reports = sessions.reports(of: claimed).map { batch -> [Pushed] in
-            batch.events.filter { event in event[case: \.success]?.isPushed ?? true }.map { event in Pushed.changed(read: EncodedResult(event)) } + batch.observations.map(Pushed.observed)
-        }
+        let reports = sessions.reports(of: claimed).map { batch -> [Pushed] in batch.events.map { event in Pushed.changed(read: EncodedResult(event)) } + batch.observations.map(Pushed.observed) }
         let logins = LoginSession.changes(from: sessions).map { session in [Pushed.session(read: EncodedResult(session))] }
         return .stream(batches: merge(listings, instances, merge(reports, logins)).map { batch in batch as [any Encodable & Sendable] })
     }

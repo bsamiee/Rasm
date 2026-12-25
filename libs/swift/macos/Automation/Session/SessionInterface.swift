@@ -240,19 +240,20 @@ extension ApplicationSession {
     func merged(_ snapshot: AccessibilitySnapshot) async throws(AutomationError) -> InterfaceTree {
         reconciliation.scrolled.subtract(snapshot.full)
         let read = InterfaceTree(snapshot, sequence: sequence, windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
-        let changes: [InstanceEvent.Change] = read.containers.flatMap(\.controls).flatMap { (control: Control) -> [InstanceEvent.Change] in
-            handleStore.controls[control.ref].map { (held: (control: Control, container: Int)) -> [InstanceEvent.Change] in
-                let stated: [(changed: Bool, change: InstanceEvent.Change?)] = [
-                    (held.control.value != control.value, control.value.map { value in InstanceEvent.Change.value(control: control.ref, kind: control.kind, value: value) }),
-                    (
-                        held.control.selected != control.selected || held.control.value != control.value,
-                        control.selected.map { evidence in InstanceEvent.Change.selection(control: control.ref, kind: control.kind, evidence: evidence) }
-                    ), (held.control.label != control.label, .title(control: control.ref)), (held.control.expanded != control.expanded, .expanded(control: control.ref))
-                ]
-                return stated.filter(\.changed).compactMap(\.change)
-            } ?? []
+        let restated: [(held: Control, read: Control)] = read.containers.flatMap(\.controls).compactMap { control in handleStore.controls[control.ref].map { held in (held.control, control) } }
+        let changes: [InstanceEvent.Change] = restated.flatMap { (held: Control, read: Control) -> [InstanceEvent.Change] in
+            let value: InstanceEvent.Change? = held.value == read.value ? nil : read.value.map { value in .value(control: read.ref, kind: read.kind, value: value) }
+            let selection: InstanceEvent.Change? =
+                held.selected == read.selected && held.value == read.value ? nil : read.selected.map { evidence in .selection(control: read.ref, kind: read.kind, evidence: evidence) }
+            return [value, selection].compactMap(\.self)
+        }
+        let signals: [Signal] = restated.flatMap { (held: Control, read: Control) -> [Signal] in
+            let label: Signal? = held.label == read.label ? nil : .retitled(control: read.ref)
+            let expansion: Signal? = held.expanded == read.expanded ? nil : .expanded(control: read.ref)
+            return [label, expansion].compactMap(\.self)
         }
         changes.forEach(emit)
+        signals.map(Message.signal).forEach(send)
         locate(read)
         let (contents, menuBars) = read.containers.partitioned { container in container.kind == .menuBar || container.kind == .statusItem }
         let current: [Int: Container] = contents.keyed(by: \.ref)

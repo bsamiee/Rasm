@@ -41,12 +41,6 @@ public struct ApplicationIdentity: Codable, Hashable, Sendable {
 }
 
 public actor SessionRegistry {
-    struct Notice: Sendable {
-        let notification: WindowNotification
-        let window: CGWindowID?
-        let owner: pid_t?
-    }
-
     struct Update: Sendable {
         let instance: RunningApplication
         let message: ApplicationSession.Message?
@@ -142,9 +136,10 @@ public actor SessionRegistry {
         }
     }
 
-    private static let structural: Set<WindowNotification> = [.created, .destroyed, .shown, .hidden, .activeSpaceChanged, .appUnresponsive, .appResponsive]
-    private static let geometry: Set<WindowNotification> = [.moved, .resized, .addedToSpace, .removedFromSpace]
-    fileprivate static let secureInput: Set<WindowNotification> = [.secureInputEnabled, .secureInputDisabled]
+    private static let structural: Set<WindowServerNotification> = [
+        .windowCreated, .windowDestroyed, .windowShown, .windowHidden, .activeSpaceChanged, .applicationUnresponsive, .applicationResponsive
+    ]
+    private static let geometry: Set<WindowServerNotification> = [.windowMoved, .windowResized, .windowAddedToSpace, .windowRemovedFromSpace]
 
     private var held: [ProcessInstance: HeldSession]? = [:]
     private let pending = AsyncStream<HeldSession>.makeStream()
@@ -261,9 +256,8 @@ public actor SessionRegistry {
             entry.ended.finish()
         }
         let owner = entry.session.instance.process.pid
-        let notifications = Set(WindowNotification.allCases).subtracting(Self.secureInput)
-        let receiving: @Sendable (@escaping @Sendable (Notice) async -> Void) async throws(AutomationError) -> Void = { deliver throws(AutomationError) in
-            try await self.watchNotices(of: notifications, from: owner, delivering: deliver)
+        let receiving: @Sendable (@escaping @Sendable (WindowServerEvent) async -> Void) async throws(AutomationError) -> Void = { deliver throws(AutomationError) in
+            try await self.watch(Self.structural.union(Self.geometry).union([.windowReordered]), from: owner, delivering: deliver)
         }
         await entry.session.observe(until: entry.stop.stream, receiving: receiving) { await self.ready(entry) }
         await remove(entry.session)
@@ -284,57 +278,50 @@ public actor SessionRegistry {
         }
     }
 
-    // --- [NOTICES]
+    // --- [WINDOW_SERVER]
 
-    nonisolated func notices(
-        of notifications: Set<WindowNotification>, from owner: pid_t? = nil, bufferingPolicy: AsyncStream<Notice>.Continuation.BufferingPolicy = .unbounded
-    ) -> ThrowingStream<Notice, AutomationError> {
-        let (notices, continuation) = ThrowingStream<Notice, AutomationError>.makeStream(bufferingPolicy: bufferingPolicy)
+    nonisolated func events(
+        of notifications: Set<WindowServerNotification>, bufferingPolicy: AsyncStream<WindowServerEvent>.Continuation.BufferingPolicy = .unbounded
+    ) -> ThrowingStream<WindowServerEvent, AutomationError> {
+        let (events, continuation) = ThrowingStream<WindowServerEvent, AutomationError>.makeStream(bufferingPolicy: bufferingPolicy)
         let watcher = Task {
             do throws(AutomationError) {
-                try await watchNotices(of: notifications, from: owner) { notice in continuation.yield(notice) }
+                try await watch(notifications) { event in continuation.yield(event) }
                 continuation.finish()
             } catch { continuation.finish(throwing: error) }
         }
         continuation.onTermination = { _ in watcher.cancel() }
-        return notices
+        return events
     }
 
-    private nonisolated func watchNotices(of notifications: Set<WindowNotification>, from owner: pid_t?, delivering report: @Sendable (Notice) async -> Void) async throws(AutomationError) {
+    private nonisolated func watch(
+        _ notifications: Set<WindowServerNotification>, from owner: pid_t? = nil, delivering report: @Sendable (WindowServerEvent) async -> Void
+    ) async throws(AutomationError) {
         let connection = try self.connection.get()
-        let listed = notifications.isDisjoint(with: WindowNotification.windowed) ? [] : connection.windows(reading: [])
-        let observing: [WindowNotification: @Sendable ([CGWindowID]) -> Void] = [
-            .created: { windows in connection.addObservedWindows(windows) }, .destroyed: { windows in connection.removeObservedWindows(windows) }
-        ]
+        let listed = notifications.isDisjoint(with: WindowServerNotification.windows) ? [] : connection.windows(reading: [])
         connection.addObservedWindows(listed.filter { record in owner.map { owner in owner == record.ownerPID } ?? true }.map(\.id))
         try await AutomationError.catching {
             var owners = listed.keyed(by: \.id).mapValues(\.ownerPID)
-            try await connection.notifications(for: Set(notifications.compactMap(\.serverNotification))).compactMap(WindowNotification.parse).filter { parsed in
-                notifications.contains(parsed.notification)
-            }.forEach { parsed in
-                let resolved: pid_t? =
-                    switch (parsed.notification, parsed.window) {
-                    case (.created, let window?): connection.window(id: window)?.ownerPID
-                    case (_, let window?): owners[window] ?? connection.window(id: window)?.ownerPID
-                    case (_, nil): parsed.owner
+            try await connection.notifications(for: notifications).forEach { event in
+                let subject: pid_t? =
+                    switch event {
+                    case .window(let window, .created): connection.window(id: window)?.ownerPID
+                    case .window(let window, _): owners[window] ?? connection.window(id: window)?.ownerPID
+                    case .application(let process, _), .frontmostApplicationChanged(let process): process
+                    case .activeSpaceChanged, .missionControlChanged, .secureInputChanged: owner
                     }
-                let notice: Notice? =
-                    switch (owner, resolved, parsed.window) {
-                    case (nil, _, _), (_?, nil, nil),
-                        (_?, _?, _) where owner == resolved:
-                        Notice(notification: parsed.notification, window: parsed.window, owner: resolved)
-                    case (_?, _?, _), (_?, nil, _?): nil
-                    }
-                switch parsed.window {
-                case let window?: owners[window] = parsed.notification == .destroyed ? nil : resolved
-                case nil: ()
+                let isWatched = owner == nil || subject == owner
+                switch event {
+                case .window(let window, .created):
+                    owners[window] = subject
+                    _ = isWatched ? connection.addObservedWindows([window]) : nil
+                case .window(let window, .destroyed):
+                    owners[window] = nil
+                    _ = isWatched ? connection.removeObservedWindows([window]) : nil
+                case .window(let window, _): owners[window] = subject
+                case .application, .frontmostApplicationChanged, .activeSpaceChanged, .missionControlChanged, .secureInputChanged: ()
                 }
-                switch notice {
-                case let notice?:
-                    observing[notice.notification]?([notice.window].compactMap(\.self))
-                    await report(notice)
-                case nil: ()
-                }
+                _ = await isWatched ? report(event) : nil
             }
         }
     }
@@ -575,8 +562,8 @@ public actor SessionRegistry {
         let changes = merge(
             chain((refusals.map(Change.refused) + [.recount]).async, recounts.map { _ in Change.recount }),
             merge(
-                relists.map { _ in AutomationError?.none }, notices(of: Self.structural, bufferingPolicy: .bufferingNewest(1)).results().map { notice in notice[case: \.failure] },
-                notices(of: Self.geometry, bufferingPolicy: .bufferingNewest(1)).results().debounce(for: policy.geometryDebounce).map { notice in notice[case: \.failure] }
+                relists.map { _ in AutomationError?.none }, events(of: Self.structural, bufferingPolicy: .bufferingNewest(1)).results().map { event in event[case: \.failure] },
+                events(of: Self.geometry, bufferingPolicy: .bufferingNewest(1)).results().debounce(for: policy.geometryDebounce).map { event in event[case: \.failure] }
             ).map { failure in failure.map(Change.refused) ?? .relist },
             updates(for: matching).compactMap { update -> Change? in
                 switch update.message {
@@ -611,7 +598,7 @@ public actor SessionRegistry {
                 case .event(let event): Reports(events: [.success(event)])
                 case .failure(let failure): Reports(events: [.failure(failure)])
                 case .observation(let snapshot): Reports(observations: [snapshot])
-                case .state: nil
+                case .state, .signal: nil
                 }
             }.forEach { arrived in
                 pending.withLock { batch in
@@ -677,7 +664,7 @@ extension LoginSession {
             }
         return merge(
             refused.async, watched.async.flatMap { changes in changes.map(Result<Self, AutomationError>.success) },
-            sessions.notices(of: SessionRegistry.secureInput).results().map { notice in notice.map { _ in Self.current() } })
+            sessions.events(of: [.secureInputEnabled, .secureInputDisabled]).results().map { event in event.map { _ in Self.current() } })
     }
 
     @discardableResult static func require(waking limit: Duration = .seconds(5)) async throws(AutomationError) -> Self {

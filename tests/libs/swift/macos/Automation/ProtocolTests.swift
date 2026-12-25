@@ -82,7 +82,7 @@ private struct RecordedMessages: Decodable {
 
 private enum WireFixture { static let appleEventDate = "2026-04-01T12:34:56.789Z" }
 
-private func buildInstanceChanges(sampleURL: URL, window: InstanceState.Window, report: CrashReport, termination: InstanceState.Termination) -> [InstanceEvent.Change] {
+private func buildInstanceChanges(sampleURL: URL, report: CrashReport, termination: InstanceState.Termination) -> [InstanceEvent.Change] {
     let lifecycle: [InstanceEvent.Change] = [
         .started(identifier: "com.apple.TextEdit", name: "TextEdit", url: sampleURL), .opened(container: 1, kind: .dialog, title: "Save", text: ["Save?"], buttons: [.init(ref: 2, label: "Save")]),
         .closed(container: 1, kind: .dialog, title: "Save", front: "win:0"),
@@ -91,9 +91,8 @@ private func buildInstanceChanges(sampleURL: URL, window: InstanceState.Window, 
             activation: .foreground), .consenting(granted: true)
     ]
     let controls: [InstanceEvent.Change] = [
-        .focused(control: 2, kind: .text), .value(control: 2, kind: .text, value: .text(value: "hello")), .selection(control: 3, kind: .choice, evidence: .marked), .title(control: 4),
-        .expanded(control: 5), .moved(container: 1, kind: .window, frame: CGRect(x: 0, y: 0, width: 200, height: 100)), .window(change: .moved, window: window), .frontmost(active: true),
-        .hidden(hidden: true), .status(status: .responding)
+        .focused(control: 2, kind: .text), .value(control: 2, kind: .text, value: .text(value: "hello")), .selection(control: 3, kind: .choice, evidence: .marked), .hidden(hidden: true),
+        .status(status: .responding)
     ]
     let feedback: [InstanceEvent.Change] = [
         .announced(text: "Saved", priority: .low), .announced(text: "Saved", priority: .medium), .announced(text: "Saved", priority: .high), .reported(report: report), .sampled(report: sampleURL),
@@ -196,13 +195,13 @@ struct ProtocolTests {
 
     @Test func writesEachInstanceChangeWithLabelsBesideTag() throws {
         let changes: [InstanceEvent.Change] = [
-            .frontmost(active: false), .hidden(hidden: true), .started(identifier: nil, name: "Finder", url: nil), .status(status: .unresponsive(thread: .sleeping, source: .accessibility)),
-            .status(status: .launching), .prompting(container: 4, kind: .dialog, title: "Save", text: ["Save changes?"], answers: [], default: 7, cancel: 8, close: nil, secure: nil, activation: nil),
+            .hidden(hidden: true), .started(identifier: nil, name: "Finder", url: nil), .status(status: .unresponsive(thread: .sleeping, source: .accessibility)), .status(status: .launching),
+            .prompting(container: 4, kind: .dialog, title: "Save", text: ["Save changes?"], answers: [], default: 7, cancel: 8, close: nil, secure: nil, activation: nil),
             .announced(text: "Exported", priority: .high)
         ]
         expectNoDifference(
             try written(changes),
-            #"[{"_tag":"frontmost","active":false},{"_tag":"hidden","hidden":true},{"_tag":"started","name":"Finder"},{"_tag":"status","status":{"_tag":"unresponsive","source":"accessibility","thread":"sleeping"}},{"_tag":"status","status":{"_tag":"launching"}},{"_tag":"prompting","answers":[],"cancel":8,"container":4,"default":7,"kind":"dialog","text":["Save changes?"],"title":"Save"},{"_tag":"announced","priority":"high","text":"Exported"}]"#
+            #"[{"_tag":"hidden","hidden":true},{"_tag":"started","name":"Finder"},{"_tag":"status","status":{"_tag":"unresponsive","source":"accessibility","thread":"sleeping"}},{"_tag":"status","status":{"_tag":"launching"}},{"_tag":"prompting","answers":[],"cancel":8,"container":4,"default":7,"kind":"dialog","text":["Save changes?"],"title":"Save"},{"_tag":"announced","priority":"high","text":"Exported"}]"#
         )
     }
 
@@ -210,7 +209,6 @@ struct ProtocolTests {
         let process = try #require(ProcessInstance(rawValue: "42@1735689600250000"))
         let date = Date(timeIntervalSince1970: 1_775_046_896.789)
         let sampleURL = URL(filePath: "/tmp/sample.txt")
-        let window = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 0, y: 0, width: 100, height: 100), layer: 0, onScreen: true, presented: true)
         let directory = try TemporaryFolder.current.url
         let reportURL = directory.appending(component: "protocol.ips")
         let executable = "/Applications/Worker.app/Contents/MacOS/Worker"
@@ -220,21 +218,14 @@ struct ProtocolTests {
             generated: "2025-01-01 00:00:04.00 +0000")
         let report = try #require(try CrashReport(contentsOf: reportURL))
         let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: .pending)
-        let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
+        let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, report: report, termination: termination)
         let events = changes.map { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change) }
         let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
         let decoder = JSONDecoder()
         let encoded = try events.map { event in try decoder.decode([String: JSONValue].self, from: encoder.encode(event)) }
-        let localOnly: [JSONValue] = zip(events, encoded).compactMap { event, fields in
+        let pushed: [[String: JSONValue]] = encoded.compactMap { fields in
             switch fields["change"] {
-            case .object(let change) where !event.isPushed: change["_tag"]
-            default: nil
-            }
-        }
-        expectNoDifference(localOnly, [.string("title"), .string("expanded"), .string("moved"), .string("window"), .string("frontmost")])
-        let pushed: [[String: JSONValue]] = zip(events, encoded).compactMap { event, fields in
-            switch fields["change"] {
-            case .object(let change) where event.isPushed: change
+            case .object(let change): change
             default: nil
             }
         }

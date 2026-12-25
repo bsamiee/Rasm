@@ -701,10 +701,10 @@ extension DesktopState {
 
     mutating func observe(_ event: WindowServerEvent) -> [DesktopEffect] {
         switch event {
-        case .windowDestroyed(let number): forget(.init(rawValue: number))
-        case .windowHidden(let number): conceal(.init(rawValue: number))
-        case .windowShown(let number): admit(.init(rawValue: number)) { window in window.isHidden = false }
-        case .windowAddedToSpace(let space, let number):
+        case .window(let number, .destroyed): forget(.init(rawValue: number))
+        case .window(let number, .hidden): conceal(.init(rawValue: number))
+        case .window(let number, .shown): admit(.init(rawValue: number)) { window in window.isHidden = false }
+        case .window(let number, .addedToSpace(let space)):
             (windows[.init(rawValue: number)].map { current in
                 observe(
                     current.with { window in
@@ -712,16 +712,15 @@ extension DesktopState {
                         window.nativeMembershipConfirmed = true
                     })
             } ?? []) + restoreDeferredStash()
-        case .windowRemovedFromSpace(let space, let number): loseNativeMembership(of: .init(rawValue: number), in: .init(rawValue: space))
-        case .windowCreated(let number): admit(.init(rawValue: number))
-        case .windowMoved, .windowResized, .windowTitleChanged, .windowReordered: []
+        case .window(let number, .removedFromSpace(let space)): loseNativeMembership(of: .init(rawValue: number), in: .init(rawValue: space))
+        case .window(let number, .created): admit(.init(rawValue: number))
+        case .window(_, .moved), .window(_, .resized), .window(_, .titleChanged), .window(_, .reordered): []
         case .activeSpaceChanged: cancelStripSwipe() + restoreDeferredStash() + reconcileVisibleWorkspaces()
         case .frontmostApplicationChanged(let pid): revealStash(of: pid, bundleID: windows.values.first { window in window.pid == pid }?.bundleID)
         case .missionControlChanged(let isActive): cover(isActive)
         case .secureInputChanged(enabled: true): exitInteractionMode()
         case .secureInputChanged(enabled: false): []
-        case .applicationUnresponsive(let pid): mark(pid, isResponsive: false)
-        case .applicationResponsive(let pid): mark(pid, isResponsive: true)
+        case .application(let pid, let isResponsive): mark(pid, isResponsive: isResponsive)
         }
     }
 

@@ -153,7 +153,7 @@ extension Standing {
                 switch reorders {
                 case .success(let events)?:
                     _ = await Result(catching: { () async throws(WindowServerError) in
-                        try await events.filter { event in watched.contains { number in event == .windowReordered(number) } }.forEach { _ in signal.yield(false) }
+                        try await events.filter { event in watched.contains { number in event == .window(number, .reordered) } }.forEach { _ in signal.yield(false) }
                     })
                 case .failure?, nil: ()
                 }

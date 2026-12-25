@@ -437,7 +437,7 @@ public actor WindowController: Service {
             }
         default: ()
         }
-        _ = try await apply(.windowServer(.windowDestroyed(record.id)))
+        _ = try await apply(.windowServer(.window(record.id, .destroyed)))
     }
 
     // --- [INPUT]
@@ -633,7 +633,7 @@ public actor WindowController: Service {
             tap?.update { context in context.missionControlActive = isActive }
             await apply(observations: [event])
             refreshDragTargets(in: session)
-        case .windowServer(.windowDestroyed(let id)):
+        case .windowServer(.window(let id, .destroyed)):
             let pid = state.windows[.init(rawValue: id)]?.pid
             session.connection.frameWriter.invalidate(windowID: id)
             tap?.update { context in context.replace(id, with: nil) }
@@ -645,28 +645,28 @@ public actor WindowController: Service {
                 await apply(observations: session.windowObservations(records, in: state))
             case nil: ()
             }
-        case .windowServer(.windowHidden(let id)):
+        case .windowServer(.window(let id, .hidden)):
             tap?.update { context in context.replace(id, with: nil) }
             await apply(observations: [event])
         case .windowServer(.frontmostApplicationChanged(let pid)) where pid != ownPID:
             await observeFrontmost(pid, in: session)
             await apply(observations: [event])
-        case .windowServer(.applicationResponsive(let pid)) where pid == state.frontmostPID:
+        case .windowServer(.application(let pid, isResponsive: true)) where pid == state.frontmostPID:
             await observeFrontmost(pid, in: session)
             await apply(observations: [event])
-        case .windowServer(.windowReordered):
+        case .windowServer(.window(_, .reordered)):
             await apply(observations: [.windowsReordered(ServerConnection.stackedWindows.map { record in .init(rawValue: record.id) })])
             refreshDragTargets(in: session)
-        case .windowServer(.windowMoved(let id)), .windowServer(.windowResized(let id)):
+        case .windowServer(.window(let id, .moved)), .windowServer(.window(let id, .resized)):
             let record = session.connection.window(id: id, reading: state.windows[.init(rawValue: id)] == nil ? .all : [.spaces])
             let snapshot = record.flatMap { session.snapshot(of: $0, in: state) }
             let target = record.flatMap { value in snapshot != nil && state.acceptsDragTarget(value) ? value : nil }
             tap?.update { context in context.replace(id, with: target) }
             await apply(observations: [snapshot.map(DesktopEvent.windowObserved) ?? event])
-        case .windowServer(.windowShown(let id)), .windowServer(.windowCreated(let id)), .windowServer(.windowAddedToSpace(_, let id)), .windowServer(.windowRemovedFromSpace(_, let id)):
+        case .windowServer(.window(let id, .shown)), .windowServer(.window(let id, .created)), .windowServer(.window(let id, .addedToSpace)), .windowServer(.window(let id, .removedFromSpace)):
             await apply(observations: session.windowObservations(id, in: state) + [event])
             refreshDragTargets(in: session)
-        case .windowServer(.windowTitleChanged(let id)): await apply(observations: session.windowObservations(id, in: state) + [event])
+        case .windowServer(.window(let id, .titleChanged)): await apply(observations: session.windowObservations(id, in: state) + [event])
         case .windowServer(.activeSpaceChanged):
             await apply(observations: [event])
             refreshDragTargets(in: session)

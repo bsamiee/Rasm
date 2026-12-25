@@ -280,7 +280,7 @@ extension ApplicationSession {
                         }
                     })
             }
-            group.addTask { await exits.first { message in message.event?.change.is(\.exited) == true }.map { _ in .interrupted(.system(.noSuchProcess)) } }
+            group.addTask { await exits.first { message in message.event?.change.exited != nil }.map { _ in .interrupted(.system(.noSuchProcess)) } }
             group.addTask { [instance] in
                 _ = await stops.first { _ in true }
                 return Task.isCancelled ? nil : .interrupted(instance.process.hasExited ? .system(.noSuchProcess) : .cancelled)

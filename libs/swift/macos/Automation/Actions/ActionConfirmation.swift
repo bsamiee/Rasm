@@ -27,9 +27,9 @@ extension ActionStep.Delivery {
                 after: { true },
                 { limit async throws(AutomationError) in
                     try await session.next(
-                        { change in
-                            await session.evidence(of: change, target: target).map { evidence in
-                                ActionStep.StepOutcome(proof: .change, activation: activation ?? change[case: \.prompting].flatMap(\.activation), evidence: evidence)
+                        { message in
+                            await session.evidence(of: message, target: target).map { evidence in
+                                ActionStep.StepOutcome(proof: .change, activation: activation ?? message.event?.change.prompting?.activation, evidence: evidence)
                             }
                         }, in: changes, clock: environment.clock, within: limit)
                 })
@@ -85,7 +85,8 @@ extension ActionStep.Delivery {
                 case .change:
                     try await settling(after: delivered) { limit async throws(AutomationError) in
                         try await session.next(
-                            { (change: InstanceEvent.Change) async -> ActionStep.StepOutcome.Evidence? in await session.evidence(of: change, target: target) }, in: events, clock: clock, within: limit)
+                            { (message: ApplicationSession.Message) async -> ActionStep.StepOutcome.Evidence? in await session.evidence(of: message, target: target) }, in: events, clock: clock,
+                            within: limit)
                     }
                 case .posting, .pixels, .value, .position: nil
                 }
@@ -126,8 +127,8 @@ extension ActionStep.Delivery {
                 ? .success(first)
                 : settling(after: delivered) { limit async throws(AutomationError) in
                     try await session.next(
-                        { (change: InstanceEvent.Change) async -> Result<AttributeValue.Scalar?, AutomationError>? in
-                            switch await session.evidence(of: change, target: target) {
+                        { (message: ApplicationSession.Message) async -> Result<AttributeValue.Scalar?, AutomationError>? in
+                            switch await session.evidence(of: message, target: target) {
                             case .some:
                                 switch await Result(catching: read) {
                                 case .success(let value) where value.states(after, masked: masked, emptyAllowsNewline: true): .success(value)

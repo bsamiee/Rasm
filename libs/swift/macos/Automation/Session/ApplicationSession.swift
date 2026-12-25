@@ -84,9 +84,19 @@ public actor ApplicationSession {
         }
     }
 
+    @CasePathable @dynamicMemberLookup enum Signal: Sendable {
+        case retitled(control: Int)
+        case expanded(control: Int)
+        case moved(container: Int, kind: Container.Kind)
+        case surfaced(window: CGWindowID)
+        case vanished(window: CGWindowID)
+        case frontmost(active: Bool)
+    }
+
     @CasePathable @dynamicMemberLookup enum Message: Sendable {
         case state(InstanceState)
         case event(InstanceEvent)
+        case signal(Signal)
         case observation(SessionSnapshot)
         case failure(AutomationError)
     }
@@ -123,8 +133,19 @@ public actor ApplicationSession {
         let placed: [Int: CGWindowID?]
     }
 
+    struct Mark: Sendable {
+        let names: Set<NSAccessibility.Notification>
+        let since: ContinuousClock.Instant
+
+        func includes(anyOf asked: Set<NSAccessibility.Notification>) -> Bool { !names.isDisjoint(with: asked) }
+
+        func followed(by later: Self) -> Self {
+            Self(names: (later.includes(anyOf: menuVisibilityNotifications) ? names.subtracting(menuVisibilityNotifications) : names).union(later.names), since: later.since)
+        }
+    }
+
     struct ReconciliationState {
-        var deferredNotifications: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)] = [:]
+        var deferredNotifications: [AXUIElement: Mark] = [:]
         var reordered = false
         var lowered: Set<CGWindowID> = []
         var stepWindows: Set<CGWindowID> = []
@@ -186,7 +207,7 @@ public actor ApplicationSession {
     var observer: Result<AXObserverSession, AutomationError>?
     let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let windowUpdates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    let pendingNotifications = Mutex<[NoticeElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)]>([:])
+    let pendingNotifications = Mutex<[NoticeElement: Mark]>([:])
     let announced = Mutex<[(text: String, priority: InstanceEvent.Change.Priority?)]>([])
     let notified = Dictionary(uniqueKeysWithValues: sessionNotifications.map { name in (name, Broadcast<Void>()) })
     let live = Broadcast<Message>()

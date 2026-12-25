@@ -428,7 +428,7 @@ extension DesktopEvent {
 
     var coalescingKey: CoalescingKey? {
         switch self {
-        case .windowServer(.windowReordered): .windowOrder
+        case .windowServer(.window(_, .reordered)): .windowOrder
         case .windowServer(let event): .windowServer(event)
         case .applicationsObserved: .applications
         case .frontmostChanged: .frontmost

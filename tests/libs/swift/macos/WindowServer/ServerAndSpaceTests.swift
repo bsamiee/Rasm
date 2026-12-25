@@ -194,7 +194,7 @@ struct ServerAndSpaceTests {
         let double = TestServerTransport()
         let connection = try ServerConnection(transport: double.makeTransport())
         let changes = try connection.notifications(for: [.missionControlStateChanged])
-        (1...100).forEach { id in connection.recordNotificationState(.windowCreated(id)) }
+        (1...100).forEach { id in connection.recordNotificationState(.window(id, .created)) }
         expectNoDifference(double.state.withLock(\.exposeShieldReads), 0)
 
         double.state.withLock { current in current.exposeShieldVisible = true }
@@ -202,7 +202,7 @@ struct ServerAndSpaceTests {
         expectNoDifference(double.state.withLock(\.exposeShieldReads), 1)
 
         double.state.withLock { current in current.exposeShieldVisible = false }
-        connection.recordNotificationState(.windowMoved(1))
+        connection.recordNotificationState(.window(1, .moved))
         expectNoDifference(connection.isMissionControlActive, true)
         connection.recordNotificationState(.activeSpaceChanged)
         expectNoDifference(connection.isMissionControlActive, false)

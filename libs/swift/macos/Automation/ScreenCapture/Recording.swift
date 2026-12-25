@@ -401,7 +401,7 @@ extension ApplicationSession {
                             try await Task.race(
                                 { () async throws(AutomationError) -> Selection in
                                     try AutomationError.checkCancellation()
-                                    let events = self.live.stream().compactMap(\.event).filter(\.isPushed)
+                                    let events = self.live.stream().compactMap(\.event)
                                     async let _ = events.forEach { event in output.mark(.event(event)) }
                                     async let selected = Result { () async throws(AutomationError) -> Selection in
                                         let first = RecordedFrame(image: opening.image, at: opening.at, bounds: opening.bounds, changed: nil)

@@ -264,7 +264,7 @@ extension ActionStep {
                         let shown = try hosted()
                         let receded: Bool? =
                             switch (shown.isStrictSubset(of: listed), fronts) {
-                            case (true, let fronts?): try await session.next({ change in change[case: \.frontmost] == false ? true : nil }, in: fronts, clock: environment.clock)
+                            case (true, let fronts?): try await session.next({ message in message.signal?.frontmost == false ? true : nil }, in: fronts, clock: environment.clock)
                             default: nil
                             }
                         return switch receded {

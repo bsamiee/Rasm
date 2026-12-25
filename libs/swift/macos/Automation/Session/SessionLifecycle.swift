@@ -57,7 +57,7 @@ extension ApplicationSession {
 
         func settled(in messages: some AsyncSequence<Message, Never> & Sendable, within limit: Duration, clock: some Clock<Duration>) async throws(AutomationError) -> InstanceState? {
             let settled = await Task.withDeadline(in: limit, clock: clock) {
-                await messages.reductions((state: InstanceState?.none, prompted: false)) { watch, message in (message.state, watch.prompted || message.event?.change.is(\.prompting) == true) }.first {
+                await messages.reductions((state: InstanceState?.none, prompted: false)) { watch, message in (message.state, watch.prompted || message.event?.change.prompting != nil) }.first {
                     watch in
                     switch (watch.state, self) {
                     case (.exited(let termination), _): !termination.reportPending
@@ -78,7 +78,7 @@ extension ApplicationSession {
     // --- [LIFECYCLE]
 
     func observe(
-        until stop: AsyncStream<Void>, receiving windows: @escaping @Sendable (@escaping @Sendable (SessionRegistry.Notice) async -> Void) async throws(AutomationError) -> Void,
+        until stop: AsyncStream<Void>, receiving windows: @escaping @Sendable (@escaping @Sendable (WindowServerEvent) async -> Void) async throws(AutomationError) -> Void,
         started: @escaping @Sendable () async -> Void
     ) async {
         await Task.race {
@@ -91,7 +91,7 @@ extension ApplicationSession {
     }
 
     private nonisolated func follow(
-        windows: @escaping @Sendable (@escaping @Sendable (SessionRegistry.Notice) async -> Void) async throws(AutomationError) -> Void, started: @escaping @Sendable () async -> Void
+        windows: @escaping @Sendable (@escaping @Sendable (WindowServerEvent) async -> Void) async throws(AutomationError) -> Void, started: @escaping @Sendable () async -> Void
     ) async {
         let lifetime = instance.lifetime(clock: SuspendingClock(), reportBackoff: policy.crashReportBackoff)
         await prepareObservation()
@@ -332,15 +332,12 @@ extension ApplicationSession {
         case .eventProcessed: _ = EventReceipt.decode(fields, from: getpid()).map(eventReceipts.yield)
         default:
             let named = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements].flatMap { key in (fields[key] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
-            let cleared: Set<NSAccessibility.Notification> = menuVisibilityNotifications.contains(name) ? menuVisibilityNotifications : []
-            let arrived: ContinuousClock.Instant = .now
-            let changed: [(NoticeElement, (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant))] = (named.isEmpty ? [element] : named).map { changed in
-                (NoticeElement(retaining: changed), (names: [name], since: arrived))
-            }
+            let mark = Mark(names: [name], since: .now)
+            let changed: [(NoticeElement, Mark)] = (named.isEmpty ? [element] : named).map { changed in (NoticeElement(retaining: changed), mark) }
             let announcement: String? = (name == .announcementRequested ? (fields[.announcement] as? NSAttributedString)?.string ?? (fields[.announcement] as? String) : nil).flatMap { text in
                 text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
             }
-            pendingNotifications.withLock { pending in pending.merge(changed) { held, arrived in (names: held.names.subtracting(cleared).union(arrived.names), since: arrived.since) } }
+            pendingNotifications.withLock { pending in pending.merge(changed) { held, later in held.followed(by: later) } }
             absorbing.yield(false)
             switch announcement {
             case let text?: announced.withLock { held in held.append((text, (fields[.priority] as? Int).flatMap(InstanceEvent.Change.Priority.level))) }
@@ -351,31 +348,27 @@ extension ApplicationSession {
         }
     }
 
-    private func note(_ notice: SessionRegistry.Notice) async {
-        switch notice.notification {
-        case .appUnresponsive:
+    private func note(_ event: WindowServerEvent) async {
+        switch event {
+        case .application(_, let isResponsive):
+            _ = isResponsive ? accessibility.resetCircuit(for: instance.process.pid) : nil
             updates.continuation.yield()
             _ = await update(reconciling: false)
-        case .appResponsive:
-            accessibility.resetCircuit(for: instance.process.pid)
-            updates.continuation.yield()
-            _ = await update(reconciling: false)
-        case .created, .shown:
+        case .window(let number, .created), .window(let number, .shown):
             reconciliation.windowsChanged = true
             absorbing.yield(false)
-            let untracked = notice.window.map { number in !open.values.contains { container in container.window == number } } ?? true
-            _ = untracked ? windowAppeared.yield(()) : nil
+            _ = open.values.contains { container in container.window == number } ? nil : windowAppeared.yield(())
             windowUpdates.continuation.yield()
             updates.continuation.yield()
-        case .destroyed, .hidden:
+        case .window(_, .destroyed), .window(_, .hidden):
             reconciliation.windowsChanged = true
             absorbing.yield(false)
             windowUpdates.continuation.yield()
             updates.continuation.yield()
-        case .reordered:
+        case .window(_, .reordered):
             reconciliation.reordered = true
             windowUpdates.continuation.yield()
-        case .moved, .resized, .levelChanged, .addedToSpace, .removedFromSpace, .activeSpaceChanged, .secureInputEnabled, .secureInputDisabled: windowUpdates.continuation.yield()
+        case .window, .activeSpaceChanged, .frontmostApplicationChanged, .missionControlChanged, .secureInputChanged: windowUpdates.continuation.yield()
         }
     }
 
@@ -393,27 +386,12 @@ extension ApplicationSession {
             reconciliation.rows = listed
             let shown = windows(blocking: blocking)
             let after = shown.keyed(by: \.number)
-            let events: [(change: WindowNotification, window: InstanceState.Window)] = chain(shown.map(\.number), before.keys.sorted()).uniqued().flatMap {
-                (number: CGWindowID) -> [(change: WindowNotification, window: InstanceState.Window)] in
-                let changes: [WindowNotification] =
-                    switch (before[number], after[number]) {
-                    case (nil, _?): [.created]
-                    case (_?, nil): [.destroyed]
-                    case (let held?, let read?):
-                        ([
-                            (held.onScreen != read.onScreen && (read.spaces.isEmpty || held.hidden != read.hidden), read.onScreen ? .shown : .hidden), (held.layer != read.layer, .levelChanged),
-                            (held.frame.origin != read.frame.origin, .moved), (held.frame.size != read.frame.size, .resized),
-                            (!Set(read.spaces.map(\.id)).isSubset(of: held.spaces.map(\.id)), .addedToSpace), (!Set(held.spaces.map(\.id)).isSubset(of: read.spaces.map(\.id)), .removedFromSpace)
-                        ] as [(changed: Bool, change: WindowNotification)]).filter(\.changed).map(\.change)
-                    case (nil, nil): []
-                    }
-                return (after[number] ?? before[number]).map { row in changes.map { change in (change, row) } } ?? []
-            }
-            let touched = Dictionary(grouping: events, by: \.change).mapValues { group in Set(group.map(\.window.number)) }
-            let destroyed = touched[.destroyed, default: []]
+            let created = Set(after.keys).subtracting(before.keys)
+            let destroyed = Set(before.keys).subtracting(after.keys)
+            let turned: [InstanceState.Window] = shown.filter { row in before[row.number].map { held in held.onScreen != row.onScreen && (row.spaces.isEmpty || held.hidden != row.hidden) } == true }
+            let hidden = Set(turned.filter { row in !row.onScreen }.map(\.number))
+            let appeared = created.union(turned.filter(\.onScreen).map(\.number))
             connection.removeObservedWindows(destroyed)
-            let hidden = touched[.hidden, default: []]
-            let appeared = touched[.created, default: []].union(touched[.shown, default: []])
             reconciliation.notifiedWindows.removeAll { number, _ in after[number] == nil }
             switch appeared.first(where: { number in after[number]?.container == nil }) {
             case .some:
@@ -422,9 +400,8 @@ extension ApplicationSession {
                 updates.continuation.yield()
             case nil: ()
             }
-            events.filter { event in event.window.container == nil || ![.created, .destroyed, .moved, .resized].contains(event.change) }.forEach { event in
-                emit(.window(change: event.change, window: event.window))
-            }
+            shown.filter { row in appeared.contains(row.number) && (row.container == nil || !created.contains(row.number)) }.forEach { row in send(.signal(.surfaced(window: row.number))) }
+            destroyed.filter { number in before[number]?.container == nil }.sorted().forEach { number in send(.signal(.vanished(window: number))) }
             destroyed.forEach { number in arrangement.remove(number) }
             shut(open.values.filter { container in container.window.map { number in destroyed.contains(number) || (container.kind == .menu && hidden.contains(number)) } ?? false })
             switch state.running {
@@ -481,25 +458,17 @@ extension ApplicationSession {
                 closed
                 ? nil
                 : await Result { () async throws(AutomationError) -> InstanceState.Activity in
-                    let noticed: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)]? =
+                    let noticed: [AXUIElement: Mark]? =
                         reconciling ? Dictionary(uniqueKeysWithValues: pendingNotifications.withLock { queued in exchange(&queued, with: [:]) }.map { entry in (entry.key.element, entry.value) }) : nil
                     arrangement.elements.filter { _, element in noticed?[element]?.names.contains(.uiElementDestroyed) == true }.keys.forEach { number in arrangement.remove(number) }
-                    let marked: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)] =
-                        noticed.map { noticed in
-                            exchange(&reconciliation.deferredNotifications, with: [:]).merging(noticed) { deferred, arrived in
-                                (
-                                    names: (arrived.names.isDisjoint(with: menuVisibilityNotifications) ? deferred.names : deferred.names.subtracting(menuVisibilityNotifications)).union(
-                                        arrived.names), since: arrived.since
-                                )
-                            }
-                        } ?? [:]
+                    let marked: [AXUIElement: Mark] =
+                        noticed.map { noticed in exchange(&reconciliation.deferredNotifications, with: [:]).merging(noticed) { deferred, later in deferred.followed(by: later) } } ?? [:]
                     let front = try AutomationError.catching { try ProcessSerial.frontProcess() }
                     let now = (active: front.map { pid in pid == instance.process.pid } ?? instance.isActive, hidden: instance.isHidden)
                     let announcements: [InstanceEvent.Change] = announced.withLock { queued in exchange(&queued, with: []) }.map { text, priority in .announced(text: text, priority: priority) }
-                    let toggled: [(changed: Bool, change: InstanceEvent.Change)] = [
-                        (now.active != activation.active, .frontmost(active: now.active)), (now.hidden != activation.hidden, .hidden(hidden: now.hidden))
-                    ]
-                    chain(announcements, toggled.filter(\.changed).map(\.change)).forEach(emit)
+                    announcements.forEach(emit)
+                    _ = now.active == activation.active ? nil : send(.signal(.frontmost(active: now.active)))
+                    _ = now.hidden == activation.hidden ? nil : emit(.hidden(hidden: now.hidden))
                     let reveal = revealing?.next(hidden: now.hidden, active: now.active, at: .now)
                     revealing = reveal?.watching
                     switch reveal?.unhides {
@@ -507,7 +476,7 @@ extension ApplicationSession {
                     case false?, nil: ()
                     }
                     activation = now
-                    switch marked.values.first(where: { held in !held.names.isDisjoint(with: windowNamingNotifications.union(passiveSessionNotifications).union([.uiElementDestroyed])) }) {
+                    switch marked.values.first(where: { held in held.includes(anyOf: windowNamingNotifications.union(passiveSessionNotifications).union([.uiElementDestroyed])) }) {
                     case .some: windowUpdates.continuation.yield()
                     case nil: ()
                     }
@@ -520,11 +489,11 @@ extension ApplicationSession {
                         return activity(pending: pending, thread: thread)
                     case (false, nil): await register()
                     }
-                    let (deferred, again): ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) =
-                        switch await Result(catching: { () async throws(AutomationError) -> ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) in
+                    let (deferred, again): ([AXUIElement: Mark], Bool) =
+                        switch await Result(catching: { () async throws(AutomationError) -> ([AXUIElement: Mark], Bool) in
                             let isUnseen = instance.activationPolicy == .prohibited && marked.isEmpty
                             reconciliation.windowsChanged = reconciliation.windowsChanged && !(reconciling && isUnseen)
-                            let left: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)] = try await reconciling && !isUnseen ? reconcile(marked) : [:]
+                            let left: [AXUIElement: Mark] = try await reconciling && !isUnseen ? reconcile(marked) : [:]
                             switch tracking == .active && switches[.manualAccessibility]?.isSettled == false ? await turn(.manualAccessibility, on: true) : nil {
                             case .unanswered?: throw .unanswered
                             case .unansweredMayHaveRun?: throw .unansweredMayHaveRun

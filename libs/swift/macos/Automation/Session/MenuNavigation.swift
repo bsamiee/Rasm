@@ -160,7 +160,7 @@ extension ApplicationSession {
                 case let restored?: restored
                 case nil:
                     switch try await Task.race(
-                        { () async throws(AutomationError) -> Bool? in try await self.next({ change in change[case: \.frontmost] == false ? true : nil }, in: activations, clock: clock) },
+                        { () async throws(AutomationError) -> Bool? in try await self.next({ message in message.signal?.frontmost == false ? true : nil }, in: activations, clock: clock) },
                         against: { () async -> Result<Bool?, AutomationError>? in
                             var others = frontChanges.filter { event in
                                 switch event {
@@ -332,7 +332,7 @@ extension ApplicationSession {
             let readback: [Container]? = try await Task.withDeadline(in: self.policy.messagingTimeout, clock: clock) { () async throws(AutomationError) -> [Container] in
                 let wakes = chain(
                     [Result<AXError, AutomationError>?.none].async,
-                    merge(events.filter { message in message.is(\.state) || message.is(\.observation) }.map { _ in Result<AXError, AutomationError>?.none }, replies.map(Optional.some)))
+                    merge(events.filter { message in message.state != nil || message.observation != nil }.map { _ in Result<AXError, AutomationError>?.none }, replies.map(Optional.some)))
                 let settled: Result<[Container], AutomationError>? = await wakes.compactMap { wake async -> Result<[Container], AutomationError>? in
                     switch (await Result(catching: { () async throws(AutomationError) in try await self.changed(by: control, from: standing, after: existing, collapsed: collapsed) }), wake) {
                     case (.success(let now?), _): .success(now)
@@ -456,7 +456,7 @@ extension ApplicationSession {
         case nil: return nil
         case (let menu, let element)?:
             return switch try await press(element, action: .cancel) {
-            case .success: try await next({ change in change[case: \.closed]?.container == menu ? menu : nil }, in: events, clock: clock)
+            case .success: try await next({ message in message.event?.change.closed?.container == menu ? menu : nil }, in: events, clock: clock)
             case let answer: throw .init(answer, process: instance.process, call: .action)
             }
         }

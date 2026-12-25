@@ -103,9 +103,9 @@ internal import Tagged
         let changed =
             switch change {
             case .activeSpaceChanged: true
-            case .windowCreated(let id), .windowShown(let id), .windowTitleChanged(let id), .windowAddedToSpace(_, let id):
+            case .window(let id, .created), .window(let id, .shown), .window(let id, .titleChanged), .window(let id, .addedToSpace):
                 state.withLock(\.isRequested) && connection.window(id: id, reading: .title)?.wallpaperRank != nil
-            case .windowDestroyed(let id), .windowHidden(let id), .windowRemovedFromSpace(_, let id): state.withLock { held in held.samples.values.contains { sample in sample.windowID == id } }
+            case .window(let id, .destroyed), .window(let id, .hidden), .window(let id, .removedFromSpace): state.withLock { held in held.samples.values.contains { sample in sample.windowID == id } }
             default: false
             }
         (changed ? invalidate : nil)?()

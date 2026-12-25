@@ -56,49 +56,57 @@ public enum WindowServerNotification: UInt32, CaseIterable, Sendable {
     case missionControlStateChanged = 1327
     case activeSpaceChanged = 1401
     case frontmostApplicationChanged = 1508
+
+    public static let windows: Set<Self> = [
+        .windowDestroyed, .windowMoved, .windowResized, .windowReordered, .windowCreated, .windowShown, .windowHidden, .windowTitleChanged, .windowAddedToSpace, .windowRemovedFromSpace
+    ]
 }
 
 public enum WindowServerEvent: Hashable, Sendable {
-    case windowDestroyed(CGWindowID)
-    case windowMoved(CGWindowID)
-    case windowResized(CGWindowID)
-    case windowReordered(CGWindowID)
-    case windowCreated(CGWindowID)
-    case windowShown(CGWindowID)
-    case windowHidden(CGWindowID)
-    case windowTitleChanged(CGWindowID)
-    case windowAddedToSpace(spaceID: UInt64, windowID: CGWindowID)
-    case windowRemovedFromSpace(spaceID: UInt64, windowID: CGWindowID)
-    case missionControlChanged(active: Bool)
-    case activeSpaceChanged
+    public enum Change: Hashable, Sendable {
+        case created
+        case destroyed
+        case moved
+        case resized
+        case reordered
+        case shown
+        case hidden
+        case titleChanged
+        case addedToSpace(UInt64)
+        case removedFromSpace(UInt64)
+    }
+
+    case window(CGWindowID, Change)
+    case application(pid_t, isResponsive: Bool)
     case frontmostApplicationChanged(pid: pid_t)
-    case applicationUnresponsive(pid: pid_t)
-    case applicationResponsive(pid: pid_t)
+    case activeSpaceChanged
+    case missionControlChanged(active: Bool)
     case secureInputChanged(enabled: Bool)
 }
 
 extension WindowServerEvent {
     fileprivate static func decoded(_ notification: WindowServerNotification, _ payload: RawSpan) -> Self? {
-        let window = payload.loadUnaligned(fromByteOffset: 0, as: CGWindowID.self)
+        let number = payload.loadUnaligned(fromByteOffset: 0, as: CGWindowID.self)
         let space = payload.loadUnaligned(fromByteOffset: 0, as: UInt64.self)
-        let spaceWindow = payload.loadUnaligned(fromByteOffset: 8, as: CGWindowID.self)
+        let member = payload.loadUnaligned(fromByteOffset: 8, as: CGWindowID.self)
         let pid = payload.loadUnaligned(fromByteOffset: 12, as: pid_t.self)
+        let window = { (change: Change) -> Self? in number.map { number in .window(number, change) } }
         return switch notification {
-        case .windowDestroyed: window.map(Self.windowDestroyed)
-        case .windowMoved: window.map(Self.windowMoved)
-        case .windowResized: window.map(Self.windowResized)
-        case .windowReordered: window.map(Self.windowReordered)
-        case .windowCreated: window.map(Self.windowCreated)
-        case .windowShown: window.map(Self.windowShown)
-        case .windowHidden: window.map(Self.windowHidden)
-        case .windowTitleChanged: window.map(Self.windowTitleChanged)
-        case .windowAddedToSpace: space.flatMap { space in spaceWindow.map { window in .windowAddedToSpace(spaceID: space, windowID: window) } }
-        case .windowRemovedFromSpace: space.flatMap { space in spaceWindow.map { window in .windowRemovedFromSpace(spaceID: space, windowID: window) } }
+        case .windowDestroyed: window(.destroyed)
+        case .windowMoved: window(.moved)
+        case .windowResized: window(.resized)
+        case .windowReordered: window(.reordered)
+        case .windowCreated: window(.created)
+        case .windowShown: window(.shown)
+        case .windowHidden: window(.hidden)
+        case .windowTitleChanged: window(.titleChanged)
+        case .windowAddedToSpace: space.flatMap { space in member.map { number in .window(number, .addedToSpace(space)) } }
+        case .windowRemovedFromSpace: space.flatMap { space in member.map { number in .window(number, .removedFromSpace(space)) } }
         case .missionControlStateChanged: nil
         case .activeSpaceChanged: .activeSpaceChanged
         case .frontmostApplicationChanged: pid.map(Self.frontmostApplicationChanged)
-        case .applicationUnresponsive: pid.map(Self.applicationUnresponsive)
-        case .applicationResponsive: pid.map(Self.applicationResponsive)
+        case .applicationUnresponsive: pid.map { pid in .application(pid, isResponsive: false) }
+        case .applicationResponsive: pid.map { pid in .application(pid, isResponsive: true) }
         case .secureInputEnabled: .secureInputChanged(enabled: true)
         case .secureInputDisabled: .secureInputChanged(enabled: false)
         }
@@ -528,11 +536,9 @@ public final class ServerConnection: Sendable {
         state.withLock { held in
             switch event {
             case .missionControlChanged(let active): (held.missionControl, held.missionControlRevision) = (active, held.missionControlRevision + 1)
-            case .windowCreated, .windowDestroyed, .windowShown, .windowHidden, .activeSpaceChanged, .frontmostApplicationChanged:
+            case .window(_, .created), .window(_, .destroyed), .window(_, .shown), .window(_, .hidden), .activeSpaceChanged, .frontmostApplicationChanged:
                 (held.missionControl, held.missionControlRevision) = (nil, held.missionControlRevision + 1)
-            case .windowMoved, .windowResized, .windowReordered, .windowTitleChanged, .windowAddedToSpace, .windowRemovedFromSpace, .applicationUnresponsive, .applicationResponsive,
-                .secureInputChanged:
-                ()
+            case .window, .application, .secureInputChanged: ()
             }
         }
     }

@@ -94,10 +94,10 @@ extension ActionStep.Delivery {
                         merge(
                             events.compactMap { message -> Result<Bool, AutomationError>? in
                                 switch message {
-                                case .event(let event) where event.change.is(\.focused): .success(false)
+                                case .event(let event) where event.change.focused != nil: .success(false)
                                 case .failure(let failure), .state(.failed(let failure)): .failure(failure)
                                 case .state(.exited): .failure(AutomationError.system(.noSuchProcess))
-                                case .event, .state(.running), .observation: nil
+                                case .event, .signal, .state(.running), .observation: nil
                                 }
                             }, focusNotices.map { _ in Result<Bool, AutomationError>.success(false) }), windowNotices.map { _ in Result<Bool, AutomationError>.success(true) })
                     return try await wakes.compactMap { wake async -> Result<Bool, AutomationError>? in
