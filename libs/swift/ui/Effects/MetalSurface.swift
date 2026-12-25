@@ -219,3 +219,12 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
 
     static func dismantleNSView(_ nsView: MetalSurfaceView<State>, coordinator _: ()) { nsView.tearDown() }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+@MemberwiseInit(.package) package struct SurfaceFrame {
+    package let leads: @MainActor (Bool) -> Void
+    package let present: @MainActor () -> Void
+}
+
+extension EnvironmentValues { @Entry package var surfaceFrame: SurfaceFrame? }
