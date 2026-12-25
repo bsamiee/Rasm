@@ -1,4 +1,4 @@
-import { Array, Cause, Duration, Effect, Function, Match, Number, Option, Predicate, RcRef, Record, Ref, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Effect, Function, Match, Number, Option, Predicate, RcRef, Record, Ref, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, type View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Decoration } from '#/decoration';
@@ -12,9 +12,7 @@ import { RenderingContext } from '#/rendering-context';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SHADES = 256;
-
-const FAINTEST = 1 / 255;
+const STEPS = 255;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,12 +35,16 @@ const Program = Schema.Struct({ params: Values, domain: Values, record: Values, 
 
 type Chosen<Values> = { readonly [Key in keyof Values]?: Values[Key] extends number ? typeof Quantity.Type : Values[Key] extends readonly number[] ? typeof Pair.Type : (typeof Settings.Type)[string] };
 
+type Given<Owner, Drawn extends typeof Program.Type> = Omit<Owner, 'program' | 'params' | 'records'> & { readonly program: Drawn; readonly params?: Chosen<Drawn['params']>; readonly records?: readonly Chosen<Drawn['record']>[] };
+
+type Picture = HTMLImageElement | HTMLVideoElement | HTMLCanvasElement;
+
 const Layer = Schema.Struct({
     program: Program,
     params: Settings.pipe(Schema.withConstructorDefault(Effect.succeed({}))),
     records: Settings.pipe(Schema.Array, Schema.withConstructorDefault(Effect.succeed([]))),
     domain: Schema.Struct(Struct.map(Domain.params, settings)).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
-    toneMap: Schema.Struct({ ...Struct.map(Struct.omit(ToneMap.params, ['colored', 'over', 'beneath', 'screen', 'order']), settings), screen: Schema.optionalKey(Schema.Literals(ToneMap.screens)), order: Schema.optionalKey(Schema.Literals([1, 2, 3, 4])) }).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
+    toneMap: Schema.Struct({ ...Struct.map(ToneMap.params, settings), screen: Schema.optionalKey(Schema.Literals(ToneMap.screens)), order: Schema.optionalKey(Schema.Literals([1, 2, 3, 4])) }).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
     ramp: Paint.Stop.pipe(Schema.NonEmptyArray, Schema.NonEmptyArray, Schema.optionalKey),
     quality: Schema.optionalKey(Schema.Finite),
 });
@@ -61,11 +63,11 @@ const fields = {
 };
 
 const Scene = Schema.Struct({
-    form: Schema.Struct({ ...Struct.pick(fields, ['rate', 'density', 'margin', 'bleed']), influence: Schema.Finite, layers: Schema.Struct({ passes: Schema.Array(Pass), cell: Schema.Finite, aspect: Schema.Finite }).pipe(Schema.Array) }),
+    form: Schema.Struct({ ...Struct.pick(fields, ['rate', 'density', 'margin', 'bleed']), influence: Schema.Finite, layers: Schema.Struct({ ...Struct.pick(Program.fields, ['passes']), cell: Schema.Finite, aspect: Schema.Finite }).pipe(Schema.Array) }),
     look: Schema.Struct({
         ...Struct.pick(fields, ['speed', 'start']),
         influence: Settings,
-        layers: Schema.Struct({ params: Settings, domain: Settings, toneMap: Settings, records: Schema.Array(Settings), places: Quantity.pipe(Schema.Array, Schema.Array), moves: Schema.NullOr(Schema.Array(Schema.String)), settles: Schema.Finite }).pipe(Schema.Array),
+        layers: Schema.Struct({ params: Settings, domain: Settings, toneMap: Settings, records: Schema.Array(Settings), places: Quantity.pipe(Schema.Array, Schema.Array), ...Struct.pick(Program.fields, ['moves', 'settles', 'colored']) }).pipe(Schema.Array),
     }),
 });
 
@@ -81,21 +83,21 @@ const ramped = (painter: OffscreenCanvasRenderingContext2D, colors: readonly str
     const [, rows] = Array.mapAccum(places, 0, (from, row) => [from + row.length, row.map((at, index) => ({ at, color: colors[from + index] ?? 'transparent' }))]);
     Object.assign(painter.canvas, { height: places.length });
     rows.forEach((stops, row) => {
-        Array.makeBy(SHADES, (shade) => Object.assign(painter, { fillStyle: mixed(stops, shade / (SHADES - 1)) }).fillRect(shade, row, 1, 1));
+        Array.makeBy(STEPS + 1, (shade) => Object.assign(painter, { fillStyle: mixed(stops, shade / STEPS) }).fillRect(shade, row, 1, 1));
     });
     return painter.canvas;
 };
 
 const given = (values: Record.ReadonlyRecord<string, (typeof Settings.Type)[string] | undefined>): typeof Settings.Type => Record.filter(values, Predicate.isNotUndefined);
 
-const measured = (picture: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement): readonly [width: number, height: number] =>
+const measured = (picture: Picture): readonly [width: number, height: number] =>
     Match.value(picture).pipe(
         Match.when(Match.instanceOf(HTMLVideoElement), ({ readyState, HAVE_CURRENT_DATA, videoWidth, videoHeight }) => (readyState < HAVE_CURRENT_DATA ? ([0, 0] as const) : ([videoWidth, videoHeight] as const))),
         Match.when(Match.instanceOf(HTMLImageElement), ({ naturalWidth, naturalHeight }) => [naturalWidth, naturalHeight] as const),
         Match.orElse(({ width, height }) => [width, height] as const),
     );
 
-const placed = (picture: Parameters<typeof measured>[0], box: { readonly width: number; readonly height: number }): readonly [x: number, y: number, width: number, height: number] => {
+const placed = (picture: Picture, box: { readonly width: number; readonly height: number }): readonly [x: number, y: number, width: number, height: number] => {
     const { objectFit, objectPosition } = getComputedStyle(picture);
     const [width, height] = measured(picture);
     const across = box.width / width;
@@ -104,10 +106,15 @@ const placed = (picture: Parameters<typeof measured>[0], box: { readonly width: 
     const cover = Math.max(across, along);
     const [wide, high] = Record.get<string, readonly [number, number]>({ contain: [contain, contain], cover: [cover, cover], none: [1, 1], 'scale-down': [Math.min(contain, 1), Math.min(contain, 1)] }, objectFit).pipe(Option.getOrElse(() => [across, along] as const));
     const drawn = [width * wide, height * high] as const;
-    const [left = 0, top = 0] = objectPosition.split(' ').map((place, axis) => {
-        const free = axis === 0 ? box.width - drawn[0] : box.height - drawn[1];
-        return String.endsWith('%')(place) ? (free * globalThis.Number.parseFloat(place)) / 100 : globalThis.Number.parseFloat(place);
-    });
+    const [left = 0, top = 0] = Array.zipWith(objectPosition.match(/calc\([^\)]*\)|\S+/gv) ?? [], [box.width - drawn[0], box.height - drawn[1]], (place, free) =>
+        Number.sumAll(
+            place
+                .replace('calc(', '')
+                .replaceAll(/(?<sign>[+\-]) /gv, '$<sign>')
+                .split(' ')
+                .map((term) => globalThis.Number.parseFloat(term) * (term.includes('%') ? free / 100 : 1)),
+        ),
+    );
     return [left / box.width, 1 - (top + drawn[1]) / box.height, drawn[0] / box.width, drawn[1] / box.height];
 };
 
@@ -119,6 +126,72 @@ const least = (value: typeof Quantity.Type): number => (Predicate.isNumber(value
 
 const followed = (value: unknown): readonly string[] => (Predicate.isObjectOrArray(value) ? Object.entries<unknown>(value).flatMap(([key, held]) => (key === 'follows' && Predicate.isString(held) ? [held.startsWith('--') ? held : `--${held}`] : followed(held))) : []);
 
+const pressed = (signals: CSSStyleDeclaration, now: number, life: number) =>
+    Array.chunksOf(signals.getPropertyValue('--presses').split(' ').map(globalThis.Number), 5).flatMap(([x, y = 0, began = 0, ended = 0, strength = 0]) => {
+        const age = now - began;
+        return strength > 0 && age <= life ? [[(x + 1) / 2, (y + 1) / 2, age, ended < 0 ? -1 : now - ended, strength, 0, 0, 0]] : [];
+    });
+
+const drawn = (
+    { params: chosen, domain: space, toneMap: tones, records, places: stops, moves, settles, colored }: (typeof Scene.Type)['look']['layers'][number],
+    colors: readonly string[],
+    painter: OffscreenCanvasRenderingContext2D,
+    signals: CSSStyleDeclaration,
+    { start, seconds }: { readonly start: number; readonly seconds: number },
+) => {
+    const params = read(chosen, signals);
+    const domain = read(space, signals);
+    const toneMap = read(tones, signals);
+    const places = stops.map((row) => row.map((place) => Quantity.read(place, signals)));
+    const { warp = 0, warpSpeed = 0, grainRate = 0 } = Record.filter({ ...domain, ...toneMap }, Predicate.isNumber);
+    const flows = moves === null || warp * warpSpeed !== 0 || moves.flatMap((name) => params[name] ?? 0).some((value) => value !== 0);
+    return {
+        params,
+        settles,
+        goes: flows || grainRate > 0,
+        values: {
+            ...Record.mapKeys(domain, (name) => `domainValues.${name}`),
+            ...Record.mapKeys(toneMap, (name) => `toneValues.${name}`),
+            'layerValues.colored': globalThis.Number(colored),
+            'layerValues.beat': Math.floor(seconds * grainRate),
+            'frameValues.time': flows ? start + seconds : start,
+            'frameValues.count': records.length,
+        },
+        ramp: { content: { colors, places }, paint: () => ramped(painter, colors, places) },
+        records: records.map((record) => Object.values(read(record, signals)).flatMap((value) => (Predicate.isNumber(value) ? [value, 0] : value))),
+    };
+};
+
+const watch = Effect.fnUntraced(function* (canvas: HTMLCanvasElement, slots: readonly number[], upload: (picture: Picture, slot: number) => Effect.Effect<boolean>) {
+    const host = canvas.closest('[data-effect]')?.parentElement ?? canvas;
+    const holder = canvas.nextElementSibling;
+    const held = yield* Ref.make<{ readonly pictures: readonly Picture[]; readonly complete: boolean }>({ pictures: [], complete: slots.length === 0 });
+    const running = Effect.fnUntraced(function* (runs: boolean) {
+        const { pictures } = yield* Ref.get(held);
+        yield* Effect.forEach(
+            pictures.filter((picture) => picture instanceof HTMLVideoElement).filter((video) => video.autoplay && holder?.contains(video) === true && (video.paused || video.currentTime === 0) === runs),
+            (video) => (runs ? Effect.ignore(Effect.tryPromise({ try: () => video.play(), catch: (error) => new Cause.UnknownError(error) })) : Effect.sync(() => video.pause())),
+            { discard: true },
+        );
+    });
+    yield* Effect.addFinalizer(() => running(false));
+    const taken = Effect.gen(function* () {
+        const pictures = Array.fromIterable(holder?.querySelectorAll<Picture>('img, video, canvas') ?? host.querySelectorAll<Picture>(':scope > :is(img, video), :scope > picture > img'));
+        const asked = slots.map((slot) => ({ slot, picture: pictures[slot] }));
+        const ready = yield* Effect.forEach(asked, ({ slot, picture }) => (picture !== undefined && measured(picture)[0] > 0 ? upload(picture, slot) : Effect.succeed(false)));
+        yield* Ref.set(held, { pictures, complete: ready.every(Function.identity) });
+        const films = asked.flatMap(({ slot, picture }) => (picture instanceof HTMLVideoElement ? [Stream.mapEffect(Pacing.presented(picture), () => upload(picture, slot))] : []));
+        return Stream.prepend(Stream.mergeAll(films, { concurrency: 'unbounded' }), [true]);
+    });
+    const loads = ['load', 'loadeddata'].map((type) => Stream.fromEventListener(host, type, { capture: true }));
+    const changes = Stream.mergeAll(loads, { concurrency: 'unbounded' }).pipe(
+        Stream.map(Function.constVoid),
+        Stream.prepend([undefined]),
+        Stream.switchMap(() => Stream.unwrap(taken)),
+    );
+    return { held, running, changes };
+});
+
 const Draw = Mount.make('Shader', { args: Scene }, (canvas: HTMLCanvasElement, { look: first }, changes) =>
     Effect.gen(function* () {
         const shared = yield* RenderingContext;
@@ -127,14 +200,14 @@ const Draw = Mount.make('Shader', { args: Scene }, (canvas: HTMLCanvasElement, {
         const looks = Stream.map(changes, (scene) => scene.look).pipe(Stream.tap((next) => Ref.set(look, next)));
         const style = getComputedStyle(canvas);
         const signals = getComputedStyle(canvas.parentElement ?? canvas);
-        const host = canvas.closest('[data-effect]')?.parentElement ?? canvas;
-        const holder = canvas.nextElementSibling;
-        const found = () => Array.fromIterable(holder?.querySelectorAll<Parameters<typeof measured>[0]>('img, video, canvas') ?? host.querySelectorAll<Parameters<typeof measured>[0]>(':scope > :is(img, video), :scope > picture > img'));
-        const loads = ['load', 'loadeddata'].map((type) => Stream.fromEventListener(host, type, { capture: true }));
         const attached = Effect.gen(function* () {
             const rendering = yield* RcRef.get(shared);
-            const play = Effect.fnUntraced(function* ({ influence, layers, bleed, density, rate }: (typeof Scene.Type)['form'], box: { readonly width: number; readonly height: number; readonly ratio: number }, tier: { readonly rate: number; readonly scale: number }, slow: Effect.Effect<void>) {
-                const ratio = Math.min(box.ratio, density) * tier.scale;
+            const play = Effect.fnUntraced(function* (
+                { influence, layers, bleed, density, rate }: (typeof Scene.Type)['form'],
+                { ratio: pixels, ...box }: { readonly width: number; readonly height: number; readonly ratio: number },
+                tier: { readonly rate: number; readonly scale: number; readonly slow: Effect.Effect<void> },
+            ) {
+                const ratio = Math.min(pixels, density) * tier.scale;
                 const painted = yield* rendering.surface({
                     influence: influence > 0 ? Influence.passes.map((pass) => ({ ...pass, across: influence })) : [],
                     layers: layers.map(({ passes, cell, aspect }) => passes.map((pass, index) => (cell > 1 && index === passes.length - 1 && pass.across === 0 ? { ...pass, cells: [Math.max(1, Math.round(cell * ratio)), Math.max(1, Math.round(cell * aspect * ratio))] as const } : pass))),
@@ -142,40 +215,10 @@ const Draw = Mount.make('Shader', { args: Scene }, (canvas: HTMLCanvasElement, {
                     height: Math.max(1, Math.round(box.height * ratio)),
                 });
                 const painter = yield* Effect.fromNullishOr(canvas.getContext('2d', { colorSpace: rendering.colorSpace }));
-                const shades = yield* Effect.fromNullishOr(new OffscreenCanvas(SHADES, 1).getContext('2d', { colorSpace: rendering.colorSpace }));
-                const media = yield* Ref.make<{ readonly pictures: ReturnType<typeof found>; readonly complete: boolean }>({ pictures: [], complete: !painted.reads(0) });
-                const pace = yield* Ref.make({ spent: 0, late: 0, drawn: 0 });
-                const running = Effect.fnUntraced(function* (runs: boolean) {
-                    const { pictures } = yield* Ref.get(media);
-                    yield* Effect.forEach(
-                        pictures.filter((picture) => picture instanceof HTMLVideoElement).filter((video) => video.autoplay && holder?.contains(video) === true && (video.paused || video.currentTime === 0) === runs),
-                        (video) => (runs ? Effect.ignore(Effect.tryPromise({ try: () => video.play(), catch: (error) => new Cause.UnknownError(error) })) : Effect.sync(() => video.pause())),
-                        { discard: true },
-                    );
-                });
-                yield* Effect.addFinalizer(() => running(false));
-
-                const upload = Effect.gen(function* () {
-                    const pictures = found();
-                    const taken = yield* Effect.forEach(pictures, (picture, index) => (painted.reads(index) && measured(picture)[0] > 0 ? Effect.isSuccess(painted.picture(picture, index)) : Effect.succeed(!painted.reads(index))));
-                    yield* Ref.set(media, { pictures, complete: taken.every(Function.identity) && (taken.length > 0 || !painted.reads(0)) });
-                });
-                const pictured = Stream.mergeAll(loads, { concurrency: 'unbounded' }).pipe(
-                    Stream.map(Function.constVoid),
-                    Stream.prepend([undefined]),
-                    Stream.switchMap(() =>
-                        Stream.mergeAll(
-                            found()
-                                .filter((picture) => picture instanceof HTMLVideoElement)
-                                .map((video) => Pacing.presented(video)),
-                            { concurrency: 'unbounded' },
-                        ).pipe(Stream.map(Function.constVoid), Stream.prepend([undefined])),
-                    ),
-                    Stream.mapEffect(() => upload),
-                );
-
+                const shades = yield* Effect.fromNullishOr(new OffscreenCanvas(STEPS + 1, 1).getContext('2d', { colorSpace: rendering.colorSpace }));
+                const media = yield* watch(canvas, painted.reads, painted.picture);
                 const paint = Effect.fnUntraced(function* (time: number, gap: number) {
-                    const { pictures } = yield* Ref.get(media);
+                    const { pictures } = yield* Ref.get(media.held);
                     const { start, speed, influence: stirring, layers: drawings } = yield* Ref.get(look);
                     const paused = signals.getPropertyValue('--motion-ambient').trim() === 'paused';
                     const flow = Quantity.read(speed, signals);
@@ -183,51 +226,26 @@ const Draw = Mount.make('Shader', { args: Scene }, (canvas: HTMLCanvasElement, {
                     const seconds = yield* Ref.updateAndGet(elapsed, (before) => before + delta * flow);
                     const touch = read(stirring, signals);
                     const { life = 0, duration = 0, bounce = 0, ringLife = 0 } = Record.filter(touch, Predicate.isNumber);
-                    const presses = Array.chunksOf(signals.getPropertyValue('--presses').split(' ').map(globalThis.Number), 5).flatMap(([x, y = 0, began = 0, ended = 0, strength = 0]) => {
-                        const age = time / 1000 - began;
-                        return strength > 0 && age <= ringLife ? [[(x + 1) / 2, (y + 1) / 2, age, ended < 0 ? -1 : time / 1000 - ended, strength, 0, 0, 0]] : [];
-                    });
+                    const presses = pressed(signals, time / 1000, ringLife);
                     const colors = style.getPropertyValue('--shader-ramp').match(/[\w#\-]+(?:\([^\)]*\))?/gv) ?? [];
-                    const [, shown] = Array.mapAccum(drawings, 0, (from, layer) => {
-                        const params = read(layer.params, signals);
-                        const domain = read(layer.domain, signals);
-                        const toneMap = read(layer.toneMap, signals);
-                        const places = layer.places.map((row) => row.map((place) => Quantity.read(place, signals)));
-                        const own = colors.slice(from, from + places.flat().length);
-                        const moves = layer.moves === null || [...layer.moves.flatMap((name) => params[name] ?? 0), Number.multiply(globalThis.Number(domain['warp']), globalThis.Number(domain['warpSpeed']))].some((value) => value !== 0);
-                        const grainRate = globalThis.Number(toneMap['grainRate']);
-                        return [
-                            from + own.length,
-                            {
-                                params,
-                                values: { ...Record.mapKeys(domain, (name) => `domainValues.${name}`), 'frameValues.time': moves ? start + seconds : start, 'frameValues.count': layer.records.length },
-                                settles: layer.settles,
-                                goes: flow !== 0 && (moves || grainRate > 0),
-                                finish: { params: toneMap, beat: Math.floor(seconds * grainRate) },
-                                ramp: { content: { own, places }, paint: () => ramped(shades, own, places) },
-                                records: layer.records.map((record) => Object.values(read(record, signals)).flatMap((value) => (Predicate.isNumber(value) ? [value, 0] : value))),
-                            },
-                        ];
+                    const [, shown] = Array.mapAccum(drawings, colors, (left: readonly string[], layer) => {
+                        const [own, others] = Array.splitAt(left, layer.places.flat().length);
+                        return [others, drawn(layer, own, shades, signals, { start, seconds })];
                     });
-                    yield* running(!paused);
-                    const [spent, { works, behind }] = yield* Effect.timed(
-                        painted.draw(painter, delta, {
-                            frame: { 'frameValues.box': [box.width, box.height], 'frameValues.bleed': bleed, 'frameValues.presses': presses.length },
-                            places: pictures.map((picture) => placed(picture, box)),
-                            presses: presses.length === 0 ? [[0, 0, 0, 0]] : presses,
-                            influence: { params: touch, values: {}, settles: Math.log(1 / FAINTEST) * (life + duration / (2 * Math.PI * Math.max(1 - bounce, FAINTEST))) },
-                            layers: shown,
-                        }),
-                    );
+                    yield* media.running(!paused);
+                    const { works, behind } = painted.draw(painter, delta, {
+                        frame: { 'frameValues.box': [box.width, box.height], 'frameValues.bleed': bleed, 'frameValues.presses': presses.length },
+                        places: pictures.map((picture) => placed(picture, box)),
+                        presses: presses.length === 0 ? [[0, 0, 0, 0]] : presses,
+                        influence: { params: touch, values: {}, settles: Math.log(STEPS) * (life + duration / (2 * Math.PI * Math.max(1 - bounce, 1 / STEPS))) },
+                        layers: shown,
+                    });
                     canvas.toggleAttribute('data-drawn', true);
-                    const late = globalThis.Number(gap > 0 && (behind || Duration.toSeconds(spent) * 2 > gap));
-                    const tally = yield* Ref.updateAndGet(pace, (before) => (before.spent > 1 ? { spent: gap, late, drawn: 1 } : { spent: before.spent + gap, late: before.late + late, drawn: before.drawn + 1 }));
-                    yield* tally.spent > 1 && tally.late * 2 > tally.drawn ? slow : Effect.void;
-                    return !paused && (works || presses.length > 0 || shown.some(({ goes }) => goes) || Pacing.animated(canvas));
+                    return { works: !paused && (works || presses.length > 0 || (flow !== 0 && shown.some(({ goes }) => goes)) || Pacing.animated(canvas)), behind };
                 });
-
-                const wakes = Pacing.restyled(canvas).pipe(Stream.merge(looks), Stream.merge(pictured));
-                return Stream.fromEffect(Pacing.frames(Math.min(rate, tier.rate), wakes, (time, gap) => Effect.flatMap(Ref.get(media), ({ complete }) => (complete ? paint(time, gap) : Effect.succeed(false)))));
+                const waits = Effect.succeed({ works: false, behind: false });
+                const wakes = Pacing.restyled(canvas).pipe(Stream.merge(looks), Stream.merge(media.changes));
+                return Stream.fromEffect(Pacing.frames({ ...tier, rate: Math.min(rate, tier.rate) }, wakes, (time, gap) => Effect.flatMap(Ref.get(media.held), ({ complete }) => (complete ? paint(time, gap) : waits))));
             }, Stream.unwrap);
             const forms = Stream.map(changes, ({ form }) => form).pipe(Stream.changes);
             yield* Pacing.whileSeen(canvas, forms, play).pipe(Stream.runDrain, Effect.raceFirst(rendering.lost));
@@ -236,20 +254,14 @@ const Draw = Mount.make('Shader', { args: Scene }, (canvas: HTMLCanvasElement, {
     }).pipe(Effect.orElseSucceed(() => Component.noop)),
 );
 
-const layered = <const Drawn extends typeof Program.Type>({ params = {}, records = [], ...rest }: Omit<(typeof Layer)['~type.make.in'], 'program' | 'params' | 'records'> & { readonly program: Drawn; readonly params?: Chosen<Drawn['params']>; readonly records?: readonly Chosen<Drawn['record']>[] }): typeof Layer.Type =>
-    Layer.make({ ...rest, params: given({ ...params }), records: records.map((row) => given({ ...row })) }, { disableChecks: true });
+const layered = <const Drawn extends typeof Program.Type>({ params = {}, records = [], ...rest }: Given<(typeof Layer)['~type.make.in'], Drawn>): typeof Layer.Type => Layer.make({ ...rest, params: given({ ...params }), records: records.map((row) => given({ ...row })) }, { disableChecks: true });
 
 class Shader extends Schema.Opaque<Shader>()(Schema.Struct(fields)) {
     static readonly layer = layered;
 
-    static view<Msg, const Drawn extends typeof Program.Type, const Media extends View.Children<Msg> = []>(
-        h: Pick<Html.Tags<Msg>, 'span' | 'canvas'>,
-        options: Omit<(typeof Shader)['~type.make.in'], 'program' | 'params' | 'records'> & { readonly program: Drawn; readonly params?: Chosen<Drawn['params']>; readonly records?: readonly Chosen<Drawn['record']>[] },
-        ...media: Media
-    ) {
-        const own = layered<Drawn>(options);
-        const { over, influence, fallback, ...drawn } = Shader.make({ ...Struct.omit(options, ['params', 'records']), program: own.program }, { disableChecks: true });
-        const layers = [own, ...over].map(({ program, ramp = [[]], quality = program.quality, ...layer }, index) => ({ ...layer, program, ramp, quality, index }));
+    static view<Msg, const Drawn extends typeof Program.Type, const Media extends View.Children<Msg> = []>(h: Pick<Html.Tags<Msg>, 'span' | 'canvas'>, options: Given<(typeof Shader)['~type.make.in'], Drawn>, ...media: Media) {
+        const { over, influence, fallback, ...first } = Shader.make({ ...options, ...layered<Drawn>(options) }, { disableChecks: true });
+        const layers = [first, ...over].map(({ ramp = [[]], ...layer }) => ({ ...layer, ramp }));
         const stirring = influence && {
             ...Influence.params,
             at: [
@@ -259,8 +271,10 @@ class Shader extends Schema.Opaque<Shader>()(Schema.Struct(fields)) {
             presence: { follows: 'pointer-present', from: 0, to: 1 } as const,
             ...influence,
         };
-        const properties = Array.dedupe(['--shader-ramp', '--motion-ambient', ...(stirring === undefined ? [] : ['--presses']), ...followed([stirring, drawn.speed, layers.map(({ params, domain, toneMap, ramp, records }) => [params, domain, toneMap, ramp, records])])]).filter((property) => property !== '--phase' || drawn.phase === undefined);
-        return Decoration.view(h, 'shader', drawn, {}, [
+        const properties = Array.dedupe(['--shader-ramp', '--motion-ambient', ...(stirring === undefined ? [] : ['--presses']), ...followed([stirring, first.speed, layers.map(({ params, domain, toneMap, ramp, records }) => [params, domain, toneMap, ramp, records])])]).filter(
+            (property) => property !== '--phase' || first.phase === undefined,
+        );
+        return Decoration.view(h, 'shader', first, {}, [
             h.canvas
                 .style({
                     '--shader-fallback': fallback.map(Paint.toCss).join(', '),
@@ -273,24 +287,24 @@ class Shader extends Schema.Opaque<Shader>()(Schema.Struct(fields)) {
                 .onMount(
                     Draw({
                         form: {
-                            ...Struct.pick(drawn, ['rate', 'density', 'margin', 'bleed']),
+                            ...Struct.pick(first, ['rate', 'density', 'margin', 'bleed']),
                             influence: stirring === undefined ? 0 : Math.ceil(4 / Number.clamp(least(stirring.radius), { minimum: 1 / 64, maximum: least(stirring.ringWidth) })),
-                            layers: layers.map(({ program, quality, toneMap }) => ({
+                            layers: layers.map(({ program, quality = program.quality, toneMap }) => ({
                                 passes: program.passes.map((pass, index) => ({ ...pass, scale: pass.scale * quality, levels: pass.levels || (index === program.passes.length - 1 && toneMap.halo !== undefined) })),
                                 cell: Predicate.isNumber(toneMap.size) && (toneMap.angle ?? 0) === 0 ? toneMap.size : 1,
                                 aspect: Predicate.isNumber(toneMap.aspect) ? toneMap.aspect : 1,
                             })),
                         },
                         look: {
-                            ...Struct.pick(drawn, ['speed', 'start']),
+                            ...Struct.pick(first, ['speed', 'start']),
                             influence: stirring ?? {},
-                            layers: layers.map(({ program, params, domain, toneMap, ramp, records, index }) => ({
+                            layers: layers.map(({ program, params, domain, toneMap, ramp, records }) => ({
                                 params: { ...program.params, ...params },
                                 domain: { ...program.domain, ...domain },
-                                toneMap: { ...ToneMap.params, ...(program.colored && { knee: 1 }), ...toneMap, screen: ToneMap.screens.indexOf(toneMap.screen ?? 'none'), colored: globalThis.Number(program.colored), over: globalThis.Number(index > 0), beneath: globalThis.Number(index < over.length) },
+                                toneMap: { ...ToneMap.params, ...(program.colored && { knee: 1 }), ...toneMap, screen: ToneMap.screens.indexOf(toneMap.screen ?? 'none') },
                                 records: records.map((record) => ({ ...program.record, ...record })),
                                 places: ramp.map((row) => row.map(({ at }, place) => at ?? place / Math.max(1, row.length - 1))),
-                                ...Struct.pick(program, ['moves', 'settles']),
+                                ...Struct.pick(program, ['moves', 'settles', 'colored']),
                             })),
                         },
                     }),

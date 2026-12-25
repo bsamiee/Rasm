@@ -1,6 +1,12 @@
-import { Array, Cache, Cause, Context, Effect, Equal, Function, Layer, Number, Option, Predicate, RcRef, Record, Ref, Schedule, Stream } from 'effect';
+import { Array, Cache, Cause, Context, Effect, Equal, Function, Layer, MutableRef, Predicate, RcRef, Record, Schedule, Stream } from 'effect';
 import { type ProgramInfo, bindFramebufferInfo, createFramebufferInfo, createProgramInfoFromProgram, createTexture, setUniforms } from 'twgl.js';
 import { ToneMap } from '#/programs/tone-map';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CLOSING = { fragment: ToneMap.fragment, scale: 1, across: 0, steps: 1, rate: 0, initial: [0, 0, 0, 0], levels: false } as const;
+
+const WHOLE = [0, 0, 1, 1] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,7 +24,6 @@ interface Pass {
 interface Image {
     readonly texture: WebGLTexture;
     readonly version: number;
-    readonly content?: unknown;
 }
 
 type Values = Record.ReadonlyRecord<string, unknown>;
@@ -32,7 +37,6 @@ interface Look {
 }
 
 interface Drawing extends Look {
-    readonly finish: { readonly params: Params; readonly beat: number };
     readonly ramp: { readonly content: unknown; readonly paint: () => TexImageSource };
     readonly records: readonly (readonly number[])[];
 }
@@ -53,6 +57,10 @@ const between = (from: Params, to: Params, share: number): Params =>
 const named = (group: string, values: Values): Values => Record.mapKeys(values, (name) => `${group}Values.${name}`);
 
 const isImage = (value: unknown): value is Image => Predicate.hasProperty(value, 'texture');
+
+const versions = (values: Values): Values => Record.map(values, (value) => (isImage(value) ? value.version : value));
+
+const reads = ({ uniformSetters }: ProgramInfo, given: Values): Values => Record.filter(given, (_, name) => name in uniformSetters);
 
 const open = Effect.gen(function* () {
     const canvas = new OffscreenCanvas(1, 1);
@@ -88,45 +96,48 @@ const open = Effect.gen(function* () {
         return info;
     });
 
-    const programs = yield* Cache.make({ capacity: globalThis.Number.POSITIVE_INFINITY, lookup: (fragment: string) => Effect.tapError(linked(fragment), Effect.logError) });
+    const programs = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (fragment: string) => Effect.tapError(linked(fragment), Effect.logError) });
 
-    const image = (min: GLenum, mag: GLenum, wrapT: GLenum = gl.CLAMP_TO_EDGE) =>
-        Effect.acquireRelease(
-            Effect.sync((): Image => ({ texture: createTexture(gl, { width: 1, height: 1, min, mag, wrapS: gl.CLAMP_TO_EDGE, wrapT, auto: false }), version: 0 })),
-            ({ texture }) => Effect.sync(() => gl.deleteTexture(texture)),
+    const image = Effect.fnUntraced(function* (min: GLenum, mag: GLenum, wrapT: GLenum = gl.CLAMP_TO_EDGE) {
+        const texture = yield* Effect.acquireRelease(
+            Effect.sync(() => createTexture(gl, { width: 1, height: 1, min, mag, wrapS: gl.CLAMP_TO_EDGE, wrapT, auto: false })),
+            (held) => Effect.sync(() => gl.deleteTexture(held)),
         );
+        const held = MutableRef.make<Image & { readonly content?: unknown }>({ texture, version: 0 });
+        const put = (upload: () => void, content?: unknown): Image => {
+            gl.bindTexture(gl.TEXTURE_2D, texture);
+            upload();
+            return MutableRef.updateAndGet(held, ({ version }) => ({ texture, version: version + 1, content }));
+        };
+        return { get: () => MutableRef.get(held), put, fill: (content: unknown, upload: () => void): Image => (Equal.equals(MutableRef.get(held).content, content) ? MutableRef.get(held) : put(upload, content)) };
+    });
 
-    const put = (held: Image, content: unknown, write: () => void): Image => {
-        gl.bindTexture(gl.TEXTURE_2D, held.texture);
-        write();
-        return { ...held, version: held.version + 1, content };
+    const unpacks = (flips: boolean, premultiplies: boolean) => {
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flips);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiplies);
     };
 
-    const filled = (held: Image, content: unknown, write: () => void): Image => (Equal.equals(held.content, content) ? held : put(held, content, write));
+    const pixels = (internal: GLenum, source: TexImageSource, flips: boolean) => {
+        unpacks(flips, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, internal, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    };
+
+    const numbers = ([internal, format, channels]: readonly [internal: GLenum, format: GLenum, channels: number], rows: readonly (readonly number[])[]) => {
+        unpacks(false, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, internal, (rows[0]?.length ?? 0) / channels, rows.length, 0, format, gl.FLOAT, new Float32Array(rows.flat()));
+    };
 
     const leveled = (texture: WebGLTexture) => {
         gl.bindTexture(gl.TEXTURE_2D, texture);
         gl.generateMipmap(gl.TEXTURE_2D);
     };
 
-    const numbers = (held: Image, [internal, format, channels]: readonly [internal: GLenum, format: GLenum, channels: number], rows: readonly (readonly number[])[]) =>
-        filled(held, rows, () => gl.texImage2D(gl.TEXTURE_2D, 0, internal, (rows[0]?.length ?? 0) / channels, rows.length, 0, format, gl.FLOAT, new Float32Array(rows.flat())));
-
-    const pictured = (internal: GLenum, source: TexImageSource, flips: boolean) => {
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flips);
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-        gl.texImage2D(gl.TEXTURE_2D, 0, internal, gl.RGBA, gl.UNSIGNED_BYTE, source);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    };
-
-    const target = (initial: Pass['initial'], [width, height]: readonly [number, number]) =>
+    const target = ({ initial, levels }: Pick<Pass, 'initial' | 'levels'>, [width, height]: readonly [number, number]) =>
         Effect.acquireRelease(
             Effect.sync(() => {
-                const texture = createTexture(gl, { internalFormat: gl.RGBA16F, width, height, min: gl.LINEAR_MIPMAP_LINEAR, mag: gl.LINEAR, wrap: gl.CLAMP_TO_EDGE, auto: false });
+                const texture = createTexture(gl, { internalFormat: gl.RGBA16F, width, height, min: levels ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR, mag: gl.LINEAR, wrap: gl.CLAMP_TO_EDGE, auto: false });
                 const info = createFramebufferInfo(gl, [{ attachment: texture }], width, height);
                 gl.clearBufferfv(gl.COLOR, 0, initial);
-                leveled(texture);
                 return { info, texture };
             }),
             ({ info, texture }) =>
@@ -135,8 +146,6 @@ const open = Effect.gen(function* () {
                     gl.deleteTexture(texture);
                 }),
         );
-
-    const reads = ({ uniformSetters }: ProgramInfo, given: Values) => Record.filter(given, (_, name) => name in uniformSetters);
 
     const paint = (program: ProgramInfo, given: Values) => {
         gl.useProgram(program.program);
@@ -147,48 +156,52 @@ const open = Effect.gen(function* () {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 
-    const stage = Effect.fnUntraced(function* ({ initial, scale, across, steps, rate, levels, fragment, cells }: Pass, { width, height }: { readonly width: number; readonly height: number }) {
+    const stage = Effect.fnUntraced(function* (pass: Pass, { width, height }: { readonly width: number; readonly height: number }) {
+        const { scale, across, steps, rate, levels, fragment, cells } = pass;
         const program = yield* Cache.get(programs, fragment);
         const share = across === 0 ? scale : Math.min(1, across / Math.min(width, height));
         const size = cells === undefined ? ([Math.max(1, Math.round(width * share)), Math.max(1, Math.round(height * share))] as const) : ([Math.ceil(width / cells[0]), Math.ceil(height / cells[1])] as const);
         const feeds = 'previousFrame' in program.uniformSetters;
-        const last = yield* target(initial, size);
-        const next = feeds ? yield* target(initial, size) : last;
-        const seen: Values = {};
-        const params: Params = {};
-        return { program, size, rate, levels, steps: offsets(steps, size), evolves: feeds && steps !== 'halving', owed: 0, idle: 0, version: 0, seen, params, last, next };
+        const evolves = feeds && steps !== 'halving';
+        const spread = offsets(steps, size);
+        const last = yield* target(pass, size);
+        const next = feeds ? yield* target(pass, size) : last;
+        const fresh: { readonly seen: Values; readonly params: Params } = { seen: {}, params: {} };
+        const held = MutableRef.make({ ...fresh, last, next, version: 0, owed: 0, idle: 0 });
+        return (given: Values, { params: wanted, settles }: Look, delta: number) => {
+            const before = MutableRef.get(held);
+            const { 'frameValues.delta': _, ...own } = reads(program, given);
+            const params = Record.filter(wanted, (_value, name) => `paramValues.${name}` in program.uniformSetters);
+            const seen = versions(own);
+            const stirred = before.version === 0 || !Equal.equals([seen, params], [before.seen, before.params]);
+            const idle = stirred ? 0 : before.idle + delta;
+            const owed = before.owed + delta;
+            const each = rate > 0 ? 1 / rate : delta;
+            const times = rate > 0 && before.version > 0 ? Math.floor(owed / each) : 1;
+            const works = times > 0 && (stirred || (evolves && delta > 0 && idle < settles));
+            const rounds = works ? Array.makeBy(times, (round) => ({ ...own, ...named('before', between(before.params, params, round / times)), ...named('param', between(before.params, params, (round + 1) / times)) })) : [];
+            const pair = rounds
+                .flatMap((values) => spread.map((step) => ({ ...values, 'frameValues.step': step })))
+                .reduce<Pick<typeof before, 'last' | 'next'>>((targets, values) => {
+                    bindFramebufferInfo(gl, targets.next.info);
+                    paint(program, { ...values, 'frameValues.extent': size, 'frameValues.delta': each, previousFrame: targets.last.texture });
+                    return { last: targets.next, next: targets.last };
+                }, before);
+            Array.fromNullishOr(works && levels ? pair.last.texture : null).forEach(leveled);
+            const version = before.version + Number(works);
+            MutableRef.set(held, { ...before, ...(works && { seen, params }), last: pair.last, next: pair.next, version, idle, owed: works ? Math.max(owed - times * each, 0) : Math.min(owed, each) });
+            return { works: stirred || (evolves && idle < settles), image: { texture: pair.last.texture, version } };
+        };
     });
 
-    type Stage = Effect.Success<ReturnType<typeof stage>>;
-
-    const advance = (held: Stage, given: Values, wanted: Params, delta: number, settles: number) => {
-        const { program, size, levels, steps, evolves } = held;
-        const { 'frameValues.delta': _, ...own } = reads(program, given);
-        const params = Record.filter(wanted, (_value, name) => `paramValues.${name}` in program.uniformSetters);
-        const seen = Record.map(own, (value) => (isImage(value) ? value.version : value));
-        const stirred = held.version === 0 || !Equal.equals([seen, params], [held.seen, held.params]);
-        const idle = stirred ? 0 : held.idle + delta;
-        const owed = held.owed + delta;
-        const [each, times] = Option.match(Number.divide(1, held.rate), { onNone: () => [delta, 1] as const, onSome: (step) => [step, held.version === 0 ? 1 : Math.floor(owed / step)] as const });
-        const works = times > 0 && (stirred || (evolves && delta > 0 && idle < settles));
-        const rounds = Array.makeBy(works ? times : 0, (round) => ({ ...own, ...named('before', between(held.params, params, round / times)), ...named('param', between(held.params, params, (round + 1) / times)) }));
-        const { last, next } = rounds
-            .flatMap((values) => steps.map((step) => ({ ...values, 'frameValues.step': step })))
-            .reduce<Pick<Stage, 'last' | 'next'>>((pair, values) => {
-                bindFramebufferInfo(gl, pair.next.info);
-                paint(program, { ...values, 'frameValues.extent': size, 'frameValues.delta': each, previousFrame: pair.last.texture });
-                return { last: pair.next, next: pair.last };
-            }, held);
-        Array.fromNullishOr(works && levels ? last.texture : null).forEach(leveled);
-        return { works: works || (evolves && idle < settles), stage: { ...held, idle, last, next, owed: Number.clamp(owed - (works ? times * each : 0), { minimum: 0, maximum: each }), version: held.version + globalThis.Number(works), ...(works && { seen, params }) } };
-    };
-
-    const run = (stages: readonly Stage[], given: Values, { params, values, settles }: Look, delta: number) =>
-        Array.mapAccum(stages, { given: { ...given, ...values }, works: false }, (before, held, index) => {
-            const { works, stage: after } = advance(held, before.given, params, delta, settles);
-            const drawn: Image = { texture: after.last.texture, version: after.version };
-            return [{ given: { ...before.given, [`passFrame${index}`]: drawn, drawingFrame: drawn }, works: works || before.works }, after];
-        });
+    const run = (stages: readonly Effect.Success<ReturnType<typeof stage>>[], given: Values, look: Look, delta: number) =>
+        stages.reduce<{ readonly given: Values; readonly works: boolean }>(
+            (before, draw, index) => {
+                const { works, image: drawingFrame } = draw(before.given, look, delta);
+                return { given: { ...before.given, [`passFrame${index}`]: drawingFrame, drawingFrame }, works: works || before.works };
+            },
+            { given: { ...given, ...look.values }, works: false },
+        );
 
     const fitted = ({ width, height }: { readonly width: number; readonly height: number }) => {
         Object.assign(canvas, { width: Math.max(canvas.width, width), height: Math.max(canvas.height, height) });
@@ -204,7 +217,9 @@ const open = Effect.gen(function* () {
         gl.viewport(0, 0, width, height);
         paint(program, { ...given, 'frameValues.extent': [width, height] });
         Object.assign(painter, { globalCompositeOperation: 'copy' }).drawImage(canvas, 0, canvas.height - height, width, height, 0, 0, width, height);
-        return gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        return fence;
     };
 
     return {
@@ -212,70 +227,56 @@ const open = Effect.gen(function* () {
         lost: Stream.runHead(Stream.fromEventListener(canvas, 'webglcontextlost')),
         surface: Effect.fnUntraced(function* ({ influence, layers, ...box }: { readonly influence: readonly Pass[]; readonly layers: readonly (readonly Pass[])[]; readonly width: number; readonly height: number }) {
             const size = fitted(box);
-            const [closing] = ToneMap.passes;
-            const finish = yield* Cache.get(programs, closing.fragment);
-            const calm = yield* target([0, 0, 0, 0], [1, 1]);
-            const opened = yield* Effect.all({
-                pictures: Effect.replicateEffect(image(gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR), 4),
-                presses: image(gl.NEAREST, gl.NEAREST),
-                influence: Effect.forEach(influence, (pass) => stage(pass, size)),
-                layers: Effect.forEach(layers, (passes) => Effect.all({ stages: Effect.forEach(passes, (pass) => stage(pass, size), { concurrency: 'unbounded' }), closing: stage(closing, size), ramp: image(gl.LINEAR, gl.LINEAR, gl.MIRRORED_REPEAT), records: image(gl.NEAREST, gl.NEAREST) }), {
-                    concurrency: 'unbounded',
-                }),
-            });
-            const state = yield* Ref.make<typeof opened & { readonly seen: Values; readonly fence: WebGLSync | null }>({ ...opened, seen: {}, fence: null });
+            const finish = yield* Cache.get(programs, CLOSING.fragment);
+            const calm = yield* image(gl.NEAREST, gl.NEAREST);
+            const pressed = yield* image(gl.NEAREST, gl.NEAREST);
+            const pictures = yield* Effect.replicateEffect(image(gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR), 4);
+            const stirs = yield* Effect.forEach(influence, (pass) => stage(pass, size));
+            const drawings = yield* Effect.forEach(
+                layers,
+                (passes, index) => Effect.all({ stages: Effect.forEach(index < layers.length - 1 ? [...passes, CLOSING] : passes, (pass) => stage(pass, size), { concurrency: 'unbounded' }), ramp: image(gl.LINEAR, gl.LINEAR, gl.MIRRORED_REPEAT), records: image(gl.NEAREST, gl.NEAREST) }),
+                { concurrency: 'unbounded' },
+            );
+            const linkedPrograms = yield* Effect.forEach(layers.flat(), ({ fragment }) => Cache.get(programs, fragment));
+            const held = MutableRef.make<{ readonly seen: Values; readonly fence: WebGLSync | null }>({ seen: {}, fence: null });
             return {
-                reads: (index: number) => opened.layers.some(({ stages }) => stages.some(({ program: { uniformSetters } }) => `picture${index}Frame` in uniformSetters || (index === 0 && 'sourceFrame' in uniformSetters))),
+                reads: pictures.flatMap((_, index) => (linkedPrograms.some(({ uniformSetters }) => `picture${index}Frame` in uniformSetters || (index === 0 && 'sourceFrame' in uniformSetters)) ? [index] : [])),
                 picture: (source: TexImageSource, index: number) =>
-                    Ref.get(state).pipe(
-                        Effect.flatMap(({ pictures }) =>
-                            Effect.try({
-                                try: () =>
-                                    pictures.map((slot, at) =>
-                                        at === index
-                                            ? put(slot, source, () => {
-                                                  pictured(gl.SRGB8_ALPHA8, source, true);
-                                                  gl.generateMipmap(gl.TEXTURE_2D);
-                                              })
-                                            : slot,
-                                    ),
-                                catch: (error) => new Cause.UnknownError(error),
+                    Effect.try({
+                        try: () =>
+                            pictures[index]?.put(() => {
+                                pixels(gl.SRGB8_ALPHA8, source, true);
+                                gl.generateMipmap(gl.TEXTURE_2D);
                             }),
-                        ),
-                        Effect.flatMap((pictures) => Ref.update(state, (held) => ({ ...held, pictures }))),
-                        Effect.tapError(Effect.logError),
-                    ),
-                draw: Effect.fnUntraced(function* (
+                        catch: (error) => new Cause.UnknownError(error),
+                    }).pipe(Effect.tapError(Effect.logError), Effect.isSuccess),
+                draw: (
                     painter: CanvasRenderingContext2D,
                     delta: number,
                     { frame, places, presses, influence: stirring, layers: looks }: { readonly frame: Values; readonly places: readonly (readonly number[])[]; readonly presses: readonly (readonly number[])[]; readonly influence: Look; readonly layers: readonly Drawing[] },
-                ) {
-                    const held = yield* Ref.get(state);
-                    const pressRows = numbers(held.presses, [gl.RGBA32F, gl.RGBA, 4], presses);
-                    const shared: Values = { ...frame, pressRows, ...Record.fromEntries(held.pictures.flatMap((picture, index) => [[`picture${index}Frame`, picture] as const, [`picture${index}Place`, places[index] ?? [0, 0, 1, 1]] as const])) };
-                    const [stirred, influenced] = run(held.influence, shared, stirring, delta);
-                    const settled: Values = { ...shared, influenceFrame: stirred.given['drawingFrame'] ?? { texture: calm.texture, version: 0 } };
-                    const first: { readonly works: boolean; readonly source: Values; readonly given: Values } = { works: stirred.works, source: { sourceFrame: held.pictures[0], sourcePlace: places[0] ?? [0, 0, 1, 1] }, given: settled };
-                    const [ended, drawn] = Array.mapAccum(Array.zip(held.layers, looks), first, (before, [layer, look], index) => {
-                        const rampRows = filled(layer.ramp, look.ramp.content, () => pictured(gl.RGBA, look.ramp.paint(), false));
-                        const recordRows = numbers(layer.records, [gl.RG32F, gl.RG, 2], look.records);
-                        const [after, stages] = run(layer.stages, { ...settled, ...before.source, rampRows, recordRows }, look, delta);
-                        const given = { ...after.given, 'frameValues.beat': look.finish.beat };
-                        const { works, stage: closed } = index === looks.length - 1 ? { works: false, stage: layer.closing } : advance(layer.closing, given, look.finish.params, delta, 0);
-                        const source = { sourceFrame: { texture: closed.last.texture, version: closed.version }, sourcePlace: [0, 0, 1, 1] };
-                        return [
-                            { works: before.works || after.works || works, source, given: { ...given, ...named('param', look.finish.params) } },
-                            { stages, closing: closed, ramp: rampRows, records: recordRows },
-                        ];
-                    });
+                ) => {
+                    const placed = pictures.flatMap((picture, index) => [[`picture${index}Frame`, picture.get()] as const, [`picture${index}Place`, places[index] ?? WHOLE] as const]);
+                    const shared: Values = { ...frame, ...Record.fromEntries(placed), pressRows: pressed.fill(presses, () => numbers([gl.RGBA32F, gl.RGBA, 4], presses)) };
+                    const stirred = run(stirs, shared, stirring, delta);
+                    const settled: Values = { ...shared, influenceFrame: stirred.given['drawingFrame'] ?? calm.get() };
+                    const ended = Array.zip(drawings, looks).reduce<{ readonly works: boolean; readonly source: Values; readonly given: Values }>(
+                        (before, [{ stages, ramp, records }, look], index) => {
+                            const rampRows = ramp.fill(look.ramp.content, () => pixels(gl.RGBA, look.ramp.paint(), false));
+                            const recordRows = records.fill(look.records, () => numbers([gl.RG32F, gl.RG, 2], look.records));
+                            const { given, works } = run(stages, { ...settled, ...before.source, rampRows, recordRows, 'layerValues.over': Number(index > 0), 'layerValues.beneath': Number(index < looks.length - 1) }, look, delta);
+                            return { works: before.works || works, source: { sourceFrame: given['drawingFrame'], sourcePlace: WHOLE }, given };
+                        },
+                        { works: stirred.works, source: { sourceFrame: pictures[0]?.get(), sourcePlace: places[0] ?? WHOLE }, given: settled },
+                    );
+                    const { seen: before, fence } = MutableRef.get(held);
                     const own = reads(finish, ended.given);
-                    const seen = Record.map(own, (value) => (isImage(value) ? value.version : value));
-                    const fresh = !Equal.equals(seen, held.seen);
-                    const behind = held.fence !== null && gl.getSyncParameter(held.fence, gl.SYNC_STATUS) === gl.UNSIGNALED;
-                    gl.deleteSync(fresh ? held.fence : null);
-                    yield* Ref.set(state, { ...held, presses: pressRows, influence: influenced, layers: drawn, seen, fence: fresh ? shown(painter, size, finish, own) : held.fence });
+                    const seen = versions(own);
+                    const fresh = !Equal.equals(seen, before);
+                    const behind = fence !== null && gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.UNSIGNALED;
+                    gl.deleteSync(fresh ? fence : null);
+                    MutableRef.set(held, { seen, fence: fresh ? shown(painter, size, finish, own) : fence });
                     return { works: fresh || ended.works, behind };
-                }),
+                },
             };
         }),
     };

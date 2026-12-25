@@ -31,31 +31,36 @@ interface Setup<Params extends Values, Each extends Values> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const define = <Params extends Values, Each extends Values>({ params, moves = null, settles = 0, domain = {}, record, passes = [], quality = 1 }: Setup<Params, Each>, influenced: boolean, colored: boolean) => {
+const still = (pixel: d.v2f) => {
+    'use gpu';
+    return d.vec2f(pixel);
+};
+
+const influenced = (pixel: d.v2f) => {
+    'use gpu';
+    const influence = Site.influence.smooth(Site.uv(d.vec2f()), 0);
+    const place = Domain.place(pixel, influence.xy);
+    Site.light.$ = place.z * (1 + influence.z);
+    Site.lift.$ = place.z * influence.w;
+    return place.xy;
+};
+
+const define = <Params extends Values, Each extends Values>({ params, moves = null, settles = 0, domain = {}, record, passes = [], quality = 1 }: Setup<Params, Each>, place: typeof still, colored: boolean) => {
     const struct = Stage.uniforms(params);
     const layout = tgpu.bindGroupLayout({ paramValues: { uniform: struct }, beforeValues: { uniform: struct } });
     const print = (draw: Draw<Params, d.v4f>): string => {
-        const answering: TgpuFragmentFn = tgpu.fragmentFn({ in: { pixel: d.builtin.position }, out: d.vec4f })(({ pixel }) => {
+        const main: TgpuFragmentFn = tgpu.fragmentFn({ in: { pixel: d.builtin.position }, out: d.vec4f })(({ pixel }) => {
             'use gpu';
             Site.position.$ = d.vec2f(pixel.xy);
-            const influence = Site.influence.smooth(Site.uv(d.vec2f()), 0);
-            const place = Domain.place(pixel.xy, influence.xy);
-            Site.light.$ = place.z * (1 + influence.z);
-            Site.lift.$ = place.z * influence.w;
-            return draw(place.xy, layout.$.paramValues, layout.$.beforeValues);
+            return draw(place(pixel.xy), layout.$.paramValues, layout.$.beforeValues);
         });
-        const plain: TgpuFragmentFn = tgpu.fragmentFn({ in: { pixel: d.builtin.position }, out: d.vec4f })(({ pixel }) => {
-            'use gpu';
-            Site.position.$ = d.vec2f(pixel.xy);
-            return draw(pixel.xy, layout.$.paramValues, layout.$.beforeValues);
-        });
-        return Stage.fragment(influenced ? answering : plain);
+        return Stage.fragment(main);
     };
     return { params, moves, settles, domain: { ...Domain.params, ...domain }, record: { ...record }, quality, colored, passes: passes.map(({ draw, scale = 1, across = 0, steps = 1, rate = 0, initial = [0, 0, 0, 0], levels = false }) => ({ fragment: print(draw), scale, across, steps, rate, initial, levels })) };
 };
 
 const Program = {
-    plain: <const Params extends Values>(params: Params, passes: readonly Pass<Params>[]) => define<Params, Readonly<Record<never, number>>>({ params, passes, moves: [] }, false, true),
+    plain: <const Params extends Values>(params: Params, passes: readonly Pass<Params>[]) => define<Params, Readonly<Record<never, number>>>({ params, passes, moves: [] }, still, true),
     field: <const Params extends Values, const Each extends Values = Readonly<Record<never, number>>>({
         draw,
         initial = [0, 0],
@@ -83,7 +88,7 @@ const Program = {
                     },
                 ],
             },
-            true,
+            influenced,
             false,
         ),
     color: <const Params extends Values, const Each extends Values = Readonly<Record<never, number>>>({ draw, passes = [], ...setup }: Setup<Params, Each> & { readonly draw: Draw<Params, d.v4f> }) =>
@@ -100,7 +105,7 @@ const Program = {
                     },
                 ],
             },
-            true,
+            influenced,
             true,
         ),
 };

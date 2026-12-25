@@ -57,17 +57,17 @@
         content-visibility: visible;
 
         > * { inset: 0; }
-    }
 
-    [data-effect='shader'] > * > canvas + * { position: absolute; inset: 0; opacity: 0; }
+        > * > canvas {
+            inline-size: 100%;
+            block-size: 100%;
 
-    :where([data-effect='shader'] > * > canvas + * > *) { position: absolute; inline-size: 100%; block-size: 100%; object-fit: cover; }
+            &:not([data-drawn]) { background: var(--shader-fallback, none); }
 
-    [data-effect='shader'] > * > canvas {
-        inline-size: 100%;
-        block-size: 100%;
+            + * { position: absolute; inset: 0; opacity: 0; }
+        }
 
-        &:not([data-drawn]) { background: var(--shader-fallback, none); }
+        :where(& > * > canvas + * > *) { position: absolute; inline-size: 100%; block-size: 100%; object-fit: cover; }
     }
 
     [data-effect='scatter'] > * > * {

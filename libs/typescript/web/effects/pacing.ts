@@ -53,7 +53,11 @@ const ratios = Effect.map(HtmlSubscription.MediaQueries, ({ listen }) => {
 const Pacing = {
     Tiers,
 
-    whileSeen: Effect.fnUntraced(function* <Scene extends { readonly margin: string }, A, E, R>(element: Element, scenes: Stream.Stream<Scene>, play: (scene: Scene, box: { readonly width: number; readonly height: number; readonly ratio: number }, tier: Tier, slow: Effect.Effect<void>) => Stream.Stream<A, E, R>) {
+    whileSeen: Effect.fnUntraced(function* <Scene extends { readonly margin: string }, A, E, R>(
+        element: Element,
+        scenes: Stream.Stream<Scene>,
+        play: (scene: Scene, box: { readonly width: number; readonly height: number; readonly ratio: number }, tier: Tier & { readonly slow: Effect.Effect<void> }) => Stream.Stream<A, E, R>,
+    ) {
         const tiers = yield* Tiers;
         const own = yield* SubscriptionRef.make({ level: 0, falls: 0 });
         const slow = SubscriptionRef.update(own, ({ level, falls }) => ({ level: Math.min(level + 1, Pressure.literals.length - 1), falls: falls + 1 }));
@@ -74,7 +78,7 @@ const Pacing = {
             ),
             chosen,
             ratios,
-        ).pipe(Stream.switchMap(([scene, box, seen, tier, ratio]) => (seen && box.width > 0 && box.height > 0 ? play(scene, { ...box, ratio }, tier, slow) : Stream.empty)));
+        ).pipe(Stream.switchMap(([scene, box, seen, tier, ratio]) => (seen && box.width > 0 && box.height > 0 ? play(scene, { ...box, ratio }, { ...tier, slow }) : Stream.empty)));
     }, Stream.unwrap),
 
     restyled: (element: Element) => {
@@ -103,11 +107,12 @@ const Pacing = {
             { bufferSize: 1, strategy: 'sliding' },
         ),
 
-    frames: Effect.fnUntraced(function* <E, R, E2, R2>(rate: number, wakes: Stream.Stream<unknown, E, R>, draw: (time: number, delta: number) => Effect.Effect<boolean, E2, R2>) {
+    frames: Effect.fnUntraced(function* <E, R, E2, R2>({ rate, slow }: { readonly rate: number; readonly slow: Effect.Effect<void> }, wakes: Stream.Stream<unknown, E, R>, draw: (time: number, delta: number) => Effect.Effect<{ readonly works: boolean; readonly behind: boolean }, E2, R2>) {
         const { listen } = yield* HtmlSubscription.AnimationFrames;
         const due = yield* Latch.make(true);
         const rested = { seen: Option.none<number>(), drawn: Option.none<number>(), pace: Number.POSITIVE_INFINITY };
         const held = yield* Ref.make(rested);
+        const late = yield* Ref.make(0);
         const frame = Effect.callback<number>((resume) => {
             const stop = listen((time) => {
                 stop();
@@ -117,7 +122,11 @@ const Pacing = {
         });
         const drawn = Effect.fnUntraced(function* (time: number, gap: number, pace: number) {
             yield* due.close;
-            const works = yield* draw(time, rate > 0 && Number.isFinite(gap) ? Math.min(gap, 2 * pace) / 1000 : 0);
+            const delta = rate > 0 && Number.isFinite(gap) ? Math.min(gap, 2 * pace) / 1000 : 0;
+            const [spent, { works, behind }] = yield* Effect.timed(draw(time, delta));
+            const missed = Number(behind || Duration.toSeconds(spent) * 2 > delta);
+            const share = yield* Ref.updateAndGet(late, (before) => before + (missed - before) * Math.min(delta, 1));
+            yield* share > 0.5 ? Effect.andThen(Ref.set(late, 0), slow) : Effect.void;
             const goes = works && rate > 0;
             yield* Ref.set(held, goes ? { seen: Option.some(time), drawn: Option.some(time), pace: gap } : rested);
             yield* goes ? due.open : Effect.void;
