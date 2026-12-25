@@ -10,6 +10,7 @@
         "@effect/vitest": "catalog:",
         "@rasm/testing": "workspace:*",
         "@rasm/web-motion": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:",

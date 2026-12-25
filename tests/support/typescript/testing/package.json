@@ -26,6 +26,7 @@
         "./web/count-layouts": "./web/count-layouts.ts",
         "./web/device-input": "./web/device-input.ts",
         "./web/emulate-media": "./web/emulate-media.ts",
+        "./web/named-states": "./web/named-states.ts",
         "./web/open-case": "./web/open-case.ts",
         "./web/pixels-of": "./web/pixels-of.ts",
         "./web/scan-accessibility": "./web/scan-accessibility.ts",

@@ -159,20 +159,22 @@ Each check compiles the files one project owns under each runtime listing them:
 - Something other than the code under test reads each result (`qpdf`, a browser's layout, a second engine)
 - Steps hold numbers that wrap around what exists (`page % pages.length`), so every drawn order runs
 - Breaks seeded in the code show whether the steps reach it, and a break that stays green names a step the case lacks
+- `documents/pdf/document.test.ts` holds the example below over five kinds of file, with reopening, arranging and naming as further steps
 
 ```ts
-const Step = Schema.TaggedUnion({ Turn: { page: Schema.Natural }, Save: { mode: Schema.Literals(['Full', 'Incremental']) } });
+const Step = Schema.TaggedUnion({ Turn: { page: Schema.Natural }, Write: { member: Schema.Literals(['bytes', 'save']) } });
 
 it.effect.prop(
-    'writes the pages a plain list holds after any edits and saves',
+    'writes the pages a plain list holds after any edits and writes',
     { steps: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 8 }) },
     Effect.fnUntraced(function* ({ steps }) {
-        const document = yield* Document.open(yield* samplePdf({}, {}, {}));
-        yield* Effect.reduce([...steps, Step.cases.Save.make({ mode: 'Full' })], () => [0, 0, 0], (turns, step) =>
+        const document = yield* samplePdf({}, {}, {});
+        const turnPage = (page: number) => Effect.scoped(Effect.flatMap(document.page(page), (opened) => opened.rotate(90)));
+        yield* Effect.reduce([...steps, Step.cases.Write.make({ member: 'bytes' })], () => [0, 0, 0], (turns, step) =>
             Step.match(step, {
-                Turn: ({ page }) => Effect.as(Assembly.rotate(document, [page % 3], 90), turns.map((turn, at) => (at === page % 3 ? (turn + 90) % 360 : turn))),
-                Save: Effect.fnUntraced(function* ({ mode }) {
-                    const read = yield* qpdf(yield* Document.save(document, Document.WriteOptions.cases[mode].make({})));
+                Turn: ({ page }) => Effect.as(turnPage(page % 3), turns.map((turn, at) => (at === page % 3 ? (turn + 90) % 360 : turn))),
+                Write: Effect.fnUntraced(function* ({ member }) {
+                    const read = yield* qpdf(yield* member === 'bytes' ? document.bytes : document.save());
                     assert.deepStrictEqual([0, 1, 2].map((page) => read('pages', page, 'object', '/Rotate') ?? 0), turns);
                     return turns;
                 }),
@@ -186,8 +188,11 @@ it.effect.prop(
 - Browser suites run in Chromium, Firefox and WebKit, and a file naming engines (`<module>.chromium.webkit.browser.test.ts`) runs in those alone
 - WebKit on Linux names itself a Mac in its user agent, so pages expect Meta there while `ControlOrMeta` presses Control
 - Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`
+- Packages with named states run `NamedStates.faults(state)` over all of them in one suite, as `web/motion/named-states.chromium.browser.test.ts` does
+- It presses each button and answers what blocks a person, lays out each frame, travels under reduced motion or leaves a listener behind
 - `openCase(state)` mounts a named state and drives it by pointer, keys, focus and its outputs
 - `DeviceInput` sends touch, dropped files, input methods and keys of other layouts to Chromium alone, so its cases sit in a file naming it
+- Firefox can refuse full screen while other pages run beside a case, so cases read `document.fullscreenElement` and compare with that answer
 - `emulateMedia` sets color scheme, reduced motion, contrast or forced colors until its scope ends, then gives an outer scope its values back
 - It goes on once the page has heard the change, and fails where an engine keeps its answer
 - `animationsOf(root).seek` pauses what moves under an element at `{ progress: 0.5 }` or `{ elapsed: '120 millis' }`, and fails where nothing moves
