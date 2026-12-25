@@ -1,28 +1,21 @@
 internal import Concurrency
 public import Desktop
 public import Foundation
-public import Host
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public enum SurfaceMonitoringFailure: Error {
-    case session(DesktopError)
-    case power(HostError)
-}
 
 struct SurfaceSleepState: Equatable, Sendable {
     static let awake = Self()
 
     var session: LoginSession.Availability = .available
-    var isSystemSleeping = false
     var isWindowOccluded = false
     var isWindowMiniaturized = false
     var requestedThrottleHz: Int?
 
     var activity: RenderActivity {
         switch session {
-        case .available where !isSystemSleeping && !isWindowOccluded && !isWindowMiniaturized: requestedThrottleHz.flatMap { $0 > 0 ? .throttled(hz: $0) : nil } ?? .active
+        case .available where !isWindowOccluded && !isWindowMiniaturized: requestedThrottleHz.flatMap { $0 > 0 ? .throttled(hz: $0) : nil } ?? .active
         default: .paused
         }
     }
@@ -37,7 +30,7 @@ struct SurfaceSleepState: Equatable, Sendable {
         }
     }
 
-    @ObservationIgnored var onFailure: (@MainActor (SurfaceMonitoringFailure) -> Void)?
+    @ObservationIgnored var onFailure: (@MainActor (DesktopError) -> Void)?
 
     @ObservationIgnored private var broadcast = Broadcast<RenderActivity>()
     private var monitorTask: Task<Void, Never>?
@@ -55,33 +48,9 @@ struct SurfaceSleepState: Equatable, Sendable {
         monitorTask =
             monitorTask
             ?? Task { @MainActor [weak self] in
-                await withDiscardingTaskGroup { group in
-                    group.addTask { [weak self] in
-                        do throws(DesktopError) { try await LoginSession.changes().forEach { session in await self?.setSession(session.availability) } } catch { await self?.report(.session(error)) }
-                    }
-                    group.addTask { [weak self] in
-                        do throws(HostError) {
-                            try await SystemSleep.powerChanges().forEach { outcome in
-                                switch outcome {
-                                case .success(let change): await self?.applyPowerChange(change)
-                                case .failure(let error): await self?.report(.power(error))
-                                }
-                            }
-                        } catch { await self?.report(.power(error)) }
-                    }
-                }
+                do throws(DesktopError) { try await LoginSession.changes().forEach { session in self?.setSession(session.availability) } } catch { self?.onFailure?(error) }
             }
     }
-
-    private func applyPowerChange(_ change: SystemSleep.PowerChange) {
-        switch Task.isCancelled ? nil as SystemSleep.PowerChange.Message? : change.message {
-        case nil, .canSleep?: break
-        case .willSleep?: setSystemSleeping(true)
-        case .willNotSleep?, .willPowerOn?, .hasPoweredOn?: setSystemSleeping(false)
-        }
-    }
-
-    private func report(_ failure: SurfaceMonitoringFailure) { onFailure?(failure) }
 
     func attach(to observer: WindowObserver) {
         applyWindowState(observer.currentState)
@@ -106,8 +75,6 @@ struct SurfaceSleepState: Equatable, Sendable {
 
     func setSession(_ availability: LoginSession.Availability) { updateState { $0.session = availability } }
 
-    func setSystemSleeping(_ isSleeping: Bool) { updateState { $0.isSystemSleeping = isSleeping } }
-
     private func updateState(_ mutate: (inout SurfaceSleepState) -> Void) {
         var next = state
         mutate(&next)
@@ -120,7 +87,6 @@ struct SurfaceSleepState: Equatable, Sendable {
     func stopMonitoring() {
         monitorTask.take()?.cancel()
         observation = nil
-        setSystemSleeping(false)
     }
 
     func performTeardown() {

@@ -110,10 +110,10 @@ struct PanelsTests {
         gate.setSession(.available)
         expectNoDifference(gate.activity, .throttled(hz: 30))
 
-        gate.setSystemSleeping(true)
+        gate.setSession(.displayAsleep)
         expectNoDifference(gate.activity, .paused)
 
-        gate.setSystemSleeping(false)
+        gate.setSession(.available)
         gate.setOccluded(true)
         expectNoDifference(gate.activity, .paused)
 

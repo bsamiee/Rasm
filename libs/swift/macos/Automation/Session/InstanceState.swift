@@ -304,13 +304,13 @@ extension RunningApplication {
         let language: String?
         let launchDate: Date?
         let usage: EncodedResult<ResourceUsage>?
-        let powerAssertions: EncodedResult<[String: [String]]>?
+        let powerAssertions: EncodedResult<[SystemSleep.Assertion.Kind: [String]]>?
         let state: InstanceState
         let listeningPorts: EncodedResult<[in_port_t]>
 
         init(
             _ instance: RunningApplication, state: InstanceState, language: Locale.Language? = nil, usage: Result<ResourceUsage, Errno>? = nil,
-            powerAssertions: Result<[String: [String]], HostError>? = nil, listeningPorts: Result<[in_port_t], Errno>? = nil
+            powerAssertions: Result<[SystemSleep.Assertion.Kind: [String]], HostError>? = nil, listeningPorts: Result<[in_port_t], Errno>? = nil
         ) throws(AutomationError) {
             (url, identifier) =
                 switch (instance.bundleURL, instance.bundleIdentifier) {

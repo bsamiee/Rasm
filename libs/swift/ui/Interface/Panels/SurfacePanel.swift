@@ -180,7 +180,7 @@ private struct SurfacePanelRootView<Content: View>: View {
     public var onClickOutsideTextInput: (@MainActor () -> Void)?
     public var onInteractiveDismissRequest: (@MainActor (DismissReason) -> Void)?
     public var onPinChanged: (@MainActor (Bool) -> Void)?
-    public var onMonitoringFailure: (@MainActor (SurfaceMonitoringFailure) -> Void)? {
+    public var onMonitoringFailure: (@MainActor (DesktopError) -> Void)? {
         get { sleepGate.onFailure }
         set { sleepGate.onFailure = newValue }
     }

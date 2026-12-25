@@ -21,7 +21,7 @@ extension ApplicationSession {
     public struct PerformedAction: Encodable, Sendable {
         public struct Diagnosis: Encodable, Sendable {
             public let usage: EncodedResult<ResourceUsage.Interval>
-            public let powerAssertions: EncodedResult<[String: [String]]>
+            public let powerAssertions: EncodedResult<[SystemSleep.Assertion.Kind: [String]]>
             public let load: EncodedResult<SystemLoad.Interval>
             let faults: EncodedResult<[LogEntry]>
         }
