@@ -14,12 +14,27 @@ import theme from '#/theme.config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, overlay: { webMcp: { dispatch: true } }, workbench: { cases: '/site/**/*.cases.ts', setup: ['virtual:@rasm/web-ui/theme.css', '/site/theme.css'] } });
+const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, fields: ['id'], overlay: { exclude: ['ReceivedUploadEvent'], webMcp: { dispatch: true } }, workbench: { cases: '/site/**/*.cases.ts', setup: ['virtual:@rasm/web-ui/theme.css', '/site/theme.css'] } });
 
 export default defineConfig({
     devtools: { apply: 'serve' },
-    build: { target: 'esnext', sourcemap: true },
-    environments: { client: { build: { rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'effect-ui', test: /[\/\\]node_modules[\/\\]effect[\/\\]dist[\/\\]ui[\/\\]/v, minShareCount: 2 }] } } } } } },
+    build: { target: 'esnext', sourcemap: true, chunkImportMap: true },
+    environments: {
+        client: {
+            build: {
+                rolldownOptions: {
+                    output: {
+                        codeSplitting: {
+                            groups: [
+                                { name: 'effect', tags: ['$initial'], test: /[\/\\]node_modules[\/\\]effect[\/\\]dist[\/\\](?!ui[\/\\])/v },
+                                { name: 'packages', tags: ['$initial'], test: /[\/\\]node_modules[\/\\]/v },
+                            ],
+                        },
+                    },
+                },
+            },
+        },
+    },
     plugins: [
         checks(),
         workspace(),

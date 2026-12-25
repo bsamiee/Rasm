@@ -7,7 +7,7 @@ import { CacheControl } from '@rasm/http/message/cache-control';
 import { App } from '@rasm/web-hosting/app';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
-import { Cause, Duration, Effect, FileSystem, Struct } from 'effect';
+import { Cause, Duration, Effect, FileSystem, Record, Struct } from 'effect';
 import { createBuilder, type InlineConfig } from 'vite';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -86,6 +86,22 @@ it.layer(layer, { excludeTestServices: true })('hostedApp', (methods) => {
             const { cause } = yield* build(App.make({ name: 'drawing', schedules: { poll: '*/10 * * * * *' } }), { compatibilityDate: '2026-11-17' }).pipe(Effect.catchTag('PlatformError', Effect.die), Effect.flip);
             assertInstanceOf(cause, HostingError);
             assert.deepStrictEqual(cause.reason, { _tag: 'Unsupported', fields: ['poll'] });
+        }),
+    );
+
+    methods.effect(
+        'shrinks a Worker and keeps the names its logged stacks show',
+        Effect.fnUntraced(function* () {
+            const server = `export default {
+                fetch: (request) => {
+                    const address = new URL(request.url);
+                    return new Response(address.pathname + address.search);
+                },
+            };`;
+            const { bundleDir, config } = yield* build(App.make({ name: 'drawing' }), { compatibilityDate: '2026-11-17' }, {}, { 'server.js': server });
+            const folder = yield* Effect.fromNullishOr(bundleDir);
+            const modules = yield* FileSystem.FileSystem.use((fs) => Effect.forEach(Record.keys(config.manifest?.modules ?? {}), (name) => fs.readFileString(join(folder, name))));
+            assert.include(modules.join(''), 'address=new URL(request.url)');
         }),
     );
 

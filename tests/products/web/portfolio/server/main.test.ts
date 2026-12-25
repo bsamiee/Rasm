@@ -33,7 +33,11 @@ it.layer(Layer.merge(layerNodeHttp, layer), { excludeTestServices: true, timeout
             const page = yield* client.get('/');
             const html = yield* page.text;
             const nonce = /'nonce-(?<nonce>[^']+)'/v.exec(page.headers['content-security-policy'] ?? '')?.groups?.['nonce'];
-            assert.deepStrictEqual({ status: page.status, state: html.includes(`id="state" nonce="${nonce}"`) }, { status: 200, state: true }, html);
+            const inline = html
+                .matchAll(/<script(?<attributes>[^>]*)>/gv)
+                .flatMap(({ groups: { attributes = '' } = {} }) => (attributes.includes(' src=') ? [] : [{ type: /type="(?<type>[^"]+)"/v.exec(attributes)?.groups?.['type'], allowed: attributes.includes(` nonce="${nonce}"`) }]))
+                .toArray();
+            assert.deepStrictEqual({ status: page.status, inline }, { status: 200, inline: ['importmap', 'application/json'].map((type) => ({ type, allowed: true })) }, html);
             yield* validateHtml(html);
             const script = yield* Effect.fromNullishOr(/<script [^>]*src="(?<src>[^"]+)"/v.exec(html)?.groups?.['src']).pipe(Effect.flatMap((src) => client.get(src)));
             assert.strictEqual(script.status, 200);
