@@ -2,11 +2,9 @@ import { constants, type Dirent } from 'node:fs';
 import { chmod, cp, lstat, readdir } from 'node:fs/promises';
 import { type } from 'node:os';
 import process, { pid } from 'node:process';
-import { workspaceRoot } from '@nx/devkit';
 import { run } from '@rasm/process/child/run';
 import { systemError } from '@rasm/process/posix/errno';
 import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Result, Struct } from 'effect';
-import { workspaceDataDirectory } from 'nx/src/utils/cache-directory';
 import { Runtime } from '#/runtime';
 import { NxWorkspace } from '#/workspace';
 
@@ -37,13 +35,13 @@ const discard = Effect.fnUntraced(function* (folder: string) {
 });
 
 const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare?: (staged: string, to: string) => Effect.Effect<unknown, E, R>) {
-    const [fs, { basename, dirname, join, relative, resolve, resolveWithin }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const [root, fs, { basename, dirname, join, relative, resolve, resolveWithin }] = yield* Effect.all([NxWorkspace.Current, FileSystem.FileSystem, Path.Path]);
     const holds = (outer: string, inner: string) => Option.isSome(resolveWithin(outer, relative(outer, inner)));
     const located = (at: string) => Effect.map(fs.realPath(dirname(resolve(at))), (directory) => ({ directory, at: join(directory, basename(resolve(at))) }));
-    const receiver = Option.filter(NxWorkspace.receiver(workspaceRoot), () => prepare === undefined);
+    const receiver = Option.filter(NxWorkspace.receiver(root), () => prepare === undefined);
     const [fetches, placed] = Array.partition(pairs, ([source, destination]) =>
         Option.all({ caller: receiver, from: Option.fromUndefinedOr(source) }).pipe(
-            Option.filter(({ from }) => holds(workspaceRoot, from) && !holds(workspaceRoot, destination)),
+            Option.filter(({ from }) => holds(root, from) && !holds(root, destination)),
             Option.match({ onNone: () => Result.fail([source, destination] as const), onSome: ({ caller, from }) => Result.succeed(caller.fetch(resolve(from), resolve(destination))) }),
         ),
     );
@@ -86,7 +84,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         }),
         { concurrency: 'unbounded' },
     );
-    yield* Runtime.hold(join(workspaceDataDirectory, 'install.lock'));
+    yield* Runtime.hold(NxWorkspace.dataDirectory(root, 'install.lock'));
     yield* Effect.forEach(
         staged,
         Effect.fnUntraced(function* ({ at, folder, artifact, previous, made }) {

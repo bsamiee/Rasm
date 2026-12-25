@@ -123,7 +123,10 @@ const executor = Object.assign(
                     return ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(Struct.get('file'));
                 }),
             );
-            yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs, launch, host: host(root, project.data.targets?.[target]?.metadata), parallel: NxWorkspace.parallel() }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner)), Console.log);
+            yield* Pull.catchDone(
+                operate(decoded, { ...context, project, files, sources, outputs, launch, host: host(root, project.data.targets?.[target]?.metadata), parallel: NxWorkspace.parallel() }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Effect.provideService(NxWorkspace.Current, root)),
+                Console.log,
+            );
             return { success: true };
         });
         return Object.assign(
@@ -166,7 +169,7 @@ const executor = Object.assign(
                                 Array.match({
                                     onEmpty: () => Stream.empty,
                                     onNonEmpty: (tasks) => {
-                                        const results = body(tasks, { ...context, parallel: NxWorkspace.parallel() });
+                                        const results = body(tasks, { ...context, parallel: NxWorkspace.parallel() }).pipe(Stream.provideService(NxWorkspace.Current, context.root));
                                         return Predicate.isTupleOf(tasks, 1) ? Stream.provideService(results, ChildProcessSpawner.ChildProcessSpawner, tasks[0].launch.spawner) : results;
                                     },
                                 }),
