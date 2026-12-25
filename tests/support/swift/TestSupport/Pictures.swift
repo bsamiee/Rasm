@@ -1,6 +1,7 @@
 internal import CoreGraphics
 public import Fixtures
 public import Testing
+internal import _Testing_CoreGraphics
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
