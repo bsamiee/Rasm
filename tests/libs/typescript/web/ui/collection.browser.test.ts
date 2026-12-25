@@ -4,7 +4,7 @@ import { assert, expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
-import { page } from 'vitest/browser';
+import { type Locator, page } from 'vitest/browser';
 import { CollectionCases } from '#/collection.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -21,7 +21,7 @@ const expectItems = (container: Element, expected: readonly string[]) => Effect.
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each([['selectable'], ['clickable'], ['linked'], ['plain'], ['grouped'], ['board'], ['table'], ['groupedTable'], ['tree'], ['persian'], ['empty']] as const)(
+it.effect.each([['selectable'], ['clickable'], ['linked'], ['plain'], ['grouped'], ['board'], ['table'], ['groupedTable'], ['tree'], ['persian'], ['movable'], ['movableBoard'], ['movableTree'], ['empty']] as const)(
     'reads well to a screen reader: %s',
     Effect.fnUntraced(function* ([state]) {
         const { container } = yield* openCase(CollectionCases[state]);
@@ -187,5 +187,136 @@ it.effect(
         yield* press('Columns');
         yield* Effect.promise(() => page.getByRole('checkbox', { name: 'Status' }).click());
         yield* Effect.promise(() => expect.poll(headings).toStrictEqual(['Id', 'Total', 'Customer', 'Status']));
+    }),
+);
+
+it.live(
+    'moves a row by keys from its handle, and says where it is on the way',
+    Effect.fnUntraced(function* () {
+        const { container, keys } = yield* openCase(CollectionCases.movable);
+        const handle = page.getByRole('button', { name: 'Move Ann' });
+        const hears = (text: string) => Effect.promise(() => expect.poll(() => [...container.querySelectorAll(`[role='status']`)].map(({ textContent }) => textContent).join(' ')).toContain(text));
+        yield* Effect.sync(() => {
+            const element = handle.element();
+            assert.instanceOf(element, HTMLElement);
+            element.focus();
+        });
+        yield* keys('{Enter}');
+        yield* hears('Ann picked up, position 1 of 4.');
+        yield* keys('{ArrowDown}{ArrowDown}');
+        yield* hears('Ann moved to position 3 of 4.');
+        yield* keys('{Enter}');
+        yield* expectItems(container, ['Bo', 'Cy 10', 'Ann', 'Cy 9']);
+        yield* expectLog('a to , before d');
+        yield* Effect.promise(() => expect.element(handle).toHaveFocus());
+        yield* keys('{Enter}{ArrowUp}{Escape}');
+        yield* hears('Ann move canceled.');
+        yield* expectItems(container, ['Bo', 'Cy 10', 'Ann', 'Cy 9']);
+    }),
+);
+
+it.effect(
+    'moves the chosen rows as one block without a drag, and not while a search hides rows',
+    Effect.fnUntraced(function* () {
+        const { container, keys } = yield* openCase(CollectionCases.movable);
+        const press = (role: 'button' | 'checkbox', name: string) => Effect.promise(() => page.getByRole(role, { name }).click());
+        yield* press('checkbox', 'Select Ann');
+        yield* press('checkbox', 'Select Cy 10');
+        yield* press('button', 'Move later');
+        yield* expectItems(container, ['Bo', 'Ann', 'Cy 10', 'Cy 9']);
+        yield* Effect.promise(() => page.getByRole('combobox', { name: 'Move to position' }).selectOptions('3 of 3'));
+        yield* expectItems(container, ['Bo', 'Cy 9', 'Ann', 'Cy 10']);
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Move later' })).toBeDisabled());
+        yield* Effect.promise(() => page.getByRole('searchbox').click());
+        yield* keys('cy');
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Move earlier' })).not.toBeInTheDocument());
+    }),
+);
+
+it.effect(
+    'moves a card to another column by keys, past one that refuses it',
+    Effect.fnUntraced(function* () {
+        const { container, keys } = yield* openCase(CollectionCases.movableBoard);
+        const focus = (name: string) =>
+            Effect.sync(() => {
+                const element = page.getByRole('button', { name: `Move ${name}` }).element();
+                assert.instanceOf(element, HTMLElement);
+                element.focus();
+            });
+        const counts = () => [...container.querySelectorAll(`[part~='Collection-count']`)].map(({ textContent }) => textContent);
+        yield* focus('Ann');
+        yield* keys('{Enter}{ArrowRight}{Enter}');
+        yield* Effect.promise(() => expect.poll(counts).toStrictEqual(['2 of 3', '2 of 3', '0 of 3']));
+        yield* focus('Cy 9');
+        yield* keys('{Enter}{ArrowRight}{ArrowRight}{Enter}');
+        yield* Effect.promise(() => expect.poll(counts).toStrictEqual(['1 of 3', '2 of 3', '1 of 3']));
+    }),
+);
+
+it.effect(
+    'moves a branch among its neighbors with what it holds',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(CollectionCases.movableTree);
+        yield* Effect.promise(() => page.getByRole('checkbox', { name: 'Select Upper floors' }).click());
+        yield* Effect.promise(() => page.getByRole('button', { name: 'Move earlier' }).click());
+        yield* expectItems(container, ['Plans', 'Upper floors', 'First floor', 'Ground floor', 'Notes']);
+    }),
+);
+
+it.live(
+    'drags a row to its new place by pointer',
+    Effect.fnUntraced(function* () {
+        const { container, point } = yield* openCase(CollectionCases.movable);
+        const middle = (name: string, down = 0) => {
+            const { left, top, width, height } = row(name).element().getBoundingClientRect();
+            return { coords: { x: left + width / 2, y: top + height / 2 + down } };
+        };
+        yield* Effect.addFinalizer(() => point({ keys: '[/MouseLeft]' }));
+        yield* point({ ...middle('Ann'), keys: '[MouseLeft>]' });
+        yield* point(middle('Ann', 12));
+        yield* point(middle('Cy 10', 2));
+        yield* point(middle('Cy 10', 4));
+        yield* point({ keys: '[/MouseLeft]' });
+        yield* expectItems(container, ['Bo', 'Cy 10', 'Ann', 'Cy 9']);
+    }),
+);
+
+it.effect(
+    'shows a row the page makes current, in its closed branch too, and leaves focus in the search field',
+    Effect.fnUntraced(function* () {
+        const { container, focused } = yield* openCase(CollectionCases.sought);
+        const search = page.getByRole('searchbox');
+        yield* Effect.promise(() => search.click());
+        yield* Effect.promise(() =>
+            page
+                .getByRole('button', { name: 'Show first floor' })
+                .element()
+                .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+                ? Promise.resolve()
+                : Promise.reject(new Error('click was refused')),
+        );
+        yield* expectItems(container, ['Plans', 'Ground floor', 'Upper floors', 'First floor', 'Notes']);
+        yield* Effect.promise(() => expect.element(page.getByRole('row', { name: 'First floor' })).toHaveAttribute('aria-current', 'true'));
+        yield* focused(search);
+    }),
+);
+
+it.live(
+    'tells why a column refuses a card held over it, and leaves the card where it was',
+    Effect.fnUntraced(function* () {
+        const { container, point } = yield* openCase(CollectionCases.movableBoard);
+        const middle = (locator: Locator, down = 0) => {
+            const { left, top, width, height } = locator.element().getBoundingClientRect();
+            return { coords: { x: left + width / 2, y: top + height / 2 + down } };
+        };
+        const refunded = page.getByRole('rowgroup', { name: 'Refunded' });
+        yield* Effect.addFinalizer(() => point({ keys: '[/MouseLeft]' }));
+        yield* point({ ...middle(row('Ann')), keys: '[MouseLeft>]' });
+        yield* point(middle(row('Ann'), 12));
+        yield* point(middle(refunded, 2));
+        yield* point(middle(refunded, 4));
+        yield* Effect.promise(() => expect.poll(() => [...container.querySelectorAll(`[role='status']`)].map(({ textContent }) => textContent).join(' ')).toContain('Ann keeps her order'));
+        yield* point({ keys: '[/MouseLeft]' });
+        yield* expectItems(container, ['Ann', 'Cy 10', 'Cy 9', 'Bo']);
     }),
 );
