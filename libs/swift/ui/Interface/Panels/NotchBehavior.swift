@@ -14,23 +14,46 @@ public enum NotchCompanionSlot: Hashable, Sendable {
 
 private struct NotchSlotKey: LayoutValueKey { static let defaultValue: NotchCompanionSlot = .body }
 
+enum NotchArrangement: Equatable, Sendable {
+    case split
+    case gathered(NotchCompanionSlot)
+
+    init(leading: CGFloat, trailing: CGFloat, before: CGFloat, after: CGFloat) {
+        self =
+            switch (leading <= before && trailing <= after, leading + trailing <= after, leading + trailing <= before) {
+            case (true, _, _), (false, false, false): .split
+            case (false, true, _): .gathered(.trailing)
+            case (false, false, true): .gathered(.leading)
+            }
+    }
+}
+
 struct NotchCompanionLayerLayout: Layout {
     let geometry: NotchGeometry
     let notchOffset: CGFloat
     let flare: CGFloat
     let spacing: CGFloat
 
-    private func freeWidth(beside slot: NotchCompanionSlot, in direction: LayoutDirection) -> CGFloat {
-        (slot == .leading) == (direction == .leftToRight) ? geometry.leftWingWidth : geometry.rightWingWidth
+    private func freeWidths(in direction: LayoutDirection) -> (before: CGFloat, after: CGFloat) {
+        direction == .rightToLeft ? (geometry.rightWingWidth, geometry.leftWingWidth) : (geometry.leftWingWidth, geometry.rightWingWidth)
+    }
+
+    private func widths(of subviews: Subviews) -> (leading: CGFloat, trailing: CGFloat) {
+        func width(of slot: NotchCompanionSlot) -> CGFloat { subviews.lazy.filter { $0[NotchSlotKey.self] == slot }.map { $0.sizeThatFits(.unspecified).width + spacing }.max() ?? 0 }
+        return (width(of: .leading), width(of: .trailing))
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
-        let wings = subviews.lazy.filter { $0[NotchSlotKey.self] != .body }
         let bodies = subviews.lazy.filter { $0[NotchSlotKey.self] == .body }
         let width =
             proposal.width.flatMap { $0.isFinite ? $0 : nil }
             ?? {
-                let wing = wings.map { wing in min(freeWidth(beside: wing[NotchSlotKey.self], in: subviews.layoutDirection), wing.sizeThatFits(.unspecified).width + spacing) }.max() ?? 0
+                let (parts, free) = (widths(of: subviews), freeWidths(in: subviews.layoutDirection))
+                let wing: CGFloat =
+                    switch NotchArrangement(leading: parts.leading, trailing: parts.trailing, before: free.before, after: free.after) {
+                    case .split: max(min(parts.leading, free.before), min(parts.trailing, free.after))
+                    case .gathered: parts.leading + parts.trailing
+                    }
                 let body = bodies.map { body in body.sizeThatFits(.unspecified).width }.max() ?? 0
                 return max(geometry.notchWidth + 2 * wing, body) + 2 * flare
             }()
@@ -43,20 +66,25 @@ struct NotchCompanionLayerLayout: Layout {
         let room = bounds.insetBy(dx: min(flare, bounds.width * 0.5), dy: 0)
         let center = bounds.midX + (subviews.layoutDirection == .rightToLeft ? -notchOffset : notchOffset)
         let (start, end) = (center - geometry.notchWidth * 0.5, center + geometry.notchWidth * 0.5)
-        let height = geometry.menuBarHeight
+        let (parts, free) = (widths(of: subviews), freeWidths(in: subviews.layoutDirection))
+        let (before, after) = (max(0, min(start - room.minX, free.before)), max(0, min(room.maxX - end, free.after)))
+        let places: (leading: (x: CGFloat, width: CGFloat), trailing: (x: CGFloat, width: CGFloat)) =
+            switch NotchArrangement(leading: parts.leading, trailing: parts.trailing, before: before.rounded(.up), after: after.rounded(.up)) {
+            case .split: ((start - before, before - spacing), (end + spacing, after - spacing))
+            case .gathered(.leading): ((start - parts.trailing - parts.leading, parts.leading - spacing), (start - parts.trailing, parts.trailing - spacing))
+            case .gathered: ((end + spacing, parts.leading - spacing), (end + parts.leading + spacing, parts.trailing - spacing))
+            }
+        let bar = geometry.menuBarHeight
+        func place(_ subview: LayoutSubview, at place: (x: CGFloat, width: CGFloat)) {
+            let width = max(0, place.width)
+            subview.place(at: CGPoint(x: place.x + width * 0.5, y: bounds.minY + bar * 0.5), anchor: .center, proposal: ProposedViewSize(width: width, height: bar))
+        }
         subviews.forEach { subview in
-            let slot = subview[NotchSlotKey.self]
-            let limit = freeWidth(beside: slot, in: subviews.layoutDirection)
-            switch slot {
-            case .leading:
-                let width = max(0, min(start - room.minX, limit) - spacing)
-                subview.place(at: CGPoint(x: start - spacing - width * 0.5, y: bounds.minY + height * 0.5), anchor: .center, proposal: ProposedViewSize(width: width, height: height))
-            case .trailing:
-                let width = max(0, min(room.maxX - end, limit) - spacing)
-                subview.place(at: CGPoint(x: end + spacing + width * 0.5, y: bounds.minY + height * 0.5), anchor: .center, proposal: ProposedViewSize(width: width, height: height))
+            switch subview[NotchSlotKey.self] {
+            case .leading: place(subview, at: places.leading)
+            case .trailing: place(subview, at: places.trailing)
             case .body:
-                subview.place(
-                    at: CGPoint(x: bounds.midX, y: bounds.minY + height + spacing), anchor: .top, proposal: ProposedViewSize(width: room.width, height: max(0, bounds.height - height - spacing)))
+                subview.place(at: CGPoint(x: bounds.midX, y: bounds.minY + bar + spacing), anchor: .top, proposal: ProposedViewSize(width: room.width, height: max(0, bounds.height - bar - spacing)))
             }
         }
     }

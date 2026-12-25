@@ -49,3 +49,10 @@ private func notch(_ events: NotchHover.Event..., in region: CGRect = open) -> N
     #expect(notch(hold, pointer).acceptsPress(at: time, after: .milliseconds(400)))
     #expect(notch(.opened).acceptsPress(at: time, after: .milliseconds(400)))
 }
+
+@Test(
+    arguments: [(40, 60, 100, 100, .split), (120, 60, 100, 200, .gathered(.trailing)), (60, 120, 200, 100, .gathered(.leading)), (120, 60, 100, 100, .split), (0, 0, 0, 0, .split)]
+        as [(CGFloat, CGFloat, CGFloat, CGFloat, NotchArrangement)]) func partsOfAStripMoveToTheSideThatHoldsThemBoth(
+        leading: CGFloat, trailing: CGFloat, before: CGFloat, after: CGFloat, arrangement: NotchArrangement
+    )
+{ #expect(NotchArrangement(leading: leading, trailing: trailing, before: before, after: after) == arrangement) }
