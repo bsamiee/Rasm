@@ -9,6 +9,7 @@
         "@rasm/iconography": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/typography": "workspace:*",
+        "@rasm/web-interaction": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "axe-core": "catalog:",

@@ -3144,6 +3144,9 @@ importers:
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../graphics/iconography
+      '@rasm/web-interaction':
+        specifier: workspace:*
+        version: link:../interaction
       '@rasm/web-motion':
         specifier: workspace:*
         version: link:../motion
@@ -6590,6 +6593,9 @@ importers:
       '@rasm/typography':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/typography/typesetting
+      '@rasm/web-interaction':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/web/interaction
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/web/ui

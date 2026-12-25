@@ -79,3 +79,24 @@ it.effect(
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Previous items' })).toBeEnabled());
     }),
 );
+
+it.effect(
+    'selects the tab under a pointer that travels, and none that a key slides under one at rest',
+    Effect.fnUntraced(function* () {
+        yield* Effect.promise(() => page.viewport(1024, 720));
+        const container = yield* attachElement('main');
+        yield* BrowserHost.mountEffect(OpenTabs, { locale: 'en', orientation: 'horizontal' }, container, { head: false });
+        const chosen = (id: string) => Effect.promise(() => expect.element(tab(id)).toHaveAttribute('aria-selected', 'true'));
+        yield* Effect.promise(() => userEvent.click(tab('A')));
+        yield* chosen('A');
+        const { left, top } = tab('C').element().getBoundingClientRect();
+        yield* Effect.promise(() => userEvent.pointer([{ coords: { x: left + 20, y: top + 10 } }, { coords: { x: left + 24, y: top + 10 } }]));
+        yield* chosen('C');
+        yield* Effect.promise(() => userEvent.keyboard('{Home}{ArrowRight}'));
+        yield* chosen('B');
+        yield* Effect.promise(() => userEvent.pointer({ coords: { x: left + 25, y: top + 10 } }));
+        yield* chosen('B');
+        yield* Effect.promise(() => userEvent.pointer({ coords: { x: left + 40, y: top + 10 } }));
+        yield* chosen('C');
+    }),
+);
