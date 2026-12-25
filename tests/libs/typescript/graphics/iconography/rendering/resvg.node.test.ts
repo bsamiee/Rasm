@@ -27,6 +27,7 @@ const Offset = Schema.Int.check(Schema.isBetween({ minimum: -100, maximum: 100 }
 const INK = [0x11, 0x22, 0x33, 0xff];
 const WHITE = [0xff, 0xff, 0xff, 0xff];
 const CLEAR = [0, 0, 0, 0];
+const PICTURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
 const ROUNDINGS = 6;
 const half = iconOf('<rect width="12" height="24" fill="currentColor"/>');
 
@@ -43,6 +44,21 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
             const { roundoff } = yield* (yield* Renderer).ink(icon);
             const slack = ROUNDINGS * roundoff * Math.max(1, width / scale, height / 24);
             Struct.keys(stated).forEach((key) => assert.approximately(measured[key], stated[key], slack, key));
+        }),
+    );
+
+    suite.effect(
+        'balances a picture beside a shape by the box of each',
+        Effect.fnUntraced(function* () {
+            const ink = yield* (yield* Renderer).ink(yield* iconOf(`<image x="2" y="4" width="8" height="8" preserveAspectRatio="none" href="${PICTURE}"/><rect x="14" y="4" width="8" height="8"/>`));
+            const { bounds, centroid } = Option.getOrThrow(ink.metrics());
+            assert.deepStrictEqual(
+                [Struct.pick(bounds, ['x', 'y', 'width', 'height']), centroid],
+                [
+                    { x: 2, y: 4, width: 20, height: 8 },
+                    { x: 12, y: 8 },
+                ],
+            );
         }),
     );
 
@@ -107,6 +123,47 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
             const alphasOf = (data: Iterable<number>) => Array.fromIterable(data).filter((_, index) => index % 4 === 3);
             assert.approximately(Number.ReducerMax.combineAll(alphasOf(clear.data)), 0.65 * 0xff, 1);
             assert.deepStrictEqual(Array.dedupe(alphasOf(full.data)), [0xff]);
+        }),
+    );
+
+    suite.effect.each([
+        { drawing: 'a gradient', content: '<defs><linearGradient id="g"><stop stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient></defs><rect width="24" height="24" fill="url(#g)"/>' },
+        { drawing: 'a pattern', content: '<defs><pattern id="g" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="4" fill="#f00"/></pattern></defs><rect width="24" height="24" fill="url(#g)"/>' },
+        { drawing: 'a picture', content: `<image width="24" height="24" href="${PICTURE}"/>` },
+        { drawing: 'a blend of two shapes', content: '<rect width="24" height="24" fill="#0f0"/><rect width="12" height="24" fill="#f00" style="mix-blend-mode:screen"/>' },
+        { drawing: 'a mask', content: '<defs><mask id="m"><rect width="12" height="24" fill="#fff"/></mask></defs><rect width="24" height="24" mask="url(#m)"/>' },
+        { drawing: 'a faded group of shapes that overlap', content: '<g opacity=".5"><rect width="16" height="24" fill="#f00"/><rect x="8" width="16" height="24" fill="#f00"/></g>' },
+        { drawing: 'a faded group of shapes side by side', content: '<g opacity=".5"><rect width="12" height="24" fill="#f00"/><rect x="12" width="12" height="24" fill="#00f"/></g>' },
+        { drawing: 'a faded shape with a stroke over its fill', content: '<rect x="4" y="4" width="16" height="16" stroke="#00f" stroke-width="4" opacity=".5"/>' },
+        { drawing: 'a part over a color of its own', content: '<rect class="accent" width="12" height="24" fill="#339af0"/><g fill="#339af0"><rect class="accent" x="12" width="12" height="24"/></g>' },
+        { drawing: 'a part that holds a shape in the text color', content: '<g class="accent"><rect width="24" height="24" fill="currentColor"/></g>' },
+        { drawing: 'a part that fills a line and strokes a shape', content: '<path class="accent" d="M4 4V20H20" stroke="#0f0" stroke-width="2"/><rect class="line" x="4" y="4" width="8" height="8" fill="none" stroke-width="2"/>' },
+        { drawing: 'two parts on one shape', content: '<rect class="accent faint" width="24" height="24" fill="currentColor"/>' },
+    ])(
+        'draws $drawing alike with and without a fit to pixels its edges lie on',
+        Effect.fnUntraced(function* ({ content }) {
+            const renderer = yield* Renderer;
+            const icon = yield* iconOf(content);
+            const parts = yield* Schema.decodeEffect(IconTheme)({ color: { light: '#112233', dark: '#ffffff' }, parts: { accent: { fill: { light: '#ff0000', dark: '#ffff00' } }, line: { stroke: '#00ff0080' }, faint: { opacity: 0.5 } } });
+            const pixelsOf = Effect.fnUntraced(function* (mode: 'light' | 'dark', snap: { readonly minimum: number } | undefined) {
+                const rendition = { theme: parts, mode, frame: Frame.cases.PixelGrid.make({ width: 24, ...(snap !== undefined && { snap }) }) };
+                const baked = yield* renderer.svg(icon, rendition);
+                const drawn = yield* Effect.all([renderer.bitmap(icon, rendition), renderer.bitmap(IconFamily.of(baked))]);
+                return drawn.map(({ data }) => Uint8Array.from(data).toHex());
+            });
+            const [light, dark] = yield* Effect.all([pixelsOf('light', undefined), pixelsOf('dark', undefined)]);
+            assert.deepStrictEqual(yield* Effect.all([pixelsOf('light', { minimum: 1 }), pixelsOf('dark', { minimum: 1 })]), [light, dark]);
+        }),
+    );
+
+    suite.effect(
+        'follows the page in the color of a part, fitted to pixels or not',
+        Effect.fnUntraced(function* () {
+            const parts = yield* Schema.decodeEffect(IconTheme)({ color: '#112233', parts: { accent: { fill: { light: '#ff0000', dark: '#ffff00' } } } });
+            const drawn = yield* (yield* Renderer).svg(yield* iconOf('<rect class="accent" width="24" height="24" fill="#339af0"/>'), { theme: parts, frame: Frame.cases.PixelGrid.make({ width: 24, snap: { minimum: 1 } }) });
+            const shape = drawn.elements().find(({ localName }) => localName === 'path');
+            const style = drawn.elements().find(({ localName }) => localName === 'style');
+            assert.include(style === undefined ? '' : Xml.text(style), `.${shape?.attributes['class']}{color:light-dark(rgba(255, 0, 0), rgba(255, 255, 0))}`);
         }),
     );
 

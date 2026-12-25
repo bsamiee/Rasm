@@ -4,6 +4,7 @@ import { Transform } from '@rasm/vector/primitives/transform';
 import { Region } from '@rasm/vector/region';
 import { Array, Match, Number, Option, Result, Struct } from 'effect';
 import type { tiny_skia, usvg } from 'resvg-napi';
+import { nodeExtent } from 'resvg-napi/helpers';
 import { IconographyError } from '#/errors';
 import { Ink } from '#/rendering/ink';
 import type { Master } from '#/source/master';
@@ -18,16 +19,16 @@ const ORDER = { fillAndStroke: ['fill', 'stroke'], strokeAndFill: ['stroke', 'fi
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Layers = Result.Result<readonly (typeof Ink.Layer.Type)[], IconographyError>;
-type Scope = { readonly chain: readonly Transform[]; readonly opacity: number; readonly clips: readonly Region[]; readonly surface: 'Fill' | 'Text'; readonly colored: (color: usvg.Color) => typeof Ink.Paint.Type; readonly subject: string };
+type Scope = { readonly chain: readonly Transform[]; readonly opacity: number; readonly clips: readonly Region[]; readonly surface: 'Fill' | 'Text'; readonly colored: (color: usvg.Color) => typeof Ink.Paint.Type; readonly isExact: boolean; readonly subject: string };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inkFromUsvg = (tree: usvg.Tree, master: Master, colored: Scope['colored']): Result.Result<Ink, IconographyError> => {
+const inkFromUsvg = (tree: usvg.Tree, master: Master, { colored, isExact }: Pick<Scope, 'colored' | 'isExact'>): Result.Result<Ink, IconographyError> => {
     using size = tree.size();
     using root = tree.root();
     return master.design({ width: size.width(), height: size.height() }).pipe(
         Result.fromOption(() => IconographyError.of({ _tag: 'Render' }, master.subject)),
-        Result.flatMap((design) => groupLayers(root, { chain: [design], opacity: 1, clips: [], surface: 'Fill', colored, subject: master.subject })),
+        Result.flatMap((design) => groupLayers(root, { chain: [design], opacity: 1, clips: [], surface: 'Fill', colored, isExact, subject: master.subject })),
         Result.map((layers) => Ink.make({ canvas: master.viewBox, layers, tolerance: ARC_TOLERANCE })),
     );
 };
@@ -35,8 +36,9 @@ const inkFromUsvg = (tree: usvg.Tree, master: Master, colored: Scope['colored'])
 const groupLayers = (group: usvg.Group, scope: Scope): Layers => {
     using resources = new DisposableStack();
     const effects = [...Array.fromNullishOr(resources.use(group.mask())).map(() => 'mask'), ...group.filters().map((filter) => resources.adopt('filter', () => filter.dispose()))];
+    const unsupported = (variant: string) => Result.fail(IconographyError.of({ _tag: 'Unsupported', format: 'svg', variant }, scope.subject));
     return Result.gen(function* () {
-        yield* Array.match(effects, { onEmpty: () => Result.void, onNonEmpty: ([variant]) => Result.fail(IconographyError.of({ _tag: 'Unsupported', format: 'svg', variant }, scope.subject)) });
+        yield* Array.match(effects, { onEmpty: () => Result.void, onNonEmpty: ([variant]) => unsupported(variant) });
         const clips = yield* clipsOf(resources.use(group.clipPath()), group, scope);
         const inner = { ...scope, opacity: scope.opacity * group.opacity(), clips: [...scope.clips, ...clips] };
         const layers = group
@@ -47,15 +49,34 @@ const groupLayers = (group: usvg.Group, scope: Scope): Layers => {
                     Match.withReturnType<Layers>(),
                     Match.discriminatorsExhaustive('kind')({
                         group: ({ value }) => groupLayers(value, inner),
-                        image: () => Result.succeed([]),
+                        image: (image) => Result.succeed(pictureLayers(image, inner)),
                         text: ({ value }) => groupLayers(resources.use(value.flattened()), { ...inner, surface: 'Text' }),
                         path: ({ value }) => (value.isVisible() ? pathLayers(value, inner) : Result.succeed([])),
                     }),
                 ),
             );
-        return Array.flatten(yield* Result.all(layers));
+        const drawn = Array.flatten(yield* Result.all(layers));
+        yield* Array.match(scope.isExact ? losses(group, drawn) : [], { onEmpty: () => Result.void, onNonEmpty: ([variant]) => unsupported(variant) });
+        return drawn;
     });
 };
+
+const losses = (group: usvg.Group, layers: readonly (typeof Ink.Layer.Type)[]): readonly string[] => {
+    const regions = group.opacity() < 1 ? layers.map((layer) => Ink.regionOf(layer)) : [];
+    const covered = Region.unionAll(regions).area();
+    const overlap = Number.sumAll(regions.map((region) => region.area())) - covered;
+    return [...(group.blendMode() === 'normal' ? [] : ['blend']), ...layers.flatMap(({ paint }) => (paint._tag === 'Server' ? [paint.kind] : [])), ...(overlap > Path.Tolerance.binary32(covered) ? ['opacity'] : [])];
+};
+
+const pictureLayers = (image: Extract<usvg.Node, { readonly kind: 'image' }>, { chain, clips, opacity }: Scope): readonly (typeof Ink.Layer.Type)[] =>
+    Array.fromNullishOr(nodeExtent(image)).map(({ x, y, width, height }) => {
+        const region = Region.of(placed(Path.fromShape(Path.Shape.cases.Rect.make({ x, y, width, height })), chain));
+        return Ink.Layer.cases.Fill.make({ region: clipped(region, clips), paint: Ink.Paint.cases.Server.make({ kind: 'image' }), opacity });
+    });
+
+const placed = (geometry: Path, chain: readonly Transform[]): Path => geometry.map((point) => chain.reduce((held, matrix) => matrix.apply(held), point));
+
+const clipped = (region: Region, clips: readonly Region[]): Region => Array.match(clips, { onEmpty: () => region, onNonEmpty: (all) => region.combine(all, 'intersection') });
 
 const clipsOf = (clip: usvg.ClipPath | null, owner: usvg.Group, scope: Scope): Result.Result<readonly Region[], IconographyError> => {
     using resources = new DisposableStack();
@@ -64,7 +85,7 @@ const clipsOf = (clip: usvg.ClipPath | null, owner: usvg.Group, scope: Scope): R
         onSome: (held) =>
             Result.gen(function* () {
                 const chain = [transformOf(resources.use(held.transform())), transformOf(resources.use(owner.absTransform())), ...scope.chain];
-                const layers = yield* groupLayers(resources.use(held.root()), { ...scope, chain, opacity: 1, clips: [], surface: 'Fill' });
+                const layers = yield* groupLayers(resources.use(held.root()), { ...scope, chain, opacity: 1, clips: [], surface: 'Fill', isExact: false });
                 return [Region.unionAll(layers.map((layer) => Ink.regionOf(layer))), ...(yield* clipsOf(resources.use(held.clipPath()), owner, scope))];
             }),
     });
@@ -74,9 +95,8 @@ const pathLayers = (path: usvg.Path, scope: Scope): Layers => {
     using resources = new DisposableStack();
     const chain = [transformOf(resources.use(path.absTransform())), ...scope.chain];
     const local = Path.fromCommands(path.data().map(commandOf));
-    const place = (geometry: Path) => geometry.map((point) => chain.reduce((placed, matrix) => matrix.apply(placed), point));
     const painted = ({ paint, opacity }: usvg.Fill | usvg.Stroke) => ({ paint: paint.type === 'color' ? scope.colored(paint.value) : Ink.Paint.cases.Server.make({ kind: resources.adopt(paint.type, () => paint.value.dispose()) }), opacity: opacity * scope.opacity });
-    const surface = (region: Region, style: usvg.Fill | usvg.Stroke) => Ink.Layer.cases[scope.surface].make({ region: Array.match(scope.clips, { onEmpty: () => region, onNonEmpty: (all) => region.combine(all, 'intersection') }), ...painted(style) });
+    const surface = (region: Region, style: usvg.Fill | usvg.Stroke) => Ink.Layer.cases[scope.surface].make({ region: clipped(region, scope.clips), ...painted(style) });
     const uniform = scope.surface === 'Fill' && scope.clips.length === 0 ? Option.all(chain.map(uniformScale)).pipe(Option.map(Number.multiplyAll)) : Option.none();
     const stroked = (style: usvg.Stroke) =>
         Result.map(
@@ -90,10 +110,10 @@ const pathLayers = (path: usvg.Path, scope: Scope): Layers => {
                     pattern: Option.fromNullOr(style.dasharray).pipe(Option.filter(Array.isArrayNonEmpty), Option.match({ onNone: () => Stroke.Dash.cases.Solid.make({}), onSome: (array) => Stroke.Dash.cases.Dashed.make({ array: Array.map(array, Number.multiply(factor)), offset: style.dashoffset * factor }) })),
                 });
                 return Option.match(uniform, {
-                    onSome: () => Ink.Layer.cases.Stroke.make({ path: place(local), stroke: pen, ...painted(style) }),
+                    onSome: () => Ink.Layer.cases.Stroke.make({ path: placed(local, chain), stroke: pen, ...painted(style) }),
                     onNone: () => {
                         const outline = pen.outline(local);
-                        return surface(Region.of(place(outline.path), outline.fillRule), style);
+                        return surface(Region.of(placed(outline.path, chain), outline.fillRule), style);
                     },
                 });
             },
@@ -101,7 +121,7 @@ const pathLayers = (path: usvg.Path, scope: Scope): Layers => {
     return Option.fromNullOr(resources.use(path.stroke())).pipe(
         Result.transposeMapOption(stroked),
         Result.map((stroke) => {
-            const layers = { stroke, fill: Option.map(Option.fromNullOr(resources.use(path.fill())), (style) => surface(Region.of(place(local), FILL_RULES[style.rule]), style)) };
+            const layers = { stroke, fill: Option.map(Option.fromNullOr(resources.use(path.fill())), (style) => surface(Region.of(placed(local, chain), FILL_RULES[style.rule]), style)) };
             return ORDER[path.paintOrder()].flatMap((role) => Option.toArray(layers[role]));
         }),
     );

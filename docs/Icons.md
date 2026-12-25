@@ -26,7 +26,7 @@ Builds derive every host form from masters into build output, and no painted or 
 - Themes hold a light and a dark color per paint, `mode` draws one of them, and an SVG drawn without a mode follows the page
 - `Renderer.driver` turns any program's own drawing functions into a `Renderer`, as `resvg-napi/helpers` in a browser, which no package here builds
 - Programs drawing icons depend on `resvg-napi`, and those writing icon fonts on `opentype.js`
-- Frames with `snap` fit strokes and edges to whole pixels
+- Frames with `snap` fit strokes and edges to whole pixels, and draw a master as it is where it holds a gradient, picture, mask, blend or faded shapes that overlap
 - `opacity` of a rendition fades a drawing as a whole, where an alpha in its color counts twice wherever two shapes overlap
 - `Ico.render` and `Icns.render` draw each size a container holds, and `iconFont` writes one font with a palette per mode
 - `SpriteSheet.create` writes one symbol per icon, its ids renamed and its styles in an `@scope` of that symbol

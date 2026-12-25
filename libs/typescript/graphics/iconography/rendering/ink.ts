@@ -12,7 +12,7 @@ import { IconTheme } from '#/rendering/theme';
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
-const Paint = Schema.TaggedUnion({ Current: {}, Part: { name: IconTheme.PartName }, Fixed: { color: Color }, Server: { kind: Schema.Literals(['linearGradient', 'radialGradient', 'pattern']) } });
+const Paint = Schema.TaggedUnion({ Current: {}, Part: { name: IconTheme.PartName }, Fixed: { color: Color }, Server: { kind: Schema.Literals(['linearGradient', 'radialGradient', 'pattern', 'image']) } });
 
 const Layer = Schema.TaggedUnion({ Fill: { region: Region, paint: Paint, opacity: Unit }, Stroke: { path: Path, stroke: Stroke, paint: Paint, opacity: Unit }, Text: { region: Region, paint: Paint, opacity: Unit } });
 
