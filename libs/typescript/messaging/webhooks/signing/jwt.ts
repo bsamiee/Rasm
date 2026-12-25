@@ -78,21 +78,21 @@ class JwtScheme extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const loadSecret = (secret: Redacted.Redacted<string>) => Jwk.importSecret(Redacted.make({ kty: 'oct', k: Base64Url.encode(Redacted.value(secret)) } as const), 'HS256').pipe(Effect.mapError((cause) => SigningKey.invalid('expected secret of at least 32 bytes', cause)));
+const loadSecret = (secret: Redacted.Redacted<string>) => Jwk.importSecret(Redacted.make({ kty: 'oct', k: Base64Url.encode(Redacted.value(secret)) } as const), 'HS256').pipe(Effect.mapError((cause) => SigningKey.invalidKeyError('expected secret of at least 32 bytes', cause)));
 
 const loadSigningKey = (secret: KeySource): Effect.Effect<Jwk.SigningKey, CryptoError.CryptoError> =>
     Match.value(secret).pipe(
         Match.withReturnType<Effect.Effect<Jwk.SigningKey, CryptoError.CryptoError>>(),
         Match.when(Redacted.isRedacted, loadSecret),
         Match.tag('PrivateKey', (key) => Effect.succeed(key)),
-        Match.orElse(() => Effect.fail(SigningKey.invalid('expected shared secret or private key, received public keys'))),
+        Match.orElse(() => Effect.fail(SigningKey.invalidKeyError('expected shared secret or private key, received public keys'))),
     );
 
 const loadCheck = (secret: KeySource): Effect.Effect<Check, CryptoError.CryptoError> =>
     Match.value(secret).pipe(
         Match.withReturnType<Effect.Effect<Check, CryptoError.CryptoError>>(),
         Match.when(Redacted.isRedacted, (text) => Effect.map(loadSecret(text), (key) => (token, options) => Jwt.verify(Schema.JsonObject, token, key, options))),
-        Match.tag('PrivateKey', () => Effect.fail(SigningKey.invalid('expected shared secret or public keys, received private key'))),
+        Match.tag('PrivateKey', () => Effect.fail(SigningKey.invalidKeyError('expected shared secret or public keys, received private key'))),
         Match.tag('PublicKey', (key) => Effect.succeed((token, options) => Jwt.verify(Schema.JsonObject, token, key, options))),
         Match.orElse((keySet) => Effect.succeed((token, options) => Effect.provideService(Jwt.verifyWithKeySet(Schema.JsonObject, token, options), Jwks.Jwks, keySet))),
     );

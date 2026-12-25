@@ -2,11 +2,10 @@ import { ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGIN
 import { HttpError } from '@rasm/http/errors';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Brand, Effect, Number, Option, Record, Schema, String } from 'effect';
+import { Brand, Effect, Number, Option, Record, type Schema, String } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import type { JoseError } from 'effect/jose';
-import { MIMEType } from 'whatwg-mimetype';
 import type { AbuseProtection } from '#/abuse-protection';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
@@ -46,13 +45,9 @@ class Receiver<S extends Schema.Top = Schema.Top, out E = never, out R = never> 
     });
 
     readonly #policy: Policy<S, E, R>;
-    readonly #mediaType: string;
-    readonly #decode: ReturnType<typeof Schema.decodeEffect<ReturnType<Endpoint<S>['codec']>>>;
 
     constructor(policy: Policy<S, E, R>) {
         this.#policy = policy;
-        this.#mediaType = new MIMEType(policy.endpoint.contentType).essence;
-        this.#decode = Schema.decodeEffect(policy.endpoint.codec());
     }
 
     verify(request: HttpServerRequest.HttpServerRequest): Effect.Effect<Delivery<S['Type']>, E | Refusal, R | S['DecodingServices']> {
@@ -62,12 +57,12 @@ class Receiver<S extends Schema.Top = Schema.Top, out E = never, out R = never> 
             const body = new Uint8Array(yield* Effect.provideService(request.arrayBuffer, HttpServerRequest.MaxBodySize, maxBodySize));
             const { verify } = yield* verifier(request);
             const { parameters, covered = body, unsignedId, credentialInUrl = false } = yield* verify(request, { tolerance });
-            const event = yield* this.#decode(body);
+            const event = yield* this.#policy.endpoint.decode(request.headers, body);
             yield* HttpError.rejectStale('event', tolerance, { issued: Option.fromUndefinedOr(timestamp?.(event)) });
-            const stated = Option.orElse(present(parameters.nonce), () => present(deliveryId?.(event, request.headers)));
-            const id = yield* Option.match(stated, { onNone: () => digest.digestHex(Digest.sha256, covered), onSome: Effect.succeed });
+            const messageId = Option.orElse(filterNonEmpty(parameters.nonce), () => filterNonEmpty(deliveryId?.(event, request.headers)));
+            const id = yield* Option.match(messageId, { onNone: () => digest.digestHex(Digest.sha256, covered), onSome: Effect.succeed });
             yield* Effect.annotateCurrentSpan(ATTR_MESSAGING_MESSAGE_ID, id);
-            return { id, providerId: Option.map(present(unsignedId), Brand.nominal<Unsigned>()), type: present(eventType?.(event, request.headers)), event, credentialInUrl };
+            return { id, providerId: Option.map(filterNonEmpty(unsignedId), Brand.nominal<Unsigned>()), type: filterNonEmpty(eventType?.(event, request.headers)), event, credentialInUrl };
         }).pipe(Effect.withSpan('Receiver.verify', { attributes: Receiver.metrics.attributes }, { captureStackTrace: false }));
     }
 
@@ -75,7 +70,7 @@ class Receiver<S extends Schema.Top = Schema.Top, out E = never, out R = never> 
         const { abuseProtection } = this.#policy;
         const answers: Record.ReadonlyRecord<string, (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse, E | EHandle | Refusal | WebhookError, R | RHandle | S['DecodingServices']>> = {
             POST: (request) => this.#answer(request, handle),
-            ...(abuseProtection && { OPTIONS: ({ headers }) => Effect.map(Effect.fromResult(abuseProtection.grant(headers, Record.keys(answers))), (granted) => HttpServerResponse.empty({ status: 200, headers: granted })) }),
+            ...(abuseProtection && { OPTIONS: ({ headers }) => Effect.map(Effect.fromResult(abuseProtection.grant(headers, Record.keys(answers))), (responseHeaders) => HttpServerResponse.empty({ status: 200, headers: responseHeaders })) }),
         };
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => Option.match(Record.get(answers, request.method), { onNone: () => Effect.succeed(HttpServerResponse.empty({ status: 405, headers: { allow: Record.keys(answers).join(', ') } })), onSome: (answer) => answer(request) }));
     }
@@ -84,23 +79,21 @@ class Receiver<S extends Schema.Top = Schema.Top, out E = never, out R = never> 
         return Effect.gen({ self: this }, function* () {
             const { abuseProtection, verifier } = this.#policy;
             yield* abuseProtection === undefined ? Effect.void : Effect.fromResult(abuseProtection.admit(request.headers));
-            const answered = yield* present(request.headers['webhook-challenge']).pipe(
+            const challengeResponse = yield* filterNonEmpty(request.headers['webhook-challenge']).pipe(
                 Option.map((challenge) => Effect.flatMap(verifier(request), ({ answerChallenge = () => Effect.undefined }) => answerChallenge(challenge))),
                 Effect.transposeOption,
                 Effect.map(Option.flatMapNullishOr((answer) => answer)),
             );
-            return yield* Option.match(answered, { onNone: () => this.#process(request, handle), onSome: (answer) => Effect.succeed(HttpServerResponse.empty({ headers: { 'webhook-challenge-response': answer } })) });
+            return yield* Option.match(challengeResponse, { onNone: () => this.#process(request, handle), onSome: (answer) => Effect.succeed(HttpServerResponse.empty({ headers: { 'webhook-challenge-response': answer } })) });
         });
     }
 
     #process<A, EHandle, RHandle>(request: HttpServerRequest.HttpServerRequest, handle: (delivery: Delivery<S['Type']>) => Effect.Effect<A, EHandle, RHandle>) {
         return Effect.gen({ self: this }, function* () {
             const { requireContentType, endpoint } = this.#policy;
-            const received = Headers.get(request.headers, 'content-type');
-            const isAccepted = !requireContentType || Option.exists(received, (sent) => MIMEType.parse(sent)?.essence === this.#mediaType);
-            const delivery = yield* isAccepted ? this.verify(request) : WebhookError.of({ _tag: 'UnsupportedMediaType', received, expected: endpoint.contentType }, 'content-type');
-            const handled = endpoint.handshake?.(delivery.event) ?? (yield* handle(delivery));
-            const response = HttpServerResponse.isHttpServerResponse(handled) ? handled : HttpServerResponse.empty();
+            const delivery = yield* !requireContentType || endpoint.accepts(request.headers) ? this.verify(request) : WebhookError.of({ _tag: 'UnsupportedMediaType', received: Headers.get(request.headers, 'content-type'), expected: endpoint.contentType }, 'content-type');
+            const result = endpoint.handshake?.(delivery.event) ?? (yield* handle(delivery));
+            const response = HttpServerResponse.isHttpServerResponse(result) ? result : HttpServerResponse.empty();
             return delivery.credentialInUrl && Number.between(response.status, { minimum: 200, maximum: 299 }) ? HttpServerResponse.setHeader(response, 'cache-control', privateCacheControl) : response;
         }).pipe((processing) => Receiver.metrics.measure(processing), Effect.withSpan('Receiver.receive', { attributes: Receiver.metrics.attributes, kind: 'consumer' }, { captureStackTrace: false }));
     }
@@ -108,7 +101,7 @@ class Receiver<S extends Schema.Top = Schema.Top, out E = never, out R = never> 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const present = (text: string | undefined) => Option.filter(Option.fromUndefinedOr(text), String.isNonEmpty);
+const filterNonEmpty = (text: string | undefined) => Option.filter(Option.fromUndefinedOr(text), String.isNonEmpty);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

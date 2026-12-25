@@ -19,7 +19,7 @@ const first = Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
 const second = Redacted.make('whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD');
 const privateKey = Redacted.make('whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=');
 const publicKey = Redacted.make('whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=');
-const orders = Endpoint.make({ scheme: Scheme.standard, payload: Schema.Struct({ type: Schema.NonEmptyString }), eventType: Struct.get('type') });
+const orders = Endpoint.make({ scheme: Scheme.standard, payload: Schema.Struct({ type: Schema.NonEmptyString }), eventType: Struct.get('type'), idPrefix: 'evt_' });
 const order = { event: { type: 'order.created' } };
 const services = Layer.merge(layer, FetchHttpClient.layer);
 
@@ -35,8 +35,21 @@ it.effect(
         const sender = yield* orders.sender({ secrets: [first], origin: 'Events.Sender.Example.' });
         const { method, headers, body } = yield* sender.request({ url: 'https://hooks.test/in' }, { ...order, headers: { 'x-tenant': 't1' } });
         assert.deepInclude(headers, { 'content-type': 'application/json', 'webhook-request-origin': 'events.sender.example', 'x-tenant': 't1' });
-        assert.match(headers['webhook-id'] ?? '', /^msg_[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-/v);
+        assert.match(headers['webhook-id'] ?? '', /^evt_[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-/v);
         assert.deepStrictEqual([method, body._tag === 'Uint8Array' && new TextDecoder().decode(body.body)], ['POST', '{"type":"order.created"}']);
+    }, Effect.provide(services)),
+);
+
+it.effect(
+    'hands out the id of a message before its first attempt, so two processes send one message',
+    Effect.fnUntraced(function* () {
+        const seen = yield* Ref.make<readonly string[]>([]);
+        const base = yield* serve(orders.layerReceiver({ path: '/in', secrets: [first], handle: ({ id }) => Ref.update(seen, Array.append(id)) }));
+        const senders = yield* Effect.replicateEffect(orders.sender({ secrets: Effect.succeed([first] as const), egress: EgressPolicy.permissive }), 2);
+        const id = yield* orders.sender({ secrets: [first] }).pipe(Effect.flatMap((sender) => sender.generateId()));
+        yield* Effect.forEach(senders, (sender) => sender.deliver({ url: new URL('/in', base) }, { ...order, id }));
+        assert.match(id, /^evt_/v);
+        assert.deepStrictEqual(yield* Ref.get(seen), [id, id]);
     }, Effect.provide(services)),
 );
 
@@ -92,7 +105,11 @@ it.effect(
             const breaker = yield* CircuitBreaker.make({ tripPolicy: CircuitBreaker.consecutive(1), openDuration: '30 seconds' });
             const sender = (yield* orders.sender({ secrets: [first], egress: EgressPolicy.permissive })).transformClient(HttpClient.withCircuitBreaker({ breaker }));
             const url = new URL('/in', base);
-            const outcomes = [yield* outcome(sender.deliver({ url }, order)), yield* outcome(sender.deliver({ url }, order)), ...(yield* sender.fanOut([{ url, secrets: [second] }], order)).map(({ outcome: held }) => Result.match(held, { onFailure: (failure) => failure._tag, onSuccess: () => 'accepted' }))];
+            const outcomes = [
+                yield* outcome(sender.deliver({ url }, order)),
+                yield* outcome(sender.deliver({ url }, order)),
+                ...(yield* sender.fanOut([{ url, secrets: [second] }], order)).outcomes.map(({ outcome: result }) => Result.match(result, { onFailure: (failure) => failure._tag, onSuccess: () => 'accepted' })),
+            ];
             assert.deepStrictEqual([outcomes, yield* Ref.get(calls)], [['StatusCodeError', 'CircuitOpen', 'CircuitBreakerError'], 1]);
         },
         Effect.provide([services, CircuitBreaker.layerStoreMemory()]),
@@ -159,9 +176,9 @@ it.effect(
             { name: 'other', url: new URL('/other', base), eventTypes: ['order.cancelled'] },
             { name: 'broken', url: new URL('/broken', base) },
         ];
-        const outcomes = yield* sender.fanOut(subscribers, order, { concurrency: 1 });
+        const { id: sent, outcomes } = yield* sender.fanOut(subscribers, order, { concurrency: 1 });
         assert.deepStrictEqual(
-            outcomes.map(({ subscriber, outcome: held }) => [subscriber.name, Result.isSuccess(held)]),
+            outcomes.map(({ subscriber, outcome: result }) => [subscriber.name, Result.isSuccess(result)]),
             [
                 ['shared', true],
                 ['own', true],
@@ -173,7 +190,10 @@ it.effect(
             deliveries.map(([path]) => path),
             ['/shared', '/own', '/broken'],
         );
-        assert.strictEqual(new Set(deliveries.map(([, id]) => id)).size, 1);
+        assert.deepStrictEqual(
+            deliveries.map(([, id]) => id),
+            [sent, sent, sent],
+        );
         assert.strictEqual(yield* outcome(sender.fanOut(subscribers, { event: { type: '' } })), 'SchemaError');
         assert.strictEqual((yield* Ref.get(seen)).length, 3);
     }, Effect.provide(services)),
@@ -196,8 +216,8 @@ it.effect(
         const keys = yield* Signature.Signature.use((signer) => signer.generateKeyPair(Signature.ed25519));
         const partner = Endpoint.make({ scheme: MessageSignature.make({ algorithm: 'ed25519' }), payload: Schema.Json });
         const secrets = [{ keyid: 'k1', key: keys.publicKey }] as const;
-        const moved = (location: string) => () => Effect.succeed(HttpServerResponse.empty({ status: 307, headers: { location } }));
-        const base = yield* serve(Layer.mergeAll(partner.layerReceiver({ path: '/first', secrets, handle: moved('/last') }), partner.layerReceiver({ path: '/last', secrets, handle: () => Effect.void }), partner.layerReceiver({ path: '/away', secrets, handle: moved('http://unlisted.example/') })));
+        const redirectTo = (location: string) => () => Effect.succeed(HttpServerResponse.empty({ status: 307, headers: { location } }));
+        const base = yield* serve(Layer.mergeAll(partner.layerReceiver({ path: '/first', secrets, handle: redirectTo('/last') }), partner.layerReceiver({ path: '/last', secrets, handle: () => Effect.void }), partner.layerReceiver({ path: '/away', secrets, handle: redirectTo('http://unlisted.example/') })));
         const sender = yield* partner.sender({ secrets: [{ keyid: 'k1', key: keys.privateKey }], egress: EgressPolicy.make({ protocols: ['http:'], allowPrivate: true, hosts: [base.hostname], redirects: 1 }) });
         assert.deepStrictEqual(yield* Effect.forEach(['/first', '/away'], (path) => outcome(sender.deliver({ url: new URL(path, base) }, { event: 1 }))), ['accepted', 'InvalidUrlError']);
     }, Effect.provide(services)),

@@ -2,7 +2,7 @@ import { ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGIN
 import { HttpError } from '@rasm/http/errors';
 import type { EgressPolicy } from '@rasm/http/policy/egress';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { type Array, Cause, Context, type Duration, Effect, type Result, Schema } from 'effect';
+import { type Array, Cause, Context, type Duration, Effect, type Result, type Schema } from 'effect';
 import type { CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
@@ -76,6 +76,11 @@ class Sender<S extends Schema.Top = Schema.Top, K = never, E = never, R = never>
 
     // --- [DELIVERY]
 
+    generateId(): Effect.Effect<string, CryptoError.CryptoError> {
+        const { endpoint, random } = this.#policy;
+        return Effect.map(random.uuidV7(), (uuid) => `${endpoint.idPrefix}${uuid}`);
+    }
+
     sign(request: HttpClientRequest.HttpClientRequest, id: string): Effect.Effect<HttpClientRequest.HttpClientRequest, SigningError> {
         return this.#policy.signer.sign(request, { nonce: id });
     }
@@ -95,19 +100,19 @@ class Sender<S extends Schema.Top = Schema.Top, K = never, E = never, R = never>
         subscribers: readonly Sub[],
         outgoing: Outgoing<S['Type']>,
         { concurrency = 8 }: { readonly concurrency?: number | 'unbounded' | undefined } = {},
-    ): Effect.Effect<readonly { readonly subscriber: Sub; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, E | CryptoError.CryptoError> }[], CryptoError.CryptoError | Schema.SchemaError, R | S['EncodingServices']> {
+    ): Effect.Effect<{ readonly id: string; readonly outcomes: readonly { readonly subscriber: Sub; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, E | CryptoError.CryptoError> }[] }, CryptoError.CryptoError | Schema.SchemaError, R | S['EncodingServices']> {
         const type = this.#policy.endpoint.eventType?.(outgoing.event, Headers.fromInput(outgoing.headers));
-        const subscribed = subscribers.filter(({ eventTypes }) => eventTypes?.some((name) => name === type) ?? true);
+        const matchingSubscribers = subscribers.filter(({ eventTypes }) => eventTypes?.some((name) => name === type) ?? true);
         return Effect.flatMap(this.#message(outgoing), (message) =>
             Effect.forEach(
-                subscribed,
+                matchingSubscribers,
                 (subscriber) =>
                     this.#deliver(subscriber, Effect.succeed(message)).pipe(
                         Effect.result,
                         Effect.map((outcome) => ({ subscriber, outcome })),
                     ),
                 { concurrency },
-            ),
+            ).pipe(Effect.map((outcomes) => ({ id: message.id, outcomes }))),
         );
     }
 
@@ -116,22 +121,17 @@ class Sender<S extends Schema.Top = Schema.Top, K = never, E = never, R = never>
     }
 
     #message({ id, event, headers }: Outgoing<S['Type']>) {
-        return Effect.all({ id: id === undefined ? this.#id() : Effect.succeed(id), body: Schema.encodeEffect(this.#policy.endpoint.codec())(event), headers: Effect.succeed(Headers.fromInput(headers)) });
-    }
-
-    #id() {
-        const { endpoint, random } = this.#policy;
-        return Effect.map(random.uuidV7(), (uuid) => `${endpoint.idPrefix}${uuid}`);
+        return Effect.all({ id: id === undefined ? this.generateId() : Effect.succeed(id), content: this.#policy.endpoint.encode(event) }).pipe(Effect.map((message) => ({ id: message.id, body: message.content.body, headers: Headers.merge(Headers.fromInput(headers), Headers.fromInput(message.content.headers)) })));
     }
 
     #post({ url, headers }: Destination<K>, message: Pick<Message, 'body' | 'headers'>) {
-        const { endpoint, origin } = this.#policy;
-        return HttpClientRequest.post(url, { headers: { ...message.headers, ...Headers.fromInput(headers), 'webhook-request-origin': origin }, body: HttpBody.uint8Array(message.body, endpoint.contentType) });
+        const { origin } = this.#policy;
+        return HttpClientRequest.post(url, { headers: { ...message.headers, ...Headers.fromInput(headers), 'webhook-request-origin': origin }, body: HttpBody.uint8Array(message.body, message.headers['content-type']) });
     }
 
-    #deliver<EMessage, RMessage>(destination: Destination<K>, prepared: Effect.Effect<Message, EMessage, RMessage>) {
+    #deliver<EMessage, RMessage>(destination: Destination<K>, encodeMessage: Effect.Effect<Message, EMessage, RMessage>) {
         return Effect.gen({ self: this }, function* () {
-            const message = yield* prepared;
+            const message = yield* encodeMessage;
             yield* Effect.annotateCurrentSpan(ATTR_MESSAGING_MESSAGE_ID, message.id);
             const { sign } = yield* this.#signer(destination);
             return yield* this.#exchange(this.#post(destination, message), destination, (request) => sign(request, { nonce: message.id }));
@@ -149,10 +149,11 @@ class Sender<S extends Schema.Top = Schema.Top, K = never, E = never, R = never>
     requestValidation(destination: Destination<K>, { rate, callback }: { readonly rate?: number | undefined; readonly callback?: URL | undefined } = {}): Effect.Effect<Result.Result.Success<ReturnType<typeof AbuseProtection.accept>>, E | WebhookError | Cause.IllegalArgumentError, R> {
         return Effect.gen({ self: this }, function* () {
             const { origin } = this.#policy;
-            const named = yield* origin === undefined ? new Cause.IllegalArgumentError('a validation request names its origin') : Effect.succeed(origin);
-            const asked = { ...Headers.fromInput(destination.headers), 'webhook-request-origin': named, 'webhook-request-rate': rate?.toString(), 'webhook-request-callback': callback?.href };
-            const { headers } = yield* this.#exchange(HttpClientRequest.options(destination.url, { headers: asked }), destination, Effect.succeed);
-            return yield* Effect.fromResult(AbuseProtection.accept(headers, { origin: named, rate }));
+            const requestOrigin = yield* origin === undefined ? new Cause.IllegalArgumentError('a validation request names its origin') : Effect.succeed(origin);
+            yield* rate === undefined ? Effect.void : Effect.fromResult(AbuseProtection.checkRate(rate));
+            const validationHeaders = { ...Headers.fromInput(destination.headers), 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate?.toString(), 'webhook-request-callback': callback?.href };
+            const { headers } = yield* this.#exchange(HttpClientRequest.options(destination.url, { headers: validationHeaders }), destination, Effect.succeed);
+            return yield* Effect.fromResult(AbuseProtection.accept(headers, { origin: requestOrigin, rate }));
         });
     }
 
@@ -160,8 +161,8 @@ class Sender<S extends Schema.Top = Schema.Top, K = never, E = never, R = never>
         return Effect.gen({ self: this }, function* () {
             const { sign, verifyChallenge } = yield* this.#signer(destination);
             const verify = yield* verifyChallenge === undefined ? new Cause.IllegalArgumentError('scheme or key defines no challenge') : Effect.succeed(verifyChallenge);
-            const [nonce, challenge] = yield* Effect.all([this.#id(), Effect.map(this.#policy.random.randomBytes(32), Base64.encode)]);
-            const request = this.#post(destination, { body: new TextEncoder().encode('{}'), headers: Headers.fromInput({ 'webhook-challenge': challenge }) });
+            const [nonce, challenge] = yield* Effect.all([this.generateId(), Effect.map(this.#policy.random.randomBytes(32), Base64.encode)]);
+            const request = this.#post(destination, { body: new TextEncoder().encode('{}'), headers: Headers.fromInput({ 'content-type': 'application/json', 'webhook-challenge': challenge }) });
             const { headers } = yield* this.#exchange(request, destination, (outgoing) => sign(outgoing, { nonce }));
             const answer = yield* Effect.fromOption(Headers.get(headers, 'webhook-challenge-response'), () => HttpError.of({ _tag: 'Unsigned' }, 'webhook-challenge-response'));
             yield* Effect.filterOrFail(

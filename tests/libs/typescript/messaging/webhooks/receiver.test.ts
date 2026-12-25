@@ -25,7 +25,7 @@ const second = Redacted.make('whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD');
 const stranger = Redacted.make('whsec_plJ3nmyCDGBKInavdOK15jsl');
 const jsonBody = '{"test": 2432232314}';
 const bodySha256 = 'ae858931f67887e8150d6f96c9fe03062c1df36b4464c4ddc8e002c084d5d198';
-const at = 1_614_265_330_000;
+const signedAtMillis = 1_614_265_330_000;
 const post = (url: string | URL = 'https://hooks.test/in', body = jsonBody, contentType = 'application/json') => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyText(body, contentType));
 const services = Layer.merge(layer, FetchHttpClient.layer);
 
@@ -37,9 +37,9 @@ it.effect.each([Scheme.standard, Tailscale.scheme])(
     'accepts a delivery five minutes from its clock either way and refuses one second more',
     Effect.fnUntraced(function* (scheme) {
         const [{ sign }, receiver] = yield* Effect.all([scheme.loadSigner([first]), Endpoint.make({ scheme, payload: Schema.Json }).receiver({ secrets: [first] })]);
-        yield* TestClock.setTime(at);
+        yield* TestClock.setTime(signedAtMillis);
         const signed = HttpServerRequest.fromClientRequest(yield* sign(post(), { nonce: 'msg_edge' }));
-        const results = yield* Effect.forEach([-301, -300, 300, 301], (seconds) => Effect.andThen(TestClock.setTime(at + seconds * 1000), outcome(receiver.verify(signed))));
+        const results = yield* Effect.forEach([-301, -300, 300, 301], (seconds) => Effect.andThen(TestClock.setTime(signedAtMillis + seconds * 1000), outcome(receiver.verify(signed))));
         assert.deepStrictEqual(results, ['Stale', 'accepted', 'accepted', 'Stale']);
     }, Effect.provide(services)),
 );
@@ -68,6 +68,7 @@ it.effect.each([
 
 it.effect.each([
     { label: 'the id its signature covers, over that of the payload', endpoint: Endpoint.make({ scheme: Scheme.standard, payload: Schema.JsonObject, deliveryId: Function.constant('payload-id') }), header: 'webhook-id', ids: ['msg_key', 'msg_key', 'Mismatch'] },
+    { label: 'the digest of its body, where no signature covers an id and the payload states an empty one', endpoint: Endpoint.make({ ...GitHub, deliveryId: Function.constant('') }), header: 'x-github-delivery', ids: [bodySha256, bodySha256, bodySha256] },
     { label: 'the digest of its body', endpoint: Endpoint.make({ scheme: Tailscale.scheme, payload: Schema.Json }), header: 'tailscale-id', ids: [bodySha256, bodySha256, bodySha256] },
 ])(
     'keys a delivery and its retry by $label',
@@ -123,6 +124,16 @@ it.effect(
 
 // --- [ANSWERS]
 
+it.effect(
+    'says why it refuses another media type',
+    Effect.fnUntraced(function* () {
+        const base = yield* serve(Endpoint.make({ scheme: Scheme.standard, payload: Schema.Json }).layerReceiver({ path: '/in', secrets: [first], handle: () => Effect.die('refused delivery reached its handler') }));
+        const response = yield* HttpClient.execute(post(new URL('/in', base), jsonBody, 'text/plain'));
+        const { detail, ...problem } = yield* Schema.decodeUnknownEffect(Schema.StructWithRest(Schema.Struct({ detail: Schema.NonEmptyString }), [Schema.JsonObject]))(yield* response.json);
+        assert.deepStrictEqual<unknown>([response.headers['content-type'], problem, detail.includes('text/plain')], ['application/problem+json', { type: 'about:blank', status: 415, title: 'Unsupported Media Type' }, true]);
+    }, Effect.provide(services)),
+);
+
 it.effect.each([
     { label: 'no signature', body: jsonBody, contentType: 'application/json', signed: false, status: 401 },
     { label: 'a body that is no JSON', body: 'not JSON', contentType: 'application/json', signed: true, status: 400 },
@@ -163,7 +174,7 @@ it.effect.each([
     'answers a token sent in the URL by $status with Cache-Control $cacheControl',
     Effect.fnUntraced(function* ({ status, cacheControl }) {
         const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets: [Redacted.make('token')], handle: () => Effect.succeed(HttpServerResponse.empty({ status })) }));
-        const response = yield* HttpClient.execute(post(new URL('/in?access_token=token', base), '{"specversion":"1.0","id":"ce-1","source":"/orders","type":"com.example.order"}', CloudEvents.contentType));
+        const response = yield* HttpClient.execute(post(new URL('/in?access_token=token', base), '{"specversion":"1.0","id":"ce-1","source":"/orders","type":"com.example.order"}', 'application/cloudevents+json'));
         assert.deepStrictEqual([response.status, response.headers['cache-control']], [status, cacheControl]);
     }, Effect.provide(services)),
 );

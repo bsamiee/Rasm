@@ -1,7 +1,7 @@
 import { EgressPolicy } from '@rasm/http/policy/egress';
-import { type Array, ByteSize, type Cause, Data, type DateTime, Duration, Effect, Function, Predicate, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from 'effect';
+import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Function, Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from 'effect';
 import { type CryptoError, Digest, SecureRandom } from 'effect/crypto';
-import { type Headers, HttpClient, type HttpClientError, HttpRouter, type HttpServerRequest, type HttpServerResponse, UrlParams } from 'effect/http';
+import { Headers, HttpClient, type HttpClientError, HttpRouter, type HttpServerRequest, type HttpServerResponse, UrlParams } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
 import { AbuseProtection } from '#/abuse-protection';
 import { Receiver } from '#/receiver';
@@ -19,6 +19,13 @@ interface Definition<S extends Schema.Top, K, R> {
     readonly scheme: SignatureScheme<K, R>;
     readonly payload: S;
     readonly contentType: string;
+    readonly binding?:
+        | {
+              readonly accepts: (headers: Headers.Headers) => boolean;
+              readonly decode: (message: { readonly headers: Headers.Headers; readonly body: Uint8Array }) => Result.Result<S['Type'], Schema.SchemaError>;
+              readonly encode: (event: S['Type']) => Result.Result<{ readonly headers: Headers.Input; readonly body: Uint8Array }, Schema.SchemaError>;
+          }
+        | undefined;
     readonly tolerance: Duration.Duration;
     readonly maxBodySize: ByteSize.ByteSize;
     readonly idPrefix: string;
@@ -27,8 +34,8 @@ interface Definition<S extends Schema.Top, K, R> {
     readonly timestamp?: ((event: S['Type']) => DateTime.Utc | undefined) | undefined;
     readonly handshake?: ((event: S['Type']) => HttpServerResponse.HttpServerResponse | undefined) | undefined;
 }
-interface ReceiverOptions<K, E, R> {
-    readonly secrets: Array.NonEmptyReadonlyArray<K> | ((request: HttpServerRequest.HttpServerRequest) => Effect.Effect<Array.NonEmptyReadonlyArray<K>, E, R>);
+interface ReceiverOptions<K, E, R, EOpen, ROpen> {
+    readonly secrets: Array.NonEmptyReadonlyArray<K> | Effect.Effect<Array.NonEmptyReadonlyArray<K>, EOpen, ROpen> | ((request: HttpServerRequest.HttpServerRequest) => Effect.Effect<Array.NonEmptyReadonlyArray<K>, E, R>);
     readonly requireContentType?: boolean | undefined;
     readonly abuseProtection?: ConstructorParameters<typeof AbuseProtection>[0] | undefined;
 }
@@ -48,53 +55,85 @@ class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> ex
         idPrefix = 'msg_',
         ...fields
     }: Omit<Definition<Payload, Key, Services>, 'contentType' | 'tolerance' | 'maxBodySize' | 'idPrefix'> & { readonly contentType?: string | undefined; readonly tolerance?: Duration.Input | undefined; readonly maxBodySize?: ByteSize.Input | undefined; readonly idPrefix?: string | undefined }) =>
-        new Endpoint<Payload, Key, Services>({ ...fields, contentType, tolerance: Duration.fromInputUnsafe(tolerance), maxBodySize: ByteSize.fromInputUnsafe(maxBodySize), idPrefix });
+        new Endpoint<Payload, Key, Services>({
+            ...fields,
+            contentType,
+            tolerance: Result.getOrThrow(Result.liftPredicate(Duration.fromInputUnsafe(tolerance), Predicate.not(Duration.isNegative), () => new Cause.IllegalArgumentError('tolerance must not be negative'))),
+            maxBodySize: ByteSize.fromInputUnsafe(maxBodySize),
+            idPrefix,
+        });
+
+    declare readonly Delivery: Effect.Success<ReturnType<Receiver<S>['verify']>>;
+
+    readonly #mediaType = new MIMEType(this.contentType).essence;
 
     readonly #codec: Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> =
-        new MIMEType(this.contentType).essence === 'application/x-www-form-urlencoded' ? Form.pipe(Schema.decodeTo(Schema.toCodecStringTree(this.payload))) : Text.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
+        this.#mediaType === 'application/x-www-form-urlencoded' ? Form.pipe(Schema.decodeTo(Schema.toCodecStringTree(this.payload))) : Text.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
+
+    readonly #decode = Schema.decodeEffect(this.#codec);
+    readonly #encode = Schema.encodeEffect(this.#codec);
 
     codec() {
         return this.#codec;
     }
 
+    accepts(headers: Headers.Headers): boolean {
+        return this.binding?.accepts(headers) ?? Option.exists(Headers.get(headers, 'content-type'), (sent) => MIMEType.parse(sent)?.essence === this.#mediaType);
+    }
+
+    decode(headers: Headers.Headers, body: Uint8Array): Effect.Effect<S['Type'], Schema.SchemaError, S['DecodingServices']> {
+        return this.binding === undefined ? this.#decode(body) : Effect.fromResult(this.binding.decode({ headers, body }));
+    }
+
+    encode(event: S['Type']): Effect.Effect<{ readonly headers: Headers.Input; readonly body: Uint8Array }, Schema.SchemaError, S['EncodingServices']> {
+        return this.binding === undefined ? Effect.map(this.#encode(event), (body) => ({ headers: { 'content-type': this.contentType }, body })) : Effect.fromResult(this.binding.encode(event));
+    }
+
     // --- [RECEIVING]
 
-    receiver<E = never, RSecrets = never>({ secrets, requireContentType = true, abuseProtection }: ReceiverOptions<K, E, RSecrets>): Effect.Effect<Receiver<S, E, RSecrets>, CryptoError.CryptoError, R | Digest.Digest> {
+    receiver<E = never, RSecrets = never, EOpen = never, ROpen = never>({
+        secrets,
+        requireContentType = true,
+        abuseProtection,
+    }: ReceiverOptions<K, E, RSecrets, EOpen, ROpen>): Effect.Effect<Receiver<S, E, RSecrets>, NoInfer<EOpen> | CryptoError.CryptoError | Cause.IllegalArgumentError, NoInfer<ROpen> | R | Digest.Digest> {
         return Effect.gen({ self: this }, function* () {
             const [context, digest] = yield* Effect.all([Effect.context<R>(), Digest.Digest]);
             const load = (keys: Array.NonEmptyReadonlyArray<K>) => Effect.provideContext(this.scheme.loadVerifier(keys), context);
-            const verifier = Predicate.isFunction(secrets) ? (request: HttpServerRequest.HttpServerRequest) => Effect.flatMap(secrets(request), load) : Function.constant(Effect.succeed(yield* load(secrets)));
-            return new Receiver<S, E, RSecrets>({ endpoint: this, verifier, digest, requireContentType, abuseProtection: abuseProtection && new AbuseProtection(abuseProtection) });
+            const opened = Effect.isEffect(secrets) ? yield* secrets : secrets;
+            const verifier = Predicate.isFunction(opened) ? (request: HttpServerRequest.HttpServerRequest) => Effect.flatMap(opened(request), load) : Function.constant(Effect.succeed(yield* load(opened)));
+            const protection = abuseProtection && (yield* Effect.fromResult(AbuseProtection.make(abuseProtection)));
+            return new Receiver<S, E, RSecrets>({ endpoint: this, verifier, digest, requireContentType, abuseProtection: protection });
         });
     }
 
-    layerReceiver<A, EHandle, RHandle, E = never, RSecrets = never>({
+    layerReceiver<A, EHandle, RHandle, E = never, RSecrets = never, EOpen = never, ROpen = never>({
         path,
         handle,
         uninterruptible,
         redactedParams,
         ...options
-    }: ReceiverOptions<K, E, RSecrets> & NonNullable<Parameters<typeof HttpRouter.route>[3]> & { readonly path: HttpRouter.PathInput; readonly handle: (delivery: Effect.Success<ReturnType<Receiver<S>['verify']>>) => Effect.Effect<A, EHandle, RHandle> }) {
+    }: ReceiverOptions<K, E, RSecrets, EOpen, ROpen> & NonNullable<Parameters<typeof HttpRouter.route>[3]> & { readonly path: HttpRouter.PathInput; readonly handle: (delivery: Endpoint<S>['Delivery']) => Effect.Effect<A, EHandle, RHandle> }) {
         return HttpRouter.addAll(Effect.map(this.receiver(options), (receiver) => [HttpRouter.route('*', path, receiver.receive(handle), { uninterruptible, redactedParams })]));
     }
 
     // --- [SENDING]
 
-    sender({
+    sender<E = never, ROpen = never>({
         secrets,
         egress = EgressPolicy.publicOnly,
         timeout = '30 seconds',
         origin,
     }: {
-        readonly secrets: Array.NonEmptyReadonlyArray<K>;
+        readonly secrets: Array.NonEmptyReadonlyArray<K> | Effect.Effect<Array.NonEmptyReadonlyArray<K>, E, ROpen>;
         readonly egress?: EgressPolicy | undefined;
         readonly timeout?: Duration.Input | undefined;
         readonly origin?: string | undefined;
-    }): Effect.Effect<Sender<S, K, HttpClientError.HttpClientError | CryptoError.CryptoError | Cause.IllegalArgumentError>, CryptoError.CryptoError | Cause.IllegalArgumentError, R | HttpClient.HttpClient | SecureRandom.SecureRandom> {
+    }): Effect.Effect<Sender<S, K, HttpClientError.HttpClientError | CryptoError.CryptoError | Cause.IllegalArgumentError>, NoInfer<E> | CryptoError.CryptoError | Cause.IllegalArgumentError, NoInfer<ROpen> | R | HttpClient.HttpClient | SecureRandom.SecureRandom> {
         return Effect.gen({ self: this }, function* () {
             const [context, http, random] = yield* Effect.all([Effect.context<R>(), HttpClient.HttpClient, SecureRandom.SecureRandom]);
             const loadSigner = (keys: Array.NonEmptyReadonlyArray<K>) => Effect.provideContext(this.scheme.loadSigner(keys), context);
-            return Sender.make({ endpoint: this, signer: yield* loadSigner(secrets), loadSigner, http, random, egress, timeout, origin: origin === undefined ? undefined : yield* Effect.fromResult(AbuseProtection.parseOrigin(origin)) });
+            yield* Duration.isPositive(Duration.fromInputUnsafe(timeout)) ? Effect.void : new Cause.IllegalArgumentError('timeout must be longer than zero');
+            return Sender.make({ endpoint: this, signer: yield* loadSigner(Effect.isEffect(secrets) ? yield* secrets : secrets), loadSigner, http, random, egress, timeout, origin: origin === undefined ? undefined : yield* Effect.fromResult(AbuseProtection.parseOrigin(origin)) });
         });
     }
 }
