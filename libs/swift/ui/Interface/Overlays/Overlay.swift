@@ -1,0 +1,230 @@
+public import CasePaths
+public import Foundation
+internal import MemberwiseInit
+public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum DismissReason: Hashable, Sendable {
+    case programmatic
+    case escape
+    case backdrop
+    case gesture
+    case outsideClick
+    case resignedKey
+    case closed
+
+    var isInteractive: Bool {
+        switch self {
+        case .escape, .backdrop, .gesture, .outsideClick: true
+        case .programmatic, .resignedKey, .closed: false
+        }
+    }
+}
+
+public struct Overlay: Sendable {
+    public var lane: Lane
+    public var placement: Placement = .window(.center)
+    public var maxWidth: CGFloat?
+    public var maxHeight: CGFloat?
+
+    public var priority: Int = 0
+    public var delay: Duration = .zero
+    public var debounce: Debounce?
+    public var timeout: Duration?
+    public var requiresReplaced: Bool = true
+
+    public var interaction: Interaction = .nonmodal
+    public var allowsInteractiveDismissal: Bool = true
+    public var requiresTwoStageEscape: Bool = false
+    public var swipe: Swipe?
+    public var shouldClose: (@MainActor @Sendable (DismissReason) async -> Bool)?
+
+    public var transition: (@MainActor @Sendable () -> AnyTransition)? = { .opacity }
+    public var animation: Animation?
+    public var announcement: AttributedString?
+
+    public init(lane: Lane) { self.lane = lane }
+
+    public init(_ base: Self, _ change: (inout Self) -> Void) {
+        self = base
+        change(&self)
+    }
+
+    // --- [PRESETS]
+
+    public static let dialog = Self(Self(lane: .dialog)) { $0.interaction = .modal(Backdrop(dismissesOnTap: false)) }
+    public static let palette = Self(Self(lane: .palette)) { ($0.placement, $0.interaction) = (.window(.top), .modal()) }
+    public static let drawer = Self(Self(lane: .drawer)) { ($0.placement, $0.interaction) = (.window(.bottom), .modal()) }
+    public static let toast = Self(Self(lane: .toast)) { $0.placement = .window(.bottomTrailing) }
+    public static let banner = Self(Self(lane: .banner)) { $0.placement = .window(.top) }
+    public static let hud = Self(Self(lane: .hud)) { ($0.placement, $0.interaction) = (.panel(.hud, at: .screen(.top, inset: CGSize(width: 0, height: 12))), .passive) }
+    public static let floating = Self(Self(lane: .floating)) { $0.placement = .panel(.launcher, at: .screen()) }
+    public static let notch = Self(Self(lane: .notch)) { $0.placement = .panel(.notch, at: .notch(geometry: NotchGeometry())) }
+}
+
+// --- [PLACEMENT]
+
+extension Overlay {
+    public enum Placement: Equatable, Sendable {
+        case window(UnitPoint)
+        case panel(PanelProfile, at: PanelPlacement)
+
+        var isInWindow: Bool { point != nil }
+
+        var point: UnitPoint? {
+            switch self {
+            case .window(let point): point
+            case .panel: nil
+            }
+        }
+    }
+
+    public enum Band: CaseIterable, Comparable, Hashable, Sendable {
+        case background
+        case floating
+        case backdrop
+        case modal
+        case popover
+        case toast
+        case hud
+        case tooltip
+        case notch
+    }
+}
+
+// --- [LANES]
+
+extension Overlay {
+    @MemberwiseInit(.public) public struct Lane: Hashable, Sendable {
+        public enum Order: Hashable, Sendable {
+            case fifo
+            case lifo
+            case priority
+        }
+
+        public enum Preemption: Hashable, Sendable {
+            case never
+            case replaces
+            case postpones
+        }
+
+        public static let dialog = Self(name: "dialog", waitsForDeparture: true)
+        public static let palette = Self(name: "palette", waitsForDeparture: true)
+        public static let drawer = Self(name: "drawer", waitsForDeparture: true)
+        public static let toast = Self(name: "toast", band: .toast, capacity: 3, preemption: .postpones)
+        public static let banner = Self(name: "banner", band: .toast, capacity: 3, preemption: .postpones)
+        public static let hud = Self(name: "hud", band: .hud, preemption: .replaces)
+        public static let floating = Self(name: "floating", band: .floating, capacity: 2, order: .lifo)
+        public static let notch = Self(name: "notch", band: .notch, preemption: .replaces)
+
+        public let name: String
+        public var band: Band = .modal
+        public var capacity: Int = 1
+        public var order: Order = .priority
+        public var preemption: Preemption = .never
+        public var waitsForDeparture: Bool = false
+        public var refillDelay: Duration = .zero
+    }
+
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Debounce: Hashable, Sendable {
+        @Init(label: "for") public var interval: Duration
+        public var key: String?
+    }
+
+    @MemberwiseInit(.public) public struct Reservation: Identifiable, Hashable, Sendable {
+        @Init(default: UUID()) public let id: UUID
+        public let lane: Lane
+        public let priority: Int
+    }
+}
+
+// --- [INTERACTION]
+
+extension Overlay {
+    public enum Interaction: Equatable, Sendable {
+        case nonmodal
+        case passive
+        case modal(Backdrop = Backdrop())
+
+        public var isModal: Bool { backdrop != nil }
+
+        public var acceptsInput: Bool { self != .passive }
+
+        public var backdrop: Backdrop? {
+            switch self {
+            case .modal(let backdrop): backdrop
+            case .nonmodal, .passive: nil
+            }
+        }
+    }
+
+    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Backdrop: Hashable, Sendable {
+        public var role: Palette.Role = .scrim
+        public var elevation: Elevation.Level = .modal
+        public var surface: SurfaceTier?
+        public var animation: Animation?
+        public var dismissesOnTap: Bool = true
+    }
+
+    @MemberwiseInit(.public) public struct Swipe: Equatable, Sendable {
+        @Init(label: "toward") public var edges: Edge.Set
+        public var distance: CGFloat = 44
+        public var minimumDistance: CGFloat = 4
+
+        public func dismisses(at translation: CGSize, layoutDirection: LayoutDirection = .leftToRight) -> Bool {
+            let trailing = layoutDirection == .rightToLeft ? -translation.width : translation.width
+            let travel: [(Edge.Set, CGFloat)] = [(.top, -translation.height), (.bottom, translation.height), (.leading, -trailing), (.trailing, trailing)]
+            return travel.contains { edge, length in edges.contains(edge) && length >= distance }
+        }
+    }
+}
+
+// --- [LIFECYCLE]
+
+extension Overlay {
+    public enum EndReason: Hashable, Sendable {
+        case dismissed(DismissReason)
+        case replaced
+        case replacementUnavailable
+        case timedOut
+        case ownerReleased
+        case invalidated
+    }
+
+    @CasePathable @dynamicMemberLookup public enum Phase: Hashable, Sendable {
+        case queued
+        case presenting
+        case presented
+        case confirmingClose(DismissReason)
+        case dismissing(EndReason)
+        case finished(EndReason)
+
+        public var isLive: Bool {
+            switch self {
+            case .presenting, .presented, .confirmingClose: true
+            case .queued, .dismissing, .finished: false
+            }
+        }
+    }
+
+    @CasePathable @dynamicMemberLookup public enum Outcome<Output: Sendable>: Sendable {
+        case completed(Output)
+        case ended(EndReason)
+    }
+}
+
+extension Overlay.Outcome: Equatable where Output: Equatable {}
+
+extension Overlay {
+    public enum Event: Hashable, Sendable {
+        case attached
+        case detached
+        case presented(UUID, in: Lane)
+        case finished(UUID, in: Lane, EndReason)
+        case answered(UUID, DismissReason, closes: Bool)
+        case reserved(Reservation)
+        case released(Reservation)
+        case invalidated
+    }
+}

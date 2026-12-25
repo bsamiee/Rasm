@@ -113,7 +113,7 @@ public struct DrawerStops: Equatable, Sendable {
         let current = visibleExtent(outwardOffset: outwardOffset, canDismiss: canDismiss)
         let velocity = outwardVelocity.isFinite ? outwardVelocity : 0
         let projected = current - CGFloat(QuarticMomentum(initialVelocity: Double(velocity)).totalOffset)
-        let dismissDistance = OverlayGesture.defaultDismissThreshold
+        let dismissDistance = Overlay.Swipe(toward: .bottom).distance
         let threshold = minimum - min(dismissDistance, minimum * 0.5)
         let crossesThreshold = current < minimum && min(current, projected) <= threshold
         let flicksPastMinimum = velocity >= dismissVelocity && current <= minimum + dismissDistance
@@ -242,7 +242,7 @@ public struct Drawer<Content: View>: View {
         var isInteractive: Bool { canResize || canDismiss }
     }
 
-    @Environment(\.overlayContext) private var overlayContext
+    @Environment(\.overlayPresentation) private var presentation
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var direction
     @Environment(\.motionPolicy) private var motionPolicy
@@ -280,15 +280,15 @@ public struct Drawer<Content: View>: View {
 
     public var body: some View {
         let axis = AxisProjection(edge: edge, direction: direction)
-        let allowsDismissal = overlayContext?.allowsInteractiveDismissal == true
+        let allowsDismissal = presentation?.overlay.allowsInteractiveDismissal == true
         let stops = DrawerStops(detents, selection: selection, limit: viewport, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth ?? theme.panels.drawerGripDepth)
         let acceptsInput =
-            switch overlayContext?.phase {
+            switch presentation?.phase {
             case nil, .presenting, .presented: isEnabled
-            case .queued, .awaitingCloseVeto, .dismissing, .finished: false
+            case .queued, .confirmingClose, .dismissing, .finished: false
             }
         let controls = Controls(axis: axis, stops: stops, canResize: acceptsInput && stops.canResize, canDismiss: acceptsInput && allowsDismissal && stops.limit > 0)
-        let isDeparting = overlayContext?.phase.is(\.dismissing) == true
+        let isDeparting = presentation?.phase.is(\.dismissing) == true
         let extent = interaction.extent(in: stops, canDismiss: controls.canDismiss, hasBegunDeparture: isDeparting)
         let vertical = axis.isVertical
 
@@ -303,22 +303,22 @@ public struct Drawer<Content: View>: View {
         }.surface(.panel, in: theme.surfaceShape(.panel)).onGeometryChange(for: Double.self) { proxy in
             stops.dimmingProgress(for: vertical ? proxy.size.height : proxy.size.width)
         } action: { progress in
-            overlayContext?.backdropProgress = progress
+            presentation?.backdropOpacity = progress
             onDimmingChange?(progress)
         }.onChange(of: controls.isInteractive ? axis : nil) {
             switch interaction {
             case .pointer, .wheel: interaction = .idle
             case .idle, .dismissing: break
             }
-        }.onChange(of: overlayContext?.phase) { previous, current in
+        }.onChange(of: presentation?.phase) { previous, current in
             switch (previous, current, interaction) {
-            case (.awaitingCloseVeto, .presented, .dismissing), (.awaitingCloseVeto, .presenting, .dismissing): interaction = .idle
+            case (.confirmingClose, .presented, .dismissing), (.confirmingClose, .presenting, .dismissing): interaction = .idle
             default: break
             }
         }.onDisappear {
             interaction = .idle
-            switch overlayContext?.phase {
-            case .presenting, .presented, .awaitingCloseVeto: overlayContext?.backdropProgress = 1
+            switch presentation?.phase {
+            case .presenting, .presented, .confirmingClose: presentation?.backdropOpacity = 1
             case .queued, .dismissing, .finished, nil: break
             }
         }.transaction { transaction in transaction.tracksVelocity = interaction.isTracking }.transaction(value: extent) { transaction in
@@ -347,14 +347,14 @@ public struct Drawer<Content: View>: View {
         return Color.clear.overlay {
             Capsule().fill(theme.colors.secondary).frame(maxWidth: vertical ? grip.width : grip.height, maxHeight: vertical ? grip.height : grip.width).allowsHitTesting(false)
         }.contentShape(.interaction, .rect).pointerStyle(controls.canResize ? (vertical ? .rowResize : .columnResize) : nil).focusable(controls.isInteractive).focused($isGripFocused)
-            .focusEffectDisabled().focusVisibleRing(isFocused: isGripFocused, tier: .pill).onKeyPress(
-                keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
-            ) { press in handleGripKey(press, controls: controls) }.onRoutedWheel { wheel($0, source: .grip, controls: controls) }.pointerDrag(
-                Drag.Configuration(axisLock: controls.axis.dragAxis), isEnabled: controls.isInteractive
-            ) { transition in drag(transition, source: .grip, controls: controls) }.layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
-                let dismiss = (controls.canDismiss ? overlayContext : nil).map { context in
+            .focusEffectDisabled().focusVisibleRing(isFocused: isGripFocused, tier: .pill).onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end], phases: [.down, .repeat]) {
+                press in handleGripKey(press, controls: controls)
+            }.onRoutedWheel { wheel($0, source: .grip, controls: controls) }.pointerDrag(Drag.Configuration(axisLock: controls.axis.dragAxis), isEnabled: controls.isInteractive) { transition in
+                drag(transition, source: .grip, controls: controls)
+            }.layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
+                let dismiss = (controls.canDismiss ? presentation : nil).map { context in
                     Button {
-                        context.dismiss(reason: .gesture)
+                        context.dismiss(.gesture)
                     } label: {
                         Text("Dismiss", bundle: .module)
                     }
@@ -383,9 +383,6 @@ public struct Drawer<Content: View>: View {
 
     private func handleGripKey(_ press: KeyPress, controls: Controls) -> KeyPress.Result {
         switch (controls.isInteractive && press.modifiers.isDisjoint(with: [.command, .control, .option]), press.key) {
-        case (true, .escape) where controls.canDismiss:
-            overlayContext?.dismiss(reason: .gesture)
-            return .handled
         case (true, .home) where controls.canResize:
             switch controls.stops.resolvedStops.min(by: { lhs, rhs in lhs.extent < rhs.extent })?.detent {
             case let target?:
@@ -482,7 +479,7 @@ public struct Drawer<Content: View>: View {
             }
         case .dismiss(let extent, let velocity):
             interaction = .dismissing(extent: extent, velocity: velocity)
-            overlayContext?.dismiss(reason: .gesture)
+            presentation?.dismiss(.gesture)
         }
     }
 

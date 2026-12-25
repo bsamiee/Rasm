@@ -111,21 +111,7 @@ struct PanelDescriptor: Sendable {
     var requestFocus: ((Pane) -> Void)?
 
     func confirmClose(_ prompt: LocalizedStringResource, overlays: OverlayController?) async -> Bool {
-        switch (overlays, window) {
-        case (let overlays?, _):
-            let confirmation = await Result { () async throws(CancellationError) in try await overlays.confirm(OverlayConfirmConfiguration(prompt)) }
-            return switch confirmation {
-            case .success(let confirmed): confirmed == true
-            case .failure: false
-            }
-        case (nil, let window?):
-            let alert = NSAlert()
-            alert.messageText = String(localized: prompt)
-            alert.addButton(withTitle: String(localized: "Close", bundle: .module))
-            alert.addButton(withTitle: String(localized: "Cancel", bundle: .module))
-            return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
-        case (nil, nil): return false
-        }
+        await overlays?.confirm(prompt, action: LocalizedStringResource("Close", bundle: .module)) ?? false
     }
 }
 

@@ -137,12 +137,12 @@ private struct SupplementalTargetProbe: NSViewRepresentable {
     @Environment(\.commandCenter) private var center
     @Environment(\.commandScopeDepth) private var scopeDepth
     @Environment(OverlayController.self) private var overlays: OverlayController?
-    @Environment(\.overlayContext) private var overlayContext
+    @Environment(\.overlayPresentation) private var overlayPresentation
 
     func makeNSView(context _: Context) -> Probe { Probe(frame: .zero) }
 
     func updateNSView(_ view: Probe, context _: Context) {
-        let overlayID = overlayContext?.parentID(for: overlays)
+        let overlayID = overlays?.parent(overlayPresentation)
         view.configure(scopeDepth.map { depth in .init(view: view, center: center, overlayID: overlayID, depth: depth, resolve: resolve) })
     }
 

@@ -16,7 +16,7 @@ struct PanelsTests {
             let fit = PanelPlacementResolver.fitting(placement, referenceScreen: nil, direction: direction, constrained: true, offscreen: screen)
             return try #require(fit).frame(size)
         }
-        let edge = PanelPlacement.screenEdge(edge: .leading, inset: 8)
+        let edge = PanelPlacement.screen(.leading, inset: CGSize(width: 8, height: 0))
         expectNoDifference(try frame(edge, in: .leftToRight), CGRect(x: -1592, y: 440, width: 300, height: 200))
         expectNoDifference(try frame(edge, in: .rightToLeft), CGRect(x: -308, y: 440, width: 300, height: 200))
         expectNoDifference(try frame(.cursor(at: CGPoint(x: -20, y: 120)), in: .rightToLeft), CGRect(x: -300, y: 80, width: 300, height: 200))
@@ -150,7 +150,7 @@ struct PanelsTests {
     }
 
     @MainActor @Test func headlessPanelsApplyPlacementRegionAndProfileChangesWithoutCreatingWindows() {
-        var dismissedReasons: [PanelDismissReason] = []
+        var dismissedReasons: [DismissReason] = []
         var presentedProfiles: [PanelProfile] = []
         var dismissedPanelCount = 0
         var activationCount = 0
@@ -182,7 +182,7 @@ struct PanelsTests {
         #expect(panel.sleepGate.state.isWindowOccluded)
         expectNoDifference(panel.sleepGate.activity, .paused)
 
-        panel.show(at: .center())
+        panel.show(at: .screen())
         #expect(!panel.isPresented)
         panel.show(at: .frame(CGRect(x: 120, y: 120, width: 200, height: 120)))
         expectNoDifference(presentedProfiles.count, 2)
@@ -208,7 +208,7 @@ struct PanelsTests {
 
     @MainActor @Test func immediateDismissalCompletesAnInFlightPanelDismissalOnce() {
         var dismissals = 0
-        var reasons: [PanelDismissReason] = []
+        var reasons: [DismissReason] = []
         let presenter = SurfacePanelPresenter(offscreen: WindowState(screenVisibleFrame: CGRect(x: 0, y: 0, width: 500, height: 400)), dismiss: { _ in dismissals += 1 })
         let panel = SurfacePanel(profile: .popover, presenter: presenter) { Color.black.frame(width: 100, height: 100) }
         panel.onDismiss = { reason in reasons.append(reason) }
@@ -218,7 +218,7 @@ struct PanelsTests {
             case true: break
             }
         }
-        panel.show(at: .center(), size: CGSize(width: 100, height: 100))
+        panel.show(at: .screen(), size: CGSize(width: 100, height: 100))
         expectNoDifference(panel.frame, CGRect(x: 200, y: 150, width: 100, height: 100))
         panel.dismiss(reason: .outsideClick)
         panel.dismiss(reason: .closed, animated: false)

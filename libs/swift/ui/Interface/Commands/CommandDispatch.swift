@@ -60,7 +60,7 @@ enum WindowCommandAdmission: Equatable {
     fileprivate var windowAdmission = WindowCommandAdmission.inactive
     @ObservationIgnored fileprivate weak var windowProbe: NSView?
     @ObservationIgnored fileprivate weak var parent: CommandCenter?
-    @ObservationIgnored private weak var parentContext: OverlayPresentationContext?
+    @ObservationIgnored private weak var parentContext: Overlay.Presentation?
     private var runners: [ExecutionKey: AsyncActionRunner<any Error>] = [:]
     fileprivate private(set) var routes: [CommandID: Route] = [:]
     @ObservationIgnored private var registrations: OrderedDictionary<Namespace.ID, CommandContribution> = [:]
@@ -78,7 +78,7 @@ enum WindowCommandAdmission: Equatable {
     var mayRestoreWindowFocus: Bool { windowCommands?.allowsFocusRestoration(from: self) == true }
     var windowFocusStack: FocusRestoreStack? { windowCommands?.focusStack }
     var windowActionTriggers: ActionTriggerCenter? { windowCommands?.actionTriggers }
-    fileprivate var hasModal: Bool { overlays?.modalEntryID != nil }
+    fileprivate var hasModal: Bool { overlays?.modal != nil }
 
     // --- [REGISTRATION]
 
@@ -145,7 +145,7 @@ enum WindowCommandAdmission: Equatable {
 
     // --- [SCOPE]
 
-    fileprivate func configureScope(_ probe: NSView, admission: WindowCommandAdmission, parent: CommandCenter?, context: OverlayPresentationContext?) {
+    fileprivate func configureScope(_ probe: NSView, admission: WindowCommandAdmission, parent: CommandCenter?, context: Overlay.Presentation?) {
         windowProbe = probe
         self.parent = parent
         parentContext = context
@@ -165,16 +165,11 @@ enum WindowCommandAdmission: Equatable {
         }
     }
 
-    fileprivate func admitsChild(_ child: CommandCenter) -> Bool { allowsWindowRoute(overlay: child.parentContext?.parentID(for: overlays)) }
+    fileprivate func admitsChild(_ child: CommandCenter) -> Bool { allowsWindowRoute(overlay: overlays?.parent(child.parentContext)) }
 
     fileprivate func allowsWindowRoute(_ id: CommandID) -> Bool { allowsWindowRoute(overlay: routes[id]?.overlayID) }
 
-    func allowsWindowRoute(overlay id: UUID?) -> Bool {
-        switch (overlays, overlays?.modalEntryID) {
-        case (let overlays?, let modalID?): id.map { !overlays.isBlocked($0, by: modalID) } ?? false
-        default: true
-        }
-    }
+    func allowsWindowRoute(overlay id: UUID?) -> Bool { overlays?.isBlocked(id) != true }
 
     // --- [SHORTCUTS]
 
@@ -624,7 +619,7 @@ private struct WindowShortcutPriorityProbe: NSViewRepresentable {
     @Environment(\.commandCenter) private var center
     @Environment(\.commandScopeDepth) private var depth
     @Environment(OverlayController.self) private var overlays: OverlayController?
-    @Environment(\.overlayContext) private var overlayContext
+    @Environment(\.overlayPresentation) private var overlayPresentation
 
     func makeNSView(context _: Context) -> Probe { Probe(frame: .zero) }
 
@@ -634,7 +629,7 @@ private struct WindowShortcutPriorityProbe: NSViewRepresentable {
         default: break
         }
         view.center = center
-        center?.configureShortcutPriority(view, overlayID: overlayContext?.parentID(for: overlays), handle: depth == nil ? nil : handle)
+        center?.configureShortcutPriority(view, overlayID: overlays?.parent(overlayPresentation), handle: depth == nil ? nil : handle)
     }
 
     static func dismantleNSView(_ view: Probe, coordinator _: Void) { view.center?.removeShortcutPriority(view) }
@@ -670,7 +665,7 @@ private struct WindowCommandScopeProbe: NSViewRepresentable {
     let center: CommandCenter
     let admission: WindowCommandAdmission
     let parent: CommandCenter?
-    let parentContext: OverlayPresentationContext?
+    let parentContext: Overlay.Presentation?
 
     func makeNSView(context _: Context) -> Probe { Probe(frame: .zero) }
 
@@ -705,7 +700,7 @@ private struct CommandSection: ViewModifier {
     @Namespace private var source
     @Environment(\.commandCenter) private var center
     @Environment(OverlayController.self) private var overlays: OverlayController?
-    @Environment(\.overlayContext) private var overlayContext
+    @Environment(\.overlayPresentation) private var overlayPresentation
     @Environment(\.commandScopeDepth) private var scopeDepth
     @State private var registered: CommandContribution?
     @State private var actions = CommandSectionActions()
@@ -721,7 +716,7 @@ private struct CommandSection: ViewModifier {
                 }
             }
         }
-        let contribution = CommandContribution(center: center, source: source, overlayID: overlayContext?.parentID(for: overlays), scopeDepth: scopeDepth, title: title, commands: forwarded)
+        let contribution = CommandContribution(center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title, commands: forwarded)
         return content.onAppear { install(contribution) }.onChange(of: contribution) { _, current in
             switch registered {
             case .some: install(current)
@@ -857,7 +852,7 @@ extension EnvironmentValues {
 extension View {
     public func commands(_ title: LocalizedStringResource, @CommandBuilder _ commands: () -> [Command]) -> some View { modifier(CommandSection(title: title, commands: commands())) }
 
-    func windowCommandScope(_ center: CommandCenter, admission: WindowCommandAdmission, parent: CommandCenter?, context: OverlayPresentationContext?) -> some View {
+    func windowCommandScope(_ center: CommandCenter, admission: WindowCommandAdmission, parent: CommandCenter?, context: Overlay.Presentation?) -> some View {
         background { WindowCommandScopeProbe(center: center, admission: admission, parent: parent, parentContext: context).allowsHitTesting(false).accessibilityHidden(true) }
     }
 

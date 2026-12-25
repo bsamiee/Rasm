@@ -102,17 +102,13 @@ public enum PanelPlacement: Equatable, Sendable {
         }
     }
 
-    case center(displayID: CGDirectDisplayID? = nil)
+    case screen(UnitPoint = .center, inset: CGSize = .zero, displayID: CGDirectDisplayID? = nil)
     case cursor(at: CGPoint? = nil, offset: CGSize = .zero)
     case anchored(rect: CGRect, edge: Edge = .bottom, margin: CGFloat = Self.defaultAnchorMargin, flipIfOverflow: Bool = true)
     case notch(geometry: NotchGeometry, bleed: CGFloat = 0)
-    case screenEdge(edge: Edge, inset: CGFloat = Self.defaultEdgeInset, displayID: CGDirectDisplayID? = nil)
-    case corner(horizontal: Edge, vertical: Edge, inset: CGSize = Self.defaultCornerInset, displayID: CGDirectDisplayID? = nil)
     case frame(CGRect)
 
     public static let defaultAnchorMargin: CGFloat = 6
-    public static let defaultEdgeInset: CGFloat = 12
-    public static let defaultCornerInset = CGSize(width: 16, height: 16)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -247,10 +243,11 @@ extension Edge {
         case .notch: return nil
         case _ where !bounds.isFiniteNonEmpty: return nil
 
-        case .center:
-            point = CGPoint(x: bounds.midX, y: bounds.midY)
-            alignment = CGPoint(x: 0.5, y: 0.5)
-            fittingBounds = limit
+        case .screen(let unit, let inset, _):
+            let x = direction == .rightToLeft ? 1 - unit.x : unit.x
+            point = CGPoint(x: bounds.minX + x * bounds.width + inset.width * (1 - 2 * x), y: bounds.maxY - unit.y * bounds.height - inset.height * (1 - 2 * unit.y))
+            alignment = CGPoint(x: x, y: 1 - unit.y)
+            fittingBounds = limit.map { insetBounds($0, from: point, alignedAt: alignment) }
 
         case .cursor(nil, _): return nil
         case .cursor(let pointer?, let offset):
@@ -270,31 +267,6 @@ extension Edge {
                 resolveAnchored(anchorRect: anchorRect, size: size, edge: edge, margin: margin, flipIfOverflow: flipIfOverflow, visibleBounds: bounds, constrained: constrained).pixelAligned(
                     scale: scale)
             }
-
-        case .screenEdge(let edge, let inset, _):
-            (point, alignment) =
-                switch edge.physical(in: direction) {
-                case .leading: (CGPoint(x: bounds.minX + inset, y: bounds.midY), CGPoint(x: 0, y: 0.5))
-                case .trailing: (CGPoint(x: bounds.maxX - inset, y: bounds.midY), CGPoint(x: 1, y: 0.5))
-                case .top: (CGPoint(x: bounds.midX, y: bounds.maxY - inset), CGPoint(x: 0.5, y: 1))
-                case .bottom: (CGPoint(x: bounds.midX, y: bounds.minY + inset), CGPoint(x: 0.5, y: 0))
-                }
-            fittingBounds = limit.map { insetBounds($0, from: point, alignedAt: alignment) }
-
-        case .corner(let horizontal, let vertical, let inset, _):
-            let (x, alignX): (CGFloat, CGFloat) =
-                switch horizontal.physical(in: direction) {
-                case .trailing: (bounds.maxX - inset.width, 1)
-                case .leading, .top, .bottom: (bounds.minX + inset.width, 0)
-                }
-            let (y, alignY): (CGFloat, CGFloat) =
-                switch vertical {
-                case .top: (bounds.maxY - inset.height, 1)
-                case .bottom, .leading, .trailing: (bounds.minY + inset.height, 0)
-                }
-            point = CGPoint(x: x, y: y)
-            alignment = CGPoint(x: alignX, y: alignY)
-            fittingBounds = limit.map { insetBounds($0, from: point, alignedAt: alignment) }
         }
         return fitting(in: fittingBounds, scale: scale) { alignedFrame(size: $0, anchorPoint: point, alignment: alignment) }
     }
@@ -341,7 +313,7 @@ extension Edge {
         return switch placement {
         case .frame(let rect), .anchored(let rect, _, _, _): targetScreen(for: rect, in: screens, fallback: referenceScreen)
         case .cursor(let point, _): point.flatMap { pointer in screens.first { $0.frame.contains(pointer) } } ?? matchedScreen(uuid: nil, displayID: nil, in: screens, fallback: referenceScreen)
-        case .center(let id), .screenEdge(_, _, let id), .corner(_, _, _, let id): matchedScreen(uuid: nil, displayID: id, in: screens, fallback: referenceScreen)
+        case .screen(_, _, let id): matchedScreen(uuid: nil, displayID: id, in: screens, fallback: referenceScreen)
         case .notch: nil
         }
     }

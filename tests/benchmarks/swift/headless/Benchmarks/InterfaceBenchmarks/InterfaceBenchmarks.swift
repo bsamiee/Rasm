@@ -2,6 +2,7 @@ internal import Benchmark
 internal import BenchmarkSupport
 internal import Foundation
 internal import Interface
+internal import SwiftUI
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -9,35 +10,9 @@ private let frameTimes: [TimeInterval] = (1...240).map { frame in Double(frame) 
 private let targets: [Double] = frameTimes.map { time in 640 * sin(time * 2.4) + 180 * sin(time * 9.1) }
 private let presets: [(label: String, dynamics: SecondOrderDynamics)] = [("snappy", .snappy), ("smooth", .smooth), ("bouncy", .bouncy)]
 
-private func overlayEvents(overlays: Int) -> [OverlayEvent] {
-    let lanes = OverlayLane.allCases
-    let mount = UUID()
-    let lease = UUID()
-    let origin = OverlayInstant()
-    let lifetime = Duration.seconds(2)
-    let lifecycle = (0..<overlays).flatMap { index -> [OverlayEvent] in
-        let lane = lanes[index % lanes.count]
-        let defaults = lane.defaults
-        let start = origin.advanced(by: lifetime * index)
-        let end = start.advanced(by: lifetime)
-        let hoverEnd = start.advanced(by: lifetime / 2)
-        let id = UUID()
-        let request = OverlayRequestState(
-            id: id, lane: lane, band: defaults.band, backend: defaults.backend, placement: defaults.placement, priority: 0, queue: defaults.queue, interaction: defaults.interaction,
-            timeout: defaults.band == .toast ? hoverEnd.duration(to: end) : nil, hasCloseVeto: defaults.interaction.isModal)
-        let close: [OverlayEvent] =
-            switch request.backend {
-            case _ where request.queue.preemptsLowerPriority: [.acquireLease(id: lease, lane: lane, priority: request.priority + 1, now: end), .releaseLease(id: lease, now: end)]
-            case .inWindow where request.timeout != nil:
-                [.hoverChanged(id: id, isHovered: true, mountID: mount, now: start), .hoverChanged(id: id, isHovered: false, mountID: mount, now: hoverEnd), .wakeupFired(now: end)]
-            case .inWindow where request.hasCloseVeto: [.escapePressed(mountID: mount, now: end), .closeVetoResolved(id: id, reason: .escape, decision: .allow, now: end)]
-            case .inWindow: [.escapePressed(mountID: mount, now: end)]
-            case .panel where request.interaction.acceptsInput: [.panelEscapePressed(id: id, now: end)]
-            case .panel: [.requestDismiss(id: id, reason: .programmatic, disablesAnimations: false, now: end)]
-            }
-        return [.submit(request, now: start), .install(id: id, mountID: mount, now: start), .didPresent(id: id, mountID: mount, now: start)] + close + [.didRemove(id: id, mountID: mount, now: end)]
-    }
-    return [.attach(mountID: mount, isActive: true, clickThrough: false, now: origin)] + lifecycle + [.detach(mountID: mount, now: origin.advanced(by: lifetime * overlays))]
+private func mixedOverlays(_ count: Int) -> [Overlay] {
+    let presets: [Overlay] = [.dialog, .toast, .banner, .drawer, .palette]
+    return (0..<count).map { index in Overlay(presets[index % presets.count]) { ($0.priority, $0.timeout) = (index % 4, .seconds(2)) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -53,10 +28,14 @@ let benchmarks: @Sendable () -> Void = {
         }
     }
     [16, 256].forEach { overlays in
-        Benchmark("OverlayReducer.reduce", configuration: .init(tags: ["overlays": "\(overlays)"])) { _, events in
-            blackHole(events.reduce(into: OverlayReducerState()) { state, event in blackHole(OverlayReducer.reduce(&state, event: event)) })
+        Benchmark("OverlayController.present", configuration: .init(tags: ["overlays": "\(overlays)"])) { _, shown in
+            await MainActor.run {
+                let controller = OverlayController()
+                shown.forEach { overlay in blackHole(controller.present(overlay) { EmptyView() }) }
+                controller.dismissAll(animated: false)
+            }
         } setup: {
-            overlayEvents(overlays: overlays)
+            mixedOverlays(overlays)
         }
     }
 }

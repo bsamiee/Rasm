@@ -53,63 +53,47 @@ public struct PanelSections<Primary: View, Results: View>: View {
 
 private struct WindowCommandPalette: ViewModifier {
     private struct Installation: Equatable {
-        let mount: UUID?
+        let isAttached: Bool
         let recentLimit: Int
         let recentStorage: String?
+        let modal: UUID?
     }
 
-    let overlays: OverlayController?
+    let overlays: OverlayController
     let center: CommandCenter
 
     @Environment(\.theme) private var theme
+    @Environment(\.windowObserver) private var windowObserver
     @Environment(\.commandPaletteConfiguration) private var configuration
     @State private var dispatch = CommandDispatch()
 
     func body(content: Content) -> some View {
-        let mount = overlays?.mountID
-        let installation = Installation(mount: mount, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey)
-        let fallbackWidth = theme.panels.commandPaletteSize.width
-        let scaleFadeFactor = theme.motion.scaleFadeFactor
+        let isAttached = overlays.isAttached
+        let installation = Installation(isAttached: isAttached, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, modal: overlays.modal)
+        let scale = theme.motion.scaleFadeFactor
+        let palette = Overlay(.palette) { palette in
+            palette.maxWidth = configuration.maxWidth
+            palette.transition = { AnyTransition(ScaleTransition(scale, anchor: .top).combined(with: .opacity)) }
+        }
 
-        return content.commands(LocalizedStringResource("Commands", bundle: .module)) {
-            Command(.palette, LocalizedStringResource("Command Palette", bundle: .module), systemImage: "command", shortcut: configuration.shortcut, isEnabled: mount != nil, recordsRecent: false) {
-                [weak center, weak overlays, configuration, fallbackWidth, scaleFadeFactor] in
-                switch (center, overlays, mount) {
-                case (let center?, let overlays?, let mount?) where overlays.mountID == mount:
-                    let width = configuration.maxWidth.isFinite && configuration.maxWidth > 0 ? configuration.maxWidth : fallbackWidth
-                    let descriptor = OverlayDescriptor<Void>(
-                        lane: .commandPalette, placement: .top, maxWidth: width, interaction: .modal(), transition: .scaleFade(scale: scaleFadeFactor, anchor: .top))
-                    _ = try await overlays.presentValue(descriptor) { handle in
-                        CommandPaletteView(
-                            center: center, configuration: configuration,
-                            onSelect: { id in
-                                let accepted = center.submit(id) {
-                                    switch try await handle.waitUntilFinished() {
-                                    case .completed: break
-                                    case .ended: throw CancellationError()
-                                    }
-                                }
-                                (accepted ? handle : nil)?.complete(())
-                            }, onDismiss: handle.dismiss)
-                    }
-                default: break
+        content.commands(LocalizedStringResource("Commands", bundle: .module)) {
+            Command(.palette, LocalizedStringResource("Command Palette", bundle: .module), systemImage: "command", shortcut: configuration.shortcut, isEnabled: isAttached, recordsRecent: false) {
+                [weak center, weak overlays, configuration] in
+                let chosen: CommandID? = await overlays?.present(palette) { choose in
+                    center.map { CommandPaletteView(center: $0, configuration: configuration, onSelect: { choose($0) }, onDismiss: { choose.presentation.dismiss() }) }
                 }
+                chosen.map { id in center?.submit(id) }
             }
-        }.environment(\.commandCenter, center).observeWindow(
-            onUpdate: {
-                center.onFailure =
-                    configuration.onFailure ?? { [weak controller = overlays] error in
-                        switch (controller, mount) {
-                        case (let controller?, let mount?) where controller.mountID == mount:
-                            controller.presentHUD(
-                                OverlayHUDConfiguration(LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle"))
-                        default: break
-                        }
-                    }
-            }, onEvent: { event, _ in dispatch.handleWindowEvent(event, center: center) }
-        ) { window in dispatch.attach(to: window, center: center) }.onChange(of: installation, initial: true) {
+        }.environment(\.commandCenter, center).onChange(of: windowObserver.map(ObjectIdentifier.init), initial: true) { dispatch.attach(to: windowObserver?.window, center: center) }.onChange(
+            of: installation, initial: true
+        ) {
+            center.onFailure =
+                configuration.onFailure ?? { [weak overlays] error in
+                    overlays?.presentHUD(LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle")
+                }
             center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage)
-        }.onChange(of: [mount, overlays?.modalEntryID]) { center.rebuild() }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
+            center.rebuild()
+        }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
     }
 }
 
@@ -235,4 +219,4 @@ extension Command.Presentation {
     }
 }
 
-extension View { func commandPalette(using overlays: OverlayController?, commands center: CommandCenter) -> some View { modifier(WindowCommandPalette(overlays: overlays, center: center)) } }
+extension View { func commandPalette(using overlays: OverlayController, commands center: CommandCenter) -> some View { modifier(WindowCommandPalette(overlays: overlays, center: center)) } }

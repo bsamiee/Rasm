@@ -1,4 +1,5 @@
 internal import Accessibility
+internal import AppKit
 public import Foundation
 public import SwiftUI
 
@@ -97,7 +98,7 @@ public struct NoticeBanner: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.overlayContext) private var overlayContext
+    @Environment(\.overlayPresentation) private var overlay
 
     @State private var isExpanded = false
     @FocusState private var keyboardFocus: ReadingTarget?
@@ -110,7 +111,7 @@ public struct NoticeBanner: View {
         let (tier, dismiss, complete): (SurfaceStyle.Tier, (@MainActor () -> Void)?, (@MainActor () -> Void)?) =
             switch presentation {
             case .inline(let onDismiss): (.opaque(.raisedSurface), onDismiss, nil)
-            case .overlay: (.panel, overlayContext.map { context in { @MainActor in context.dismiss() } }, overlayContext.map { context in { @MainActor in context.dismissUnlessBeingReplaced() } })
+            case .overlay: (.panel, overlay.map { context in { @MainActor in context.dismiss() } }, overlay.map { context in { @MainActor in context.dismissUnlessReplaced() } })
             }
 
         let icon = notice.image?.accessibilityHidden(true) ?? traits.role.status.symbol.map { Image(systemName: $0).accessibilityHidden(true) }
@@ -148,7 +149,7 @@ public struct NoticeBanner: View {
             action
         }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.contentPadding).surface(tier, in: theme.surfaceShape(.card)).onChange(
             of: isReading, initial: true
-        ) { overlayContext?.setReadingHeld(isReading) }.onDisappear { overlayContext?.setReadingHeld(false) }.accessibilityElement(children: .contain)
+        ) { overlay?.holdReading(isReading) }.onDisappear { overlay?.holdReading(false) }.accessibilityElement(children: .contain)
     }
 
     private func reading(_ target: ReadingTarget, @ContentBuilder content: () -> some View) -> some View {
@@ -160,12 +161,10 @@ extension NoticeBanner { public init(_ notice: Notice, onDismiss: (@MainActor ()
 
 private struct NoticeOverlayContainer: View {
     let notice: Notice
-    let maxWidth: CGFloat?
 
     @Environment(\.theme) private var theme
-    @Environment(\.noticeMetrics) private var metrics
 
-    var body: some View { NoticeBanner(notice: notice, presentation: .overlay).frame(maxWidth: maxWidth ?? metrics.overlayMaxWidth).padding(theme.spacing.contentPadding) }
+    var body: some View { NoticeBanner(notice: notice, presentation: .overlay).padding(theme.spacing.contentPadding) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -174,18 +173,23 @@ extension EnvironmentValues { @Entry public var noticeMetrics: NoticeMetrics = .
 
 extension OverlayController {
     @discardableResult public func presentNotice(
-        _ notice: Notice, replacing previous: OverlayHandle<Void>? = nil, lane: OverlayLane = .toast, lifetime: Notice.Lifetime = .automatic, announces: Bool = true, metrics: NoticeMetrics? = nil
-    ) -> OverlayHandle<Void> {
-        let defaults = metrics ?? .standard
+        _ notice: Notice, replacing previous: Overlay.Presentation? = nil, overlay: Overlay = .toast, lifetime: Notice.Lifetime = .automatic, announces: Bool = true, metrics: NoticeMetrics? = nil
+    ) -> Overlay.Presentation {
+        let metrics = metrics ?? scope.environment.noticeMetrics
+        let edge: Edge = overlay.placement.point.map { $0.y < 0.5 } == true ? .top : .bottom
         let timeout: Duration? =
             switch (lifetime, notice.severity, notice.details, notice.progress, notice.action) {
             case (.after(let duration), _, _, _, _): duration
-            case (.automatic, .information, nil, nil, nil), (.automatic, .success, nil, nil, nil): defaults.automaticTimeout
+            case (.automatic, .information, nil, nil, nil), (.automatic, .success, nil, nil, nil):
+                NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled ? nil : metrics.automaticTimeout
             case (.automatic, _, _, _, _), (.persistent, _, _, _, _): nil
             }
-        let edge: Edge = [.topLeading, .top, .topTrailing].contains(lane.defaultPlacement) ? .top : .bottom
-        let descriptor = OverlayDescriptor<Void>(
-            lane: lane, priority: notice.severity.traits.priority, timeout: timeout, transition: .slide(edge: edge, offset: defaults.slideOffset), announcement: announces ? notice.announcement : nil)
-        return present(descriptor, replacing: previous) { NoticeOverlayContainer(notice: notice, maxWidth: metrics?.overlayMaxWidth) }
+        let shown = Overlay(overlay) {
+            ($0.priority, $0.timeout, $0.maxWidth) = (notice.severity.traits.priority, timeout, $0.maxWidth ?? metrics.overlayMaxWidth)
+            $0.swipe = $0.swipe ?? Overlay.Swipe(toward: edge == .top ? .top : .trailing)
+            $0.transition = { AnyTransition(SlideTransition.slide(toward: edge, distance: metrics.slideOffset).combined(with: .opacity)) }
+            $0.announcement = announces ? notice.announcement : nil
+        }
+        return present(shown, replacing: previous) { NoticeOverlayContainer(notice: notice) }
     }
 }

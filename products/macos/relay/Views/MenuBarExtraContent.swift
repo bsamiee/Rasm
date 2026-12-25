@@ -215,16 +215,15 @@ struct AccountCards: View {
         let tool = model.provider.tool
         let wasActive = model.isActive
         let message: LocalizedStringResource = wasActive ? "Relay deletes the credential for \(name) and signs \(tool) out." : "Relay deletes the credential for \(name)."
-        let configuration = OverlayConfirmConfiguration("Remove Account", message: message, confirmLabel: "Remove Account", cancelLabel: "Cancel", isDestructive: true)
         switch (removalTask, overlays) {
         case (nil, let controller?) where store.canRemove(model):
             removalTask = Task(name: "Confirm Account Removal") {
                 defer { removalTask = nil }
-                switch await Result(catching: { () async throws(CancellationError) in try await controller.confirm(configuration) }) {
-                case .success(true)
-                where !Task.isCancelled && store.accounts[id: model.id] === model && store.canRemove(model) && model.identity.isSameAccount(as: account.identity) && model.isActive == wasActive:
-                    store.remove(model.id)
-                default: break
+                let isConfirmed = await controller.confirm("Remove Account", message: message, action: "Remove Account", role: .destructive)
+                let isUnchanged = store.accounts[id: model.id] === model && model.identity.isSameAccount(as: account.identity) && model.isActive == wasActive
+                switch isConfirmed && !Task.isCancelled && isUnchanged && store.canRemove(model) {
+                case true: store.remove(model.id)
+                case false: break
                 }
             }
         default: break

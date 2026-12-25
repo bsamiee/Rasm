@@ -110,10 +110,6 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
         self.init(
             autosaveName: autosaveName, length: length, defaults: defaults, presentation: presentation, primaryAction: .panel(panel),
             contextMenu: MenuContent.self == EmptyView.self ? nil : NSHostingMenu(rootView: menu()))
-        switch panel.overlays.hostWindow {
-        case nil: panel.overlays.setRenderActivity(.paused)
-        case .some: break
-        }
         panel.onPresentationChanged = { [weak self] showing in self?.panelPresentationChanged(showing) }
         panel.onPinChanged = { [weak self] pinned in self?.panelPinChanged(pinned) }
         panel.ignoresOutsideClick = { [weak self] event in self?.itemContains(event) == true }
@@ -343,12 +339,7 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
         switch showing ? nil : panel?.overlays {
         case let controller?:
             statusItem?.expandedInterfaceSession?.cancel()
-            switch controller.hostWindow {
-            case let host where host == nil || host === panel?.panelWindow:
-                controller.setRenderActivity(.paused)
-                controller.dismissAll(in: nil, animated: false)
-            default: break
-            }
+            (controller.hostWindow == nil || controller.hostWindow === panel?.panelWindow ? controller : nil)?.dismissAll(animated: false)
         case nil: break
         }
     }

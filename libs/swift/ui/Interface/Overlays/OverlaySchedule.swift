@@ -1,0 +1,540 @@
+internal import Algorithms
+internal import Foundation
+internal import IdentifiedCollections
+internal import OrderedCollections
+internal import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct OverlaySchedule: Sendable {
+    private(set) var entries: IdentifiedArrayOf<Entry> = []
+    private(set) var waiting: IdentifiedArrayOf<Request> = []
+    private(set) var reservations: IdentifiedArrayOf<Overlay.Reservation> = []
+    private(set) var host = Host()
+    private(set) var isInvalidated = false
+
+    private var refills: [Route: Budget] = [:]
+    private var time: Duration = .zero
+    private var nextPosition: UInt64 = 0
+}
+
+// --- [HOST]
+
+extension OverlaySchedule {
+    enum Exposure: Hashable, Sendable {
+        case hidden
+        case visible(acceptsInput: Bool, activity: RenderActivity)
+
+        var isVisible: Bool { self != .hidden }
+        var acceptsInput: Bool { state.acceptsInput }
+        var isReadable: Bool { !state.activity.isPaused }
+
+        private var state: (acceptsInput: Bool, activity: RenderActivity) {
+            switch self {
+            case .hidden: (false, .paused)
+            case .visible(let acceptsInput, let activity): (acceptsInput, activity)
+            }
+        }
+    }
+
+    struct Host: Equatable, Sendable {
+        var isAttached = false
+        var exposure = Exposure.hidden
+        var isSuspended = false
+
+        fileprivate var promotes: Bool { isAttached && exposure.isReadable && !isSuspended }
+    }
+}
+
+// --- [REQUESTS]
+
+extension OverlaySchedule {
+    struct Request: Identifiable, Equatable, Sendable {
+        var id = UUID()
+        fileprivate(set) var overlay: Overlay
+        fileprivate(set) var replaces: UUID?
+        var parent: UUID?
+        var animated = true
+        fileprivate(set) var position: UInt64 = 0
+        fileprivate(set) var eligibleAt: Duration = .zero
+
+        init(id: UUID = UUID(), _ overlay: Overlay, replaces: UUID? = nil, parent: UUID? = nil, animated: Bool = true) {
+            (self.id, self.overlay, self.replaces, self.parent, self.animated) = (id, overlay, replaces, parent, animated)
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+
+        var isInWindow: Bool { overlay.placement.isInWindow }
+        fileprivate var route: Route { Route(lane: overlay.lane, parent: parent) }
+
+        fileprivate func precedes(_ other: Self, in order: Overlay.Lane.Order) -> Bool {
+            switch order {
+            case .fifo: position < other.position
+            case .lifo: position > other.position
+            case .priority: (other.overlay.priority, position) < (overlay.priority, other.position)
+            }
+        }
+    }
+
+    fileprivate struct Route: Hashable {
+        let lane: Overlay.Lane
+        let parent: UUID?
+    }
+
+    fileprivate enum Budget: Equatable {
+        case paused(Duration)
+        case running(until: Duration)
+
+        var deadline: Duration? {
+            switch self {
+            case .running(let deadline): deadline
+            case .paused: nil
+            }
+        }
+
+        func remaining(at now: Duration) -> Duration {
+            switch self {
+            case .paused(let duration): duration
+            case .running(let deadline): max(.zero, deadline - now)
+            }
+        }
+
+        func running(_ runs: Bool, at now: Duration) -> Self {
+            switch (self, runs) {
+            case (.paused(let duration), true): .running(until: now + duration)
+            case (.running, false): .paused(remaining(at: now))
+            case (.paused, false), (.running, true): self
+            }
+        }
+    }
+}
+
+// --- [ENTRIES]
+
+extension OverlaySchedule {
+    struct Entry: Identifiable, Equatable, Sendable {
+        fileprivate struct Presence: Equatable {
+            var isPresented = false
+            var isHovered = false
+            var isReadingHeld = false
+            var isEscapeArmed = false
+            var closing: DismissReason?
+            var closesAnimated = true
+            var budget: Budget?
+            var announcement: AttributedString?
+        }
+
+        fileprivate struct Departure: Equatable {
+            let reason: Overlay.EndReason?
+            let animated: Bool
+            var holdsSlot = false
+
+            var isRefilled: Bool { !holdsSlot && (reason == nil || reason == .replaced) }
+        }
+
+        fileprivate enum Stage: Equatable {
+            case live(Presence)
+            case leaving(Departure)
+        }
+
+        fileprivate(set) var request: Request
+        let slot: UUID
+        fileprivate var stage: Stage
+        fileprivate var exposure: Exposure?
+
+        fileprivate init(_ request: Request, slot: UUID) {
+            (self.request, self.slot) = (request, slot)
+            stage = .live(Presence(budget: request.overlay.timeout.map(Budget.paused), announcement: request.overlay.announcement))
+        }
+
+        var id: UUID { request.id }
+        var overlay: Overlay { request.overlay }
+        var isLive: Bool { presence != nil }
+        var isAnimated: Bool { departure?.animated ?? request.animated }
+        var isEscapeArmed: Bool { presence?.isEscapeArmed == true }
+
+        var phase: Overlay.Phase {
+            switch stage {
+            case .live(let presence): presence.closing.map(Overlay.Phase.confirmingClose) ?? (presence.isPresented ? .presented : .presenting)
+            case .leaving(let departure): departure.reason.map(Overlay.Phase.dismissing) ?? .queued
+            }
+        }
+
+        fileprivate var presence: Presence? {
+            get {
+                switch stage {
+                case .live(let presence): presence
+                case .leaving: nil
+                }
+            }
+            set { stage = newValue.map(Stage.live) ?? stage }
+        }
+
+        fileprivate var departure: Departure? {
+            switch stage {
+            case .live: nil
+            case .leaving(let departure): departure
+            }
+        }
+
+        fileprivate var occupiesSlot: Bool { departure?.holdsSlot ?? true }
+        fileprivate var group: Group { overlay.placement.point.map { .window(overlay.lane.band, $0) } ?? .panel(id) }
+    }
+
+    fileprivate enum Group: Hashable {
+        case window(Overlay.Band, UnitPoint)
+        case panel(UUID)
+    }
+}
+
+// --- [EVENTS]
+
+extension OverlaySchedule {
+    enum Input: Sendable {
+        case submit(Request)
+        case host(Host)
+        case presented(UUID)
+        case removed(UUID)
+        case exposed(UUID, Exposure)
+        case hovered(UUID, Bool)
+        case readingHeld(UUID, Bool)
+        case escape(UUID?)
+        case disarm(UUID)
+        case dismiss(UUID, DismissReason, animated: Bool)
+        case dismissUnlessReplaced(UUID)
+        case answer(UUID, DismissReason, closes: Bool)
+        case withdraw(UUID, animated: Bool)
+        case dismissAll(in: Overlay.Lane?, animated: Bool)
+        case reserve(Overlay.Reservation)
+        case release(UUID)
+        case wake
+        case invalidate
+        case ownerReleased
+    }
+
+    enum Effect: Hashable, Sendable {
+        case confirmClose(UUID, DismissReason)
+        case announce(AttributedString)
+        case announceEscape
+        case publish(Overlay.Event)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [READING]
+
+extension OverlaySchedule {
+    var acceptsInput: Bool { host.exposure.acceptsInput }
+    var modal: Entry? { frontmost { $0.isLive && $0.overlay.interaction.isModal } }
+    var backdropOwner: Entry? { modal ?? frontmost(where: \.overlay.interaction.isModal) }
+    var topInteractive: Entry? {
+        let modal = modal?.id
+        return frontmost { $0.isLive && $0.overlay.interaction.acceptsInput && !isBlocked($0.id, by: modal) }
+    }
+
+    var ordered: [Entry] {
+        let depth: (Int, Entry) -> (Overlay.Band, UInt64, Int) = { ($1.overlay.lane.band, $1.request.position, $0) }
+        return entries.enumerated().sorted { depth($0.offset, $0.element) < depth($1.offset, $1.element) }.map(\.element)
+    }
+
+    var deadline: Duration? {
+        let readings = entries.lazy.compactMap { $0.presence?.budget?.deadline }
+        let admissions = waiting.compactMap { request -> Duration? in
+            let available = max(request.eligibleAt, request.replaces == nil ? refills[request.route]?.deadline ?? .zero : .zero)
+            return available > time && admits(request.route) && isUnreserved(request) ? available : nil
+        }
+        return [readings.min(), admissions.min(), refills.values.lazy.compactMap(\.deadline).min()].compacted().min()
+    }
+
+    func phase(of id: UUID) -> Overlay.Phase? { entries[id: id]?.phase ?? waiting[id: id].map { _ in .queued } }
+
+    func isBlocked(_ id: UUID, by modal: UUID?) -> Bool { modal.map { modal in id != modal && entries[id: id].map { descends($0.request, from: modal) } != true } ?? false }
+
+    private func frontmost(where includes: (Entry) -> Bool) -> Entry? { ordered.last { host.isAttached && $0.request.isInWindow && includes($0) } }
+
+    private func descends(_ request: Request, from owner: UUID) -> Bool { sequence(first: request) { $0.parent.flatMap { entries[id: $0]?.request } }.contains { $0.parent == owner } }
+
+    private func admits(_ route: Route) -> Bool { host.promotes && route.parent.map { entries[id: $0]?.isLive == true } ?? true }
+
+    private func isUnreserved(_ request: Request) -> Bool { !reservations.contains { $0.lane == request.overlay.lane && $0.priority > request.overlay.priority } }
+
+    private func occupiedSlots(in route: Route) -> Int { Set(entries.lazy.filter { $0.request.route == route && (route.lane.waitsForDeparture || $0.occupiesSlot) }.map(\.slot)).count }
+
+    private func hasVacancy(in route: Route) -> Bool { occupiedSlots(in: route) < max(1, route.lane.capacity) }
+
+    private func awaitsVacancy(in route: Route) -> Bool { waiting.contains { $0.route == route && $0.replaces == nil } }
+
+    private func replaceable(_ id: UUID) -> Entry? { entries[id: id].flatMap { $0.isLive ? $0 : nil } }
+
+    private func exposure(of entry: Entry, blockedBy modal: UUID?) -> Exposure {
+        let isCovered = !host.isAttached || (entry.request.isInWindow && isBlocked(entry.id, by: modal))
+        return isCovered ? .hidden : entry.exposure ?? host.exposure
+    }
+
+    private func isReachable(_ entry: Entry) -> Bool { entry.isLive && entry.overlay.interaction.acceptsInput && exposure(of: entry, blockedBy: modal?.id).acceptsInput }
+}
+
+// --- [TRANSITIONS]
+
+extension OverlaySchedule {
+    mutating func receive(_ input: Input, at now: Duration) -> [Effect] {
+        time = max(time, now)
+        let (top, accepted) = (topInteractive?.id, acceptsInput)
+        let effects = apply(input) + settle()
+        switch top {
+        case let id? where topInteractive?.id != id || (accepted && !acceptsInput): entries[id: id]?.presence?.isEscapeArmed = false
+        default: break
+        }
+        return effects
+    }
+
+    private mutating func apply(_ input: Input) -> [Effect] {
+        switch input {
+        case .submit(let request): return submit(request)
+        case .host(let next): return enter(next)
+        case .presented(let id):
+            let presented = entries[id: id].flatMap { $0.presence?.isPresented == false ? $0.request : nil }
+            entries[id: id]?.presence?.isPresented = true
+            return presented.map { [.publish(.presented(id, in: $0.overlay.lane))] } ?? []
+        case .removed(let id): return remove(id)
+        case .exposed(let id, let exposure):
+            entries[id: id]?.exposure = exposure
+            return exposure.acceptsInput ? [] : disarm(id)
+        case .hovered(let id, let isHovered):
+            entries[id: id]?.presence?.isHovered = isHovered
+            return []
+        case .readingHeld(let id, let isHeld):
+            entries[id: id]?.presence?.isReadingHeld = isHeld
+            return []
+        case .escape(let id): return escape(id ?? topInteractive?.id)
+        case .disarm(let id): return disarm(id)
+        case .dismiss(let id, let reason, let animated): return dismiss(id, reason: reason, animated: animated)
+        case .dismissUnlessReplaced(let id): return waiting.contains { $0.replaces == id } ? [] : dismiss(id, reason: .programmatic)
+        case .answer(let id, let reason, let closes): return entries[id: id]?.presence?.closing == reason ? answer(id, reason: reason, closes: closes) : []
+        case .withdraw(let id, let animated): return withdraw(id, reason: .dismissed(.programmatic)) + depart(id, by: .init(reason: .dismissed(.programmatic), animated: animated))
+        case .dismissAll(let lane, let animated):
+            let withdrawn = waiting.filter { lane == nil || $0.overlay.lane == lane }.ids.flatMap { withdraw($0, reason: .dismissed(.programmatic)) }
+            return withdrawn + entries.filter { lane == nil || $0.overlay.lane == lane }.flatMap { depart($0.id, by: .init(reason: .dismissed(.programmatic), animated: animated)) }
+        case .reserve(let reservation): return isInvalidated ? [] : reserve(reservation)
+        case .release(let id): return reservations.remove(id: id).map { [.publish(.released($0))] } ?? []
+        case .wake: return entries.filter { $0.presence?.budget?.deadline.map { $0 <= time } == true }.flatMap { depart($0.id, by: .init(reason: .timedOut, animated: true)) }
+        case .invalidate where !isInvalidated: return retireAll(.invalidated) + [.publish(.invalidated)]
+        case .invalidate: return []
+        case .ownerReleased: return retireAll(.ownerReleased)
+        }
+    }
+
+    // --- [HOST]
+
+    private mutating func enter(_ next: Host) -> [Effect] {
+        let previous = host
+        host = isInvalidated ? Host() : next
+        switch (previous.isAttached, host.isAttached) {
+        case (false, true): return [.publish(.attached)]
+        case (true, false):
+            entries.ids.forEach { id in
+                entries[id: id]?.exposure = nil
+                entries[id: id]?.presence?.isEscapeArmed = false
+            }
+            return [.publish(.detached)]
+        case (true, true), (false, false): return []
+        }
+    }
+
+    private mutating func reserve(_ reservation: Overlay.Reservation) -> [Effect] {
+        reservations.updateOrAppend(reservation)
+        let outranked = ordered.filter { $0.overlay.lane == reservation.lane && $0.overlay.priority < reservation.priority }
+        return outranked.flatMap { depart($0.id, by: .init(reason: .replaced, animated: true)) } + [.publish(.reserved(reservation))]
+    }
+
+    // --- [DISMISSAL]
+
+    private mutating func dismiss(_ id: UUID, reason: DismissReason, animated: Bool = true) -> [Effect] {
+        switch entries[id: id] {
+        case let entry? where !entry.isLive || (reason.isInteractive && !(entry.overlay.allowsInteractiveDismissal && (isReachable(entry) || !entry.request.isInWindow))): return []
+        case let entry? where entry.overlay.shouldClose == nil || reason == .closed: return depart(id, by: .init(reason: .dismissed(reason), animated: animated))
+        case let entry?:
+            entries[id: id]?.presence?.closing = entry.presence?.closing ?? reason
+            entries[id: id]?.presence?.closesAnimated = animated
+            return entry.presence?.closing == nil ? [.confirmClose(id, reason)] : []
+        case nil: return withdraw(id, reason: .dismissed(reason))
+        }
+    }
+
+    private mutating func answer(_ id: UUID, reason: DismissReason, closes: Bool) -> [Effect] {
+        let animated = entries[id: id]?.presence?.closesAnimated == true
+        entries[id: id]?.presence?.closing = nil
+        entries[id: id]?.presence?.isEscapeArmed = false
+        return [.publish(.answered(id, reason, closes: closes))] + (closes ? depart(id, by: .init(reason: .dismissed(reason), animated: animated)) : [])
+    }
+
+    private mutating func escape(_ id: UUID?) -> [Effect] {
+        switch id.flatMap({ entries[id: $0] }) {
+        case let entry? where !isReachable(entry) || !entry.overlay.allowsInteractiveDismissal || entry.presence?.closing != nil: return []
+        case let entry? where entry.overlay.requiresTwoStageEscape && !entry.isEscapeArmed:
+            entries[id: entry.id]?.presence?.isEscapeArmed = true
+            return [.announceEscape]
+        case let entry?: return dismiss(entry.id, reason: .escape)
+        case nil: return []
+        }
+    }
+
+    private mutating func disarm(_ id: UUID) -> [Effect] {
+        entries[id: id]?.presence?.isEscapeArmed = false
+        return []
+    }
+
+    // --- [SUBMISSION]
+
+    private mutating func submit(_ request: Request) -> [Effect] {
+        let isOrphaned = request.parent.map { entries[id: $0]?.isLive != true } == true
+        return switch (isInvalidated, phase(of: request.id) != nil, isOrphaned) {
+        case (true, _, _): [finished(request, .invalidated)]
+        case (false, true, _): []
+        case (false, false, true): [finished(request, .ownerReleased)]
+        case (false, false, false): enqueue(request)
+        }
+    }
+
+    private mutating func enqueue(_ request: Request) -> [Effect] {
+        let (peers, debounce) = (waiting.filter { $0.route == request.route }, request.overlay.debounce)
+        let queued = request.replaces.flatMap { peers[id: $0] }
+        let shown = request.replaces.flatMap(replaceable).flatMap { $0.request.route == request.route ? $0 : nil }
+        let rival = shown.flatMap { shown in peers.first { $0.replaces == shown.id } }
+        let debounced = debounce.flatMap { debounce in shown == nil ? peers.first { $0.overlay.debounce.map(\.key) == debounce.key && $0.replaces == nil } : nil }
+        let displaced = queued ?? rival ?? debounced
+        switch (request.replaces, queued, shown) {
+        case (.some, nil, nil) where request.overlay.requiresReplaced: return [finished(request, .replacementUnavailable)]
+        default:
+            var admitted = request
+            admitted.replaces = queued?.replaces ?? shown?.id
+            admitted.position = displaced?.position ?? shown?.request.position ?? nextPosition
+            admitted.eligibleAt = debounce.map { time + max($0.interval, request.overlay.delay) } ?? displaced?.eligibleAt ?? time + request.overlay.delay
+            nextPosition += displaced == nil && shown == nil ? 1 : 0
+            let replaced = displaced.map { withdraw($0.id, reason: .replaced) } ?? []
+            waiting.append(admitted)
+            return replaced
+        }
+    }
+
+    private mutating func withdraw(_ id: UUID, reason: Overlay.EndReason) -> [Effect] { waiting.remove(id: id).map { [finished($0, reason)] } ?? [] }
+
+    private func finished(_ request: Request, _ reason: Overlay.EndReason) -> Effect { .publish(.finished(request.id, in: request.overlay.lane, reason)) }
+
+    // --- [DEPARTURES]
+
+    private mutating func depart(_ id: UUID, by departure: Entry.Departure) -> [Effect] {
+        switch entries[id: id] {
+        case let entry? where entry.isLive:
+            let orphaned = retire(requests.filter { descends($0, from: id) }, .ownerReleased)
+            let abandoned = abandonReplacement(of: entry)
+            releaseSlot(of: entry.request, isRefilled: departure.isRefilled) { $0.entries[id: id]?.stage = .leaving(departure) }
+            entries[id: id]?.request.overlay.timeout = entry.presence?.budget?.remaining(at: time)
+            entries[id: id]?.request.overlay.announcement = entry.presence?.announcement
+            return orphaned + abandoned
+        default: return []
+        }
+    }
+
+    private mutating func abandonReplacement(of entry: Entry) -> [Effect] {
+        switch waiting.first(where: { $0.replaces == entry.id }) {
+        case let successor? where successor.overlay.requiresReplaced: return withdraw(successor.id, reason: .replacementUnavailable)
+        case let successor?:
+            waiting[id: successor.id]?.replaces = nil
+            return []
+        case nil: return []
+        }
+    }
+
+    private mutating func remove(_ id: UUID) -> [Effect] {
+        switch (entries[id: id], entries[id: id]?.departure) {
+        case (let entry?, let departure?):
+            releaseSlot(of: entry.request, isRefilled: departure.isRefilled) { $0.entries.remove(id: id) }
+            var postponed = entry.request
+            postponed.replaces = nil
+            switch departure.reason {
+            case let reason?: return [finished(entry.request, reason)]
+            case nil:
+                waiting.append(postponed)
+                return []
+            }
+        default: return []
+        }
+    }
+
+    private mutating func releaseSlot(of request: Request, isRefilled: Bool, _ release: (inout Self) -> Void) {
+        let (route, delay) = (request.route, request.overlay.lane.refillDelay)
+        let occupied = occupiedSlots(in: route)
+        release(&self)
+        let opens = occupied >= max(1, route.lane.capacity) && occupiedSlots(in: route) < occupied
+        refills[route] = refills[route] ?? (opens && !isRefilled && delay > .zero && awaitsVacancy(in: route) ? Budget.paused(delay).running(admits(route), at: time) : nil)
+    }
+
+    private var requests: [Request] { Array(chain(waiting, ordered.reversed().map(\.request))) }
+
+    private mutating func retireAll(_ reason: Overlay.EndReason) -> [Effect] {
+        (host, isInvalidated) = (Host(), isInvalidated || reason == .invalidated)
+        reservations.removeAll()
+        return retire(requests, reason)
+    }
+
+    private mutating func retire(_ requests: [Request], _ reason: Overlay.EndReason) -> [Effect] {
+        requests.map { request in
+            waiting.remove(id: request.id)
+            let departure = entries.remove(id: request.id)?.departure
+            return finished(request, departure?.reason ?? reason)
+        }
+    }
+
+    // --- [SETTLING]
+
+    private mutating func settle() -> [Effect] {
+        let stranded = entries.filter { !$0.isLive && !($0.request.isInWindow ? host.isAttached && host.exposure.isVisible : host.isAttached) }.ids.flatMap { remove($0) }
+        refills = refills.filter { route, budget in awaitsVacancy(in: route) && budget.remaining(at: time) > .zero }
+        refills.keys.forEach { refills[$0] = refills[$0]?.running(admits($0), at: time) }
+        let ready = waiting.filter { admits($0.route) && $0.eligibleAt <= time && isUnreserved($0) }
+        let routes = OrderedDictionary(grouping: ready.sorted { $0.position < $1.position }, by: \.route).map { route, peers in peers.sorted { $0.precedes($1, in: route.lane.order) } }
+        let promoted = routes.joined().flatMap { request in waiting[id: request.id].map { admit($0) } ?? [] }
+        return stranded + promoted + read()
+    }
+
+    private mutating func admit(_ request: Request) -> [Effect] {
+        let (route, lane) = (request.route, request.overlay.lane)
+        let isRefilling = refills[route] != nil
+        let weakest = entries.filter { $0.request.route == route && $0.isLive }.max { $0.request.precedes($1.request, in: .priority) }
+        switch (request.replaces.map(replaceable), hasVacancy(in: route), weakest) {
+        case (.some(let target?), _, _):
+            present(request, in: target.slot)
+            return depart(target.id, by: .init(reason: .replaced, animated: request.animated, holdsSlot: true))
+        case (.some(nil), _, _): return withdraw(request.id, reason: .replacementUnavailable)
+        case (nil, true, _) where !isRefilling:
+            present(request, in: UUID())
+            refills[route] = lane.refillDelay > .zero && awaitsVacancy(in: route) && hasVacancy(in: route) ? .running(until: time + lane.refillDelay) : nil
+            return []
+        case (nil, false, let weakest?) where !isRefilling && lane.preemption != .never && weakest.overlay.priority < request.overlay.priority:
+            let preempted = depart(weakest.id, by: .init(reason: lane.preemption == .postpones ? nil : .replaced, animated: request.animated))
+            present(request, in: weakest.slot)
+            return preempted
+        case (nil, _, _): return []
+        }
+    }
+
+    private mutating func present(_ request: Request, in slot: UUID) {
+        waiting.remove(id: request.id)
+        entries.append(Entry(request, slot: slot))
+    }
+
+    private mutating func read() -> [Effect] {
+        let modal = modal?.id
+        let live = entries.filter(\.isLive).map { ($0, exposure(of: $0, blockedBy: modal)) }
+        live.forEach { entry, exposure in entries[id: entry.id]?.presence?.isHovered = entry.presence?.isHovered == true && exposure.acceptsInput }
+        let held = Set(entries.lazy.filter { $0.presence?.isHovered == true || $0.presence?.isReadingHeld == true }.map(\.group))
+        return live.flatMap { entry, exposure -> [Effect] in
+            let isReadable = exposure.isReadable && (exposure.acceptsInput || !entry.overlay.interaction.acceptsInput) && !host.isSuspended && entry.phase == .presented
+            entries[id: entry.id]?.presence?.budget = entry.presence?.budget?.running(isReadable && !held.contains(entry.group), at: time)
+            let announcement = isReadable ? entries[id: entry.id]?.presence?.announcement.take() : nil
+            return announcement.map { [.announce($0)] } ?? []
+        }
+    }
+}

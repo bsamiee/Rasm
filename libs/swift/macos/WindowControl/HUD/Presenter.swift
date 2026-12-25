@@ -188,7 +188,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
                 switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.switcherInteraction(session: id, action: .cancel)) }
                 let screen = NSScreen.screens.first { $0.cgDirectDisplayID == state.displayID?.rawValue } ?? NSScreen.main
                 let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns, configuration: settings.switcher)
-                switcher.show(at: .center(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen)
+                switcher.show(at: .screen(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen)
             }
         case .hideSwitcher:
             switcherPresentation = nil
@@ -199,7 +199,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
                 zoneEditor, ZoneEditorPanel(model: ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size, selection: edit.selectedZoneIndices), send: send),
                 at: .center(displayID: edit.displayID.rawValue))
         case .hideZoneEditor: hide(zoneEditor)
-        case .presentWorkspaceCapture(let capture): show(workspaceCapture, DesktopCapturePanel(draft: capture, send: send), at: .center())
+        case .presentWorkspaceCapture(let capture): show(workspaceCapture, DesktopCapturePanel(draft: capture, send: send), at: .screen())
         case .hideWorkspaceCapture: hide(workspaceCapture)
         case .flashToast(let title, let subtitle, let displayID): flash(FlashToast(title: title, subtitle: subtitle), on: displayID, for: policy.flashDuration, clearance: clearance)
         case .animateStrip, .refreshWorkspaceNavigation, .writeFrames, .focusWindow, .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .performSystemCommand,
@@ -308,8 +308,9 @@ final class ActiveGlassPanel: GlassVariantPanel {
             case let screen? where screen.safeAreaInsets.top > 0: (notchToast, .notch(geometry: NotchGeometry.resolve(for: screen, clearance: clearance)), self.toast)
             case .some, nil:
                 (
-                    self.toast, clearAnchor.map { anchor in PanelPlacement.anchored(rect: anchor, edge: .bottom, flipIfOverflow: false) } ?? .screenEdge(edge: .top, displayID: displayID?.rawValue),
-                    notchToast
+                    self.toast,
+                    clearAnchor.map { anchor in PanelPlacement.anchored(rect: anchor, edge: .bottom, flipIfOverflow: false) }
+                        ?? .screen(.top, inset: CGSize(width: 0, height: 12), displayID: displayID?.rawValue), notchToast
                 )
             }
         obsolete.dismiss(animated: false)

@@ -6,14 +6,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum PanelDismissReason: Hashable, Sendable {
-    case programmatic
-    case resignedKey
-    case outsideClick
-    case escapeKey
-    case closed
-}
-
 @MainActor public struct SurfacePanelPresenter {
     public static let live = Self(
         activateApplication: {
@@ -67,7 +59,7 @@ public enum PanelDismissReason: Hashable, Sendable {
         self.profile = profile
     }
 
-    var panelTheme: Theme { windowScope?.panelTheme ?? theme }
+    var panelTheme: Theme { windowScope?.environment.theme ?? theme }
 
     func chrome(reduceTransparency: Bool) -> (resolved: PanelChromeConfiguration, native: PanelChromeConfiguration?) {
         let theme = panelTheme
@@ -91,7 +83,7 @@ private struct SurfacePanelRootView<Content: View>: View {
 
     var body: some View {
         let scope = box.windowScope
-        let direction = scope?.layoutDirection ?? layoutDirection
+        let direction = scope?.environment.layoutDirection ?? layoutDirection
         let theme = box.panelTheme
         let (chrome, native) = box.chrome(reduceTransparency: reduceTransparency)
         let allowsGlass = theme.surface.usesGlass(reduceTransparency: reduceTransparency)
@@ -154,7 +146,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     private enum Phase: Equatable {
         case hidden
         case presented(UUID)
-        case leaving(UUID, PanelDismissReason)
+        case leaving(UUID, DismissReason)
     }
 
     private enum Source {
@@ -196,9 +188,9 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     let sleepGate: SurfaceSleepGate
     public private(set) var notchBehavior: NotchBehavior?
 
-    public var onDismiss: (@MainActor (PanelDismissReason) -> Void)?
+    public var onDismiss: (@MainActor (DismissReason) -> Void)?
     public var onClickOutsideTextInput: (@MainActor () -> Void)?
-    public var onInteractiveDismissRequest: (@MainActor (PanelDismissReason) -> Void)?
+    public var onInteractiveDismissRequest: (@MainActor (DismissReason) -> Void)?
     public var onPinChanged: (@MainActor (Bool) -> Void)?
     public var onMonitoringFailure: (@MainActor (SurfaceMonitoringFailure) -> Void)? {
         get { sleepGate.onFailure }
@@ -241,14 +233,10 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
         self.notchBehavior = notchBehavior ?? (profile.archetype == .notch ? NotchBehavior() : nil)
         self.makePanel = makePanel
-        self.overlays = overlays ?? OverlayController(windowSpaceBinder: spaceBinder, panelHost: presenter.offscreen == nil ? .live : .headless())
+        self.overlays = overlays ?? OverlayController(spaceBinder: spaceBinder, presenter: presenter)
         self.spaceBinder = spaceBinder
         self.presenter = presenter
         self.contentBox = SurfacePanelContentBox(content: content(), theme: theme, profile: profile)
-        switch overlays {
-        case nil: self.overlays.observeSleepGate(sleepGate)
-        case .some: break
-        }
     }
 
     isolated deinit {
@@ -306,7 +294,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
 
     private var motionPolicy: Motion.Policy {
         let system: Motion.Policy = presenter.offscreen != nil ? .disabled : NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .reduced : .system
-        return max(system, profile.motionPolicy, inheritedScope?.requestedPanelMotion ?? .system)
+        return max(system, profile.motionPolicy, inheritedScope?.motionPolicy ?? .system)
     }
 
     private var anchorsTransitionAtTop: Bool {
@@ -432,7 +420,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
             return fitting
         case (.placement(let placement, _, let screen), _):
             let direction: LayoutDirection =
-                inheritedScope?.layoutDirection ?? (presenter.offscreen == nil && NSApplication.shared.userInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
+                inheritedScope?.environment.layoutDirection ?? (presenter.offscreen == nil && NSApplication.shared.userInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
             return PanelPlacementResolver.fitting(placement, referenceScreen: screen, direction: direction, constrained: profile.constrainToVisibleFrame, offscreen: presenter.offscreen)
         case (nil, _): return nil
         }
@@ -540,7 +528,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    public func dismiss(reason: PanelDismissReason = .programmatic, animated: Bool = true) {
+    public func dismiss(reason: DismissReason = .programmatic, animated: Bool = true) {
         switch phase {
         case .presented(let id): leave(id: id, reason: reason, animated: animated)
         case .leaving(let id, let pending) where reason == .closed || !animated:
@@ -551,7 +539,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    private func leave(id: UUID, reason: PanelDismissReason, animated: Bool) {
+    private func leave(id: UUID, reason: DismissReason, animated: Bool) {
         let pinChanged = isPinned ? onPinChanged : nil
         phase = .leaving(id, reason)
         contentBox.isPinned = false
@@ -575,12 +563,12 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    private func relinquishedActivation(of window: SurfacePanelWindow, reason: PanelDismissReason) -> NSRunningApplication? {
+    private func relinquishedActivation(of window: SurfacePanelWindow, reason: DismissReason) -> NSRunningApplication? {
         let previous = previousActiveApplication.take()
         let currentPID = ProcessInfo.processInfo.processIdentifier
         switch reason {
         case .outsideClick, .resignedKey: return nil
-        case .closed, .programmatic, .escapeKey:
+        case .closed, .programmatic, .escape:
             return previous.flatMap { application in
                 let ownsActivation = NSWorkspace.shared.frontmostApplication?.processIdentifier == currentPID && (NSApp.keyWindow == nil || NSApp.keyWindow === window)
                 return ownsActivation && window.isOnActiveSpace && application.processIdentifier != currentPID && !application.isTerminated ? application : nil
@@ -588,12 +576,12 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    private func restoreFocus(from window: SurfacePanelWindow, reason: PanelDismissReason, returning application: NSRunningApplication?) {
+    private func restoreFocus(from window: SurfacePanelWindow, reason: DismissReason, returning application: NSRunningApplication?) {
         let focus = pendingFocusRestore.take()
         var previous = application
         switch focus?.window {
         case let owner?
-        where (reason == .programmatic || reason == .escapeKey) && window.isKeyWindow && owner.isVisible && owner.canBecomeKey && owner.isOnActiveSpace && !owner.ignoresMouseEvents
+        where (reason == .programmatic || reason == .escape) && window.isKeyWindow && owner.isVisible && owner.canBecomeKey && owner.isOnActiveSpace && !owner.ignoresMouseEvents
             && owner.attachedSheet == nil:
             owner.makeKey()
             switch focus?.responder {
@@ -611,7 +599,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         previous.map(presenter.yieldActivation)
     }
 
-    private func finishLeaving(id: UUID, reason: PanelDismissReason) {
+    private func finishLeaving(id: UUID, reason: DismissReason) {
         switch phase {
         case .leaving(id, _):
             phase = .hidden
@@ -623,7 +611,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
             presenter.dismiss(panelWindow)
             switch reason {
             case .closed: releaseWindow()
-            case .programmatic, .resignedKey, .outsideClick, .escapeKey: break
+            case .programmatic, .resignedKey, .outsideClick, .escape: break
             }
             onDismiss?(reason)
         default: break
@@ -707,7 +695,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         panel.onEscapeKey = { [weak self, weak panel] in
             switch (self, panel) {
             case (let surface?, let window?) where surface.isPresented:
-                surface.overlays.handleHostedEscape(in: window) || (surface.profile.dismissal.dismissOnEscape && surface.requestInteractiveDismiss(.escapeKey))
+                surface.overlays.handlesEscape(in: window) || (surface.profile.dismissal.dismissOnEscape && surface.requestInteractiveDismiss(.escape))
             default: false
             }
         }
@@ -839,7 +827,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    private func containsWindow(_ target: NSWindow) -> Bool { panelWindow.map { window in window.owns(target) || overlays.containsNativeWindow(target, hostedBy: window) } ?? false }
+    private func containsWindow(_ target: NSWindow) -> Bool { panelWindow.map { window in window.owns(target) || overlays.owns(target, from: window) } ?? false }
 
     private func dismissForOutsideClick(_ event: NSEvent) {
         switch event.window {
@@ -869,7 +857,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    @discardableResult private func requestInteractiveDismiss(_ reason: PanelDismissReason) -> Bool {
+    @discardableResult private func requestInteractiveDismiss(_ reason: DismissReason) -> Bool {
         switch (phase, panelWindow?.attachedSheet) {
         case (.presented, nil):
             switch onInteractiveDismissRequest {
