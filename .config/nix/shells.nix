@@ -465,6 +465,7 @@
         sysctl = {
           "kernel.perf_event_paranoid" = 1;
           "kernel.yama.ptrace_scope" = 0;
+          "net.ipv6.conf.default.addr_gen_mode" = 1;
         };
         warm = [ "nx show projects" ];
         definition = {
