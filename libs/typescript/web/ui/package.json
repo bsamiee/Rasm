@@ -29,6 +29,7 @@
         "./form/error-summary": "./form/error-summary.ts",
         "./form/field": "./form/field.ts",
         "./input/field": "./input/field.ts",
+        "./input/one-time-code": "./input/one-time-code.ts",
         "./interaction/carousel": "./interaction/carousel.ts",
         "./interaction/resize": "./interaction/resize.ts",
         "./interaction/spatial-navigation": "./interaction/spatial-navigation.ts",
@@ -67,6 +68,7 @@
         "@rasm/web-interaction": "workspace:*",
         "@rasm/web-motion": "workspace:*",
         "@rolldown/pluginutils": "catalog:",
+        "@tanstack/hotkeys": "catalog:",
         "lightningcss": "catalog:",
         "motion-dom": "catalog:",
         "utopia-core": "catalog:"

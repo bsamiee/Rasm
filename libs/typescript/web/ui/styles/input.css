@@ -18,4 +18,31 @@
     }
 
     [part~='inputGroup'] > input:autofill { transition: background-color 0s calc(infinity * 1s); }
+
+    [part~='OTPField-root'] {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-s);
+        min-inline-size: 0;
+
+        > [part~='group'] { min-inline-size: 0; }
+
+        > input { position: static !important; flex: 1 1 0; inline-size: 0 !important; max-inline-size: var(--control-size); margin: 0 !important; margin-inline-start: calc(-1 * var(--space-s)) !important; text-indent: 100%; caret-color: transparent; background: none; }
+    }
+
+    [part~='OTPField-input'] {
+        flex: 0 1 auto;
+        inline-size: var(--control-size);
+        padding-inline: 0;
+        font-variant-numeric: tabular-nums lining-nums;
+        text-align: center;
+
+        &[data-selected] {
+            background: var(--tone-tint-pressed);
+
+            &::selection { color: inherit; background: none; }
+        }
+    }
 }
+
+/* --- [ONE_TIME_CODE] ---------------------------------------------------------------- */

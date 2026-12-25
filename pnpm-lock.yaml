@@ -3183,6 +3183,9 @@ importers:
       '@rolldown/pluginutils':
         specifier: 'catalog:'
         version: 1.1.2
+      '@tanstack/hotkeys':
+        specifier: 'catalog:'
+        version: 1.1.0
       lightningcss:
         specifier: 'catalog:'
         version: 1.33.0

@@ -5,7 +5,8 @@ import { Effect } from 'effect';
 const attachElement = <Tag extends keyof HTMLElementTagNameMap>(tag: Tag, properties: Partial<HTMLElementTagNameMap[Tag]> = {}) =>
     Effect.acquireRelease(
         Effect.sync(() => {
-            const element = Object.assign(document.createElement(tag), properties);
+            const element = document.createElement(tag);
+            Object.assign(element, properties);
             document.body.append(element);
             return element;
         }),
