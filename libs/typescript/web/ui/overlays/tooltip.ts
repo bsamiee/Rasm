@@ -47,7 +47,7 @@ const isTruncated = (element: Element): boolean => {
 };
 
 const readVisibleText = (element: Element): string => {
-    const texts = element.ownerDocument.createNodeIterator(element, NodeFilter.SHOW_TEXT, (node) => (node.parentElement?.closest('[data-visually-hidden]') === null ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT));
+    const texts = element.ownerDocument.createNodeIterator(element, NodeFilter.SHOW_TEXT, (node) => (node.parentElement?.closest(`[data-visually-hidden]:not([data-visually-hidden='focusable'])`) === null ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT));
     return Array.unfold(texts, (treeWalker) => Option.map(Option.fromNullishOr(treeWalker.nextNode()), (node) => [node.textContent ?? '', treeWalker] as const)).join('');
 };
 

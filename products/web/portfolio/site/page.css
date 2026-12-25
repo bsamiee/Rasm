@@ -187,6 +187,8 @@
 
     :is([part~='Dialog-popup'], [part~='Drawer-content']) > [part~='title'] { font: var(--text-1) / var(--leading-1) var(--font-body); letter-spacing: var(--tracking-1); }
 
+    :is([part~='Dialog-popup'], [part~='Drawer-content']) > [part~='close'] { border: 1px solid var(--color-neutral-border); }
+
     [part~='Drawer-popup'] { --measure: 42rem; }
 
     .site-footer [part~='RadioGroup-root'] > button { font-size: inherit; line-height: inherit; }
@@ -524,7 +526,7 @@
     [part~='Dialog-popup'][data-placement='full'] {
         border: var(--line);
 
-        @media (--phone) { padding-block: max(var(--space-s), env(safe-area-inset-top)) max(var(--space-s), env(safe-area-inset-bottom)); }
+        @media (--phone) { padding-block-start: max(var(--space-s), env(safe-area-inset-top)); --padding-end: max(var(--space-s), env(safe-area-inset-bottom)); }
 
         @media (--phone), (--short-landscape) { border: 0; }
 

@@ -241,6 +241,16 @@ it.live(
     }),
 );
 
+it.effect.each([['selectable'], ['movable']] as const)(
+    'says Select all in sight, over the boxes of the rows it chooses: %s',
+    Effect.fnUntraced(function* ([state]) {
+        yield* openCase(CollectionCases[state]);
+        const all = page.getByRole('checkbox', { name: 'Select all' });
+        yield* Effect.promise(() => expect.element(all).toHaveTextContent('Select all'));
+        assert.closeTo(all.element().getBoundingClientRect().left, page.getByRole('checkbox', { name: 'Select Ann' }).element().getBoundingClientRect().left, 0.5);
+    }),
+);
+
 it.live(
     'moves a row by keys from its handle, and says where it is on the way',
     Effect.fnUntraced(function* () {

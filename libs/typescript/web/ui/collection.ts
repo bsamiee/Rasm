@@ -1027,7 +1027,7 @@ const Collection = {
                                   .key('selection')
                                   .attrs({ part: 'Collection-selection', role: 'group', 'aria-label': messages.selected(count) })
                                   .children(
-                                      parts.checkbox(h.button, parts.ids, messages.selectAll),
+                                      parts.checkbox(h.button, parts.ids, messages.selectAll).children(messages.selectAll),
                                       h.span.attrs({ role: 'status' }).children(hasSelection ? [messages.selected(count), parts.hidden > 0 ? messages.hidden(parts.hidden) : undefined].filter(Predicate.isNotUndefined).join(', ') : ''),
                                       hasSelection && source.total !== undefined && resultCount > parts.ids.length && selection.except === null ? parts.allMatchingButton(button('select-all-matching'), true).children(messages.selectResults(resultCount)) : undefined,
                                       parts.movable === undefined

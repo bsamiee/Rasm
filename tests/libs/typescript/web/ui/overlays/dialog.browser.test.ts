@@ -26,20 +26,21 @@ const Props = Schema.Struct({
     side: Schema.optional(Schema.Literals(['start', 'end', 'top', 'bottom'])),
     alert: Schema.optional(Schema.Boolean),
     lines: Schema.optional(Schema.Int),
+    hasFooter: Schema.optional(Schema.Boolean),
 });
 
 const Region = Html.component({ name: 'Region', props: Props, model: Schema.Array(Schema.String), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
     init: () => [],
     update: ($, { open, reason }) => $.set([...$.model, `${open ? 'open' : 'close'} ${reason}`]),
     view: (h, requests) => {
-        const { kind, side, placement, narrow, alert, lines = 1 } = h.props;
+        const { kind, side, placement, narrow, alert, lines = 1, hasFooter = true } = h.props;
         const shared = {
             title: 'Export drawing',
             description: 'Choose output format',
             trigger: h.button.children('Open export'),
             onOpen: (open: boolean, reason: string) => Message.Requested({ open, reason }),
             children: () => h.section.attr('aria-label', 'Formats').children(Array.from({ length: lines }, (_, line) => h.p.key(`${line}`).children(`Format ${line}`))),
-            footer: () => h.button.attr('type', 'button').children('Export'),
+            footer: hasFooter ? () => h.button.attr('type', 'button').children('Export') : undefined,
         };
         return h.div.children(h.output.attr('aria-label', 'Requests').children(requests.join(', ')), kind === 'dialog' ? OverlayDialog(h, { ...shared, placement, narrow, alert }) : OverlayDrawer(h, { ...shared, side }));
     },
@@ -77,6 +78,20 @@ it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
         yield* Effect.sync(() => body.element().querySelector('p')?.closest<HTMLElement>('[tabindex]')?.focus());
         yield* Effect.promise(() => userEvent.keyboard('{End}'));
         yield* Effect.promise(() => expect.poll(() => body.element().scrollTop).toBeGreaterThan(100));
+    }),
+);
+
+it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
+    'scrolls the text of a $kind without a footer to its lower edge, and keeps the space under the last line inside the scroll',
+    Effect.fnUntraced(function* ({ kind }) {
+        yield* openPopup({ kind, lines: 80, hasFooter: false });
+        const popup = page.getByRole('dialog');
+        const { bottom } = yield* measure(popup);
+        const body = popup.getByRole('group', { name: 'Export drawing' }).element();
+        body.scrollTo(0, body.scrollHeight);
+
+        assert.closeTo(body.getBoundingClientRect().bottom, bottom, 2);
+        assert.isAbove(bottom - popup.getByText('Format 79').element().getBoundingClientRect().bottom, 16);
     }),
 );
 

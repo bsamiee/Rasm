@@ -6,8 +6,10 @@
     .editor {
         flex: 1;
         min-block-size: 0;
-        padding-inline: var(--space-s);
-        margin-inline: calc(var(--space-s) * -1);
+        padding-block-end: var(--padding-end);
+        padding-inline: var(--space-m);
+        margin-block-end: calc(var(--padding-end) * -1);
+        margin-inline: calc(var(--space-m) * -1);
 
         > fieldset { padding-block-start: var(--space-xs); }
 
@@ -60,6 +62,8 @@
 
         [part~='Collection-row'] { counter-increment: ordinal; border-block-start: var(--line); border-radius: 0; }
 
+        @media (width < 37.5rem) { :is([part~='Collection-row'], [part~='Collection-selection']) { padding-inline: 0; } }
+
         [part~='Collection-item']::before { display: block; font-family: var(--font-code); font-size: var(--text--2); line-height: var(--leading--2); color: var(--color-muted); white-space: nowrap; content: '[' counter(ordinal, decimal-leading-zero) ']' / ''; }
     }
 
@@ -75,7 +79,12 @@
 
         > .entry-open { flex: 1; }
 
-        @media (width < 37.5rem) { gap: var(--space-2xs); align-items: start; }
+        @media (width < 37.5rem) {
+            gap: var(--space-2xs);
+            align-items: start;
+
+            > .button { padding-inline: var(--space-2xs); }
+        }
     }
 
     /* --- [COMPOSITIONS] */
@@ -95,7 +104,7 @@
         gap: var(--space-m);
         min-inline-size: 0;
 
-        @media (width >= 850px) { grid-template-columns: 15rem minmax(0, 1fr); }
+        @media (width >= 850px) { grid-template-columns: 17rem minmax(0, 1fr); }
 
         :where(& > div:first-child) {
             min-inline-size: 0;

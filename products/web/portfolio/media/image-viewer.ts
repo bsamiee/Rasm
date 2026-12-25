@@ -29,7 +29,7 @@ const ImageViewer = Html.component({ name: 'ImageViewer', props: Schema.Struct({
                                     .attrs({ role: 'group', 'aria-label': 'Zoom', 'data-row': '' })
                                     .children(
                                         Button(h, { element: actions.out.part(h.button.key('zoom-out').class('button', 'button-ghost')) }).children(Icon(h, Minus)),
-                                        Button(h, { element: actions.fit.part(h.button.key('fit').class('button', 'button-ghost')) }).children('Show all'),
+                                        Button(h, { element: actions.fit.part(h.button.key('fit').class('button', 'button-ghost')).attr('aria-label', undefined) }).children('Fit'),
                                         Button(h, { element: actions.in.part(h.button.key('zoom-in').class('button', 'button-ghost')) }).children(Icon(h, Plus)),
                                     ),
                                 h.a

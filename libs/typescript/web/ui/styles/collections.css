@@ -9,7 +9,12 @@
 
     [part~='Collection-bar'] { flex-wrap: wrap; }
 
-    [part~='Collection-selection'] { position: sticky; inset-block-start: 0; z-index: var(--z-index-sticky); flex-wrap: wrap; padding-inline: var(--space-2xs); background: var(--color-canvas); }
+    [part~='Collection-selection'] {
+        flex-wrap: wrap;
+        padding-inline: var(--space-2xs);
+
+        &:has(> [part~='Collection-checkbox']:not([aria-checked='false'])) { position: sticky; inset-block-start: 0; z-index: var(--z-index-sticky); background: var(--color-canvas); }
+    }
 
     [part~='Collection-container']:has(> [part~='Collection-scroller']) { position: relative; block-size: 100%; min-block-size: 0; }
 
@@ -80,6 +85,17 @@
 
         &[aria-checked='mixed']::after { block-size: 0; border-block-width: 0 2px; border-inline-width: 0; opacity: 1; rotate: 0deg; }
     }
+
+    [part~='Collection-selection'] > [part~='Collection-checkbox'] {
+        position: relative;
+        grid-template-columns: max(1rem, var(--target-minimum)) auto;
+        gap: var(--space-2xs);
+        inline-size: auto;
+
+        &::after { inset-inline-start: calc((max(1rem, var(--target-minimum)) - 0.5rem) / 2); }
+    }
+
+    [part~='Collection-container']:has([part~='Collection-cell'] > [part~='Collection-dragHandle']) > [part~='Collection-selection'] > [part~='Collection-checkbox'] { margin-inline-start: calc(var(--target-minimum) + var(--space-2xs)); }
 
     [part~='Collection-dragHandle'] {
         display: grid;

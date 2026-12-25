@@ -148,6 +148,8 @@ it('moves focus past the header by the skip link', ENGINES, async ({ page }) => 
     await page.goto('/');
     await expect(page.getByRole('radiogroup', { name: 'Appearance' })).toBeAttached();
     await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
+    await expect(page.locator(`[part~='Tooltip-popup']`)).toBeHidden();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('main')).toBeFocused();
 });
