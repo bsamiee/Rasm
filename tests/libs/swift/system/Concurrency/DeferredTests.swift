@@ -31,9 +31,9 @@ struct Refusal: Error, Equatable { let field: String }
         #expect(await waiting.value == .success(7))
     }
 
-    @Test(arguments: [nil, 7]) func aTaskCancelledBeforeItWaitsGetsNoValue(resolved: Int?) async {
+    @Test(arguments: [[], [7]]) func aTaskCancelledBeforeItWaitsGetsNoValue(resolved: [Int]) async {
         let deferred = Deferred<Int, Never>()
-        _ = resolved.map { value in deferred.resolve(value) }
+        resolved.forEach { value in deferred.resolve(value) }
         let outcome = await withTaskGroup(of: Result<Int, Never>?.self) { group in
             group.cancelAll()
             group.addTask { await deferred.outcome() }

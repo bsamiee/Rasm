@@ -8,6 +8,12 @@ public final class Broadcast<Element: Sendable>: Sendable {
         var nextID: UInt64 = 0
         var streams: [UInt64: AsyncStream<Element>.Continuation] = [:]
         var stop: (@Sendable () -> Void)?
+
+        mutating func add(_ stream: AsyncStream<Element>.Continuation) -> UInt64 {
+            defer { nextID += 1 }
+            streams[nextID] = stream
+            return nextID
+        }
     }
 
     private let subscribers = Mutex<Subscribers?>(Subscribers())
@@ -25,12 +31,7 @@ public final class Broadcast<Element: Sendable>: Sendable {
     public func stream(initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> AsyncStream<Element> {
         let (stream, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
         initial.forEach { element in continuation.yield(element) }
-        let id = subscribers.withLock { held -> UInt64? in
-            defer { held?.nextID += 1 }
-            _ = (held?.nextID).map { id in held?.streams[id] = continuation }
-            return held?.nextID
-        }
-        switch id {
+        switch subscribers.withLock({ held in held?.add(continuation) }) {
         case let id?: continuation.onTermination = { [weak self, sourceQueue] _ in sourceQueue.async { self?.unsubscribe(id) } }
         case nil: continuation.finish()
         }
@@ -42,28 +43,30 @@ public final class Broadcast<Element: Sendable>: Sendable {
     ) throws(Failure) -> AsyncStream<Element> {
         func attach() throws(Failure) -> AsyncStream<Element> {
             let stream = stream(initial: initial, bufferingPolicy: bufferingPolicy)
-            let isRunning = subscribers.withLock { held in held.map { open in open.stop != nil } ?? true }
-            _ = isRunning ? nil : try run(start)
+            switch subscribers.withLock({ held in held.map(\.stop) }) {
+            case .some(nil): try run(start)
+            case .some(.some), nil: ()
+            }
             return stream
         }
         return try DispatchQueue.getSpecific(key: sourceKey) == nil ? sourceQueue.sync { Result(catching: attach) }.get() : attach()
     }
 
     private func run<Failure: Error>(_ start: () throws(Failure) -> @Sendable () -> Void) throws(Failure) {
-        setStop {}
+        subscribers.withLock { held in held?.stop = {} }
         do throws(Failure) {
             let stop = try start()
-            (setStop(stop) ? nil : stop)?()
+            hold(stop)?()
         } catch {
-            setStop(nil)
+            subscribers.withLock { held in held?.stop = nil }
             throw error
         }
     }
 
-    @discardableResult private func setStop(_ stop: (@Sendable () -> Void)?) -> Bool {
+    private func hold(_ stop: @escaping @Sendable () -> Void) -> (@Sendable () -> Void)? {
         subscribers.withLock { held in
             held?.stop = stop
-            return held != nil
+            return held == nil ? stop : nil
         }
     }
 

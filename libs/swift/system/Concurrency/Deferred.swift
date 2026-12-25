@@ -7,7 +7,17 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
     private struct State {
         var outcome: Result<Success, Failure>?
         var nextID: UInt64 = 0
-        var waiters: [UInt64: @Sendable (Result<Success, Failure>?) -> Void] = [:]
+        var waiters: [UInt64: @Sendable (Result<Success, Failure>) -> Void] = [:]
+
+        mutating func add(_ waiter: @escaping @Sendable (Result<Success, Failure>) -> Void) -> (id: UInt64, answers: [Result<Success, Failure>]) {
+            defer { nextID += 1 }
+            switch outcome {
+            case nil:
+                waiters[nextID] = waiter
+                return (nextID, [])
+            case let outcome?: return (nextID, [outcome])
+            }
+        }
     }
 
     private let state = Mutex(State())
@@ -19,7 +29,7 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
     // --- [RESOLUTION]
 
     @discardableResult public func resolve(with outcome: Result<Success, Failure>) -> Bool {
-        let waiters = state.withLock { held -> [UInt64: @Sendable (Result<Success, Failure>?) -> Void]? in
+        let waiters = state.withLock { held -> [UInt64: @Sendable (Result<Success, Failure>) -> Void]? in
             switch held.outcome {
             case .some: return nil
             case nil:
@@ -38,16 +48,11 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
     // --- [WAITING]
 
     public func outcome() async -> Result<Success, Failure>? {
-        let id = reserve()
-        let withdraw: @Sendable () -> Void = { self.state.withLock { held in held.waiters.removeValue(forKey: id) }?(nil) }
-        let outcome = await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                _ = register(id) { outcome in continuation.resume(returning: outcome) }.map { outcome in continuation.resume(returning: outcome) }
-                (Task.isCancelled ? withdraw : nil)?()
-            }
-        } onCancel: {
-            withdraw()
-        }
+        let (outcomes, waiter) = AsyncStream<Result<Success, Failure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let id = notify { outcome in waiter.yield(outcome) }
+        defer { state.withLock { held in held.waiters[id] = nil } }
+        var answers = outcomes.makeAsyncIterator()
+        let outcome = await answers.next(isolation: #isolation)
         return Task.isCancelled ? nil : outcome
     }
 
@@ -62,25 +67,17 @@ public final class Deferred<Success: Sendable, Failure: Error>: Sendable {
 
     @available(*, noasync, message: "Await outcome() from asynchronous code") public func wait() -> Result<Success, Failure> {
         let resolved = DispatchSemaphore(value: 0)
-        switch register(reserve(), { _ in resolved.signal() }) {
-        case let outcome?: return outcome
-        case nil:
-            resolved.wait()
-            return wait()
+        notify { _ in resolved.signal() }
+        resolved.wait()
+        return switch state.withLock({ held in held.outcome }) {
+        case let outcome?: outcome
+        case nil: wait()
         }
     }
 
-    private func reserve() -> UInt64 {
-        state.withLock { held in
-            defer { held.nextID += 1 }
-            return held.nextID
-        }
-    }
-
-    private func register(_ id: UInt64, _ waiter: @escaping @Sendable (Result<Success, Failure>?) -> Void) -> Result<Success, Failure>? {
-        state.withLock { held in
-            held.waiters[id] = held.outcome == nil ? waiter : nil
-            return held.outcome
-        }
+    @discardableResult private func notify(_ waiter: @escaping @Sendable (Result<Success, Failure>) -> Void) -> UInt64 {
+        let (id, answers) = state.withLock { held in held.add(waiter) }
+        answers.forEach(waiter)
+        return id
     }
 }

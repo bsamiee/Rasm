@@ -11,7 +11,10 @@ extension Collection where Element: Sendable {
             var pending = enumerated().makeIterator()
             var outputs = [Output?](repeating: nil, count: count)
             func startNext(in group: inout TaskGroup<(offset: Int, outcome: Result<Output, E>)>) {
-                _ = pending.next().map { offset, element in group.addTask { (offset, await Result { () async throws(E) in try await transform(element) }) } }
+                switch pending.next() {
+                case (let offset, let element)?: group.addTask { (offset, await Result { () async throws(E) in try await transform(element) }) }
+                case nil: ()
+                }
             }
 
             (0..<width).prefix(count).forEach { _ in startNext(in: &group) }

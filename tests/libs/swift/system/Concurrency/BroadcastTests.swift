@@ -102,4 +102,15 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
         #expect(starts.load(ordering: .relaxed) == 1)
         withExtendedLifetime((listener, stream)) {}
     }
+
+    @Test func aBroadcastFinishedDuringItsStartStopsThatSource() async {
+        let broadcast = Broadcast<Int>()
+        let stops = Atomic(0)
+        let stream = broadcast.stream {
+            broadcast.finish()
+            return { stops.add(1, ordering: .relaxed) }
+        }
+        #expect(stops.load(ordering: .relaxed) == 1)
+        #expect(await stream.first { _ in true } == nil)
+    }
 }
