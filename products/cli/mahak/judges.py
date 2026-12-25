@@ -202,7 +202,7 @@ async def judged(judge: Judge, kit: Kit, limiter: anyio.CapacityLimiter, /) -> J
     match answers, verdict:
         case Ok(held), Ok(found) if {row.value for row in found.rows} == set(Value):
             rows = tuple(msgspec.structs.replace(row, grade=scaled(row.grade)) for row in sorted(found.rows, key=lambda row: tuple(Value).index(row.value)))
-            return Judged(judge=judge, model=judge.model, answers=held.pairs, rows=rows, keep=found.keep, replaced=unreliable(kit.pairs, held.pairs))
+            return Judged(judge=judge, model=judge.model, answers=held.pairs, rows=rows, keep=found.keep)
         case Ok(_), Ok(found):
             return Judged(judge=judge, model=judge.model, replaced=f"graded {len(found.rows)} rows, not the ten values")
         case _:
@@ -222,16 +222,24 @@ def index(frames: tuple[Frame, ...], /) -> str:
     return "\n".join(f"- `{frame.file}`: {', '.join(shown(frame))}" for frame in frames)
 
 
-def unreliable(pairs: tuple[Pair, ...], answers: tuple[Answer, ...], /) -> str:
-    """Returns why a judge is replaced: it followed the side through exchanged pairs, saw a made half among two real pictures, or missed the bad one."""
+def certain(pairs: tuple[Pair, ...], answers: tuple[Answer, ...], /) -> frozenset[str]:
+    """Names the pairs of two real pictures in which a judge saw a made half."""
+    real = {pair.file for pair in pairs if pair.role is Role.PHOTOGRAPHS}
+    return frozenset(answer.pair for answer in answers if answer.pair in real and answer.seen is not Seen.NOT_AT_ALL)
+
+
+def unreliable(pairs: tuple[Pair, ...], answers: tuple[Answer, ...], doubted: frozenset[str], /) -> str:
+    """Returns why a judge is replaced: it followed the side through exchanged pairs, saw a made half among two real pictures, or missed the bad one.
+
+    `doubted` names pairs of two real pictures every judge of the round saw a made half in, which speak against the reference and against no judge.
+    """
     said = {answer.pair: answer for answer in answers}
     exchanged = [pair for pair in pairs if pair.role is Role.EXCHANGED and {pair.file, pair.twin} <= said.keys()]
     followed = sum(said[pair.file].real is said[pair.twin].real for pair in exchanged)
-    certain = [pair.file for pair in pairs if pair.role is Role.PHOTOGRAPHS and pair.file in said and said[pair.file].seen is not Seen.NOT_AT_ALL]
     missed = [pair.file for pair in pairs if pair.role is Role.BAD and (pair.file not in said or said[pair.file].real is pair.made or said[pair.file].seen is Seen.NOT_AT_ALL)]
     reasons = (
         *(f"followed the side in {followed} of {len(exchanged)} exchanged pairs" for _ in range(bool(exchanged) and followed >= FOLLOWED * len(exchanged))),
-        *(f"saw a made half among two real pictures in {name}" for name in certain),
+        *(f"saw a made half among two real pictures in {name}" for name in sorted(certain(pairs, answers) - doubted)),
         *(f"missed the bad picture in {name}" for name in missed),
         *(f"answered {len(said)} of {len(pairs)} pairs" for _ in range(len(said) < len(pairs))),
     )
@@ -252,4 +260,4 @@ def ours(frames: tuple[Frame, ...], /) -> frozenset[str]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Answer", "Answers", "Judge", "Judged", "Place", "Row", "Seen", "Verdict", "judged", "ours", "told", "unreliable"]
+__all__ = ["Answer", "Answers", "Judge", "Judged", "Place", "Row", "Seen", "Verdict", "certain", "judged", "ours", "told", "unreliable"]
