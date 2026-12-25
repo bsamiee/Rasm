@@ -229,15 +229,15 @@ internal import os
         logger.notice("stopping account work")
         let tasks = [root, menuRead, authenticationTask].compactMap(\.self) + accounts.compactMap(\.running?.task)
         tasks.forEach { $0.cancel() }
-        switch await Task.withDeadline(
-            .now.advanced(by: .seconds(5)),
-            { () async -> Void in
-                await withDiscardingTaskGroup { group in tasks.forEach { task in group.addTask { await task.value } } }
-                _ = await Provider.allCases.concurrentMap { provider in await self.client(for: provider).shutdown() }
-            })
-        {
-        case .some: break
-        case nil: logger.error("account work stop exceeded deadline", error: Errno.timedOut)
+        let ended = Deferred<Void, Never>()
+        Task(name: "Accounts shutdown") {
+            await withDiscardingTaskGroup { group in tasks.forEach { task in group.addTask { await task.value } } }
+            _ = await Provider.allCases.concurrentMap { provider in await self.client(for: provider).shutdown() }
+            ended.resolve()
+        }
+        switch await Task.withDeadline(.now.advanced(by: .seconds(5)), { await ended.outcome() }) {
+        case .some(.some): break
+        case .some(nil), nil: logger.error("account work stop exceeded deadline", error: Errno.timedOut)
         }
         await save()
         logger.notice("stopped account work")
