@@ -23,9 +23,9 @@ const redirections: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'mod
     [RedirOperator.RdrIn]: input,
     [RedirOperator.RdrInOut]: { ...input, modes: ['read', 'write'] },
     [RedirOperator.DplIn]: { ...input, modes: ['duplicate'] },
-    [RedirOperator.Hdoc]: { ...input, modes: ['feed'], feeds: Function.identity },
-    [RedirOperator.DashHdoc]: { ...input, modes: ['feed'], feeds: String.replaceAll(/^\t+/gmv, '') },
-    [RedirOperator.WordHdoc]: { ...input, modes: ['feed'], feeds: (written) => `${written}\n` },
+    [RedirOperator.Hdoc]: { ...input, modes: ['here-document'], feeds: Function.identity },
+    [RedirOperator.DashHdoc]: { ...input, modes: ['here-document'], feeds: String.replaceAll(/^\t+/gmv, '') },
+    [RedirOperator.WordHdoc]: { ...input, modes: ['here-document'], feeds: (written) => `${written}\n` },
     [RedirOperator.DplOut]: { ...output, modes: ['duplicate'] },
     [RedirOperator.RdrOut]: output,
     [RedirOperator.ClbOut]: output,
@@ -45,65 +45,80 @@ type Services = {
     readonly probe: (shell: string, environment: Record.ReadonlyRecord<string, string>) => Effect.Effect<Option.Option<Dialect>>;
     readonly read: (path: string) => Effect.Effect<Option.Option<string>, Cause.NoSuchElementError>;
     readonly directory: (path: string) => Effect.Effect<boolean>;
-    readonly programs: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>;
+    readonly findUsage: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>;
     readonly maxLoopedCommands: number;
 };
 
-class Context extends Data.Class<{
+class AnalysisContext extends Data.Class<{
     readonly services: Services;
     readonly files: Ref.Ref<HashMap.HashMap<string, Option.Option<string>>>;
-    readonly found: Ref.Ref<Chunk.Chunk<Invocation>>;
-    readonly looped: Ref.Ref<number>;
+    readonly invocations: Ref.Ref<Chunk.Chunk<Invocation>>;
+    readonly loopedCommands: Ref.Ref<number>;
     readonly script: Script;
     readonly remote: Option.Option<Field>;
-    readonly opened: ReadonlySet<Script>;
-    readonly aliased: ReadonlySet<string>;
+    readonly openScripts: ReadonlySet<Script>;
+    readonly expandedAliases: ReadonlySet<string>;
     readonly calls: ReadonlySet<Stmt>;
     readonly programs: ReadonlyMap<Node, readonly string[]>;
-    readonly guarded: boolean;
+    readonly isErrexitIgnored: boolean;
     readonly loops: number;
-    readonly called: boolean;
+    readonly isReturnAllowed: boolean;
     readonly placement: Pick<Invocation, 'contexts' | 'stage' | 'stdin' | 'background' | 'loop'>;
 }> {
     static readonly start = Effect.fnUntraced(function* (script: Script, services: Services) {
-        const [files, found, looped, parsed] = yield* Effect.all([
+        const [files, invocations, loopedCommands, parsed] = yield* Effect.all([
             Ref.make(HashMap.empty<string, Option.Option<string>>()),
             Ref.make(Chunk.empty<Invocation>()),
             Ref.make(0),
             Cache.make({ capacity: Infinity, lookup: ({ source, dialect }: { readonly source: string; readonly dialect: Dialect }) => services.parse(source, dialect) }),
         ]);
         const placement = { contexts: [], stage: Option.none(), stdin: Invocation.Stdin.Inherited(), background: false, loop: Option.none() };
-        return new Context({ services: { ...services, parse: (source, dialect) => Cache.get(parsed, { source, dialect }) }, files, found, looped, script, remote: Option.none(), opened: new Set([script]), aliased: new Set(), calls: new Set(), programs: new Map(), guarded: false, loops: 0, called: false, placement });
+        return new AnalysisContext({
+            services: { ...services, parse: (source, dialect) => Cache.get(parsed, { source, dialect }) },
+            files,
+            invocations,
+            loopedCommands,
+            script,
+            remote: Option.none(),
+            openScripts: new Set([script]),
+            expandedAliases: new Set(),
+            calls: new Set(),
+            programs: new Map(),
+            isErrexitIgnored: false,
+            loops: 0,
+            isReturnAllowed: false,
+            placement,
+        });
     });
 
     // --- [SITUATION]
 
-    with(change: Partial<Pick<Context, 'found' | 'script' | 'remote' | 'opened' | 'aliased' | 'calls' | 'programs' | 'guarded' | 'loops' | 'called'>>): Context {
-        return new Context({ ...this, ...change });
+    with(change: Partial<Pick<AnalysisContext, 'invocations' | 'script' | 'remote' | 'openScripts' | 'expandedAliases' | 'calls' | 'programs' | 'isErrexitIgnored' | 'loops' | 'isReturnAllowed'>>): AnalysisContext {
+        return new AnalysisContext({ ...this, ...change });
     }
 
-    set(placement: Partial<Context['placement']>): Context {
-        return new Context({ ...this, placement: { ...this.placement, ...placement } });
+    set(placement: Partial<AnalysisContext['placement']>): AnalysisContext {
+        return new AnalysisContext({ ...this, placement: { ...this.placement, ...placement } });
     }
 
-    enter(...frames: Invocation['contexts']): Context {
+    enter(...frames: Invocation['contexts']): AnalysisContext {
         return this.set({ contexts: [...frames, ...this.placement.contexts] });
     }
 
-    loop(clause: Node, condition: boolean): Context {
-        return this.with({ loops: this.loops + 1, guarded: this.guarded || condition }).set({ loop: Option.some({ script: this.script, clause: Equal.byReferenceUnsafe(clause), condition }) });
+    loop(clause: Node, condition: boolean): AnalysisContext {
+        return this.with({ loops: this.loops + 1, isErrexitIgnored: this.isErrexitIgnored || condition }).set({ loop: Option.some({ script: this.script, clause: Equal.byReferenceUnsafe(clause), condition }) });
     }
 
-    detach({ isBash }: Dialect): Context {
+    detach({ isBash }: Dialect): AnalysisContext {
         return this.with({ loops: isBash ? 0 : this.loops });
     }
 
-    open(source: Option.Option<string>, dialect: Option.Option<Dialect>): Effect.Effect<Option.Option<Context>> {
+    open(source: Option.Option<string>, dialect: Option.Option<Dialect>): Effect.Effect<Option.Option<AnalysisContext>> {
         const parsed = Option.match(Option.all([source, dialect]), { onNone: () => Effect.succeedNone, onSome: ([text, spoken]) => Effect.option(this.services.parse(text, spoken)) });
         return Effect.map(parsed, (found) =>
             Option.map(
-                Option.filter(found, (script) => !this.opened.has(script)),
-                (script) => this.with({ script, opened: new Set([...this.opened, script]) }),
+                Option.filter(found, (script) => !this.openScripts.has(script)),
+                (script) => this.with({ script, openScripts: new Set([...this.openScripts, script]) }),
             ),
         );
     }
@@ -111,11 +126,11 @@ class Context extends Data.Class<{
     // --- [INVOCATIONS]
 
     emit(...invocations: readonly Invocation[]): Effect.Effect<void> {
-        return Ref.update(this.found, Chunk.appendAll(Chunk.fromIterable(invocations)));
+        return Ref.update(this.invocations, Chunk.appendAll(Chunk.fromIterable(invocations)));
     }
 
-    capture<A, E>(work: (context: Context) => Effect.Effect<A, E>): Effect.Effect<readonly [A, readonly Invocation[]], E> {
-        return Effect.flatMap(Ref.make(Chunk.empty<Invocation>()), (found) => Effect.zip(work(this.with({ found })), Effect.map(Ref.get(found), distinct)));
+    capture<A, E>(work: (context: AnalysisContext) => Effect.Effect<A, E>): Effect.Effect<readonly [A, readonly Invocation[]], E> {
+        return Effect.flatMap(Ref.make(Chunk.empty<Invocation>()), (invocations) => Effect.zip(work(this.with({ invocations })), Effect.map(Ref.get(invocations), distinct)));
     }
 
     invoke(command: Pick<Invocation, 'stmt' | 'words' | 'redirections'> & Partial<Pick<Invocation, 'assigns'>>, scope: Scope, program: Invocation['program'], usage: Option.Option<Usage> = Option.none()): Invocation {
@@ -139,12 +154,12 @@ class Context extends Data.Class<{
     // --- [LOOPS]
 
     get isSpent(): Effect.Effect<boolean> {
-        return Effect.map(Ref.get(this.looped), (count) => count >= this.services.maxLoopedCommands);
+        return Effect.map(Ref.get(this.loopedCommands), (count) => count >= this.services.maxLoopedCommands);
     }
 
     alternatives(scope: Scope, names: readonly string[]): Effect.Effect<readonly Scope[]> {
         const scopes = scope.split(names);
-        return Effect.as(Option.isNone(this.placement.loop) ? Effect.void : Ref.update(this.looped, Number.sum(scopes.length)), scopes);
+        return Effect.as(Option.isNone(this.placement.loop) ? Effect.void : Ref.update(this.loopedCommands, Number.sum(scopes.length)), scopes);
     }
 
     // --- [WORDS]
@@ -158,7 +173,7 @@ class Context extends Data.Class<{
 
     words(words: readonly Word[], scope: Scope): { readonly scope: Scope; readonly words: Invocation['words']; readonly isFailed: boolean } {
         const [after, expansions] = this.expand(words, scope);
-        return { scope: after, words: Array.zipWith(expansions, words, CommandWord.expanded).flat(), isFailed: expansions.some(({ failed }) => Option.isSome(failed)) };
+        return { scope: after, words: Array.zipWith(expansions, words, CommandWord.fromExpansion).flat(), isFailed: expansions.some(({ failed }) => Option.isSome(failed)) };
     }
 
     calculate(node: Parameters<Script['calculate']>[0], scope: Scope): Expansion {
@@ -172,7 +187,7 @@ class Context extends Data.Class<{
         const collected = array === null ? (expansions[0]?.parameter ?? Parameter.of('')) : Parameter.collect(items);
         const written = elements.some((element) => element.index !== null) ? collected.toUnknown() : collected;
         const place = index === null ? Option.some(0n) : Option.map(this.calculate(index, scope).text, BigInt);
-        const [word = CommandWord.of('')] = array === null && value !== null ? expansions.flatMap((expansion) => CommandWord.expanded(expansion, value)) : [];
+        const [word = CommandWord.of('')] = array === null && value !== null ? expansions.flatMap((expansion) => CommandWord.fromExpansion(expansion, value)) : [];
         return {
             scope: after,
             name: name?.value ?? '',
@@ -202,7 +217,7 @@ class Context extends Data.Class<{
         });
     }
 
-    feed(given: readonly Redirection[]): Context {
+    feed(given: readonly Redirection[]): AnalysisContext {
         const source = Array.findLast(given, ({ descriptors, modes }) => descriptors.includes('0') && modes.some((mode) => mode !== 'write' && mode !== 'append'));
         const { Text, Closed, File } = Invocation.Stdin;
         return Option.match(source, {
@@ -212,7 +227,7 @@ class Context extends Data.Class<{
                 const isClosed = Option.contains(Option.flatMap(target, Struct.get('text')), isCopy ? '-' : '/dev/null');
                 const file = File({ path: Option.getOrElse(isCopy ? Option.none() : target, () => Field.unknown(Origin.Unsupported())) });
                 const opened = isClosed ? Closed() : file;
-                return this.set({ stdin: modes.includes('feed') ? Text({ text }) : opened });
+                return this.set({ stdin: modes.includes('here-document') ? Text({ text }) : opened });
             },
         });
     }
@@ -263,4 +278,4 @@ const distinct = (found: Chunk.Chunk<Invocation>): readonly Invocation[] => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Context };
+export { AnalysisContext };

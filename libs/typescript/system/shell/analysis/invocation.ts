@@ -20,7 +20,7 @@ class Invocation extends Data.Class<{
     readonly words: readonly CommandWord[];
     readonly assigns: readonly { readonly name: string; readonly value: CommandWord }[];
     readonly arguments: Arguments;
-    readonly redirections: readonly { readonly modes: readonly ('read' | 'write' | 'append' | 'feed' | 'duplicate')[]; readonly descriptors: readonly string[]; readonly target: Option.Option<Field>; readonly text: Option.Option<string> }[];
+    readonly redirections: readonly { readonly modes: readonly ('read' | 'write' | 'append' | 'here-document' | 'duplicate')[]; readonly descriptors: readonly string[]; readonly target: Option.Option<Field>; readonly text: Option.Option<string> }[];
     readonly opaque: boolean;
     readonly inner: readonly Invocation[];
     readonly host: Host;
@@ -49,12 +49,12 @@ class Invocation extends Data.Class<{
         return 'name' in this.program ? Option.some(this.program.name) : Option.none();
     }
 
-    get path(): readonly string[] {
+    get subcommands(): readonly string[] {
         return this.arguments.subcommands.flatMap(({ text }) => Option.toArray(text));
     }
 
     get label(): string {
-        return [...Option.toArray(this.name), ...this.path].join(' ');
+        return [...Option.toArray(this.name), ...this.subcommands].join(' ');
     }
 
     get cwd(): Option.Option<string> {
@@ -85,15 +85,15 @@ class Invocation extends Data.Class<{
 
     // --- [FLAGS]
 
-    has(...spellings: readonly string[]): boolean {
+    hasFlag(...spellings: readonly string[]): boolean {
         return this.arguments.flags.some((bound) => bound.spells(...spellings));
     }
 
-    only(...spellings: readonly string[]): boolean {
+    hasOnlyFlags(...spellings: readonly string[]): boolean {
         return this.arguments.flags.every((bound) => bound.spells(...spellings));
     }
 
-    values(...spellings: readonly string[]): readonly CommandWord[] {
+    flagValues(...spellings: readonly string[]): readonly CommandWord[] {
         return this.arguments.flags.flatMap((bound) => (bound.spells(...spellings) ? bound.values : []));
     }
 

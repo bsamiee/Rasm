@@ -20,18 +20,18 @@ class Flow extends Data.Class<{ readonly ends: ReadonlyMap<End, Scope> }> {
     }
 
     static succeed(scope: Scope): Flow {
-        return Flow.of('zero', scope.exited(succeeded));
+        return Flow.of('zero', scope.withStatus(succeeded));
     }
 
     static fail(scope: Scope, status = Scope.failed): Flow {
-        return Flow.of('nonzero', scope.exited(status));
+        return Flow.of('nonzero', scope.withStatus(status));
     }
 
     static decide(truth: Option.Option<boolean>, scope: Scope): Flow {
         return Option.match(truth, { onNone: () => Flow.join([Flow.succeed(scope), Flow.fail(scope)]), onSome: (holds) => (holds ? Flow.succeed(scope) : Flow.fail(scope)) });
     }
 
-    static either(scope: Scope): Flow {
+    static unknownStatus(scope: Scope): Flow {
         return Flow.decide(Option.none(), scope);
     }
 
@@ -77,18 +77,18 @@ class Flow extends Data.Class<{ readonly ends: ReadonlyMap<End, Scope> }> {
         return this.route({ zero: (scope) => Flow.fail(scope, failed), nonzero: Flow.succeed });
     }
 
-    land(...ends: readonly End[]): Flow {
+    settleStatus(...ends: readonly End[]): Flow {
         return this.route(Struct.Record(ends, settle));
     }
 
     contain(outer: Scope): Flow {
-        return Flow.join([...this.ends.values()].map((scope) => settle(scope).map(({ status }) => outer.exited(status))));
+        return Flow.join([...this.ends.values()].map((scope) => settle(scope).map(({ status }) => outer.withStatus(status))));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const settle = (scope: Scope): Flow => Option.match(scope.succeeded, { onNone: () => Flow.either(scope), onSome: (holds) => Flow.of(holds ? 'zero' : 'nonzero', scope) });
+const settle = (scope: Scope): Flow => Option.match(scope.succeeded, { onNone: () => Flow.unknownStatus(scope), onSome: (holds) => Flow.of(holds ? 'zero' : 'nonzero', scope) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

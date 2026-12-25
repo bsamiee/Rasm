@@ -33,7 +33,7 @@ type Replacement = Script | Array.NonEmptyReadonlyArray<CommandLine.Word>;
 type Expression = CommandLine.TemplateExpression | Word | WordPart;
 type Range = readonly [from: number, to: number];
 type Site = { readonly range: Range; readonly isNested: boolean; readonly inHeredoc: boolean; readonly refuse: Refuse };
-type Host = { readonly assemble: (text: Fragment) => Effect.Effect<Script, ShellError>; readonly programs: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError> };
+type Host = { readonly assemble: (text: Fragment) => Effect.Effect<Script, ShellError>; readonly findUsage: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError> };
 type Change = { readonly start: number; readonly end: number; readonly fragment: Fragment; readonly sites: readonly Site[] };
 type Edit = Result.Result<Array.NonEmptyReadonlyArray<Change>, ShellError>;
 type Unit = Pick<Change, 'start' | 'end'> & { readonly container: Lit | SglQuoted; readonly text: string };
@@ -250,7 +250,7 @@ class Editor extends Data.Class<{ readonly script: Script }> {
 
     // --- [NESTING]
 
-    nested(word: Word, script: Script, edit: (editor: Editor) => Edit): Edit {
+    editNested(word: Word, script: Script, edit: (editor: Editor) => Edit): Edit {
         const refuse = this.#refuse(word);
         const inner = edit(new Editor({ script }));
         const requoted = Result.flatMap(Result.all([Result.fromOption(this.#units(word), () => refuse('Position')), inner]), ([units, changes]) => Result.all(changes.map((change) => this.#requote(word, units, change))));
@@ -306,7 +306,7 @@ class Editor extends Data.Class<{ readonly script: Script }> {
 
     // --- [APPLICATION]
 
-    static readonly settle = Effect.fnUntraced(function* (text: Fragment, changes: readonly Change[], { assemble, programs }: Host): Effect.fn.Return<Script, ShellError> {
+    static readonly settle = Effect.fnUntraced(function* (text: Fragment, changes: readonly Change[], { assemble, findUsage }: Host): Effect.fn.Return<Script, ShellError> {
         const distinct = Array.dedupeWith(changes, (left, right) => left.start === right.start && left.end === right.end && Equal.equals(left.fragment, right.fragment));
         const ordered = Array.sort(distinct, Order.Struct({ start: Number.Order, end: Number.Order }));
         const overlap = Array.findFirst(Array.window(ordered, 2), ([left, right]) => right.start < left.end);
@@ -323,7 +323,7 @@ class Editor extends Data.Class<{ readonly script: Script }> {
         const sites = pieces.flatMap(Struct.get('sites'));
         const enclosed = Array.findFirst(sites, Struct.get('inHeredoc'));
         const script = yield* Effect.catchReason(assemble(join([...pieces.map(Struct.get('fragment')), slice(text, rest, text.source.length)])), 'ShellError', 'Syntax', (_, error) => Option.match(enclosed, { onNone: () => error, onSome: ({ refuse }) => refuse('Delimiter', error) }));
-        yield* Effect.forEach(sites, (site) => review(script, site, programs), { discard: true });
+        yield* Effect.forEach(sites, (site) => review(script, site, findUsage), { discard: true });
         return script;
     });
 }
@@ -393,7 +393,7 @@ const quote = ({ style, isWhole, isCommand }: Quoting, content: Content, dialect
     const spell = (word: CommandLine.Word, index: number) => {
         const text = reveal(word);
         const isHead = isCommand && index === 0;
-        const isAliased = Option.isSome(dialect.alias(text, isHead));
+        const isAliased = Option.isSome(dialect.expandAlias(text, isHead));
         return Result.map(isHead ? CommandLine.join([word]) : CommandLine.quote(word), (written) => {
             const bare = written === text && (!isWhole || isAliased) ? `'${text}'` : written;
             return textOf(style === 'Unquoted' ? bare : styles[style].write(text), word);
@@ -429,7 +429,7 @@ const quotingAt = ({ tree, dialect, source }: Script, node: Word | WordPart, [fr
 
 // --- [REVIEW]
 
-const review = Effect.fnUntraced(function* (script: Script, { range: [from, to], isNested, inHeredoc, refuse }: Site, programs: Host['programs']): Effect.fn.Return<void, ShellError> {
+const review = Effect.fnUntraced(function* (script: Script, { range: [from, to], isNested, inHeredoc, refuse }: Site, findUsage: Host['findUsage']): Effect.fn.Return<void, ShellError> {
     const { tree, dialect, source } = script;
     const touched = tree.nodes('Word').filter((word) => tree.start(word) <= to && from <= tree.sourceIndex(word.end));
     const isClosed = touched.some((word) =>
@@ -448,11 +448,11 @@ const review = Effect.fnUntraced(function* (script: Script, { range: [from, to],
             const body = source.slice(start, end);
             return start <= from && to <= end && /,|\.\./v.test(body.slice(body.indexOf('{'), body.lastIndexOf('}') + 1));
         });
-    const code = isNested ? Option.none() : yield* Effect.findFirst(touched, (word) => isCode(script, word, programs));
+    const code = isNested ? Option.none() : yield* Effect.findFirst(touched, (word) => isCode(script, word, findUsage));
     const refusal = Array.findFirst([{ kind: 'Delimiter', holds: inHeredoc && !isClosed } as const, { kind: 'Braces', holds: isExposed } as const, { kind: 'Position', holds: Option.isSome(code) } as const], Struct.get('holds'));
     yield* Option.match(refusal, { onNone: () => Effect.void, onSome: ({ kind }) => refuse(kind) });
 });
-const isCode = (script: Script, target: Word, programs: Host['programs']): Effect.Effect<boolean, ShellError> => {
+const isCode = (script: Script, target: Word, findUsage: Host['findUsage']): Effect.Effect<boolean, ShellError> => {
     const commandWordsOf = (word: Word) => Array.match(script.expand(word).fields, { onEmpty: () => [Field.unknown(Origin.Unsupported())], onNonEmpty: (fields) => fields }).map((field) => new CommandWord({ field, exact: true, node: Option.some(word) }));
     const [outer, parent] = script.tree
         .path(target)
@@ -463,7 +463,7 @@ const isCode = (script: Script, target: Word, programs: Host['programs']): Effec
     const holds = ({ node }: CommandWord) => Option.exists(node, (word) => word === target);
     const evaluates = Effect.fnUntraced(function* (words: readonly CommandWord[]): Effect.fn.Return<boolean, ShellError> {
         const name = Option.getOrElse(Option.flatMap(Array.head(words), Struct.get('text')), () => '');
-        const { code, commands, flags } = Arguments.parse(yield* programs(name.slice(name.lastIndexOf('/') + 1)), words, Field.known('/'));
+        const { code, commands, flags } = Arguments.parse(yield* findUsage(name.slice(name.lastIndexOf('/') + 1)), words, Field.known('/'));
         const isAttached = flags.some(({ spelled, values }) => holds(spelled) && values.some((value) => code.includes(value)));
         return code.some(holds) || isAttached || Option.isSome(yield* Effect.findFirst(commands.filter(Array.some(holds)), (command) => evaluates(command)));
     });

@@ -10,7 +10,7 @@ import { InstalledShell } from '#/installed-shell';
 
 layer(InstalledDialects.layer, { excludeTestServices: true })('script', (it) => {
     it.effect(
-        'executes redacted holes with their secrets while every display, serialization, and argv view hides them',
+        'executes redacted expressions with their secrets while every display, serialization, and argv view hides them',
         Effect.fnUntraced(function* () {
             const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
             const secret = 'hunter2 "and" it\'s';

@@ -17,7 +17,7 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
         return new Parameter({ ...Parameter.unset, items: Option.some([text]) });
     }
 
-    static listed(items: readonly string[]): Parameter {
+    static fromItems(items: readonly string[]): Parameter {
         return new Parameter({ ...Parameter.unset, items: Option.some(items), list: true });
     }
 
@@ -37,7 +37,7 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
                     Iterable.flatMap(items, ({ origins }) => origins),
                     true,
                 ),
-            onSome: Parameter.listed,
+            onSome: Parameter.fromItems,
         });
     }
 

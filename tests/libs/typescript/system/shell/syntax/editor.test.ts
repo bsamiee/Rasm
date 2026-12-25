@@ -76,7 +76,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
                 [named.bash, named.zsh],
                 Effect.fnUntraced(function* (dialect) {
                     const script = yield* shell.parse(source, { dialect });
-                    const edited = yield* script.edit((editor) => [editor.nested(find(script)('Word', word), inner, (inside) => inside.replace(find(inner)('Word', target), ['it\'s "quoted"']))]);
+                    const edited = yield* script.edit((editor) => [editor.editNested(find(script)('Word', word), inner, (inside) => inside.replace(find(inner)('Word', target), ['it\'s "quoted"']))]);
                     const { exit, records } = yield* installedShell.run(edited.argv());
                     return { exit, args: records.map(Struct.get('args')) };
                 }),
@@ -138,7 +138,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
         Effect.fnUntraced(function* () {
             const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
             const [script, inner] = yield* Effect.all([shell.parse("rec <<-'EOF'\n\trec old\n\tEOF\n", { dialect: named.bash }), shell.parse('rec old\n', { dialect: named.bash })]);
-            const edited = yield* script.edit((editor) => [editor.nested(find(script)('Word', '\trec old\n\tEOF'), inner, (inside) => inside.replace(find(inner)('Word', 'old'), [Redacted.make('sample', { label: 'example' })]))]);
+            const edited = yield* script.edit((editor) => [editor.editNested(find(script)('Word', '\trec old\n\tEOF'), inner, (inside) => inside.replace(find(inner)('Word', 'old'), [Redacted.make('sample', { label: 'example' })]))]);
             const { records } = yield* installedShell.run(edited.argv());
             assert.deepStrictEqual(records.map(Struct.pick(['args', 'input'])), [{ args: [], input: 'rec sample\n' }]);
             assert.strictEqual(edited.toString(), "rec <<-'EOF'\n\trec <redacted:example>\n\tEOF\n");

@@ -49,7 +49,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
                 const file = path.join(startups, `${yield* random.uuidV7()}.sh`);
                 const startup = Option.map(Array.head(lines), () => file);
                 yield* Option.match(startup, { onNone: () => Effect.void, onSome: (source) => fs.writeFileString(source, lines.join('\n')) });
-                return { startup, dialect: yield* shell.dialect({ binary, environment: variables, ...Record.getSomes({ startup }) }) };
+                return { startup, dialect: yield* shell.probeDialect({ binary, environment: variables, ...Record.getSomes({ startup }) }) };
             }),
             { capacity: 1, timeToLive: lasting },
         );
@@ -100,7 +100,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
                 const invocations = yield* Effect.flatMap(parse(command), (script) => script.invocations);
                 const changes = invocations.filter(({ host }) => host._tag === 'Local').flatMap(({ writes, deletes }) => [...writes.map(({ text }) => ({ text, removed: false })), ...deletes.map(({ text }) => ({ text, removed: true }))]);
                 return {
-                    programs: invocations.flatMap(({ name, path: found, arguments: { operands }, cwd }) => Option.toArray(Option.map(name, (program) => ({ program, path: found, operands: Array.getSomes(operands.map(({ word }) => word.text)), cwd })))),
+                    programs: invocations.flatMap(({ name, subcommands, arguments: { operands }, cwd }) => Option.toArray(Option.map(name, (program) => ({ program, path: subcommands, operands: Array.getSomes(operands.map(({ word }) => word.text)), cwd })))),
                     changes: Array.getSomes(changes.map(({ text, removed }) => Option.map(text, (file) => ({ path: file, removed })))),
                     opaque: invocations.some(({ host, opaque }) => host._tag === 'Local' && opaque) || changes.some(({ text }) => Option.isNone(text)),
                 };

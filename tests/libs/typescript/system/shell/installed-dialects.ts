@@ -52,12 +52,12 @@ class InstalledDialects extends Context.Service<InstalledDialects>()('@rasm/test
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const dehydrate = (dialect: Dialect) => ({
-    ...Struct.pick(dialect, ['binary', 'variant', 'environment', 'features', 'settings', 'builtins', 'aliases', 'suffixes', 'complete']),
+    ...Struct.pick(dialect, ['binary', 'variant', 'environment', 'features', 'settings', 'builtins', 'aliases', 'suffixAliases', 'hasAllVariables']),
     variables: new Map(dialect.variables.entries().map(([key, variable]) => [key, { ...variable, value: Option.getOrUndefined(variable.value) }])),
 });
 
-const probe = (shell: Shell['Service'], installedShell: InstalledShell['Service'], program: string, given: Readonly<Record<string, string>>, startup?: string) =>
-    installedShell.locate(program).pipe(Effect.flatMap((binary) => shell.dialect({ binary, environment: { ...installedShell.environment, ...given }, timeout: '2 minutes', ...(startup !== undefined && { startup }) })));
+const probe = (shell: Shell['Service'], installedShell: InstalledShell['Service'], program: string, given: Readonly<Record<string, string>>, startupFile?: string) =>
+    installedShell.locate(program).pipe(Effect.flatMap((binary) => shell.probeDialect({ binary, environment: { ...installedShell.environment, ...given }, timeout: '2 minutes', ...(startupFile !== undefined && { startupFile }) })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

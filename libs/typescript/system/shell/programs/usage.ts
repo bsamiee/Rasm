@@ -15,8 +15,8 @@ const Optional = <S extends Schema.Top>(schema: S) => Schema.OptionFromOptionalK
 const Argument = Schema.Struct({
     roles: List(Schema.Literals(['read', 'write', 'create', 'delete', 'execute', 'copy', 'directory', 'host', 'user', 'container', 'assignment', 'variable', 'unset', 'command', 'shell', 'script', 'code', 'placeholder', 'suffix'])),
     count: Default(Schema.Literals(['one', 'optional', 'rest', 'before']), 'one', 'one'),
-    ...Struct.Record(['tree', 'kept', 'implicit', 'initial', 'remotes', 'appends'], Default(Schema.Boolean, false, false)),
-    ...Struct.Record(['ends', 'when', 'unless', 'only'], List(Schema.String)),
+    ...Struct.Record(['isRecursive', 'isKept', 'implicit', 'initial', 'remotes', 'isInputAppended'], Default(Schema.Boolean, false, false)),
+    ...Struct.Record(['terminators', 'when', 'unless', 'only'], List(Schema.String)),
     placeholders: Optional(Schema.RegExp),
 });
 const Flag = Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Schema.Literals(Struct.keys(marks)) });

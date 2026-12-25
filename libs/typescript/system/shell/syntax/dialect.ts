@@ -14,8 +14,8 @@ const features = {
     sequenceIncrement: ['printf %s {1..5..2}', '135'],
     sequencePadding: ['printf %s {01..02}', '0102'],
     unicode: [globalThis.String.raw`printf %s $'\u0041'`, 'A'],
-    wide: [globalThis.String.raw`printf %s $'\u0080'`, '\u0080'],
-    narrow: [globalThis.String.raw`printf narrow; x=$'\u0080'; [ "$x" = '\u0080' ] || printf %s "$x"`, 'narrow'],
+    nonAsciiUnicode: [globalThis.String.raw`printf %s $'\u0080'`, '\u0080'],
+    literalUnicode: [globalThis.String.raw`printf narrow; x=$'\u0080'; [ "$x" = '\u0080' ] || printf %s "$x"`, 'narrow'],
     negativeLength: ['x=abc; printf %s "${x:0:-1}"', 'ab'],
     parameterTransformation: ['x=a; printf %s "${x@Q}"', "'a'"],
     nulls: [`setopt shwordsplit 2>/dev/null; x=' '; printf '<%s>' a\${x}""`, '<a><>'],
@@ -108,7 +108,7 @@ const builtins = [
 ] as const;
 const featuresExcept = (...absent: readonly (keyof typeof features)[]) => new Set(Struct.keys(features)).difference(new Set(absent));
 const bash = {
-    features: featuresExcept('wide', 'parameterQuotes'),
+    features: featuresExcept('nonAsciiUnicode', 'parameterQuotes'),
     settings: { braceexpand: true, globskipdots: true, noglob: false, patsub_replacement: true },
     extraBuiltins: ['declare', 'mapfile', 'readarray', 'shopt'],
     shellVariables:
@@ -122,7 +122,7 @@ const shells = {
     bats: { ...bash, variant: LangVariant.LangBats },
     mksh: {
         variant: LangVariant.LangMirBSDKorn,
-        features: new Set<keyof typeof features>(['unicode', 'wide', 'negativeLength', 'quotedArithmetic', 'commandQuotes', 'parameterQuotes', 'leadingNulls']),
+        features: new Set<keyof typeof features>(['unicode', 'nonAsciiUnicode', 'negativeLength', 'quotedArithmetic', 'commandQuotes', 'parameterQuotes', 'leadingNulls']),
         settings: { braceexpand: true, noglob: false },
         extraBuiltins: [],
         shellVariables: 'BASHPID EPOCHREALTIME KSHEGID KSHGID KSHUID KSH_VERSION LINENO OPTIND PATH PGRP PPID PS1 PS2 PS3 PS4 RANDOM SECONDS SHELL TMOUT USER_ID _'.split(' '),
@@ -131,7 +131,7 @@ const shells = {
     sh: { variant: LangVariant.LangPOSIX, features: new Set<keyof typeof features>(), settings: { noglob: false, posix: true }, extraBuiltins: [], shellVariables: 'LINENO OPTIND PATH PPID PS1 PS2 PS4'.split(' '), shellArrays: [] },
     zsh: {
         variant: LangVariant.LangZsh,
-        features: featuresExcept('caseModification', 'narrow', 'parameterTransformation'),
+        features: featuresExcept('caseModification', 'literalUnicode', 'parameterTransformation'),
         settings: { aliases: true, braceexpand: true, equals: true, glob: true, multios: true, nomatch: true },
         extraBuiltins: ['declare', 'setopt', 'unsetopt'],
         shellVariables:
@@ -148,7 +148,7 @@ const shells = {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Row = readonly [name: string, value: string];
-type Request = { readonly binary: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly startup?: string; readonly timeout?: Duration.Input };
+type Request = { readonly binary: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly startupFile?: string; readonly timeout?: Duration.Input };
 
 class Dialect extends Data.Class<{
     readonly binary: string;
@@ -158,16 +158,16 @@ class Dialect extends Data.Class<{
     readonly settings: ReadonlyMap<string, boolean>;
     readonly builtins: ReadonlySet<string>;
     readonly aliases: ReadonlyMap<string, { readonly text: string; readonly global: boolean }>;
-    readonly suffixes: ReadonlyMap<string, string>;
+    readonly suffixAliases: ReadonlyMap<string, string>;
     readonly variables: ReadonlyMap<string, { readonly value: Option.Option<string>; readonly attributes: ReadonlySet<string> }>;
-    readonly complete: boolean;
+    readonly hasAllVariables: boolean;
 }> {
     static of(shell: keyof typeof shells, { binary = shell, environment }: { readonly binary?: string; readonly environment?: Record.ReadonlyRecord<string, string> } = {}): Dialect {
         const { variant, settings, extraBuiltins, shellVariables, shellArrays, ...spoken } = shells[shell];
         const variable = (name: string, value: Option.Option<string>, ...traits: readonly string[]) => [name, { value, attributes: new Set(traits) }] as const;
         const unread = environment === undefined ? [] : [...shellVariables.map((name) => variable(name, Option.none())), ...shellArrays.map((name) => variable(name, Option.none(), 'array'))];
         const variables = [...unread, ...Record.toEntries(environment ?? {}).map(([name, value]) => variable(name, Option.some(value), 'export'))];
-        return new Dialect({ ...spoken, variant, binary, environment: environment ?? {}, settings: new Map(Object.entries(settings)), builtins: new Set([...builtins, ...extraBuiltins]), aliases: new Map(), suffixes: new Map(), variables: new Map(variables), complete: environment !== undefined });
+        return new Dialect({ ...spoken, variant, binary, environment: environment ?? {}, settings: new Map(Object.entries(settings)), builtins: new Set([...builtins, ...extraBuiltins]), aliases: new Map(), suffixAliases: new Map(), variables: new Map(variables), hasAllVariables: environment !== undefined });
     }
 
     static switches(words: readonly string[]): readonly Parameters<Dialect['configure']>[0][] {
@@ -210,7 +210,7 @@ class Dialect extends Data.Class<{
                 settings: new Map([...(shell === 'sh' ? baseDialect.settings : []), ...option.map(([name, state]) => [name, state === 'on'] as const)]),
                 builtins: new Set(builtin.map(([name]) => name)),
                 aliases: new Map([...alias.map((row) => [row, false] as const), ...global.map((row) => [row, true] as const)].map(([[name, text], isGlobal]) => [name, { text, global: isGlobal }])),
-                suffixes: new Map(suffix),
+                suffixAliases: new Map(suffix),
                 variables: new Map([...variable.map(([name]) => name), ...values.keys()].map((name) => [name, { value: values.get(name) ?? Option.none(), attributes: new Set(traits.get(name)?.flatMap(Struct.get('attributes'))) }])),
             });
         });
@@ -255,9 +255,9 @@ class Dialect extends Data.Class<{
         return this.options.braceexpand && (!this.supports('parameterQuotes') || !this.supports('commandQuotes')) ? parts.flatMap((part) => (part.type === 'DblQuoted' ? part.parts.flatMap((inner) => expose(inner, this)) : [])) : [];
     }
 
-    alias(name: string, command: boolean): Option.Option<string> {
-        const direct = Option.filter(Option.fromUndefinedOr(this.aliases.get(name)), ({ global }) => global || command);
-        const program = command && name.includes('.') ? Option.fromUndefinedOr(this.suffixes.get(name.slice(name.lastIndexOf('.') + 1))) : Option.none();
+    expandAlias(name: string, isCommand: boolean): Option.Option<string> {
+        const direct = Option.filter(Option.fromUndefinedOr(this.aliases.get(name)), ({ global }) => global || isCommand);
+        const program = isCommand && name.includes('.') ? Option.fromUndefinedOr(this.suffixAliases.get(name.slice(name.lastIndexOf('.') + 1))) : Option.none();
         const found = Option.orElse(Option.map(direct, Struct.get('text')), () => Option.map(program, (opened) => `${opened} ${name}`));
         return this.options.aliases ? found : Option.none();
     }
@@ -284,7 +284,7 @@ const expose = (part: WordPart, dialect: Dialect): ReturnType<Dialect['quotesExp
 
 // --- [PROBING]
 
-const ask = ({ binary, environment, startup = '', timeout }: Request) =>
+const ask = ({ binary, environment, startupFile = '', timeout }: Request) =>
     runProcess(
         [
             binary,
@@ -314,7 +314,7 @@ printf '\\0exported\\0\\0'; export -p; printf '\\0readonly\\0\\0'; readonly -p; 
 while [ "$#" -gt 0 ]; do eval "printf 'value\\\\0%s\\\\0%s\\\\0' \\"\\$1\\" \\"\\\${$1+1}\\\${$1-}\\""; shift; done ;;
 esac`,
             binary,
-            startup,
+            startupFile,
             sentinel.format,
             ...Record.values(features).map(([snippet]) => snippet),
             '',

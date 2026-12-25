@@ -12,7 +12,7 @@ const decode = Schema.decodeUnknownEffect(Usage);
 const usageReducer = Option.makeReducer(Combiner.make((base: Usage, over: Usage) => base.merge(over)));
 const timeToLiveOf = <A, E>(exit: Exit.Exit<A, E>): Duration.Input => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 
-const lookup = Effect.fnUntraced(function* (rows: readonly (typeof Usage.Encoded)[]) {
+const makeUsageLookup = Effect.fnUntraced(function* (rows: readonly (typeof Usage.Encoded)[]) {
     const services = yield* Effect.context<FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>();
     const usagesByName = Map.groupBy(
         (yield* Effect.forEach([...usageOverrides, ...rows], (row) => decode(row))).flatMap((usage) => [usage.name, ...usage.aliases].map((name) => ({ name, usage }))),
@@ -47,4 +47,4 @@ const lookup = Effect.fnUntraced(function* (rows: readonly (typeof Usage.Encoded
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { lookup };
+export { makeUsageLookup };

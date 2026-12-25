@@ -6,16 +6,16 @@ const word = {} as const;
 const words = { count: 'rest' } as const;
 const file = { roles: ['read'] } as const;
 const files = { ...file, count: 'rest' } as const;
-const trees = { ...files, tree: true } as const;
+const trees = { ...files, isRecursive: true } as const;
 const copy = { roles: ['read', 'copy'] } as const;
 const edits = { roles: ['read', 'write'], count: 'rest' } as const;
 const writes = { roles: ['write'], count: 'rest' } as const;
 const deletes = { roles: ['delete'], count: 'rest' } as const;
-const removals = { ...deletes, tree: true } as const;
-const moves = { roles: ['read', 'delete'], count: 'rest', tree: true } as const;
+const removals = { ...deletes, isRecursive: true } as const;
+const moves = { roles: ['read', 'delete'], count: 'rest', isRecursive: true } as const;
 const target = { roles: ['create', 'write'] } as const;
 const targets = { ...target, count: 'rest' } as const;
-const folder = { ...target, tree: true } as const;
+const folder = { ...target, isRecursive: true } as const;
 const stdout = { roles: ['write'] } as const;
 const directory = { roles: ['directory'] } as const;
 const variable = { roles: ['variable'] } as const;
@@ -41,11 +41,11 @@ const placeholders = {
     parallel: new RegExp(globalThis.String.raw`\{\}|${replacements.source}`, 'u'),
     plus: /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|agrp|argument|argument-1|choose_k|hgrp|host|seq-1|sshlogin|uniq)\}|\{(?::-|:\d|[#%,\/^])[^\}]+\}/v,
 } as const;
-const inFolder = { ...writes, tree: true, count: 'optional', implicit: true } as const;
-const findExec = { roles: ['command'], ends: [';', '+'], placeholders: /\{\}/v } as const;
+const inFolder = { ...writes, isRecursive: true, count: 'optional', implicit: true } as const;
+const findExec = { roles: ['command'], terminators: [';', '+'], placeholders: /\{\}/v } as const;
 const findOperators = ['!', '(', ')', ','] as const;
-const findOk = { ...findExec, ends: [';'] } as const;
-const fdExec = { ...findOk, placeholders: placeholders.fd, appends: true } as const;
+const findOk = { ...findExec, terminators: [';'] } as const;
+const fdExec = { ...findOk, placeholders: placeholders.fd, isInputAppended: true } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -71,8 +71,8 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
     {
         name: 'rsync',
         operands: [
-            ...toggle({ ...trees, remotes: true }, { ...moves, kept: true }, '--remove-source-files'),
-            ...toggle({ ...folder, remotes: true }, { roles: ['create', 'write', 'delete'], kept: true }, '--delete', '--del', '--delete-before', '--delete-during', '--delete-delay', '--delete-after', '--delete-excluded'),
+            ...toggle({ ...trees, remotes: true }, { ...moves, isKept: true }, '--remove-source-files'),
+            ...toggle({ ...folder, remotes: true }, { roles: ['create', 'write', 'delete'], isKept: true }, '--delete', '--del', '--delete-before', '--delete-during', '--delete-delay', '--delete-after', '--delete-excluded'),
         ],
     },
     {
@@ -88,7 +88,7 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
     { name: 'ln', values: { '-t': target }, operands: [file, files, unless(target, '-t')], abbreviates: true },
     { name: 'touch', values: { '-r': file }, operands: [targets], abbreviates: true },
     { name: 'truncate', operands: [targets], abbreviates: true },
-    { name: 'chmod', aliases: ['chown', 'chgrp'], operands: [word, ...toggle(writes, { tree: true }, '-R')], abbreviates: true },
+    { name: 'chmod', aliases: ['chown', 'chgrp'], operands: [word, ...toggle(writes, { isRecursive: true }, '-R')], abbreviates: true },
     { name: 'xattr', operands: [edits] },
     { name: 'ls', operands: toggle(files, trees, '-R'), output: stdout, abbreviates: true },
     { name: 'du', aliases: ['diff'], operands: [trees], output: stdout, abbreviates: true },
@@ -114,8 +114,8 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
     {
         name: 'find',
         flags: '-exec=... -execdir=... -ok=... -okdir=... -not -a|-and -o|-or -fprint= -fprint0= -fls=',
-        values: { '-exec': findExec, '-execdir': findExec, '-ok': findOk, '-okdir': findOk, '-newer': file, '-f': { ...file, tree: true }, '-fprint': target, '-fprint0': target, '-fls': target },
-        operands: [{ ...moves, when: ['-delete'], only: ['-delete', '-depth'], ends: findOperators }, ...toggle({ ...trees, implicit: true, ends: findOperators }, { ...moves, kept: true }, '-delete'), words],
+        values: { '-exec': findExec, '-execdir': findExec, '-ok': findOk, '-okdir': findOk, '-newer': file, '-f': { ...file, isRecursive: true }, '-fprint': target, '-fprint0': target, '-fls': target },
+        operands: [{ ...moves, when: ['-delete'], only: ['-delete', '-depth'], terminators: findOperators }, ...toggle({ ...trees, implicit: true, terminators: findOperators }, { ...moves, isKept: true }, '-delete'), words],
         output: stdout,
     },
     {
@@ -192,12 +192,12 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
     { name: 'script', values: { '-c': script, '-O': target, '-B': target, '-I': target }, operands: [optional(target), command], interspersed: 1 },
     { name: 'doas', values: { '-u': user, '-C': file }, clears: word, operands: [unless(command, '-s')], interspersed: 0 },
     { name: 'env', values: { '-u': unset, '-C': directory, '-S': script }, clears: when(unset, '-i'), operands: [{ ...assignment, count: 'rest' }, command], interspersed: 0 },
-    { name: 'xargs', values: { '-I': placeholder, '-J': placeholder, '-a': file }, operands: toggle({ ...command, appends: true }, { appends: false }, '-I'), interspersed: 0, input: { roles: ['command'], unless: ['-a'] } },
+    { name: 'xargs', values: { '-I': placeholder, '-J': placeholder, '-a': file }, operands: toggle({ ...command, isInputAppended: true }, { isInputAppended: false }, '-I'), interspersed: 0, input: { roles: ['command'], unless: ['-a'] } },
     {
         name: 'parallel',
         flags: '-j|--jobs|-P|--max-procs= -I= --plus',
         values: { '-I': placeholder, '--plus': { ...placeholder, placeholders: placeholders.plus } },
-        operands: [...toggle({ ...command, placeholders: placeholders.parallel, appends: true, ends: [':::', '::::', ':::+', '::::+'] }, { placeholders: replacements }, '-I'), words],
+        operands: [...toggle({ ...command, placeholders: placeholders.parallel, isInputAppended: true, terminators: [':::', '::::', ':::+', '::::+'] }, { placeholders: replacements }, '-I'), words],
         interspersed: 0,
         input: { roles: ['command'] },
     },
@@ -232,8 +232,8 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
             { name: 'rm', operands: [unless(deletes, '-r', '--cached'), unless(when(removals, '-r'), '--cached'), when(files, '--cached')] },
             { name: 'mv', operands: [moves, target] },
             { name: 'clean', operands: toggle({ ...removals, implicit: true }, { roles: [] }, '-n') },
-            { name: 'restore', operands: [unless({ ...writes, tree: true }, '--staged'), when({ ...writes, tree: true }, '--worktree'), when(words, '--staged')] },
-            { name: 'checkout', operands: [when({ count: 'before' }, '--'), when({ ...writes, tree: true }, '--')] },
+            { name: 'restore', operands: [unless({ ...writes, isRecursive: true }, '--staged'), when({ ...writes, isRecursive: true }, '--worktree'), when(words, '--staged')] },
+            { name: 'checkout', operands: [when({ count: 'before' }, '--'), when({ ...writes, isRecursive: true }, '--')] },
             { name: 'apply', operands: [files, unless(inFolder, '--cached', '--check', '--stat', '--numstat', '--summary')], input: file },
             { name: 'commit', values: { '-F': file }, operands: [files] },
             { name: 'clone', operands: [host, { roles: ['create'], count: 'optional' }] },
@@ -242,7 +242,7 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
     },
     { name: 'make', flags: '-j|--jobs[=]', values: { '-C': directory, '-f': file }, abbreviates: true },
     { name: 'ninja', flags: '-C= -f= -j=', values: { '-C': directory, '-f': file } },
-    { name: 'cmake', flags: '-S= -B= --build= -P= -D=', values: { '-S': file, '-B': folder, '--build': { ...edits, count: 'one', tree: true }, '-P': program } },
+    { name: 'cmake', flags: '-S= -B= --build= -P= -D=', values: { '-S': file, '-B': folder, '--build': { ...edits, count: 'one', isRecursive: true }, '-P': program } },
     { name: 'ctest', flags: '--test-dir=', values: { '--test-dir': directory } },
     { name: 'cpack', flags: '--config= -B=', values: { '--config': file, '-B': folder } },
     { name: 'clang-format', flags: `${eitherDash('-i -Werror -style=')} --dry-run|-dry-run|--n|-n`, operands: toggle(files, edits, '-i'), input: file, output: unless(stdout, '-i') },
@@ -263,8 +263,8 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
         name: 'ruff',
         inherited: '--cache-dir= --config=',
         commands: [
-            { name: 'check', flags: '--fix --fix-only --diff -o|--output-file=', values: { '-o': target }, operands: [unless(trees, '--fix', '--fix-only'), ...toggle({ ...edits, tree: true, when: ['--fix', '--fix-only'] }, trees, '--diff')] },
-            { name: 'format', flags: '--check --diff', operands: toggle({ ...edits, tree: true }, trees, '--check', '--diff') },
+            { name: 'check', flags: '--fix --fix-only --diff -o|--output-file=', values: { '-o': target }, operands: [unless(trees, '--fix', '--fix-only'), ...toggle({ ...edits, isRecursive: true, when: ['--fix', '--fix-only'] }, trees, '--diff')] },
+            { name: 'format', flags: '--check --diff', operands: toggle({ ...edits, isRecursive: true }, trees, '--check', '--diff') },
         ],
     },
     { name: 'ast-grep', aliases: ['sg'], commands: ['run', 'scan'].map((name) => ({ name, flags: `-U|--update-all -i|--interactive${name === 'run' ? ' -p|--pattern= -r|--rewrite=' : ''}`, operands: toggle(trees, edits, '-U', '-i') })) },
