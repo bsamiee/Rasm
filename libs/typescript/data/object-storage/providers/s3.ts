@@ -126,7 +126,16 @@ const S3 = ObjectStorage.driver(
                         client,
                         partSize,
                         queueSize: concurrency,
-                        params: { ...Struct.renameKeys(attributes, parameters), Bucket: bucket, Key, Body: Stream.toReadableStreamWith(stream, context, { signal: abortSignal }), ContentLength: size, IfNoneMatch: condition.ifNoneMatch, IfMatch: condition.ifMatch },
+                        params: {
+                            ...Struct.renameKeys(attributes, parameters),
+                            Bucket: bucket,
+                            Key,
+                            Body: Stream.toReadableStreamWith(stream, context, { signal: abortSignal }),
+                            ContentLength: size,
+                            ...(size !== undefined && size <= partSize && { ChecksumAlgorithm: 'SHA256' }),
+                            IfNoneMatch: condition.ifNoneMatch,
+                            IfMatch: condition.ifMatch,
+                        },
                         abortController: { signal: abortSignal, abort: Function.constVoid },
                     }).done(),
                 );

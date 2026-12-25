@@ -41,6 +41,16 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
         }),
     );
 
+    it.effect(
+        'holds the SHA-256 digest of an object sent in one request, and none of one sent in parts',
+        Effect.fnUntraced(function* () {
+            const storage = yield* ObjectStorage;
+            const whole = yield* storage.put('digested/whole.txt', 'hello world');
+            const parts = yield* storage.put('digested/parts.bin', new Uint8Array(5 * 1024 * 1024 + 1));
+            assert.deepStrictEqual([whole.digest, parts.digest], ['uU0nuZNNPgilLlLX2n2r+sSE7+N6U4DukIj3rOLvzek=', undefined]);
+        }),
+    );
+
     it.effect.each([
         { name: 'abortUpload', abort: (key: string, uploadId: string) => ObjectStorage.use((storage) => storage.abortUpload(key, uploadId)) },
         { name: 'a presigned abort', abort: (key: string, uploadId: string) => send(AbortMultipartUpload.make({ key, uploadId })) },
