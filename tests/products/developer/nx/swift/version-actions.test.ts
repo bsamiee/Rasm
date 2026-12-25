@@ -89,6 +89,18 @@ describe(SwiftVersionActions, () => {
         { arbitrary: { runs: 40, seed: 42_010 } },
     );
 
+    it('replaces a version string whole where it holds a comment, past CRLF line breaks and a nested dictionary naming the same key', async () => {
+        const nested = '\t<key>Helper</key>\n\t<dict><key>CFBundleShortVersionString</key><string>9.9.9</string></dict>\n';
+        const written = (version: string) => MANIFESTS['Info.plist'].text.replace('\t<key>CFBundleName</key>\n', `${nested}\t<key>CFBundleName</key>\n`).replace(MANIFESTS['Info.plist'].stated, `<string>${version}</string>`).replaceAll('\n', '\r\n');
+        const tree = createTreeWithEmptyWorkspace();
+        tree.write('packages/my-lib/Info.plist', written('1.0.0<!-- the last release -->'));
+        const actions = await createVersionActions(tree, { manifest: 'Info.plist' });
+
+        await actions.updateProjectVersion(tree, '1.1.0');
+
+        expect(tree.read('packages/my-lib/Info.plist', 'utf-8')).toBe(written('1.1.0'));
+    });
+
     it.each([
         { name: 'Info.plist', manifest: 'Info.plist', input: MANIFESTS['Info.plist'].text.replace('</dict>\n', '') },
         { name: 'project.xcproj', manifest: 'Viewer.xcodeproj/project.xcproj', input: MANIFESTS['Viewer.xcodeproj/project.xcproj'].text.slice(0, -3) },

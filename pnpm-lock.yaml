@@ -3889,6 +3889,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
+      '@rgrove/parse-xml':
+        specifier: 'catalog:'
+        version: 5.2.0
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)

@@ -32,6 +32,7 @@
         "@rasm/iconography": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rgrove/parse-xml": "catalog:",
         "effect": "catalog:",
         "resvg-napi": "catalog:",
         "which": "catalog:"

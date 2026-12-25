@@ -1,8 +1,7 @@
 import { extname } from 'node:path';
 import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
-import { run } from '@rasm/process/child/run';
-import { Array, Cause, Effect, Formatter, Function, Option, Predicate, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Formatter, Function, Option, Schema, String, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { XcodeProject } from '#/xcode-project';
@@ -10,8 +9,6 @@ import { XcodeProject } from '#/xcode-project';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const VERSION_KEY = 'CFBundleShortVersionString';
-const LINE_BREAK = /\r\n|\r|\n/gv;
-const STRING_ELEMENT = /^<string\b[^>]*(?:\/>|>[^<]*<\/string\s*>)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,15 +16,11 @@ const Options = Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyStri
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const xmlPlistVersion = Effect.fnUntraced(function* (text: string, version?: string) {
+const plistVersion = Effect.fnUntraced(function* (text: string, version?: string) {
     const [found, ...others] = yield* XcodeProject.plistValues(text, VERSION_KEY);
-    const { text: stated, line = 1, column = 1 } = yield* found?.name === 'string' && others.length === 0 ? Effect.succeed(found) : Effect.fail(new Cause.UnknownError(VERSION_KEY, `states no single ${VERSION_KEY} string`));
-    const start = ([0, ...text.matchAll(LINE_BREAK).map(({ index, 0: match }) => index + match.length)][line - 1] ?? 0) + column - 1;
-    return version === undefined ? stated : `${text.slice(0, start)}${text.slice(start).replace(STRING_ELEMENT, `<string>${version}</string>`)}`;
+    const { text: stated, start, end } = yield* found?.name === 'string' && others.length === 0 ? Effect.succeed(found) : Effect.fail(new Cause.UnknownError(VERSION_KEY, `states no single ${VERSION_KEY} string`));
+    return version === undefined ? stated : `${text.slice(0, start)}<string>${version}</string>${text.slice(end)}`;
 });
-
-const plistVersion = (text: string, version?: string) =>
-    text.startsWith('bplist00') ? Effect.map(run(['plutil', ...(version === undefined ? Array.make('-extract', VERSION_KEY, 'raw') : Array.make('-replace', VERSION_KEY, '-string', version)), '-o', '-', '-'], { stdin: Stream.encodeText(Stream.make(text)) }), Struct.get('stdout')) : xmlPlistVersion(text, version);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -57,18 +50,24 @@ const SwiftVersionActions = versionActions({
                         }),
                     ),
                 );
-                const items = yield* Option.match(body, { onNone: () => Effect.succeed(Array.empty<Xml.Element>()), onSome: (xml) => Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['rss', 'channel', 'item'])), Stream.runCollect) });
-                const versions = items.flatMap((item) => {
-                    const children = item.children.filter((child): child is Xml.Element => !Predicate.isString(child));
-                    const enclosure = children.find(({ name }) => name === 'enclosure')?.attributes;
-                    return Option.toArray(
-                        Array.findFirst(['shortVersionString', 'version'], (key) => {
-                            const qualified = `sparkle:${key}`;
-                            const element = children.find(({ name }) => name === key || name === qualified);
-                            return Array.findFirst([element?.children.filter(Predicate.isString).join(''), enclosure?.[qualified]], (text) => Option.fromUndefinedOr(text).pipe(Option.map(String.trim), Option.filter(String.isNonEmpty)));
-                        }),
-                    );
-                });
+                const feedRoot = yield* body.pipe(
+                    Option.map((xml) => Effect.fromResult(Xml.parse(xml))),
+                    Effect.transposeOption,
+                );
+                const versions = Option.toArray(feedRoot)
+                    .flatMap(Xml.children('channel'))
+                    .flatMap(Xml.children('item'))
+                    .flatMap((item) => {
+                        const enclosure = Xml.child(item, 'enclosure');
+                        const stated = ['shortVersionString', 'version'].flatMap((key) => [
+                            Xml.child(item, `sparkle:${key}`).pipe(
+                                Option.orElse(() => Xml.child(item, key)),
+                                Option.map(Xml.text),
+                            ),
+                            Option.flatMapNullishOr(enclosure, ({ attributes }) => attributes[`sparkle:${key}`]),
+                        ]);
+                        return Option.toArray(Array.findFirst(Array.getSomes(stated).map(String.trim), String.isNonEmpty));
+                    });
                 return (
                     Release.latestSemver(versions, `Sparkle appcast at ${url}`) ??
                     Array.head(versions).pipe(
