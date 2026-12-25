@@ -103,7 +103,7 @@ Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└�
 
 [Development shells](.config/nix/shells.nix) compose locked Forge tools and native libraries for Apple silicon macOS, arm64 Linux, and x86-64 Linux. Rust and language dependencies retain their workspace locks. On macOS, select Xcode with the SDK the workspace uses.
 
-From the checkout root, prepare workspace dependencies with `flakenv exec -- dev-setup`. Shell activation links the editor tools at `.cache/editor-tools`.
+From the checkout root, prepare workspace dependencies and generated TypeScript sources with `flakenv exec -- dev-setup`. Shell activation links the editor tools at `.cache/editor-tools`.
 
 - `flakenv` enters the environment of each directory, `blender` for the Blender root and its members and `default` elsewhere
 - Run `flakenv exec -- <command>` in the directory’s environment without changing your shell, `--dev-shell <name>` for another shell
