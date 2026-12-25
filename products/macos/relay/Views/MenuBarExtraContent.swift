@@ -216,7 +216,10 @@ struct AccountCard: View {
             HStack(alignment: .firstTextMidline, spacing: theme.spacing.md) {
                 providerGlyph(signIn.cause)
                 VStack(alignment: .leading, spacing: theme.spacing.item) {
-                    let status = note(for: signIn.cause).map { Text($0).font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary).fixedSize(horizontal: false, vertical: true) }
+                    let notes = notes(for: signIn.cause)
+                    let status = (notes.isEmpty ? nil : JoinedText(notes.map { note in Text(verbatim: note) })).map { status in
+                        status.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     switch model.usage {
                     case let usage? where !usage.windows.isEmpty:
                         gauges(usage).firstTextMidlineGuide(role: role)
@@ -266,7 +269,7 @@ struct AccountCard: View {
         }
     }
 
-    private func note(for signIn: SignInCause?) -> String? {
+    private func notes(for signIn: SignInCause?) -> [String] {
         let parts: [String?] =
             switch (signIn, model.usage) {
             case (.expired(let expiry), _): ["Sign-in expired \(expiry.formatted(.monthDay))"]
@@ -278,26 +281,25 @@ struct AccountCard: View {
             case (nil, nil): [model.running?.kind == .refresh ? "Checking usage…" : model.failure?.cause.presentation ?? "Usage unavailable"]
             case (nil, let reading?): model.usageIsStale ? staleNotes(reading) : currentNotes(reading)
             }
-        let text = parts.compactMap(\.self)
-        return text.isEmpty ? nil : text.joined(separator: readingSeparator)
+        return parts.compactMap(\.self)
     }
 
     private func currentNotes(_ reading: AccountUsage) -> [String?] {
         let hasReading = reading.windows.contains(where: reading.isCurrent) || reading.reportedRestriction?.label != nil || reading.unlimitedSpend != nil || reading.balance != nil
-        return [
-            reading.reportedRestriction?.label, reading.retainedRestriction?.label.map { label in "Last report showed \(label.lowercased())" },
-            reading.unlimitedSpend.map { "Spent \($0.formattedAmount)" }, reading.balance?.activityNote(in: locale), hasReading ? nil : "Usage unavailable",
-            reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown"
+        let blocks = [reading.reportedRestriction?.label, reading.retainedRestriction?.label.map { label in "Last report showed \(label.lowercased())" }]
+        return blocks + [reading.unlimitedSpend.map { "Spent \($0.formattedAmount)" }] + activity(of: reading) + [
+            hasReading ? nil : "Usage unavailable", reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown"
         ]
     }
 
     private func staleNotes(_ reading: AccountUsage) -> [String?] {
-        [
-            (reading.reportedRestriction?.label ?? reading.retainedRestriction?.label).map { label in "Last report showed \(label.lowercased())" },
-            reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" }, reading.balance?.activityNote(in: locale),
+        let block = (reading.reportedRestriction?.label ?? reading.retainedRestriction?.label).map { label in "Last report showed \(label.lowercased())" }
+        return [block, reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" }] + activity(of: reading) + [
             reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown", "Updated \(reading.observedAt.formatted(.relative(presentation: .named)))"
         ]
     }
+
+    private func activity(of reading: AccountUsage) -> [String?] { reading.balance?.activityNotes(in: locale) ?? [] }
 
     private func providerGlyph(_ signIn: SignInCause?) -> some View {
         let store = menuBar.store

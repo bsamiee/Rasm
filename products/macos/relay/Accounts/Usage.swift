@@ -169,17 +169,16 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
 
         func formattedRemaining(in locale: Locale) -> String { "\(remaining.formatted(.number.precision(.fractionLength(0...1)).locale(locale))) CU" }
 
-        func activityNote(in locale: Locale) -> String? {
+        func activityNotes(in locale: Locale) -> [String] {
             let rate = hourlyRate.flatMap { value in value.isFinite && value > 0 ? value : nil }
             let runway = rate.flatMap { hourly in
                 let hours = remaining / hourly
                 return hours.isFinite && hours > 0 ? Duration.seconds(hours * 3_600).formatted(.units(allowed: [.days, .hours], width: .narrow).locale(locale)) : nil
             }
-            let parts = [
+            return [
                 rate.map { "\($0.formatted(.number.precision(.fractionLength(0...2)).locale(locale))) CU/hr" }, activeAssignments.flatMap { count in count > 0 ? "\(count) active" : nil },
                 runway.map { "\($0) left" }
             ].compactMap(\.self)
-            return parts.isEmpty ? nil : parts.joined(separator: readingSeparator)
         }
     }
 
