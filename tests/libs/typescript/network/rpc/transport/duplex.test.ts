@@ -307,7 +307,7 @@ it.effect(
     'closes when the other end answers no ping within the timeout',
     Effect.fnUntraced(function* () {
         const { near, far } = link();
-        yield* Effect.promise(() => far.readable.pipeTo(new WritableStream())).pipe(Effect.forkScoped);
+        yield* Effect.promise((signal) => far.readable.pipeTo(new WritableStream(), { signal })).pipe(Effect.forkScoped);
         const silent = yield* Ref.make(false);
         const { client, closed } = yield* display(near, { pingInterval: '1 second', pingTimeout: '2 seconds', onPingTimeout: Ref.set(silent, true) });
         const waiting = yield* client.wait().pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
