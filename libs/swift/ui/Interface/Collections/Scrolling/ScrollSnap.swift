@@ -13,7 +13,7 @@ struct ScrollSnapSolver: Equatable, Hashable, Sendable {
     let mode: Mode
     let decelerationRate: Double
 
-    init(mode: Mode, decelerationRate: Double) {
+    init(mode: Mode, decelerationRate: Double = 0.998) {
         self.mode = mode
         self.decelerationRate = decelerationRate.isFinite && decelerationRate > 0 && decelerationRate < 1 ? decelerationRate : 0.998
     }

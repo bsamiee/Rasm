@@ -62,7 +62,7 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
                     in: leading(CGSize(width: metrics.gutterDiagnosticSize, height: metrics.gutterDiagnosticSize)))
             case .text(let text):
                 let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-                (text as NSString).draw(in: leading((text as NSString).size(withAttributes: attributes)), withAttributes: attributes)
+                (text as NSString).draw(at: leading((text as NSString).size(withAttributes: attributes)).origin, withAttributes: attributes)
             }
         }
     }
