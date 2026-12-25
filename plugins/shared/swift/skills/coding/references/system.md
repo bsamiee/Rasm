@@ -30,6 +30,8 @@ func isSameFile(_ descriptor: FileDescriptor, at path: FilePath) throws(Errno) -
 - Numbered files shift from the oldest, removed first, as removing a path after its rename deletes what another process created there
 - Replacing a file orders its bytes ahead of the rename with `F_BARRIERFSYNC`, as `F_FULLFSYNC` empties the whole drive's cache
 - `FSEvents` holds the first event after a pause for its whole latency unless `kFSEventStreamCreateFlagNoDefer` is set
+- Directories open through `O_EVTONLY` alone answer `fstat` with `ENOENT` once removed, so a watcher reading their state opens them `O_RDONLY`
+- `URL.resourceValues(forKeys:)` repeats its first answer until the main run loop turns, and for good off the main thread, so dates come from `Stat`
 - Paths from `proc_pidpath` resolve via `realpath` before comparing with `URL` paths because `resolvingSymlinksInPath()` strips `/private`
 
 ## [02]-[PROCESSES]
@@ -82,6 +84,7 @@ struct ProcessIdentity: Hashable, Sendable {
 - Use `DispatchSource.makeProcessSource` for exit notification. Read `EVFILT_PROC` from a watched `kqueue` when the caller also needs status
 - `NOTE_EXITSTATUS` can fail with `EACCES`. Observe exit separately from status availability, and bind the observation to the process generation
 - Read `event.data` as errno with `EV_ERROR`, or as a wait status with `NOTE_EXITSTATUS`. Close the queue in its dispatch cancel handler
+- `ri_diskio_byteswritten` can fall between 2 reads, as the kernel subtracts totals it updates apart, so a change is `Int64(bitPattern: new &- old)`
 
 ## [03]-[LOCAL_SOCKETS]
 
@@ -129,4 +132,6 @@ func runManagedService(config: ConfigReader, services: [any Service], logger: Lo
 - `CancellationError` leaving a service's `run()` fails its whole group, so `run()` catches it around `cancelWhenGracefulShutdown`
 - `makeMemoryPressureSource(eventMask: .all)` repeats `.warning` while pressure lasts, each a request of its own, and states no level at its start
 - `ProcessInfo.hostName` resolves a name and can block on the network, where `sysctlbyname("kern.hostname", ...)` answers at once
+- `OSLogStore` dates entries by a clock of its own that runs behind `Date.now`, so bounds on its entries come from the date of another entry
+- `getEntries` over a whole log store can run for minutes, so read spans from `position(date:)` with `Task.checkCancellation()` between them
 - Child processes join a trace through `TRACEPARENT`, which an `Injector` over `[String: String]` writes to their environment and an `Extractor` reads

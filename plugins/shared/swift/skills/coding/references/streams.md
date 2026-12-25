@@ -21,8 +21,10 @@ Select the `AsyncSequence` primitive matching event delivery, back pressure, and
 ```
 
 - Track the current producer's generation when switching sources. Release replaced producers and retain terminal failures between reads
+- `flatMapLatest` reads no newer element until an inner sequence started between 2 reads yields, so a replaceable wait races the next request
 - `chain` takes its `Failure` from its first input and ends the process on a later input's error, so a nonthrowing seed passes through `mapError`
 - `AsyncStream` hands out buffered elements after `finish()` and after cancellation, so work that must stop reads `prefix { _ in !Task.isCancelled }`
+- Cancelling a task inside `next()` ends its `AsyncStream` for every later reader, so each wait under a deadline takes a stream of its own
 - `AsyncTimerSequence` delivers every missed tick at once, so a reader slower than its interval takes `.buffer(policy: .bufferingLatest(1))`
 - Cut a stream off with `merge(items.map(Optional.some), cutoff.map { _ in nil }).prefix { $0 != nil }.compactMap(\.self)`
 - `reductions(into:_:)` over an `AsyncSequence` omits its seed (`[1, 2]` sums to `[1, 3]`), and the synchronous `Algorithms` form starts with it

@@ -250,6 +250,8 @@ enum Wire<Known: RawRepresentable & Sendable>: Codable, Sendable where Known.Raw
 - Other raw types (`UUID`, `Date`, `Decimal`) synthesize a `{"rawValue": ...}` object that skips `init?`, so each states both coder members
 - Synthesized decoding requires keys for nonoptional fields it initializes, defaults included, and an optional reads a missing key or `null` as `nil`
 - Equal sets encode to different JSON, so a coder writes their elements sorted, and a change is found by comparing decoded values
+- Extensions of `KeyedEncodingContainer` with `encode` and `encodeIfPresent` over a `Set` sort it in every synthesized coder that sees them
+- `allKeys` holds names a `keyDecodingStrategy` converted, so fields kept for writing back decode as `[String: Value]`, which keeps their spelling
 - JSON holds no NaN or infinity, so a type refuses one where it is read, as a 0 written for it states a measurement nobody made
 - `nestedContainer`, `nestedUnkeyedContainer`, and `superEncoder(forKey:)` cannot throw, and `JSONEncoder` traps on one over a key it already wrote
 - Settings a person edits decode each field over `Self()` through `decodeIfPresent`, as a file naming one field otherwise fails whole

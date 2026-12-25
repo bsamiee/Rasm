@@ -254,7 +254,7 @@ TEST_CASE("doubled values fill their range and leave both guards untouched", "[g
 `Gpu` wraps device, queue, and library in `std::expected`, and `checked` returns a held value, calls `SKIP` for an unsupported capability, and `FAIL` otherwise.
 
 - `SKIP` names device, capability, and family, and every other refusal (library, pipeline, resource, commit) fails its case
-- Outputs start at a value the kernel cannot write, NaN for floats, so an unwritten element fails its comparison
+- Outputs start at a value the kernel cannot write, NaN for floats, with known bytes after them, so an unwritten element and a write past the end fail
 - Grids run below, at, and above `threadExecutionWidth` and the threadgroup extent, as a partial group breaks collectives and tile loads
 - Width, height, strides, and binding offsets all differ, so a swapped axis or an ignored offset changes the result
 - Cases run over one library per math mode production compiles, as relaxed math reorders sums and changes special values

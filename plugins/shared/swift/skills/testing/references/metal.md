@@ -237,5 +237,6 @@ extension ShadeTests {
 Out-of-bounds stores leave commit feedback clean and every test green, so a test plan's `defaultOptions.environmentVariableEntries` set `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION`, `MTL_SHADER_VALIDATION_REPORT_TO_STDERR`, and `MTL_SHADER_VALIDATION_ABORT_ON_FAULT` to `1`, and every run of the plan carries them. `swift test` takes the same four from its shell.
 
 - `MTL_SHADER_VALIDATION=1` alone writes its finding to the unified log, and the test still passes
+- Validation knows allocations and no slices of them, so known bytes after each output in a shared buffer show a write past its end
 - `REPORT_TO_STDERR` prints the kernel, source line, buffer, offset, and dispatch, and `ABORT_ON_FAULT` ends the test process
 - Variables are read before the first device is created, so a test cannot set them

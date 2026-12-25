@@ -305,3 +305,4 @@ xcrun gpudebug --oneshot -q -t "$trace" -c "go commands/cb0/ce0/disp0" -c "fetch
 ```
 
 - For kernel `os_log_default` logging, compile with `-fmetal-enable-logging` and attach an `MTLLogState` with a handler to `MTL4CommandBufferOptions`
+- Metal refuses captures in a process once it made an `MTLLogState`, so one run takes shader logs or captures

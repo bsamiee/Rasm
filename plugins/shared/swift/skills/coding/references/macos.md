@@ -99,6 +99,7 @@ func diagnosticEvents<Event>(from manager: MetricManager, as event: @escaping @S
 `SCStream` delivers screen samples backed by a `CVPixelBuffer`. Bound the time the consumer holds the capture surface. Copy pixels into a consumer-owned pool when asynchronous work or history would hold the capture queue's surfaces.
 
 - Set `queueDepth` (3 to 8) above the frames a reader holds at once, as a stream out of surfaces stalls
+- Filter by `excludingApplications:` with every other app, as a stream that includes an app's window adds a sharing overlay window to that app
 - Carry the buffer owner through every deferred image render or GPU use that reads its pixels
 - Convert `contentRect` from surface points with `scaleFactor`. Map `dirtyRects` from surface pixels through the same pixel-to-destination transform
 - Flip rectangles between AppKit and Core Graphics by one screen's `frame` and `CGDisplayBounds`, as each learns of a display change at its own time
@@ -139,3 +140,5 @@ Accessibility reads, Apple events, `SecItemCopyMatching`, and window lists block
 - Run them on a dispatch queue through `withTaskExecutorPreference`, as one hung app per pool thread stops every task of the process
 - `AXUIElementSetMessagingTimeout` holds for one element object, equal ones excluded, and for the whole process on `AXUIElementCreateSystemWide()`
 - `.cannotComplete` from `AXUIElementPerformAction` is no failure by itself, as an app opening a dialog answers once it closes
+- Read state after a change, as `NSRunningApplication.unhide()` can answer `false`, and writing `AXManualAccessibility` an error, though each worked
+- `NSWorkspace.runningApplications` omits an app until it checks in, while `NSRunningApplication(processIdentifier:)` finds one still launching
