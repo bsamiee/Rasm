@@ -26,23 +26,25 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
     static readonly Current = Context.Reference<ShownImages>('@rasm/automation-tools/shown-images/Current', { defaultValue: () => new ShownImages({ images: [] }) });
     static readonly movieUrl = (movie: URL, index: number) => (index === 0 ? movie : pipe(posix.parse(movie.pathname), ({ name, ...path }) => Url.setPathname(movie, posix.format({ ...Struct.pick(path, ['root', 'dir', 'ext']), name: `${name}-${index}` }))));
 
+    static readonly add = (png: Uint8Array) => ToolCall.use(({ addContent }) => addContent(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })));
+
     static readonly show = Effect.fnUntraced(function* <E>(source: Capture['source'], images: readonly Result.Result<typeof Capture.Image.Type, E>[], { instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }) {
-        const [{ addContent }, handle, random] = yield* Effect.all([ToolCall, Handle, SecureRandom.SecureRandom]);
+        const [handle, random] = yield* Effect.all([Handle, SecureRandom.SecureRandom]);
         const isWholeWindow = source._tag === 'windows';
         const last = images.findLastIndex(Result.isSuccess);
         const keep = Effect.fnUntraced(function* ({ frame, width, height }: Pick<Image, 'frame' | 'width' | 'height'>, windows: Image['windows']) {
             const image = yield* random.uuidV4();
             const captured = HashSet.filter(boundsOf(before), ([number]) => windows.includes(number));
             const boundsAfter = boundsOf(state);
-            const bounds = Option.liftPredicate(captured, (seen) => HashSet.isSubset(seen, boundsAfter) && windows.every((number) => HashSet.some(seen, ([each]) => number === each)));
-            yield* handle.update(ShownImages.Current, (shown) => shown.with({ image, instance, windows, bounds, isWholeWindow, frame, width, height }));
+            const bounds = Option.liftPredicate(captured, (windowBounds) => HashSet.isSubset(windowBounds, boundsAfter) && windows.every((number) => HashSet.some(windowBounds, ([each]) => number === each)));
+            yield* handle.update(ShownImages.Current, (current) => current.with({ image, instance, windows, bounds, isWholeWindow, frame, width, height }));
             return { image };
         });
         const place = Effect.fnUntraced(function* ({ png, ...image }: typeof Capture.Image.Type, index: number) {
-            yield* addContent(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' }));
+            yield* ShownImages.add(png);
             const takesPixels = image.at === undefined || (index === last && (!isWholeWindow || Predicate.isTupleOf(source.numbers, 1)));
-            const kept = yield* takesPixels && Array.isReadonlyArrayNonEmpty(image.windows) ? keep(image, image.windows) : Effect.succeed({});
-            return { ...image, ...kept };
+            const reference = yield* takesPixels && Array.isReadonlyArrayNonEmpty(image.windows) ? keep(image, image.windows) : Effect.succeed({});
+            return { ...image, ...reference };
         });
         return yield* Effect.forEach(images, (read, index) =>
             Effect.fromResult(read).pipe(
@@ -65,8 +67,8 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
         );
         const preferMatching = (images: readonly Image[], test: (image: Image) => boolean) => Array.match(images.filter(test), { onEmpty: () => images, onNonEmpty: (preferred) => preferred });
         const candidates = this.images.filter((each) => each.instance === instance && Option.match(window, { onNone: () => true, onSome: (number) => each.windows.includes(number) }));
-        const newest = Record.values(Array.groupBy(candidates, ({ windows }) => `${Array.headNonEmpty(windows)}`)).map((shown) => Option.getOrElse(Array.findLast(shown, Struct.get('isWholeWindow')), () => Array.lastNonEmpty(shown)));
-        const latest = Option.match(window, { onNone: () => preferMatching(newest, ({ windows }) => windows.some((number) => visible.has(number))), onSome: (named) => preferMatching(preferMatching(newest, Struct.get('isWholeWindow')), ({ windows }) => Array.headNonEmpty(windows) === named) });
+        const newest = Record.values(Array.groupBy(candidates, ({ windows }) => `${Array.headNonEmpty(windows)}`)).map((group) => Option.getOrElse(Array.findLast(group, Struct.get('isWholeWindow')), () => Array.lastNonEmpty(group)));
+        const latest = Option.match(window, { onNone: () => preferMatching(newest, ({ windows }) => windows.some((number) => visible.has(number))), onSome: (windowNumber) => preferMatching(preferMatching(newest, Struct.get('isWholeWindow')), ({ windows }) => Array.headNonEmpty(windows) === windowNumber) });
         const current = Match.value(space).pipe(
             Match.when('screen', () => Result.succeed(Option.none<Image>())),
             Match.when(Predicate.isString, (id) =>
@@ -93,14 +95,14 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
             current.pipe(
                 Result.flatMap(
                     Option.match({
-                        onNone: () => Result.succeed({ at: Tuple.make(x, y), windows: Array.empty<number>() }),
-                        onSome: ({ frame: [[left, top], [across, down]], width, height, windows }) =>
+                        onNone: () => Result.succeed({ point: Tuple.make(x, y), windows: Array.empty<number>() }),
+                        onSome: ({ frame: [[left, top], [frameWidth, frameHeight]], width, height, windows }) =>
                             x >= 0 && y >= 0 && isInside(x, width) && isInside(y, height)
-                                ? Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: [...windows] })
+                                ? Result.succeed({ point: Tuple.make(left + (x * frameWidth) / width, top + (y * frameHeight) / height), windows: [...windows] })
                                 : Result.fail(McpSchema.InvalidParams.make({ message: `point ${x},${y} outside image of ${width} by ${height} pixels` })),
                     }),
                 ),
-                Result.map(({ at, windows }) => ({ at, windows: Option.match(window, { onNone: () => windows, onSome: Array.of }), window: Option.firstSomeOf([window, Option.map(Option.liftPredicate(windows, Predicate.isTupleOf(1)), Array.headNonEmpty)]) })),
+                Result.map(({ point, windows }) => ({ point, windows: Option.match(window, { onNone: () => windows, onSome: Array.of }), window: Option.firstSomeOf([window, Option.map(Option.liftPredicate(windows, Predicate.isTupleOf(1)), Array.headNonEmpty)]) })),
             );
     }
 }

@@ -51,12 +51,7 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
                 { concurrency: 'unbounded' },
             );
             const complete = reads.filter(({ read }) => Result.isSuccess(read)).map(Struct.get('ref'));
-            yield* Handle.use((handle) =>
-                handle.update(
-                    ApplicationInterface.Current,
-                    Option.map((outline) => outline.markRowsRead(complete)),
-                ),
-            );
+            yield* this.update((outline) => outline.markRowsRead(complete));
             return reads;
         });
     }
@@ -78,8 +73,8 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
             const [client, maps, handle] = yield* Effect.all([AutomationClient, InterfaceMaps, Handle]);
             const [map, last, linkedSource] = yield* Effect.all([maps.use(watched, Struct.get('get')), this.current(), source], { concurrency: 'unbounded' });
             const isWhole = scope._tag === 'application';
-            const within = 'ref' in scope && scope._tag !== 'text' ? Option.flatMap(last, ({ sourcePaths }) => HashMap.get(sourcePaths, scope.ref)) : Option.none();
-            const linked = isWhole || Option.isSome(within) ? linkedSource : Option.none();
+            const sourcePath = 'ref' in scope && scope._tag !== 'text' ? Option.flatMap(last, ({ sourcePaths }) => HashMap.get(sourcePaths, scope.ref)) : Option.none();
+            const linked = isWhole || Option.isSome(sourcePath) ? linkedSource : Option.none();
             const scopes: readonly (typeof InterfaceTree.Scope.Type)[] = [...(isWhole || Option.isNone(linked) ? [scope] : []), ...(isWhole ? [{ _tag: 'menus' as const }] : [])];
             const [accessible = { sequence: Option.match(last, { onNone: () => 0, onSome: Struct.get('sequence') }), elements: [] }, ...menus] = yield* Effect.forEach(
                 scopes,
@@ -87,18 +82,18 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
                 { concurrency: 'unbounded' },
             );
             const description = yield* linked.pipe(
-                Option.map(({ describe }) => describe({ ...within.pipe(Option.bindTo('within'), Option.getOrUndefined) })),
+                Option.map(({ describe }) => describe({ ...sourcePath.pipe(Option.bindTo('within'), Option.getOrUndefined) })),
                 Effect.transposeOption,
             );
             const { model, sourcePaths } = yield* Option.match(description, {
                 onNone: () => Effect.succeed({ model: accessible, sourcePaths: HashMap.empty<Ref, typeof InterfaceDescription.LocatorPath.Type>() }),
                 onSome: (described) =>
                     Effect.flatMap(
-                        maps.use(watched, ({ modify }) => modify((known) => known.rememberOptions(described))),
+                        maps.use(watched, ({ modify }) => modify((storedMap) => storedMap.rememberOptions(described))),
                         (learned) => InterfaceDescription.compose(accessible, learned, (locators) => client.intern({ instance, locators })),
                     ),
             });
-            yield* maps.use(watched, ({ update }) => update((known) => known.observePointer(model.pointer)));
+            yield* maps.use(watched, ({ update }) => update((storedMap) => storedMap.observePointer(model.pointer)));
             const tree = { ...model, elements: Array.unionWith(model.elements, menus.flatMap(Struct.get('elements')), (left, right) => left.ref === right.ref) };
             const outline = yield* handle.modify(ApplicationInterface.Current, (current) => {
                 const merged = current
@@ -125,12 +120,12 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
         );
     }
 
-    resolve(at: Ref | string) {
+    resolve(address: Ref | string) {
         return Effect.flatMap(this.current(), (last) =>
             last.pipe(
-                Option.flatMap((outline) => Result.getSuccess(outline.resolve(at))),
+                Option.flatMap((outline) => Result.getSuccess(outline.resolve(address))),
                 Option.filter(({ live }) => live),
-                Option.match({ onSome: Effect.succeed, onNone: () => (Predicate.isNumber(at) ? this.#resolveRef(at, last) : this.#resolvePath(at)) }),
+                Option.match({ onSome: Effect.succeed, onNone: () => (Predicate.isNumber(address) ? this.#resolveRef(address, last) : this.#resolvePath(address)) }),
             ),
         );
     }
@@ -161,41 +156,41 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
         });
     }
 
-    resolveOrRef(at: Ref | string) {
-        const resolution = Effect.map(this.resolve(at), (node): Result.Result<Parameters<InterfaceOutline['openers']>[0], Ref> => Result.succeed(node));
-        return Predicate.isNumber(at) ? Effect.catchIf(resolution, AutomationError.hasReason('absent'), () => Effect.succeed(Result.fail(at))) : resolution;
+    resolveOrRef(address: Ref | string) {
+        const resolution = Effect.map(this.resolve(address), (node): Result.Result<Parameters<InterfaceOutline['openers']>[0], Ref> => Result.succeed(node));
+        return Predicate.isNumber(address) ? Effect.catchIf(resolution, AutomationError.hasReason('absent'), () => Effect.succeed(Result.fail(address))) : resolution;
     }
 
-    screenPointOf({ state, within, space }: { readonly state: Instance['state']; readonly within: Ref | string | undefined; readonly space?: string | undefined }) {
-        const windowOf = (at: Ref | string) =>
+    screenPointOf({ state, container, space }: { readonly state: Instance['state']; readonly container: Ref | string | undefined; readonly space?: string | undefined }) {
+        const windowOf = (address: Ref | string) =>
             Option.match(
-                Array.findFirst(Instance.windows(state), ({ number }) => number === at),
+                Array.findFirst(Instance.windows(state), ({ number }) => number === address),
                 {
                     onSome: ({ number }) => Effect.succeed(number),
                     onNone: () =>
-                        this.resolve(at).pipe(
+                        this.resolve(address).pipe(
                             Effect.map((node) => (node.live ? node.containers.findLast((each) => each.window !== undefined)?.window : undefined)),
-                            Effect.filterOrFail(Predicate.isNumber, () => McpSchema.InvalidParams.make({ message: `No live window for ${at}` })),
+                            Effect.filterOrFail(Predicate.isNumber, () => McpSchema.InvalidParams.make({ message: `No live window for ${address}` })),
                         ),
                 },
             );
         return Effect.gen({ self: this }, function* () {
-            const window = yield* Option.fromUndefinedOr(within).pipe(Option.map(windowOf), Effect.transposeOption);
-            const shown = yield* Handle.use((handle) => handle.get(ShownImages.Current));
-            return shown.screenPointOf({ instance: this.watched.instance, state }, { window, space });
+            const window = yield* Option.fromUndefinedOr(container).pipe(Option.map(windowOf), Effect.transposeOption);
+            const images = yield* Handle.use((handle) => handle.get(ShownImages.Current));
+            return images.screenPointOf({ instance: this.watched.instance, state }, { window, space });
         });
     }
 
     intern(locators: readonly (typeof InterfaceElement.Locator.Type)[]) {
         const { instance } = this.watched;
-        return AutomationClient.use((client) => client.intern({ instance, locators })).pipe(
-            Effect.tap((refs) =>
-                Handle.use((handle) =>
-                    handle.update(
-                        ApplicationInterface.Current,
-                        Option.map((outline) => (outline.instance === instance ? new InterfaceOutline({ ...outline, interned: HashMap.union(outline.interned, refs) }) : outline)),
-                    ),
-                ),
+        return AutomationClient.use((client) => client.intern({ instance, locators })).pipe(Effect.tap((refs) => this.update((outline) => new InterfaceOutline({ ...outline, interned: HashMap.union(outline.interned, refs) }))));
+    }
+
+    update(change: (outline: InterfaceOutline) => InterfaceOutline) {
+        return Handle.use((handle) =>
+            handle.update(
+                ApplicationInterface.Current,
+                Option.map((outline) => (outline.instance === this.watched.instance ? change(outline) : outline)),
             ),
         );
     }

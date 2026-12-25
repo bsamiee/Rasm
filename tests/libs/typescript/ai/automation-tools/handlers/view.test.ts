@@ -34,7 +34,7 @@ const viewing = Effect.fnUntraced(function* ({ client, ...options }: NonNullable
     return {
         ...application,
         target: application.call('applications', { action: 'open', application: instance.instance }),
-        view: (given: Parameters<typeof application.call>[1] = {}) => Effect.flatMap(application.call('view', given), ({ value }) => decodeCaptures(value)),
+        view: (parameters: Parameters<typeof application.call>[1] = {}) => Effect.flatMap(application.call('view', parameters), ({ value }) => decodeCaptures(value)),
         sources: Effect.map(Ref.get(requests), Array.map(Struct.get('source'))),
         modes: Effect.map(Ref.get(requests), Array.map(Struct.get('mode'))),
     };
@@ -49,9 +49,9 @@ it.effect('places a pixel of a shown window on the screen, its far corner only w
         const { run, target: choose, view } = yield* viewing();
         yield* choose;
         yield* view();
-        const { value } = yield* run(target.screenPointOf({ state: instance.state, within: undefined }));
-        assert.deepStrictEqual(value([25, 60]), Result.succeed({ at: [150, 320], windows: [7], window: Option.some(7) }));
-        assert.deepStrictEqual(value([120, 80], Number.isLessThanOrEqualTo), Result.succeed({ at: [340, 360], windows: [7], window: Option.some(7) }));
+        const { value } = yield* run(target.screenPointOf({ state: instance.state, container: undefined }));
+        assert.deepStrictEqual(value([25, 60]), Result.succeed({ point: [150, 320], windows: [7], window: Option.some(7) }));
+        assert.deepStrictEqual(value([120, 80], Number.isLessThanOrEqualTo), Result.succeed({ point: [340, 360], windows: [7], window: Option.some(7) }));
         const beyond = yield* Effect.forEach([[120, 0] as const, [0, 80] as const, [-1, 10] as const], (pixel) => value(pixel).pipe(Effect.fromResult, Effect.flip));
         assert.deepStrictEqual(
             beyond.map(({ _tag, message }) => [_tag, message]),
@@ -65,22 +65,22 @@ it.effect('places a pixel of a shown window on the screen, its far corner only w
 );
 
 it.effect.each([
-    { shown: 'a second window', second: { of: 8 }, at: [150, 260] },
-    { shown: 'a rectangle of a second window', second: { of: [160, 240, 120, 80], in: 8, space: 'screen' }, at: [210, 300] },
-] as const)('asks whether a pixel counts in the window shown or in $shown, and takes the one named', ({ second, at }) =>
+    { subject: 'a second window', second: { of: 8 }, point: [150, 260] },
+    { subject: 'a rectangle of a second window', second: { of: [160, 240, 120, 80], in: 8, space: 'screen' }, point: [210, 300] },
+] as const)('asks whether a pixel counts in the window shown or in $subject, and takes the one named', ({ second, point }) =>
     Effect.gen(function* () {
-        const shown = showing(window, { ...window, number: 8, container: 2 });
-        const { run, list, target: choose, view } = yield* viewing({ client: { watch: () => Effect.succeed(shown) } });
-        yield* list([shown]);
+        const watched = showing(window, { ...window, number: 8, container: 2 });
+        const { run, list, target: choose, view } = yield* viewing({ client: { watch: () => Effect.succeed(watched) } });
+        yield* list([watched]);
         yield* choose;
         yield* view({ of: 7 });
         yield* view(second);
-        const unnamed = yield* run(target.screenPointOf({ state: shown.state, within: undefined }));
+        const unnamed = yield* run(target.screenPointOf({ state: watched.state, container: undefined }));
         const refused = yield* unnamed.value([25, 60]).pipe(Effect.fromResult, Effect.flip);
         assertInstanceOf(refused, McpSchema.InvalidParams);
         assert.strictEqual(refused.message, 'in required among images of windows 7 and 8');
-        const named = yield* run(target.screenPointOf({ state: shown.state, within: 8 }));
-        assert.deepStrictEqual(named.value([25, 30]), Result.succeed({ at: [...at], windows: [8], window: Option.some(8) }));
+        const secondWindow = yield* run(target.screenPointOf({ state: watched.state, container: 8 }));
+        assert.deepStrictEqual(secondWindow.value([25, 30]), Result.succeed({ point: [...point], windows: [8], window: Option.some(8) }));
     }),
 );
 
@@ -98,10 +98,10 @@ it.effect('counts a pixel in the last whole window after a rectangle of it was s
                 [120, 80],
             ],
         });
-        const whole = yield* run(target.screenPointOf({ state: instance.state, within: undefined }));
-        assert.deepStrictEqual(Result.getOrThrow(whole.value([25, 60])).at, [150, 320]);
-        const named = yield* run(target.screenPointOf({ state: instance.state, within: undefined, space: frames[0].image }));
-        assert.deepStrictEqual(Result.getOrThrow(named.value([25, 10])).at, [270, 300]);
+        const whole = yield* run(target.screenPointOf({ state: instance.state, container: undefined }));
+        assert.deepStrictEqual(Result.getOrThrow(whole.value([25, 60])).point, [150, 320]);
+        const rectangle = yield* run(target.screenPointOf({ state: instance.state, container: undefined, space: frames[0].image }));
+        assert.deepStrictEqual(Result.getOrThrow(rectangle.value([25, 10])).point, [270, 300]);
     }),
 );
 
@@ -111,8 +111,8 @@ it.effect('counts a pixel in the newest of the rectangles shown of a window no i
         yield* choose;
         yield* view({ of: [100, 200, 60, 40], space: 'screen' });
         yield* view({ of: [220, 280, 120, 80], space: 'screen' });
-        const { value } = yield* run(target.screenPointOf({ state: instance.state, within: undefined }));
-        assert.deepStrictEqual(Result.getOrThrow(value([25, 10])).at, [270, 300]);
+        const { value } = yield* run(target.screenPointOf({ state: instance.state, container: undefined }));
+        assert.deepStrictEqual(Result.getOrThrow(value([25, 10])).point, [270, 300]);
     }),
 );
 
@@ -124,7 +124,7 @@ it.effect.each([
         const { run, target: choose, view } = yield* viewing();
         yield* choose;
         yield* view();
-        const { value } = yield* run(target.screenPointOf({ state, within: undefined }));
+        const { value } = yield* run(target.screenPointOf({ state, container: undefined }));
         const error = yield* value([25, 60]).pipe(Effect.fromResult, Effect.flip);
         assertInstanceOf(error, AutomationToolsError);
         assert.deepStrictEqual(error.reason, { _tag: 'StaleImage', windows: [7] });
@@ -134,15 +134,15 @@ it.effect.each([
 // --- [CAPTURES]
 
 it.effect.each([
-    { given: {}, annotations: [], text: false },
-    { given: { text: true }, annotations: [], text: true },
-    { given: { annotations: true }, annotations: [{ frame: window.frame, label: '2' }], text: false },
-])('captures annotations and text only where $given asks for them', ({ given, annotations, text }) =>
+    { parameters: {}, annotations: [], text: false },
+    { parameters: { text: true }, annotations: [], text: true },
+    { parameters: { annotations: true }, annotations: [{ frame: window.frame, label: '2' }], text: false },
+])('captures annotations and text only where $parameters asks for them', ({ parameters, annotations, text }) =>
     Effect.gen(function* () {
         const brush = control(2, 'brush', { text: 'Brush', frame: window.frame });
         const { target: choose, view, modes } = yield* viewing({ read: (scope) => Effect.succeed({ sequence: 11, elements: scope._tag === 'application' ? [container(1, 'main', { title: 'Canvas', children: [brush], window: 7 })] : [] }) });
         yield* choose;
-        const { captures } = yield* view(given);
+        const { captures } = yield* view(parameters);
         assert.deepStrictEqual(yield* modes, [{ _tag: 'still', annotations, text }]);
         assert.deepStrictEqual(
             captures.map(({ instance: id, frames }) => [id, frames.map(({ width, height }) => [width, height])]),
@@ -189,10 +189,10 @@ it.effect('reports the seconds recorded to a client that asks for progress, unti
     ),
 );
 
-it.effect.each([{ duration: 200 }, { text: true }])('refuses %j of the whole screen, which no target is held for', (given) =>
+it.effect.each([{ duration: 200 }, { text: true }])('refuses %j of the whole screen, which no target is held for', (parameters) =>
     Effect.gen(function* () {
         const { call } = yield* open();
-        const { message } = yield* Effect.flip(call('view', { of: 'all', ...given }));
+        const { message } = yield* Effect.flip(call('view', { of: 'all', ...parameters }));
         assert.strictEqual(message, 'of:"all" without a target takes no duration or text');
     }),
 );
@@ -224,9 +224,9 @@ it.effect.each([
 );
 
 it.effect.each([
-    { shown: 'windows out of sight', state: shows({ ...window, presented: false, minimized: true }, { ...window, number: 8, presented: false }), refusal: 'Sketchbook not open window 7 minimized, window 8 not presented' },
-    { shown: 'a status item alone', state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [], statusItems: Result.succeed(1) }), refusal: 'Sketchbook not open no window, a status item inspect lists' },
-])('refuses front of a target that has $shown, naming what it has', ({ state, refusal }) =>
+    { content: 'windows out of sight', state: shows({ ...window, presented: false, minimized: true }, { ...window, number: 8, presented: false }), refusal: 'Sketchbook not open window 7 minimized, window 8 not presented' },
+    { content: 'a status item alone', state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [], statusItems: Result.succeed(1) }), refusal: 'Sketchbook not open no window, a status item inspect lists' },
+])('refuses front of a target that has $content, naming what it has', ({ state, refusal }) =>
     Effect.gen(function* () {
         const { call, list, target: choose } = yield* viewing();
         yield* list([Instance.Watched.make(Struct.assign(instance, { state }))]);

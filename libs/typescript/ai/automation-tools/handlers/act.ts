@@ -1,6 +1,6 @@
 import { Action } from '@rasm/macos-automation/action';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import type { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
+import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
@@ -10,11 +10,10 @@ import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
-import { Handle } from '@rasm/mcp/handle';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Chunk, Data, Effect, Equal, Function, HashSet, Match, Option, Order, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
-import { ApplicationInterface } from '#/application-interface';
+import type { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
 import { ShownImages } from '#/shown-images';
 import { Target } from '#/target';
@@ -49,38 +48,39 @@ const isDrawn = Schema.is(InterfaceDescription.Operation.cases.pointer);
 const isReference = Schema.is(InterfaceQuery.ElementReference);
 const isSample = Schema.is(Action.PointerInput.fields.pointer);
 const mayHaveRun = AutomationError.hasReason('unansweredMayHaveRun');
-const toEntry = (index: number, step: Step, known: Partial<Entry> = {}): Entry => ({ index, step, opener: false, routeProof: Option.none(), operation: Option.none(), ...known });
+const toEntry = (index: number, step: Step, fields: Partial<Entry> = {}): Entry => ({ index, step, opener: false, routeProof: Option.none(), operation: Option.none(), ...fields });
 const refOf = Action.Step.match({ key: ({ at }) => Option.liftPredicate(at, Predicate.isNumber), pointer: ({ pointer }) => Option.liftPredicate(pointer, Predicate.isNumber), press: ({ at }) => Option.liftPredicate(at, Predicate.isNumber), hold: () => Option.none<number>() });
 const isUnanswered = ({ proof, tried }: typeof Action.StepOutcome.Type) => proof === 'unanswered' || (proof === 'posted' && Option.exists(Array.last(tried), ({ failure }) => mayHaveRun(failure)));
 const isEnding = ({ outcomes }: { readonly outcomes: (typeof Action.Outcome.Type)['outcomes'] }) => outcomes.some(Result.match({ onFailure: Function.constTrue, onSuccess: (step) => step.proof === 'exit' || step.proof === 'skipped' || isUnanswered(step) }));
-const isResponding = Instance.State.matchOrElse({ running: ({ status }) => status._tag === 'responding' }, Function.constFalse);
+const isContainerChange = InstanceEvent.fields.change.isAnyOf(['opened', 'closed', 'prompting']);
 
 // --- [BATCHES]
 
 const OpeningInput = { key: Schema.is(Shortcut.KeyName.pick(['return', 'enter', 'escape'])), modifier: Schema.is(Shortcut.Modifier.pick(['command', 'control'])), text: /[\n\r]/v };
 const mayOpen = Action.Step.match({ hold: Function.constFalse, press: Function.constTrue, pointer: ({ button, by }) => button !== 'none' || by !== undefined, key: ({ key, text = '', modifiers }) => OpeningInput.key(key) || OpeningInput.text.test(text) || modifiers.some(OpeningInput.modifier) });
+const namesElement = Match.typeTags<Pending['step']>()({ hold: Function.constFalse, key: ({ at }) => at !== undefined, pointer: Function.constTrue, press: Function.constTrue });
 const contactOf = Action.Step.matchOrElse({ key: ({ edge, ...fields }) => ({ edge, contact: Contact.Key(Struct.pick(fields, ['key', 'text'])) }), pointer: ({ edge, by, button = 'left' }) => ({ edge, contact: by === undefined ? Contact.Button({ button }) : Contact.Wheel() }) }, () => ({ edge: undefined }));
 
 // --- [RESOLVING]
 
 const resolvePress = Effect.fnUntraced(function* ({ target, through }: Run, index: number, { at, ...fields }: Omit<Extract<Pending['step'], { readonly _tag: 'press' }>, 'at' | '_tag'> & { readonly at: number | string }) {
-    const found = yield* target.resolveOrRef(at);
+    const resolution = yield* target.resolveOrRef(at);
     const outline = yield* target.currentOrRead();
-    const planned = yield* outline.press(Result.merge(found), { ...fields, through, intern: (locators) => target.intern(locators) });
+    const planned = yield* outline.press(Result.merge(resolution), { ...fields, through, intern: (locators) => target.intern(locators) });
     const entries = Array.map(planned, ({ step, proving, operation }, position): Entry => ({ index, step, operation, routeProof: proving, opener: position < planned.length - 1 }));
     return { ref: Array.lastNonEmpty(planned).ref, entries, opening: Array.initNonEmpty(entries) };
 });
 
-const resolvePointer = Effect.fnUntraced(function* (run: Run, state: Instance['state'], index: number, { in: within, space, _tag, ...fields }: Extract<Pending['step'], { readonly _tag: 'pointer' }>) {
+const resolvePointer = Effect.fnUntraced(function* (run: Run, state: Instance['state'], index: number, { in: container, space, _tag, ...fields }: Extract<Pending['step'], { readonly _tag: 'pointer' }>) {
     const { target, through } = run;
-    const toScreenPoint = yield* Effect.cached(target.screenPointOf({ state, within, space }));
+    const toScreenPoint = yield* Effect.cached(target.screenPointOf({ state, container, space }));
     const resolvePosition = Match.type<typeof fields.pointer>().pipe(
-        Match.when(Predicate.or(Predicate.isNumber, Predicate.isString), (at) => Effect.map(resolvePress(run, index, { at }), ({ ref, opening }) => ({ at: ref, windows: [], opening }))),
-        Match.when(isReference, (at) => Effect.succeed({ at, windows: [], opening: [] })),
+        Match.when(Predicate.or(Predicate.isNumber, Predicate.isString), (address) => Effect.map(resolvePress(run, index, { at: address }), ({ ref, opening }) => ({ at: ref, windows: [], opening }))),
+        Match.when(isReference, (reference) => Effect.succeed({ at: reference, windows: [], opening: [] })),
         Match.orElse((sample) =>
             toScreenPoint.pipe(
                 Effect.flatMap((point) => Effect.fromResult(point(Tuple.pick(sample, [0, 1])))),
-                Effect.map(({ at: [x, y], windows }) => ({ at: Tuple.evolve(sample, [Function.constant(x), Function.constant(y)]), windows, opening: [] })),
+                Effect.map(({ point: [x, y], windows }) => ({ at: Tuple.evolve(sample, [Function.constant(x), Function.constant(y)]), windows, opening: [] })),
             ),
         ),
     );
@@ -114,8 +114,7 @@ const resolveBatch = Effect.fnUntraced(function* (run: Run, state: Instance['sta
                     pointer: (fields) => resolvePointer(run, state, index, fields),
                     press: ({ at, ...fields }) => (isReference(at) ? Effect.succeed([toEntry(index, { ...fields, at })]) : Effect.map(resolvePress(run, index, { ...fields, at }), Struct.get('entries'))),
                 }).pipe(
-                    Effect.mapError(AutomationError.classify),
-                    Effect.result,
+                    AutomationError.toResult,
                     Effect.map((resolved) => {
                         const contacts = Array.getSuccesses([resolved])
                             .flat()
@@ -138,14 +137,13 @@ const operateSource = Effect.fnUntraced(function* ({ target }: Run, operation: t
     const linked = yield* target.source;
     const missing = operation._tag === 'pointer' ? Effect.succeedNone : AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.application.name);
     const route = yield* Option.match(linked, { onNone: () => missing, onSome: ({ operate }) => Effect.asSome(operate(operation)) });
-    return Option.map(route, (taken) => Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(taken) && { route: taken }) }));
+    return Option.map(route, (sourceRoute) => Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(sourceRoute) && { route: sourceRoute }) }));
 });
 const send = Effect.fnUntraced(function* (run: Run, state: Instance['state'], entries: Array.NonEmptyReadonlyArray<Entry>, isRecorded: boolean) {
     const { target, longestSide, keyFrames } = run;
     const { index, operation, step } = Array.headNonEmpty(entries);
     const sourceOutcome = yield* Option.match(operation, { onNone: () => Effect.succeedNone, onSome: (each) => operateSource(run, each) }).pipe(
-        Effect.mapError(AutomationError.classify),
-        Effect.result,
+        AutomationError.toResult,
         Effect.map(Result.match({ onFailure: (error): Option.Option<(typeof Action.Outcome.Type)['outcomes'][number]> => error.pipe(Result.fail, Option.some), onSuccess: Option.map(Result.succeed) })),
     );
     const pointed = step._tag === 'pointer' ? Option.filter(Option.fromUndefinedOr(step.windows), Array.isReadonlyArrayNonEmpty) : Option.none();
@@ -165,37 +163,28 @@ const runBatch = Effect.fnUntraced(function* (run: Run, { state, rest }: { reado
     const entries = Array.dedupeWith(resolved.flat(), (each, other) => each.opener && other.opener && Equal.equals(each.step, other.step));
     const isRecorded = run.record && entries.every(({ operation }) => Option.isNone(operation));
     const groups = Array.isReadonlyArrayNonEmpty(entries) ? Array.groupWith(entries, (each, next) => Option.isNone(each.operation) && Option.isNone(next.operation)) : [];
-    const sent = yield* Stream.fromIterable(groups).pipe(
+    const deliveries = yield* Stream.fromIterable(groups).pipe(
         Stream.mapEffect((group) => send(run, state, group, isRecorded)),
         Stream.takeUntil(isEnding),
         Stream.runCollect,
     );
     const refused = Array.isReadonlyArrayEmpty(entries) ? Array.zipWith(left, refusals, ({ index }, failure) => ({ index, opener: false, outcome: Result.fail(failure) })) : [];
     const after = Option.match(
-        Array.findLast(sent, ({ reply }) => reply),
+        Array.findLast(deliveries, ({ reply }) => reply),
         { onNone: () => state, onSome: Struct.get('state') },
     );
-    const continues = Array.isReadonlyArrayNonEmpty(left) && Array.isReadonlyArrayEmpty(refused) && !Option.exists(Array.last(sent), isEnding);
-    const needsInterface = left.some(({ step }) => step._tag === 'pointer' || step._tag === 'press' || (step._tag === 'key' && step.at !== undefined));
-    yield* continues && needsInterface && isResponding(after) ? Effect.ignore(run.target.read()) : Effect.void;
-    return [[{ sent, refused }], continues ? Option.some({ state: after, rest: left }) : Option.none()] as const;
+    const continues = Array.isReadonlyArrayNonEmpty(left) && Array.isReadonlyArrayEmpty(refused) && !Option.exists(Array.last(deliveries), isEnding);
+    yield* continues && left.some(({ step }) => namesElement(step)) && Target.isResponding(after) ? Effect.ignore(run.target.read()) : Effect.void;
+    return [[{ deliveries, refused }], continues ? Option.some({ state: after, rest: left }) : Option.none()] as const;
 });
 
 // --- [REFRESHING]
 
 const refresh = Effect.fnUntraced(function* (target: ApplicationInterface, state: Instance['state'], succeeded: readonly Step[], observed: readonly InstanceEvent[]) {
-    const lifecycle = new Map(observed.flatMap(({ sequence, change }) => (change._tag === 'opened' || change._tag === 'closed' || change._tag === 'prompting' ? [[change.container, { sequence, change }] as const] : []))).values().toArray();
-    const closed = lifecycle.flatMap(({ sequence, change }) => (change._tag === 'closed' ? [{ sequence, ref: change.container, facts: Array.fromNullishOr(change.front).map((front) => `front: ${front}`) }] : []));
-    const opened = lifecycle.flatMap(({ change }) => (change._tag === 'closed' ? [] : [change.container]));
+    const lifecycle = new Map(observed.flatMap(({ sequence, change }) => (isContainerChange(change) ? [[change.container, { sequence, change }] as const] : []))).values().toArray();
+    const [closed, opened] = Array.partition(lifecycle, ({ sequence, change }) => (change._tag === 'closed' ? Result.succeed({ sequence, ref: change.container, facts: Array.fromNullishOr(change.front).map((front) => `front: ${front}`) }) : Result.fail(change.container)));
     const closedRefs = new Set(closed.map(Struct.get('ref')));
-    yield* Array.isReadonlyArrayNonEmpty(closed)
-        ? Handle.use((handle) =>
-              handle.update(
-                  ApplicationInterface.Current,
-                  Option.map((outline) => (outline.instance === target.watched.instance ? closed.reduce((next, each) => next.close(each), outline) : outline)),
-              ),
-          )
-        : Effect.void;
+    yield* Array.isReadonlyArrayNonEmpty(closed) ? target.update((outline) => closed.reduce((next, each) => next.close(each), outline)) : Effect.void;
     const last = yield* target.current();
     const containers = Option.all(
         succeeded.map((step) =>
@@ -207,17 +196,17 @@ const refresh = Effect.fnUntraced(function* (target: ApplicationInterface, state
         ),
     );
     const touched = Option.map(containers, (refs) => refs.filter((ref) => !closedRefs.has(ref)));
-    const known = Array.isReadonlyArrayNonEmpty(lifecycle) ? Option.some(Array.empty<number>()) : Option.none();
-    const refs = Option.map(Option.firstSomeOf([touched, known]), (within) => Array.dedupe([...opened, ...within]));
-    yield* isResponding(state) && Array.isReadonlyArrayNonEmpty(succeeded) ? Option.match(refs, { onNone: () => Effect.ignore(target.read()), onSome: Effect.forEach((ref) => Effect.ignore(target.read({ _tag: 'container', ref })), { concurrency: 'unbounded', discard: true }) }) : Effect.void;
+    const fallback = Array.isReadonlyArrayNonEmpty(lifecycle) ? Option.some(Array.empty<number>()) : Option.none();
+    const refs = Option.map(Option.firstSomeOf([touched, fallback]), (remaining) => Array.dedupe([...opened, ...remaining]));
+    yield* Target.isResponding(state) && Array.isReadonlyArrayNonEmpty(succeeded) ? Option.match(refs, { onNone: () => Effect.ignore(target.read()), onSome: Effect.forEach((ref) => Effect.ignore(target.read({ _tag: 'container', ref })), { concurrency: 'unbounded', discard: true }) }) : Effect.void;
 });
 
-const act = Effect.fnUntraced(function* ({ steps, record = false, ...given }: ActParameters) {
+const act = Effect.fnUntraced(function* ({ steps, record = false, ...options }: ActParameters) {
     const { current, hostState } = yield* Target;
     const target = yield* current;
     const { watched } = target;
     const [client, maps, { awaitRunning, progress }, events, limits] = yield* Effect.all([AutomationClient, InterfaceMaps, ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), AutomationTools.Limits]);
-    const run: Run = { ...given, ...Struct.pick(limits, ['longestSide', 'keyFrames']), target, record: record || given.movie !== undefined };
+    const run: Run = { ...options, ...Struct.pick(limits, ['longestSide', 'keyFrames']), target, record: record || options.movie !== undefined };
     yield* client.events.pipe(
         Stream.filter(({ instance }) => instance === watched.instance),
         Stream.runForEach((event) => Ref.update(events, Chunk.append(event))),
@@ -230,10 +219,10 @@ const act = Effect.fnUntraced(function* ({ steps, record = false, ...given }: Ac
             return Effect.andThen(progress({ progress: done, total, message: `step ${done + 1} of ${total}` }), runBatch(run, batch));
         }),
     );
-    const sent = batches.flatMap(Struct.get('sent'));
-    const numbered = (entries: readonly Entry[]) => (at: number) => entries[at]?.index ?? at;
-    const results = sent.flatMap(({ entries, outcomes }) => Array.zipWith(entries, outcomes, (entry, outcome) => ({ ...entry, outcome: Result.map(outcome, (step) => (step.blockedBy === undefined ? step : { ...step, blockedBy: numbered(entries)(step.blockedBy) })) })));
-    const replies = sent.flatMap(({ reply }) => Option.toArray(reply));
+    const deliveries = batches.flatMap(Struct.get('deliveries'));
+    const toStepIndex = (entries: readonly Entry[]) => (position: number) => entries[position]?.index ?? position;
+    const results = deliveries.flatMap(({ entries, outcomes }) => Array.zipWith(entries, outcomes, (entry, outcome) => ({ ...entry, outcome: Result.map(outcome, (step) => (step.blockedBy === undefined ? step : { ...step, blockedBy: toStepIndex(entries)(step.blockedBy) })) })));
+    const replies = deliveries.flatMap(({ reply }) => Option.toArray(reply));
     const state = Option.match(Array.last(replies), { onNone: () => watched.state, onSome: Struct.get('state') });
     const observed = Array.sortWith(Chunk.toReadonlyArray(yield* Ref.get(events)), Struct.get('sequence'), Order.Number);
     yield* refresh(target, state, results.filter(({ outcome }) => Result.isSuccess(outcome)).map(Struct.get('step')), observed);
@@ -243,12 +232,12 @@ const act = Effect.fnUntraced(function* ({ steps, record = false, ...given }: Ac
 
     // --- [RESULTS]
 
-    const recordings = sent.flatMap(({ entries, before, recorded }) => Option.toArray(recorded).map((recording) => ({ ...recording, entries, before })));
-    const [taken, unreadableFrames] = Array.partition(recordings, ({ frames, entries, ...recording }) =>
-        Result.map(frames, (listed) => ({ ...recording, frames: listed.map(({ markers = [], ...frame }) => ({ ...frame, markers: markers.map((marker) => (marker._tag === 'step' ? { ...marker, index: numbered(entries)(marker.index) } : marker)) })) })),
+    const recordings = deliveries.flatMap(({ entries, before, recorded }) => Option.toArray(recorded).map((recording) => ({ ...recording, entries, before })));
+    const [readableRecordings, unreadableFrames] = Array.partition(recordings, ({ frames, entries, ...recording }) =>
+        Result.map(frames, (listed) => ({ ...recording, frames: listed.map(({ markers = [], ...frame }) => ({ ...frame, markers: markers.map((marker) => (marker._tag === 'step' ? { ...marker, index: toStepIndex(entries)(marker.index) } : marker)) })) })),
     );
-    const shown = yield* Effect.forEach(taken, ({ source, frames, before, after }) => ShownImages.show(source, frames.map(Result.succeed), { instance: watched.instance, state: after, before }));
-    const [written, unwritten] = Array.partition(
+    const images = yield* Effect.forEach(readableRecordings, ({ source, frames, before, after }) => ShownImages.show(source, frames.map(Result.succeed), { instance: watched.instance, state: after, before }));
+    const [writtenFiles, unreadableFiles] = Array.partition(
         replies.flatMap((reply) => Array.fromNullishOr(reply.written)),
         Function.identity,
     );
@@ -263,11 +252,11 @@ const act = Effect.fnUntraced(function* ({ steps, record = false, ...given }: Ac
             Array.findLast(replies, ({ pasteboard, pasteboardChange }) => pasteboard !== undefined || pasteboardChange !== undefined),
             { onNone: () => ({}), onSome: Struct.pick(['pasteboard', 'pasteboardChange']) },
         ),
-        ...(Array.isReadonlyArrayNonEmpty(written) && { written: written.flat() }),
-        frames: Array.getSuccesses(shown.flat()),
-        unreadable: [...unwritten, ...unreadableFrames],
+        ...(Array.isReadonlyArrayNonEmpty(writtenFiles) && { written: writtenFiles.flat() }),
+        frames: Array.getSuccesses(images.flat()),
+        unreadable: [...unreadableFiles, ...unreadableFrames],
         released: replies.flatMap(Struct.get('released')),
-        movies: taken.flatMap(Struct.get('movies')),
+        movies: readableRecordings.flatMap(Struct.get('movies')),
         events: observed.map(Struct.get('change')),
         ...(yield* hostState(
             [watched.instance],

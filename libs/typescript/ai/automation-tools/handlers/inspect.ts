@@ -28,26 +28,25 @@ interface ReadAfterEvent {
 const sameElements = Schema.toEquivalence(InterfaceTree.mapFields(Struct.omit(['sequence'])));
 const sameState = Option.makeEquivalence(Schema.toEquivalence(Instance.State));
 
-const inspectPoint = Effect.fnUntraced(function* (target: ApplicationInterface, { in: within, space }: InspectParameters, point: typeof InterfaceElement.Point.Type) {
+const inspectPoint = Effect.fnUntraced(function* (target: ApplicationInterface, { in: container, space }: InspectParameters, point: typeof InterfaceElement.Point.Type) {
     const client = yield* AutomationClient;
     const { instance, state } = target.watched;
-    const toScreenPoint = yield* target.screenPointOf({ state, within, space });
-    const { at, window } = yield* Effect.fromResult(toScreenPoint(point));
+    const toScreenPoint = yield* target.screenPointOf({ state, container, space });
+    const { point: screenPoint, window } = yield* Effect.fromResult(toScreenPoint(point));
     const windowField = window.pipe(Option.bindTo('window'), Option.getOrUndefined);
-    const { matches, ...result } = yield* client.query({ instance, query: { root: { _tag: 'point', at, ...windowField }, attributes: ['AXRole', 'AXSubrole', 'AXIdentifier', 'AXTitle', 'AXDescription', 'AXHelp', 'AXPosition', 'AXSize', 'AXEnabled', 'AXFocused'] } });
+    const { matches, ...result } = yield* client.query({ instance, query: { root: { _tag: 'point', at: screenPoint, ...windowField }, attributes: ['AXRole', 'AXSubrole', 'AXIdentifier', 'AXTitle', 'AXDescription', 'AXHelp', 'AXPosition', 'AXSize', 'AXEnabled', 'AXFocused'] } });
     const hits = yield* Effect.forEach(matches, (match) =>
         client.actions({ instance, ref: match.reference }).pipe(
-            Effect.mapError(AutomationError.classify),
-            Effect.result,
+            AutomationError.toResult,
             Effect.map((actions) => ({ ...match, actions })),
         ),
     );
-    return { hit: { ...result, at, ...windowField, matches: hits } };
+    return { hit: { ...result, at: screenPoint, ...windowField, matches: hits } };
 });
 
 // --- [WAITING]
 
-const isShown = ({ tree }: InterfaceOutline) => tree.sequence > 0 || tree.elements.some((element) => element._tag === 'container' && !InterfaceOutline.Kinds.isMenu(element.kind));
+const isShown = ({ tree }: InterfaceOutline) => tree.sequence > 0 || InterfaceOutline.contentContainers(tree).length > 0;
 const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, bound: Duration.Duration) {
     const client = yield* AutomationClient;
     const { instance } = target.watched;
@@ -75,9 +74,9 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
     );
     const first = yield* attempt(Option.none());
     const latest = yield* Ref.make(first);
-    const isRead = ({ sequence }: InstanceEvent) => Option.exists(first, (settled) => sequence <= settled.read.sequence);
+    const isRead = ({ sequence }: InstanceEvent) => Option.exists(first, (answer) => sequence <= answer.read.sequence);
     const isChanged = ({ read: outline }: ReadAfterEvent) => Option.match(before, { onNone: () => isShown(outline), onSome: (prior) => outline.sequence > prior.sequence && !sameElements(outline.tree, prior.tree) });
-    const settled = yield* Stream.fromQueue(wakes).pipe(
+    const change = yield* Stream.fromQueue(wakes).pipe(
         Stream.filter((wake) => !Option.exists(wake, isRead)),
         Stream.mapEffect(attempt),
         Stream.filterMap(Result.fromOption(Function.constVoid)),
@@ -88,7 +87,7 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
         Effect.timeoutOption(bound),
     );
     const last = yield* Ref.get(latest);
-    return yield* Option.match(Option.firstSomeOf([Option.flatten(settled), last]), { onSome: Effect.succeed, onNone: () => read(Option.none()) });
+    return yield* Option.match(Option.firstSomeOf([Option.flatten(change), last]), { onSome: Effect.succeed, onNone: () => read(Option.none()) });
 });
 
 // --- [SCOPES]
@@ -104,15 +103,15 @@ const scopeOf = (node: Node, page: Pick<typeof InterfaceTree.Scope.cases.rows.Ty
     );
 const isClosedOpener = (read: InterfaceOutline, node: Node) => node.live && node.element._tag === 'control' && node.element.opens !== undefined && !read.isOpen(node.element.opens);
 
-const readCurrent = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, { in: within, from = 0, wait }: InspectParameters) {
+const readCurrent = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, { in: container, from = 0, wait }: InspectParameters) {
     const { rows } = yield* AutomationTools.Limits;
-    const known = Option.gen(function* () {
+    const currentNode = Option.gen(function* () {
         const outline = yield* wait === undefined ? before : Option.none();
-        const node = yield* Option.flatMap(Option.fromUndefinedOr(within), (at) => Result.getSuccess(outline.resolve(at)));
+        const node = yield* Option.flatMap(Option.fromUndefinedOr(container), (address) => Result.getSuccess(outline.resolve(address)));
         const reading = yield* node.live && !isClosedOpener(outline, node) ? scopeOf(node, { from, count: rows }) : Option.none();
         return { node, reading };
     });
-    const answered = yield* known.pipe(
+    const answered = yield* currentNode.pipe(
         Option.map(({ node, reading }) =>
             target.read(reading).pipe(
                 Effect.map((read) => (Array.isReadonlyArrayNonEmpty(read.tree.elements) ? Option.some({ read, event: Option.none<InstanceEvent>(), subject: Option.some(node), menu: Option.none<Node>(), reading: Option.some(reading), scopedOutline: Option.some(read) }) : Option.none())),
@@ -123,12 +122,12 @@ const readCurrent = Effect.fnUntraced(function* (target: ApplicationInterface, b
     );
     return Option.flatten(answered);
 });
-const readWhole = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, { in: within, from = 0, wait }: InspectParameters) {
+const readWhole = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, { in: container, from = 0, wait }: InspectParameters) {
     const { rows } = yield* AutomationTools.Limits;
-    const { read: settled, event } = yield* wait === undefined ? Effect.map(target.read(), (read): ReadAfterEvent => ({ read, event: Option.none() })) : awaitChange(target, before, wait);
-    const read = yield* Predicate.isString(within) ? target.expand(settled, within) : Effect.succeed(settled);
-    const subject = yield* Option.fromUndefinedOr(within).pipe(
-        Result.transposeMapOption((at) => read.resolve(at)),
+    const { read: outline, event } = yield* wait === undefined ? Effect.map(target.read(), (read): ReadAfterEvent => ({ read, event: Option.none() })) : awaitChange(target, before, wait);
+    const read = yield* Predicate.isString(container) ? target.expand(outline, container) : Effect.succeed(outline);
+    const subject = yield* Option.fromUndefinedOr(container).pipe(
+        Result.transposeMapOption((address) => read.resolve(address)),
         Effect.fromResult,
     );
     const menu = Option.gen(function* () {
@@ -158,60 +157,64 @@ const remember = Effect.fnUntraced(function* (target: ApplicationInterface, read
             ),
             (ref) => {
                 const label = Array.drop([...above, ...Option.toArray(name)], owner.trail.length);
-                const within = Option.firstSomeOf([Option.flatMap(Array.head(read.locate(owner.locator)), Struct.get('path')), Option.map(Option.liftPredicate(owner.trail, Array.isReadonlyArrayNonEmpty), Array.join(' > '))]);
-                return { within: Option.getOrElse(within, () => owner.kind), item: { ref, kind: element.kind, ...(Array.isReadonlyArrayNonEmpty(label) && { label: label.join(' > ') }), ...(element.value !== undefined && { value: element.value }) } };
+                const containerPath = Option.firstSomeOf([Option.flatMap(Array.head(read.locate(owner.locator)), Struct.get('path')), Option.map(Option.liftPredicate(owner.trail, Array.isReadonlyArrayNonEmpty), Array.join(' > '))]);
+                return { containerPath: Option.getOrElse(containerPath, () => owner.kind), item: { ref, kind: element.kind, ...(Array.isReadonlyArrayNonEmpty(label) && { label: label.join(' > ') }), ...(element.value !== undefined && { value: element.value }) } };
             },
         ),
     );
-    return Array.groupBy(items, Struct.get('within'));
+    return Array.groupBy(items, Struct.get('containerPath'));
 });
 
-const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, given: InspectParameters) {
-    const { from = 0, find, kind, unopened = false } = given;
+const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, parameters: InspectParameters) {
+    const { from = 0, find, kind, unopened = false } = parameters;
     const isSearch = find !== undefined || kind !== undefined || unopened;
     const before = yield* target.current();
-    const { read, event, subject, menu, reading, scopedOutline } = yield* Effect.flatMap(readCurrent(target, before, given), Option.match({ onSome: Effect.succeed, onNone: () => readWhole(target, before, given) }));
-    const shown = scopedOutline.pipe(
+    const { read, event, subject, menu, reading, scopedOutline } = yield* Effect.flatMap(readCurrent(target, before, parameters), Option.match({ onSome: Effect.succeed, onNone: () => readWhole(target, before, parameters) }));
+    const visibleOutline = scopedOutline.pipe(
         Option.filter(({ tree }) => Array.isReadonlyArrayNonEmpty(tree.elements)),
         Option.getOrElse(() => read),
     );
-    const opened = Option.exists(reading, ({ _tag }) => _tag === 'menu') ? Option.flatMap(scopedOutline, (outline) => Option.flatMap(Array.head(outline.tree.elements), ({ ref }) => outline.get(ref))) : Option.none();
+    const opened = reading.pipe(
+        Option.filter(InterfaceTree.Scope.isAnyOf(['menu'])),
+        Option.zipRight(scopedOutline),
+        Option.flatMap((outline) => Option.flatMap(Array.head(outline.tree.elements), ({ ref }) => outline.get(ref))),
+    );
     const focus = Option.firstSomeOf([menu, opened, subject]);
     const pages = yield* isSearch && Option.isNone(subject) && !unopened ? target.readRemainingRows() : Effect.succeed([]);
     const merged = Option.getOrElse(yield* target.current(), () => read);
-    const descendants = (ref: typeof InterfaceElement.Ref.Type): readonly Node[] => Option.toArray(shown.get(ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descendants(child.ref))]);
+    const descendants = (ref: typeof InterfaceElement.Ref.Type): readonly Node[] => Option.toArray(visibleOutline.get(ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descendants(child.ref))]);
     const descendantNodes = Option.map(focus, (node) => (node.live ? Array.drop(descendants(node.element.ref), 1) : merged.recall(node.element.locator)));
     const searchedNodes = unopened ? Option.some(merged.map.unopened.flatMap(({ control }) => merged.locate(control))) : descendantNodes;
     const recalled = Option.match(focus, { onNone: Array.empty<Node>, onSome: (node) => (node.live ? [] : [node, ...merged.recall(node.element.locator)]) });
     const items = isSearch ? merged.find({ query: find, kind, among: Option.getOrUndefined(searchedNodes) }) : recalled;
     const [live, rememberedNodes] = Array.partition(items, (node) => (node.live ? Result.succeed(node.element) : Result.fail(node)));
     const remembered = yield* remember(target, merged, rememberedNodes);
-    const root = Option.flatMap(focus, (node) => (node.live ? shown.get(node.element.ref) : Option.none()));
+    const root = Option.flatMap(focus, (node) => (node.live ? visibleOutline.get(node.element.ref) : Option.none()));
     const { cursor, tool } = read.tree.pointer ?? {};
     const cursorTools = cursor?._tag === 'custom' ? Option.toArray(read.map.toolsWithCursor(cursor.digest)).flatMap(Record.keys) : [];
     const next = Option.gen(function* () {
         const { ref, count } = yield* Option.filter(reading, InterfaceTree.Scope.isAnyOf(['rows']));
-        const { element } = yield* shown.get(ref);
+        const { element } = yield* visibleOutline.get(ref);
         const { total } = yield* Option.liftPredicate(element, InterfaceElement.isAnyOf(['control']));
         const listed = InterfaceOutline.rows(element);
         return yield* (total === undefined ? listed >= count : total > from + listed) ? Option.some({ in: ref, from: from + listed }) : Option.none();
     });
     return {
-        ...(!isSearch && Array.isReadonlyArrayEmpty(recalled) && { tree: Option.match(root, { onNone: () => shown.tree, onSome: ({ element }) => ({ ...shown.tree, elements: [element] }) }) }),
+        ...(!isSearch && Array.isReadonlyArrayEmpty(recalled) && { tree: Option.match(root, { onNone: () => visibleOutline.tree, onSome: ({ element }) => ({ ...visibleOutline.tree, elements: [element] }) }) }),
         ...((Array.isReadonlyArrayNonEmpty(live) || (isSearch && Array.isReadonlyArrayEmpty(rememberedNodes))) && { items: live.map((element) => ({ ...element, children: [] })) }),
         ...(Array.isReadonlyArrayNonEmpty(rememberedNodes) && { remembered: Record.map(remembered, Array.map(Struct.get('item'))) }),
         ...next.pipe(Option.bindTo('next'), Option.getOrUndefined),
         ...event.pipe(Option.map(Struct.get('change')), Option.bindTo('event'), Option.getOrUndefined),
         partialCollections: pages.filter(({ total, read: rows }) => total > Result.getOrElse(rows, () => 0)).map(({ read: rows, ...page }) => ({ ...page, read: Result.mapError(rows, AutomationError.classify) })),
-        cursorTools: cursorTools.filter((named) => named !== tool),
+        cursorTools: cursorTools.filter((name) => name !== tool),
     };
 });
 
-const inspect = Effect.fnUntraced(function* (given: InspectParameters): Effect.fn.Return<Tool.Success<(typeof AutomationTools)['tools']['inspect']>, Error, AutomationClient | InterfaceMaps | Handle | Target | Scope.Scope> {
+const inspect = Effect.fnUntraced(function* (parameters: InspectParameters): Effect.fn.Return<Tool.Success<(typeof AutomationTools)['tools']['inspect']>, Error, AutomationClient | InterfaceMaps | Handle | Target | Scope.Scope> {
     const { current, hostState } = yield* Target;
     const target = yield* current;
-    const shown = yield* given.at === undefined ? inspectTree(target, given) : inspectPoint(target, given, given.at);
-    return { ...shown, ...(yield* hostState([target.watched.instance])) };
+    const result = yield* parameters.at === undefined ? inspectTree(target, parameters) : inspectPoint(target, parameters, parameters.at);
+    return { ...result, ...(yield* hostState([target.watched.instance])) };
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -42,12 +42,12 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
         return HashSet.has(this.leased, instance) || Option.exists(bundle, (href) => HashSet.has(this.attached, href));
     }
 
-    isQuitting(instance: Id) {
-        return this.leases.some((lease) => lease._tag === 'quitting' && lease.instance === instance);
+    hasLease(tag: TargetState['leases'][number]['_tag'], instance: Id) {
+        return this.leases.some((lease) => lease._tag === tag && lease.instance === instance);
     }
 
-    bundleOf(given: string) {
-        return Option.flatMap(decodeInstance(given), (instance) => Option.firstSomeOf([HashMap.get(this.bundleByKnownInstance, instance), HashMap.get(this.departed, instance)]));
+    bundleOf(query: string) {
+        return Option.flatMap(decodeInstance(query), (instance) => Option.firstSomeOf([HashMap.get(this.bundleByKnownInstance, instance), HashMap.get(this.departed, instance)]));
     }
 
     matching(instances: Instances, application: Pick<Instance, 'url' | 'identifier'>) {
@@ -64,7 +64,7 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     }
 
     release(released: TargetState['leases']) {
-        const leases = released.reduce((remaining, each) => Option.match(Array.findFirstIndex(remaining, Equal.equals(each)), { onNone: () => remaining, onSome: (at) => Array.remove(remaining, at) }), this.leases);
+        const leases = released.reduce((remaining, each) => Option.match(Array.findFirstIndex(remaining, Equal.equals(each)), { onNone: () => remaining, onSome: (index) => Array.remove(remaining, index) }), this.leases);
         return this.with({ leases });
     }
 

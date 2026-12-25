@@ -32,45 +32,45 @@ const drawing = Effect.fnUntraced(function* (client: NonNullable<Parameters<type
 // --- [DECODING]
 
 it.effect.each([
-    { given: { duration: 300, annotations: true }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
-    { given: { duration: 300, text: true }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
-    { given: { duration: 300, of: 'object', id: 'rectangle' }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
-    { given: { text: true, of: 'object', id: 'rectangle' }, refusal: 'not taken with of:"object"\n  at ["text"]' },
-    { given: { annotations: true, of: 'document', id: 'file:///synthetic/board.sketch' }, refusal: 'not taken with of:"document" or of:"object"\n  at ["annotations"]' },
-    { given: { movie: 'file:///synthetic/recording.mov' }, refusal: 'takes duration\n  at ["movie"]' },
-    { given: { keyFrameLimit: 2 }, refusal: 'takes duration\n  at ["keyFrameLimit"]' },
-    { given: { of: 'document' }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' },
-    { given: { of: 'object' }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' },
-    { given: { id: 'file:///synthetic/board.sketch' }, refusal: 'takes of:"document" or of:"object"\n  at ["id"]' },
-    { given: { in: 7 }, refusal: 'takes a rectangle in of\n  at ["in"]' },
-    { given: { of: 'front', space: 'screen' }, refusal: 'takes a rectangle in of\n  at ["space"]' },
-    { given: { duration: 300, movie: 'https://example.com/clip.mov' }, refusal: 'Expected absolute file path or file URL\n  at ["movie"]' },
-    { given: { of: [0, 0, 0, 12] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
-    { given: { of: [0, 0, 11, 0] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
-    { given: { of: [0, 0, -5, 12] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
-])('refuses a view of $given, naming the field it leaves unread or lacks', ({ given, refusal }) => view.failEffect(given, refusal));
+    { input: { duration: 300, annotations: true }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
+    { input: { duration: 300, text: true }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
+    { input: { duration: 300, of: 'object', id: 'rectangle' }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
+    { input: { text: true, of: 'object', id: 'rectangle' }, refusal: 'not taken with of:"object"\n  at ["text"]' },
+    { input: { annotations: true, of: 'document', id: 'file:///synthetic/board.sketch' }, refusal: 'not taken with of:"document" or of:"object"\n  at ["annotations"]' },
+    { input: { movie: 'file:///synthetic/recording.mov' }, refusal: 'takes duration\n  at ["movie"]' },
+    { input: { keyFrameLimit: 2 }, refusal: 'takes duration\n  at ["keyFrameLimit"]' },
+    { input: { of: 'document' }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' },
+    { input: { of: 'object' }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' },
+    { input: { id: 'file:///synthetic/board.sketch' }, refusal: 'takes of:"document" or of:"object"\n  at ["id"]' },
+    { input: { in: 7 }, refusal: 'takes a rectangle in of\n  at ["in"]' },
+    { input: { of: 'front', space: 'screen' }, refusal: 'takes a rectangle in of\n  at ["space"]' },
+    { input: { duration: 300, movie: 'https://example.com/clip.mov' }, refusal: 'Expected absolute file path or file URL\n  at ["movie"]' },
+    { input: { of: [0, 0, 0, 12] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
+    { input: { of: [0, 0, 11, 0] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
+    { input: { of: [0, 0, -5, 12] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
+])('refuses a view of $input, naming the field it leaves unread or lacks', ({ input, refusal }) => view.failEffect(input, refusal));
 
 it.effect.each([
-    { given: { application: 'Sketchbook', documents: ['/synthetic/draft.sketch'] }, refusal: 'takes action:"open" or action:"list" without application\n  at ["documents"]' },
-    { given: { action: 'close', documents: ['/synthetic/draft.sketch'] }, refusal: 'takes action:"open" or action:"list" without application\n  at ["documents"]' },
-    { given: { arguments: ['--safe'], quitMode: 'saving' }, refusal: 'takes action:"open"\n  at ["arguments"]\ntakes action:"close"\n  at ["quitMode"]' },
-    { given: { action: 'open', application: 'Sketchbook', wait: 300 }, refusal: 'takes action:"close"\n  at ["wait"]' },
-    { given: { action: 'open', documents: [] }, refusal: 'required without documents\n  at ["application"]' },
-])('refuses applications given $given, naming the requests that read the field', ({ given, refusal }) => applications.failEffect(given, refusal));
+    { input: { application: 'Sketchbook', documents: ['/synthetic/draft.sketch'] }, refusal: 'takes action:"open" or action:"list" without application\n  at ["documents"]' },
+    { input: { action: 'close', documents: ['/synthetic/draft.sketch'] }, refusal: 'takes action:"open" or action:"list" without application\n  at ["documents"]' },
+    { input: { arguments: ['--safe'], quitMode: 'saving' }, refusal: 'takes action:"open"\n  at ["arguments"]\ntakes action:"close"\n  at ["quitMode"]' },
+    { input: { action: 'open', application: 'Sketchbook', wait: 300 }, refusal: 'takes action:"close"\n  at ["wait"]' },
+    { input: { action: 'open', documents: [] }, refusal: 'required without documents\n  at ["application"]' },
+])('refuses applications given $input, naming the requests that read the field', ({ input, refusal }) => applications.failEffect(input, refusal));
 
 it.effect('lets a request state a switch it does not read as off', () => applications.succeedEffect({ action: 'close', application: 'Sketchbook', activate: false, installed: false }));
 
 it.effect.each([
-    { given: { at: [10, 20], find: 'Brush', from: 20 }, refusal: 'not taken with at\n  at ["find"]\nnot taken with at\n  at ["from"]' },
-    { given: { space: 'screen' }, refusal: 'takes at\n  at ["space"]' },
-    { given: { from: 20 }, refusal: 'takes in\n  at ["from"]' },
-    { given: { wait: 0 }, refusal: 'Expected a value greater than 0\n  at ["wait"]' },
-])('refuses an inspect of $given, naming the field', ({ given, refusal }) => inspect.failEffect(given, refusal));
+    { input: { at: [10, 20], find: 'Brush', from: 20 }, refusal: 'not taken with at\n  at ["find"]\nnot taken with at\n  at ["from"]' },
+    { input: { space: 'screen' }, refusal: 'takes at\n  at ["space"]' },
+    { input: { from: 20 }, refusal: 'takes in\n  at ["from"]' },
+    { input: { wait: 0 }, refusal: 'Expected a value greater than 0\n  at ["wait"]' },
+])('refuses an inspect of $input, naming the field', ({ input, refusal }) => inspect.failEffect(input, refusal));
 
 it.effect.each([
-    { given: { at: [10, 20], in: 7, space: 'screen' }, expected: { at: [10, 20], in: 7, space: 'screen' } },
-    { given: { in: 5, from: 20, wait: 1 }, expected: { in: 5, from: 20, wait: Duration.millis(1) } },
-] as const)('takes an inspect of $given', ({ given, expected }) => inspect.succeedEffect(given, expected));
+    { input: { at: [10, 20], in: 7, space: 'screen' }, expected: { at: [10, 20], in: 7, space: 'screen' } },
+    { input: { in: 5, from: 20, wait: 1 }, expected: { in: 5, from: 20, wait: Duration.millis(1) } },
+] as const)('takes an inspect of $input', ({ input, expected }) => inspect.succeedEffect(input, expected));
 
 it.effect('takes a recording longer than a minute, of a rectangle left of the main display, into a file', () =>
     view.succeedEffect(
@@ -80,15 +80,15 @@ it.effect('takes a recording longer than a minute, of a rectangle left of the ma
 );
 
 it.effect.each([
-    { given: { steps: [] }, label: 'empty steps', at: '["steps"]' },
-    { given: { steps: [{ pointer: [1] }] }, label: '1-element pointer sample', at: '["steps"][0]["pointer"]' },
-    { given: { steps: [{ pointer: [1, 2, 3, 4] }] }, label: '4-element pointer sample', at: '["steps"][0]["pointer"]' },
-    { given: { steps: [{ pointer: [1, 2, 3, 4, 5, 6] }] }, label: '6-element pointer sample', at: '["steps"][0]["pointer"]' },
-    { given: { steps: [{ modifiers: [], hold: 50 }] }, label: 'empty hold modifiers', at: '["steps"][0]["modifiers"]' },
-])('rejects invalid act input ($label) at $at', ({ given, at }) =>
+    { input: { steps: [] }, label: 'empty steps', path: '["steps"]' },
+    { input: { steps: [{ pointer: [1] }] }, label: '1-element pointer sample', path: '["steps"][0]["pointer"]' },
+    { input: { steps: [{ pointer: [1, 2, 3, 4] }] }, label: '4-element pointer sample', path: '["steps"][0]["pointer"]' },
+    { input: { steps: [{ pointer: [1, 2, 3, 4, 5, 6] }] }, label: '6-element pointer sample', path: '["steps"][0]["pointer"]' },
+    { input: { steps: [{ modifiers: [], hold: 50 }] }, label: 'empty hold modifiers', path: '["steps"][0]["modifiers"]' },
+])('rejects invalid act input ($label) at $path', ({ input, path }) =>
     Effect.gen(function* () {
-        const error = yield* Effect.flip(decodeAct(given));
-        assert.include(error.message, `at ${at}`);
+        const error = yield* Effect.flip(decodeAct(input));
+        assert.include(error.message, `at ${path}`);
     }),
 );
 

@@ -19,12 +19,12 @@ const decodeQuit = Schema.decodeUnknownEffect(Schema.Struct({ quit: Schema.NonEm
 
 const { container, installation, instance, open, withSupervisor } = FakeApplication;
 const { LaunchEvent } = AutomationRpcs;
-const launching = ({ instance: id, identifier, state }: Instance, { until = Effect.void, ...found }: { readonly until?: Effect.Effect<unknown>; readonly created?: boolean; readonly replacedOnDisk?: boolean } = {}) =>
-    Stream.make(LaunchEvent.cases.launched.make({ instance: id, identifier, created: true, replacedOnDisk: false, ...found })).pipe(Stream.concat(Stream.fromEffectDrain(until)), Stream.concat(Stream.make(LaunchEvent.cases.state.make({ state }))));
+const launching = ({ instance: id, identifier, state }: Instance, { until = Effect.void, ...launch }: { readonly until?: Effect.Effect<unknown>; readonly created?: boolean; readonly replacedOnDisk?: boolean } = {}) =>
+    Stream.make(LaunchEvent.cases.launched.make({ instance: id, identifier, created: true, replacedOnDisk: false, ...launch })).pipe(Stream.concat(Stream.fromEffectDrain(until)), Stream.concat(Stream.make(LaunchEvent.cases.state.make({ state }))));
 const nested = Installation.make({ url: new URL('file:///Applications/Sketchbook.app/Contents/Helpers/Updater.app/'), identifier: 'test.updater', name: 'Updater', activationPolicy: 'accessory' });
 const gallery = Installation.make({ url: new URL('file:///Applications/Gallery.app/'), identifier: 'test.gallery', name: 'Gallery', activationPolicy: 'regular' });
 const opening = { action: 'open', application: 'Sketchbook' } as const;
-const held = Target.use(Struct.get('held'));
+const currentTarget = Target.use(Struct.get('currentOption'));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -60,7 +60,7 @@ it.effect('reopens an application when open is given the instance id of a proces
 it.effect('targets a running instance by instance id without launching and activates when asked', () =>
     Effect.gen(function* () {
         const activations = yield* Ref.make<readonly string[]>([]);
-        const { call } = yield* open({ read: () => Effect.succeed({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [] })] }), client: { activate: ({ instance: given }) => Ref.update(activations, Array.append(given)).pipe(Effect.as({ _tag: 'foreground' as const })) } });
+        const { call } = yield* open({ read: () => Effect.succeed({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [] })] }), client: { activate: ({ instance: id }) => Ref.update(activations, Array.append(id)).pipe(Effect.as({ _tag: 'foreground' as const })) } });
         const { value } = yield* call('applications', { action: 'open', application: instance.instance, activate: true, new: false });
         assert.deepStrictEqual(value, { target: instance.instance, activation: { _tag: 'foreground' }, tree: { sequence: 1, elements: [{ ref: 1, kind: 'window', title: 'Canvas' }] } });
         assert.deepStrictEqual(yield* Ref.get(activations), [instance.instance]);
@@ -71,18 +71,18 @@ it.effect('keeps the target of an open while the running list changes during it'
     withSupervisor((settle) =>
         Effect.gen(function* () {
             const other = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('999@111'), identifier: 'test.other', name: 'Other', url: new URL('file:///Applications/Other.app/') }));
-            const [begun, listed] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-            const { call, run, list } = yield* open({ client: { launch: () => launching(instance, { until: begun.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(listed))) }) } });
+            const [launchStarted, listed] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
+            const { call, run, list } = yield* open({ client: { launch: () => launching(instance, { until: launchStarted.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(listed))) }) } });
             yield* list([]);
             const opened = yield* Effect.forkChild(call('applications', opening));
-            yield* Deferred.await(begun);
+            yield* Deferred.await(launchStarted);
             yield* list([other]);
             yield* settle;
             yield* list([other, instance]);
             yield* settle;
             yield* Deferred.succeed(listed, undefined);
             assert.strictEqual((yield* Fiber.join(opened)).value['target'], instance.instance);
-            assertSome((yield* run(held)).value, { application: installation, instance: instance.instance });
+            assertSome((yield* run(currentTarget)).value, { application: installation, instance: instance.instance });
         }),
     ),
 );
@@ -94,7 +94,7 @@ it.effect('refuses the target to a launch an open after it overtook', () =>
         const launches = new Map([['/synthetic/first.sketch', { selected: instance, until: entered.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(release))) }]]);
         const { call, run, list } = yield* open({
             client: {
-                watch: ({ instance: given }) => Effect.succeed(given === newer.instance ? newer : instance),
+                watch: ({ instance: id }) => Effect.succeed(id === newer.instance ? newer : instance),
                 launch: ({ documents }) => {
                     const { selected, until } = launches.get(documents[0]?.pathname ?? '') ?? { selected: newer, until: Effect.void };
                     return launching(selected, { until });
@@ -109,7 +109,7 @@ it.effect('refuses the target to a launch an open after it overtook', () =>
         yield* Deferred.succeed(release, undefined);
         assert.strictEqual((yield* Fiber.join(older)).message, 'Sketchbook: target preempted');
         assert.strictEqual(recent.value['target'], newer.instance);
-        assertSome((yield* run(held)).value, { application: installation, instance: newer.instance });
+        assertSome((yield* run(currentTarget)).value, { application: installation, instance: newer.instance });
     }),
 );
 
@@ -150,11 +150,11 @@ it.effect('refuses to close a copy of the application run from another place, na
 );
 
 it.effect.each([
-    { named: 'Sketchbook', installed: 'stopped', asked: '555@1' },
-    { named: 'Sketch', installed: 'stopped', asked: '555@1' },
-    { named: 'Sketchbook', installed: 'running', asked: '555@1' },
-    { named: 'Sketch', installed: 'running', asked: instance.instance },
-])('asks $asked alone to quit for $named, where this handle opened the copy 555@1 and the installed one is $installed', ({ named, installed, asked }) =>
+    { application: 'Sketchbook', installed: 'stopped', expected: '555@1' },
+    { application: 'Sketch', installed: 'stopped', expected: '555@1' },
+    { application: 'Sketchbook', installed: 'running', expected: '555@1' },
+    { application: 'Sketch', installed: 'running', expected: instance.instance },
+])('asks $expected alone to quit for $application, where this handle opened the copy 555@1 and the installed one is $installed', ({ application, installed, expected }) =>
     Effect.gen(function* () {
         const quits = yield* Ref.make<readonly string[]>([]);
         const listed = Installation.make({ ...installation, bundleName: Option.some('Sketch') });
@@ -166,21 +166,21 @@ it.effect.each([
             client: { watch: ({ instance: id }) => Effect.succeed(id === copy.instance ? copy : instance), installation: () => Effect.succeed(elsewhere), quit: ({ instance: id }) => Ref.update(quits, Array.append(id)).pipe(Effect.as({ state: instance.state })) },
         });
         yield* call('applications', { action: 'open', application: copy.instance });
-        yield* call('applications', { action: 'close', application: named });
-        assert.deepStrictEqual(yield* Ref.get(quits), [asked]);
+        yield* call('applications', { action: 'close', application });
+        assert.deepStrictEqual(yield* Ref.get(quits), [expected]);
     }),
 );
 
 it.effect.each([
-    { given: { wait: 120_000 }, handed: { within: Duration.minutes(2) } },
-    { given: {}, handed: {} },
-])('hands the server the wait of a close and reports an application left running, given $given', ({ given, handed }) =>
+    { parameters: { wait: 120_000 }, quitRequest: { within: Duration.minutes(2) } },
+    { parameters: {}, quitRequest: {} },
+])('hands the server the wait of a close and reports an application left running, given $parameters', ({ parameters, quitRequest }) =>
     Effect.gen(function* () {
-        const asked = yield* Ref.make<readonly unknown[]>([]);
-        const { call } = yield* open({ client: { quit: (request) => Ref.update(asked, Array.append<unknown>(request)).pipe(Effect.as({ state: instance.state })) } });
+        const requests = yield* Ref.make<readonly unknown[]>([]);
+        const { call } = yield* open({ client: { quit: (request) => Ref.update(requests, Array.append<unknown>(request)).pipe(Effect.as({ state: instance.state })) } });
         yield* call('applications', { action: 'open', application: instance.instance });
-        const { value } = yield* call('applications', { action: 'close', ...given });
-        assert.deepStrictEqual(yield* Ref.get(asked), [{ instance: instance.instance, mode: 'asking', ...handed }]);
+        const { value } = yield* call('applications', { action: 'close', ...parameters });
+        assert.deepStrictEqual(yield* Ref.get(requests), [{ instance: instance.instance, mode: 'asking', ...quitRequest }]);
         assert.deepStrictEqual((yield* decodeQuit(value)).quit, [{ instance: { state: { _tag: 'running' } }, outcome: {} }]);
     }),
 );
@@ -242,8 +242,8 @@ it.effect.each([
         const counted = yield* Effect.flatMap(call('applications'), ({ value }) => decodeListing(value));
         yield* call('applications', { application: 'Reporter' });
         yield* list([instance, idle]);
-        const named = yield* Effect.flatMap(call('applications', { installed: true }), ({ value }) => decodeListing(value));
-        assert.deepStrictEqual([counted.installed, named.installed], [2, ['Gallery']]);
+        const listing = yield* Effect.flatMap(call('applications', { installed: true }), ({ value }) => decodeListing(value));
+        assert.deepStrictEqual([counted.installed, listing.installed], [2, ['Gallery']]);
         assert.deepStrictEqual<unknown>(
             counted.applications.map(({ name, instances }) => [name, instances.map(Struct.get('instance'))]),
             [
@@ -251,7 +251,7 @@ it.effect.each([
                 [reporter.name, [reporter.instance]],
             ],
         );
-        assert.deepStrictEqual(named.applications.map(Struct.get('name')), [installation.name]);
+        assert.deepStrictEqual(listing.applications.map(Struct.get('name')), [installation.name]);
     }),
 );
 

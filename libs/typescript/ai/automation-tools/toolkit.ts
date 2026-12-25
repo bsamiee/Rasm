@@ -8,12 +8,11 @@ import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import type { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/tool-call';
 import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
-import { Array, Cause, Config, Context, Duration, Effect, HashMap, Layer, Option, Path, Record, Schema, String, Struct } from 'effect';
-import { McpSchema, type Tool, Toolkit } from 'effect/ai';
-import { type Command, Flag, GlobalFlag } from 'effect/cli';
+import { Array, Cause, Context, Duration, Effect, HashMap, Layer, Option, Path, Record, Schema, Struct } from 'effect';
+import { type Tool, Toolkit } from 'effect/ai';
+import { type Command, Flag } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
 import type { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
@@ -23,7 +22,8 @@ import { diagnostics } from '#/handlers/diagnostics';
 import { inspect } from '#/handlers/inspect';
 import { view } from '#/handlers/view';
 import { notices } from '#/notices';
-import { drivingApplications } from '#/skill';
+import { ShownImages } from '#/shown-images';
+import { skillResource } from '#/skill-resource';
 import { Target } from '#/target';
 import { AutomationTools } from '#/tools';
 
@@ -43,13 +43,13 @@ interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<P
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const withServices = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (services) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<Handle>) => Context.merge(services, request)));
+const withServices = <P, A, E, R>(run: (parameters: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (services) => (parameters: P) => Effect.updateContext(run(parameters), (request: Context.Context<Handle>) => Context.merge(services, request)));
 
 const clipboard = Effect.fnUntraced(function* () {
-    const [client, { current, hostState }, { addContent }, { longestSide }] = yield* Effect.all([AutomationClient, Target, ToolCall, AutomationTools.Limits]);
+    const [client, { current, hostState }, { longestSide }] = yield* Effect.all([AutomationClient, Target, AutomationTools.Limits]);
     const target = yield* current;
     const pasteboard = yield* client.pasteboard({ content: true });
-    yield* pasteboard.content?._tag === 'image' ? Effect.flatMap(client.scale({ image: pasteboard.content.data, longestSide }), ({ png }) => addContent(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' }))) : Effect.void;
+    yield* pasteboard.content?._tag === 'image' ? Effect.flatMap(client.scale({ image: pasteboard.content.data, longestSide }), ({ png }) => ShownImages.add(png)) : Effect.void;
     const refs = yield* target.intern([pasteboard.locator]);
     const ref = yield* Effect.fromOption(HashMap.get(refs, pasteboard.locator), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
     return { clipboard: { ...pasteboard, ref }, ...(yield* hostState([target.watched.instance])) };
@@ -75,11 +75,11 @@ const scriptCommand: Script = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Limit = Schema.Int.check(Schema.isGreaterThan(0));
-const limitSetting = <const Name extends string>(name: Name, fallback: number, description: string) => GlobalFlag.Setting(name)({ flag: Flag.Int(name).pipe(Flag.withSchema(Limit), Flag.withFallbackConfig(Config.schema(Limit, String.split(name, '-'))), Flag.withDefault(fallback), Flag.withDescription(description)) });
+const limitSetting = <const Name extends string>(name: Name, fallback: number, description: string) => Cli.setting(name, { base: Flag.Int, schema: Limit, fallback }, description);
 
 const layerNoDeps = ({ tools = Struct.keys(AutomationTools.tools), descriptions, script = scriptCommand, render, source, logFolders, serverLogFolders }: Options & Pick<Parameters<typeof diagnostics>[0], 'serverLogFolders'> = {}) => {
     const offered = { ...AutomationTools.tools, ...(render === undefined && { view: AutomationTools.viewWithoutObjects }) };
-    const served = Toolkit.make(...tools.map((name) => offered[name]));
+    const toolkit = Toolkit.make(...tools.map((name) => offered[name]));
     const handlers = Effect.all({
         applications: withServices(applications),
         view: withServices(view(render)),
@@ -89,7 +89,7 @@ const layerNoDeps = ({ tools = Struct.keys(AutomationTools.tools), descriptions,
         execute_script: withServices(executeScript(script.run)),
         diagnostics: withServices(diagnostics({ logFolders, serverLogFolders })),
     });
-    return Server.toolkit(served, { descriptions: { ...descriptions, execute_script: script.description } }).pipe(Layer.provide(AutomationTools.toLayer(handlers)), Layer.merge(notices), Layer.merge(drivingApplications), Layer.provideMerge(Target.layer({ source })), Layer.provide(SecureRandom.layerWebCrypto));
+    return Server.toolkit(toolkit, { descriptions: { ...descriptions, execute_script: script.description } }).pipe(Layer.provide(AutomationTools.toLayer(handlers)), Layer.merge(notices), Layer.merge(skillResource), Layer.provideMerge(Target.layer({ source })), Layer.provide(SecureRandom.layerWebCrypto));
 };
 
 const AutomationToolkit = {

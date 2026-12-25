@@ -21,8 +21,8 @@ const opening = { action: 'open', application: instance.instance } as const;
 const swatches = (children: readonly ReturnType<typeof control>[]) => container(1, 'main', { title: 'Canvas', children: [control(5, 'palette', { text: 'Swatches', kind: 'collection', total: 29, children })] });
 const canvas = (...children: readonly InterfaceElement[]) => [container(1, 'main', { title: 'Canvas', children })];
 const watched = Effect.fnUntraced(function* (first: InterfaceTree) {
-    const [reads, asked, reread, armed] = yield* Effect.all([Ref.make(first), Deferred.make<void>(), Deferred.make<void>(), Ref.make(false)]);
-    const application = yield* open({ read: (scope) => (scope._tag === 'application' ? Ref.get(reads).pipe(Effect.tap(({ sequence }) => Deferred.succeed(sequence === first.sequence ? asked : reread, undefined).pipe(Effect.when(Ref.get(armed))))) : Effect.succeed({ sequence: 0, elements: [] })) });
+    const [reads, readStarted, reread, armed] = yield* Effect.all([Ref.make(first), Deferred.make<void>(), Deferred.make<void>(), Ref.make(false)]);
+    const application = yield* open({ read: (scope) => (scope._tag === 'application' ? Ref.get(reads).pipe(Effect.tap(({ sequence }) => Deferred.succeed(sequence === first.sequence ? readStarted : reread, undefined).pipe(Effect.when(Ref.get(armed))))) : Effect.succeed({ sequence: 0, elements: [] })) });
     yield* application.call('applications', opening);
     return {
         reads,
@@ -31,7 +31,7 @@ const watched = Effect.fnUntraced(function* (first: InterfaceTree) {
         wait: Effect.fnUntraced(function* (wait: number) {
             yield* Ref.set(armed, true);
             const waiting = yield* Effect.forkChild(application.call('inspect', { wait }));
-            yield* Effect.raceFirst(Deferred.await(asked), Deferred.await(reread));
+            yield* Effect.raceFirst(Deferred.await(readStarted), Deferred.await(reread));
             return waiting;
         }),
     };
@@ -194,7 +194,7 @@ it.effect('refuses a remembered match the server gives no reference, naming its 
 
 it.effect('groups remembered search matches under their container path with interned refs that act drives through openers', () =>
     Effect.gen(function* () {
-        const sent = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
+        const requests = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
         const main = entry('Canvas', { prefs: storedControl('Preferences') });
         const prefs = entry('Preferences', { apply: storedControl('Apply') }, { openers: [{ container: 'main', control: 'prefs' }] });
         const { call } = yield* open({
@@ -202,15 +202,15 @@ it.effect('groups remembered search matches under their container path with inte
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? canvas(control(10, 'prefs', { text: 'Preferences' })) : [] }),
             client: {
                 intern: ({ locators }) => Effect.succeed(locators.map((locator) => (locator === 'apply' ? 88 : 99))),
-                act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'accepted' }))), state: instance.state, released: [] })),
+                act: ({ steps }) => Ref.update(requests, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'accepted' }))), state: instance.state, released: [] })),
             },
         });
         yield* call('applications', opening);
-        const found = yield* call('inspect', { find: 'Apply' });
-        assertUndefined(found.value['items']);
-        assert.deepStrictEqual(found.value['remembered'], { 'Canvas > Preferences': [{ ref: 88, kind: 'action', label: 'Apply' }] });
+        const search = yield* call('inspect', { find: 'Apply' });
+        assertUndefined(search.value['items']);
+        assert.deepStrictEqual(search.value['remembered'], { 'Canvas > Preferences': [{ ref: 88, kind: 'action', label: 'Apply' }] });
         yield* call('act', { steps: [{ at: 88 }] });
-        assert.deepStrictEqual(yield* Ref.get(sent), [
+        assert.deepStrictEqual(yield* Ref.get(requests), [
             [
                 { _tag: 'press', at: 10 },
                 { _tag: 'press', at: 88 },

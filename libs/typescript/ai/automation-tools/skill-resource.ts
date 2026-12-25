@@ -1,12 +1,11 @@
 import { Server } from '@rasm/mcp/server';
 import { Layer } from 'effect';
 import { McpServer, Skill } from 'effect/ai';
-
-// --- [VALUES] --------------------------------------------------------------------------
+import { AutomationTools } from '#/tools';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const drivingApplications = Server.useSync(({ uri }) =>
+const skillResource = Server.useSync(({ uri }) =>
     McpServer.skill(
         Skill.make({
             frontmatter: { name: 'driving-applications', description: 'Use when a step on a Mac application is refused or goes unanswered, or a canvas needs points in an image, covering targets, steps, image points and refusals' },
@@ -39,13 +38,9 @@ const drivingApplications = Server.useSync(({ uri }) =>
 
 ## [04]-[REFUSALS]
 
-| [INDEX] | [REASON]             | [CAUSE]                                             | [NEXT]                                          |
-| :-----: | :------------------- | :-------------------------------------------------- | :---------------------------------------------- |
-|  [01]   | \`startsWindowDrag\`   | Point lies on a draggable background or window edge | Name a control, or set the window frame with \`to\` |
-|  [02]   | \`hardwareButtonHeld\` | Person at the Mac holds a pointer button            | Same step again                                 |
-|  [03]   | \`foregroundRequired\` | Menu bar of an application behind another           | \`act\` with \`observe: ["foreground"]\`            |
-|  [04]   | \`noBackingStore\`     | Window is on another Space or on no active display  | \`applications\` open with \`activate\`             |
-|  [05]   | \`dropRefused\`        | Target does not take what was dragged onto it       | Drop on another control, or copy and paste      |
+| [REASON] | [CAUSE] | [NEXT] |
+| :------- | :------ | :----- |
+${AutomationTools.recoveries.map(({ reasons, cause, next }) => `| ${reasons.map((reason) => `\`${reason}\``).join(', ')} | ${cause} | ${next} |`).join('\n')}
 
 - \`observe: ["foreground"]\` brings the target forward for that call and puts the earlier application back in front
 - \`disturbed\` in an outcome names what a step moved on the screen of the person at the Mac, and \`repaired\` whether it was put back
@@ -57,4 +52,4 @@ const drivingApplications = Server.useSync(({ uri }) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { drivingApplications };
+export { skillResource };

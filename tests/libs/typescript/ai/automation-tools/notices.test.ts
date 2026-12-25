@@ -22,12 +22,12 @@ const heard = ({ notices }: { readonly notices: readonly Schema.Json[] }) => Eff
 const { container, installation, instance, open, withSupervisor } = FakeApplication;
 const UNREAD: InterfaceTree = { sequence: 1, elements: [] };
 const notice = (change: (typeof Notice.Type)['change'], unresponsiveSince?: DateTime.Utc): typeof Notice.Type => ({ application: installation.name, instance: instance.instance, change, ...(unresponsiveSince !== undefined && { unresponsiveSince }) });
-const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, { shown = UNREAD, ...options }: { readonly shown?: InterfaceTree } & NonNullable<Parameters<typeof open>[0]> = {}) {
-    const application = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'application' ? shown : { ...shown, elements: [] }), ...options });
+const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, { tree = UNREAD, ...options }: { readonly tree?: InterfaceTree } & NonNullable<Parameters<typeof open>[0]> = {}) {
+    const application = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'application' ? tree : { ...tree, elements: [] }), ...options });
     const happen = (sequence: number, change: InstanceEvent['change']) => application.publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change })).pipe(Effect.andThen(settle));
     yield* application.call('applications', { action: 'open', application: instance.instance });
     yield* happen(1, { _tag: 'started', name: installation.name, url: installation.url });
-    return { ...application, happen, next: Effect.flatMap(application.run(Target.use(Struct.get('held'))), ({ value, notices }) => Effect.map(heard({ notices }), (reported) => ({ held: value, reported }))) };
+    return { ...application, happen, next: Effect.flatMap(application.run(Target.use(Struct.get('currentOption'))), ({ value, notices }) => Effect.map(heard({ notices }), (reported) => ({ target: value, reported }))) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, { sho
 it.effect('reports a dialog opened after the last read, and neither a window that read covers nor a toolbar', () =>
     withSupervisor(
         Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-            const { happen, next } = yield* targeted(settle, { shown: { sequence: 30, elements: [container(7, 'main', { title: 'Canvas', children: [] })] } });
+            const { happen, next } = yield* targeted(settle, { tree: { sequence: 30, elements: [container(7, 'main', { title: 'Canvas', children: [] })] } });
             const opened = { _tag: 'opened', container: 9, kind: 'dialog', title: 'Save sketch', buttons: [], text: [] } as const;
             yield* happen(29, { _tag: 'opened', container: 7, kind: 'window', buttons: [], text: [] });
             yield* happen(31, { _tag: 'opened', container: 8, kind: 'toolbar', buttons: [], text: [] });
@@ -49,7 +49,7 @@ it.effect('reports a prompt with a secure field even in a container the last rea
     withSupervisor(
         Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
             const prompting = { _tag: 'prompting', container: 9, kind: 'prompt', answers: [{ ref: 10, label: 'Cancel' }], secure: { ref: 11, label: 'Private field' }, text: [] } as const;
-            const { happen, next } = yield* targeted(settle, { shown: { sequence: 30, elements: [container(9, 'prompt', { title: 'Account settings', children: [], kind: 'prompt' })] } });
+            const { happen, next } = yield* targeted(settle, { tree: { sequence: 30, elements: [container(9, 'prompt', { title: 'Account settings', children: [], kind: 'prompt' })] } });
             yield* happen(29, prompting);
             assert.deepStrictEqual((yield* next).reported, [notice(prompting)]);
         }),
@@ -84,20 +84,20 @@ it.effect('reports hang reports and samples of a stalled application alone, each
 it.effect('reports that an application hid, except while a call launches it', () =>
     withSupervisor((settle) =>
         Effect.gen(function* () {
-            const [begun, opened] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
+            const [launchStarted, opened] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
             const { LaunchEvent } = AutomationRpcs;
             const { call, happen, next } = yield* targeted(settle, {
                 client: {
                     launch: () =>
                         Stream.make(LaunchEvent.cases.launched.make({ instance: instance.instance, identifier: installation.identifier, created: true, replacedOnDisk: false })).pipe(
-                            Stream.concat(Stream.fromEffectDrain(begun.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(opened))))),
+                            Stream.concat(Stream.fromEffectDrain(launchStarted.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(opened))))),
                             Stream.concat(Stream.make(LaunchEvent.cases.state.make({ state: instance.state }))),
                         ),
                 },
             });
             const hidden = { _tag: 'hidden', hidden: true } as const;
             const launching = yield* Effect.forkChild(call('applications', { action: 'open', application: installation.name }));
-            yield* Deferred.await(begun);
+            yield* Deferred.await(launchStarted);
             yield* settle;
             yield* happen(2, hidden);
             yield* Deferred.succeed(opened, undefined);
@@ -115,7 +115,7 @@ it.effect('keeps the target of a process whose crash report is pending, and repo
             const { happen, next } = yield* targeted(settle);
             const exited = { _tag: 'exited', termination: { _tag: 'signal', signal: 11, reportPending: true } } as const;
             yield* happen(2, exited);
-            assert.deepStrictEqual(yield* next, { held: Option.some({ application: installation, instance: instance.instance }), reported: [notice(exited)] });
+            assert.deepStrictEqual(yield* next, { target: Option.some({ application: installation, instance: instance.instance }), reported: [notice(exited)] });
         }),
     ),
 );
@@ -134,7 +134,7 @@ it.effect.each([
             yield* Fiber.join(closing);
             yield* settle;
             yield* happen(2, { _tag: 'exited', termination });
-            assert.deepStrictEqual(yield* next, { held: Option.none(), reported: reported ? [notice({ _tag: 'exited', termination })] : [] });
+            assert.deepStrictEqual(yield* next, { target: Option.none(), reported: reported ? [notice({ _tag: 'exited', termination })] : [] });
         }),
     ),
 );

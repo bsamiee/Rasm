@@ -26,7 +26,7 @@ import type { Rpc, RpcGroup } from 'effect/rpc';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Held = Target | AutomationClient | InterfaceMaps;
+type ToolServices = Target | AutomationClient | InterfaceMaps;
 
 const Probe = Toolkit.make(Tool.make('probe', { description: 'Runs a tool of the program that serves the others', success: Schema.Struct({ complete: Schema.Boolean }), dependencies: [Handle] }));
 const Answer = Schema.StructWithRest(Schema.Struct({ handle: Schema.optionalKey(Schema.String), notices: Schema.Array(Schema.Json).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }), [Schema.Record(Schema.String, Schema.Json)]);
@@ -97,7 +97,7 @@ const FakeApplication: {
     }) => Effect.Effect<
         {
             readonly call: (name: string, given?: Readonly<Record<string, Schema.Json>>) => Effect.Effect<Pick<McpSchema.CallToolResult, 'content'> & { readonly value: Readonly<Record<string, Schema.Json>>; readonly notices: readonly Schema.Json[]; readonly handle: string }, Error | McpSchema.McpErrorBase>;
-            readonly run: <A, E>(task: Effect.Effect<A, E, Handle | Held>) => Effect.Effect<{ readonly value: A; readonly notices: readonly Schema.Json[] }, E | Error | McpSchema.McpErrorBase>;
+            readonly run: <A, E>(task: Effect.Effect<A, E, Handle | ToolServices>) => Effect.Effect<{ readonly value: A; readonly notices: readonly Schema.Json[] }, E | Error | McpSchema.McpErrorBase>;
             readonly client: McpTest.Client;
             readonly list: (rows: readonly Instance[]) => Effect.Effect<void>;
             readonly publish: (event: InstanceEvent) => Effect.Effect<void>;
@@ -121,7 +121,7 @@ const FakeApplication: {
         const [pushes, watches, pending, handle, folder] = yield* Effect.all([
             Queue.unbounded<typeof AutomationRpcs.Event.Type>(),
             SubscriptionRef.make<readonly Parameters<AutomationClient['Service']['watch']>[0][]>([]),
-            Queue.unbounded<Effect.Effect<void, never, Handle | Held>>(),
+            Queue.unbounded<Effect.Effect<void, never, Handle | ToolServices>>(),
             Ref.make(Option.fromUndefinedOr(restored)),
             FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped()),
         ]);
@@ -164,10 +164,10 @@ const FakeApplication: {
         const probe = Server.toolkit(Probe).pipe(
             Layer.provide(
                 Probe.toLayer(
-                    Effect.map(Effect.context<Held>(), (built) => ({
+                    Effect.map(Effect.context<ToolServices>(), (services) => ({
                         probe: () =>
                             Effect.flatten(Queue.take(pending)).pipe(
-                                Effect.updateContext((request: Context.Context<Handle>) => Context.merge(built, request)),
+                                Effect.updateContext((request: Context.Context<Handle>) => Context.merge(services, request)),
                                 Effect.as({ complete: true }),
                             ),
                     })),
@@ -176,15 +176,15 @@ const FakeApplication: {
         );
         const registrations = probe.pipe(Layer.provideMerge(AutomationToolkit.layerNoDeps(toolkit).pipe(Layer.provide(Layer.succeed(AutomationTools.Limits, { ...AutomationTools.Limits.defaultValue(), ...limits })))), Layer.provideMerge(Layer.succeedContext(application)));
         const client = yield* McpTest.makeClient(Server.layer({ name: 'automation', version: '1.0.0', registrations, store }).pipe(Layer.provide([layerAead, layerSecureRandom]), Layer.orDie), { protocols: [McpProtocol.v2025_11_25] });
-        const call = Effect.fnUntraced(function* (name: string, given: Readonly<Record<string, Schema.Json>> = {}) {
-            const { content, isError, structuredContent } = yield* client.callTool({ name, arguments: { ...given, ...Option.getOrUndefined(Option.bindTo(yield* Ref.get(handle), 'handle')) } });
+        const call = Effect.fnUntraced(function* (name: string, parameters: Readonly<Record<string, Schema.Json>> = {}) {
+            const { content, isError, structuredContent } = yield* client.callTool({ name, arguments: { ...parameters, ...Option.getOrUndefined(Option.bindTo(yield* Ref.get(handle), 'handle')) } });
             const text = content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
             const refusal = decodeRefusal(text);
             const { handle: issued, notices, ...value } = isError === true ? { notices: [], ...Option.getOrUndefined(refusal) } : yield* decodeAnswer(structuredContent);
             yield* Ref.update(handle, (prior) => Option.orElse(Option.fromUndefinedOr(issued), () => prior));
             return isError === true ? yield* new Cause.UnknownError(content, Option.match(refusal, { onNone: () => text, onSome: ({ failure }) => failure })) : { value, notices, content, handle: yield* Effect.flatMap(Ref.get(handle), Effect.fromOption) };
         });
-        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Handle | Held>) {
+        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Handle | ToolServices>) {
             const done = yield* Deferred.make<Exit.Exit<A, E>>();
             yield* Queue.offer(
                 pending,

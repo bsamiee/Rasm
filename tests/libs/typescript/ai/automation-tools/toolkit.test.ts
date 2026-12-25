@@ -75,8 +75,8 @@ it.effect.each([
 
 it.effect('asks for as many rows, key frames, pixels and log entries as its limits state, where a call names no number', () =>
     Effect.gen(function* () {
-        const asked = yield* Ref.make<Record.ReadonlyRecord<string, unknown>>({});
-        const ask = (given: Record.ReadonlyRecord<string, unknown>) => Ref.update(asked, Struct.assign(given));
+        const requestedLimits = yield* Ref.make<Record.ReadonlyRecord<string, unknown>>({});
+        const ask = (limits: Record.ReadonlyRecord<string, unknown>) => Ref.update(requestedLimits, Struct.assign(limits));
         const layers = FakeApplication.container(1, 'main', { title: 'Canvas', children: [FakeApplication.control(5, 'layers', { text: 'Layers', kind: 'collection', total: 40 })] });
         const { call } = yield* targeted({
             limits: { longestSide: 640, keyFrames: 2, rows: 7, logEntries: 11 },
@@ -89,7 +89,7 @@ it.effect('asks for as many rows, key frames, pixels and log entries as its limi
         yield* call('inspect', { in: 5 });
         yield* call('view', { duration: 300 });
         yield* call('diagnostics');
-        assert.deepStrictEqual(yield* Ref.get(asked), { rows: 7, longestSide: Option.some(640), keyFrames: 2, logEntries: 11 });
+        assert.deepStrictEqual(yield* Ref.get(requestedLimits), { rows: 7, longestSide: Option.some(640), keyFrames: 2, logEntries: 11 });
     }),
 );
 
@@ -99,7 +99,7 @@ it.effect.each([
     { from: 'the options', options: { toolkit: { script: { description: 'Evaluates Sketchbook JavaScript', run: ({ application }, code) => Effect.succeed({ result: Option.some(`${application.name}: ${code}`), written: Result.succeed([]) }) } } }, result: 'Sketchbook: opacity("layer 3")' },
     {
         from: 'the target dictionary',
-        options: { client: { dictionary: () => Effect.succeed(Installation.ScriptingDictionary.make({ ...dictionary, script: Option.some(command) })), execute: ({ arguments: given }) => Effect.succeed({ reply: given, written: Result.succeed([]) }) } },
+        options: { client: { dictionary: () => Effect.succeed(Installation.ScriptingDictionary.make({ ...dictionary, script: Option.some(command) })), execute: ({ arguments: parameters }) => Effect.succeed({ reply: parameters, written: Result.succeed([]) }) } },
         result: { direct: 'opacity("layer 3")' },
     },
 ] satisfies readonly { readonly from: string; readonly options: NonNullable<Parameters<typeof open>[0]>; readonly result: Schema.Json }[])('passes code unchanged to the script of $from', ({ options, result }) =>
@@ -132,7 +132,7 @@ it.effect('returns from a script still running once its application exits, namin
 it.effect('returns the clipboard under the reference its locator takes in the target, the locator hidden', () =>
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly unknown[]>([]);
-        const { call } = yield* targeted({ client: { pasteboard: () => Effect.succeed(pasteboard), intern: (given) => Ref.update(requests, Array.append(given)).pipe(Effect.as([44])) } });
+        const { call } = yield* targeted({ client: { pasteboard: () => Effect.succeed(pasteboard), intern: (request) => Ref.update(requests, Array.append(request)).pipe(Effect.as([44])) } });
         assert.deepStrictEqual<unknown>((yield* call('clipboard')).value, { clipboard: { ...Struct.pick(pasteboard, ['types', 'accessBehavior', 'content']), ref: 44 } });
         assert.deepStrictEqual(yield* Ref.get(requests), [{ instance: instance.instance, locators: ['clipboard'] }]);
     }),
