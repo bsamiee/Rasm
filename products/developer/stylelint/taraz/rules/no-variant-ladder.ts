@@ -1,6 +1,6 @@
 import { isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenDimension, isTokenNumber, isTokenNumeric, NumberType, TokenType } from '@csstools/css-tokenizer';
-import { Array, BigDecimal, Effect, Hash, Match, Option, Schema } from 'effect';
+import { Array, BigDecimal, Effect, Formatter, Match, Option, Schema } from 'effect';
 import selectorParser from 'postcss-selector-parser';
 import type { FixObject } from 'stylelint';
 import { Selector } from '#/ast/selector';
@@ -73,7 +73,7 @@ const noVariantLadder = LintRule.make(import.meta.url, {
                     ({ rule }) => {
                         const declarations = Sheet.declarations(rule).filter((decl) => !Sheet.isCustom(decl));
                         const display = Sheet.winner(declarations.filter((decl) => Sheet.property(decl) === 'display'));
-                        return declarations.length < 2 ? undefined : Hash.hash([declarations.map((decl) => [Sheet.property(decl), decl.important === true]), display === undefined ? '' : Value.text(Value.of(display).nodes).toLowerCase()]);
+                        return declarations.length < 2 ? undefined : Formatter.formatJson([declarations.map((decl) => [Sheet.property(decl), decl.important === true]), display === undefined ? '' : Value.text(Value.of(display).nodes).toLowerCase()]);
                     },
                 );
                 const assignments = members.flatMap(({ variant, rule, node, ast }) => {
@@ -99,7 +99,7 @@ const noVariantLadder = LintRule.make(import.meta.url, {
                         const count = shape === undefined ? 0 : new Set(group.map(({ variant }) => variant)).size;
                         return count < 2 ? [] : group.slice(0, 1).map(({ rule }) => found('attribute', rule, count, family));
                     }),
-                    ...[...Map.groupBy(assignments, ({ decl }) => Hash.hash([Sheet.property(decl), decl.important === true])).values()].flatMap((uses) => {
+                    ...[...Map.groupBy(assignments, ({ decl }) => Formatter.formatJson([Sheet.property(decl), decl.important === true])).values()].flatMap((uses) => {
                         const count = new Set(uses.map(({ variant }) => variant)).size;
                         const values = new Set(uses.map(({ sample, text }) => Option.match(sample, { onNone: () => text, onSome: ({ value, unit }) => `${BigDecimal.format(value)}${unit}` })));
                         const isRun = uses.every(({ rule }, index) => rule.nodes.length === 1 && (index === 0 || rule.prev() === uses[index - 1]?.rule));

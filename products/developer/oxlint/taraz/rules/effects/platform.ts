@@ -1,9 +1,7 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import type { ESTree, Fixer, SourceCode } from '@oxlint/plugins';
-import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
-import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Templates } from '#/ast/templates';
 import { Rule } from '#/rule';
@@ -38,21 +36,6 @@ const paths = (sourceCode: SourceCode, input: ESTree.Node): readonly ESTree.Node
         return parent?.type === 'MemberExpression' && parent.object === use ? paths(sourceCode, parent) : (args ?? []);
     });
 
-const converted = (sourceCode: SourceCode, option: ESTree.Node | undefined, seen: ReadonlySet<ESTree.Node> = new Set()): ESTree.Node | undefined => {
-    const source = Scopes.origin(sourceCode, option);
-    const call = source?.type === 'CallExpression' && !seen.has(source) ? source : undefined;
-    const [start, ...rest] = Pipes.steps(sourceCode, call);
-    const filtered = start !== undefined && rest.every((step) => step.type === 'CallExpression' && Members.is(sourceCode, step.callee, { Option: ['filter'] }));
-    const flat = call !== undefined && Members.is(sourceCode, call.callee, { Option: ['flatMap'] }) ? Pipes.applied(sourceCode, call.callee) : undefined;
-    const lifted = Scopes.origin(sourceCode, flat?.rest[0] ?? call?.callee);
-    const decoder = lifted?.type === 'CallExpression' && Members.is(sourceCode, lifted.callee, { Option: ['liftThrowable'] }) ? Scopes.builtin(sourceCode, lifted.arguments[0]) : undefined;
-    const subject = Scopes.origin(sourceCode, flat?.subject);
-    const wrapped = subject?.type === 'CallExpression' && Members.is(sourceCode, subject.callee, { Option: ['some', 'fromNullishOr', 'liftPredicate'] }) ? subject.arguments[0] : undefined;
-    const input = flat === undefined ? call?.arguments[0] : wrapped;
-    const file = decoder?.source === 'url' && decoder.name === 'fileURLToPath' ? input : undefined;
-    return filtered && call !== undefined ? converted(sourceCode, start, new Set([...seen, call])) : file;
-};
-
 const unchanged = (use: ESTree.Node): boolean => {
     const { parent } = use;
     return (
@@ -62,16 +45,6 @@ const unchanged = (use: ESTree.Node): boolean => {
         parent?.type === 'TSSatisfiesExpression' ||
         parent?.type === 'TSAsExpression'
     );
-};
-
-const sameInput = (sourceCode: SourceCode, left: ESTree.Node | undefined, right: ESTree.Node | undefined): boolean => {
-    const bound = left?.type === 'Identifier' ? Scopes.resolve(sourceCode, left) : undefined;
-    const key = Nodes.key(left);
-    return left !== undefined && bound !== undefined && right?.type === 'Identifier' && Scopes.resolve(sourceCode, right) === bound
-        ? Scopes.reads(bound)
-              .flatMap((read) => Scopes.uses(sourceCode, read))
-              .every((use) => use.range[0] <= left.range[0] || use.range[0] >= right.range[0] || unchanged(use))
-        : key !== undefined && left?.type === 'MemberExpression' && right?.type === 'MemberExpression' && key === Nodes.key(right) && sameInput(sourceCode, left.object, right.object);
 };
 
 const isModuleUrl = (sourceCode: SourceCode, node: ESTree.Node | undefined): boolean => node !== undefined && Templates.match(sourceCode, 'import.meta.url', node) !== undefined;
@@ -86,10 +59,7 @@ const fileUrl = (sourceCode: SourceCode, projection: ESTree.Node | undefined, lo
     const relative = local && isModuleUrl(sourceCode, base);
     const root = relative ? import.meta.url : Scopes.value(sourceCode, base)?.value;
     const url = typeof input === 'string' ? URL.parse(input, typeof root === 'string' ? root : undefined) : undefined;
-    const callback = args?.[0] !== undefined && input === undefined ? Nodes.closest(args[0], Nodes.isCallable) : undefined;
-    const owner = callback?.parent;
-    const map = owner?.type === 'CallExpression' && owner.arguments.at(-1) === callback && Members.is(sourceCode, owner.callee, { Option: ['map', 'flatMap', 'tap'] }) ? Pipes.applied(sourceCode, owner.callee) : undefined;
-    const file = (local && isModuleUrl(sourceCode, Scopes.origin(sourceCode, args?.[0]))) || (call?.source === 'url' && call.name === pathToFileURL.name) || url?.protocol === fileRoot.protocol || (map !== undefined && sameInput(sourceCode, converted(sourceCode, map.subject), args?.[0]));
+    const file = (local && isModuleUrl(sourceCode, Scopes.origin(sourceCode, args?.[0]))) || (call?.source === 'url' && call.name === pathToFileURL.name) || url?.protocol === fileRoot.protocol;
     const stable = file && address !== undefined && member !== undefined && Scopes.uses(sourceCode, address).every((use) => use.range[0] >= member.range[0] || unchanged(use));
     return stable ? address : undefined;
 };

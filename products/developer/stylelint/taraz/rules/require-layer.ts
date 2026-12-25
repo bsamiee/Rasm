@@ -1,4 +1,4 @@
-import { Array, Effect, Hash, HashSet, Option, Schema } from 'effect';
+import { Array, Effect, HashSet, Option, Schema } from 'effect';
 import { list } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
@@ -49,7 +49,7 @@ const requireLayer = LintRule.make(import.meta.url, {
                         };
                     return found('unordered', { ...Value.of(atRule).at({ start: 0, end: Value.of(atRule).source.length }), ...(fix && { fix }) }, layer);
                 }),
-            ...(options.noFragmentedLayers ? [...Map.groupBy(blocks, ({ steps }) => Hash.array(Array.lastNonEmpty(steps).segments)).values()] : []).flatMap((opened) =>
+            ...(options.noFragmentedLayers ? [...Map.groupBy(blocks, ({ steps }) => Array.lastNonEmpty(steps).label).values()] : []).flatMap((opened) =>
                 [...Map.groupBy(opened, ({ context }) => context).values()].flatMap((fragments) => {
                     const [first, ...others] = fragments;
                     const nodes = fragments.flatMap(({ atRule }) => atRule.nodes ?? []);
