@@ -18,6 +18,7 @@
         "./formats/adobe-swatches": "./formats/adobe-swatches.ts",
         "./formats/dtcg": "./formats/dtcg.ts",
         "./gradient": "./gradient.ts",
+        "./gradient-stops": "./gradient-stops.ts",
         "./icc/gamut-boundary": "./icc/gamut-boundary.ts",
         "./icc/profile": "./icc/profile.ts",
         "./icc/transform": "./icc/transform.ts",
