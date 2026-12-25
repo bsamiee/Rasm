@@ -5,7 +5,6 @@
     "type": "module",
     "dependencies": {
         "@rasm/illustrator": "workspace:*",
-        "@rasm/macos-automation": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "effect": "catalog:"
     },

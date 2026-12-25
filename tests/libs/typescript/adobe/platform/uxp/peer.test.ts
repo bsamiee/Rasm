@@ -13,7 +13,7 @@ it.effect('answers alert with undefined, confirm with false, and prompt with nul
             throw new Error(`host ${name}`);
         });
     });
-    return Effect.map(UxpHost.execute(new Containment({}, {}), UxpPeer.Evaluate.wrapBody("return Number(alert('saved') === undefined) + Number(confirm('replace?')) * 2 + Number(prompt('name', 'untitled') === null) * 4;", false)), (result) => assert.deepStrictEqual(result, Option.some(5)));
+    return Effect.map(UxpHost.execute(new Containment({}, {}), UxpPeer.wrapBody("return Number(alert('saved') === undefined) + Number(confirm('replace?')) * 2 + Number(prompt('name', 'untitled') === null) * 4;")), (result) => assert.deepStrictEqual(result, Option.some(5)));
 });
 
 it.each([
@@ -29,11 +29,4 @@ it('keys each peer apart by its application and plugin', () => {
         UxpPeer.listener().key,
     );
     assert.strictEqual(new Set(keys).size, keys.length);
-});
-
-it.each([
-    { body: '\n   \nconst title = "Plan";\nreturn title;', label: 'Run const title = "Plan";' },
-    { body: '\n \t', label: 'Run script' },
-])('labels a script by its first nonblank line: $label', ({ body, label }) => {
-    assert.strictEqual(UxpPeer.Evaluate.formatLabel(body), label);
 });

@@ -1659,6 +1659,9 @@ importers:
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../../graphics/iconography
+      '@rasm/macos-automation':
+        specifier: workspace:*
+        version: link:../../../macos/automation
       '@rasm/mcp':
         specifier: workspace:*
         version: link:../../../ai/mcp
@@ -3012,9 +3015,6 @@ importers:
       '@rasm/aftereffects':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/applications/aftereffects
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/macos/automation
       '@rasm/uxp':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/platform/uxp
@@ -3122,9 +3122,6 @@ importers:
       '@rasm/illustrator':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/applications/illustrator
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/macos/automation
       '@rasm/uxp':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/platform/uxp

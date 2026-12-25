@@ -6,10 +6,6 @@ import { Xml } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
 import { UxpManifest } from '#/manifest';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const LOCAL: Partial<Record<NodeJS.Platform, string>> = { darwin: '/Library/Application Support/Adobe' };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const PluginsInfo = Object.assign(
@@ -30,11 +26,14 @@ const installId = Schema.decodeEffect(
         Schema.makeFilter((id) => id !== '.' && id !== '..'),
     ),
 );
-const ADOBE: Partial<Record<NodeJS.Platform, (home: string) => Effect.Effect<string, Config.ConfigError, Path.Path>>> = {
-    darwin: (home) => Path.Path.useSync((path) => path.join(home, 'Library', 'Application Support', 'Adobe')),
-    win32: () => Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))),
+const FOLDERS: Partial<Record<NodeJS.Platform, { readonly machine: readonly string[]; readonly user: (home: string) => Effect.Effect<string, Config.ConfigError, Path.Path> }>> = {
+    darwin: { machine: ['/Library/Application Support/Adobe'], user: (home) => Path.Path.useSync((path) => path.join(home, 'Library', 'Application Support', 'Adobe')) },
+    win32: { machine: [], user: () => Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))) },
 };
-const adobeFolder = Effect.flatMap(Machine, (machine) => Effect.fromOption(Option.fromNullishOr(ADOBE[machine.platform]), () => new Cause.NoSuchElementError(`${machine.platform} holds no per-user Adobe folder, unlike ${Struct.keys(ADOBE).join(' and ')}`)).pipe(Effect.flatMap((folder) => folder(machine.home))));
+const folders = Effect.flatMap(Machine, ({ platform: system, home }) =>
+    Effect.fromOption(Option.fromNullishOr(FOLDERS[system]), () => new Cause.NoSuchElementError(`${system} holds no Adobe folder, unlike ${Struct.keys(FOLDERS).join(' and ')}`)).pipe(Effect.flatMap(({ machine, user }) => Effect.map(user(home), (own) => ({ machine, user: own })))),
+);
+const adobeFolder = Effect.map(folders, Struct.get('user'));
 const decodePluginsInfo = Schema.decodeEffect(PluginsInfo);
 const readRegistry = Effect.fnUntraced(function* (file: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -71,7 +70,7 @@ const UxpPackage = {
         const isPackageFolder = (folder: string) => folder.startsWith(prefix) && Result.isSuccess(SemVer.parse(folder.slice(prefix.length)));
         const registryPrefix = `$localPlugins/${path.basename(externalFolder)}/`;
         const readExternal = fs.readDirectoryEntries(externalFolder).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<FileSystem.DirectoryEntry>())));
-        const [registries, folders, legacy] = yield* Effect.all(
+        const [registries, external, legacy] = yield* Effect.all(
             [
                 Effect.forEach(
                     Struct.keys(UxpManifest.hosts).filter((app) => UxpManifest.hosts[app].pluginsInfo),
@@ -107,13 +106,13 @@ const UxpPackage = {
             ],
             { concurrency: 'unbounded' },
         );
-        const earlier = folders.flatMap(({ name: folder, type }) => (type === 'Directory' && folder !== folderName && isPackageFolder(folder) ? [path.join(externalFolder, folder)] : []));
+        const earlier = external.flatMap(({ name: folder, type }) => (type === 'Directory' && folder !== folderName && isPackageFolder(folder) ? [path.join(externalFolder, folder)] : []));
         return { target, registries: registries.flat(), earlier: [...earlier, ...Option.toArray(legacy)] };
     }),
     listInstalled: Effect.fnUntraced(function* (app: UxpManifest['host']['app']) {
         return yield* UxpManifest.hosts[app].pluginsInfo
-            ? Effect.all([Path.Path, Machine, adobeFolder]).pipe(
-                  Effect.flatMap(([path, machine, user]) => Effect.forEach([...Array.fromNullishOr(LOCAL[machine.platform]), user], (root) => readRegistry(path.join(root, ...PluginsInfo.file(app))), { concurrency: 'unbounded' })),
+            ? Effect.all([Path.Path, folders]).pipe(
+                  Effect.flatMap(([path, { machine, user }]) => Effect.forEach([...machine, user], (root) => readRegistry(path.join(root, ...PluginsInfo.file(app))), { concurrency: 'unbounded' })),
                   Effect.map(Array.flatMap(Struct.get('plugins'))),
               )
             : Effect.succeed(Array.empty<(typeof PluginsInfo.Type)['plugins'][number]>());

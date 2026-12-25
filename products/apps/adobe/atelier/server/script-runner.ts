@@ -15,7 +15,7 @@ import { SearchError } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Match, Option, Order, Path, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Match, Option, Order, Path, pipe, Record, Schema, Stream, String, Struct, SubscriptionRef } from 'effect';
 import { Base64 } from 'effect/encoding';
 import type { RpcGroup } from 'effect/rpc';
 import { Declarations } from '#/declarations';
@@ -34,7 +34,7 @@ type EvaluationPeer = Peer<RpcGroup.Rpcs<typeof UxpPeer.Evaluate>, UxpPeer>;
 type Route = Data.TaggedEnum<{ Linked: { readonly peer: EvaluationPeer }; Unlinked: object; Uxp: { readonly parameter: string; readonly script: typeof DoScriptEnvelope }; Acrobat: object; Script: { readonly around: Option.Option<string> } }>;
 
 const Route = Data.taggedEnum<Route>();
-const ResultJson = Schema.toCodecJson(UxpPeer.Evaluate.Result);
+const ResultJson = Schema.toCodecJson(UxpPeer.Evaluated);
 
 const decodeCompletion = Schema.decodeUnknownEffect(Completion.UriComponent);
 
@@ -79,7 +79,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
             }),
             onSome: (peer) => Effect.succeed(Route.Linked({ peer })),
         });
-        const body = UxpPeer.Evaluate.wrapBody(code, found._tag === 'Linked' || found._tag === 'Unlinked');
+        const body = UxpPeer.wrapBody(code, { awaits: found._tag === 'Linked' || found._tag === 'Unlinked' });
         const { program, engine, offset } = Match.value(found).pipe(
             Match.tags({
                 Uxp: ({ script }) => ({ program: body, engine: { targets: UxpManifest.engine }, offset: script.offset }),
@@ -91,7 +91,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
         );
         yield* declarations.check(row, program, bodyLine);
         const { code: lowered, map, origin } = yield* Effect.mapError(ExtendScript.lower(program, 'body.ts', engine), reline(bodyLine));
-        const label = UxpPeer.Evaluate.formatLabel(code);
+        const label = `Run ${Array.findFirst(String.linesIterator(code), String.hasNonWhitespace).pipe(Option.match({ onNone: () => 'script', onSome: String.trim }))}`;
         const execute = Effect.fnUntraced(function* (given: Record.ReadonlyRecord<string, Schema.Json>) {
             const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: given });
             const completion = yield* Effect.mapError(decodeCompletion(reply), ObjectModelError.refused(`${row.name} script reply`));

@@ -118,7 +118,7 @@ it.layer(layer)('UxpHost', (suite) => {
         'refuses evaluated code that is no body function, and restores the stack hook',
         Effect.fnUntraced(function* () {
             const original: unknown = Reflect.get(Error, 'prepareStackTrace');
-            const invalid = yield* Effect.flip(UxpHost.evaluate({}, '42').pipe(Effect.scoped));
+            const invalid = yield* Effect.flip(UxpHost.execute(new Containment({}, {}), '42'));
             assert.deepStrictEqual([invalid.reason, Reflect.get(Error, 'prepareStackTrace')], [{ _tag: 'Invalid' }, original]);
         }),
     );

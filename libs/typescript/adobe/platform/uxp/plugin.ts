@@ -1,14 +1,19 @@
+import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import type { PeerTools } from '@rasm/mcp/protocol/peer-tools';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
+import type { Specifier } from '@rasm/object-model/specifier';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import fs from 'adobe:fs';
-import uxp, { entrypoints } from 'adobe:uxp';
-import { Array, Cause, Clock, Context, Duration, Effect, Fiber, FiberMap, FiberSet, Function, flow, Layer, Logger, ManagedRuntime, Path, PlatformError, Predicate, Record, Schema, Scope, ScopedRef, Stream, Struct } from 'effect';
+import uxp, { entrypoints, type File } from 'adobe:uxp';
+import { Array, Cause, Clock, Context, Duration, Effect, Fiber, FiberMap, Layer, Logger, ManagedRuntime, Option, Path, PlatformError, Predicate, Record, Schema, Scope, ScopedRef, Semaphore, Stream, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient } from 'effect/http';
+import type { Rpc, RpcGroup } from 'effect/rpc';
 import { Socket } from 'effect/socket';
+import { glyphColor } from '#/glyph-color';
 import { UxpHost } from '#/host';
 import { UxpManifest } from '#/manifest';
-import { fill } from '#/manifest-theme';
+import { UxpPeer } from '#/peer';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,9 +21,10 @@ const MANIFEST = `plugin:/${UxpManifest.file}`;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type HostServices = UxpHost | Path.Path | Socket.WebSocketConstructor;
+type Services<S = never> = Layer.Success<typeof platform> | UxpPlugin | NoInfer<S>;
+type Described<R> = Parameters<typeof InterfaceDescription.serve<Error, R, Error, R>>[0];
 
-const host = Layer.mergeAll(
+const platform = Layer.mergeAll(
     Effect.map(Clock.Clock, (base) => {
         const nanos = { currentTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(base.currentTimeMillisUnsafe()), monotonicTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(performance.now()) };
         return { ...nanos, currentTimeMillisUnsafe: base.currentTimeMillisUnsafe.bind(base), currentTimeMillis: base.currentTimeMillis, sleep: base.sleep.bind(base), currentTimeNanos: Effect.sync(nanos.currentTimeNanosUnsafe), monotonicTimeNanos: Effect.sync(nanos.monotonicTimeNanosUnsafe) };
@@ -43,31 +49,67 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
         }),
     ).pipe(Stream.mapEffect((theme) => decodeTheme(theme)));
     static readonly serve = Effect.fnUntraced(
-        function* <R, E, F = never, P = never>({
-            layer,
-            connect,
-            commands = {},
-            panels = {},
-        }: {
-            readonly layer: Layer.Layer<R, E, HostServices | UxpPlugin>;
-            readonly connect?: (manifest: UxpPlugin['Service']) => Effect.Effect<never, P, HostServices | UxpPlugin | NoInfer<R>>;
-            readonly commands?: Record.ReadonlyRecord<string, Effect.Effect<void, F, HostServices | UxpPlugin | NoInfer<R>>>;
-            readonly panels?: Record.ReadonlyRecord<string, (root: HTMLElement, fork: <V, X>(work: Effect.Effect<V, X, HostServices | UxpPlugin | NoInfer<R>>) => void) => Effect.Effect<void, F, Scope.Scope | HostServices | UxpPlugin | NoInfer<R>>>;
-        }) {
-            type Services = HostServices | UxpPlugin | R;
-            const [manifest, hostEntrypoints, hostServices] = yield* Effect.all([UxpPlugin.make, decodeEntrypoints(entrypoints), Effect.context<HostServices>().pipe(Effect.map(Context.pick(UxpHost, Path.Path, Socket.WebSocketConstructor, Clock.Clock, Logger.LogToStderr)))]);
+        function* <I, A, E, S = never, EL = never, F = never>(
+            application: Context.Key<I, A> & {
+                readonly make: Effect.Effect<A, E, Services | Scope.Scope>;
+                readonly application?: Effect.Effect<UxpPeer['application'], Error, Services<I | S>>;
+                readonly execute?: (code: string, label: string) => Effect.Effect<Option.Option<Schema.Json>, Error, Services<I | S>>;
+                readonly render?: (target: Specifier, file: File) => Effect.Effect<void, Error, Services<I | S>>;
+                readonly events?: Stream.Stream<typeof UxpPeer.Event.Type, Error, Services<I | S>>;
+                readonly suppressDialogs?: Effect.Effect<unknown, ObjectModelError, Scope.Scope | Services<I | S>>;
+                readonly interface?: Described<Services<I | S>>;
+            },
+            {
+                layer,
+                interface: source = application.interface,
+                tools,
+                commands = {},
+                panels = {},
+            }: {
+                readonly layer?: Layer.Layer<S, EL, I | Services>;
+                readonly interface?: Described<Services<I | S>> | undefined;
+                readonly tools?: readonly [typeof PeerTools.Rpcs, Layer.Layer<Rpc.ToHandler<RpcGroup.Rpcs<typeof PeerTools.Rpcs>>, Error, Services<I | S>>];
+                readonly commands?: Record.ReadonlyRecord<string, Effect.Effect<void, F, Services<I | S>>>;
+                readonly panels?: Record.ReadonlyRecord<string, (root: HTMLElement, exclusive: Effect.Effect<void, ObjectModelError, Scope.Scope>) => Effect.Effect<void, F, Scope.Scope | Services<I | S>>>;
+            } = {},
+        ) {
+            const [manifest, hostEntrypoints, hostServices, permit] = yield* Effect.all([UxpPlugin.make, decodeEntrypoints(entrypoints), Effect.context<Layer.Success<typeof platform>>().pipe(Effect.map(Context.pick(UxpHost, Path.Path, Socket.WebSocketConstructor, Clock.Clock, Logger.LogToStderr))), Semaphore.make(1)]);
+            const { execute, render, events = Stream.empty, suppressDialogs = Effect.void } = application;
+            const exclusive = Semaphore.takeScoped(permit, 1).pipe(Effect.andThen(suppressDialogs), Effect.asVoid);
+            const described = UndefinedOr.map(source, (stated) => InterfaceDescription.serve(stated));
+            const linked = Option.match(UxpManifest.endpoint(manifest), {
+                onNone: () => Effect.void,
+                onSome: (endpoint) =>
+                    UxpPeer.connect({
+                        endpoint,
+                        plugin: manifest.id,
+                        application: application.application ?? UxpHost.application,
+                        exclusive,
+                        events: Stream.merge(events, described?.pointer ?? Stream.empty),
+                        protocol: [
+                            ...Array.map(Array.fromNullishOr(execute), (run) => [UxpPeer.Evaluate, UxpPeer.Evaluate.toLayer({ evaluate: ({ code, label }) => Effect.map(run(code, label), (result) => ({ result })) })] as const),
+                            ...Array.map(Array.fromNullishOr(render), (write) => [UxpPeer.Render, UxpPeer.Render.toLayer({ render: ({ target }) => UxpHost.renderFile((file) => write(target, file)) })] as const),
+                            ...Array.map(Array.fromNullishOr(described), ({ handlers }) => [InterfaceDescription.Rpcs, handlers] as const),
+                            ...Array.fromNullishOr(tools),
+                        ],
+                    }),
+            });
             const startup = Layer.effectDiscard(
                 Effect.gen(function* () {
                     yield* Stream.runForEach(Stream.fromEventListener<PromiseRejectionEvent>(globalThis, 'unhandledrejection'), ({ reason }) => Effect.logError('unhandled rejection', Cause.die(reason))).pipe(Effect.forkScoped);
-                    yield* connect === undefined ? Effect.void : connect(manifest).pipe(logFailure, Effect.forkScoped);
+                    yield* linked.pipe(logFailure, Effect.forkScoped);
                 }),
             );
-            const services = startup.pipe(Layer.provideMerge(layer), Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]), Layer.provideMerge(Layer.succeedContext(hostServices)));
+            const services = startup.pipe(
+                Layer.provideMerge(Layer.provideMerge(Layer.mergeAll(Layer.empty, ...Array.fromNullishOr(layer)), Layer.effect(application, application.make))),
+                Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]),
+                Layer.provideMerge(Layer.succeedContext(hostServices)),
+            );
             const runtime = yield* Effect.acquireRelease(
                 Effect.sync(() => ManagedRuntime.make(services)),
                 Struct.get('disposeEffect'),
             );
-            const runPanel = <X>(effect: Effect.Effect<unknown, X, Services>): Promise<void> => runtime.runPromise(effect.pipe(logFailure, Effect.asVoid));
+            const runPanel = <X>(effect: Effect.Effect<unknown, X, Services<I | S>>): Promise<void> => runtime.runPromise(effect.pipe(logFailure, Effect.asVoid));
             const [commandHandlers, panelHandlers] = yield* Effect.all([
                 Effect.map(FiberMap.make<string, unknown, F>(), (running) => Record.map(commands, (command, id) => ({ run: () => runtime.runPromise(FiberMap.run(running, id, logFailure(command)).pipe(Effect.flatMap(Fiber.join))), cancel: () => runtime.runPromise(FiberMap.remove(running, id)) }))),
                 Effect.all(
@@ -82,9 +124,12 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
                                             ScopedRef.set(
                                                 slot,
                                                 Effect.gen(function* () {
-                                                    const runFork = yield* FiberSet.makeRuntime<Services, unknown, never>();
-                                                    yield* Stream.runForEach(UxpPlugin.theme, (theme) => Effect.try({ try: () => Object.assign(element.style, { color: fill(manifest.host.app, theme).toHex() }), catch: ObjectModelError.refused('panel theme') })).pipe(logFailure, Effect.forkScoped);
-                                                    return yield* body(element, flow(logFailure, Effect.ignoreCause, runFork, Function.constVoid));
+                                                    const context = yield* Effect.context<Services<I | S>>();
+                                                    yield* Stream.runForEach(UxpPlugin.theme, (theme) => Effect.try({ try: () => Object.assign(element.style, { color: glyphColor(manifest.host.app, theme).toHex() }), catch: ObjectModelError.refused('panel theme') })).pipe(logFailure, Effect.forkScoped);
+                                                    return yield* body(
+                                                        element,
+                                                        Effect.updateContext(exclusive, (scope: Context.Context<Scope.Scope>) => Context.merge(context, scope)),
+                                                    );
                                                 }).pipe(logFailure, Effect.forkScoped, Effect.asVoid),
                                             ),
                                         ),
@@ -101,7 +146,7 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
         },
         Effect.scoped,
         logFailure,
-        Effect.provide(host),
+        Effect.provide(platform),
     );
 }
 
