@@ -63,8 +63,10 @@ struct ShortcutTests {
         expectNoDifference(queue.drain(), [])
     }
 
-    @Test(.timeLimit(.minutes(1))) @MainActor func eventsOfNoHotKeyEnd() async throws {
-        expectNoDifference(await Array(try GlobalHotKey.events(for: [])), [])
+    @Test(.timeLimit(.minutes(1))) func eventsOfNoHotKeyEnd() async throws {
+        var events = try await GlobalHotKey.events(for: []).makeAsyncIterator()
+        let first = await events.next(isolation: #isolation)
+        expectNoDifference(first, nil)
     }
 
     @Test @MainActor func hotKeysStaySuspendedUntilEverySuspensionEnds() {
