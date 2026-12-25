@@ -10,7 +10,7 @@ import process, { platform } from 'node:process';
 import { Writable } from 'node:stream';
 import { workspaceRoot } from '@nx/devkit';
 import { resetWorkspaceContext } from '@nx/devkit/internal';
-import { Array, Console, DateTime, Effect, Predicate, Record, UndefinedOr } from 'effect';
+import { Array, Console, DateTime, Duration, Effect, Predicate, Record, UndefinedOr } from 'effect';
 import { aroundEach, inject, vi } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -18,6 +18,7 @@ import { aroundEach, inject, vi } from 'vitest';
 const CHECKOUT = workspaceRoot;
 const HOME = homedir();
 const TEMP = tmpdir();
+const LIMIT = Duration.toMillis('2 minutes');
 const LAUNCHER = /^(?:BOATPARTY_HAND_BACK|CALLER_PLATFORM|CI|FORCE_COLOR|GITHUB_ACTIONS|INIT_CWD|NODE_PATH|NO_COLOR|PNPM_PACKAGE_NAME|VIRTUAL_ENV|(?:NX|npm|pnpm_config)_.*)$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -122,6 +123,8 @@ Object.assign(vi, {
         return vi;
     },
 });
+
+vi.setConfig({ testTimeout: LIMIT, hookTimeout: LIMIT });
 
 aroundEach(async (attempt, { onTestFailed, task }) => {
     const turn = UndefinedOr.map(inject('nxTools'), ({ turns }) => connect(turns));

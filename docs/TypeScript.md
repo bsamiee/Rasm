@@ -184,6 +184,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - Cases that spy on a global (`console`, `fetch`, `process.platform`) or ask Nx for affected tasks stay sequential, as one process holds that state
 - `workspace.printed` holds what `execute` and `batch` of a case printed, child processes included, and a failing case shows it
 - `shareTools()` as `setup` of an Nx package keeps one NuGet and uv store for a run, and `shareTools.dotnet` adds a compiler server
+- Nx cases have 2 minutes in place of the shared 30 seconds, as a full run leaves each a part of the machine and the limit only ends a hang
 - Runs with `shareTools` start as many cases at once as Vitest has workers, across all their files
 
 [ADOBE]:
