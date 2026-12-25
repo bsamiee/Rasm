@@ -18,6 +18,8 @@ struct BackgroundRenderSnapshot<State: Equatable & Sendable>: Sendable {
     let renderActivity: RenderActivity
     let configuration: MetalSurfaceConfiguration
     let visibleExtent: CGSize?
+    let drawnExtent: CGSize
+    let pixels: PixelContract
     let prepared: (renderer: Renderer, library: PipelineLibrary?)?
     let nominalInterval: TimeInterval?
     let observePresentation: (@Sendable (State, any CAMetalDrawable, SurfaceAttempt) -> Void)?
@@ -122,7 +124,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
             current.snapshot = snapshot
             current.pacing = previous.configuration.pacing == snapshot.configuration.pacing ? current.pacing : FramePacing(limits: snapshot.configuration.pacing)
             snapshot.nominalInterval.map { interval in current.pacing.target(interval) }
-            let targetChanged = invalidatingPresentation || previous.visibleExtent != snapshot.visibleExtent
+            let targetChanged = invalidatingPresentation || (previous.visibleExtent, previous.drawnExtent) != (snapshot.visibleExtent, snapshot.drawnExtent)
             current.clock = targetChanged || snapshot.budget.isPaused ? current.clock.paused : current.clock
             switch (targetChanged || !snapshot.isActive, invalidatingFrame) {
             case (true, _): current.advanceGeneration()
@@ -194,8 +196,9 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
                         try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget, session)
                     }
                 case (.passes(let bundle, let make), let renderer?):
-                    let target = renderer.frame(for: tick.drawable.texture, at: context.time, on: frameRing)
-                    let passes = try make(target, active.state, context, active.budget)
+                    let target = try tick.frame(at: context.time, drawing: active.drawnExtent, by: renderer, on: frameRing, upscaling: active.pixels.upscaling)
+                    let made = try make(target.frame, active.state, context, active.budget)
+                    let passes = made.isEmpty ? [] : made + target.finish
                     switch (passes.isEmpty, active.configuration.emptyFrame) {
                     case (true, .skip):
                         lifecycle.withLock { current in (current.encoding === attempt ? attempt : nil).map { current.demand.accept($0) } }

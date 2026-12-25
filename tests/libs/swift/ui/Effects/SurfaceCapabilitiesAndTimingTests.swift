@@ -67,6 +67,13 @@ struct SurfaceCapabilitiesAndTimingTests {
         expectNoDifference(configuration.resolvedFrameLatency(for: cadence).rawValue, frames)
     }
 
+    @Test(
+        arguments: [(.display, .balanced, .resize, 0.75), (.display, .balanced, .center, 1), (.demand, .balanced, .resize, 1), (.display, EffectBudget(sampleScale: 0.1), .resize, 0.5)]
+            as [(EffectPass.Cadence, EffectBudget, CALayerContentsGravity, Double)]) func onlyAMovingSurfaceThatCoreAnimationScalesDrawsFewerPixels(
+            _ cadence: EffectPass.Cadence, _ budget: EffectBudget, _ gravity: CALayerContentsGravity, _ share: Double
+        )
+    { expectNoDifference(MetalSurfaceConfiguration(contentsGravity: gravity).resolution(for: cadence, budget: budget), share) }
+
     @Test func surfaceRenderClockClampsHitchesAndToleratesBeatJitter() {
         let configuration = MetalSurfaceConfiguration(minimumPresentationInterval: 1.0 / 30.0, maximumFrameDelta: 0.1)
         let interval = 1.0 / 30.0

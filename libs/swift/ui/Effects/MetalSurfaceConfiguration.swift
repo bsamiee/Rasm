@@ -2,6 +2,7 @@ public import Foundation
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+internal import MetalFX
 @unsafe @preconcurrency public import QuartzCore
 public import Rendering
 
@@ -23,6 +24,11 @@ public import Rendering
         case twoFrames = 2
     }
 
+    public enum Upscaling: Equatable, Hashable, Sendable {
+        case compositor
+        case spatial
+    }
+
     public var label: String = "Effects.MetalSurface"
     public var pixels: PixelContract = .edr
     public var preferredFrameRateRange: CAFrameRateRange = .default
@@ -37,10 +43,14 @@ public import Rendering
     public var contentsGravity: CALayerContentsGravity = .resize
     public var emptyFrame: EmptyFrame = .skip
     public var hiddenRetention: Duration? = .seconds(10)
+    public var minimumResolution: Double = 0.5
+    public var upscaling: Upscaling = .compositor
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 
     func resolvedFrameLatency(for cadence: EffectPass.Cadence) -> FrameLatency { frameLatency ?? (cadence == .display && !presentsWithTransaction ? .twoFrames : .oneFrame) }
+
+    func resolution(for cadence: EffectPass.Cadence, budget: EffectBudget) -> Double { cadence == .display && contentsGravity == .resize ? min(1, max(minimumResolution, budget.sampleScale)) : 1 }
 
     func resolvedFrameRateRange(renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
         let range = preferredFrameRateRange
@@ -58,3 +68,7 @@ public import Rendering
         return self
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension PixelContract { var upscaling: MTLFXSpatialScalerColorProcessingMode { dynamicRange.isExtended ? .hdr : drawableColorSpace == drawableColorSpace.linear ? .linear : .perceptual } }

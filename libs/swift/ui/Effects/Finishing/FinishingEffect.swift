@@ -174,9 +174,9 @@ public struct FinishingDeband: Equatable, Sendable {
         self.dither = dither.isFinite ? max(0, dither) : 0
     }
 
-    fileprivate func draw(in size: CGSize, budget: EffectBudget) -> EffectDraw {
+    fileprivate func draw(in size: CGSize) -> EffectDraw {
         let side = Float(max(1, min(size.width, size.height)))
-        let record = DebandRecord(radius: min(radius * side * Float(budget.sampleScale), Float(max(size.width, size.height))), threshold: threshold, dither: dither)
+        let record = DebandRecord(radius: min(radius * side, Float(max(size.width, size.height))), threshold: threshold, dither: dither)
         return EffectDraw(FinishingFunction.deband, record, reach: CGSize(width: CGFloat(record.radius), height: CGFloat(record.radius)))
     }
 }
@@ -255,7 +255,7 @@ public enum FinishingEffect: DrawnEffect {
         switch self {
         case .gainMap(let image, let map, let displayHeadroom): map.draw(displayHeadroom: displayHeadroom, image: image)
         case .lightLeak(let leak): leak.draw(context: context)
-        case .deband(let settings): settings.draw(in: size, budget: budget)
+        case .deband(let settings): settings.draw(in: size)
         case .edgeAntialias(let settings, let protection):
             settings.draw(function: protection == nil ? .edgeAntialias : .protectedEdgeAntialias, protection: protection, context: context, budget: budget)
         case .lineEngraving(let settings, let relief): settings.draw(function: relief?.function ?? .engraving, relief: relief?.map, context: context)

@@ -98,7 +98,7 @@ public enum BlurEffect: DrawnEffect {
     public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         switch self {
         case .dualKawase(let radius, let karis, let passes, let edge):
-            let reach = Self.reach(radius, budget)
+            let reach = Self.reach(radius)
             let octaves = 1 + log2(max(1, reach / Float(context.pixelLength))).rounded(.up)
             let record = KawaseBlurRecord(radius: reach, stages: min(Float(Self.kawasePassCount(passes, budget: budget)), octaves), karis: karis ? 1 : 0, edge: edge)
             return EffectDraw(BlurFunction.kawase, record, reach: Self.square(record.radius))
@@ -121,7 +121,7 @@ public enum BlurEffect: DrawnEffect {
 
     private static func field(_ radius: Varying, along axis: GaussianAxis, edge: BlurEdge, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let record = FieldBlurRecord(
-            radius: radius.record(at: context.time, scale: budget.sampleScale), direction: SIMD2(axis.direction), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
+            radius: radius.record(at: context.time), direction: SIMD2(axis.direction), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
         return EffectDraw(BlurFunction.field, record, images: [radius.follows?.picture?.image], reach: axis.reach(abs(record.radius.value)))
     }
 
@@ -129,32 +129,27 @@ public enum BlurEffect: DrawnEffect {
 
     // --- [RECORDS]
 
-    internal static func reach(_ radius: CGFloat, _ budget: EffectBudget) -> Float {
-        let points = Float(radius * budget.sampleScale)
-        return points.isFinite ? max(0, points) : 0
-    }
+    internal static func reach(_ radius: CGFloat) -> Float { Float(radius).isFinite ? max(0, Float(radius)) : 0 }
 
     internal static func gaussianRecord(radius: CGFloat, sigma: CGFloat?, axis: GaussianAxis, edge: BlurEdge, budget: EffectBudget) -> GaussianBlurRecord {
-        GaussianBlurRecord(
-            direction: SIMD2(axis.direction), radius: reach(radius, budget), sigma: Float(max(0.1, sigma ?? max(radius * 0.42, 0.5)) * budget.sampleScale), taps: Float(max(1, budget.maxBlurTaps)),
-            edge: edge)
+        GaussianBlurRecord(direction: SIMD2(axis.direction), radius: reach(radius), sigma: Float(max(0.1, sigma ?? max(radius * 0.42, 0.5))), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
     }
 
     internal static func backdrop(radius: CGFloat, saturation: CGFloat, falloff: CGFloat, brightness: CGFloat, budget: EffectBudget) -> BackdropBlurRecord {
         let gain = Float(brightness)
         return BackdropBlurRecord(
-            radius: reach(radius, budget), saturation: saturation.isFinite ? Float(max(0, saturation)) : 1, brightness: gain.isFinite ? max(0, gain) : 1, falloff: Float(min(max(falloff, 0.1), 1)),
+            radius: reach(radius), saturation: saturation.isFinite ? Float(max(0, saturation)) : 1, brightness: gain.isFinite ? max(0, gain) : 1, falloff: Float(min(max(falloff, 0.1), 1)),
             taps: Float(max(1, budget.maxBlurTaps)))
     }
 
     internal static func directional(mode: Smear, strength: CGFloat, angle: Angle, center: UnitPoint, taper: CGFloat, edge: BlurEdge, budget: EffectBudget) -> DirectionalBlurRecord {
         DirectionalBlurRecord(
-            center: SIMD2(Float(center.x), Float(center.y)), radius: reach(strength, budget), angle: Float(angle.radians), taper: Float(min(max(0, taper), 1)), smear: mode,
+            center: SIMD2(Float(center.x), Float(center.y)), radius: reach(strength), angle: Float(angle.radians), taper: Float(min(max(0, taper), 1)), smear: mode,
             taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
     }
 
     internal static func spectral(spread: CGFloat, angle: Angle, edge: BlurEdge, budget: EffectBudget) -> SpectralBlurRecord {
-        SpectralBlurRecord(axis: reach(spread, budget) * SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
+        SpectralBlurRecord(axis: reach(spread) * SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), taps: Float(max(1, budget.maxBlurTaps)), edge: edge)
     }
 
     internal static func kawasePassCount(_ passes: Int, budget: EffectBudget) -> Int { min(max(1, passes), max(1, budget.maxBlurTaps / 2)) }

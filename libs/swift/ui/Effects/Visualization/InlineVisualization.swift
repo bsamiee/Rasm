@@ -133,7 +133,7 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let (distance, radius, grain, softness) = budget.sampleScale == 1 && !budget.prefersTransitionCrossfade ? profile.controls : Profile.fade.controls
+        let (distance, radius, grain, softness) = budget.prefersTransitionCrossfade ? Profile.fade.controls : profile.controls
         let reach = CGFloat(abs(distance) + radius)
         let offsets = lines.map(\.glyphs.count).reductions(0, +)
         let rows = zip(lines, offsets.adjacentPairs()).flatMap { line, offset in [line.span.lowerBound, line.span.upperBound, Float(offset.0), Float(offset.1)] }

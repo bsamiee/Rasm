@@ -158,7 +158,6 @@ public enum MediaEffect: DrawnEffect {
     // --- [DRAWING]
 
     public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-        let scale = Float(budget.sampleScale)
         let shortSide = Float(max(1, min(size.width, size.height)))
         let pixel = Float(context.pixelLength)
         let pixels = shortSide / pixel
@@ -235,7 +234,7 @@ public enum MediaEffect: DrawnEffect {
                 level: SIMD2(level, level * 0.35), length: max(1, 3 * pixels / 1080), link: Self.unit(noiseLink), lines: lines,
                 seed: .init(seed: Int32(bitPattern: seed), period: tick, stream: SeedStream.videoNoise.rawValue))
             let record = TapeStaticRecord(
-                density: density, snow: snowy, noise: interference, tracking: Float(max(0, tracking)), bleed: Float(max(0, chromaBleed)) * shortSide / 1080 * scale, headSwitch: Self.unit(headSwitch),
+                density: density, snow: snowy, noise: interference, tracking: Float(max(0, tracking)), bleed: Float(max(0, chromaBleed)) * shortSide / 1080, headSwitch: Self.unit(headSwitch),
                 weave: Float(sin(time * 7)) * pixel * 0.4)
             return EffectDraw(
                 MediaFunction.tape, record, images: [snowDensity.follows?.picture?.image],
@@ -246,7 +245,7 @@ public enum MediaEffect: DrawnEffect {
             var blocks = scatter.record(at: time, stream: .glitch)
             blocks.elements.seed.period = period(rate)
             let record = BlockGlitchRecord(
-                blocks: blocks, aspect: Float(max(aspect, 0.125)), displacement: Float(abs(displacement)) * shortSide / 1080 * scale, split: split, corruption: Self.unit(corruption),
+                blocks: blocks, aspect: Float(max(aspect, 0.125)), displacement: Float(abs(displacement)) * shortSide / 1080, split: split, corruption: Self.unit(corruption),
                 stops: Float(max(0, stops)))
             let reach = record.displacement * max(1, abs(split.x), abs(split.y))
             return EffectDraw(MediaFunction.glitch, record, images: scatter.pictures, reach: CGSize(width: CGFloat(reach), height: 0))

@@ -88,10 +88,19 @@ struct EffectsOracleTests {
 
     // --- [BLURS]
 
-    @Test(arguments: [(8, nil, 1), (20, nil, 0.5), (12, 4, 1), (3, 9, 1)] as [(CGFloat, CGFloat?, Double)]) func aGaussianIsAsWideInAViewAsInATexture(
-        _ radius: CGFloat, _ sigma: CGFloat?, _ sampleScale: Double
-    ) {
-        let budget = EffectBudget(sampleScale: sampleScale)
+    @Test(
+        arguments: [
+            BlurEffect.gaussian(), BlurEffect.backdrop(), OpticsEffect.velocityMotionBlur(), LightingEffect.layerStylesSDF(.init(stroke: .init(width: 4))), FinishingEffect.deband(FinishingDeband()),
+            MediaEffect.blockGlitch()
+        ] as [any DrawnEffect]) func anEffectKeepsItsLengthsOnBattery(_ effect: any DrawnEffect)
+    {
+        let size = CGSize(width: 100, height: 100)
+        let records = [1, 0.5].map { share in effect.draw(in: size, context: .idle, budget: EffectBudget(sampleScale: share)).record }
+        expectNoDifference(records[0], records[1])
+    }
+
+    @Test(arguments: [(8, nil), (20, nil), (12, 4), (3, 9)] as [(CGFloat, CGFloat?)]) func aGaussianIsAsWideInAViewAsInATexture(_ radius: CGFloat, _ sigma: CGFloat?) {
+        let budget = EffectBudget.full
         let blur = BlurEffect.gaussian(radius: radius, sigma: sigma)
         let size = CGSize(width: 100, height: 100)
         let drawn = unsafe blur.draw(in: size, context: .idle, budget: budget).record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: GaussianBlurRecord.self) }

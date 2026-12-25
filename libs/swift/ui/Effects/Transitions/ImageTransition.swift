@@ -331,7 +331,7 @@ public enum ImageTransition: Equatable, Sendable {
                     overlap: transitionProgress(overlap), pixelLength: Float(context.pixelLength), shadowFeather: Float(max(0, feather))), reach: extent)
         case .displaceCrossfade(let displacement, let strength, let angle):
             {
-                let shift = max(0, strength) * budget.sampleScale
+                let shift = max(0, strength)
                 let (kind, grid, frequency, seed, blur): (TransitionDisplacement, TransitionFieldGrid?, CGFloat, UInt32, CGFloat) =
                     switch displacement {
                     case .noise(let frequency, let seed): (.noise, nil, max(0.01, frequency), seed, 0)
@@ -435,7 +435,7 @@ public enum RenderedImageTransition: Sendable {
         case _ where budget.prefersTransitionCrossfade:
             try ImageTransition.linearCrossfade().encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, context: context, budget: budget)
         case .bokehDissolve(let aperture, let radius, let highlightGain, let taps, let seed):
-            let reach = max(0, radius) * budget.sampleScale * max(0, sin(CGFloat(p) * .pi))
+            let reach = max(0, radius) * max(0, sin(CGFloat(p) * .pi))
             let texels = (2 * ceil(reach / aperture.squeeze) + 1) * (2 * ceil(reach) + 1)
             let samples = UInt32(min(CGFloat(min(max(1, taps), 256)), texels))
             let footprint = reach / (sqrt(CGFloat(samples)) * min(1, aperture.squeeze))
@@ -448,7 +448,7 @@ public enum RenderedImageTransition: Sendable {
             try encodePaired(record, frame: frame, from: source, to: destination, into: output, graph: &graph, maps: (forward, backward, confidence))
         case .depthPush(let fromDepth, let toDepth, let direction, let strength, let steps):
             let samples = min(64, max(4, Int(Double(min(64, max(4, steps))) * budget.sampleScale)))
-            let record = DepthPush(distance: Float(max(0, strength) * budget.sampleScale), angle: Float(direction.radians), steps: UInt32(samples))
+            let record = DepthPush(distance: Float(max(0, strength)), angle: Float(direction.radians), steps: UInt32(samples))
             try encodePaired(record, frame: frame, from: source, to: destination, into: output, graph: &graph, maps: (fromDepth, toDepth, nil))
         case .shardBreak(let prepared): try prepared.encode(from: source, to: destination, into: output, frame: frame, context: context, graph: &graph)
         }

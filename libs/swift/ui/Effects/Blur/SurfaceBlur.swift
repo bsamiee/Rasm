@@ -220,7 +220,7 @@ extension BlurEffect {
         switch self {
         case _ where !active: return SurfaceBlurRecipe(passes: .copy)
         case .progressive(let number, let edge):
-            let radius = number.record(at: context.time, scale: budget.sampleScale)
+            let radius = number.record(at: context.time)
             let (reach, coverage) = (abs(radius.value), radius.coverage)
             try RenderingError.require(reach < 0.25 || number.follows?.picture == nil || raster != nil, .parameters)
             let stage = SurfaceBlurStage(.field, FieldBlurRecord(radius: radius, direction: .zero, taps: taps, edge: edge))
@@ -240,10 +240,10 @@ extension BlurEffect {
                 passes: record.radius < 0.25 ? .copy : .single(.init(.directional, record)), scalars: [record.radius, record.center.x, record.center.y, record.angle, record.taper])
         case .spectralRainbow(let spread, let angle, let edge):
             let record = Self.spectral(spread: spread, angle: angle, edge: edge, budget: budget)
-            return SurfaceBlurRecipe(passes: Self.reach(spread, budget) < 0.1 ? .copy : .single(.init(.spectral, record)), scalars: [record.axis.x, record.axis.y])
+            return SurfaceBlurRecipe(passes: Self.reach(spread) < 0.1 ? .copy : .single(.init(.spectral, record)), scalars: [record.axis.x, record.axis.y])
         case .gaussian(let radius, let sigma, let axis, let edge):
             let records = axis.spatialOrder.map { axis in Self.gaussianRecord(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget) }
-            let reach = Self.reach(radius, budget)
+            let reach = Self.reach(radius)
             let passes: SurfaceBlurRecipe.Passes =
                 switch records.first {
                 case _ where reach < 0.25: .copy
@@ -253,7 +253,7 @@ extension BlurEffect {
                 }
             return SurfaceBlurRecipe(passes: passes, scalars: [reach] + records.map(\.sigma))
         case .dualKawase(let radius, let karis, let passes, let edge):
-            let reach = Self.reach(radius, budget)
+            let reach = Self.reach(radius)
             return SurfaceBlurRecipe(passes: reach < 0.25 ? .copy : .kawase(radius: reach, passes: Self.kawasePassCount(passes, budget: budget), karis: karis), scalars: [reach], edge: edge)
         }
     }

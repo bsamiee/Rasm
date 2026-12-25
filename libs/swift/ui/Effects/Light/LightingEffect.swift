@@ -140,7 +140,7 @@ public enum LightingEffect: DrawnEffect {
             ]
         }
 
-        fileprivate func record(scale: Double, taps: Int = 0) -> LayerStylesRecord {
+        fileprivate func record(scale: Double = 1, taps: Int = 0) -> LayerStylesRecord {
             let flags: LayerEffectFlags = [
                 shadow == nil ? [] : .dropShadow, inset == nil || insetMode == .satin ? [] : .innerShadow, inset == nil || insetMode == .shadow ? [] : .satin, outerGlow == nil ? [] : .outerGlow,
                 innerGlow == nil ? [] : .innerGlow, stroke == nil ? [] : .stroke, bevel == nil ? [] : .bevel
@@ -252,19 +252,18 @@ public enum LightingEffect: DrawnEffect {
     // --- [DRAWING]
 
     public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-        let scale = Float(budget.sampleScale)
         let shortSide = Float(max(1, min(size.width, size.height)))
         let square: (Float) -> CGSize = { side in CGSize(width: CGFloat(side), height: CGFloat(side)) }
         switch self {
         case .bloom(let threshold, let intensity, let radius, let knee, let tint, let falloff, let core, let coverage):
             let record = BloomRecord(
-                source: Self.source(threshold.map { Float(exp2($0)) } ?? 0, knee: Float(knee), coverage: coverage, context: context), radius: max(Float(radius) * shortSide * scale, 0),
+                source: Self.source(threshold.map { Float(exp2($0)) } ?? 0, knee: Float(knee), coverage: coverage, context: context), radius: max(Float(radius) * shortSide, 0),
                 intensity: Float(max(0, intensity)), taps: Float(budget.maxBlurTaps + 4), falloff: Float(min(max(0, falloff), 8)), core: Float(max(core, 0)))
             return EffectDraw(LightFunction.bloom, record, colors: [context.resolveColor(tint, fallback: \.primaryInk)], images: [coverage.picture?.image], reach: square(record.radius))
         case .halation(let radius, let strength, let threshold, let knee, let layers, let tint, let coverage):
             let shares = pointwiseMin(pointwiseMax(layers, .zero), SIMD3(repeating: 1))
             let record = HalationRecord(
-                source: Self.source(threshold, knee: knee, coverage: coverage, context: context), layers: SIMD4(shares.x, shares.y, shares.z, 0), radius: max(Float(radius) * shortSide * scale, 0),
+                source: Self.source(threshold, knee: knee, coverage: coverage, context: context), layers: SIMD4(shares.x, shares.y, shares.z, 0), radius: max(Float(radius) * shortSide, 0),
                 strength: Float(max(0, strength)), taps: Float(budget.maxBlurTaps + 4))
             return EffectDraw(LightFunction.halation, record, colors: [context.resolveRGBA(tint)], images: [coverage.picture?.image], reach: square(record.radius * max(shares.x, shares.y, shares.z)))
         case .lensFlare(
@@ -289,10 +288,10 @@ public enum LightingEffect: DrawnEffect {
             let reach = CGSize(width: size.width * max(abs(origin.x), abs(1 - origin.x)) * span, height: size.height * max(abs(origin.y), abs(1 - origin.y)) * span)
             return EffectDraw(LightFunction.godRays, record, colors: [context.resolveColor(tint, fallback: \.primaryInk)], images: [coverage.picture?.image], reach: reach)
         case .rimLight(let width, let angle, let intensity, let color):
-            let record = RimLightRecord(facing: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), width: max(Float(min(max(width, 1), 16)) * scale, 1), intensity: Float(max(0, intensity)))
+            let record = RimLightRecord(facing: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), width: Float(min(max(width, 1), 16)), intensity: Float(max(0, intensity)))
             return EffectDraw(LightFunction.rimLight, record, colors: [context.resolveColor(color, fallback: \.primaryInk)], reach: square(record.width))
         case .layerStylesSDF(let styles):
-            let record = styles.record(scale: budget.sampleScale, taps: budget.maxBlurTaps)
+            let record = styles.record(taps: budget.maxBlurTaps)
             let radius = max(record.outerGlowRadius, record.innerGlowRadius, record.strokeWidth, record.bevelDepth)
             let shadow = pointwiseMax(record.dropShadowOffset, -record.dropShadowOffset) + record.dropShadowRadius
             let inset = pointwiseMax(record.innerShadowOffset, -record.innerShadowOffset) + record.innerShadowRadius
@@ -311,7 +310,7 @@ public enum LightingEffect: DrawnEffect {
                 opacity: Float(min(max(intensity, 0), 1)))
             return EffectDraw(LightFunction.ambientWash, record, colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.surface)])
         case .radianceCascades(let reach, let intensity, let threshold, let falloff, let spacing, let levels):
-            let extent = max(Float(reach) * scale, 0)
+            let extent = max(Float(reach), 0)
             let rays = 1 << (2 * min(max(1, levels), 6))
             let steps = min(Float(max(1, budget.maxBlurTaps)), max(1, (extent / Float(max(1, spacing))).rounded(.up)))
             let record = RadianceRecord(
@@ -319,7 +318,7 @@ public enum LightingEffect: DrawnEffect {
                 steps: UInt32(steps))
             return EffectDraw(LightFunction.radiance, record, reach: square(record.reach))
         case .indirectLighting(let radius, let occlusion, let bounce, let falloff, _, _):
-            let record = IndirectLightRecord(radius: max(Float(radius) * scale, 0), occlusion: Float(min(max(occlusion, 0), 1)), bounce: Float(max(0, bounce)), falloff: Float(max(0, falloff)))
+            let record = IndirectLightRecord(radius: max(Float(radius), 0), occlusion: Float(min(max(occlusion, 0), 1)), bounce: Float(max(0, bounce)), falloff: Float(max(0, falloff)))
             return EffectDraw(LightFunction.indirectLight, record, reach: square(record.radius))
         }
     }
@@ -330,15 +329,13 @@ public enum LightingEffect: DrawnEffect {
         source: any MTLTexture, image mask: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         switch self {
-        case .layerStylesSDF(let styles):
-            let scaled = budget.sampleScale / Double(context.pixelLength)
-            try styles.encode(source: source, destination: destination, scale: scaled, context: context, session: session, into: &graph)
+        case .layerStylesSDF(let styles): try styles.encode(source: source, destination: destination, scale: 1 / Double(context.pixelLength), context: context, session: session, into: &graph)
         case .rimLight(let width, let angle, let intensity, let color):
             let direction = SIMD3(Float(cos(angle.radians)), Float(sin(angle.radians)), 0)
             let styles = LayerStyles(bevel: .init(depth: width, highlight: color, shade: .clear, opacity: intensity), lighting: .init(lights: [.init(direction: direction, intensity: 1)]))
-            try styles.encode(source: source, destination: destination, scale: budget.sampleScale / Double(context.pixelLength), context: context, session: session, into: &graph)
+            try styles.encode(source: source, destination: destination, scale: 1 / Double(context.pixelLength), context: context, session: session, into: &graph)
         case .bloom(let threshold, let intensity, let radius, let knee, let tint, let falloff, let core, let coverage):
-            let support = Double(radius) * Double(min(source.width, source.height)) * budget.sampleScale
+            let support = Double(radius) * Double(min(source.width, source.height))
             let extent = Double(max(source.width, source.height))
             let octaves = support.isFinite ? max(0, log2(min(max(1, support), extent)) - 1) : 0
             let levels = Int(ceil(octaves))
@@ -378,7 +375,7 @@ public enum LightingEffect: DrawnEffect {
                 let shortSide = CGFloat(min(source.width, source.height)) * context.pixelLength
                 let layers = try zip(unique, [output] + additional).map { share, target throws(RenderingError) in
                     let radius = max(0, radius) * shortSide * CGFloat(share)
-                    let sigma = Double(radius) * budget.sampleScale / (3 * Double(context.pixelLength))
+                    let sigma = Double(radius) / (3 * Double(context.pixelLength))
                     let window = ceil(4 * sigma)
                     switch window {
                     case 0: try graph.encode(.copy(from: input, to: target))
@@ -468,7 +465,7 @@ public enum LightingEffect: DrawnEffect {
         budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         let count = min(max(1, levels), 6)
-        let range = Float(max(reach, context.pixelLength) / context.pixelLength * budget.sampleScale)
+        let range = Float(max(reach, context.pixelLength) / context.pixelLength)
         let interval = max(range, 1) * 3 / Float((1 << (count * 2)) - 1)
         let selection = Self.source(Float(max(threshold, 0)), knee: 0.25, coverage: .whole, context: context, opacity: 1)
         try spread(

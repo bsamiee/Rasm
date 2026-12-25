@@ -1,5 +1,6 @@
 public import Foundation
 @unsafe @preconcurrency internal import Metal
+internal import MetalFX
 @unsafe @preconcurrency internal import QuartzCore
 internal import Rendering
 
@@ -43,6 +44,8 @@ struct SurfaceRenderClock: Sendable {
 }
 
 struct SurfaceTick: Sendable {
+    private enum Target { case scene }
+
     let drawable: any CAMetalDrawable
     let presentation: CFTimeInterval
     let deadline: CFTimeInterval
@@ -55,6 +58,18 @@ struct SurfaceTick: Sendable {
 
     var extent: CGSize { CGSize(width: drawable.texture.width, height: drawable.texture.height) }
     var isStale: Bool { deadline - CACurrentMediaTime() <= 0 }
+
+    func frame(
+        at time: Double, drawing size: CGSize, by renderer: Renderer, on ring: FrameRing, upscaling mode: MTLFXSpatialScalerColorProcessingMode
+    ) throws(RenderingError) -> (frame: Frame, finish: [Pass]) {
+        let whole = renderer.frame(for: drawable.texture, at: time, on: ring)
+        switch size {
+        case extent: return (whole, [])
+        default:
+            let scene = try whole.history(Target.scene, size: MTLSize(width: Int(size.width), height: Int(size.height), depth: 1))
+            return (renderer.frame(for: scene, at: time, on: ring), [.upscale(scene, to: drawable.texture, mode: mode)])
+        }
+    }
 
     func present(transactionally: Bool) {
         let present = { drawable.present() }

@@ -4,6 +4,7 @@ public import Foundation
 internal import Host
 public import Interface
 @unsafe @preconcurrency internal import Metal
+internal import MetalFX
 @unsafe @preconcurrency public import QuartzCore
 public import Rendering
 
@@ -30,6 +31,9 @@ private struct PreparationKey: Equatable, Sendable {
 private struct SurfaceHostState: Sendable {
     var generation: UInt64 = 0
     var drawableSize: CGSize = .zero
+    var drawnSize: CGSize = .zero
+    var pixels = PixelContract.edr
+    var upscales = false
     var displaySignature: SurfaceDisplaySignature?
     var demand = SurfaceDemand()
     var encoding: SurfaceAttempt?
@@ -173,8 +177,8 @@ private struct SurfaceHostState: Sendable {
     }
 
     private var drawableContext: EffectContext {
-        let scale = metalLayer?.contentsScale ?? 1
-        return context.withTime(context.time, pixelLength: 1 / scale)
+        let width = hostState.drawnSize.width
+        return context.withTime(context.time, pixelLength: width > 0 ? bounds.width / width : nil)
     }
 
     private var cadence: EffectPass.Cadence { content.cadence.resolved(in: budget) }
@@ -246,7 +250,7 @@ private struct SurfaceHostState: Sendable {
         pipelines: Set<EffectLibrary.Pipeline> = []
     ) {
         let previousConfiguration = self.configuration
-        let isReconfigured = previousConfiguration != configuration || self.budget != budget
+        let isReconfigured = previousConfiguration != configuration || self.budget != budget || self.content.cadence != content.cadence
         let isRescheduled = !content.program.isScheduled(like: self.content.program)
         let isPresentationStale = isRescheduled || self.pipelines != pipelines || self.content.cadence != content.cadence
         let isContextStale = self.context.contentIdentity != context.contentIdentity || self.context.interaction != context.interaction
@@ -438,6 +442,10 @@ private struct SurfaceHostState: Sendable {
             let resolvedCapabilities = device.map { SurfaceCapabilities(device: $0, screen: unsafe window?.screen) }
             capabilities = resolvedCapabilities
             let effectivePixels = resolvedCapabilities?.resolvedPixels(for: configuration.pixels) ?? configuration.pixels
+            let upscales = configuration.upscaling == .spatial && content.program.form == .passes && device.map(MTLFXSpatialScalerDescriptor.supportsMetal4FX) == true
+            let access = upscales ? .shaderReadWrite : configuration.drawableAccess
+            hostState.pixels = effectivePixels
+            hostState.upscales = upscales
             let isFocused = unsafe window?.isKeyWindow ?? true
             let dynamicRange =
                 resolvedCapabilities?.preferredDynamicRange(for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: isFocused)
@@ -446,7 +454,7 @@ private struct SurfaceHostState: Sendable {
             let nextSignature = device.map { resolvedDevice in
                 SurfaceDisplaySignature(
                     deviceID: resolvedDevice.registryID, pixelFormat: effectivePixels.drawablePixelFormat, colorSpace: effectivePixels.drawableColorSpace, dynamicRange: dynamicRange,
-                    headroom: headroom, drawableAccess: configuration.drawableAccess, presentsWithTransaction: configuration.presentsWithTransaction, ringDepth: configuration.ringDepth,
+                    headroom: headroom, drawableAccess: access, presentsWithTransaction: configuration.presentsWithTransaction, ringDepth: configuration.ringDepth,
                     contentsGravity: configuration.contentsGravity)
             }
             let changed = hostState.displaySignature != nextSignature
@@ -460,7 +468,7 @@ private struct SurfaceHostState: Sendable {
                 layer.contentsHeadroom = headroom
                 layer.toneMapMode = dynamicRange == .standard ? .automatic : .ifSupported
                 layer.presentsWithTransaction = configuration.presentsWithTransaction
-                layer.framebufferOnly = configuration.drawableAccess == .renderAttachment
+                layer.framebufferOnly = access == .renderAttachment
                 layer.maximumDrawableCount = configuration.ringDepth.rawValue
                 layer.contentsGravity = configuration.contentsGravity
                 CATransaction.commit()
@@ -475,17 +483,20 @@ private struct SurfaceHostState: Sendable {
     @discardableResult private func updateDrawableSize(onResize: () -> Void = {}) -> Bool {
         let scale = unsafe window?.backingScaleFactor ?? 1.0
         let bounds = bounds
-        let pixels = CGSize(width: (bounds.width * scale).rounded(.up), height: (bounds.height * scale).rounded(.up))
+        let whole = CGSize(width: (bounds.width * scale).rounded(.up), height: (bounds.height * scale).rounded(.up))
+        let resolution = configuration.resolution(for: cadence, budget: budget)
+        let drawn = CGSize(width: (whole.width * resolution).rounded(.up), height: (whole.height * resolution).rounded(.up))
+        let pixels = hostState.upscales ? whole : drawn
         switch (metalLayer, scale, pixels.width, pixels.height) {
         case (let layer?, CGFloat.leastNonzeroMagnitude...CGFloat.greatestFiniteMagnitude, 0...CGFloat.greatestFiniteMagnitude, 0...CGFloat.greatestFiniteMagnitude)
-        where layer.frame != bounds || layer.contentsScale != scale || hostState.drawableSize != pixels:
+        where layer.frame != bounds || layer.contentsScale != scale || (hostState.drawableSize, hostState.drawnSize) != (pixels, drawn):
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             layer.frame = bounds
             layer.contentsScale = scale
             layer.drawableSize = pixels
             CATransaction.commit()
-            hostState.drawableSize = pixels
+            (hostState.drawableSize, hostState.drawnSize) = (pixels, drawn)
             requests.recordFaults { faults in faults.changeValue() }
             onResize()
             return true
@@ -575,7 +586,7 @@ private struct SurfaceHostState: Sendable {
         default: ()
         }
         metalLayer.take()?.removeFromSuperlayer()
-        hostState.drawableSize = .zero
+        (hostState.drawableSize, hostState.drawnSize) = (.zero, .zero)
         hostState.displaySignature = nil
         requests.reset()
         presentationGeneration &+= 1
@@ -676,8 +687,8 @@ private struct SurfaceHostState: Sendable {
     private func syncBackgroundRunner(program: MetalSurfaceProgram<State>.Background, execution: MetalSurfaceExecutionPolicy, invalidatingFrame: Bool, invalidatingPresentation: Bool) {
         let snapshot = BackgroundRenderSnapshot(
             state: content.state, cadence: content.cadence, program: program, execution: execution, context: drawableContext, budget: budget, renderActivity: renderActivity,
-            configuration: configuration, visibleExtent: canSubmit ? hostState.drawableSize : nil, prepared: prepared, nominalInterval: nominalFrameInterval,
-            observePresentation: presentationObserver())
+            configuration: configuration, visibleExtent: canSubmit ? hostState.drawableSize : nil, drawnExtent: hostState.drawnSize, pixels: hostState.pixels, prepared: prepared,
+            nominalInterval: nominalFrameInterval, observePresentation: presentationObserver())
         let playback = playback
         switch (background, metalLayer, frameRing) {
         case (let active?, _, _):
@@ -775,8 +786,12 @@ private struct SurfaceHostState: Sendable {
                         let session = try activeSession(for: ring)
                         try submitFrame(session: session) { graph throws(RenderingError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, content.state, context, budget, session) }
                     case (.main(.passes(_, let make)), let renderer?):
-                        let passes = try make(renderer.frame(for: tick.drawable.texture, at: context.time, on: ring), content.state, context, budget)
-                        try submit(MainPassJob(passes: passes, renderer: renderer, content: content, tick: tick, ring: ring, clock: nextClock, configuration: configuration, attempt: attempt))
+                        let target = try tick.frame(at: context.time, drawing: hostState.drawnSize, by: renderer, on: ring, upscaling: hostState.pixels.upscaling)
+                        let passes = try make(target.frame, content.state, context, budget)
+                        try submit(
+                            MainPassJob(
+                                passes: passes.isEmpty ? [] : passes + target.finish, renderer: renderer, content: content, tick: tick, ring: ring, clock: nextClock, configuration: configuration,
+                                attempt: attempt))
                     case (.main(.passes), nil), (.background, _): finishAttempt(attempt)
                     }
                 } catch { recordSubmissionFailure(error, on: ring, attempt: attempt) }

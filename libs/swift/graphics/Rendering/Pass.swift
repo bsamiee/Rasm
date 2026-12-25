@@ -18,17 +18,17 @@ final class FrameHistory: Sendable {
 
     var revision: UInt64 { state.withLock { $0.revision } }
 
-    func texture(_ name: some Hashable & Sendable, like template: any MTLTexture, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
+    func texture(_ name: some Hashable & Sendable, like template: any MTLTexture, size: MTLSize, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
         try state.withLock { state throws(RenderingError) in
             let key = AnyHashable(name)
             switch state.textures[key] {
             case let texture?
-            where texture.width == template.width && texture.height == template.height && texture.depth == template.depth && texture.pixelFormat == template.pixelFormat
+            where texture.width == size.width && texture.height == size.height && texture.depth == size.depth && texture.pixelFormat == template.pixelFormat
                 && texture.textureType == template.textureType && texture.mipmapLevelCount == template.mipmapLevelCount && texture.arrayLength == template.arrayLength
                 && texture.sampleCount == template.sampleCount && texture.usage == usage && texture.device === template.device:
                 return texture
             default:
-                let texture = try Frame.makeTexture(like: template, usage: usage)
+                let texture = try Frame.makeTexture(like: template, size: size, usage: usage)
                 state.textures[key] = texture
                 return texture
             }
@@ -54,23 +54,29 @@ public struct Frame: Sendable {
         self.history = history
     }
 
-    public var size: MTLSize { MTLSize(width: target.width, height: target.height, depth: target.depth) }
+    public var size: MTLSize { Self.size(of: target) }
 
-    public func texture(like template: (any MTLTexture)? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(RenderingError) -> any MTLTexture {
-        try Self.makeTexture(like: template ?? target, usage: usage)
+    public func texture(like template: (any MTLTexture)? = nil, size: MTLSize? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(RenderingError) -> any MTLTexture {
+        let template = template ?? target
+        return try Self.makeTexture(like: template, size: size ?? Self.size(of: template), usage: usage)
     }
 
     public func history(
-        _ key: some Hashable & Sendable, like template: (any MTLTexture)? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]
-    ) throws(RenderingError) -> any MTLTexture { try history.texture(key, like: template ?? target, usage: usage) }
+        _ key: some Hashable & Sendable, like template: (any MTLTexture)? = nil, size: MTLSize? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]
+    ) throws(RenderingError) -> any MTLTexture {
+        let template = template ?? target
+        return try history.texture(key, like: template, size: size ?? Self.size(of: template), usage: usage)
+    }
 
-    static func makeTexture(like template: any MTLTexture, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
+    private static func size(of texture: any MTLTexture) -> MTLSize { MTLSize(width: texture.width, height: texture.height, depth: texture.depth) }
+
+    static func makeTexture(like template: any MTLTexture, size: MTLSize, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor()
         descriptor.pixelFormat = template.pixelFormat
         descriptor.textureType = template.textureType
-        descriptor.width = template.width
-        descriptor.height = template.height
-        descriptor.depth = template.depth
+        descriptor.width = size.width
+        descriptor.height = size.height
+        descriptor.depth = size.depth
         descriptor.mipmapLevelCount = template.mipmapLevelCount
         descriptor.arrayLength = template.arrayLength
         descriptor.sampleCount = template.sampleCount
