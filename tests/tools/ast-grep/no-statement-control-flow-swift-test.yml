@@ -7,7 +7,9 @@ valid:
     - 'func total<each Value>(_ values: repeat each Value) { for value in repeat each values { add(value) } }'
     - 'func drain() async { while let page = await pages.next() { send(page) } }'
     - 'func drain() async throws { while let page = try await pages.next() { send(page) } }'
+    - '@ChartContentBuilder func marks(_ lines: [Line]) -> some ChartContent { let plot = LinePlot(lines); switch isDashed { case true: plot.lineStyle(dash); case false: plot } }'
 invalid:
+    - '@ViewBuilder func rows() -> some View { let row = Row(); switch isOpen { case true: log(row); count = 1; case false: Text("") } }'
     - 'func close() { if isOpen { panel.close() } }'
     - 'func close() { guard isOpen else { return }; panel.close() }'
     - 'func close() { switch isOpen { case true: panel.close(); case false: panel.open() } }'

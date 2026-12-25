@@ -31,6 +31,10 @@ utils:
                             - has: { matches: opaque-view }
                             - has: { kind: type_annotation, has: { matches: opaque-view } }
                             - has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(ViewBuilder|SceneBuilder|CommandsBuilder|ToolbarContentBuilder|TableRowBuilder|TableColumnBuilder)$' } } }
+    built-content:
+        all:
+            - not: { has: { stopBy: { matches: swift-function-scope }, kind: 'assignment, control_transfer_statement' } }
+            - inside: { stopBy: { matches: swift-function-scope }, kind: 'function_declaration, property_declaration', has: { kind: modifiers, has: { kind: attribute, regex: '^@(\w+(\.|::))?\w*Builder\b' } } }
 rule:
     any:
         - kind: if_statement
@@ -56,6 +60,6 @@ rule:
           not: { has: { any: [{ kind: await_expression }, { kind: try_expression, has: { kind: await_expression } }] } }
         - kind: switch_statement
           has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
-          not: { any: [{ matches: value-expression }, { has: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break|return)[\t-\r ]*$' } } }] }
+          not: { any: [{ matches: value-expression }, { matches: built-content }, { has: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break|return)[\t-\r ]*$' } } }] }
         - { kind: ternary_expression, has: { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' } }
 message: 'Select a value with an expression, call a member on the optional (`value?.close()`), set a field at construction so the question never comes up, return effects as values their caller performs (`[]` for none), or traverse with a named algorithm'
