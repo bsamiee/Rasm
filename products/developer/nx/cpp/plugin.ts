@@ -152,7 +152,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
         return {
             linking,
             projectOf: (member: (typeof members)[number]) => {
-                const { root, binary } = member;
+                const { root, binaryDir } = member;
                 const name = root === tree ? title : member.name;
                 const ownCalls = calls[root] ?? [];
                 const mine = byRoot[root] ?? [];
@@ -164,7 +164,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                 const benched = linked.some((words) => words.some((word) => word === 'benchmark::benchmark' || word === 'benchmark::benchmark_main'));
                 const testedMembers = members.filter(({ root: at, within }) => within.includes(root) && (calls[at] ?? []).some(({ name: command }) => TEST_COMMANDS.test(command)));
                 const testCalls = [root, ...testedMembers.map(Struct.get('root'))].flatMap((at) => calls[at] ?? []);
-                const directory = (folder: string) => posix.join(folder, binary);
+                const directory = (folder: string) => posix.join(folder, binaryDir);
                 const releases = compiling.filter(({ configure }) => presets.value(configure, 'CMAKE_BUILD_TYPE') === 'Release');
                 const configurations = Array.dedupe([...(benched ? releases : []), ...compiling]);
                 const external = reached.flatMap((from) => (elsewhere[from] ?? []).flatMap(Struct.get('filesets')));
@@ -175,7 +175,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                 const buildable = ownCalls.some(({ name: command, words: [, kind = ''] }) => command === 'add_executable' || command === 'add_custom_target' || (command === 'add_library' && !['ALIAS', 'IMPORTED', 'INTERFACE'].includes(kind)));
                 const packed = includesPack(ownCalls) || (versioned.has(root) && includesPack(included)) ? compiling.flatMap((plan) => Array.fromNullishOr(plan.package).map((archive) => ({ ...plan, archive }))) : [];
                 const stagedSubdirs = options.outputPath === undefined ? [...(packed.length > 0 ? ['packages/**'] : []), ...(benched && releases.length > 0 ? ['bench/**'] : [])] : [];
-                const nested = members.filter((each) => NxWorkspace.ancestors(each.binary).includes(binary)).map((each) => `${escapeGlob(posix.relative(binary, each.binary))}/**`);
+                const nested = members.filter((each) => NxWorkspace.ancestors(each.binaryDir).includes(binaryDir)).map((each) => `${escapeGlob(posix.relative(binaryDir, each.binaryDir))}/**`);
                 const tidy = (verb: string, selected: typeof plans, target: Pick<TargetConfiguration, 'cache' | 'metadata' | 'parallelism'>) =>
                     when(mine.length === 0 ? [] : selected, (held) => {
                         const launched = held.flatMap(Struct.get('tidy'));

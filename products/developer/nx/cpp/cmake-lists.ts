@@ -129,7 +129,7 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
             });
         };
         const calls = (held: typeof units) => held.flatMap((unit) => perform({ ...unit, commands: unit.commands.filter(({ definition }) => definition === undefined) }));
-        const members = units.filter(Struct.get('member')).map(({ file, scope: { folder, binaryDir, project, conditions, active } }) => ({ root: folder, binary: binaryDir, name: project, file, conditions, within: active.slice(0, -1).map((each) => posix.dirname(each)) }));
+        const members = units.filter(Struct.get('member')).map(({ file, scope: { folder, binaryDir, project, conditions, active } }) => ({ root: folder, binaryDir, name: project, file, conditions, within: active.slice(0, -1).map((each) => posix.dirname(each)) }));
         const stated = calls(units);
         return { calls: stated, projectIncludeCalls: calls(shared), members: Array.dedupeWith(members, (one, other) => one.root === other.root), functions, files: Array.dedupe(reached.map(Struct.get('file'))), modulePath };
     }
