@@ -1,13 +1,12 @@
 import { assert } from '@effect/vitest';
-import { Handlers } from '@rasm/indesign/requests/handlers';
-import { Requests } from '@rasm/indesign/requests/payloads';
-import { Effect, Option, Schema } from 'effect';
+import { InDesignTools } from '@rasm/indesign/tools';
+import { Effect, Option, Stream, Struct } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign } from '#/fake-indesign';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-FakeInDesign.suite('Handlers.findChange', (it) => {
+FakeInDesign.suite('InDesignTools', (it) => {
     it.effect.each([
         {
             outcome: 'a match',
@@ -51,8 +50,14 @@ FakeInDesign.suite('Handlers.findChange', (it) => {
                     },
                 },
             });
-            const outcome = yield* Handlers.findChange(yield* Schema.decodeEffect(Requests.tools.find_change.parametersSchema)({ mode: 'Text', scope: '/story[0]', find: { findWhat: 'needle' }, options: { caseSensitive: true }, slice: { offset: 1, limit: 1 } })).pipe(
-                Effect.match({ onSuccess: (found) => found, onFailure: (failed) => ({ tag: failed._tag, reason: failed.reason._tag, subject: failed.subject }) }),
+            const outcome = yield* InDesignTools.pipe(
+                Effect.flatMap((tools) => tools.handle('find_change', { mode: 'Text', scope: '/story[0]', find: { findWhat: 'needle' }, options: { caseSensitive: true }, slice: { offset: 1, limit: 1 } })),
+                Stream.unwrap,
+                Stream.runHead,
+                Effect.flatMap(Effect.fromOption),
+                Effect.map(Struct.get('result')),
+                Effect.provide(InDesignTools.layer),
+                Effect.catchTag('ObjectModelError', ({ _tag, reason, subject }) => Effect.succeed({ tag: _tag, reason: reason._tag, subject })),
             );
             assert.deepStrictEqual(searched.mock.calls, [[['needle', '', true]]]);
             assert.deepStrictEqual([find.findWhat, change.changeTo, options.caseSensitive], ['old query', 'old replacement', false]);

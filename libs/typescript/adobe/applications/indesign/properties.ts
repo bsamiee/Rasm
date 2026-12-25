@@ -5,7 +5,7 @@ import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import type { EventListener, FindChangeDropShadowSetting, FindChangeInnerShadowSetting, InDesignDOMObject, MenuAction } from 'adobe:indesign';
 import { Array, Cause, Effect, Function, flow, identity, Match, Option, Predicate, Record, Result, Schema, SchemaAST, Struct } from 'effect';
-import { InDesign } from '#/scripting/application';
+import { InDesign } from '#/application';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -38,12 +38,12 @@ const unavailable = Match.fn((object: InDesignDOMObject<unknown>, field: string,
 
 const encoding: Parameters<typeof encode>[1] = {
     describe: Match.type<object>().pipe(
-        Match.when(InDesign.enumerator, String),
+        Match.when(InDesign.isEnumerator, String),
         Match.when(
-            InDesign.collection,
+            InDesign.isCollection,
             flow(InDesign.collect, ({ specifier, ...held }) => ({ ...held, ...Record.getSomes({ specifier }) })),
         ),
-        Match.when(InDesign.domObject, flow(InDesign.referenceUnsafe, Specifier.encodeReference, Option.getOrUndefined)),
+        Match.when(InDesign.isDomObject, flow(InDesign.referenceUnsafe, Specifier.encodeReference, Option.getOrUndefined)),
         Match.orElse(Function.constUndefined),
     ),
     replace: Match.type<object>().pipe(
@@ -69,24 +69,24 @@ const pickValue: (ast: SchemaAST.AST, value: unknown, skipped?: readonly Propert
         pickValue(
             ast.types.find((member) =>
                 SchemaAST.isObjects(member)
-                    ? Predicate.isObject(value) && member.propertySignatures.every(({ name, type }) => name !== '_tag' || !SchemaAST.isLiteral(type) || (InDesign.domObject(value) && value.constructorName === type.literal))
-                    : SchemaAST.isArrays(member) && (Array.isArray(value) || InDesign.collection(value)),
+                    ? Predicate.isObject(value) && member.propertySignatures.every(({ name, type }) => name !== '_tag' || !SchemaAST.isLiteral(type) || (InDesign.isDomObject(value) && value.constructorName === type.literal))
+                    : SchemaAST.isArrays(member) && (Array.isArray(value) || InDesign.isCollection(value)),
             ) ?? SchemaAST.unknown,
             value,
         ),
     ),
-    Match.when({ ast: SchemaAST.isArrays, value: InDesign.collection }, ({ ast, value }) => pickValue(ast, value.everyItem().getElements())),
+    Match.when({ ast: SchemaAST.isArrays, value: InDesign.isCollection }, ({ ast, value }) => pickValue(ast, value.everyItem().getElements())),
     Match.when({ ast: SchemaAST.isArrays, value: (items: unknown): items is readonly unknown[] => Array.isArray(items) }, ({ ast, value }) => Array.map(value, (item, index) => pickValue(ast.elements[index] ?? ast.rest[0] ?? SchemaAST.unknown, item))),
-    Match.when({ value: InDesign.collection }, ({ value }) => value),
+    Match.when({ value: InDesign.isCollection }, ({ value }) => value),
     Match.when({ ast: SchemaAST.isObjects, value: Predicate.isObjectOrArray }, ({ ast, value }, _ast, _value, skipped = []) =>
         Array.match(ast.propertySignatures, {
             onEmpty: () => value,
             onNonEmpty: (signatures) => {
-                const reference: Record.ReadonlyRecord<string, unknown> = InDesign.domObject(value) && signatures.some(({ name }) => name === ('specifier' satisfies keyof typeof Specifier.Reference.fields)) ? InDesign.referenceUnsafe(value) : {};
+                const reference: Record.ReadonlyRecord<string, unknown> = InDesign.isDomObject(value) && signatures.some(({ name }) => name === ('specifier' satisfies keyof typeof Specifier.Reference.fields)) ? InDesign.referenceUnsafe(value) : {};
                 const fields = Array.filterMap(signatures, ({ name, type }) =>
                     Predicate.isString(name) && !skipped.includes(name) && !Record.has(reference, name)
                         ? Result.try((): unknown => (name === '_tag' && SchemaAST.isLiteral(type) ? type.literal : Reflect.get(value, name))).pipe(
-                              Result.filterOrFail((property) => Predicate.isNotNullish(property) && !InDesign.nothing(property), Function.constVoid),
+                              Result.filterOrFail((property) => Predicate.isNotNullish(property) && !InDesign.isNothing(property), Function.constVoid),
                               Result.map((property) => [name, pickValue(type, property)] as const),
                           )
                         : Result.failVoid,
@@ -124,7 +124,7 @@ const decode = (target: unknown, named: readonly string[]): ((value: unknown) =>
                                   Effect.catch(() => InDesign.current),
                                   Effect.option,
                                   Effect.map(Option.flatMap((owner) => Array.findFirst(['array', 'collection'] as const, (holder) => Record.findFirst(host.declaration(owner.constructorName).fields, (field) => Option.contains(field[holder], kind))).pipe(Option.map(([key]): unknown => Reflect.get(owner, key))))),
-                                  Effect.map(Option.map((held) => SearchError.single((InDesign.collection(held) ? held.everyItem().getElements() : Array.ensure(held)).filter(InDesign.named), { subject: kind, query: Option.some(text), names: (each) => [each.toSpecifier(), each.name] }))),
+                                  Effect.map(Option.map((held) => SearchError.single((InDesign.isCollection(held) ? held.everyItem().getElements() : Array.ensure(held)).filter(InDesign.isNamed), { subject: kind, query: Option.some(text), names: (each) => [each.toSpecifier(), each.name] }))),
                                   Effect.flatMap(Effect.transposeOption),
                                   Effect.map(Option.getOrElse(Function.constant(text))),
                               );
@@ -149,7 +149,7 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unkn
             yield* Predicate.hasProperty(target, field) ? Effect.void : SearchError.of({ subject: `field of ${specifier}`, query: Option.some(field), candidates: Record.keys(fields) });
             yield* unavailable(target, field, isPlain(value) ? 'read' : 'write').pipe(Option.map(refused), Effect.transposeOption);
             const held: unknown = isPlain(value) ? yield* Effect.try({ try: (): unknown => Reflect.get(target, field), catch: refused }) : undefined;
-            return yield* isPlain(value) && InDesign.domObject(held)
+            return yield* isPlain(value) && InDesign.isDomObject(held)
                 ? Effect.map(
                       decodeWrites(held, value),
                       Array.map(([name, write]) => [`${field}.${name}`, write] as const),
@@ -185,7 +185,7 @@ const Properties = {
     saved: (object: InDesignDOMObject<unknown>) =>
         InDesign.useSync(({ declaration }) =>
             Record.filterMap(declaration(object.constructorName).fields, ({ settable }, name) =>
-                settable && name !== PROPERTIES && Option.isNone(unavailable(object, name, 'read')) ? Result.try((): unknown => Reflect.get(object, name)).pipe(Result.filterOrFail(Predicate.not(InDesign.nothing), Function.constVoid)) : Result.failVoid,
+                settable && name !== PROPERTIES && Option.isNone(unavailable(object, name, 'read')) ? Result.try((): unknown => Reflect.get(object, name)).pipe(Result.filterOrFail(Predicate.not(InDesign.isNothing), Function.constVoid)) : Result.failVoid,
             ),
         ),
     file: (owner: InDesignDOMObject<unknown>, field: string) =>

@@ -1,9 +1,9 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import type indesign from 'adobe:indesign';
 import { Schema, Struct } from 'effect';
+import { Collection } from '#/collection';
 import { PreflightProcess } from '#/preflight';
-import { Collection } from '#/scripting/collection';
-import type { Properties } from '#/scripting/properties';
+import type { Properties } from '#/properties';
 import { TextSettings } from '#/text/settings';
 
 // --- [TYPES] ---------------------------------------------------------------------------

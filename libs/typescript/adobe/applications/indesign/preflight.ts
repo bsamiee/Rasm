@@ -3,8 +3,8 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import type indesign from 'adobe:indesign';
 import { Array, Effect, flow, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
-import { InDesign } from '#/scripting/application';
-import type { Properties } from '#/scripting/properties';
+import { InDesign } from '#/application';
+import type { Properties } from '#/properties';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ class PreflightProcess extends Schema.Opaque<PreflightProcess>()(
                 }),
             onSome: (specifier) =>
                 InDesign.resolve(specifier).pipe(
-                    Effect.filterOrElse(InDesign.document, () => SearchError.of({ subject: 'open document', query: Option.some(specifier.path), candidates: Array.map(app.documents.everyItem().getElements(), (each) => each.toSpecifier()) })),
+                    Effect.filterOrElse(InDesign.isDocument, () => SearchError.of({ subject: 'open document', query: Option.some(specifier.path), candidates: Array.map(app.documents.everyItem().getElements(), (each) => each.toSpecifier()) })),
                     Effect.map(Array.of),
                 ),
         });

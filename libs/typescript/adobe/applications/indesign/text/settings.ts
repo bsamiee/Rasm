@@ -6,8 +6,8 @@ import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { TextDirection } from '@rasm/typography/text/direction';
 import type { Capitalization, CharacterDirectionOptions, DigitsTypeOptions, InDesignDOMObject, Justification, KashidasOptions, Leading, OTFFigureStyle, PageSideOptions, ParagraphDirectionOptions, ParagraphJustificationOptions, Position, SingleWordJustification, Text, TextDefault } from 'adobe:indesign';
 import { Array, Effect, Equal, flow, Number, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
-import { InDesign } from '#/scripting/application';
-import { Properties } from '#/scripting/properties';
+import { InDesign } from '#/application';
+import { Properties } from '#/properties';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -271,9 +271,9 @@ const sections = ({ paragraphDirection, side = 'SINGLE_SIDED' }: typeof Placemen
 const readSettings = Effect.fnUntraced(function* (target: Placed) {
     const placed = yield* Properties.pick(Placement, target, () =>
         Record.getSomes({
-            side: Option.liftPredicate(target, InDesign.text).pipe(
+            side: Option.liftPredicate(target, InDesign.isText).pipe(
                 Option.flatMap(({ parentTextFrames }) => Array.head(parentTextFrames)),
-                Option.flatMapNullishOr((holder) => (InDesign.item(holder) ? holder : holder.parent).parentPage),
+                Option.flatMapNullishOr((holder) => (InDesign.isPageItem(holder) ? holder : holder.parent).parentPage),
                 Option.map(Struct.get('side')),
             ),
         }),

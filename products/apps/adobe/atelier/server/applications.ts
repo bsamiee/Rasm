@@ -1,7 +1,7 @@
 import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
 import { Target } from '@rasm/automation-tools/target';
 import { readIllustratorShortcuts } from '@rasm/illustrator/shortcuts.node';
-import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
+import { readInDesignShortcuts } from '@rasm/indesign/shortcuts.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { ServerHandle } from '@rasm/mcp/server';

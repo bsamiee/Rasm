@@ -1,5 +1,5 @@
 import { assert } from '@effect/vitest';
-import { InDesign } from '@rasm/indesign/scripting/application';
+import { InDesign } from '@rasm/indesign/application';
 import { adjust } from '@rasm/indesign/text/adjust';
 import { Effect, Option } from 'effect';
 import { vi } from 'vitest';
@@ -16,7 +16,7 @@ const typeset = (characters: readonly (readonly [string, number])[], gaps: reado
         FakeInDesign.domObject('TextStyleRange', '/story[0]/textStyleRange[1]', { pointSize: 20, tracking: 17, baselineShift: -6, xOffsetDiacritic: -25, yOffsetDiacritic: 300 }),
     ];
     const text = FakeInDesign.domObject('Text', '/story[0]/text[0]', { parentTextFrames: [], textStyleRanges: FakeInDesign.collection(runs), insertionPoints: { lastItem: () => ({ parent: story, index: characters.length }) } });
-    return { text: Option.liftPredicate(text, InDesign.text).pipe(Option.getOrThrow), runs, insertions };
+    return { text: Option.liftPredicate(text, InDesign.isText).pipe(Option.getOrThrow), runs, insertions };
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -162,7 +162,7 @@ FakeInDesign.suite('adjust', (it) => {
     it.effect(
         'refuses to kern text defaults, and writes no tracking',
         Effect.fnUntraced(function* () {
-            const defaults = Option.liftPredicate(FakeInDesign.domObject('TextDefault', '/', { pointSize: 12, tracking: 8, baselineShift: 0, xOffsetDiacritic: 0, yOffsetDiacritic: 0 }), InDesign.textDefault).pipe(Option.getOrThrow);
+            const defaults = Option.liftPredicate(FakeInDesign.domObject('TextDefault', '/', { pointSize: 12, tracking: 8, baselineShift: 0, xOffsetDiacritic: 0, yOffsetDiacritic: 0 }), InDesign.isTextDefault).pipe(Option.getOrThrow);
             assert.include(yield* Effect.flip(adjust(defaults, { kerning: 0.01, tracking: 0.02 })), { _tag: 'SearchError', subject: 'text range' });
             assert.strictEqual(defaults.tracking, 8);
         }),

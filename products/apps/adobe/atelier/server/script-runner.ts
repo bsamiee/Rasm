@@ -1,11 +1,11 @@
-import { AcrobatEnvelope } from '@rasm/acrobat/envelope';
+import { AcrobatScript } from '@rasm/acrobat/script.node';
 import { ProductRegistry } from '@rasm/adobe-installation/product-registry';
 import type { Target } from '@rasm/automation-tools/target';
 import { Completion } from '@rasm/extendscript/completion';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/alert-suppression.es5';
-import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script';
+import { InDesignScript } from '@rasm/indesign/script.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
@@ -22,7 +22,7 @@ import { Declarations } from '#/declarations';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const UXP: Record.ReadonlyRecord<string, typeof DoScriptEnvelope> = { [UxpManifest.hosts.ID.product]: DoScriptEnvelope };
+const UXP: Record.ReadonlyRecord<string, typeof InDesignScript> = { [UxpManifest.hosts.ID.product]: InDesignScript };
 const EXTENDSCRIPT: Record.ReadonlyRecord<string, typeof AlertSuppression> = { [UxpManifest.hosts.AI.product]: AlertSuppression };
 const HOST = await bundleScript('@rasm/extendscript/host.es5', 'host');
 const DIALOGS = await bundleScript('@rasm/acrobat/suppress-dialogs.es5', 'dialogs');
@@ -31,7 +31,7 @@ const POLYFILLS = await bundleScript(['es5-shim', 'es5-shim/es5-sham.js']);
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type EvaluationPeer = Peer<RpcGroup.Rpcs<typeof UxpPeer.Evaluate>, UxpPeer>;
-type Route = Data.TaggedEnum<{ Linked: { readonly peer: EvaluationPeer }; Unlinked: object; Uxp: { readonly parameter: string; readonly script: typeof DoScriptEnvelope }; Acrobat: object; Script: { readonly around: Option.Option<string> } }>;
+type Route = Data.TaggedEnum<{ Linked: { readonly peer: EvaluationPeer }; Unlinked: object; Uxp: { readonly parameter: string; readonly script: typeof InDesignScript }; Acrobat: object; Script: { readonly around: Option.Option<string> } }>;
 
 const Route = Data.taggedEnum<Route>();
 const ResultJson = Schema.toCodecJson(UxpPeer.Evaluated);
@@ -62,7 +62,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
                 const parameters = Option.toArray(command).flatMap(Struct.get('parameters'));
                 const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));
                 const around = Option.map(Record.get(EXTENDSCRIPT, row.product), Struct.get('around'));
-                const scripted = Option.flatMap(stated, ({ suite }) => Option.as(command, Array.contains(suite.map(Struct.get('code')), AcrobatEnvelope.suite) ? Route.Acrobat() : Route.Script({ around })));
+                const scripted = Option.flatMap(stated, ({ suite }) => Option.as(command, Array.contains(suite.map(Struct.get('code')), AcrobatScript.suite) ? Route.Acrobat() : Route.Script({ around })));
                 return yield* Effect.fromOption(
                     pipe(
                         Option.flatMap(uxp, (script) =>
@@ -83,7 +83,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
         const { program, engine, offset } = Match.value(found).pipe(
             Match.tags({
                 Uxp: ({ script }) => ({ program: body, engine: { targets: UxpManifest.engine }, offset: script.offset }),
-                Acrobat: () => ({ program: AcrobatEnvelope.program(body), engine: { targets: AcrobatEnvelope.engine }, offset: AcrobatEnvelope.offset }),
+                Acrobat: () => ({ program: AcrobatScript.program(body), engine: { targets: AcrobatScript.engine }, offset: AcrobatScript.offset }),
                 Script: ({ around }) => ({ program: ExtendScript.program(body, Option.getOrUndefined(around)), engine: undefined, offset: ExtendScript.offset }),
             }),
             Match.tag('Linked', 'Unlinked', () => ({ program: body, engine: { targets: UxpManifest.engine }, offset: 0 })),
@@ -108,7 +108,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
             Linked: ({ peer }) => evaluate(peer),
             Unlinked: ({ _tag }) => Stream.succeed({ application: row.name, route: _tag }).pipe(returnEarly, Effect.andThen(awaited), Effect.raceFirst(exited), Effect.flatMap(evaluate)),
             Uxp: ({ parameter, script }) => execute({ direct: script.wrap(lowered, HOST, label), [parameter]: { _tag: 'enumerator', name: script.language } }),
-            Acrobat: () => execute({ direct: AcrobatEnvelope.wrap(lowered, HOST, DIALOGS) }),
+            Acrobat: () => execute({ direct: AcrobatScript.wrap(lowered, HOST, DIALOGS) }),
             Script: () => execute({ direct: ExtendScript.wrap(lowered, { host: HOST, polyfills: POLYFILLS }) }),
         });
         return yield* Effect.catchTag(

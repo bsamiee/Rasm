@@ -2,7 +2,7 @@ import { runInNewContext } from 'node:vm';
 import { assert, it } from '@effect/vitest';
 import { Completion } from '@rasm/extendscript/completion';
 import { bundleScript } from '@rasm/extendscript/vite';
-import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script';
+import { InDesignScript } from '@rasm/indesign/script.node';
 import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Cause, Context, Effect, Formatter, Function, Layer, Result, Schema } from 'effect';
 import { vi } from 'vitest';
@@ -33,7 +33,7 @@ const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => vo
         UserInteractionLevels: { NEVER_INTERACT: 'NEVER_INTERACT' },
     };
     const uxp = { script: { setResult } };
-    const restored: unknown = runInNewContext(`const original = () => 'previous stack'; Error.prepareStackTrace = original;\n${DoScriptEnvelope.wrap(`(function body() {\n${body}\n})`, host, LABEL)}\nError.prepareStackTrace === original;`, { require: hostRequire(denied ? { uxp } : { uxp, indesign }) });
+    const restored: unknown = runInNewContext(`const original = () => 'previous stack'; Error.prepareStackTrace = original;\n${InDesignScript.wrap(`(function body() {\n${body}\n})`, host, LABEL)}\nError.prepareStackTrace === original;`, { require: hostRequire(denied ? { uxp } : { uxp, indesign }) });
     const answers = yield* Effect.forEach(setResult.mock.calls, ([reply]) => decodeReply(reply));
     return { steps: undo.mock.calls.flat(), answers, level: scriptPreferences.userInteractionLevel, restored };
 });
@@ -44,7 +44,7 @@ const decodeReply = Schema.decodeEffect(Completion.UriComponent);
 const PAGE = { constructorName: 'Page', isValid: true, name: '1', toSpecifier: () => '/document[@id=1]//page[@id=205]' };
 const CLOSED = { constructorName: 'Page', isValid: false, name: 'gone', toSpecifier: () => '/document[@id=1]//page[@id=206]' };
 
-class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-indesign/scripting/do-script.test/HostLibrary') {}
+class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-indesign/script.test/HostLibrary') {}
 
 const rolledBack =
     (observe: (error: unknown) => void = Function.constVoid) =>
@@ -87,7 +87,7 @@ it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.file
             const seen = vi.fn<(error: unknown) => void>();
             const { answers, level, restored } = yield* scripted("const first = 1;\nthrow new Error('boom ' + first);", rolledBack(seen));
             const failure = yield* Schema.decodeUnknownEffect(Completion.cases.Thrown)(answers[0]);
-            assert.deepStrictEqual([failure.message, (failure.line ?? 0) - DoScriptEnvelope.offset, level, seen.mock.calls.length, restored], ['boom 1', 3, 'INTERACT_WITH_ALL', 1, true]);
+            assert.deepStrictEqual([failure.message, (failure.line ?? 0) - InDesignScript.offset, level, seen.mock.calls.length, restored], ['boom 1', 3, 'INTERACT_WITH_ALL', 1, true]);
         }),
     );
 
@@ -96,7 +96,7 @@ it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.file
         Effect.fnUntraced(function* () {
             const { answers } = yield* scripted("const number = 30_477;\nthrow Object.assign(new Error('Invalid value for set property'), { number });", rolledBack());
             const failure = yield* Schema.decodeUnknownEffect(Completion.cases.Thrown)(answers[0]);
-            assert.deepStrictEqual([failure.message, failure.number, (failure.line ?? 0) - DoScriptEnvelope.offset], ['Invalid value for set property', 30_477, 3]);
+            assert.deepStrictEqual([failure.message, failure.number, (failure.line ?? 0) - InDesignScript.offset], ['Invalid value for set property', 30_477, 3]);
         }),
     );
 

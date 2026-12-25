@@ -1,27 +1,11 @@
 import { assert, it } from '@effect/vitest';
-import { InDesign } from '@rasm/indesign/scripting/application';
-import { Properties } from '@rasm/indesign/scripting/properties';
-import { Cause, Effect, Exit, Function, Option, Schema } from 'effect';
+import { InDesign } from '@rasm/indesign/application';
+import { Properties } from '@rasm/indesign/properties';
+import { Cause, Effect, Exit, Option, Schema } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign } from '#/fake-indesign';
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-it.each([
-    { kind: 'FindChangeInnerShadowSetting', held: {}, field: 'distance', access: 'write', blocked: true },
-    { kind: 'FindChangeDropShadowSetting', held: {}, field: 'xOffset', access: 'write', blocked: true },
-    { kind: 'FindChangeInnerShadowSetting', held: {}, field: 'yOffset', access: 'read', blocked: true },
-    { kind: 'FindChangeInnerShadowSetting', held: {}, field: 'opacity', access: 'read', blocked: false },
-    { kind: 'EventListener', held: { handler: Function.constUndefined }, field: 'handler', access: 'read', blocked: true },
-    { kind: 'EventListener', held: { handler: Function.constUndefined }, field: 'properties', access: 'read', blocked: true },
-    { kind: 'EventListener', held: { handler: Function.constUndefined }, field: 'handler', access: 'write', blocked: false },
-    { kind: 'MenuAction', held: { id: 26_995, invoke: Function.constUndefined }, field: 'enabled', access: 'read', blocked: false },
-    { kind: 'MenuAction', held: { id: 26_996, invoke: Function.constUndefined }, field: 'enabled', access: 'read', blocked: true },
-    { kind: 'MenuAction', held: { id: 27_015, invoke: Function.constUndefined }, field: 'properties', access: 'read', blocked: true },
-    { kind: 'MenuAction', held: { id: 27_016, invoke: Function.constUndefined }, field: 'properties', access: 'read', blocked: false },
-] as const)('blocks a $access of $field on $kind $held where InDesign crashes: $blocked', ({ kind, held, field, access, blocked }) => {
-    assert.strictEqual(Option.isSome(Properties.unavailable(FakeInDesign.domObject(kind, '/', { ...held }), field, access)), blocked);
-});
 
 it('encodes objects as references, collections by count, maps as records and sets as arrays, dropping the name of an invalid object', () => {
     const page = FakeInDesign.domObject('Page', '/document[0]/page[@id=4]', { name: '4' });

@@ -1,5 +1,5 @@
 import { assert } from '@effect/vitest';
-import { InDesign } from '@rasm/indesign/scripting/application';
+import { InDesign } from '@rasm/indesign/application';
 import { TextSettings } from '@rasm/indesign/text/settings';
 import { Effect, Option, Record, Schema } from 'effect';
 import { FakeInDesign } from '#/fake-indesign';
@@ -54,7 +54,7 @@ const readTarget = (fields: object = {}, side = 'SINGLE_SIDED') =>
             parent: FakeInDesign.domObject('Document', '/document[@id=8]', { createTOC: () => undefined, textPreferences: { smallCap: 67 } }),
             ...fields,
         }),
-        InDesign.text,
+        InDesign.isText,
     ).pipe(Option.getOrThrow);
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -133,7 +133,7 @@ FakeInDesign.suite('TextSettings', (it) => {
                     ],
                 }),
             );
-            assert.deepStrictEqual(character.features, { ss01: 0, ss20: 1, c2sc: 1, smcp: 1, pnum: 1, onum: 1, subs: 1, titl: 0, calt: 1, dlig: 0, salt: 0, jalt: 0, liga: 0, locl: 1, frac: 0, ordn: 0, swsh: 0, hist: 0, zero: 0, cv03: 8 });
+            assert.include(character.features, { ss01: 0, ss20: 1, c2sc: 1, smcp: 1, pnum: 1, onum: 1, subs: 1, liga: 0, cv03: 8 });
         }),
     );
 

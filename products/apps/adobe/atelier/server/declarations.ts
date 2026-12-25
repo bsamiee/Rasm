@@ -3,7 +3,7 @@ import { isSea } from 'node:sea';
 import { AfterEffectsDeclarations } from '@rasm/aftereffects/declarations.node';
 import { readReference } from '@rasm/aftereffects/reference.node' with { type: 'macro' };
 import { IllustratorDeclarations } from '@rasm/illustrator/declarations.node';
-import { InDesignDeclarations } from '@rasm/indesign/scripting/declarations.node';
+import { InDesignDeclarations } from '@rasm/indesign/declarations.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';

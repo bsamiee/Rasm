@@ -1,6 +1,6 @@
-import { events } from '@rasm/indesign/events';
-import { InDesign } from '@rasm/indesign/scripting/application';
-import { Properties } from '@rasm/indesign/scripting/properties';
+
+import { InDesign } from '@rasm/indesign/application';
+import { Properties } from '@rasm/indesign/properties';
 import { adjust } from '@rasm/indesign/text/adjust';
 import { TextSettings } from '@rasm/indesign/text/settings';
 import type { ObjectModelError } from '@rasm/object-model/errors';
@@ -65,7 +65,7 @@ const typesetting = Effect.fnUntraced(function* (root: HTMLElement, exclusive: E
     Object.assign(root, { textContent: '' });
     root.append(...Record.collect(groups, (textContent, children) => Spectrum.element('div', {}, Spectrum.element('sp-detail', { textContent }), ...children)));
     yield* Stream.runForEach(
-        events(({ app, Application }) => [app, [Application.AFTER_SELECTION_CHANGED, Application.AFTER_SELECTION_ATTRIBUTE_CHANGED, Application.AFTER_CONTEXT_CHANGED]]),
+        InDesign.listen(({ app, Application }) => [app, [Application.AFTER_SELECTION_CHANGED, Application.AFTER_SELECTION_ATTRIBUTE_CHANGED, Application.AFTER_CONTEXT_CHANGED]]),
         () => refresh,
     ).pipe(Effect.forkScoped);
     const requests: readonly Stream.Stream<Effect.Effect<Requested, Error, InDesign>>[] = [

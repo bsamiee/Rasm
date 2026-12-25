@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
+import { readInDesignShortcuts } from '@rasm/indesign/shortcuts.node';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { Effect, Path } from 'effect';
 

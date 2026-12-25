@@ -4,7 +4,7 @@ const GLOBALS = ['app', 'event', 'security', 'spell', 'util', 'Report'] as const
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const AcrobatEnvelope = {
+const AcrobatScript = {
     suite: 'CARO',
     engine: { firefox: '24' },
     offset: 0,
@@ -15,4 +15,4 @@ const AcrobatEnvelope = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { AcrobatEnvelope };
+export { AcrobatScript };

@@ -1,10 +1,10 @@
-import type { InDesignDOMObject } from 'adobe:indesign';
 import { Formatter } from 'effect';
-import { runInUndoStep } from '#/scripting/undo';
+import type { InDesignDOMObject } from 'indesign-uxp-types/flat';
+import { runInUndoStep } from '#/undo';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const DoScriptEnvelope = {
+const InDesignScript = {
     language: 'USLg',
     offset: 2,
     wrap: (body: string, host: string, label: string) =>
@@ -31,4 +31,4 @@ const DoScriptEnvelope = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { DoScriptEnvelope };
+export { InDesignScript };

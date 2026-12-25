@@ -8,7 +8,6 @@
     },
     "dependencies": {
         "@rasm/indesign": "workspace:*",
-        "@rasm/macos-automation": "workspace:*",
         "@rasm/mcp": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/typography": "workspace:*",

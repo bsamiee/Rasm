@@ -4,13 +4,11 @@ import { SearchError } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
 import type { Application, CellStyle, CharacterStyle, Document, FindChangeTextOption, FindTextPreference, Font, InDesignDOMObject, MasterSpread, ObjectStyle, Page, ParagraphStyle, Spread, TableStyle, Text, TextFrame, TextPath, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, Equal, Function, Match, Number, Option, Predicate, Record, Result, type Schema, Struct } from 'effect';
-import type { Tool } from 'effect/ai';
+import { InDesign } from '#/application';
+import { FindChange } from '#/find-change';
 import { Inspection } from '#/inspection/views';
 import { PreflightProcess } from '#/preflight';
-import type { Requests } from '#/requests/payloads';
-import { InDesign } from '#/scripting/application';
-import { Properties } from '#/scripting/properties';
-import { findChange } from '#/search/find-change';
+import { Properties } from '#/properties';
 import { TextSettings } from '#/text/settings';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -60,14 +58,14 @@ const readings = Effect.fn('readings')(function* (found: InDesignDOMObject<unkno
         ),
     );
 });
-const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Tool.Parameters<typeof Requests.tools.read>) {
+const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: { readonly target: Specifier; readonly fields: Option.Option<readonly string[]>; readonly slice: { readonly of: <A>(items: readonly A[]) => readonly A[] } }) {
     const [found, host] = yield* Effect.all([InDesign.resolve(target), InDesign]);
     const { cases } = view;
-    return yield* InDesign.domObject(found)
+    return yield* InDesign.isDomObject(found)
         ? Effect.gen(function* () {
               const shown = yield* Match.value(found).pipe(
                   Match.when(
-                      InDesign.application,
+                      InDesign.isApplication,
                       Effect.fnUntraced(function* (app: Application) {
                           const opened = yield* Effect.option(InDesign.current);
                           const documents = yield* Effect.forEach(app.documents.everyItem().getElements(), (document) => readFullName(document).pipe(Effect.bindTo('fullName'), Effect.map(Struct.assign({ document }))));
@@ -76,9 +74,9 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Tool.
                           const selection = yield* Effect.forEach(
                               selected,
                               Effect.fnUntraced(function* (item) {
-                                  const overridden = yield* Option.liftPredicate(item, InDesign.overridable).pipe(Option.map(overrides), Effect.transposeOption);
+                                  const overridden = yield* Option.liftPredicate(item, InDesign.isOverridable).pipe(Option.map(overrides), Effect.transposeOption);
                                   return yield* Effect.try({
-                                      try: () => ({ ...InDesign.referenceUnsafe(item), contents: Predicate.hasProperty(item, 'contents') ? Option.some<unknown>(item.contents) : Option.none(), parentStory: Option.map(Option.liftPredicate(item, InDesign.storied), Struct.get('parentStory')), overrides: overridden }),
+                                      try: () => ({ ...InDesign.referenceUnsafe(item), contents: Predicate.hasProperty(item, 'contents') ? Option.some<unknown>(item.contents) : Option.none(), parentStory: Option.map(Option.liftPredicate(item, InDesign.isStoried), Struct.get('parentStory')), overrides: overridden }),
                                       catch: ObjectModelError.refused('selection'),
                                   });
                               }),
@@ -93,7 +91,7 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Tool.
                       }),
                   ),
                   Match.when(
-                      InDesign.document,
+                      InDesign.isDocument,
                       Effect.fnUntraced(function* (document: Document) {
                           const [fullName, settings] = yield* Effect.all([readFullName(document), TextSettings.read(document.textDefaults)]);
                           return yield* Properties.pick(cases.Document, document, () => ({
@@ -104,44 +102,47 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Tool.
                           }));
                       }),
                   ),
-                  Match.when(InDesign.page, (page) => Effect.flatMap(extent(page), (bounds) => Properties.pick(cases.Page, page, Function.constant({ extent: bounds })))),
+                  Match.when(InDesign.isPage, (page) => Effect.flatMap(extent(page), (bounds) => Properties.pick(cases.Page, page, Function.constant({ extent: bounds })))),
                   Match.whenOr(
-                      InDesign.spread,
-                      InDesign.masterSpread,
+                      InDesign.isSpread,
+                      InDesign.isMasterSpread,
                       Effect.fnUntraced(function* (spread: Spread | MasterSpread) {
                           const pages = yield* Effect.forEach(spread.pages.everyItem().getElements(), (page) => extent(page).pipe(Effect.bindTo('extent'), Effect.map(Struct.assign({ page }))));
                           return yield* Properties.pick(view, spread, () => ({ pages: Array.map(pages, ({ page, extent: bounds }) => ({ ...Properties.picked(cases.Spread.fields.pages.value, page, ['extent']), extent: bounds })) }));
                       }),
                   ),
                   Match.when(
-                      InDesign.style,
+                      InDesign.isStyle,
                       Effect.fnUntraced(function* (style: ParagraphStyle | CharacterStyle | ObjectStyle | TableStyle | CellStyle) {
                           const ancestors = InDesign.ancestors(style.parent);
                           const held = yield* Properties.all(style);
                           const { basedOn } = held;
-                          const container = Option.getOrElse(Array.findFirst(ancestors, InDesign.document), (): Application => host.app);
+                          const container = Option.getOrElse(Array.findFirst(ancestors, InDesign.isDocument), (): Application => host.app);
                           const [own, above] = yield* Effect.all([Specifier.parse(style.toSpecifier()), Specifier.parse(container.toSpecifier())]);
                           const base: unknown = Predicate.isString(basedOn)
                               ? yield* InDesign.resolve(Specifier.make({ steps: [...above.steps, ...Array.map(Array.takeRight(own.steps, 1), ({ kind }) => ({ separator: '/' as const, kind, selector: Specifier.Selector.cases.Key.make({ key: 'name', value: basedOn }) }))] }))
                               : basedOn;
-                          const differing = yield* readDiffering(style, held, { base: InDesign.domObject(base) ? yield* Properties.all(base) : Record.empty<string, unknown>(), except: cases.ParagraphStyle.fields });
-                          const settings = yield* Option.liftPredicate(style, InDesign.paragraphStyle).pipe(Option.map(TextSettings.read), Effect.transposeOption);
-                          return yield* Properties.pick(view, style, () => ({ group: Array.filterMap(ancestors, (ancestor) => (InDesign.named(ancestor) && !InDesign.document(ancestor) ? Result.succeed(ancestor.name) : Result.failVoid)), basedOn: InDesign.ancestors(basedOn, 'basedOn'), differing, settings }));
+                          const differing = yield* readDiffering(style, held, { base: InDesign.isDomObject(base) ? yield* Properties.all(base) : Record.empty<string, unknown>(), except: cases.ParagraphStyle.fields });
+                          const settings = yield* Option.liftPredicate(style, InDesign.isParagraphStyle).pipe(Option.map(TextSettings.read), Effect.transposeOption);
+                          return yield* Properties.pick(view, style, () => ({ group: Array.filterMap(ancestors, (ancestor) => (InDesign.isNamed(ancestor) && !InDesign.isDocument(ancestor) ? Result.succeed(ancestor.name) : Result.failVoid)), basedOn: InDesign.ancestors(basedOn, 'basedOn'), differing, settings }));
                       }),
                   ),
-                  Match.when(InDesign.story, (story) => Properties.pick(cases.Story, story, () => ({ overset: story.length - Number.sumAll(Array.map(story.textContainers, (each) => each.characters.length)), styles: Array.dedupe(Array.map(story.paragraphs.everyItem().appliedParagraphStyle, Struct.get('name'))) }))),
+                  Match.when(InDesign.isStory, (story) => Properties.pick(cases.Story, story, () => ({ overset: story.length - Number.sumAll(Array.map(story.textContainers, (each) => each.characters.length)), styles: Array.dedupe(Array.map(story.paragraphs.everyItem().appliedParagraphStyle, Struct.get('name'))) }))),
                   Match.whenOr(
-                      InDesign.text,
-                      InDesign.frame,
+                      InDesign.isText,
+                      InDesign.isTextFrame,
                       Effect.fnUntraced(function* (source: Text | TextFrame | TextPath) {
-                          const text = InDesign.frame(source) ? source.texts.item(0) : source;
+                          const text = InDesign.isTextFrame(source) ? source.texts.item(0) : source;
                           const [overridden, settings] = yield* Effect.all([overrides(text), TextSettings.read(text)]);
                           const run = cases.Text.fields.runs.value;
                           const runs = yield* Effect.forEach(
                               slice.of(text.textStyleRanges.everyItem().getElements()),
                               Effect.fnUntraced(function* (range: TextStyleRange) {
                                   const refused = ObjectModelError.refused(range.toSpecifier());
-                                  const [held, base] = yield* Effect.all([Properties.all(range), Effect.try({ try: () => ({ ...range.appliedParagraphStyle.properties, ...Record.filter(range.appliedCharacterStyle.properties, (value) => value !== null && value !== '' && !InDesign.nothing(value)) }), catch: refused })]);
+                                  const [held, base] = yield* Effect.all([
+                                      Properties.all(range),
+                                      Effect.try({ try: () => ({ ...range.appliedParagraphStyle.properties, ...Record.filter(range.appliedCharacterStyle.properties, (value) => value !== null && value !== '' && !InDesign.isNothing(value)) }), catch: refused }),
+                                  ]);
                                   const [own, styled] = yield* Effect.all([readDiffering(range, held, { base, except: { ...run.fields, ...cases.Text.fields } }), TextSettings.read(range)]);
                                   return yield* Effect.try({ try: () => ({ ...Properties.picked(run, range, ['designAxes', 'settings', 'differing']), designAxes: Result.try(() => range.designAxes), settings: styled, differing: own }), catch: refused });
                               }),
@@ -150,11 +151,11 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Tool.
                       }),
                   ),
                   Match.when(
-                      InDesign.font,
+                      InDesign.isFont,
                       Effect.fnUntraced(function* (face: Font) {
                           const open = Option.toArray(yield* Effect.option(InDesign.current));
                           const searched = yield* Effect.forEach(open, (document) =>
-                              findChange(
+                              FindChange.run(
                                   {
                                       mode: 'Text',
                                       find: Option.some({ appliedFont: face } satisfies Partial<FindTextPreference>),
@@ -190,9 +191,9 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Tool.
                           return yield* Properties.pick(cases.Font, face, () => ({ uses: [...Array.flatMap(searched, ({ matches }) => Array.map(matches, Struct.get('specifier'))), ...styled], installed }));
                       }),
                   ),
-                  Match.when(InDesign.preflightProcess, (process) => Properties.pick(PreflightProcess, process, () => ({ aggregatedResults: PreflightProcess.aggregated(process) }))),
+                  Match.when(InDesign.isPreflightProcess, (process) => Properties.pick(PreflightProcess, process, () => ({ aggregatedResults: PreflightProcess.aggregated(process) }))),
                   Match.when(
-                      (value: unknown): value is InDesignDOMObject<unknown> => InDesign.domObject(value) && Array.contains(Struct.keys(cases), value.constructorName),
+                      (value: unknown): value is InDesignDOMObject<unknown> => InDesign.isDomObject(value) && Array.contains(Struct.keys(cases), value.constructorName),
                       (object) => Properties.pick(view, object),
                   ),
                   Match.option,
@@ -205,7 +206,7 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Tool.
               const [collections, scalars] = Array.partition(
                   entries,
                   Match.type<(typeof entries)[number]>().pipe(
-                      Match.when({ value: { _tag: 'Success', success: InDesign.collection } }, ({ name, value }) => ({ name, ...InDesign.collect(value.success) })),
+                      Match.when({ value: { _tag: 'Success', success: InDesign.isCollection } }, ({ name, value }) => ({ name, ...InDesign.collect(value.success) })),
                       Match.result,
                   ),
               );

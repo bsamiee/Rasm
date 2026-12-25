@@ -1,18 +1,19 @@
 import { assert } from '@effect/vitest';
-import { Controls } from '@rasm/indesign/workspace/controls';
+import { workspace } from '@rasm/indesign/workspace';
 import { Effect } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign } from '#/fake-indesign';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-FakeInDesign.suite('Controls', (it) => {
+FakeInDesign.suite('workspace', (it) => {
     it.effect(
         'reads the tool hint as text, decoding entities, collapsing whitespace, and keeping its line breaks',
         Effect.fnUntraced(function* () {
             const { app } = yield* FakeInDesign;
-            Object.assign(app, { toolBoxTools: { currentTool: 'SELECTION_TOOL', currentToolName: 'Selection Tool', currentToolHint: '<b> Move&nbsp; &amp; scale </b><br> Hold <em> Shift </em>' } });
-            assert.deepStrictEqual(yield* Controls.toolbar.current, { id: 'SELECTION_TOOL', label: 'Selection Tool', help: 'Move & scale\nHold Shift' });
+            Object.assign(app, { constructorName: 'Application', panels: { constructorName: 'Panels' }, menuActions: { constructorName: 'MenuActions' }, toolBoxTools: { currentTool: 'SELECTION_TOOL', currentToolName: 'Selection Tool', currentToolHint: '<b> Move&nbsp; &amp; scale </b><br> Hold <em> Shift </em>' } });
+            const { pointer } = yield* workspace.describe({ within: [['toolbar', 'tool']] });
+            assert.include(pointer, { tool: 'Selection Tool', help: 'Move & scale\nHold Shift' });
         }),
     );
 
@@ -39,7 +40,7 @@ FakeInDesign.suite('Controls', (it) => {
                 ['MenuActions', 'Application'],
                 ['MenuActions', 'Type'],
             ] as const;
-            const described = yield* Controls.workspace.describe({ within: area });
+            const described = yield* workspace.describe({ within: area });
             assert.deepStrictEqual(described.containers[0]?.controls, [{ locator: [...area, ['MenuAction', action.toSpecifier()]], kind: 'item', label: { text: 'Stylistic Set 1' } }]);
             assert.isEmpty(crash.mock.calls);
         }),

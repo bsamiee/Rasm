@@ -5,7 +5,7 @@
     "type": "module",
     "sideEffects": false,
     "exports": {
-        "./envelope": "./envelope.ts",
+        "./script.node": "./script.node.ts",
         "./suppress-dialogs.es5": "./suppress-dialogs.es5.ts",
         "./package.json": "./package.json"
     }

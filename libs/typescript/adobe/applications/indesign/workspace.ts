@@ -6,9 +6,8 @@ import type { UxpPlugin } from '@rasm/uxp/plugin';
 import type { Event, Panel } from 'adobe:indesign';
 import { Array, Effect, Equal, Formatter, Match, Option, pipe, Predicate, Result, Stream, String, Struct, UndefinedOr } from 'effect';
 import { type DefaultTreeAdapterMap, defaultTreeAdapter, html, parseFragment } from 'parse5';
-import { events } from '#/events';
-import { InDesign } from '#/scripting/application';
-import { Properties } from '#/scripting/properties';
+import { InDesign } from '#/application';
+import { Properties } from '#/properties';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,8 +15,39 @@ const roots = InDesign.useSync(({ app }): readonly [typeof InterfaceDescription.
 const rendered = (node: DefaultTreeAdapterMap['childNode']): string =>
     Option.match(Option.liftPredicate(node, defaultTreeAdapter.isElementNode), { onNone: () => (defaultTreeAdapter.isTextNode(node) ? node.value : ''), onSome: ({ tagName, childNodes }) => (html.getTagID(tagName) === html.TAG_ID.BR ? '\n' : childNodes.map(rendered).join('')) });
 
-const Controls = {
-    workspace: {
+const workspace = InterfaceDescription.merge(
+    InterfaceDescription.fromToolbar({
+        current: InDesign.use(({ app: { toolBoxTools } }) =>
+            Effect.try({
+                try: () => {
+                    const help = String.trim(
+                        parseFragment(toolBoxTools.currentToolHint)
+                            .childNodes.map(rendered)
+                            .join('')
+                            .split('\n')
+                            .map((line) => line.replaceAll(/\s+/gv, ' ').trim())
+                            .join('\n'),
+                    );
+                    return { id: toolBoxTools.currentTool.toString(), label: toolBoxTools.currentToolName, ...(String.isNonEmpty(help) && { help }) };
+                },
+                catch: ObjectModelError.refused('current tool'),
+            }),
+        ),
+        listed: InDesign.useSync(({ UITools, members }) => Array.filterMap(members('UITools'), (tool) => (UITools.NONE.equals(tool) ? Result.failVoid : Result.succeed({ id: tool.toString(), label: tool.toString() })))),
+        select: (id: string) => InDesign.use(({ app }) => Effect.flatten(Properties.write(app.toolBoxTools, { currentTool: id }))),
+        changes: Stream.merge<Event, ObjectModelError, InDesign | UxpPlugin, Event, ObjectModelError, InDesign | UxpPlugin>(
+            InDesign.listen(({ app, ToolBox }) => [app.toolBoxTools, [ToolBox.AFTER_ATTRIBUTE_CHANGED]]),
+            InDesign.listen(({ app, Application, Document, PageItem }) => [app, [Application.AFTER_CONTEXT_CHANGED, Document.AFTER_IMPORT, PageItem.AFTER_PLACE]]),
+        ),
+        pointer: Effect.gen(function* () {
+            const document = yield* Effect.option(InDesign.current);
+            return yield* Effect.try({
+                try: () => ({ holding: document.pipe(Option.map(Struct.get('placeGuns')), Option.filter(Struct.get('loaded')), Option.match({ onNone: Array.empty<string>, onSome: ({ pageItems }) => Array.map(pageItems.everyItem().getElements(), (item) => item.toSpecifier()) })) }),
+                catch: ObjectModelError.refused('place gun'),
+            });
+        }),
+    }),
+    {
         roots,
         describe: Effect.fn('describe')(function* ({ within }: Parameters<Parameters<typeof InterfaceDescription.serve>[0]['describe']>[0]) {
             const [{ app }, [menuRoot, panelRoot]] = yield* Effect.all([InDesign, roots]);
@@ -110,39 +140,8 @@ const Controls = {
             );
         }),
     },
-    toolbar: {
-        current: InDesign.use(({ app: { toolBoxTools } }) =>
-            Effect.try({
-                try: () => {
-                    const help = String.trim(
-                        parseFragment(toolBoxTools.currentToolHint)
-                            .childNodes.map(rendered)
-                            .join('')
-                            .split('\n')
-                            .map((line) => line.replaceAll(/\s+/gv, ' ').trim())
-                            .join('\n'),
-                    );
-                    return { id: toolBoxTools.currentTool.toString(), label: toolBoxTools.currentToolName, ...(String.isNonEmpty(help) && { help }) };
-                },
-                catch: ObjectModelError.refused('current tool'),
-            }),
-        ),
-        listed: InDesign.useSync(({ UITools, members }) => Array.filterMap(members('UITools'), (tool) => (UITools.NONE.equals(tool) ? Result.failVoid : Result.succeed({ id: tool.toString(), label: tool.toString() })))),
-        select: (id: string) => InDesign.use(({ app }) => Effect.flatten(Properties.write(app.toolBoxTools, { currentTool: id }))),
-        changes: Stream.merge<Event, ObjectModelError, InDesign | UxpPlugin, Event, ObjectModelError, InDesign | UxpPlugin>(
-            events(({ app, ToolBox }) => [app.toolBoxTools, [ToolBox.AFTER_ATTRIBUTE_CHANGED]]),
-            events(({ app, Application, Document, PageItem }) => [app, [Application.AFTER_CONTEXT_CHANGED, Document.AFTER_IMPORT, PageItem.AFTER_PLACE]]),
-        ),
-        pointer: Effect.gen(function* () {
-            const document = yield* Effect.option(InDesign.current);
-            return yield* Effect.try({
-                try: () => ({ holding: document.pipe(Option.map(Struct.get('placeGuns')), Option.filter(Struct.get('loaded')), Option.match({ onNone: Array.empty<string>, onSome: ({ pageItems }) => Array.map(pageItems.everyItem().getElements(), (item) => item.toSpecifier()) })) }),
-                catch: ObjectModelError.refused('place gun'),
-            });
-        }),
-    },
-} as const;
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Controls };
+export { workspace };

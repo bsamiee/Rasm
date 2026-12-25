@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { Declaration } from '@rasm/object-model/declaration';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { Effect, Schema } from 'effect';
-import { InDesignDeclarations } from '#/scripting/declarations.node';
+import { InDesignDeclarations } from '#/declarations.node';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

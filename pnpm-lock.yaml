@@ -3144,9 +3144,6 @@ importers:
       '@rasm/indesign':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/applications/indesign
-      '@rasm/macos-automation':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/macos/automation
       '@rasm/mcp':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/ai/mcp

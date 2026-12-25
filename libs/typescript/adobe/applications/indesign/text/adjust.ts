@@ -2,10 +2,8 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
 import type { Text, TextDefault, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, flow, Match, Option, Predicate, Record, Result, Struct } from 'effect';
-import type { Tool } from 'effect/ai';
-import type { Requests } from '#/requests/payloads';
-import { InDesign } from '#/scripting/application';
-import { Properties } from '#/scripting/properties';
+import { InDesign } from '#/application';
+import { Properties } from '#/properties';
 import { TextSettings } from '#/text/settings';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -45,13 +43,13 @@ const gap = (glyphs: Glyphs, boundary: number) =>
         );
     });
 
-const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas: Tool.Parameters<typeof Requests.tools.adjust>['deltas']) {
+const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas: { readonly kerning?: number; readonly tracking?: number; readonly baselineShift?: number; readonly marks?: Partial<Record<'x' | 'y', number>> }) {
     const { kerning = 0, tracking = 0, baselineShift = 0, marks = {} } = deltas;
     const [{ app }, encoded] = yield* Effect.all([InDesign, Effect.orDie(TextSettings.encodeDeltas({ kerning, tracking, baselineShift, marks: { x: 0, y: 0, ...marks } }))]);
     const sums = yield* Effect.try({
         try: () =>
             Array.map(
-                InDesign.text(target) ? target.textStyleRanges.everyItem().getElements() : [target],
+                InDesign.isText(target) ? target.textStyleRanges.everyItem().getElements() : [target],
                 (run: TextStyleRange | TextDefault) => [run, Record.filterMap({ tracking: encoded.tracking, baselineShift: encoded.baselineShift * run.pointSize, ...encoded.marks }, (amount, member) => (amount === 0 ? Result.failVoid : Result.succeed(run[member] + amount)))] as const,
             ),
         catch: ObjectModelError.refused(`style runs of ${target.toSpecifier()}`),
@@ -59,7 +57,7 @@ const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas
     const kerned = yield* Effect.forEach(
         kerning === 0 ? [] : [target],
         Effect.fnUntraced(function* (text) {
-            const range = yield* InDesign.text(text) ? Effect.succeed(text) : SearchError.of({ subject: 'text range', query: Option.some(text.toSpecifier()) });
+            const range = yield* InDesign.isText(text) ? Effect.succeed(text) : SearchError.of({ subject: 'text range', query: Option.some(text.toSpecifier()) });
             const refused = ObjectModelError.refused(`kerning after ${range.toSpecifier()}`);
             const end = yield* Effect.try({
                 try: () => {
