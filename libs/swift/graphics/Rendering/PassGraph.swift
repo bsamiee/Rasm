@@ -30,18 +30,20 @@ public struct PassGraph: ~Copyable, ~Sendable {
     var submittedHistory: [ObjectIdentifier: @Sendable () -> Void] = [:]
     private var tracker: BarrierTracker
     private var fences: FencePool
+    private var transients: TransientPool
     private let passLimit: Int
     private var passCount = 0
 
     init(
         commandQueue: any MTL4CommandQueue, commandBuffer: any MTL4CommandBuffer, scratch: consuming ScratchArena, argumentTables: consuming ArgumentTablePool, fences: consuming FencePool,
-        tracker: BarrierTracker, history: FrameHistory, timestampHeap: (any MTL4CounterHeap)? = nil, passLimit: Int
+        transients: consuming TransientPool, tracker: BarrierTracker, history: FrameHistory, timestampHeap: (any MTL4CounterHeap)? = nil, passLimit: Int
     ) {
         self.commandQueue = commandQueue
         self.commandBuffer = commandBuffer
         self.scratch = scratch
         self.argumentTables = argumentTables
         self.fences = fences
+        self.transients = transients
         self.tracker = tracker
         self.history = history
         self.timestampHeap = timestampHeap
@@ -53,6 +55,19 @@ public struct PassGraph: ~Copyable, ~Sendable {
     // --- [RESOURCES]
 
     public mutating func retain(_ allocation: any MTLAllocation) { residency.retain(allocation) }
+
+    public mutating func buffer<Element: BitwiseCopyable>(of _: Element.Type, count: Int, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
+        let length = count.multipliedReportingOverflow(by: MemoryLayout<Element>.stride)
+        let buffer = try transients.buffer(length: length.overflow ? .max : length.partialValue, label: label)
+        residency.retain(buffer)
+        return buffer
+    }
+
+    public mutating func texture(_ descriptor: MTLTextureDescriptor, label: String? = nil) throws(RenderingError) -> any MTLTexture {
+        let texture = try transients.texture(descriptor, label: label)
+        residency.retain(texture)
+        return texture
+    }
 
     public mutating func argumentTable(buffers: [BufferBinding] = [], textures: [(any MTLTexture)?] = [], samplers: [(any MTLSamplerState)?] = []) throws(RenderingError) -> any MTL4ArgumentTable {
         try argumentTables.acquire(residency: &residency, buffers: buffers, textures: textures, samplers: samplers)
@@ -235,8 +250,8 @@ public struct PassGraph: ~Copyable, ~Sendable {
     consuming func finish() -> FinishedPassGraph {
         residency.retain(reservedAllocations.withLock { exchange(&$0, with: SubmissionRetentions()) }.allocations)
         return FinishedPassGraph(
-            scratch: scratch, argumentTables: argumentTables, fences: fences, tracker: tracker, retentions: residency.finalize(), measurements: measurements, timestampHeap: timestampHeap,
-            submittedHistory: submittedHistory)
+            scratch: scratch, argumentTables: argumentTables, fences: fences, transients: transients, tracker: tracker, retentions: residency.finalize(), measurements: measurements,
+            timestampHeap: timestampHeap, submittedHistory: submittedHistory)
     }
 }
 
@@ -244,6 +259,7 @@ struct FinishedPassGraph: ~Copyable {
     var scratch: ScratchArena
     var argumentTables: ArgumentTablePool
     var fences: FencePool
+    var transients: TransientPool
     var tracker: BarrierTracker
     let retentions: SubmissionRetentions
     let measurements: PassMeasurements?

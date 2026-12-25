@@ -69,6 +69,7 @@ struct FrameSlot: ~Copyable, Sendable {
     var scratch: ScratchArena
     var argumentTables: ArgumentTablePool
     var fences: FencePool
+    var transients: TransientPool
     let timestampHeap: (any MTL4CounterHeap)?
 
     fileprivate init(index: Int, queue: any MTL4CommandQueue, label: String, scratch: ScratchArena.Configuration) throws(RenderingError) {
@@ -84,12 +85,12 @@ struct FrameSlot: ~Copyable, Sendable {
         commandBuffer.label = "\(label).CommandBuffer.\(index)"
         self.init(
             index: index, owner: ObjectIdentifier(queue), allocator: allocator, commandBuffer: commandBuffer, scratch: ScratchArena(device: device, configuration: scratch),
-            argumentTables: ArgumentTablePool(device: device), fences: FencePool(device: device))
+            argumentTables: ArgumentTablePool(device: device), fences: FencePool(device: device), transients: TransientPool(device: device))
     }
 
     fileprivate init(
         index: Int, owner: ObjectIdentifier, allocator: any MTL4CommandAllocator, commandBuffer: any MTL4CommandBuffer, scratch: consuming ScratchArena, argumentTables: consuming ArgumentTablePool,
-        fences: consuming FencePool, timestampHeap: (any MTL4CounterHeap)? = nil
+        fences: consuming FencePool, transients: consuming TransientPool, timestampHeap: (any MTL4CounterHeap)? = nil
     ) {
         self.index = index
         self.owner = owner
@@ -98,6 +99,7 @@ struct FrameSlot: ~Copyable, Sendable {
         self.scratch = scratch
         self.argumentTables = argumentTables
         self.fences = fences
+        self.transients = transients
         self.timestampHeap = timestampHeap
     }
 
@@ -106,6 +108,7 @@ struct FrameSlot: ~Copyable, Sendable {
         scratch.reset()
         argumentTables.reset()
         fences.reset()
+        transients.reset()
     }
 }
 
@@ -308,8 +311,8 @@ public final class FrameRing: Sendable {
         var workingTracker = tracker
         workingTracker.beginSubmission(completedThrough: schedule.completedThrough.rawValue)
         var graph = PassGraph(
-            commandQueue: commandQueue, commandBuffer: commandBuffer, scratch: slot.scratch, argumentTables: slot.argumentTables, fences: slot.fences, tracker: workingTracker, history: history,
-            timestampHeap: slot.timestampHeap, passLimit: passLimit)
+            commandQueue: commandQueue, commandBuffer: commandBuffer, scratch: slot.scratch, argumentTables: slot.argumentTables, fences: slot.fences, transients: slot.transients,
+            tracker: workingTracker, history: history, timestampHeap: slot.timestampHeap, passLimit: passLimit)
         let recording = Result { () throws(RenderingError) in
             try validate()
             try encode(&graph)
@@ -320,11 +323,12 @@ public final class FrameRing: Sendable {
         let measurements = finished.measurements
         var slotToStore: FrameSlot? = FrameSlot(
             index: slotIndex, owner: owner, allocator: allocator, commandBuffer: commandBuffer, scratch: finished.scratch, argumentTables: finished.argumentTables, fences: finished.fences,
-            timestampHeap: finished.timestampHeap)
+            transients: finished.transients, timestampHeap: finished.timestampHeap)
         defer {
             switch slotToStore.take() {
             case var rejected?:
                 rejected.scratch.discardUnregisteredBuffers()
+                rejected.transients.discardUnregistered()
                 releaseUnusedSlot(rejected)
             case nil: ()
             }
@@ -350,7 +354,8 @@ public final class FrameRing: Sendable {
         case var slot?:
             let retired = slot.scratch.trimUnusedSlabs(afterIdleFrames: trimIdleFrames)
             let allocated = slot.scratch.consumeUnregisteredBuffers()
-            residency.updatePersistent(adding: allocated.lazy.map { $0 as any MTLAllocation }, removing: retired.lazy.map { $0 as any MTLAllocation })
+            let idle = slot.transients.trimUnused(afterIdleFrames: trimIdleFrames)
+            residency.updatePersistent(adding: allocated.map { $0 as any MTLAllocation } + slot.transients.consumeUnregistered(), removing: retired.map { $0 as any MTLAllocation } + idle)
             store(slot)
         }
         tracker = finished.tracker

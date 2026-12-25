@@ -16,29 +16,9 @@ public enum BufferBinding: Sendable {
 }
 
 public struct ArgumentTablePool: ~Copyable, Sendable {
-    private struct Bucket {
-        var tables: [any MTL4ArgumentTable] = []
-        var next = 0
-        var generation: UInt64 = 0
-
-        mutating func acquire(in frame: UInt64, _ makeTable: () throws(RenderingError) -> any MTL4ArgumentTable) throws(RenderingError) -> any MTL4ArgumentTable {
-            let index = generation == frame ? next : 0
-            let table: any MTL4ArgumentTable
-            switch index {
-            case tables.endIndex:
-                table = try makeTable()
-                tables.append(table)
-            default: table = tables[index]
-            }
-            generation = frame
-            next = index + 1
-            return table
-        }
-    }
-
     private let device: any MTLDevice
-    private var buckets: [SIMD3<Int>: Bucket] = [:]
-    private var generation: UInt64 = 0
+    private var buckets: [SIMD3<Int>: FrameBucket<any MTL4ArgumentTable>] = [:]
+    private var generation: UInt64 = 1
 
     public init(device: any MTLDevice) { self.device = device }
 
@@ -59,7 +39,7 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
         }
         let slots = SIMD3(buffers.count, textures.count, samplers.count)
         let device = self.device
-        let table = try buckets[slots, default: Bucket()].acquire(in: generation) { () throws(RenderingError) in
+        let table = try buckets[slots, default: FrameBucket()].acquire(in: generation) { () throws(RenderingError) in
             try RenderingError.bridging(as: { error in .creationFailed(.argumentTable, error) }) {
                 let descriptor = MTL4ArgumentTableDescriptor()
                 descriptor.maxBufferBindCount = slots.x
@@ -67,7 +47,7 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
                 descriptor.maxSamplerStateBindCount = slots.z
                 return try device.makeArgumentTable(descriptor: descriptor)
             }
-        }
+        }.element
         residency.retain(table: table)
         buffers.enumerated().forEach { index, binding in
             switch binding {
