@@ -1,7 +1,8 @@
 import { CacheControl } from '@rasm/http/message/cache-control';
+import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
-import { Array, Duration, Effect, Equal, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, ByteSize, Duration, Effect, Equal, Option, Predicate, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
 import { SqlClient, SqlSchema } from 'effect/sql';
@@ -52,7 +53,7 @@ const modify = <A, E, R>(id: typeof Asset.Id.Type, decide: (body: Body) => Effec
 // --- [UPLOADS]
 
 const withoutPreview = (file: Readonly<Record<string, unknown>>) => Struct.omit(file, ['dynamicRange', 'placeholder']);
-const filesOf = ({ size, mime, renditions, pages }: Pick<Body, 'size' | 'mime'> & Partial<Pick<typeof Asset.cases.image.Type, 'renditions'> & Pick<typeof Asset.cases.pdf.Type, 'pages'>>) => [
+const listFiles = ({ size, mime, renditions, pages }: Pick<Body, 'size' | 'mime'> & Partial<Pick<typeof Asset.cases.image.Type, 'renditions'> & Pick<typeof Asset.cases.pdf.Type, 'pages'>>) => [
     ...(renditions ?? []).map((rendition) => ({ ...rendition, sheet: undefined })),
     ...(pages ?? []).flatMap((page, index) => (page.renditions ?? []).map((rendition) => ({ ...rendition, sheet: index + 1 }))),
     { sheet: undefined, width: undefined, size, mime },
@@ -61,37 +62,48 @@ const isSameFile =
     ({ sheet, width }: { readonly sheet?: number | undefined; readonly width?: number | undefined }) =>
     (file: { readonly sheet?: number | undefined; readonly width?: number | undefined }) =>
         file.sheet === sheet && file.width === width;
+const sizeOfRequest = (request: typeof PresignedUrl.Upload.Type, size: Body['size']) =>
+    PresignedUrl.Upload.matchOrElse(
+        request,
+        {
+            UploadPart: ({ partNumber }) => {
+                const partSize = PresignedUrl.partSize(ByteSize.toNumberUnsafe(size));
+                return ByteSize.subtract(size, ByteSize.bytes((partNumber - 1) * partSize)).pipe(Option.filter(Predicate.not(ByteSize.isZero)), Option.map(ByteSize.min(ByteSize.bytes(partSize))));
+            },
+        },
+        () => Option.some(size),
+    );
 const inspect = (body: Body, objects: Body['uploads'][number]['objects']) => {
-    const files = filesOf(body);
+    const files = listFiles(body);
     return ObjectStorage.use((storage) =>
         Effect.forEach(
             objects,
             (object) =>
                 Effect.map(storage.head(object.key), (storedObject) => {
                     const expected = files.find(isSameFile(object));
-                    return { ...object, state: Option.match(storedObject, { onNone: () => 'Missing' as const, onSome: ({ size, contentType }) => (Equal.equals({ size, mime: contentType }, { size: expected?.size, mime: expected?.mime }) ? ('Held' as const) : ('Mismatch' as const)) }) };
+                    return { ...object, state: Option.match(storedObject, { onNone: () => 'Missing' as const, onSome: ({ size, contentType }) => (Equal.equals({ size, mime: contentType }, { size: expected?.size, mime: expected?.mime }) ? ('Stored' as const) : ('Mismatch' as const)) }) };
                 }),
             { concurrency: 16 },
         ),
     );
 };
 const verify = Effect.fnUntraced(function* (body: Body, objects: Body['uploads'][number]['objects']) {
-    const inspected = yield* inspect(body, objects);
-    yield* Effect.forEach(['Missing', 'Mismatch'] as const, (reason) => Array.match(inspected.filter(({ state }) => state === reason).map(Struct.get('key')), { onEmpty: () => Effect.void, onNonEmpty: (keys) => Effect.fail(Api.Refusal.cases.UploadRefused.make({ reason, keys })) }), { discard: true });
+    const inspectedObjects = yield* inspect(body, objects);
+    yield* Effect.forEach(['Missing', 'Mismatch'] as const, (reason) => Array.match(inspectedObjects.filter(({ state }) => state === reason).map(Struct.get('key')), { onEmpty: () => Effect.void, onNonEmpty: (keys) => Effect.fail(Api.Refusal.cases.UploadRefused.make({ reason, keys })) }), { discard: true });
 });
 const release = Effect.fn('Assets.release')(
     function* (id: typeof Asset.Id.Type) {
         const storage = yield* ObjectStorage;
-        const released = yield* modify(id, (body) => {
+        const discardedUploads = yield* modify(id, (body) => {
             const uploads = body.uploads.map((upload) => ({ ...upload, discard: body.removing === true || upload.id !== body.objectKey }));
             return Effect.succeed([uploads.filter(Struct.get('discard')), Option.some({ ...body, uploads })]);
         });
-        const objects = released.flatMap(Struct.get('objects'));
+        const objects = discardedUploads.flatMap(Struct.get('objects'));
         yield* Effect.forEach(objects, ({ key, uploadId }) => (uploadId === undefined ? Effect.void : storage.abortUpload(key, uploadId)), { concurrency: 'unbounded', discard: true });
         yield* storage.delete(objects.map(Struct.get('key')));
-        const gone = new Set(released.map(Struct.get('id')));
+        const discardedIds = new Set(discardedUploads.map(Struct.get('id')));
         yield* modify(id, (body) => {
-            const uploads = body.uploads.filter((upload) => !gone.has(upload.id));
+            const uploads = body.uploads.filter((upload) => !discardedIds.has(upload.id));
             return Effect.succeed([undefined, Array.isReadonlyArrayEmpty(uploads) ? Option.none() : Option.some({ ...body, uploads })]);
         });
     },
@@ -118,21 +130,21 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
         begin: Effect.fn('Assets.begin')(
             function* ({ payload: { id, ...file } }) {
                 const attempt = yield* SecureRandom.SecureRandom.use((random) => random.uuidV7());
-                const objects = filesOf(file).map(({ sheet, width }) => ({ key: [attempt, sheet, width].filter(Predicate.isNotUndefined).join('/'), ...(sheet !== undefined && { sheet }), ...(width !== undefined && { width }) }));
+                const objects = listFiles(file).map(({ sheet, width }) => ({ key: [attempt, sheet, width].filter(Predicate.isNotUndefined).join('/'), ...(sheet !== undefined && { sheet }), ...(width !== undefined && { width }) }));
                 yield* assets.ensure([{ id, body: { ...file, uploads: [] } }]);
                 return yield* modify(
                     id,
                     Effect.fnUntraced(function* (body) {
                         const { uploads, objectKey, removing = false, ...stored } = body;
                         yield* removing || !Equal.equals(withoutPreview(stored), withoutPreview(file)) ? HttpApiError.Conflict.make() : Effect.void;
-                        const opened = Array.findLast(uploads, ({ id: attemptId, discard }) => (objectKey === undefined ? !discard : attemptId === objectKey));
-                        const described = objectKey === undefined ? { ...body, ...file } : body;
-                        const inspected = yield* inspect(described, objectKey === undefined ? Option.toArray(opened).flatMap(Struct.get('objects')) : []);
+                        const openUpload = Array.findLast(uploads, ({ id: attemptId, discard }) => (objectKey === undefined ? !discard : attemptId === objectKey));
+                        const updatedBody = objectKey === undefined ? { ...body, ...file } : body;
+                        const inspectedObjects = yield* inspect(updatedBody, objectKey === undefined ? Option.toArray(openUpload).flatMap(Struct.get('objects')) : []);
                         return Option.match(
-                            Option.filter(opened, () => inspected.every(({ state }) => state !== 'Mismatch')),
+                            Option.filter(openUpload, () => inspectedObjects.every(({ state }) => state !== 'Mismatch')),
                             {
-                                onNone: () => [{ attempt, objects }, Option.some({ ...described, uploads: [...uploads.map((upload) => ({ ...upload, discard: true })), { id: attempt, discard: false, objects }] })] as const,
-                                onSome: ({ id: attemptId }) => [{ attempt: attemptId, objects: inspected.filter(({ state }) => state === 'Missing') }, Option.some(described)] as const,
+                                onNone: () => [{ attempt, objects }, Option.some({ ...updatedBody, uploads: [...uploads.map((upload) => ({ ...upload, discard: true })), { id: attempt, discard: false, objects }] })] as const,
+                                onSome: ({ id: attemptId }) => [{ attempt: attemptId, objects: inspectedObjects.filter(({ state }) => state === 'Missing') }, Option.some(updatedBody)] as const,
                             },
                         );
                     }),
@@ -145,13 +157,14 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
             modify(id, (body) =>
                 Array.findFirst(body.uploads, (upload) => upload.id === attempt && !upload.discard && body.objectKey === undefined && body.removing !== true).pipe(
                     Option.flatMap(({ objects }) => Array.findFirst(objects, ({ key }) => key === payload.key)),
-                    Option.flatMap((object) => Array.findFirst(filesOf(body), isSameFile(object))),
+                    Option.flatMap((object) => Array.findFirst(listFiles(body), isSameFile(object))),
+                    Option.flatMap(({ size, mime }) => Option.map(sizeOfRequest(payload, size), (requestSize) => ({ size: requestSize, contentType: mime }))),
                     Effect.fromOption,
-                    Effect.map((file) => [file, Option.some('uploadId' in payload ? { ...body, uploads: body.uploads.map((upload) => ({ ...upload, objects: upload.objects.map((object) => (object.key === payload.key ? { ...object, uploadId: payload.uploadId } : object)) })) } : body)]),
+                    Effect.map((options) => [options, Option.some('uploadId' in payload ? { ...body, uploads: body.uploads.map((upload) => ({ ...upload, objects: upload.objects.map((object) => (object.key === payload.key ? { ...object, uploadId: payload.uploadId } : object)) })) } : body)]),
                 ),
             ).pipe(
                 Effect.catchTag('NoSuchElementError', () => Effect.fail(Api.Refusal.cases.UploadRefused.make({ reason: 'Unknown', keys: [payload.key] }))),
-                Effect.flatMap(({ size, mime }) => ObjectStorage.use((storage) => storage.sign(payload, { size, contentType: mime }))),
+                Effect.flatMap((options) => ObjectStorage.use((storage) => storage.sign(payload, options))),
                 orServiceUnavailable,
                 Effect.withSpan('Assets.sign'),
             ),
@@ -164,22 +177,22 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
                     return [body.uploads.length > 1, Option.some({ objectKey: attempt, ...body })];
                 }),
             ).pipe(
-                Effect.flatMap((others) => (others ? release(id) : Effect.void)),
+                Effect.flatMap((hasOtherUploads) => (hasOtherUploads ? release(id) : Effect.void)),
                 Effect.catchTag(['NoSuchElementError', 'NotFound'], () => HttpApiError.Conflict.make()),
                 orServiceUnavailable,
                 Effect.withSpan('Assets.complete'),
             ),
         discard: ({ params: { id } }) => release(id).pipe(orServiceUnavailable),
         delete: Effect.fn('Assets.delete')(function* ({ params: { id } }) {
-            const [marked, isStored] = yield* Effect.all([markRemoving(id), assets.exists({ id })]);
-            yield* isStored && Option.isNone(marked) ? HttpApiError.Conflict.make() : release(id);
+            const [removal, isStored] = yield* Effect.all([markRemoving(id), assets.exists({ id })]);
+            yield* isStored && Option.isNone(removal) ? HttpApiError.Conflict.make() : release(id);
         }, orServiceUnavailable),
         read: Effect.fn('Assets.read')(
             function* ({ params: { id, width }, query: { sheet } }) {
                 const { body, published } = yield* readAsset(id);
                 yield* published ? Effect.void : Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make());
-                const stored = body.uploads.filter((upload) => upload.id === body.objectKey).flatMap(Struct.get('objects'));
-                const [{ key }, { mime }] = yield* Effect.fromOption(Option.all([Array.findFirst(stored, isSameFile({ sheet, width })), Array.findFirst(filesOf(body), isSameFile({ sheet, width }))]));
+                const objects = body.uploads.filter((upload) => upload.id === body.objectKey).flatMap(Struct.get('objects'));
+                const [{ key }, { mime }] = yield* Effect.fromOption(Option.all([Array.findFirst(objects, isSameFile({ sheet, width })), Array.findFirst(listFiles(body), isSameFile({ sheet, width }))]));
                 return yield* ObjectStorage.use((storage) => storage.serve({ key, mime, ...(width === undefined && { filename: body.name }), ...(published && { cacheControl: publishedCache }) }, { disposition: 'inline' }));
             },
             Effect.catchTag('NoSuchElementError', () => HttpApiError.NotFound.make()),

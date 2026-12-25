@@ -1,5 +1,9 @@
+import { MediaAsset } from '@rasm/web-media/asset';
 import { WebMediaError } from '@rasm/web-media/errors';
+import { MediaConversion } from '@rasm/web-media/ingest/media-conversion';
 import { IngestWorker } from '@rasm/web-media/ingest/worker';
+import { Ladder } from '@rasm/web-media/ladder';
+import type { Rendition } from '@rasm/web-media/rendition';
 import { Array, ByteSize, Effect, Layer, Match, Number, Record, Schedule, Schema, Semaphore, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient, HttpClient, HttpClientError } from 'effect/http';
@@ -27,6 +31,11 @@ const Event = Schema.Union([
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const { Converting, Inspected, Reading } = EditorState.Inspection.cases;
+const { mime } = Asset.cases.image.fields.renditions.schema.value.fields;
+const isPdf = Schema.is(Asset.cases.pdf.fields.mime);
+const decodeAsset = Schema.decodeUnknownEffect(Asset);
+const encodeMedia = Schema.encodeEffect(MediaAsset);
 const isConvertible = Schema.is(Asset.ConvertedType);
 
 const unreadableMessage = Match.type<Pick<File, 'name' | 'type'>>().pipe(
@@ -36,6 +45,63 @@ const unreadableMessage = Match.type<Pick<File, 'name' | 'type'>>().pipe(
 );
 
 const isGone = <E extends { readonly _tag: string }>(error: E | HttpClientError.HttpClientError): error is HttpClientError.HttpClientError => HttpClientError.isHttpClientError(error) && error.response?.status === 404;
+
+const inspectFile = (source: File, id: typeof Asset.Id.Type) => {
+    const describe = (pictures: readonly { readonly rendition: Pick<Rendition, 'width' | 'mime'>; readonly blob: Blob }[], sheet?: number) => ({
+        renditions: pictures.map(({ rendition, blob }) => ({ width: rendition.width, size: blob.size, mime: rendition.mime })),
+        files: pictures.map(({ rendition, blob }) => [Asset.href({ id }, rendition.width, sheet), blob] as const),
+    });
+    const createInspected = (original: File, media: object, files: ReturnType<typeof describe>['files']) => Effect.map(decodeAsset({ ...media, id, name: original.name, size: original.size }), (asset) => Inspected.make({ asset, files: new Map([...files, [Asset.href(asset), original] as const]) }));
+    const inspectPdf = (file: File) =>
+        Effect.tryPromise({ try: () => import('@rasm/web-media/view/pdf/pdfjs'), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(
+            Effect.flatMap(({ Pdfjs }) =>
+                Effect.map(Pdfjs.readPages(file, { concurrency: 8 }), (pages) =>
+                    Pdfjs.drawPages(file, { size: 1600, ladder: Ladder.make({ widths: { _tag: 'Bytes', minimumWidth: 480, minimumStep: ByteSize.kilobytes(20), maximumCount: 2 }, formats: [{ mime: 'image/jpeg', quality: 0.8 }] }), concurrency: 2 }).pipe(
+                        Stream.scan(Array.empty<ReturnType<typeof describe>>, (sheets, pictures) => Array.append(sheets, describe(pictures, sheets.length + 1))),
+                        Stream.mapEffect((sheets) =>
+                            Match.value(sheets.length).pipe(
+                                Match.when(pages.length, () => createInspected(file, { kind: 'pdf', mime: file.type, pages: Array.zipWith(pages, sheets, (page, { renditions }) => ({ ...page, renditions })) }, sheets.flatMap(Struct.get('files')))),
+                                Match.orElse(() => Effect.succeed(Converting.make({ progress: sheets.length / pages.length }))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            Stream.unwrap,
+        );
+    const inspectMedia = (file: File) =>
+        IngestWorker.use(({ ingest }) => ingest(file, { ladder: Ladder.make({ widths: { _tag: 'Bytes', minimumWidth: 256, minimumStep: ByteSize.kilobytes(20), maximumCount: 5 }, formats: [{ mime: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }] }), concurrency: 8 })).pipe(
+            Effect.filterOrFail(
+                ({ asset }) => !MediaAsset.guards.video(asset) || document.createElement('video').canPlayType(asset.type) !== '',
+                () => WebMediaError.of({ _tag: 'Unreadable' }, file.name),
+            ),
+            Effect.flatMap(({ asset, encoded, file: original }) => {
+                const { renditions, files } = describe(encoded);
+                return Effect.flatMap(encodeMedia(asset), (media) => createInspected(original, { ...(media.kind === 'image' ? Struct.omit(media, ['renditions']) : media), ...(Array.isReadonlyArrayNonEmpty(renditions) && { renditions }) }, files));
+            }),
+            Stream.fromEffect,
+        );
+    const storable = isConvertible(source.type)
+        ? Stream.unwrap(IngestWorker.useSync(({ convert }) => Stream.takeUntil(convert(source, MediaConversion.make({ target: MediaConversion.fields.target.cases.File.make({ mime: 'video/mp4' }) })), MediaConversion.Event.guards.Written)))
+        : Stream.make(MediaConversion.Event.cases.Written.make({ file: source, isRoot: true }));
+    return storable.pipe(
+        Stream.flatMap(
+            MediaConversion.Event.match({
+                Progressed: ({ progress }) => Stream.make(Converting.make({ progress })),
+                Written: ({ file }) =>
+                    Stream.concat(
+                        Stream.make(Reading.make({})),
+                        Match.value(file).pipe(
+                            Match.when(({ type }: File) => isPdf(type), inspectPdf),
+                            Match.orElse(inspectMedia),
+                        ),
+                    ),
+            }),
+        ),
+    );
+};
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { args: Struct.pick(EditorState.UploadItem.fields, ['id', 'file', 'destination']), success: Event, stream: true }) {
     static readonly Event = Event;
@@ -48,9 +114,8 @@ class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { ar
                     Stream.unwrap(
                         Effect.gen(function* () {
                             yield* slots.takeScoped(1);
-                            const unavailable = WebMediaError.from({ _tag: 'Unavailable' }, file.name);
                             const upload = Effect.fnUntraced(function* ({ asset, files }: typeof EditorState.Inspection.cases.Inspected.Type) {
-                                const { uploadObject } = yield* Effect.tryPromise({ try: () => import('@rasm/object-storage/upload-object'), catch: unavailable });
+                                const { uploadObject } = yield* Effect.tryPromise({ try: () => import('@rasm/object-storage/upload-object'), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) });
                                 const [random, api] = yield* Effect.all([SecureRandom.SecureRandom, HttpApiClient.make(Api, { transformClient: HttpClient.retryTransient({ schedule: Schedule.exponential('250 millis').pipe(Schedule.jittered, Schedule.upTo({ times: 3 })) }) })]);
                                 const { attempt, objects } = yield* api.assets.begin({ payload: asset });
                                 const params = { id: asset.id, attempt };
@@ -60,25 +125,23 @@ class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { ar
                                 return Stream.fromIterable(missing).pipe(
                                     Stream.flatMap(
                                         ({ key, uploadId, blob }) => {
-                                            const send = (resume?: string) => uploadObject({ key, file: blob, sign: (payload) => api.assets.sign({ params, payload }), concurrency: 3, resume, abortOnError: false });
-                                            const sent = uploadId === undefined ? send() : Stream.catchIf(send(uploadId), isGone, () => send());
-                                            return Stream.map(sent, ({ uploaded }) => ({ key, uploaded }));
+                                            const send = (openUploadId?: string) => uploadObject({ key, file: blob, sign: (payload) => api.assets.sign({ params, payload }), concurrency: 3, uploadId: openUploadId, abortOnError: false });
+                                            const progress = uploadId === undefined ? send() : Stream.catchIf(send(uploadId), isGone, () => send());
+                                            return Stream.map(progress, ({ uploaded }) => ({ key, uploaded }));
                                         },
                                         { concurrency: 6 },
                                     ),
-                                    Stream.mapAccum(Record.empty<string, ByteSize.ByteSize>, (arrived, { key, uploaded }) => {
-                                        const next = Record.set(arrived, key, uploaded);
+                                    Stream.mapAccum(Record.empty<string, ByteSize.ByteSize>, (uploadedByKey, { key, uploaded }) => {
+                                        const next = Record.set(uploadedByKey, key, uploaded);
                                         return [next, [Event.cases.Uploading.make({ uploaded: ByteSize.ReducerSum.combineAll(Record.values(next)), total })]] as const;
                                     }),
                                     Stream.concat(Stream.make(Event.cases.Saving.make({}))),
                                     Stream.concat(Stream.fromEffect(api.assets.complete({ params }).pipe(Effect.as(Event.cases.Completed.make({ asset, compositions }))))),
                                 );
                             });
-                            const inspected = inspections.get(file);
-                            return inspected === undefined
-                                ? Effect.tryPromise({ try: () => import('#/editor/uploads/inspect-file'), catch: unavailable }).pipe(
-                                      Effect.map((module) => module.inspectFile(file, assetId)),
-                                      Stream.unwrap,
+                            const cachedInspection = inspections.get(file);
+                            return cachedInspection === undefined
+                                ? inspectFile(file, assetId).pipe(
                                       Stream.flatMap(
                                           EditorState.Inspection.matchOrElse(
                                               {
@@ -91,7 +154,7 @@ class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { ar
                                           ),
                                       ),
                                   )
-                                : Stream.unwrap(upload(inspected));
+                                : Stream.unwrap(upload(cachedInspection));
                         }),
                     ).pipe(
                         Stream.catch((error) =>

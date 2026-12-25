@@ -25,7 +25,7 @@ const Compositions = <Msg>(
     options: {
         readonly assets: typeof Asset.Library.Service;
         readonly entry: (typeof Portfolio.Entry)['Type'];
-        readonly selected: (typeof Portfolio.Composition)['Type']['id'] | null;
+        readonly selectedId: (typeof Portfolio.Composition)['Type']['id'] | null;
         readonly sequenceOpen: boolean;
         readonly editorRef: Renderer.Ref<HTMLDivElement>;
         readonly onToggleSequence: Msg;
@@ -39,8 +39,8 @@ const Compositions = <Msg>(
         readonly onUseCover: (placement: typeof Placement.Type) => Msg;
     },
 ) => {
-    const { assets, entry, selected, sequenceOpen, editorRef, onToggleSequence, onSelect, onUpload, onAddFromLibrary, onUnpair, onUpdateCompositions, onRemove, onUseHero, onUseCover } = options;
-    const item = Array.findFirst(entry.compositions, (candidate) => selected !== null && candidate.id === selected).pipe(Option.orElse(() => Array.head(entry.compositions)));
+    const { assets, entry, selectedId, sequenceOpen, editorRef, onToggleSequence, onSelect, onUpload, onAddFromLibrary, onUnpair, onUpdateCompositions, onRemove, onUseHero, onUseCover } = options;
+    const item = Array.findFirst(entry.compositions, (candidate) => selectedId !== null && candidate.id === selectedId).pipe(Option.orElse(() => Array.head(entry.compositions)));
     const replaceItem = (targetId: (typeof Portfolio.Composition)['Type']['id'], value: (typeof Portfolio.Composition)['Type']) => onUpdateCompositions(entry.compositions.map((candidate) => (candidate.id === targetId ? value : candidate)));
     const remaining = (removed: ReadonlySet<string>) => entry.compositions.filter((candidate) => !removed.has(candidate.id));
     return [

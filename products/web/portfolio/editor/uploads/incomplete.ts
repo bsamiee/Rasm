@@ -22,13 +22,13 @@ const IncompleteUploads = <Msg>(
         readonly incompleteUploads: typeof EditorState.RecoveryLoad.Type;
         readonly discarding: boolean;
         readonly discardError: typeof EditorState.DiscardUploadOutcome.cases.Failed.Type | null;
-        readonly queued: readonly (typeof EditorState.UploadItem.Type)[];
+        readonly uploadItems: readonly (typeof EditorState.UploadItem.Type)[];
         readonly onRefresh: Msg;
         readonly onDiscard: (prompt: ReturnType<typeof Labels.confirm>, upload: typeof Api.IncompleteUpload.Type) => Msg;
     },
 ) => {
-    const { incompleteUploads, discarding, discardError, queued, onRefresh, onDiscard } = options;
-    const queuedAssetIds = new Set(queued.filter(EditorState.isPendingUpload).map(Struct.get('id')));
+    const { incompleteUploads, discarding, discardError, uploadItems, onRefresh, onDiscard } = options;
+    const queuedAssetIds = new Set(uploadItems.filter(EditorState.isPendingUpload).map(Struct.get('id')));
     return h.section
         .class('incomplete-uploads')
         .attr('data-stack', 'xs')

@@ -43,7 +43,7 @@ const UploadStatus = Schema.TaggedUnion({
     Failed: { message: Schema.String },
 });
 
-const UploadItem = Schema.Struct({ id: Asset.Id, file: Schema.declare((input): input is File => input instanceof File), destination: UploadDestination, status: UploadStatus });
+const UploadItem = Schema.Struct({ id: Asset.Id, file: Schema.File, destination: UploadDestination, status: UploadStatus });
 
 const assetCodec: Schema.Codec<typeof Asset.Type> = Schema.toType(Asset);
 const Inspection = Schema.Union([UploadStatus.cases.Converting, UploadStatus.cases.Reading, Schema.TaggedStruct('Inspected', { asset: assetCodec, files: Schema.ReadonlyMap(Schema.String, Schema.instanceOf(Blob)) })]).pipe(Schema.toTaggedUnion('_tag'));
@@ -166,10 +166,10 @@ const EditorState = {
                 unsavedEdits(({ get }) => get(EDITS)),
                 Effect.fromOption,
             );
-            const edited = yield* Effect.provideService(decodePortfolio(portfolio), Asset.Library, draft.assets).pipe(Effect.result);
-            return Result.match(edited, {
+            const decodedPortfolio = yield* Effect.provideService(decodePortfolio(portfolio), Asset.Library, draft.assets).pipe(Effect.result);
+            return Result.match(decodedPortfolio, {
                 onFailure: ({ issue }) => RestoredEdits.make({ draft, conflict: RequestError.cases.SchemaError.make({ issue }) }),
-                onSuccess: (restored) => (Equal.equals(restored, draft.saved) ? null : RestoredEdits.make({ draft: { ...draft, portfolio: restored, revision }, conflict: revision === draft.revision ? null : RequestError.cases.PreconditionFailed.make({ revision: draft.revision }) })),
+                onSuccess: (restoredPortfolio) => (Equal.equals(restoredPortfolio, draft.saved) ? null : RestoredEdits.make({ draft: { ...draft, portfolio: restoredPortfolio, revision }, conflict: revision === draft.revision ? null : RequestError.cases.PreconditionFailed.make({ revision: draft.revision }) })),
             });
         }).pipe(Effect.orElseSucceed(() => null)),
     ),
