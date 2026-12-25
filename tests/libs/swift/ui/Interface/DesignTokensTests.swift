@@ -88,7 +88,8 @@ struct DesignTokensTests {
             ["light.note.accent", "dark.note.accent", "lightIncreasedContrast.note.accent", "darkIncreasedContrast.note.accent", "dark.note.paper", "darkIncreasedContrast.note.paper"])
         edited.tokens["dark.note.accent"] = DesignTokens.Token(type: "color", value: .string("#102030"))
         let read = try ThemeDocument(edited, name: "Import", identifier: identifier)
-        expectNoDifference(read.tokens[.dark]?["note.accent"], try #require(PerceptualColor(hex: "#102030")))
+        let imported = try #require(PerceptualColor(hex: "#102030"))
+        expectNoDifference(read.tokens[.dark]?["note.accent"], imported)
         expectNoDifference(read.tokens.mapValues { layer in Set(layer.keys) }, [.dark: ["note.paper", "note.accent"]])
         expectNoDifference(read.colors, [:])
     }

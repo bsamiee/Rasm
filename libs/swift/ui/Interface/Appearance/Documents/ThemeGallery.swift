@@ -1,4 +1,5 @@
 internal import CasePathsCore
+internal import Color
 internal import Concurrency
 internal import Encoding
 internal import Files

@@ -1,8 +1,8 @@
 internal import Algorithms
 internal import AppKit
 public import Color
-public import Foundation
-public import SwiftUI
+internal import Foundation
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
