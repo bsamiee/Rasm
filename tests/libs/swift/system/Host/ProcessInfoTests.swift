@@ -25,7 +25,7 @@ struct ProcessInfoTests {
     @Test func readsTheNameOfTheMachineWithoutTheNetwork() throws {
         var machine = utsname()
         let read = unsafe uname(&machine)
-        try #require(read == 0)
+        expectNoDifference(read, 0)
         let name = withUnsafeBytes(of: machine.nodename) { bytes in unsafe String(decoding: bytes.prefix { byte in byte != 0 }, as: UTF8.self) }
         expectNoDifference(try process.nodeName, name)
     }
