@@ -68,8 +68,10 @@ struct ImagingUnitTests {
         #expect(abs(customPalette.dominant.linearRGB.y - straightPalette.dominant.linearRGB.y) < 0.03)
 
         let transparent = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent)
-        expectNoDifference(try await ImagePalette.extract(from: transparent), nil)
-        expectNoDifference(try await ImagePalette.extract(from: CIImage.empty()), nil)
+        let transparentPalette = try await ImagePalette.extract(from: transparent)
+        expectNoDifference(transparentPalette, nil)
+        let emptyPalette = try await ImagePalette.extract(from: CIImage.empty())
+        expectNoDifference(emptyPalette, nil)
         await #expect(throws: RenderingError.self) { _ = try await ImagePalette.extract(from: CIImage(color: CIColor.red)) }
 
         let bandData = try CGImage.drawn(width: 32, height: 32) { context in

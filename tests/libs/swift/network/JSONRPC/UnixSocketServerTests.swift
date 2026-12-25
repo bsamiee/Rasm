@@ -68,7 +68,8 @@ private func sorted(_ line: String?) throws -> String? {
         try await serving(at: url) { peer in
             expectNoDifference(try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.posixPermissions] as? Int, 0o600)
             try await peer.send(#"{"jsonrpc":"2.0","id":1,"method":"add","params":{"left":19,"right":23}}"#)
-            expectNoDifference(try sorted(try await peer.next()), #"{"id":1,"jsonrpc":"2.0","result":42}"#)
+            let answer = try await peer.next()
+            expectNoDifference(try sorted(answer), #"{"id":1,"jsonrpc":"2.0","result":42}"#)
         }
         #expect(!FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
     }
@@ -80,7 +81,8 @@ private func sorted(_ line: String?) throws -> String? {
             at: try TemporaryFolder.current.url.appending(component: "limit.sock"), configuration: .init(maxMessageBytes: limit), onDrop: { error in dropped.withLock { $0.append(error) } }
         ) { peer in
             try await peer.send(ping())
-            expectNoDifference(try sorted(try await peer.next()), isAnswered ? pong() : nil)
+            let answer = try await peer.next()
+            expectNoDifference(try sorted(answer), isAnswered ? pong() : nil)
         }
         expectNoDifference(dropped.withLock { held in held.map(\.[case: \.overflow]) }, isAnswered ? [] : [limit])
     }
@@ -90,10 +92,15 @@ private func sorted(_ line: String?) throws -> String? {
         let dropped = Mutex<[JSONRPCError]>([])
         try await serving(at: url, configuration: .init(maxConnections: 1), onDrop: { error in dropped.withLock { $0.append(error) } }) { peer in
             try await peer.send(ping())
-            expectNoDifference(try sorted(try await peer.next()), pong())
-            try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { second in expectNoDifference(try await second.next(), nil) }
+            let answer = try await peer.next()
+            expectNoDifference(try sorted(answer), pong())
+            try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { second in
+                let refused = try await second.next()
+                expectNoDifference(refused, nil)
+            }
             try await peer.send(ping())
-            expectNoDifference(try sorted(try await peer.next()), pong())
+            let next = try await peer.next()
+            expectNoDifference(try sorted(next), pong())
         }
         expectNoDifference(dropped.withLock { held in held.map(\.reason) }, [JSONRPCError.atCapacity.reason])
     }
@@ -117,7 +124,8 @@ private func sorted(_ line: String?) throws -> String? {
             let refused = try await #require(throws: JSONRPCError.self) { try await Server(on: .socket(stale)) { (_: SocketRequest) in .value(nil) }.run() }
             #expect(try #require(refused[case: \.socket]) == (stale, .addressInUse))
             try await peer.send(ping())
-            expectNoDifference(try sorted(try await peer.next()), pong())
+            let answer = try await peer.next()
+            expectNoDifference(try sorted(answer), pong())
         }
     }
 
@@ -134,7 +142,8 @@ private func sorted(_ line: String?) throws -> String? {
         let value = String(repeating: "λ", count: 1 << 18)
         try await serving(at: try TemporaryFolder.current.url.appending(component: "echo.sock")) { peer in
             try await peer.send(ping(value))
-            expectNoDifference(try sorted(try await peer.next()), pong(value))
+            let answer = try await peer.next()
+            expectNoDifference(try sorted(answer), pong(value))
         }
     }
 }

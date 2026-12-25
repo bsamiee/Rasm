@@ -279,7 +279,8 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
         async let running = Result { () async throws(JSONRPCError) in try await connection.run() }
         let peer = Peer(incoming: transport.input, outgoing: transport.written)
         try peer.reply(["id": try #require(try await peer.sent()["id"]), "result": .integer(1)])
-        expectNoDifference(try await answer.value.get(), 1)
+        let answered = try await answer.value.get()
+        expectNoDifference(answered, 1)
         connection.close()
         try await running.get()
         let again = await #expect(throws: JSONRPCError.self) { try await connection.run() }
@@ -355,7 +356,8 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
         let connection = Connection(to: .process(configuration, standardError: { line in errors.withLock { held in held.append(line) } }), options: .init(timeout: .seconds(5)))
         async let running = Result { () async throws(JSONRPCError) in try await connection.run() }
         #expect(try await connection.processIdentifier != nil)
-        expectNoDifference(try await connection.request(.sum), 7)
+        let sum = try await connection.request(.sum)
+        expectNoDifference(sum, 7)
         let outcome = await running
         let ended = #expect(throws: JSONRPCError.self) { try outcome.get() }
         #expect(try #require(ended?[case: \.exited]) == (.exited(3), "served\n"))

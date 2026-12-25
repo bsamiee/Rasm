@@ -28,9 +28,12 @@ struct CGImageAnalysisTests {
         let unchanged = try frame(tail: .black)
         let changed = try frame(tail: .white)
         let continued = try frame(tail: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
-        expectNoDifference(try await original.drew(after: original, unchanged, using: context), false)
-        expectNoDifference(try await changed.drew(after: original, unchanged, using: context), true)
-        expectNoDifference(try await continued.drew(after: original, changed, using: context), false)
+        let afterItself = try await original.drew(after: original, unchanged, using: context)
+        expectNoDifference(afterItself, false)
+        let afterAChange = try await changed.drew(after: original, unchanged, using: context)
+        expectNoDifference(afterAChange, true)
+        let whileItChanges = try await continued.drew(after: original, changed, using: context)
+        expectNoDifference(whileItChanges, false)
     }
 
     @Test(arguments: [
@@ -47,9 +50,12 @@ struct CGImageAnalysisTests {
                     intent: .defaultIntent))
         }
         let base = try frame(changing: unused)
-        expectNoDifference(try await frame().drew(after: base, base), false)
-        expectNoDifference(try await frame(changing: 1).drew(after: base, base), true)
-        expectNoDifference(try await CGImage.drawn(width: 2, height: 1).drew(after: base, base), true)
+        let unchanged = try await frame().drew(after: base, base)
+        expectNoDifference(unchanged, false)
+        let changed = try await frame(changing: 1).drew(after: base, base)
+        expectNoDifference(changed, true)
+        let resized = try await CGImage.drawn(width: 2, height: 1).drew(after: base, base)
+        expectNoDifference(resized, true)
     }
 
     @Test(arguments: layouts) func measuresContrastAcrossEdgesAndClipsToImageBounds(depth: Int, bitmap: CGBitmapInfo) async throws {
@@ -61,7 +67,8 @@ struct CGImageAnalysisTests {
         let contrasts = try await image.contrasts(in: regions, using: context)
         let expected: [Float] = [0, 0.7152, 0, 0]
         #expect(contrasts.elementsEqual(expected) { measured, target in abs(measured - target) < 0.001 })
-        expectNoDifference(try await image.contrasts(in: []), [])
+        let contrastsOfNone = try await image.contrasts(in: [])
+        expectNoDifference(contrastsOfNone, [])
     }
 
     @Test(arguments: layouts) func downscalingPreservesPrecisionAndAspectRatio(depth: Int, bitmap: CGBitmapInfo) async throws {

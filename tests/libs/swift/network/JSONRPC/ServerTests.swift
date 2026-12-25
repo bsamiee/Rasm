@@ -238,7 +238,8 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
         }
         try await server.run()
         answered.finish()
-        expectNoDifference(await Array(answers), [answer(1, .integer(10)), answer(1, .integer(20))])
+        let received = await Array(answers)
+        expectNoDifference(received, [answer(1, .integer(10)), answer(1, .integer(20))])
     }
 
     // --- [FAILURES]
@@ -378,7 +379,8 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
             let started = await session.event()
             session.transport.input.finish()
             try await session.serving.value
-            expectNoDifference([started] + (await Array(session.events.map(Optional.some))), [.started(14), .cancelled(14)])
+            let events = await Array(session.events.map(Optional.some))
+            expectNoDifference([started] + events, [.started(14), .cancelled(14)])
         }
     }
 
