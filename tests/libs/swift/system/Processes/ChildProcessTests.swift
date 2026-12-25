@@ -1,5 +1,6 @@
 internal import CasePathsCore
 internal import Darwin
+internal import Encoding
 internal import Foundation
 internal import Processes
 internal import Subprocess
@@ -74,7 +75,7 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
         let pid = Mutex<pid_t?>(nil)
         let clock = ScheduledClock { _ in
             var line = [UInt8](repeating: 0, count: 16)
-            let count = try line.withUnsafeMutableBytes { buffer in try readEnd.read(into: buffer) }
+            let count = try line.withUnsafeMutableBytes { buffer in try unsafe readEnd.read(into: buffer) }
             let stated = pid_t(String(decoding: line.prefix(max(0, count - 1)), as: UTF8.self))
             pid.withLock { held in held = stated }
         }
@@ -82,7 +83,7 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
             try await shell("echo $$ >&\(writeEnd.rawValue); exec sleep 600", inheriting: [writeEnd]).output(within: .seconds(1), clock: clock)
         }
         #expect(failure.reason[case: \.timedOut] == .seconds(1))
-        let ended = try #require(pid.withLock(\.self))
+        let ended = try #require(pid.withLock { held in held })
         #expect(kill(ended, 0) == -1)
     }
 

@@ -1,6 +1,5 @@
 internal import Concurrency
 internal import Encoding
-public import Foundation
 public import Subprocess
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
