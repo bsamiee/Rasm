@@ -28,79 +28,84 @@ const Step = Schema.TaggedUnion({
     Turned: { direction: Schema.Literals(['up', 'down']) },
 });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const followRow = Effect.fnUntraced(function* ({ steps }: { readonly steps: readonly (typeof Step.Type)[] }) {
+    const { root, rows, setup, act, press, type, emitted } = yield* TestApp.rendered(TuiList, { items: STOCK.slice(0, 18), filter: {} }, { width: 40, height: 9, theme: {} });
+    const shown = ({ items, query }: { readonly items: readonly (typeof STOCK)[number][]; readonly query: string }) => items.filter(({ label }) => query.split(' ').every((word) => label.toLowerCase().includes(word)));
+    const drawnRows = Effect.map(rows, () =>
+        setup.captureSpans().lines.flatMap(({ spans }) => Array.fromNullishOr(/(?:Amber|Bronze|Cobalt) \d\d/v.exec(spans.map(({ text }) => text).join(''))).map(([label]) => ({ label, lit: spans.some(({ attributes, text }) => (attributes & TextAttributes.INVERSE) !== 0 && text.includes(label.slice(0, 5))) }))),
+    );
+    const run = Match.type<typeof Step.Type>().pipe(
+        Match.tagsExhaustive({
+            Loaded: ({ from, count }) => Effect.sync(() => root.setProps({ items: STOCK.slice(from, from + count), filter: {} })),
+            Pressed: ({ key }) => press(key),
+            Searched: ({ query }) => press('ctrl+u').pipe(Effect.andThen(type(query))),
+            Resized: ({ height }) => act(() => setup.resize(40, height)),
+            Turned: ({ direction }) => act(() => setup.mockMouse.scroll(5, 3, direction)),
+        }),
+    );
+    const last = yield* Effect.reduce(
+        steps,
+        () => ({ items: STOCK.slice(0, 18), query: '', height: 9, index: 0, followed: true }),
+        (before, step) =>
+            Effect.gen(function* () {
+                yield* run(step);
+                const room = before.height - 3;
+                const after = Match.value(step).pipe(
+                    Match.tagsExhaustive({
+                        Loaded: ({ from, count }) => {
+                            const items = STOCK.slice(from, from + count);
+                            const kept = shown({ ...before, items }).findIndex(({ id }) => id === shown(before)[before.index]?.id);
+                            return { ...before, items, index: kept === -1 ? before.index : kept, followed: false };
+                        },
+                        Pressed: ({ key }) => ({ ...before, followed: true, index: { down: before.index + 1, up: before.index - 1, pagedown: before.index + room, pageup: before.index - room, 'ctrl+home': 0, 'ctrl+end': Infinity }[key] }),
+                        Searched: ({ query }) => (query === '' && before.query === '' ? before : { ...before, query, index: 0, followed: true }),
+                        Resized: ({ height }) => (height === before.height ? before : { ...before, height, followed: true }),
+                        Turned: () => ({ ...before, followed: false }),
+                    }),
+                );
+                const matching = shown(after).map(({ label }) => label);
+                const index = Number.clamp(after.index, { minimum: 0, maximum: Math.max(0, matching.length - 1) });
+                const drawn = yield* drawnRows;
+                const top = Math.max(0, matching.indexOf(drawn[0]?.label ?? ''));
+                const window = matching.slice(top, top + after.height - 3);
+                assert.deepStrictEqual(
+                    drawn,
+                    window.map((label) => ({ label, lit: label === matching[index] })),
+                );
+                assert.strictEqual(window.length, Math.min(matching.length, after.height - 3));
+                assert.isTrue(!after.followed || matching.length === 0 || window.includes(matching[index] ?? ''), 'the lit row is in view');
+                assert.deepStrictEqual(
+                    emitted()
+                        .filter((event) => event._tag === 'Highlighted')
+                        .slice(-1)
+                        .map(({ item }) => item?.label),
+                    [matching[index]],
+                );
+                return { ...after, index };
+            }),
+    );
+    yield* press('return');
+    assert.deepStrictEqual(
+        emitted().filter((event) => event._tag === 'Activated'),
+        shown(last)
+            .slice(last.index, last.index + 1)
+            .filter(({ disabled }) => !disabled)
+            .map((item) => TuiList.events.make({ _tag: 'Activated', item, index: last.index })),
+    );
+});
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('List', () => {
-    it.live.prop(
-        'keeps its row lit and its rows filled while items, search and size change',
-        { steps: Schema.Array(Step).check(Schema.isMaxLength(12)) },
-        Effect.fnUntraced(function* ({ steps }) {
-            const { root, rows, setup, act, press, type, emitted } = yield* TestApp.rendered(TuiList, { items: STOCK.slice(0, 18), filter: {} }, { width: 40, height: 9, theme: {} });
-            const shown = ({ items, query }: { readonly items: readonly (typeof STOCK)[number][]; readonly query: string }) => items.filter(({ label }) => query.split(' ').every((word) => label.toLowerCase().includes(word)));
-            const drawnRows = Effect.map(rows, () =>
-                setup.captureSpans().lines.flatMap(({ spans }) => Array.fromNullishOr(/(?:Amber|Bronze|Cobalt) \d\d/v.exec(spans.map(({ text }) => text).join(''))).map(([label]) => ({ label, lit: spans.some(({ attributes, text }) => (attributes & TextAttributes.INVERSE) !== 0 && text.includes(label.slice(0, 5))) }))),
-            );
-            const run = Match.type<typeof Step.Type>().pipe(
-                Match.tagsExhaustive({
-                    Loaded: ({ from, count }) => Effect.sync(() => root.setProps({ items: STOCK.slice(from, from + count), filter: {} })),
-                    Pressed: ({ key }) => press(key),
-                    Searched: ({ query }) => press('ctrl+u').pipe(Effect.andThen(type(query))),
-                    Resized: ({ height }) => act(() => setup.resize(40, height)),
-                    Turned: ({ direction }) => act(() => setup.mockMouse.scroll(5, 3, direction)),
-                }),
-            );
-            const last = yield* Effect.reduce(
-                steps,
-                () => ({ items: STOCK.slice(0, 18), query: '', height: 9, index: 0, followed: true }),
-                (before, step) =>
-                    Effect.gen(function* () {
-                        yield* run(step);
-                        const room = before.height - 3;
-                        const after = Match.value(step).pipe(
-                            Match.tagsExhaustive({
-                                Loaded: ({ from, count }) => {
-                                    const items = STOCK.slice(from, from + count);
-                                    const kept = shown({ ...before, items }).findIndex(({ id }) => id === shown(before)[before.index]?.id);
-                                    return { ...before, items, index: kept === -1 ? before.index : kept, followed: false };
-                                },
-                                Pressed: ({ key }) => ({ ...before, followed: true, index: { down: before.index + 1, up: before.index - 1, pagedown: before.index + room, pageup: before.index - room, 'ctrl+home': 0, 'ctrl+end': Infinity }[key] }),
-                                Searched: ({ query }) => (query === '' && before.query === '' ? before : { ...before, query, index: 0, followed: true }),
-                                Resized: ({ height }) => ({ ...before, height, followed: true }),
-                                Turned: () => ({ ...before, followed: false }),
-                            }),
-                        );
-                        const matching = shown(after).map(({ label }) => label);
-                        const index = Number.clamp(after.index, { minimum: 0, maximum: Math.max(0, matching.length - 1) });
-                        const drawn = yield* drawnRows;
-                        const top = Math.max(0, matching.indexOf(drawn[0]?.label ?? ''));
-                        const window = matching.slice(top, top + after.height - 3);
-                        assert.deepStrictEqual(
-                            drawn,
-                            window.map((label) => ({ label, lit: label === matching[index] })),
-                        );
-                        assert.strictEqual(window.length, Math.min(matching.length, after.height - 3));
-                        assert.isTrue(!after.followed || matching.length === 0 || window.includes(matching[index] ?? ''), 'the lit row is in view');
-                        assert.deepStrictEqual(
-                            emitted()
-                                .filter((event) => event._tag === 'Highlighted')
-                                .slice(-1)
-                                .map(({ item }) => item?.label),
-                            [matching[index]],
-                        );
-                        return { ...after, index };
-                    }),
-            );
-            yield* press('return');
-            assert.deepStrictEqual(
-                emitted().filter((event) => event._tag === 'Activated'),
-                shown(last)
-                    .slice(last.index, last.index + 1)
-                    .filter(({ disabled }) => !disabled)
-                    .map((item) => TuiList.events.make({ _tag: 'Activated', item, index: last.index })),
-            );
-        }),
-        { arbitrary: { runs: 40 } },
-    );
+    it.live.each([
+        { name: 'leaves a scrolled view where it is through a search that stays empty', steps: [Step.cases.Turned.make({ direction: 'down' }), Step.cases.Searched.make({ query: '' })] },
+        { name: 'leaves a scrolled view where it is through a resize to the size it has', steps: [Step.cases.Resized.make({ height: 8 }), Step.cases.Turned.make({ direction: 'down' }), Step.cases.Resized.make({ height: 8 })] },
+        { name: 'keeps its row through a reload after a search that starts with that row', steps: [Step.cases.Loaded.make({ from: 3, count: 16 }), Step.cases.Searched.make({ query: 'amber' }), Step.cases.Loaded.make({ from: 0, count: 4 })] },
+    ])('$name', followRow);
+
+    it.live.prop('keeps its row lit and its rows filled while items, search and size change', { steps: Schema.Array(Step).check(Schema.isMaxLength(12)) }, followRow, { arbitrary: { runs: 40 } });
 
     it.live.each([
         {

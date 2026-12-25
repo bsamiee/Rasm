@@ -94,7 +94,7 @@ const TuiList = OpenTui.component({ name: 'List', props: Props, model: Model, me
                 const step = $.set({ ...moved(index), offset });
                 return highlighted !== undefined && highlighted === item?.id ? step : step.emit(Event.Highlighted({ item, index }));
             },
-            Queried: ({ query }) => (query === searched ? model : $.set({ ...model, query, highlighted: undefined, at: 0, offset: 0 }).emit(Event.Queried({ query }))),
+            Queried: ({ query }) => (query === searched ? model : $.set(shownBy(props, { ...model, query, at: 0, offset: 0 }).moved(0)).emit(Event.Queried({ query }))),
             Resized: ({ height }) => shownBy(props, { ...model, height }).moved(index),
             Scrolled: ({ offset: target }) => ({ ...moved(index), offset: scrolled(target) }),
         });
