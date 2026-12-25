@@ -186,7 +186,7 @@ extension VoiceOrbActivity.State {
     public var haloGain: Float = 1
 }
 
-public enum InterfaceEffect {
+public enum InterfaceEffect: Sendable {
     fileprivate static let mostRegions = 1024
 
     public struct MergeRegion: Equatable, Sendable {

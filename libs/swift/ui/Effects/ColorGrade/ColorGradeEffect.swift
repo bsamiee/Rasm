@@ -31,7 +31,7 @@ internal enum ColorFunction: String, CaseIterable, EffectFunction {
     var usage: Shader.UsageType { self == .clarity || self == .contour ? .layerEffect : .colorEffect }
 }
 
-public enum ColorGradeEffect {
+public enum ColorGradeEffect: Sendable {
     public enum Transfer: CaseIterable, Sendable {
         case sRGB
         case linear

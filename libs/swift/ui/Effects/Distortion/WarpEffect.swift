@@ -4,6 +4,7 @@ internal import Foundation
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
+internal import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
@@ -35,7 +36,7 @@ internal enum WarpFunction: String, EffectFunction {
     var moves: Bool { self != .emboss }
 }
 
-public enum WarpEffect {
+public enum WarpEffect: Sendable {
     @MemberwiseInit(.public) public struct Octaves: Hashable, Sendable {
         public var detail: Float = 2
         public var roughness: Float = 0.5
