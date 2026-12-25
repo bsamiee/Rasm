@@ -1,16 +1,12 @@
 {
     "name": "@rasm/bench-system",
     "private": true,
-    "description": "Benchmarks of shell parsing and expansion and terminal list placement",
+    "description": "Benchmarks of shell parsing and expansion",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
-        "@effect/ui-opentui": "catalog:",
-        "@opentui/core": "catalog:",
-        "@opentui/keymap": "catalog:",
         "@rasm/bench": "workspace:*",
         "@rasm/shell": "workspace:*",
-        "@rasm/tui": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "sh-syntax": "catalog:",

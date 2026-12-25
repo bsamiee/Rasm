@@ -24,7 +24,7 @@
         "../../libs/typescript/network/ssh",
         "../../libs/typescript/observability/telemetry/browser.ts",
         "../../libs/typescript/observability/telemetry/node.ts",
-        "../../libs/typescript/system/tui",
+        "../../libs/typescript/terminal/tui",
         "../../libs/typescript/web/extension",
         "../../libs/typescript/web/hosting/cloudflare",
         "../../libs/typescript/web/hosting/html/hydrate.ts",

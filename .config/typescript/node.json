@@ -22,7 +22,7 @@
         "../../libs/typescript/messaging/schema-registry/**/*.ts",
         "../../libs/typescript/network/ssh/**/*.ts",
         "../../libs/typescript/observability/telemetry/node.ts",
-        "../../libs/typescript/system/tui/**/*.ts",
+        "../../libs/typescript/terminal/tui/**/*.ts",
         "../../plugins/shared/*/skills/*/scripts/*.ts",
         "../../products/apps/adobe/atelier/**/*.ts",
         "../../products/developer/**/*.ts",

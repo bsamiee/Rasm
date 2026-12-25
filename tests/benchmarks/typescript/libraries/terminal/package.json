@@ -1,0 +1,16 @@
+{
+    "name": "@rasm/bench-terminal",
+    "private": true,
+    "description": "Benchmarks of terminal list search",
+    "type": "module",
+    "devDependencies": {
+        "@effect/ui-opentui": "catalog:",
+        "@opentui/core": "catalog:",
+        "@opentui/keymap": "catalog:",
+        "@rasm/bench": "workspace:*",
+        "@rasm/tui": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}
