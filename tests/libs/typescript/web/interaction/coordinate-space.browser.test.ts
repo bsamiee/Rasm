@@ -1,7 +1,7 @@
 import { assert, expect, it, vi } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
-import { Array, Effect, MutableRef, Number, Schema, Stream } from 'effect';
+import { Array, Effect, Fiber, MutableRef, Number, Schema, Stream } from 'effect';
 import { BrowserHost } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -146,6 +146,21 @@ it.effect(
 
         assert.closeTo(x, 30, 0.1);
         assert.closeTo(y, 15, 0.1);
+    }),
+);
+
+it.live(
+    'tells of a box that moves before the first frame is drawn, and how it lay before',
+    Effect.fnUntraced(function* () {
+        const { box, missedBy } = yield* draw({ outer: still, inner: still, direction: 'ltr', gutter: 'auto', border: 0, width: 240, isInShadow: false });
+        const space = new CoordinateSpace(box);
+        const before = space.fromClient();
+        const told = yield* space.changes.pipe(Stream.take(2), Stream.runCollect, Effect.provide(BrowserHost.layer()), Effect.forkScoped({ startImmediately: true }));
+        scrollTo(60, 90);
+        const maps = yield* Fiber.join(told);
+
+        assert.strictEqual(maps[0], before);
+        assert.isBelow(missedBy(maps[1] ?? before, 50, 70), 1);
     }),
 );
 

@@ -103,10 +103,12 @@ class CoordinateSpace {
     constructor(node: HTMLElement) {
         this.#node = node;
         this.#reading = MutableRef.make(read(node));
-        this.changes = frames.pipe(
-            Stream.map(() => this.fromClient()),
-            Stream.changesWith((one, other) => one === other),
-        );
+        this.changes = Stream.suspend(() =>
+            Stream.prepend(
+                Stream.map(frames, () => this.fromClient()),
+                [this.fromClient()],
+            ),
+        ).pipe(Stream.changesWith((one, other) => one === other));
     }
 
     fromClient(): DOMMatrixReadOnly {
