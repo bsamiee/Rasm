@@ -336,4 +336,18 @@ struct WindowControlReducerTests {
         policy.flashDuration = .zero
         expectNoDifference(policy.flashDuration(reading: message), .zero)
     }
+
+    @Test func theSwitcherCountsTheDesktopsOfADisplayAsMissionControlDoes() {
+        let windows = [
+            DesktopFixtures.makeWindow(id: 1, spaceID: 412), DesktopFixtures.makeWindow(id: 2, displayID: 2, spaceID: 20),
+            DesktopFixtures.makeWindow(id: 3, spaceID: 9).with { window in window.isFullscreen = true }
+        ]
+        var desktop = DesktopFixtures.makeState(windows: windows)
+        desktop.managedSurfaces = [
+            ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10), ZoneSurfaceKey(displayUUID: DesktopFixtures.secondaryUUID, spaceID: 20),
+            ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 412)
+        ]
+        let state = SwitcherState(SwitcherProfile(slot: 1, title: "All"), query: "", input: .init(session: 1, focus: .search), displayID: nil, in: desktop)
+        expectNoDifference(windows.map { window in state.desktop(of: .window(window)) }, [.ordinal(2), nil, .fullscreen])
+    }
 }

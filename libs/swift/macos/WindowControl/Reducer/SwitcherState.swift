@@ -146,6 +146,11 @@ private enum GroupKey: Hashable, Sendable {
 }
 
 struct SwitcherState: Equatable, Sendable {
+    enum Desktop: Equatable, Sendable {
+        case ordinal(Int)
+        case fullscreen
+    }
+
     struct Input: Equatable, Sendable {
         enum Focus: Equatable, Sendable {
             case navigation(SwitcherHold)
@@ -189,6 +194,7 @@ struct SwitcherState: Equatable, Sendable {
     let query: String
     private let groups: [Group]
     private let matches: [SwitcherCandidate]
+    private let desktops: [Tagged<Space, UInt64>: Int]
     var columns: Int
     private(set) var selectedIndex: Int
     private var choice: Choice
@@ -250,6 +256,8 @@ struct SwitcherState: Equatable, Sendable {
         self.columns = columns
         selectedIndex = initial.map { index in direction?.destination(from: index, count: groups.count, columns: columns) ?? index } ?? surviving ?? first
         choice = previous?.choice ?? .initial
+        let spaces = Dictionary(grouping: desktop.managedSurfaces, by: \.displayUUID).values.filter { spaces in spaces.count > 1 }
+        desktops = Dictionary(spaces.flatMap { spaces in spaces.enumerated().map { offset, surface in (surface.spaceID, offset + 1) } }) { first, _ in first }
     }
 
     var id: UInt64 { input.session }
@@ -267,6 +275,8 @@ struct SwitcherState: Equatable, Sendable {
         choice = .deliberate
         return self
     }
+
+    func desktop(of candidate: SwitcherCandidate) -> Desktop? { candidate.window.flatMap { window in window.isFullscreen ? .fullscreen : desktops[window.spaceID].map(Desktop.ordinal) } }
 
     func candidate(_ target: SwitcherCandidate.Target) -> SwitcherCandidate? { matches.first { candidate in candidate.target == target } }
 }

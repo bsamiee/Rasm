@@ -7,6 +7,7 @@ public import Foundation
 internal import IdentifiedCollections
 public import Interface
 public import Keyboard
+internal import OrderedCollections
 internal import Processes
 public import Tagged
 internal import WindowServer
@@ -72,7 +73,7 @@ enum DesktopEvent: Equatable, Sendable {
     case keyboardLayoutChanged(KeyboardLayout?)
     case frontmostChanged(pid_t?)
     case focusObserved(WindowSnapshot.ID?)
-    case displaysChanged(displays: [Display], activeDisplayID: Display.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], managed: Set<ZoneSurfaceKey> = [])
+    case displaysChanged(displays: [Display], activeDisplayID: Display.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], managed: OrderedSet<ZoneSurfaceKey> = [])
     case cooperativeResize(windowID: WindowSnapshot.ID, proposedFrame: CGRect)
     case switcherInteraction(session: UInt64, action: SwitcherInteraction)
     case stripMotionTick(workspace: LogicalWorkspaceKey, motion: StripMotion, elapsed: Double)
@@ -275,7 +276,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
 struct DesktopState: Equatable, Sendable {
     var displays: [Display] = []
     var activeDisplayID: Display.ID?
-    var managedSurfaces: Set<ZoneSurfaceKey> = []
+    var managedSurfaces: OrderedSet<ZoneSurfaceKey> = []
     var activeSpaceByDisplay: [UUID: Tagged<Space, UInt64>] = [:]
     var isMissionControlActive = false
     var windows: [WindowSnapshot.ID: WindowSnapshot] = [:]

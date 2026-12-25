@@ -4,6 +4,7 @@ internal import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import IdentifiedCollections
+internal import OrderedCollections
 internal import Tagged
 internal import WindowServer
 
@@ -112,7 +113,7 @@ extension DesktopState {
 
     // --- [DISPLAY_CHANGES]
 
-    mutating func updateDisplays(_ next: [Display], active: Display.ID?, spaces: [UUID: Tagged<Space, UInt64>], managed: Set<ZoneSurfaceKey> = []) -> [DesktopEffect] {
+    mutating func updateDisplays(_ next: [Display], active: Display.ID?, spaces: [UUID: Tagged<Space, UInt64>], managed: OrderedSet<ZoneSurfaceKey> = []) -> [DesktopEffect] {
         managedSurfaces = managed
         let previous = displays.keyed(by: \.id)
         displays = next
