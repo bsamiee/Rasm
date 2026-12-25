@@ -331,7 +331,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                 options: {
                     cwd: tree,
                     commands: Array.map(held, ({ manifest, installed }) => {
-                        const apply = Array.make('vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(tree, posix.dirname(manifest))}`, `--x-install-root=${locate(tree, installed)}`, '--x-wait-for-lock');
+                        const apply = Array.make('vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(tree, posix.dirname(manifest))}`, `--x-install-root=${locate(tree, installed)}`, '--x-wait-for-lock', '--quiet');
                         return { apply, preview: [...apply, '--dry-run'] };
                     }),
                 },
