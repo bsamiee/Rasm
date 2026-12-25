@@ -27,6 +27,7 @@
         "./sound": "./sound.ts",
         "./packed-scale": "./packed-scale.ts",
         "./sparkline": "./sparkline.ts",
+        "./spectrogram": "./spectrogram.ts",
         "./theme": "./theme.ts",
         "./with-minimum-length": "./with-minimum-length.ts",
         "./waveform": "./waveform.ts",

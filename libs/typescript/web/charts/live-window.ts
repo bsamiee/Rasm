@@ -59,8 +59,8 @@ class LiveWindow<Row> {
 
     start(time: number | null = null, stopped = 0): typeof State.Type {
         const clock = this.#newest ?? 0;
-        const shown = this.#since(clock - this.#window);
-        const [low, high] = this.#extent(shown);
+        const visibleLines = this.#since(clock - this.#window);
+        const [low, high] = this.#extent(visibleLines);
         return State.make({
             pace: 'scrolling',
             time,
@@ -73,7 +73,7 @@ class LiveWindow<Row> {
             span: MotionValue.rest(Math.log(this.#window)),
             low: MotionValue.rest(low),
             high: MotionValue.rest(high),
-            latest: Record.map(shown, (line) => ({ value: MotionValue.rest(this.#value(Array.lastNonEmpty(line))), trend: this.#trend(line) })),
+            latest: Record.map(visibleLines, (line) => ({ value: MotionValue.rest(this.#value(Array.lastNonEmpty(line))), trend: this.#trend(line) })),
         });
     }
 
@@ -83,16 +83,16 @@ class LiveWindow<Row> {
         const time = now - stopped;
         const passed = time - (state.time ?? time) + missed;
         const waits = Math.min(passed, state.lead * (1 - Math.exp(-passed / this.#tolerance)));
-        const run = state.clock + passed - waits;
-        const ahead = run - (this.#newest ?? run);
+        const advancedClock = state.clock + passed - waits;
+        const ahead = advancedClock - (this.#newest ?? advancedClock);
         const arrived = this.#newest !== state.newest;
         const restarts = state.newest === null || this.#newest === null || this.#newest < state.newest || (arrived && Math.abs(ahead) > this.#window);
-        const jump = arrived ? Math.max(0, -ahead) : 0;
+        const correction = arrived ? Math.max(0, -ahead) : 0;
         const lead = arrived ? Math.max(0, ahead) : state.lead - waits;
-        const owed = missed === 0 ? jump : Math.min(run + jump - state.clock, this.#window);
-        const behind = state.lag.sample(time, transition);
-        const lag = owed === 0 ? state.lag : MotionValue.make({ from: behind.value + owed, to: 0, velocity: behind.velocity, startTime: time });
-        return restarts ? this.start(time, stopped) : this.#settle({ ...state, time, paused: null, stopped, clock: run + jump, lead, newest: this.#newest, lag }, time, { transition, hasMotion });
+        const owed = missed === 0 ? correction : Math.min(advancedClock + correction - state.clock, this.#window);
+        const currentLag = state.lag.sample(time, transition);
+        const lag = owed === 0 ? state.lag : MotionValue.make({ from: currentLag.value + owed, to: 0, velocity: currentLag.velocity, startTime: time });
+        return restarts ? this.start(time, stopped) : this.#settle({ ...state, time, paused: null, stopped, clock: advancedClock + correction, lead, newest: this.#newest, lag }, time, { transition, hasMotion });
     }
 
     frame({ time, clock, lag, span, low, high, latest }: typeof State.Type, transition: Transition) {
@@ -101,28 +101,28 @@ class LiveWindow<Row> {
         const now = clock - read(lag);
         const since = now - Math.exp(read(span));
         const end = DateTime.toDateUtc(DateTime.makeUnsafe(now));
-        const lines = Record.map(this.#since(since), (line, name) => {
+        const linesByName = Record.map(this.#since(since), (line, name) => {
             const last = Array.lastNonEmpty(line);
             const { value = MotionValue.rest(this.#value(last)), trend = 0 } = latest[name] ?? {};
             const edge = { ...last, [y]: read(value) };
             return { rows: [...Array.initNonEmpty(line), edge], extension: now > this.#time(last) ? [{ ...edge, [x]: end }] : [], latest: { value: read(value), ...(this.#feed.trend !== undefined && { trend }) } };
         });
-        const drawn = Object.values(lines);
+        const lines = Object.values(linesByName);
         return {
             x: [DateTime.toDateUtc(DateTime.makeUnsafe(since)), end] as const,
             y: [read(low), read(high)] as const,
-            rows: drawn.flatMap(({ rows, extension }): readonly Row[] => [...rows, ...extension]),
-            latest: Record.map(lines, (line) => line.latest),
-            extensions: new Set<unknown>(drawn.flatMap(({ extension }) => extension)),
+            rows: lines.flatMap(({ rows, extension }): readonly Row[] => [...rows, ...extension]),
+            latest: Record.map(linesByName, (line) => line.latest),
+            extensions: new Set<unknown>(lines.flatMap(({ extension }) => extension)),
         };
     }
 
     #settle(state: typeof State.Type, time: number, { transition, hasMotion }: { readonly transition: Transition; readonly hasMotion: boolean }): typeof State.Type {
-        const shown = this.#since(state.clock - this.#window);
-        const [low, high] = this.#extent(shown);
+        const visibleLines = this.#since(state.clock - this.#window);
+        const [low, high] = this.#extent(visibleLines);
         const toward = (value: MotionValue, to: number) => value.retarget(to, time, transition);
         const axes = { lag: state.lag, span: toward(state.span, Math.log(this.#window)), low: toward(state.low, low), high: toward(state.high, high) };
-        const latest = Record.map(shown, (line, name) => {
+        const latest = Record.map(visibleLines, (line, name) => {
             const to = this.#value(Array.lastNonEmpty(line));
             const { value = MotionValue.rest(to), trend } = state.latest[name] ?? {};
             return { value: toward(value, to), trend: this.#trend(line, trend) };
@@ -153,14 +153,14 @@ class LiveWindow<Row> {
     #since(since: number): Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<Row>> {
         return Record.map(this.#lines, (line) => {
             const from = line.findLastIndex((row) => this.#time(row) <= since);
-            const shown = line.slice(Math.max(0, from));
-            return Array.isReadonlyArrayNonEmpty(shown) ? shown : line;
+            const visibleRows = line.slice(Math.max(0, from));
+            return Array.isReadonlyArrayNonEmpty(visibleRows) ? visibleRows : line;
         });
     }
 
-    #extent(shown: Record.ReadonlyRecord<string, readonly Row[]>): readonly [low: number, high: number] {
+    #extent(visibleLines: Record.ReadonlyRecord<string, readonly Row[]>): readonly [low: number, high: number] {
         const { limits = roomy } = this.#feed;
-        const values = Object.values(shown).flatMap((line) => line.map((row) => this.#value(row)));
+        const values = Object.values(visibleLines).flatMap((line) => line.map((row) => this.#value(row)));
         return values.length === 0 ? [0, 1] : limits([Number.ReducerMin.combineAll(values), Number.ReducerMax.combineAll(values)]);
     }
 }

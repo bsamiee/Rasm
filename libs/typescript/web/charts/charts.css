@@ -1,5 +1,7 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
+@property --chart-ramp { inherits: false; initial-value: transparent; syntax: '<color>+'; }
+
 @layer components {
     :is([part~='Chart-root'], [part~='Sparkline-root']) {
         --chart-axis: 1px;
@@ -86,6 +88,8 @@
     :is([part~='Chart-listen'], [part~='Chart-pause']) { justify-self: start; }
 
     [part~='Chart-control'] { position: absolute; inset: 0; cursor: crosshair; border-radius: var(--chart-corner-inner); }
+
+    [part~='Spectrogram-canvas'] { display: block; inline-size: 100%; block-size: 10em; cursor: crosshair; border-radius: var(--chart-corner-inner); transition: --chart-ramp 1ms; }
 
     [part~='Chart-selection'] { fill: var(--color-accent-fill, Highlight); fill-opacity: 0.12; stroke: var(--color-accent-fill, Highlight); }
 
