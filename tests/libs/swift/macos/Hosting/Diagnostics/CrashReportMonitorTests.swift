@@ -1,8 +1,10 @@
 internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
+internal import Files
 internal import Fixtures
 internal import Foundation
+internal import System
 internal import TestSupport
 internal import Testing
 
@@ -21,7 +23,7 @@ internal import Testing
         let macOS = contents.appending(component: "MacOS", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
         let info: [String: String] = ["CFBundleExecutable": name, "CFBundleIdentifier": identifier, "CFBundleName": name, "CFBundlePackageType": "APPL"]
-        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appending(component: "Info.plist"))
+        try PropertyListEncoder().encode(info).write(to: contents.appending(component: "Info.plist"))
         try Data().write(to: macOS.appending(component: name))
         return try #require(Bundle(url: bundleURL))
     }
@@ -80,10 +82,7 @@ internal import Testing
         expectNoDifference(scan.scannedAt, scanAt)
         #expect(initial.reports.isEmpty)
         expectNoDifference(scan.reports.map(\.report.url.lastPathComponent), ["MetadataIdentity.ips", "Redacted.ips", "Exact.ips"])
-        let failure = try #require(scan.failures.first?[case: \.at])
-        expectNoDifference(scan.failures.count, 1)
-        #expect(failure.0.lastPathComponent == "ContradictoryIdentity.ips")
-        #expect(failure.1.is(\.decoding))
+        expectNoDifference(scan.failures.map { failure in failure[case: \.decoding]?.at?.lastComponent?.string }, ["ContradictoryIdentity.ips"])
         let encoded = try #require(scan.reports.first { $0.report.pid == 4243 }).json.get()
         let decoded = try JSONDecoder().decode([String: JSONValue].self, from: Data(encoded.utf8))
         expectNoDifference(decoded["pid"], .integer(4243))

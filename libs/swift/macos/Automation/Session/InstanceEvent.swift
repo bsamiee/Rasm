@@ -5,7 +5,6 @@ internal import CasePaths
 internal import CoreGraphics
 internal import Encoding
 internal import Foundation
-internal import Hosting
 internal import OrderedCollections
 internal import Processes
 internal import WindowServer

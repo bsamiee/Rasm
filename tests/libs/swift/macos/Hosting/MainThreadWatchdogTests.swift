@@ -12,7 +12,7 @@ internal import Testing
         let (answers, answer) = AsyncStream<@Sendable () -> Void>.makeStream()
         defer { answer.finish() }
         let clock = HeldClock(pause: pause)
-        let frames = [StackFrame(image: "Editor", offset: 4, symbol: "main")]
+        let frames = [StackFrame(image: "Editor", imageOffset: 4, symbol: "main")]
         let interval = Duration.milliseconds(4)
         let threshold = interval * 2
         let watchdog = MainThreadWatchdog(.init(interval: interval, threshold: threshold), ping: { answer.yield($0) }, sampler: { _ in frames })

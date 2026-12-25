@@ -1,13 +1,10 @@
-internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
 internal import Fixtures
 internal import Foundation
-internal import System
-internal import TestSupport
 internal import Testing
 
-@testable internal import Hosting
+@testable internal import Processes
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -32,26 +29,28 @@ struct LogEntryTests {
         expectNoDifference(encoded["level"], .string("notice"))
     }
 
-    @Test(.temporaryFolder) func signatureLookupFailureIsPropagatedOnlyForDefaultScope() throws {
-        let source = LogEntry.Source.executable(try TemporaryFolder.current.url)
-        let rejected = HostingError.system(.permissionDenied)
-        let defaults = LogEntry.QueryConfiguration.defaultLevels
-        let error = #expect(throws: HostingError.self) { try source.predicate(levels: nil, containing: nil, defaultLevels: defaults) { _ throws(HostingError) in throw rejected } }
-        expectNoDifference(error?[case: \.system], .permissionDenied)
-        _ = try source.predicate(levels: [.fault], containing: nil, defaultLevels: defaults) { _ throws(HostingError) in throw rejected }
+    @Test func followTellsAReaderThatMessagesWereDropped() throws {
+        let streamed = ["Filtering the log data using \"process == 640\"", record, "=== Messages dropped during live streaming (use `log show` to see what they were)", ""]
+        let updates = try streamed.compactMap { line in try LogEntry.Update(streamed: line) }.map { update -> pid_t in
+            switch update {
+            case .entry(let entry): entry.processIdentifier
+            case .dropped: 0
+            }
+        }
+        expectNoDifference(updates, [640, 0])
     }
 
-    @Test(arguments: [0, 1, 3, 10]) func historyStopsAtItsLimitAcrossEmptyAndPartialWindows(limit: Int) throws {
+    @Test(arguments: [1, 3, 10]) func historyStopsAtItsLimitAcrossEmptyAndPartialPages(limit: Int) throws {
         let start = Date.testEpoch
         let rows = [-1, 0, 1, 6, 7].map { offset in
             LogEntry(date: start.addingTimeInterval(Double(offset)), level: .error, processIdentifier: 42, process: "Editor", sender: "Editor", subsystem: "", category: "", composedMessage: "")
         }
-        let entries = try LogEntry.history(earliest: start, limit: limit, endingAt: start.addingTimeInterval(8), windowSpan: .seconds(2)) { lower, upper in
-            #expect(limit > 0)
-            #expect(limit > 2 || upper == nil)
+        var pages: [ClosedRange<Double>] = []
+        let entries = try LogEntry.newest(limit, since: start, until: start.addingTimeInterval(8), over: .seconds(2)) { lower, upper in
+            pages.append(lower.timeIntervalSince(start)...(upper?.timeIntervalSince(start) ?? 8))
             return rows.filter { row in row.date >= lower && row.date < (upper ?? .distantFuture) }
         }
-        let expected = [7, 6, 1, 0].prefix(limit).map { start.addingTimeInterval(Double($0)) }
-        expectNoDifference(entries.map(\.date), expected)
+        expectNoDifference(entries.map(\.date), [7, 6, 1, 0].prefix(limit).map { offset in start.addingTimeInterval(offset) })
+        expectNoDifference(pages, limit == 1 ? [6...8] : [6...8, 2...6, 0...2])
     }
 }

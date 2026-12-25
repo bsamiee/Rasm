@@ -10,7 +10,6 @@ internal import CoreServices.AE
 internal import Encoding
 internal import Files
 internal import Foundation
-internal import Hosting
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
@@ -571,7 +570,7 @@ extension ApplicationSession {
             ? (
                 began: ContinuousClock.now,
                 task: Task {
-                    let report = await Result { () async throws(HostingError) -> URL in try await ProcessSampler.sample(instance.process, for: policy.messagingTimeout) }
+                    let report = await Result { () async throws(ProcessError) -> URL in try await instance.process.sample(for: policy.messagingTimeout) }
                     switch state.running?.status[case: \.unresponsive] {
                     case .some: emit(report.map(InstanceEvent.Change.sampled(report:)))
                     case nil: ()

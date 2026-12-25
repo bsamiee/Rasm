@@ -2,17 +2,10 @@ internal import AsyncAlgorithms
 internal import Darwin
 internal import Dispatch
 internal import Foundation
+internal import Processes
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct StackFrame: Hashable, Sendable, CustomStringConvertible {
-    let image: String?
-    let offset: UInt64
-    let symbol: String?
-
-    var description: String { [image.map { name in "\(name) +" }, "0x\(String(offset, radix: 16))", symbol].compactMap(\.self).joined(separator: " ") }
-}
 
 struct MainThreadStall: Equatable, Sendable {
     enum Phase: Equatable, Sendable {
@@ -116,7 +109,7 @@ struct MainThreadWatchdog: Sendable {
                     } ?? (unsafe Dl_info())
                 return StackFrame(
                     image: unsafe info.dli_fname.map { path in unsafe URL(filePath: String(cString: path)).lastPathComponent },
-                    offset: address - min(address, UInt64(UInt(bitPattern: unsafe info.dli_fbase))), symbol: unsafe info.dli_sname.map { name in unsafe String(cString: name) })
+                    imageOffset: address - min(address, UInt64(UInt(bitPattern: unsafe info.dli_fbase))), symbol: unsafe info.dli_sname.map { name in unsafe String(cString: name) })
             }
         #else
             []

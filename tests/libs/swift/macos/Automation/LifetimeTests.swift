@@ -4,7 +4,6 @@ internal import Clocks
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
-internal import Hosting
 internal import Processes
 internal import System
 internal import TestSupport
@@ -43,8 +42,7 @@ struct LifetimeTests {
         let started = clock.now
         let lifetime = InstanceState.lifetime(
             exits: exits, terminated: terminated,
-            reportLookup: { CrashReport.reports(since: .testEpoch, limit: 1, in: [directory]) { report in report.kind == .crash && report.isWritten(by: process) }.reports.first.map(Result.success) },
-            clock: clock)
+            reportLookup: { CrashReport.reports(since: .testEpoch, limit: 1, in: [directory]) { report in report.kind == .crash && report.isWritten(by: process) }.reports.first }, clock: clock)
         exitSink.yield(.success(.statusWithheld(detail: [])))
         exitSink.finish()
         let states = await Array(lifetime)
@@ -52,7 +50,7 @@ struct LifetimeTests {
         expectNoDifference(ends.map(\.exit), [.statusWithheld(detail: []), .statusWithheld(detail: [])])
         expectNoDifference(ends.first?.reportPending, true)
         switch ends.last?.report {
-        case .completed(.success(let report)?)?: expectNoDifference(report.url.resolvingSymlinksInPath(), reportURL.resolvingSymlinksInPath())
+        case .completed(let report?)?: expectNoDifference(report.url.resolvingSymlinksInPath(), reportURL.resolvingSymlinksInPath())
         default: Issue.record("Expected the newly published crash report")
         }
         expectNoDifference(started.duration(to: clock.now), .milliseconds(250))

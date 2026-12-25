@@ -9,7 +9,6 @@ public import CoreGraphics
 public import Encoding
 public import Foundation
 internal import Host
-internal import Hosting
 internal import IdentifiedCollections
 public import Processes
 internal import Subprocess
@@ -98,9 +97,9 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
     }
 
     public struct Termination: Equatable, Sendable {
-        enum Report: Sendable {
+        enum Report: Equatable, Sendable {
             case pending
-            case completed(Result<CrashReport, HostingError>?)
+            case completed(CrashReport?)
         }
 
         public let exit: ProcessExit
@@ -110,15 +109,6 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
             switch report {
             case .pending: true
             case .completed: false
-            }
-        }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            switch (lhs.exit == rhs.exit, lhs.report, rhs.report) {
-            case (true, .completed(.success(let first)?), .completed(.success(let second)?)): first == second
-            case (true, .completed(.failure(let first)?), .completed(.failure(let second)?)): first == second
-            case (true, .pending, .pending), (true, .completed(nil), .completed(nil)): true
-            default: false
             }
         }
     }
@@ -132,8 +122,8 @@ extension InstanceState {
     public static let defaultReportBackoff: [Duration] = [.milliseconds(250), .milliseconds(500), .seconds(1)]
 
     static func lifetime(
-        exits: some AsyncSequence<Result<ProcessExit, Errno>, Never> & Sendable, terminated: some AsyncSequence<Bool, Never> & Sendable,
-        reportLookup: @escaping @Sendable () -> Result<CrashReport, HostingError>?, clock: some Clock<Duration> & Sendable, reportBackoff: [Duration] = defaultReportBackoff
+        exits: some AsyncSequence<Result<ProcessExit, Errno>, Never> & Sendable, terminated: some AsyncSequence<Bool, Never> & Sendable, reportLookup: @escaping @Sendable () -> CrashReport?,
+        clock: some Clock<Duration> & Sendable, reportBackoff: [Duration] = defaultReportBackoff
     ) -> some AsyncSequence<Self, Never> & Sendable {
         let delayed = reportBackoff.async.map { delay async -> Bool in
             switch await Result(catching: { try await clock.sleep(for: delay) }) {
@@ -297,7 +287,7 @@ extension InstanceState.Termination: Encodable {
         try fields.encodeIfPresent(detail.isEmpty ? nil : detail, forKey: .detail)
         switch report {
         case .pending: ()
-        case .completed(let read): try fields.encodeIfPresent(read.map(EncodedResult.init), forKey: .report)
+        case .completed(let found): try fields.encodeIfPresent(found, forKey: .report)
         }
         try fields.encodeIfPresent(reportPending ? true : nil, forKey: .reportPending)
     }
@@ -348,9 +338,7 @@ extension RunningApplication {
         terminating.yield(application.isTerminated)
         return InstanceState.lifetime(
             exits: [process].async.map { process in await Result(catching: process.waitForExit) }, terminated: terminated,
-            reportLookup: { [process] in
-                CrashReport.reports(since: Date(timeIntervalSince1970: TimeInterval(process.started / USEC_PER_SEC)), limit: 1) { report in report.kind == .crash && report.isWritten(by: process) }
-                    .reports.first.map(Result.success)
-            }, clock: clock, reportBackoff: reportBackoff)
+            reportLookup: { [process] in CrashReport.reports(since: process.startDate, limit: 1) { report in report.kind == .crash && report.isWritten(by: process) }.reports.first }, clock: clock,
+            reportBackoff: reportBackoff)
     }
 }

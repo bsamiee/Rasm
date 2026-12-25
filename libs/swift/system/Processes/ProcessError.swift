@@ -2,6 +2,7 @@ public import CasePaths
 public import Concurrency
 public import Darwin
 public import Encoding
+public import Files
 public import Foundation
 internal import MemberwiseInit
 public import Subprocess
@@ -20,6 +21,7 @@ public import System
 @CasePathable @DomainError public enum ProcessError: CancellableError, ClassifyingError {
     case subprocess(SubprocessError)
     case coding(CodingError)
+    case file(FileError)
     case exit(Executable, TerminationStatus, standardError: String)
     case timedOut(Duration)
     case cancelled
@@ -35,6 +37,7 @@ public import System
             case is CancellationError: .cancelled
             case let value as SubprocessError: .subprocess(value)
             case let value as CodingError: .coding(value)
+            case let value as FileError: .file(value)
             case let value as Errno: .system(value)
             case let value as MachStatus: .mach(value)
             case let value as DecodingError: .coding(.decoding(value))

@@ -11,7 +11,6 @@ internal import Dispatch
 internal import Encoding
 internal import Files
 public import Foundation
-internal import Hosting
 internal import IdentifiedCollections
 internal import Logging
 internal import OrderedCollections
@@ -262,10 +261,10 @@ public actor ApplicationSession {
         send(.event(stamped(change)))
     }
 
-    func emit(_ read: Result<InstanceEvent.Change, HostingError>) {
+    func emit(_ read: Result<InstanceEvent.Change, ProcessError>) {
         switch read {
         case .success(let change): emit(change)
-        case .failure(let failure): send(.failure(AutomationError.foundation(failure as NSError)))
+        case .failure(let failure): send(.failure(.process(failure)))
         }
     }
 

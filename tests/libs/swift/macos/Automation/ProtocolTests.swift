@@ -20,7 +20,6 @@ internal import WindowServer
 @testable internal import Applications
 @testable internal import Automation
 @testable internal import Desktop
-@testable internal import Hosting
 @testable internal import JSONRPC
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -90,8 +89,6 @@ private enum WireFixture {
         #"{"_tag":"SearchError","reason":{"_tag":"Ambiguous"},"subject":"button","query":"Save","#
         + #""candidates":["Save","Save As"],"message":"Multiple button matching Save, nearest: Save and Save As"}"#
     static let appleEventDate = "2026-04-01T12:34:56.789Z"
-    static let logLineFile = "file:///tmp/app.log"
-    static let logLineText = #"{"timestamp":"2026-04-01T12:34:56.789Z","msg":"ok"}"#
 }
 
 private func buildInstanceChanges(sampleURL: URL, window: InstanceState.Window, report: CrashReport, termination: InstanceState.Termination) -> [InstanceEvent.Change] {
@@ -231,7 +228,7 @@ struct ProtocolTests {
         try CrashReportFixture.write(
             to: reportURL, pid: process.pid, captured: "2025-01-01 00:00:01.1250 +0000", launched: "2025-01-01 00:00:00.2500 +0000", executable: executable, bundleIdentifier: bundleID,
             generated: "2025-01-01 00:00:04.00 +0000")
-        let report = try #require(try CrashReport(reportURL))
+        let report = try #require(try CrashReport(contentsOf: reportURL))
         let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: .pending)
         let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
         let events = changes.map { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change) }
@@ -391,12 +388,8 @@ struct ProtocolTests {
         let errBox = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.failure(absent))))
         expectNoDifference(errBox, .object(["$error": expectedAbsent]))
 
-        let parsedDate = try Date(WireFixture.appleEventDate, strategy: .iso8601)
-        let encodedAE = try decoder.decode(JSONValue.self, from: encoder.encode(AppleEventValue.date(parsedDate)))
+        let encodedAE = try decoder.decode(JSONValue.self, from: encoder.encode(AppleEventValue.date(Date(WireFixture.appleEventDate, strategy: .iso8601))))
         let expectedAE: JSONValue = .object(["_tag": .string("date"), "date": .string(WireFixture.appleEventDate)])
         expectNoDifference(encodedAE, expectedAE)
-
-        let logLine = LogLine(file: URL(string: WireFixture.logLineFile) ?? URL(filePath: "/tmp/app.log"), bytes: Data(WireFixture.logLineText.utf8))
-        expectNoDifference(logLine.timestamp, parsedDate)
     }
 }

@@ -9,7 +9,6 @@ public import Encoding
 internal import Files
 public import Foundation
 public import Host
-internal import Hosting
 internal import OrderedCollections
 public import Processes
 internal import Synchronization
@@ -234,7 +233,8 @@ extension ApplicationSession {
                         usage: EncodedResult(started.usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
                         powerAssertions: EncodedResult(Result { () throws(HostError) in try SystemSleep.assertions(of: process) }),
                         load: EncodedResult(started.load.flatMap { start in Result { () throws(HostError) in try SystemLoad.Interval(since: start) } }),
-                        faults: EncodedResult(await Result { () async throws(HostingError) in try await LogEntry.history(of: .process(process), since: started.at, limit: .max, levels: [.fault]) }))
+                        faults: EncodedResult(
+                            await Result { () async throws(ProcessError) in try await LogEntry.history(of: .process(process), since: started.at, limit: .max, matching: .matching(levels: [.fault])) }))
                 case nil: nil
                 }
             return BatchReport(outcomes: outcomes, state: state, diagnosis: diagnosis, released: released)

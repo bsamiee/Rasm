@@ -515,11 +515,14 @@ public actor SessionRegistry {
         let earliest = [since.map { since in Date.now.addingTimeInterval(-(since / .seconds(1))) }, running?.launchDate].compactMap(\.self).max()
         let floor = earliest ?? .distantPast
         let reports = CrashReport.reports(since: floor, limit: limit, where: origin.writes)
-        let sampled = running.map { running in Result { () throws(HostingError) in try ProcessSampler.samples(of: running.process, since: floor) } } ?? .success([])
-        let logs = LogLine.newest(in: folders, since: earliest, limit: limit) { line in find.map { text in line.text.localizedCaseInsensitiveContains(text) } ?? true }
+        let sampled = running.map { running in Result { () throws(FileError) in try running.process.samples(since: floor) } } ?? .success([])
+        let logs = LogLine.newest(in: folders, since: floor, limit: limit) { line in find.map { text in line.text.localizedCaseInsensitiveContains(text) } ?? true }
         let unified: EncodedResult<[LogEntry]> =
             switch origin.source {
-            case .success(let source): EncodedResult(await Result { () async throws(HostingError) in try await LogEntry.history(of: source, since: floor, limit: limit, containing: find) })
+            case .success(let source):
+                EncodedResult(
+                    await Result { () async throws(ProcessError) in try await LogEntry.history(of: source, since: floor, limit: limit, matching: find.map { text in .matching(text: text) } ?? .notable)
+                    })
             case .failure(let failure): EncodedResult(Result<[LogEntry], AutomationError>.failure(failure))
             }
         return DiagnosticsReport(
@@ -529,14 +532,16 @@ public actor SessionRegistry {
 
     private nonisolated func report() async {
         let logger = Logger(label: String(reflecting: SessionRegistry.self))
-        await CrashReport.written(since: .now).forEach { found in
-            switch found {
-            case .success(let report):
-                let reached = (await held ?? [:]).filter { process, _ in report.isWritten(by: process) }.values.map(\.session)
-                await withDiscardingTaskGroup { group in reached.forEach { session in group.addTask { await session.emit(.reported(report: report)) } } }
-            case .failure(let failure): logger.warning("Diagnostic report could not be read", error: failure)
+        do throws(FileError) {
+            try await CrashReport.written(since: .now).forEach { found in
+                switch found {
+                case .success(let report):
+                    let reached = (await held ?? [:]).filter { process, _ in report.isWritten(by: process) }.values.map(\.session)
+                    await withDiscardingTaskGroup { group in reached.forEach { session in group.addTask { await session.emit(.reported(report: report)) } } }
+                case .failure(let failure): logger.warning("Diagnostic report could not be read", error: failure)
+                }
             }
-        }
+        } catch { logger.warning("Diagnostic reports are no longer followed", error: error) }
     }
 
     // --- [STREAMS]

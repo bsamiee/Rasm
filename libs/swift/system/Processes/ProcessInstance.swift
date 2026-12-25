@@ -2,6 +2,7 @@ public import Darwin
 internal import Dispatch
 internal import Encoding
 internal import Files
+public import Foundation
 internal import MachO.dyld.utils
 public import Subprocess
 public import System
@@ -21,6 +22,8 @@ public struct ProcessInstance: Codable, Hashable, Sendable {
 
     public let pid: pid_t
     public let started: UInt64
+
+    public var startDate: Date { Date(timeIntervalSince1970: Duration.microseconds(started) / .seconds(1)) }
 }
 
 extension ProcessInstance: RawRepresentable, CustomStringConvertible {
