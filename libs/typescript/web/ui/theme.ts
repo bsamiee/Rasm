@@ -88,6 +88,7 @@ const base = {
         skeleton: {},
         stack: { axis: ['block', 'inline'], align: ['start', 'center', 'end', 'stretch', 'baseline'], justify: ['start', 'center', 'end', 'between'], wrap: ['wrap', 'nowrap'], gap: ['none', '3xs', '2xs', 'xs', 's', 'm', 'l', 'xl', '2xl'] },
         table: { size: 's' },
+        tabs: { presentation: ['tray', 'line'], height: ['current', 'longest'] },
     },
 } as const satisfies {
     readonly sizes: Record.ReadonlyRecord<string, typeof Size.Type>;

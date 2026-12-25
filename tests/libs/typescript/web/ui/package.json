@@ -19,6 +19,8 @@
         "@effect/vitest": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/iconography": "workspace:*",
+        "@rasm/intl": "workspace:*",
+        "@rasm/search": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/typesetting": "workspace:*",
         "@rasm/web-interaction": "workspace:*",

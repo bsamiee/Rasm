@@ -1,0 +1,31 @@
+/* --- [CAROUSEL] --------------------------------------------------------------------- */
+
+@layer components {
+    [part~='carousel'] { display: grid; gap: var(--space-xs); min-inline-size: 0; }
+
+    [part~='slides'] { display: flex; gap: var(--space-s); align-items: start; overflow-inline: auto; overflow-block: hidden; scroll-behavior: var(--motion-scroll); overscroll-behavior-inline: contain; outline-offset: calc(-1 * var(--focus-ring)); scroll-snap-type: inline mandatory; scrollbar-width: none; }
+
+    [part~='slide'] {
+        flex: 0 0 calc((100% - (var(--slides-per-view, 1) - 1) * var(--space-s)) / var(--slides-per-view, 1));
+        min-inline-size: 0;
+        scroll-snap-align: start;
+        scroll-snap-stop: always;
+
+        &[inert] { contain: size; }
+    }
+
+    [part~='carousel-controls'] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; }
+
+    [part~='dots'] { display: flex; flex-wrap: wrap; }
+
+    [part~='dot'] {
+        display: grid;
+        place-items: center;
+        inline-size: var(--target-minimum);
+        block-size: var(--target-minimum);
+
+        &::before { inline-size: 0.5rem; aspect-ratio: 1; content: ''; border: var(--border-width) solid currentcolor; border-radius: var(--radius-pill); }
+
+        &[aria-current]::before { border-width: 0.25rem; }
+    }
+}
