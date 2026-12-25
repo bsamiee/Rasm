@@ -1,0 +1,21 @@
+/* --- [FIELD] ------------------------------------------------------------------------ */
+
+@layer components {
+    [part~='Field-root'] { display: grid; gap: var(--space-3xs); min-inline-size: 0; }
+
+    [part~='Field-description'] > [data-tone='warning'] { color: var(--color-warning-text); }
+
+    [part~='required'] { margin-inline-start: 0.25em; color: var(--color-danger-text); }
+
+    [part~='inputGroup'] {
+        flex-wrap: wrap;
+
+        > :is([part~='above'], [part~='below']) { display: flex; flex: 1 0 100%; gap: var(--control-gap); align-items: center; min-inline-size: 0; }
+
+        > :is([part~='leading'], [part~='trailing']) { display: inline-flex; flex: none; gap: var(--control-gap); align-items: center; }
+
+        > [part~='unit'] { color: var(--color-muted); cursor: text; user-select: none; }
+    }
+
+    [part~='inputGroup'] > input:autofill { transition: background-color 0s calc(infinity * 1s); }
+}

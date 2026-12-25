@@ -3171,6 +3171,9 @@ importers:
       '@rasm/web-interaction':
         specifier: workspace:*
         version: link:../interaction
+      '@rasm/records':
+        specifier: workspace:*
+        version: link:../../data/records
       '@rasm/web-motion':
         specifier: workspace:*
         version: link:../motion
