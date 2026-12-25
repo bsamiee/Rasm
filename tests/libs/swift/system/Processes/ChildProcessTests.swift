@@ -1,6 +1,7 @@
 internal import CasePathsCore
 internal import Darwin
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import Processes
 internal import Subprocess
@@ -12,7 +13,9 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = []) -> Configuration {
-    Configuration(executable: .path("/bin/sh"), arguments: ["-c", script], platformOptions: .session(shutDownWithin: .zero).spawning(inheriting: descriptors))
+    Configuration(
+        executable: .path("/bin/sh"), arguments: Arguments(["-c", script] + descriptors.map { descriptor in String(descriptor.rawValue) }),
+        platformOptions: .session(shutDownWithin: .zero).spawning(inheriting: descriptors))
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -39,9 +42,22 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
         #expect(lines == ["{\"text\":\"a\u{2028}b\"}", "2"])
     }
 
-    @Test func endsAChildWhoseReaderHasTheLinesItWanted() async throws {
-        let first = try await shell("exec yes").lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.first { _ in true } } }
+    @Test(arguments: ["exec yes", "echo y; sleep 5; echo finished >&$0", "trap '' PIPE; while echo y; do :; done; exit 1"]) func endsAChildWhoseReaderHasTheLinesItWanted(script: String) async throws {
+        let (readEnd, writeEnd) = try FileDescriptor.pipe()
+        let reader = OwnedFileDescriptor(readEnd)
+        let writer = OwnedFileDescriptor(writeEnd)
+        let first = try await shell(script, inheriting: [writeEnd]).lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.first { _ in true } } }
+        try writer.close()
+        let written = try await reader.descriptor.chunks().reduce(into: Data()) { written, chunk in written.append(chunk) }
         #expect(first == "y")
+        #expect(String(decoding: written, as: UTF8.self) == "")
+    }
+
+    @Test func failsWithTheSignalOfAChildThatWroteItsLastLine() async throws {
+        let failure = try await #require(throws: ProcessError.self) {
+            try await shell("echo y; kill -PIPE $$").lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.reduce(0) { count, _ in count + 1 } } }
+        }
+        #expect(failure[case: \.exit]?.1 == .signaled(SIGPIPE))
     }
 
     @Test func keepsTheStandardErrorOfAChildFailingUnderItsReader() async throws {
@@ -88,9 +104,7 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
             let stated = pid_t(String(decoding: line.prefix(max(0, count - 1)), as: UTF8.self))
             pid.withLock { held in held = stated }
         }
-        let failure = try await #require(throws: ProcessError.self) {
-            try await shell("echo $$ >&\(writeEnd.rawValue); exec sleep 60", inheriting: [writeEnd]).output(within: .seconds(1), clock: clock)
-        }
+        let failure = try await #require(throws: ProcessError.self) { try await shell("echo $$ >&$0; exec sleep 60", inheriting: [writeEnd]).output(within: .seconds(1), clock: clock) }
         #expect(failure[case: \.timedOut] == .seconds(1))
         let ended = try #require(pid.withLock { held in held })
         #expect(kill(ended, 0) == -1)

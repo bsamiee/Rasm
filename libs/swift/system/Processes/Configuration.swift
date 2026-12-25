@@ -1,5 +1,5 @@
+internal import AsyncAlgorithms
 internal import Concurrency
-internal import Darwin
 internal import Encoding
 public import Subprocess
 
@@ -26,11 +26,24 @@ extension Configuration {
     public func lines<Value: Sendable>(
         separatedBy separator: SubprocessOutputSequence.StringSequence<UTF8>.Separator = .unicodeScalarSequence(["\n"]), maxLineBytes: Int = Configuration.outputByteLimit,
         errorLimit: Int = Configuration.outputByteLimit, accepting accepts: (TerminationStatus) -> Bool = { status in status.isSuccess },
-        _ body: (SubprocessOutputSequence.StringSequence<UTF8>) async throws(ProcessError) -> Value
+        _ body: (any AsyncSequence<String, any Error> & Sendable) async throws(ProcessError) -> Value
     ) async throws(ProcessError) -> Value {
-        let acceptsEnding = { (status: TerminationStatus) in status == .signaled(SIGPIPE) || accepts(status) }
+        let end = Deferred<Void, Never>()
+        let acceptsEnding = { (status: TerminationStatus) in !end.isResolved || accepts(status) }
         return try await run(input: .none, output: .sequence, error: .string(limit: max(0, errorLimit)), accepting: acceptsEnding) { execution async throws(ProcessError) in
-            try await body(execution.standardOutput.strings(separatedBy: separator, bufferingPolicy: .maxLineLength(max(0, maxLineBytes))))
+            let lines = execution.standardOutput.strings(separatedBy: separator, bufferingPolicy: .maxLineLength(max(0, maxLineBytes)))
+            let value = try await body(
+                chain(
+                    lines,
+                    AsyncThrowingStream {
+                        end.resolve()
+                        return nil
+                    }))
+            switch end.isResolved {
+            case true: ()
+            case false: await execution.teardown(using: platformOptions.teardownSequence)
+            }
+            return value
         }.closureResult
     }
 
