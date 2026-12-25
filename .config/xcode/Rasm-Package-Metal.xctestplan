@@ -16,6 +16,14 @@
         "value": "1"
       },
       {
+        "key": "MTL_DEBUG_LAYER_VALIDATE_LOAD_ACTIONS",
+        "value": "1"
+      },
+      {
+        "key": "MTL_DEBUG_LAYER_VALIDATE_STORE_ACTIONS",
+        "value": "1"
+      },
+      {
         "key": "MTL_SHADER_VALIDATION",
         "value": "1"
       },
