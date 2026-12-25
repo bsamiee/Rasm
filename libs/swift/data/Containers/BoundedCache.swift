@@ -2,14 +2,6 @@ public import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct Slot<Key, Value> {
-    var entry: (key: Key, value: Value, cost: Int, isPinned: Bool)?
-    var older: Int
-    var newer: Int
-}
-
-extension Slot: Sendable where Key: Sendable, Value: Sendable {}
-
 public struct BoundedCache<Key: Hashable, Value> {
     private enum Ring: Int, CaseIterable {
         case evictable
@@ -20,12 +12,13 @@ public struct BoundedCache<Key: Hashable, Value> {
     public let costLimit: Int?
     private let policy: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))?
     private var indices: [Key: Int] = [:]
-    private var slots = Ring.allCases.map { ring in Slot<Key, Value>(entry: nil, older: ring.rawValue, newer: ring.rawValue) }
+    private var entries: [(key: Key, value: Value, cost: Int128, ring: Ring)] = []
+    private var links = Ring.allCases.map { ring in (older: ring.rawValue, newer: ring.rawValue) }
     private var cost: Int128 = 0
     private var pinnedCost: Int128 = 0
 
     public init(capacity: Int? = nil, costLimit: Int? = nil, policy: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))? = nil) {
-        self.capacity = capacity.map { max(1, $0) }
+        self.capacity = capacity.map { max(0, $0) }
         self.costLimit = costLimit.map { max(0, $0) }
         self.policy = policy
     }
@@ -38,10 +31,10 @@ public struct BoundedCache<Key: Hashable, Value> {
 
     public subscript(key: Key) -> Value? {
         mutating get {
-            indices[key].flatMap { index in
+            indices[key].map { index in
                 unlink(index)
                 link(index)
-                return slots[index].entry?.value
+                return entries[index].value
             }
         }
         set {
@@ -50,9 +43,14 @@ public struct BoundedCache<Key: Hashable, Value> {
             case nil: removeValue(forKey: key)
             }
         }
+        _modify {
+            var value = removeValue(forKey: key)
+            defer { self[key] = value }
+            yield &value
+        }
     }
 
-    public func peek(_ key: Key) -> Value? { indices[key].flatMap { index in slots[index].entry?.value } }
+    public func peek(_ key: Key) -> Value? { indices[key].map { index in entries[index].value } }
 
     public mutating func value<Failure: Error>(forKey key: Key, orInsert make: () throws(Failure) -> Value) throws(Failure) -> Value {
         switch self[key] {
@@ -68,34 +66,36 @@ public struct BoundedCache<Key: Hashable, Value> {
 
     @discardableResult public mutating func insert(_ value: Value, forKey key: Key) -> [(key: Key, value: Value)] {
         let (stated, isPinned) = policy?(key, value) ?? (cost: 1, pinned: false)
-        let cost = max(0, stated)
-        removeValue(forKey: key)
-        slots.append(Slot(entry: (key, value, cost, isPinned), older: 0, newer: 0))
-        indices[key] = slots.endIndex - 1
-        link(slots.endIndex - 1)
-        charge(slots.endIndex - 1, 1)
-        let victims = !isPinned && exceedsLimit(pinnedCost + Int128(cost)) ? [key] : excess
-        return victims.compactMap { victim in removeValue(forKey: victim).map { value in (victim, value) } }
+        let (cost, ring): (Int128, Ring) = (Int128(max(0, stated)), isPinned ? .pinned : .evictable)
+        let replaced = removeValue(forKey: key).map { value in [(key: key, value: value)] } ?? []
+        let isAdmitted = key == key && (isPinned || !exceedsLimit(pinnedCost + cost))
+        return replaced + (isAdmitted ? admit((key, value, cost, ring)) : [(key, value)])
+    }
+
+    private mutating func admit(_ entry: (key: Key, value: Value, cost: Int128, ring: Ring)) -> [(key: Key, value: Value)] {
+        indices[entry.key] = entries.endIndex
+        entries.append(entry)
+        links.append((older: 0, newer: 0))
+        link(entries.endIndex - 1)
+        charge(entry.cost, to: entry.ring)
+        return excess.compactMap { victim in removeValue(forKey: victim).map { value in (victim, value) } }
     }
 
     @discardableResult public mutating func removeValue(forKey key: Key) -> Value? {
-        indices.removeValue(forKey: key).flatMap { index in
+        indices[key].map { index in
             unlink(index)
-            charge(index, -1)
-            slots.swapAt(index, slots.endIndex - 1)
-            let removed = slots.removeLast()
-            switch index {
-            case slots.endIndex: ()
-            default:
-                (slots[slots[index].older].newer, slots[slots[index].newer].older) = (index, index)
-                slots[index].entry.map { moved in indices[moved.key] = index }
-            }
-            return removed.entry?.value
+            charge(-entries[index].cost, to: entries[index].ring)
+            relink(entries.endIndex - 1, as: index)
+            indices[entries[entries.endIndex - 1].key] = index
+            indices[key] = nil
+            entries.swapAt(index, entries.endIndex - 1)
+            links.removeLast()
+            return entries.removeLast().value
         }
     }
 
     @discardableResult public mutating func removeAll(where predicate: (Key, Value) -> Bool) -> [(key: Key, value: Value)] {
-        slots.compactMap(\.entry).filter { entry in predicate(entry.key, entry.value) }.compactMap { entry in removeValue(forKey: entry.key).map { value in (entry.key, value) } }
+        entries.filter { entry in predicate(entry.key, entry.value) }.compactMap { entry in removeValue(forKey: entry.key).map { value in (entry.key, value) } }
     }
 
     public mutating func removeAll() { self = Self(capacity: capacity, costLimit: costLimit, policy: policy) }
@@ -104,36 +104,36 @@ public struct BoundedCache<Key: Hashable, Value> {
 
     private var excess: [Key] {
         Array(
-            sequence(state: (index: slots[Ring.evictable.rawValue].newer, count: count, cost: cost)) { rest in
+            sequence(state: (node: links[Ring.evictable.rawValue].newer, count: count, cost: cost)) { rest in
                 let isOver = capacity.map { limit in rest.count > limit } == true || exceedsLimit(rest.cost)
-                return (isOver ? slots[rest.index].entry : nil).map { oldest in
-                    rest = (slots[rest.index].newer, rest.count - 1, rest.cost - Int128(oldest.cost))
+                return (isOver && rest.node != Ring.evictable.rawValue ? entries[rest.node - Ring.allCases.count] : nil).map { oldest in
+                    rest = (links[rest.node].newer, rest.count - 1, rest.cost - oldest.cost)
                     return oldest.key
                 }
             })
     }
 
-    private mutating func charge(_ index: Int, _ sign: Int) {
-        slots[index].entry.map { entry in
-            let change = Int128(sign) * Int128(entry.cost)
-            (cost, pinnedCost) = (cost + change, pinnedCost + (entry.isPinned ? change : 0))
-        }
-    }
+    private mutating func charge(_ change: Int128, to ring: Ring) { (cost, pinnedCost) = (cost + change, pinnedCost + (ring == .pinned ? change : 0)) }
 
     // --- [ORDER_OF_USE]
 
     private mutating func link(_ index: Int) {
-        let ring: Ring = slots[index].entry?.isPinned == true ? .pinned : .evictable
-        let newest = slots[ring.rawValue].older
-        (slots[index].older, slots[index].newer) = (newest, ring.rawValue)
-        slots[newest].newer = index
-        slots[ring.rawValue].older = index
+        let (node, ring) = (index + Ring.allCases.count, entries[index].ring.rawValue)
+        links[node] = (links[ring].older, ring)
+        (links[links[ring].older].newer, links[ring].older) = (node, node)
     }
 
     private mutating func unlink(_ index: Int) {
-        let (older, newer) = (slots[index].older, slots[index].newer)
-        slots[older].newer = newer
-        slots[newer].older = older
+        let node = index + Ring.allCases.count
+        let (older, newer) = links[node]
+        (links[older].newer, links[newer].older) = (newer, older)
+        links[node] = (node, node)
+    }
+
+    private mutating func relink(_ index: Int, as free: Int) {
+        let (moved, node) = (links[index + Ring.allCases.count], free + Ring.allCases.count)
+        links[node] = moved
+        (links[moved.older].newer, links[moved.newer].older) = (node, node)
     }
 }
 

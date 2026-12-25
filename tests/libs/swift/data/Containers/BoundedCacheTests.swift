@@ -18,6 +18,14 @@ private struct Item: Equatable, Sendable {
     var isPinned: Bool { cost == 7 }
 }
 
+private struct Shared {
+    private var storage = Storage()
+
+    final class Storage {}
+
+    mutating func isUnique() -> Bool { isKnownUniquelyReferenced(&storage) }
+}
+
 private struct Model {
     let capacity: Int?
     let costLimit: Int?
@@ -26,6 +34,7 @@ private struct Model {
     var cost: Int { entries.reduce(0) { total, entry in total + entry.item.cost } }
 
     mutating func insert(_ item: Item, forKey key: Int) -> [Int] {
+        let replaced = entries.contains { entry in entry.key == key } ? [key] : []
         entries = entries.filter { entry in entry.key != key } + [(key, item)]
         let kept = entries
         let unpinned = kept.filter { entry in !entry.item.isPinned }.map(\.key)
@@ -37,8 +46,8 @@ private struct Model {
         switch evicted.last {
         case key:
             entries = kept.filter { entry in entry.key != key }
-            return [key]
-        default: return evicted
+            return replaced + [key]
+        default: return replaced + evicted
         }
     }
 
@@ -63,7 +72,7 @@ private let operations = Gen.oneOf(
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct BoundedCacheTests {
-    @Test(arguments: [(3, nil), (4, 15), (100, 20), (nil, 15), (nil, nil)] as [(Int?, Int?)]) func keepsTheEntriesALeastRecentlyUsedListKeeps(capacity: Int?, costLimit: Int?) async {
+    @Test(arguments: [(3, nil), (4, 15), (100, 20), (nil, 15), (nil, nil), (0, nil), (-1, nil)] as [(Int?, Int?)]) func keepsTheEntriesALeastRecentlyUsedListKeeps(capacity: Int?, costLimit: Int?) async {
         await propertyCheck(
             input: operations,
             perform: { operations in
@@ -109,6 +118,40 @@ struct BoundedCacheTests {
         var unlimited = BoundedCache<String, Int> { _, cost in (cost: cost, pinned: false) }
         (unlimited["a"], unlimited["b"]) = (.max, .max)
         expectNoDifference([unlimited.count, unlimited.totalCost], [2, .max])
+    }
+
+    @Test func countsANegativeCostOrLimitAsNone() {
+        var cache = BoundedCache<String, Int>(costLimit: -5) { _, cost in (cost: cost, pinned: false) }
+        cache["free"] = -3
+        expectNoDifference(cache.insert(1, forKey: "dear").map(\.key), ["dear"])
+        expectNoDifference([cache.count, cache.totalCost], [1, 0])
+    }
+
+    @Test func holdsNothingUnderAKeyItCannotFindAgain() {
+        var cache = BoundedCache<Double, Int>(capacity: 2)
+        expectNoDifference((0..<5).flatMap { value in cache.insert(value, forKey: .nan).map(\.value) }, [0, 1, 2, 3, 4])
+        expectNoDifference(cache.count, 0)
+    }
+
+    @Test func changesAValueInPlaceAsAUseOfIt() {
+        var shared = BoundedCache<String, Shared>()
+        shared["a"] = Shared()
+        expectNoDifference(shared["a"]?.isUnique(), true)
+        var cache = BoundedCache<String, [Int]>(capacity: 2, costLimit: 4) { _, value in (cost: value.count, pinned: false) }
+        (cache["a"], cache["b"]) = ([1], [2])
+        cache["a"]?.append(3)
+        cache["missing"]?.append(4)
+        expectNoDifference([cache.count, cache.totalCost], [2, 3])
+        expectNoDifference(cache.insert([5], forKey: "c").map(\.key), ["b"])
+    }
+
+    @Test func forgetsEveryEntryAndItsCost() {
+        var cache = BoundedCache<String, Int>(capacity: 2) { _, cost in (cost: cost, pinned: cost == 7) }
+        (cache["a"], cache["b"]) = (7, 1)
+        cache.removeAll()
+        expectNoDifference([cache.count, cache.totalCost], [0, 0])
+        (cache["a"], cache["b"], cache["c"]) = (1, 2, 3)
+        expectNoDifference([cache.peek("a"), cache.peek("b"), cache.peek("c")], [nil, 2, 3])
     }
 
     @Test func aPeekLeavesTheOrderOfUse() {
