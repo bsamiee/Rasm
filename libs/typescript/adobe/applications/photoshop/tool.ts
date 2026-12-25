@@ -33,12 +33,12 @@ class PhotoshopTool extends Data.Class<Effect.Success<typeof Photoshop.activeToo
     static readonly active = Effect.map(Photoshop.activeTool, (tool) => new PhotoshopTool(tool));
 
     options() {
-        return Effect.map(this.#readOptions(), (held) => listOptions(held, []));
+        return Effect.map(this.#readOptions(), (descriptor) => listOptions(descriptor, []));
     }
     set(path: Path, value: Value) {
         const { id } = this;
         return this.#readOptions().pipe(
-            Effect.flatMap((held) => Effect.fromResult(replaceOption(held, path, value))),
+            Effect.flatMap((descriptor) => Effect.fromResult(replaceOption(descriptor, path, value))),
             Effect.flatMap((descriptor) => Photoshop.executeAsModal(`option ${path.join(' ')} of tool ${id}`, () => Photoshop.batchPlay([{ _obj: 'set', _target: [{ _ref: id }], to: Struct.pick(descriptor, ['_obj', Array.headNonEmpty(path)]) }]))),
             Effect.asVoid,
         );
@@ -98,12 +98,12 @@ const listOptions = (descriptor: typeof Descriptor.Type, parentPath: readonly st
         return Option.match(readOption(value), { onSome: ({ kind, value: option }) => [{ path, kind, value: option }], onNone: () => (isDescriptor(value) ? listOptions(value, path) : []) });
     });
 const replaceOption = (descriptor: typeof Descriptor.Type, [key, ...rest]: Path, to: Value): Result.Result<typeof Descriptor.Type, SearchError | ObjectModelError> => {
-    const { _obj: owner, ...held } = descriptor;
-    const value = held[key];
-    const unmatched = Result.fail(SearchError.from({ _tag: 'Missing' }, `option of ${owner}`, { query: key, candidates: Record.keys(held) })());
+    const { _obj: owner, ...options } = descriptor;
+    const value = options[key];
+    const unmatched = Result.fail(SearchError.from({ _tag: 'Missing' }, `option of ${owner}`, { query: key, candidates: Record.keys(options) })());
     return Array.match(rest, {
         onEmpty: () =>
-            Record.has(held, key)
+            Record.has(options, key)
                 ? readOption(value).pipe(
                       Option.filter((option) => typeof option.value === typeof to),
                       Option.map(({ encode }) => ({ ...descriptor, [key]: encode(to) })),

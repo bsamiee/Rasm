@@ -148,7 +148,7 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
         const ready = yield* Deferred.make<void>();
         const listeners = new Set<(event: string, descriptor: unknown) => void>();
         const document = new PhotoshopDocument(41);
-        const held = new Map([[document.id, document]]);
+        const openDocuments = new Map([[document.id, document]]);
         const lastId = MutableRef.make(200);
         const saving = MutableRef.make<SaveListener>(() => undefined);
 
@@ -163,7 +163,7 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
             suspendHistory: ({ documentID, name }: HistoryStateInfo) =>
                 change(({ suspensions }) => {
                     const historySuspensionID = documentID + 1000;
-                    UndefinedOr.map(held.get(documentID), (owner) => suspensions.set(historySuspensionID, { document: owner, name }));
+                    UndefinedOr.map(openDocuments.get(documentID), (owner) => suspensions.set(historySuspensionID, { document: owner, name }));
                     return { historySuspensionID };
                 }),
             resumeHistory: ({ historySuspensionID, finalName }: ResumeHistorySuspensionOptions, commit = true) =>
@@ -180,7 +180,7 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
         const add = (id: number): PhotoshopDocument => {
             const added = new PhotoshopDocument(id);
             added.backgroundLayer = new PhotoshopLayer(1, added);
-            held.set(id, added);
+            openDocuments.set(id, added);
             app.documents.push(added);
             return Object.assign(added, { closeWithoutSaving: () => close(added) });
         };
@@ -193,14 +193,14 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
             return Object.assign(copy, { onSave: MutableRef.get(saving) });
         };
         const close = (closed: PhotoshopDocument): void => {
-            held.delete(closed.id);
+            openDocuments.delete(closed.id);
             Object.assign(app, { documents: app.documents.filter((each) => each !== closed) });
         };
         Object.assign(app, { createDocument: () => change(() => add(MutableRef.incrementAndGet(lastId))) });
         document.duplicate.mockImplementation(() => change(() => duplicate(document)));
 
         const list = ({ _target: { _id: id }, extendedReference: [properties, { index }] }: typeof Listing.Type) => {
-            const { backgroundLayer = null, lineage = [] } = held.get(id) ?? {};
+            const { backgroundLayer = null, lineage = [] } = openDocuments.get(id) ?? {};
             const elements = [...Array.fromNullishOr(backgroundLayer).filter(() => index === 0), ...lineage.filter((each) => each !== backgroundLayer).toReversed()];
             return { list: elements.map(({ id: layerID, name, visible }) => Record.filter({ layerID, name, visible }, (_, property) => properties.includes(property))) };
         };
@@ -210,7 +210,7 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
         };
         const action = {
             batchPlay: vi.fn<(commands: ActionDescriptor[], options: object) => Promise<unknown[]>>((commands) => Promise.all(commands.map(play))),
-            validateReference: (reference: unknown) => Option.exists(decodeDocumentTarget(reference), ({ _id: id }) => held.has(id)),
+            validateReference: (reference: unknown) => Option.exists(decodeDocumentTarget(reference), ({ _id: id }) => openDocuments.has(id)),
             recordAction: vi.fn<(step: object, info: object) => Promise<void>>(() => Promise.resolve()),
             addNotificationListener: (_names: readonly string[], listener: (event: string, descriptor: unknown) => void) => Promise.resolve(listeners.add(listener)).then(() => Deferred.doneUnsafe(ready, Effect.void)),
             removeNotificationListener: (_names: readonly string[], listener: (event: string, descriptor: unknown) => void) => Promise.resolve(listeners.delete(listener)),
@@ -235,7 +235,7 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
 
         const images = new Set<object>();
         const draw = ({ documentID, layerID, targetSize, colorSpace = 'RGB', componentSize = 8, applyAlpha = false }: imaging.GetPixelsOptions) => {
-            const { width, height } = held.get(documentID ?? document.id) ?? document;
+            const { width, height } = openDocuments.get(documentID ?? document.id) ?? document;
             const scale = (targetSize?.height ?? height) / height;
             const components = layerID === undefined || applyAlpha ? 3 : 4;
             const size = { width: width * scale, height: height * scale };
@@ -262,7 +262,7 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
             return Promise.resolve(file);
         };
         const uxp = { storage: { formats: { binary: 'binary' }, localFileSystem: { getTemporaryFolder: () => Promise.resolve({ createFile }) } } };
-        vi.stubGlobal('require', fakeRequire({ photoshop: { app, action, constants: CONSTANTS, core, imaging: pixels }, uxp }));
+        vi.stubGlobal('require', fakeRequire({ photoshop: Object.create({ app, action, constants: CONSTANTS, core, imaging: pixels }), uxp }));
 
         const cancel = (): void => {
             MutableRef.get(scopes).forEach((scope) => {
@@ -280,7 +280,7 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
             constants: CONSTANTS,
             cancel,
             document,
-            held,
+            openDocuments,
             images,
             add,
             close,
