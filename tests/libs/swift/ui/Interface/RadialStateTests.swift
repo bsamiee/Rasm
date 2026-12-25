@@ -69,4 +69,20 @@ struct RadialStateTests {
     @Test func metricsStoredInPartTakeTheDefaultsForTheRest() throws {
         expectNoDifference(try JSONDecoder().decode(RadialMetrics.self, from: Data(#"{"outerRadius":140}"#.utf8)), RadialMetrics(outerRadius: 140))
     }
+
+    @Test(
+        arguments: [
+            (180, 90, false, 90), (180, 270, false, 270), (270, 90, false, 180), (0, 0, false, 0), (90, 0, false, 45), (90, 270, true, nil), (180, 0, true, nil), (nil, 270, true, 270),
+            (nil, 180, false, 180)
+        ] as [(Double?, Double, Bool, Double?)]) func anArrowMovesTheSelectionToWhereItPoints(from: Double?, heading: Double, hasCenter: Bool, to: Double?)
+    {
+        let state = RadialState(origin: .zero, slotCount: 8, currentSlot: from.map { Int($0 / 45) })
+        let steps = sequence(first: state) { $0.stepping(toward: heading, hasCenter: hasCenter, eligibleSlots: [0, 1, 2, 4, 6]) }
+        expectNoDifference(steps.dropFirst().first { _ in true }?.currentSlot.map { Double($0) * 45 }, to)
+    }
+
+    @Test func anArrowComesToRestBetweenTwoSlotsAtOneDistance() {
+        let steps = sequence(first: RadialState(origin: .zero, slotCount: 7, currentSlot: 3)) { $0.stepping(toward: 180) }
+        expectNoDifference(steps.prefix(4).map(\.currentSlot), [3, 3, 3, 3])
+    }
 }
