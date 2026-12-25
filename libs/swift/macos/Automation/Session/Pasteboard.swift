@@ -110,5 +110,15 @@ extension Pasteboard {
         try written.get()
     }
 
+    @MainActor public static func performService(_ item: String, on text: String) throws(AutomationError) -> String? {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        try write(text, to: board.name)
+        let written = board.changeCount
+        let performed: Result<Void, AutomationError> = NSPerformService(item, board) ? .success(()) : .failure(.refused)
+        try performed.get()
+        return board.changeCount == written ? nil : board.string(forType: .string)
+    }
+
     static func locator(of name: NSPasteboard.Name) -> Locator { Locator(steps: [Locator.Step(role: .pasteboard, key: .identifier(value: name.rawValue))]) }
 }
