@@ -70,6 +70,14 @@ struct FilterQueryTests {
         expectNoDifference(try predicate.evaluate(records[0]), interval.start <= day(0, hour: 9) && day(0, hour: 9) < interval.end)
     }
 
+    @Test(arguments: [(FilterRelation.equal, [false, true]), (.notEqual, [true, false]), (.greater, [true, false]), (.atMost, [false, true]), (.between, [true, true])])
+    func anotherRelationReadsTheNumberOnShowAlone(relation: FilterRelation, admitted: [Bool]) throws {
+        var comparison = FilterCondition.Comparison(between: 4.0...5.0)
+        comparison.relation = relation
+        let predicate = FilterQuery<Field>(criteria: [.init(fieldID: .score, condition: .number(comparison))]).predicate(over: Record.fields, calendar: calendar)
+        expectNoDifference(try records.map(predicate.evaluate), admitted)
+    }
+
     @Test func aLockedCriterionOutlivesClear() {
         var query = FilterQuery<Field>(searchText: "a", criteria: [.init(fieldID: .done, condition: .flag(true), isLocked: true), .init(fieldID: .score, condition: .number(.init(.less, 1)))])
         query.clear()

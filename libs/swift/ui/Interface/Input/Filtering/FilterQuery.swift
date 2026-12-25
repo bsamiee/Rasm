@@ -48,7 +48,7 @@ public import Search
         }
 
         public var upperValue: Value {
-            get { range.upperBound }
+            get { relation == .between ? range.upperBound : range.lowerBound }
             set { range = min(newValue, range.lowerBound)...newValue }
         }
     }
