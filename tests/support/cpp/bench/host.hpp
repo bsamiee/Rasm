@@ -68,6 +68,11 @@ public:
         return self;
     }
 
+    constexpr auto least(this Reading self, const Reading& other) noexcept -> Reading {
+        std::ranges::transform(self.amounts_, other.amounts_, self.amounts_.begin(), [](double held, double read) static noexcept { return std::fmin(held, read); });
+        return self;
+    }
+
 private:
     static constexpr auto peaks(std::size_t index) noexcept -> bool {
         return std::ranges::contains(std::array{Quantity::peak_bytes, Quantity::footprint_bytes, Quantity::resident_peak_bytes}, static_cast<Quantity>(index));
