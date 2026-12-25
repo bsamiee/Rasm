@@ -65,33 +65,25 @@ private func assertDecodedRequest(_ method: String, _ request: AutomationRequest
 
 private struct Named: Decodable { let method: String }
 
-private enum WireFixture {
-    static let requests: [String] = [
-        #"{"jsonrpc":"2.0","id":"req-01","method":"subscribe"}"#, #"{"jsonrpc":"2.0","id":"req-02","method":"subscribe","params":null}"#,
-        #"{"jsonrpc":"2.0","id":"req-03","method":"installations","params":{"name":"Finder"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-04","method":"installation","params":{"url":"file:///System/Applications/TextEdit.app"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-05","method":"pasteboard","params":{"content":true}}"#, #"{"jsonrpc":"2.0","id":"req-06","method":"watch","params":{"instance":"42@1700000000","mode":"active"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-07","method":"release","params":{"instance":"42@1700000000"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-08","method":"interface","params":{"instance":"42@1700000000","scope":{"_tag":"rows","ref":3,"from":0,"count":25},"known":{"build":"2026.1","containers":["win:0/toolbar:0"],"labels":["Save"]}}}"#,
-        #"{"jsonrpc":"2.0","id":"req-09","method":"intern","params":{"instance":"42@1700000000","locators":["[{\"key\":{\"identifier\":{\"value\":\"toolbar\"}},\"role\":\"AXWindow\"}]","[{\"key\":{\"label\":{\"value\":\"saveas\"}},\"role\":\"AXMenuItem\"}]"]}}"#,
-        #"{"jsonrpc":"2.0","id":"req-10","method":"installationsOpening","params":{"document":"file:///tmp/notes.txt"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-11","method":"launch","params":{"url":"file:///System/Applications/TextEdit.app","documents":["file:///tmp/notes.txt"],"arguments":["--clean"],"environment":{"LANG":"en_US.UTF-8"},"new":true,"opening":{"mode":"readOnly"}}}"#,
-        #"{"jsonrpc":"2.0","id":"req-12","method":"act","params":{"instance":"42@1700000000","steps":[{"_tag":"key","key":"k","modifiers":["command"],"hold":120,"count":1,"from":"accessibility"},{"_tag":"pointer","pointer":[12.5,48.0,0.75,0.1,-0.2],"path":[[20.0,50.0,0.5,0.0,0.0]],"button":"left","modifiers":[],"windows":[101],"from":"window"},{"_tag":"press","at":7,"action":"AXPress","to":"Updated","range":{"location":0,"length":4},"from":"accessibility"},{"_tag":"hold","modifiers":["shift"],"hold":250}],"record":{"source":{"_tag":"windows","numbers":[101]},"longestSide":1280,"keyFrameLimit":4},"observe":["files","pixels"],"through":"window","batch":"independent"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-13","method":"activate","params":{"instance":"42@1700000000"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-14","method":"quit","params":{"instance":"42@1700000000","mode":"discarding","within":5000}}"#,
-        #"{"jsonrpc":"2.0","id":"req-15","method":"dictionary","params":{"url":"file:///System/Applications/Finder.app"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-16","method":"execute","params":{"instance":"42@1700000000","arguments":{"direct":{"_tag":"date","date":"2026-04-01T12:34:56.789Z"},"flag":true,"target":{"_tag":"file","url":"file:///tmp/notes.txt"}}}}"#,
-        #"{"jsonrpc":"2.0","id":"req-17","method":"capture","params":{"instance":"42@1700000000","source":{"_tag":"region","frame":[[0,0],[1920,1080]]},"longestSide":1440,"mode":{"_tag":"still","annotations":[{"frame":[[10,20],[100,40]],"label":"Submit"}],"text":true}}}"#,
-        #"{"jsonrpc":"2.0","id":"req-18","method":"capture","params":{"instance":"42@1700000000","source":{"_tag":"element","ref":9},"mode":{"_tag":"recording","keyFrameLimit":6,"duration":1500,"movie":"file:///tmp/capture.mov"}}}"#,
-        #"{"jsonrpc":"2.0","id":"req-19","method":"screen","params":{"longestSide":1024}}"#, #"{"jsonrpc":"2.0","id":"req-20","method":"scale","params":{"image":"AQIDBA==","longestSide":512}}"#,
-        #"{"jsonrpc":"2.0","id":"req-21","method":"diagnostics","params":{"application":{"url":"file:///System/Applications/TextEdit.app","instance":"42@1700000000"},"folders":[{"url":"file:///var/log/app","glob":"*.log"}],"since":5000,"limit":25,"find":"timeout"}}"#
-    ]
+private struct RecordedMessages: Decodable {
+    static let recorded = Result {
+        let workspace = sequence(first: URL(filePath: #filePath)) { folder in folder.deletingLastPathComponent() }.dropFirst(6).first { _ in true }
+        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: try #require(workspace).appending(path: "tests/libs/typescript/macos/automation/server-messages.json")))
+    }
 
-    static let ambiguousSearchJSON =
-        #"{"_tag":"SearchError","reason":{"_tag":"Ambiguous"},"subject":"button","query":"Save","#
-        + #""candidates":["Save","Save As"],"message":"Multiple button matching Save, nearest: Save and Save As"}"#
-    static let appleEventDate = "2026-04-01T12:34:56.789Z"
+    let requests: [[String: JSONValue]]
+    let failures: [JSONValue]
+
+    var lines: [String] {
+        get throws {
+            try requests.map { request in
+                String(decoding: try JSONEncoder(outputFormatting: .sortedKeys).encode(request.merging(["jsonrpc": .string("2.0"), "id": .string("recorded")]) { _, stated in stated }), as: UTF8.self)
+            } + [#"{"jsonrpc":"2.0","id":"without-params","method":"subscribe"}"#]
+        }
+    }
 }
+
+private enum WireFixture { static let appleEventDate = "2026-04-01T12:34:56.789Z" }
 
 private func buildInstanceChanges(sampleURL: URL, window: InstanceState.Window, report: CrashReport, termination: InstanceState.Termination) -> [InstanceEvent.Change] {
     let lifecycle: [InstanceEvent.Change] = [
@@ -184,7 +176,7 @@ struct ProtocolTests {
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"hold","modifiers":[],"hold":100}"#) }
     }
 
-    @Test(arguments: WireFixture.requests) func decodesRPCRequestsIncludingOmittedAndNullSubscriptionParameters(raw: String) async throws {
+    @Test(arguments: try RecordedMessages.recorded.get().lines) func decodesRPCRequestsIncludingOmittedAndNullSubscriptionParameters(raw: String) async throws {
         let (decoded, request) = AsyncStream<AutomationRequest>.makeStream()
         try await Server(on: .messages([Data(raw.utf8)].async, write: { _ in }), onDrop: { failure in Issue.record(failure) }) { (received: AutomationRequest) in
             request.yield(received)
@@ -352,9 +344,14 @@ struct ProtocolTests {
         ]
         #expect(actionableSuggestions.allSatisfy { reason in reason.recoverySuggestion != nil })
 
-        let bareSearch = try decoder.decode(JSONValue.self, from: encoder.encode(searchAmbiguous))
-        let expectedSearch = try decoder.decode(JSONValue.self, from: Data(WireFixture.ambiguousSearchJSON.utf8))
-        expectNoDifference(bareSearch, expectedSearch)
+        let searches = try [searchMissing, searchAmbiguous].map { search in try decoder.decode(JSONValue.self, from: encoder.encode(search)) }
+        let recorded = try RecordedMessages.recorded.get().failures.filter { failure in
+            switch failure {
+            case .object(let fields): fields["_tag"] == .string("SearchError")
+            case .null, .bool, .integer, .unsignedInteger, .number, .string, .array: false
+            }
+        }
+        expectNoDifference(searches, recorded)
 
         let appFailures: [ApplicationError] = [
             ApplicationError.absent, ApplicationError.alreadyRunning, ApplicationError.notRunning, ApplicationError.outsideScope, ApplicationError.refused, ApplicationError.unmatched(searchMissing),
