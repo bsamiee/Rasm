@@ -66,6 +66,23 @@ struct EffectsOracleTests {
         #expect(throws: RenderingError.unmet(.capacity(255, limit: 64))) { try FinishingStipple(dotCount: 10, radius: 1...2, rounds: 255, ink: .black, paper: .white) }
     }
 
+    // --- [BLURS]
+
+    @Test(arguments: [(8, nil, 1), (20, nil, 0.5), (12, 4, 1), (3, 9, 1)] as [(CGFloat, CGFloat?, Double)]) func aGaussianIsAsWideInAViewAsInATexture(
+        _ radius: CGFloat, _ sigma: CGFloat?, _ sampleScale: Double
+    ) {
+        let budget = EffectBudget(sampleScale: sampleScale)
+        let blur = BlurEffect.gaussian(radius: radius, sigma: sigma)
+        let size = CGSize(width: 100, height: 100)
+        let drawn = blur.draw(in: size, context: .idle, budget: budget).record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: GaussianBlurRecord.self) }
+        let system: CGFloat? =
+            switch blur.inlinePass(in: size, context: .idle, budget: budget) {
+            case .gaussianBlur(let radius): radius
+            case .color, .distortion, .layer: nil
+            }
+        expectNoDifference(system, drawn.radius < 2 * drawn.sigma ? nil : CGFloat(drawn.sigma))
+    }
+
     // --- [LUMINANCE]
 
     @Test func lumaHysteresisDeadband() {

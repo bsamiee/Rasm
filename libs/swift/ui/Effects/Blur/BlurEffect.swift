@@ -36,7 +36,7 @@ public enum BlurEffect: DrawnEffect {
     }
 
     case dualKawase(radius: CGFloat = 12, applyKarisFilter: Bool = true, passes: Int = 2, edge: BlurEdge = .normalize)
-    case gaussian(radius: CGFloat = 8, sigma: CGFloat? = nil, axis: GaussianAxis = .both, edge: BlurEdge = .normalize)
+    case gaussian(radius: CGFloat = 8, sigma: CGFloat? = nil, axis: GaussianAxis = .both, edge: BlurEdge = .transparent)
     case progressive(radius: Varying, edge: BlurEdge = .normalize)
     case backdrop(radius: CGFloat = 20, saturation: CGFloat = 1.4, tint: Color? = nil, tintOpacity: CGFloat = 0, falloff: CGFloat = 0.55, brightness: CGFloat = 1)
     case directional(mode: Smear = .zoom, strength: CGFloat = 18, angle: Angle = .zero, center: UnitPoint = .center, taper: CGFloat = 0, edge: BlurEdge = .clamp)
@@ -66,9 +66,15 @@ public enum BlurEffect: DrawnEffect {
     // --- [DRAWING]
 
     public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
+        systemBlur(in: budget).map { sigma in .gaussianBlur(radius: sigma) } ?? draw(in: size, context: context, budget: budget).inline
+    }
+
+    private func systemBlur(in budget: EffectBudget) -> CGFloat? {
         switch self {
-        case .gaussian(let radius, nil, .both, .normalize): .gaussianBlur(radius: CGFloat(Self.reach(radius, budget)))
-        default: draw(in: size, context: context, budget: budget).inline
+        case .gaussian(let radius, let sigma, .both, .transparent):
+            let record = Self.gaussianRecord(radius: radius, sigma: sigma, axis: .both, edge: .transparent, budget: budget)
+            return record.radius >= 2 * record.sigma ? CGFloat(record.sigma) : nil
+        default: return nil
         }
     }
 
