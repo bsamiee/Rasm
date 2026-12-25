@@ -119,8 +119,8 @@ it.layer(gcs, { excludeTestServices: true })('Google Cloud Storage', (suite) => 
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             yield* storage.put('digested', 'held', { metadata: { sha256: 'LCa0a2j/xo/5m0U8HTBBNBNCLXBkg7+g+YpeiGJm564=' } });
-            const held = yield* Effect.fromOption(yield* storage.head('digested'));
-            assert.strictEqual(held.digest, 'LCa0a2j/xo/5m0U8HTBBNBNCLXBkg7+g+YpeiGJm564=');
+            const object = yield* Effect.fromOption(yield* storage.head('digested'));
+            assert.strictEqual(object.digest, 'LCa0a2j/xo/5m0U8HTBBNBNCLXBkg7+g+YpeiGJm564=');
         }),
     );
 });

@@ -31,7 +31,7 @@ const temporaryRoot = Layer.effect(
     Root,
     FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()),
 );
-const directory = Layer.unwrap(Root.useSync((held) => DirectoryProvider.layer({ root: held }))).pipe(Layer.provideMerge(temporaryRoot), Layer.provideMerge(platform));
+const directory = Layer.unwrap(Root.useSync((path) => DirectoryProvider.layer({ root: path }))).pipe(Layer.provideMerge(temporaryRoot), Layer.provideMerge(platform));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -89,9 +89,9 @@ it.layer(platform)('DirectoryProvider over files it did not write', (files) => {
             const bytes = yield* Effect.gen(function* () {
                 const storage = yield* ObjectStorage;
                 yield* storage.put('replaced.txt', first);
-                const held = yield* storage.get('replaced.txt');
+                const object = yield* storage.get('replaced.txt');
                 yield* storage.put('replaced.txt', 'b'.repeat(7));
-                return yield* held.bytes;
+                return yield* object.bytes;
             }).pipe(Effect.provide(DirectoryProvider.layer({ root })));
             assert.strictEqual(new TextDecoder().decode(bytes), first);
         }),

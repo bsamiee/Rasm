@@ -37,13 +37,13 @@ const azure = Layer.unwrap(
 const observe = Effect.fnUntraced(function* (prefix: string) {
     const container = (yield* BlobService).getContainerClient('objects');
     const names = yield* Effect.promise(() => globalThis.Array.fromAsync(container.listBlobsFlat({ prefix }), ({ name }) => name));
-    const held = yield* Effect.forEach(names, (name) =>
+    const entries = yield* Effect.forEach(names, (name) =>
         Effect.promise(async () => {
             const { etag } = await container.getBlobClient(name).getProperties();
             return [name, { body: new Uint8Array(await container.getBlobClient(name).downloadToBuffer()), etag }] as const;
         }),
     );
-    return Record.fromEntries(held);
+    return Record.fromEntries(entries);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

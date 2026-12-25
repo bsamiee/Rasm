@@ -5,12 +5,12 @@ import type { Provider } from '#/provider';
 
 type Failure = Effect.Error<ReturnType<Provider['head']>>;
 
-const present = <S extends Schema.Top>(schema: S) =>
+const omitUndefined = <S extends Schema.Top>(schema: S) =>
     schema.pipe(Schema.optional, Schema.decodeTo(schema.pipe(Schema.toType, Schema.optionalKey), { decode: SchemaGetter.transformOptional((value: Option.Option<S['Type'] | undefined>) => Option.filter(value, Predicate.isNotUndefined)), encode: SchemaGetter.passthroughSubtype<S['Type'] | undefined, S['Type']>() }));
 
-const Attributes = Schema.Struct({ ...Struct.Record(['contentType', 'contentEncoding', 'contentLanguage', 'contentDisposition', 'cacheControl'], present(Schema.String)), metadata: present(Schema.Record(Schema.String, Schema.String)) });
+const Attributes = Schema.Struct({ ...Struct.Record(['contentType', 'contentEncoding', 'contentLanguage', 'contentDisposition', 'cacheControl'], omitUndefined(Schema.String)), metadata: omitUndefined(Schema.Record(Schema.String, Schema.String)) });
 
-class ObjectInfo extends Schema.Opaque<ObjectInfo>()(Attributes.pipe(Schema.fieldsAssign({ key: Schema.String, size: Schema.ByteSizeFromNumber, ...Struct.Record(['etag', 'digest'], present(Schema.String)), lastModified: present(Schema.Union([Schema.DateTimeUtcFromDate, Schema.DateTimeUtcFromString])) }))) {
+class ObjectInfo extends Schema.Opaque<ObjectInfo>()(Attributes.pipe(Schema.fieldsAssign({ key: Schema.String, size: Schema.ByteSizeFromNumber, ...Struct.Record(['etag', 'digest'], omitUndefined(Schema.String)), lastModified: omitUndefined(Schema.Union([Schema.DateTimeUtcFromDate, Schema.DateTimeUtcFromString])) }))) {
     static readonly Attributes = Attributes;
 
     static readonly headers = ({ metadata = {}, ...attributes }: typeof Attributes.Type, prefix: { readonly attribute: string; readonly metadata: string }): Record<string, string> => ({
@@ -18,7 +18,7 @@ class ObjectInfo extends Schema.Opaque<ObjectInfo>()(Attributes.pipe(Schema.fiel
         ...Record.mapKeys(metadata, (name) => `${prefix.metadata}${name}`),
     });
 
-    static readonly checkPreconditions = <R>(info: Effect.Effect<Pick<typeof ObjectInfo.Encoded, 'etag'>, Failure, R>, { ifMatch, ifNoneMatch }: Partial<Parameters<Provider['put']>[2]['condition']>): Effect.Effect<void, Failure, R> =>
+    static readonly checkPreconditions = <R>(info: Effect.Effect<Pick<typeof ObjectInfo.Encoded, 'etag'>, Failure, R>, { ifMatch, ifNoneMatch }: { readonly ifMatch?: string | undefined; readonly ifNoneMatch?: '*' | undefined }): Effect.Effect<void, Failure, R> =>
         info.pipe(
             Effect.asSome,
             Effect.catchTag('NotFound', () => Effect.succeedNone),

@@ -25,14 +25,14 @@ declare global {
 
 const observe = Effect.fnUntraced(function* (prefix: string) {
     const { objects } = yield* Effect.promise(() => BUCKET.list({ prefix }));
-    const held = yield* Effect.forEach(objects, ({ key, httpEtag }) =>
+    const entries = yield* Effect.forEach(objects, ({ key, httpEtag }) =>
         Effect.promise(async () => {
             const object = await BUCKET.get(key);
             const body = await object?.arrayBuffer();
             return [key, { body: new Uint8Array(body ?? new ArrayBuffer()), etag: httpEtag }] as const;
         }),
     );
-    return Record.fromEntries(held);
+    return Record.fromEntries(entries);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -10,7 +10,6 @@ import { ObjectStorage } from '#/storage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MAX_RESULTS = 5000;
 const uploadNames = { contentType: 'blobContentType', contentEncoding: 'blobContentEncoding', contentLanguage: 'blobContentLanguage', contentDisposition: 'blobContentDisposition', cacheControl: 'blobCacheControl' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -78,10 +77,11 @@ const Azure = ObjectStorage.driver(
                     },
                 ),
             list: {
+                limit: 5000,
                 entries: ({ prefix, delimiter }, pageSize) =>
                     Effect.map(Effect.abortSignal, (abortSignal) => {
                         const options = { abortSignal, includeMetadata: true, ...(prefix !== undefined && { prefix }) };
-                        const page = { maxPageSize: Math.min(pageSize, MAX_RESULTS) };
+                        const page = { maxPageSize: pageSize };
                         return delimiter === undefined
                             ? Stream.fromAsyncIterable(containerClient.listBlobsFlat(options).byPage(page), classify).pipe(Stream.map(({ segment }) => segment.blobItems))
                             : Stream.fromAsyncIterable(containerClient.listBlobsByHierarchy(delimiter, options).byPage(page), classify).pipe(Stream.map(({ segment }) => [...(segment.blobPrefixes ?? []).map(Struct.get('name')), ...segment.blobItems]));
@@ -94,10 +94,10 @@ const Azure = ObjectStorage.driver(
             put: Effect.fnUntraced(function* (key, stream, { attributes, size, partSize, concurrency, condition }) {
                 const context = yield* Effect.context<never>();
                 const client = containerClient.getBlockBlobClient(key);
-                const described = { ...toUploadOptions(attributes), conditions: condition };
+                const uploadOptions = { ...toUploadOptions(attributes), conditions: condition };
                 const { etag, lastModified } = yield* size !== undefined && size <= partSize
-                    ? Effect.flatMap(Stream.mkUint8Array(stream), (body) => request((options) => client.upload(body, body.byteLength, { ...options, ...described })))
-                    : request((options) => client.uploadStream(Readable.fromWeb(Stream.toReadableStreamWith(stream, context, { signal: options.abortSignal })), partSize, concurrency, { ...options, ...described }));
+                    ? Effect.flatMap(Stream.mkUint8Array(stream), (body) => request((options) => client.upload(body, body.byteLength, { ...options, ...uploadOptions })))
+                    : request((options) => client.uploadStream(Readable.fromWeb(Stream.toReadableStreamWith(stream, context, { signal: options.abortSignal })), partSize, concurrency, { ...options, ...uploadOptions }));
                 return { ...attributes, etag, lastModified };
             }),
             copy: Effect.fnUntraced(function* (source, key, { attributes, replaces, condition }) {

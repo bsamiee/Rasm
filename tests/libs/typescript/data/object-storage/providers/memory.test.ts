@@ -42,14 +42,14 @@ layer(memoryWith({}))('MemoryProvider', (suite) => {
     storageCases(suite, { refused: [''], apart: ['x/../a', 'x/./a'], runs: 100, observe });
 
     suite.effect.each([
-        { operation: 'endpoint', attempt: ObjectStorage.use((storage) => storage.endpoint), held: {} },
-        { operation: 'abortUpload', attempt: ObjectStorage.use((storage) => storage.abortUpload('k', 'upload')), held: { key: 'k' } },
-        { operation: 'sign', attempt: ObjectStorage.use((storage) => storage.sign(PresignedUrl.Request.cases.GetObject.make({ key: 'k' }))), held: { key: 'k' } },
+        { operation: 'endpoint', attempt: ObjectStorage.use((storage) => storage.endpoint), attributes: {} },
+        { operation: 'abortUpload', attempt: ObjectStorage.use((storage) => storage.abortUpload('k', 'upload')), attributes: { key: 'k' } },
+        { operation: 'sign', attempt: ObjectStorage.use((storage) => storage.sign(PresignedUrl.Request.cases.GetObject.make({ key: 'k' }))), attributes: { key: 'k' } },
     ] as const)(
         'refuses $operation as unsupported, reporting the key where it has one',
-        Effect.fnUntraced(function* ({ operation, attempt, held }) {
+        Effect.fnUntraced(function* ({ operation, attempt, attributes }) {
             const error = yield* Effect.flip(attempt);
-            assert.deepStrictEqual(error[ErrorReporter.attributes], { subject: operation, reason: 'Unsupported', ...held });
+            assert.deepStrictEqual(error[ErrorReporter.attributes], { subject: operation, reason: 'Unsupported', ...attributes });
         }),
     );
 });
@@ -89,14 +89,14 @@ it.effect.prop(
     { keys: Schema.Array(Key).check(Schema.isMaxLength(12)), prefix: Schema.Array(Schema.Literals(['a', 'b', '/'])).check(Schema.isMaxLength(2)) },
     Effect.fnUntraced(function* ({ keys, prefix: characters }) {
         const prefix = characters.join('');
-        const held = Array.dedupe(keys.map((key) => key.join('')));
-        const entries = yield* ObjectStorage.use((storage) => Stream.runCollect(storage.listFolder({ prefix }))).pipe(Effect.provide(memoryWith(Record.fromIterableWith(held, (key) => [key, key]))));
-        const covering = entries.map(ObjectStorage.Entry.match({ Folder: (entry) => held.filter((key) => key.startsWith(entry.prefix)), Object: ({ info }) => held.filter((key) => key === info.key) }));
+        const storedKeys = Array.dedupe(keys.map((key) => key.join('')));
+        const entries = yield* ObjectStorage.use((storage) => Stream.runCollect(storage.listFolder({ prefix }))).pipe(Effect.provide(memoryWith(Record.fromIterableWith(storedKeys, (key) => [key, key]))));
+        const covering = entries.map(ObjectStorage.Entry.match({ Folder: (entry) => storedKeys.filter((key) => key.startsWith(entry.prefix)), Object: ({ info }) => storedKeys.filter((key) => key === info.key) }));
         const names = entries.map(nameOf);
         assert.deepStrictEqual(names, Array.dedupe(names).toSorted());
         assert.sameMembers(
             covering.flat(),
-            held.filter((key) => key.startsWith(prefix)),
+            storedKeys.filter((key) => key.startsWith(prefix)),
         );
         assert.deepStrictEqual(
             names.map((name) => name.indexOf('/', prefix.length)),

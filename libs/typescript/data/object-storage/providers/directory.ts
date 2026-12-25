@@ -70,8 +70,8 @@ const DirectoryProvider = ObjectStorage.driver(
         const replace = Effect.fnUntraced(function* (key: string, temporary: string, condition: Parameters<typeof ObjectInfo.checkPreconditions>[1]) {
             const target = yield* locate(key);
             yield* ObjectInfo.checkPreconditions(head(key), condition);
-            const [written, stored] = yield* Effect.all([modifiedAt(temporary), modifiedAt(target)]);
-            yield* Option.match(Option.all([written, stored]), {
+            const [temporaryTime, targetTime] = yield* Effect.all([modifiedAt(temporary), modifiedAt(target)]);
+            yield* Option.match(Option.all([temporaryTime, targetTime]), {
                 onNone: () => Effect.void,
                 onSome: ([now, last]) => {
                     const time = DateTime.toDateUtc(DateTime.max(now, DateTime.add(last, { milliseconds: 2 })));
@@ -122,7 +122,7 @@ const DirectoryProvider = ObjectStorage.driver(
             }),
             list: { keys: (prefix) => Effect.mapError(walk(prefix, ''), classify) },
             put: (key, stream, { condition }) => write(key, condition, (temporary) => Stream.run(stream, fs.sink(temporary))),
-            copy: (source, key, { condition }) => Effect.flatMap(locate(source.key), (stored) => write(key, condition, (temporary) => Effect.andThen(fs.copyFile(stored, temporary), ObjectInfo.checkPreconditions(head(source.key), { ...(source.etag !== undefined && { ifMatch: source.etag }) })))),
+            copy: (source, key, { condition }) => Effect.flatMap(locate(source.key), (stored) => write(key, condition, (temporary) => Effect.andThen(fs.copyFile(stored, temporary), ObjectInfo.checkPreconditions(head(source.key), { ifMatch: source.etag })))),
             delete: {
                 limit: 1,
                 run: ([key]) =>
