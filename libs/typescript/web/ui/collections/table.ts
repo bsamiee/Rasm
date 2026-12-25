@@ -1,0 +1,261 @@
+import { translate } from '@rasm/intl/translate';
+import { Move } from '@rasm/web-interaction/pointer/move';
+import { Array, Number, Option, Record, Result, Stream, Struct, UndefinedOr } from 'effect';
+import { Mount, type View } from 'effect/ui';
+import type { CollectionLayout, CollectionList, CollectionRow } from '#/collection';
+import type { CollectionQuery } from '#/collections/query';
+import { decorate } from '#/decorate';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const widthLimits = { minimum: 48, maximum: 1200 } as const;
+
+const pinnedWidth = 160;
+
+const keyboardStep = 16;
+
+const descendingFirst: ReadonlySet<string> = new Set(['Flag', 'Instant', 'Number']);
+
+const unprintable: ReadonlySet<string> = new Set(['File', 'List', 'Opaque', 'Record', 'Union']);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate(
+    'en',
+    {
+        columns: 'Columns',
+        options: ({ label }: { readonly label: string }) => `Options for ${label}`,
+        width: ({ label }: { readonly label: string }) => `Width of ${label}`,
+        ascending: 'Sort ascending',
+        descending: 'Sort descending',
+        addSort: 'Add to sorting',
+        pinStart: 'Pin to start',
+        pinEnd: 'Pin to end',
+        unpin: 'Unpin',
+        moveEarlier: 'Move earlier',
+        moveLater: 'Move later',
+        resetWidth: 'Reset width',
+        hide: 'Hide column',
+        reset: 'Reset columns',
+        total: 'Total',
+    },
+    {
+        ar: {
+            columns: 'الأعمدة',
+            options: ({ label }) => `خيارات ${label}`,
+            width: ({ label }) => `عرض ${label}`,
+            ascending: 'ترتيب تصاعدي',
+            descending: 'ترتيب تنازلي',
+            addSort: 'إضافة إلى الترتيب',
+            pinStart: 'تثبيت في البداية',
+            pinEnd: 'تثبيت في النهاية',
+            unpin: 'إلغاء التثبيت',
+            moveEarlier: 'نقل إلى الأمام',
+            moveLater: 'نقل إلى الخلف',
+            resetWidth: 'إعادة ضبط العرض',
+            hide: 'إخفاء العمود',
+            reset: 'إعادة ضبط الأعمدة',
+            total: 'المجموع',
+        },
+        fa: {
+            columns: 'ستون‌ها',
+            options: ({ label }) => `گزینه‌های ${label}`,
+            width: ({ label }) => `پهنای ${label}`,
+            ascending: 'مرتب‌سازی صعودی',
+            descending: 'مرتب‌سازی نزولی',
+            addSort: 'افزودن به مرتب‌سازی',
+            pinStart: 'سنجاق به ابتدا',
+            pinEnd: 'سنجاق به انتها',
+            unpin: 'برداشتن سنجاق',
+            moveEarlier: 'انتقال به قبل',
+            moveLater: 'انتقال به بعد',
+            resetWidth: 'بازنشانی پهنا',
+            hide: 'پنهان کردن ستون',
+            reset: 'بازنشانی ستون‌ها',
+            total: 'جمع',
+        },
+    },
+);
+
+const ColumnResize = Mount.makeStream('ColumnResize', { args: {} }, (node: HTMLElement): Stream.Stream<number | null> => {
+    const measure = () => node.closest('th')?.getBoundingClientRect().width ?? 0;
+    const limit = (width: number) => Math.round(Number.clamp(width, widthLimits));
+    const preview = (offset: number | undefined) => {
+        node.style.setProperty('--column-resize-offset', offset === undefined ? null : `${offset}px`);
+    };
+    const drags = Move.stream(node, { axis: 'inline', threshold: 0 }).pipe(
+        Stream.filterMap((event) =>
+            Move.Event.matchOrElse(
+                event,
+                {
+                    Moved: ({ offset }) => {
+                        preview(limit(measure() + offset.inline) - measure());
+                        return Result.failVoid;
+                    },
+                    Ended: ({ offset }) => {
+                        preview(undefined);
+                        return offset.inline === 0 ? Result.failVoid : Result.succeed(limit(measure() + offset.inline));
+                    },
+                    Cancelled: () => {
+                        preview(undefined);
+                        return Result.failVoid;
+                    },
+                },
+                () => Result.failVoid,
+            ),
+        ),
+    );
+    const keys = Stream.fromEventListener<KeyboardEvent>(node, 'keydown').pipe(
+        Stream.filterMap((event) => {
+            const direction = node.matches(':dir(rtl)') ? -1 : 1;
+            const widths: Record.ReadonlyRecord<string, () => number | null> = { ArrowLeft: () => limit(measure() - keyboardStep * direction), ArrowRight: () => limit(measure() + keyboardStep * direction), Home: () => widthLimits.minimum, End: () => widthLimits.maximum, Enter: () => null };
+            return Option.match(Record.get(widths, event.key), {
+                onNone: () => Result.failVoid,
+                onSome: (read) => {
+                    event.preventDefault();
+                    return Result.succeed(read());
+                },
+            });
+        }),
+    );
+    return Stream.mergeAll([drags, keys, Stream.as(Stream.fromEventListener(node, 'dblclick'), null)], { concurrency: 'unbounded' });
+});
+
+const CollectionTable = <Item, Name extends string = string, Msg = never, R = never>({
+    cells,
+    totals,
+}: { readonly cells?: Readonly<Partial<Record<NoInfer<Name>, (item: Item, text: View.Input<Msg>) => View.Input<Msg, R>>>>; readonly totals?: Readonly<Partial<Record<NoInfer<Name>, (items: readonly Item[]) => string>>> } = {}): CollectionLayout<Item, Msg, R> => ({
+    roles: { root: 'grid', list: 'rowgroup', row: 'row', cell: 'gridcell' },
+    draw: (h, collection) => {
+        const { fields, lists, query, rows, title } = collection;
+        const messages = texts(h.reads.locale);
+        const ids = Struct.keys(fields).filter((id) => !unprintable.has(fields[id]?.control._tag ?? ''));
+        const columns = query.resolveColumns(ids);
+        const pinned = (side: 'start' | 'end') => columns.filter(({ shown, pin }) => shown && pin === side);
+        const visible = [...pinned('start'), ...columns.filter(({ shown, pin }) => shown && pin === null), ...pinned('end')];
+        const cellRenderers: Record.ReadonlyRecord<string, ((item: Item, text: View.Input<Msg>) => View.Input<Msg, R>) | undefined> = cells ?? {};
+        const totalReaders: Record.ReadonlyRecord<string, ((items: readonly Item[]) => string) | undefined> = totals ?? {};
+        const readLabel = (id: string) => fields[id]?.title ?? id;
+        const isNumeric = (id: string) => fields[id]?.control._tag === 'Number';
+        const readOffset = (id: string, side: 'start' | 'end') => {
+            const line = side === 'start' ? pinned(side) : pinned(side).toReversed();
+            return Number.sumAll(Array.takeWhile(line, (column) => column.id !== id).map(({ width }) => width ?? pinnedWidth));
+        };
+        const columnAttributes = ({ id, pin }: CollectionQuery['columns'][number]) => ({ 'data-pinned': pin ?? undefined, 'data-numeric': isNumeric(id) ? '' : undefined });
+        const columnStyle = ({ id, pin, width }: CollectionQuery['columns'][number]) => {
+            const size = width ?? (pin === null ? undefined : pinnedWidth);
+            return { ...(size !== undefined && { '--column-width': `${size}px` }), ...(pin !== null && { '--column-offset': `${readOffset(id, pin)}px` }) };
+        };
+        const menuItem = (label: string, next: CollectionQuery) => collection.queryTrigger(decorate(h.button, 'item', { variant: 'ghost' }).key(label).attr('type', 'button'), next).children(label);
+        const header = (column: CollectionQuery['columns'][number], index: number) => {
+            const { id, pin, width } = column;
+            const label = readLabel(id);
+            const sort = query.sort.find(({ field }) => field === id);
+            const direction = sort?.descending === true ? ('descending' as const) : ('ascending' as const);
+            const others = query.sort.filter(({ field }) => field !== id);
+            const menuId = h.id('column-menu', `${collection.label}:${id}`);
+            const earlier = visible[index - 1];
+            const later = visible[index + 1];
+            return h.th
+                .key(id)
+                .attrs({ scope: 'col', 'aria-label': label, 'aria-sort': sort === undefined ? undefined : direction, ...columnAttributes(column) })
+                .style(columnStyle(column))
+                .children(
+                    collection.queryTrigger(h.button.key('sort').attrs({ type: 'button', part: 'CollectionTable-sort' }), query.toggleSort(id, { descending: descendingFirst.has(fields[id]?.control._tag ?? '') })).children(label),
+                    h.button.key('menu').attrs({ type: 'button', part: 'CollectionTable-menuButton', 'aria-label': messages.options({ label }), popovertarget: menuId }),
+                    h.div
+                        .key('options')
+                        .attrs({ id: menuId, popover: 'auto', part: 'popup CollectionTable-menu', role: 'group', 'aria-label': messages.options({ label }) })
+                        .children(
+                            menuItem(messages.ascending, query.with({ sort: [{ field: id, descending: false }] })),
+                            menuItem(messages.descending, query.with({ sort: [{ field: id, descending: true }] })),
+                            others.length === 0 ? undefined : menuItem(messages.addSort, query.with({ sort: [...others, { field: id, descending: sort?.descending ?? false }] })),
+                            UndefinedOr.map(earlier, (neighbor) => menuItem(messages.moveEarlier, query.withColumn(ids, id, { before: neighbor.id }))),
+                            UndefinedOr.map(later, (neighbor) => menuItem(messages.moveLater, query.withColumn(ids, neighbor.id, { before: id }))),
+                            pin === 'start' ? undefined : menuItem(messages.pinStart, query.withColumn(ids, id, { pin: 'start' })),
+                            pin === 'end' ? undefined : menuItem(messages.pinEnd, query.withColumn(ids, id, { pin: 'end' })),
+                            pin === null ? undefined : menuItem(messages.unpin, query.withColumn(ids, id, { pin: null })),
+                            width === null ? undefined : menuItem(messages.resetWidth, query.withColumn(ids, id, { width: null })),
+                            visible.length === 1 ? undefined : menuItem(messages.hide, query.withColumn(ids, id, { shown: false })),
+                        ),
+                    collection
+                        .queryMount(
+                            h.div.key('resize'),
+                            Mount.map(ColumnResize({}), (size) => query.withColumn(ids, id, { width: size })),
+                        )
+                        .attrs({ part: 'CollectionTable-resize', role: 'separator', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': messages.width({ label }), 'aria-valuemin': `${widthLimits.minimum}`, 'aria-valuemax': `${widthLimits.maximum}`, 'aria-valuenow': `${width ?? pinnedWidth}` }),
+                );
+        };
+        const row = ({ id, item, depth }: CollectionRow<Item>) =>
+            collection.row(h.tr.key(id).style({ '--depth': `${depth}` }), id).children(
+                visible.map((column, index) => {
+                    const text = collection.text(id, column.id);
+                    const content = cellRenderers[column.id]?.(item, text) ?? text;
+                    const element = column.id === title ? h.th.attr('scope', 'row') : h.td;
+                    return element
+                        .key(column.id)
+                        .attrs({ role: column.id === title ? 'rowheader' : 'gridcell', ...columnAttributes(column) })
+                        .style(columnStyle(column))
+                        .children(index === 0 ? h.div.attr('part', 'CollectionTable-lead').children(collection.controls(id), h.div.attr('part', 'Collection-item').children(content)) : content);
+                }),
+            );
+        const group = (list: CollectionList<Item>) =>
+            collection.list(h.tbody.key(list.id), list.id).children(
+                list.title === null
+                    ? undefined
+                    : h.tr
+                          .key('heading')
+                          .attr('part', 'CollectionTable-heading')
+                          .children(h.td.attrs({ role: 'gridcell', colspan: `${visible.length}` }).children(h.div.attr('part', 'CollectionTable-lead').children(collection.expandButton(h.button, list.id), h.span(list.title), h.span.attr('part', 'Collection-count').children(`${list.count}`)))),
+                list.rows.map(row),
+            );
+        const columnsId = h.id('columns', collection.label);
+        const hasTotals = Record.keys(totalReaders).length > 0;
+        return h.div.attr('part', 'CollectionTable-container').children(
+            h.div
+                .key('columns')
+                .attr('part', 'CollectionTable-tools')
+                .children(
+                    decorate(h.button, 'button', { size: 's', variant: 'ghost' }).attrs({ type: 'button', popovertarget: columnsId }).children(messages.columns),
+                    h.div.attrs({ id: columnsId, popover: 'auto', part: 'popup CollectionTable-menu', role: 'group', 'aria-label': messages.columns }).children(
+                        columns.map(({ id, shown }) =>
+                            collection
+                                .queryTrigger(
+                                    decorate(h.button, 'item', { variant: 'ghost' })
+                                        .key(id)
+                                        .attrs({ type: 'button', role: 'checkbox', 'aria-checked': `${shown}`, disabled: shown && visible.length === 1 ? '' : undefined }),
+                                    query.withColumn(ids, id, { shown: !shown }),
+                                )
+                                .children(readLabel(id)),
+                        ),
+                        query.columns.length === 0 ? undefined : menuItem(messages.reset, query.with({ columns: [] })),
+                    ),
+                ),
+            decorate(h.div, 'scroller')
+                .key('scroller')
+                .children(
+                    collection.root(decorate(h.table, 'table')).children(
+                        h.thead.children(h.tr.children(visible.map(header))),
+                        lists.filter(({ count }) => count > 0).map(group),
+                        hasTotals
+                            ? h.tfoot.children(
+                                  h.tr.children(
+                                      visible.map((column, index) =>
+                                          h.td
+                                              .key(column.id)
+                                              .attrs(columnAttributes(column))
+                                              .style(columnStyle(column))
+                                              .children(UndefinedOr.match(totalReaders[column.id], { onUndefined: () => (index === 0 ? messages.total : undefined), onDefined: (read) => read(rows.map(({ item }) => item)) })),
+                                      ),
+                                  ),
+                              )
+                            : undefined,
+                    ),
+                ),
+        );
+    },
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { CollectionTable };

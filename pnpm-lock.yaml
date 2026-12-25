@@ -6845,6 +6845,9 @@ importers:
       '@rasm/intl':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/text/intl
+      '@rasm/records':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/data/records
       '@rasm/search':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/text/search
