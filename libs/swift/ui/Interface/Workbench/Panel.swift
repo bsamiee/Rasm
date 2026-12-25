@@ -41,7 +41,7 @@ struct PanelDescriptor: Sendable {
     var isDirty = false
     var isPinned = false
     var closePrompt: LocalizedStringResource?
-    var save: (@MainActor @Sendable () async throws -> Void)?
+    var save: (@MainActor @Sendable () async throws(any Error) -> Void)?
     var shouldClose: (@MainActor @Sendable () async -> Bool)?
 
     static func closeTitle(_ title: LocalizedStringResource) -> LocalizedStringResource { LocalizedStringResource("Close \(String(localized: title))", bundle: .module) }
@@ -95,7 +95,7 @@ extension ContainerValues { @Entry var workbenchPanel: PanelDescriptor? }
 extension View {
     public func panel(
         _ title: LocalizedStringResource, systemImage: String? = nil, size: PanelSize? = nil, isDirty: Bool = false, isPinned: Bool = false, closePrompt: LocalizedStringResource? = nil,
-        save: (@MainActor @Sendable () async throws -> Void)? = nil, shouldClose: (@MainActor @Sendable () async -> Bool)? = nil
+        save: (@MainActor @Sendable () async throws(any Error) -> Void)? = nil, shouldClose: (@MainActor @Sendable () async -> Bool)? = nil
     ) -> some View {
         containerValue(
             \.workbenchPanel, PanelDescriptor(title: title, systemImage: systemImage, size: size, isDirty: isDirty, isPinned: isPinned, closePrompt: closePrompt, save: save, shouldClose: shouldClose))

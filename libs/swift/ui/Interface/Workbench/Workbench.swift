@@ -490,6 +490,6 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
 
 extension ContainerValues { @Entry fileprivate var workbenchPaneID: ConcurrencyExtras.AnyHashableSendable? }
 
-extension EnvironmentValues { @Entry public var workbenchMetrics = WorkbenchMetrics.standard }
+extension EnvironmentValues { @Entry public var workbenchMetrics: WorkbenchMetrics = .standard }
 
 extension View { public func workbenchMetrics(_ metrics: WorkbenchMetrics) -> some View { environment(\.workbenchMetrics, metrics) } }
