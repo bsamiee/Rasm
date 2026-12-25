@@ -3,7 +3,7 @@
 // --- [PACKAGING] -----------------------------------------------------------------------
 
 PRODUCT_NAME = $(TARGET_NAME)
-PRODUCT_BUNDLE_IDENTIFIER = app.rasm.$(PRODUCT_NAME:rfc1034identifier:lower)
+PRODUCT_BUNDLE_IDENTIFIER = app.rasm.$(PRODUCT_NAME:base:rfc1034identifier:lower)$(PRODUCT_NAME:suffix:lower)
 CURRENT_PROJECT_VERSION = $(MARKETING_VERSION)
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 ASSETCATALOG_COMPILER_OPTIMIZATION = space

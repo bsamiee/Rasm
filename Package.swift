@@ -158,11 +158,12 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Relay", "products/macos/relay",
             [
-                "Applications", "Color", "Concurrency", "Encoding", "Files", "Host", "Hosting", "Interface", "JSONRPC", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
-                "IdentifiedCollections", "Instrumentation", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
-            ], exclude: ["AGENTS.md", "CLAUDE.md", "icons", "RelayMain.swift"], packageAccess: false, swift: resourceSwiftSettings + [.defaultIsolation(MainActor.self)]),
+                "Applications", "Color", "Concurrency", "Encoding", "Files", "Host", "Hosting", "Interface", "JSONRPC", "Processes", "RelayWidget", "Algorithms", "AsyncAlgorithms", "CasePaths",
+                "CasePathsCore", "IdentifiedCollections", "Instrumentation", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
+            ], exclude: ["AGENTS.md", "CLAUDE.md", "icons", "Relay.entitlements", "RelayMain.swift", "Widget"], packageAccess: false, swift: resourceSwiftSettings + [.defaultIsolation(MainActor.self)]),
         ["Concurrency", "Encoding", "Interface", "AsyncAlgorithms", "CasePathsCore", "IdentifiedCollections", "InMemoryTracing", "OrderedCollections", "Subprocess", "Tracing"]
     ),
+    (library("RelayWidget", "products/macos/relay/Widget", ["MemberwiseInit"], exclude: ["Info.plist", "RelayWidgetMain.swift"], packageAccess: false, swift: resourceSwiftSettings), nil),
 
     // --- [DATA]
 

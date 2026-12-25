@@ -16,7 +16,7 @@ Files of the Swift workspace and the change each owns:
 |  [06]   | `.config/xcode/Rasm.xcworkspace/xcshareddata/xcschemes/`  | Scheme `Rasm-Package`, build entries written by `nx sync`                   |
 |  [07]   | `.config/xcode/Rasm.xcworkspace/xcshareddata/swiftpm/`    | Workspace `Package.resolved`, a symlink to the root lock                    |
 |  [08]   | `.config/xcode/Rasm-Package.xctestplan`                   | Test options in `defaultOptions`, `testTargets` written by `nx sync`        |
-|  [09]   | `.config/xcode/app.entitlements`                          | Hardened-process entitlements every app signs with                          |
+|  [09]   | `.config/xcode/app.entitlements`                          | Hardened-process entitlements of apps without entitlements of their own     |
 |  [10]   | `.config/xcode/sparkle-info.plist`                        | `Info.plist` of Rasad and Relay                                             |
 |  [11]   | `.config/xcode/sign-server.sh`                            | Embedded server signature and its LaunchAgent plist                         |
 |  [12]   | `.config/metal.cfg`                                       | Metal compiler and analyzer flags of every MSL build                        |
@@ -202,7 +202,7 @@ Layering rules:
 - `app.xcconfig` holds `SWIFT_VERSION` and the Debug `-Onone` and `-O0` rows, as SwiftPM sets them for package targets
 - `XCODE_XCCONFIG_FILE` lays `xcode.xcconfig` over every target, package targets included, above project settings
 - `app.xcconfig` includes `xcode.xcconfig`, so apps opened outside the shell build with the same rows
-- `PRODUCT_BUNDLE_IDENTIFIER` derives from `PRODUCT_NAME` in `app.xcconfig`, so projects state no bundle id
+- `PRODUCT_BUNDLE_IDENTIFIER` derives from `PRODUCT_NAME` in `app.xcconfig`, so projects state no bundle id. Extensions take the product name `<App>.<Extension>`, giving `app.rasm.<app>.<extension>`
 
 Metal compilation:
 - `MetalShaderPlugin` declares local, generated, and directly owned native shader inputs in a build command that produces `default.metallib`
@@ -365,6 +365,14 @@ Add an app:
 7. Add a shared scheme under `<App>.xcodeproj/xcshareddata/xcschemes/` with launch and archive configurations
 8. Run `nx sync`, which adds the project to the workspace
 
+Add an app extension:
+1. Add a library target at `products/<category>/<app>/<Extension>` to `exported` with `packageAccess: false`, and exclude that folder from the app's target
+2. Hold the extension's views, providers, and the values it shares with the app in that library, and a `@main` file and `Info.plist` beside them, excluded from it
+3. Add an `app-extension` target named after the library, with `PRODUCT_NAME` set to `<App>.<Extension>`, `ENABLE_APP_SANDBOX` and `SKIP_INSTALL`
+4. Name that target in the app target's `dependencies`, and its product in a named `copy` phase at `plugins-directory`, as Xcode refuses a member of an unnamed one
+5. Share files through an app group named `$(TeamIdentifierPrefix)<bundle id>`, which needs no provisioning profile, in one entitlements file both targets sign with
+6. Set `LM_SKIP_METADATA_EXTRACTION[target=<Library>] = NO` when it holds App Intents
+
 Add a dependency:
 1. Add `(.package(url: "<url>", from: "<newest tag>"), [<products>])` to `catalog` under its field divider
 2. Name each product as a string in target dependency lists
@@ -428,5 +436,6 @@ Cases that cost sessions time:
 - Soft-deprecated API -> adopt its replacement at the owning call
 - Type-check scope error -> bind the ambiguous result at a concrete type or give the closure an explicit result type
 - `project.pbxproj` written -> write `project.xcproj` and format it with `xcrun xcprojformatter`
-- `LM_SKIP_METADATA_EXTRACTION = YES` without a target override -> keep `LM_SKIP_METADATA_EXTRACTION[target=WindowControl] = NO` for App Intents
+- `LM_SKIP_METADATA_EXTRACTION = YES` without a target override -> keep `LM_SKIP_METADATA_EXTRACTION[target=<Target>] = NO` for each target with App Intents
+- `AppIntentsPackage` listing a statically linked library -> delete it, as Xcode merges the metadata of those libraries and warns of each one listed
 - Bundle id or Debug optimization set in a project -> delete the row, as `app.xcconfig` derives the id and holds Debug rows

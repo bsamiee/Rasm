@@ -1,10 +1,8 @@
-public import AppIntents
+internal import AppIntents
 internal import Foundation
 internal import IdentifiedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public nonisolated struct RelayIntents: AppIntentsPackage, Sendable {}
 
 struct AccountEntity: AppEntity {
     static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Account")

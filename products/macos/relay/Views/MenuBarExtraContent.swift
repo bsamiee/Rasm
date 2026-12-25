@@ -5,6 +5,7 @@ internal import DeveloperToolsSupport
 internal import Foundation
 internal import IdentifiedCollections
 internal import Interface
+internal import RelayWidget
 internal import ServiceManagement
 internal import SwiftUI
 
@@ -192,7 +193,7 @@ struct AccountCards: View {
 }
 
 struct AccountCard: View {
-    private static let warnings: KeyValuePairs<SolvedColorScheme.Role, Double> = [.warning: 0.8, .destructive: 0.95]
+    private static let warnings: KeyValuePairs<SolvedColorScheme.Role, Double> = [.warning: UsageLevel.warning.rawValue, .destructive: UsageLevel.critical.rawValue]
 
     @Environment(\.buttonMetrics) private var metrics
     @Environment(\.controlSize) private var controlSize
