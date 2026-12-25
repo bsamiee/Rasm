@@ -106,7 +106,7 @@ struct ZonePreviewEntrance {
     let frame: CGRect
 }
 
-@MainActor public final class ZonePreviewOverlayController {
+@MainActor public final class ZonePreviewOverlayController: SnapPreview {
     public var configuration: ZonePreviewConfiguration { didSet { refresh() } }
     private let makePanel: @MainActor () -> SurfacePanelWindow
     private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void
@@ -127,26 +127,15 @@ struct ZonePreviewEntrance {
 
     public var isVisible: Bool { panels.values.contains(where: \.isPresented) }
 
-    public func makeSnapPresenter(
-        cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }, window: @escaping @MainActor () -> NSWindow? = { nil }
-    ) -> @MainActor @Sendable (CGRect, EdgeSnap) -> ZonePreviewHandle? {
-        let handle = ZonePreviewHandle(
-            update: { [self] frame, snap in
-                let zone = frame.applying(.quartzToAppKit)
-                let displays = Desktop.Display.screens()
-                let window = window()
-                let corners = window?.contentView?.effectiveCornerRadii.map { radii in
-                    BezelRadii(topLeading: radii.topLeft, topTrailing: radii.topRight, bottomLeading: radii.bottomLeft, bottomTrailing: radii.bottomRight)
-                }
-                present(
-                    ZonePreviewSnapshot(
-                        displayID: snap.displayID, canvasBounds: zone, zoneRects: [zone], activeIndices: [0], windowFrame: window?.frame.applying(.quartzToAppKit), windowCornerRadii: corners,
-                        displays: displays, isSnapping: true), cursor: cursorLocation().applying(.quartzToAppKit))
-            }, dismiss: { [self] in dismiss() })
-        return { frame, snap in
-            handle.update(frame, snap)
-            return handle
+    public func show(_ snap: EdgeSnap, at frame: CGRect, for window: NSWindow?, cursor: CGPoint) {
+        let zone = frame.applying(.quartzToAppKit)
+        let corners = window?.contentView?.effectiveCornerRadii.map { radii in
+            BezelRadii(topLeading: radii.topLeft, topTrailing: radii.topRight, bottomLeading: radii.bottomLeft, bottomTrailing: radii.bottomRight)
         }
+        present(
+            ZonePreviewSnapshot(
+                displayID: snap.displayID, canvasBounds: zone, zoneRects: [zone], activeIndices: [0], windowFrame: window?.frame.applying(.quartzToAppKit), windowCornerRadii: corners,
+                displays: Desktop.Display.screens(), isSnapping: true), cursor: cursor)
     }
 
     func present(_ snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor? = nil) {

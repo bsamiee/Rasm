@@ -2,14 +2,29 @@ public import AppKit
 internal import Color
 public import Desktop
 internal import Interface
-internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ZonePreviewHandle: Sendable {
-    public let update: @MainActor @Sendable (CGRect, EdgeSnap) -> Void
-    public let dismiss: @MainActor @Sendable () -> Void
+@MainActor public protocol SnapPreview: AnyObject {
+    func show(_ snap: EdgeSnap, at frame: CGRect, for window: NSWindow?, cursor: CGPoint)
+    func dismiss(animated: Bool)
+}
+
+public final class PlainSnapPreview: SnapPreview {
+    private var panel: SurfacePanel<PlainSnapPreviewView>?
+
+    public init() {}
+
+    public func show(_: EdgeSnap, at frame: CGRect, for _: NSWindow?, cursor _: CGPoint) {
+        var profile = PanelProfile.hud
+        profile.level = .floating
+        let panel = self.panel ?? SurfacePanel(profile: profile) { PlainSnapPreviewView() }
+        self.panel = panel
+        panel.show(at: .frame(frame))
+    }
+
+    public func dismiss(animated: Bool) { panel?.dismiss(animated: animated) }
 }
 
 public final class WindowSnapHandle: NSView {
@@ -18,37 +33,32 @@ public final class WindowSnapHandle: NSView {
         let initialOrigin: CGPoint
         let dragOrigin: CGPoint
         var snap: EdgeSnap?
-        var preview: Preview?
-    }
-
-    private enum Preview {
-        case custom(ZonePreviewHandle)
-        case fallback
     }
 
     public static let defaultMinimumDragDistance: CGFloat = 1
 
     public var policy: EdgeSnap.Policy
-    public var previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnap) -> ZonePreviewHandle?)?
+    public var preview: any SnapPreview {
+        didSet {
+            switch oldValue === preview {
+            case true: ()
+            case false: oldValue.dismiss(animated: false)
+            }
+        }
+    }
     public var previewOrigin: (@MainActor () -> CGPoint)?
     public var acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)?
 
     private let dragSession: Drag.Session
     private var move: Move?
-    private lazy var fallbackPreviewPanel = {
-        var profile = PanelProfile.hud
-        profile.level = .floating
-        return SurfacePanel(profile: profile) { DefaultZonePreviewView() }
-    }()
 
     public init(
-        policy: EdgeSnap.Policy = EdgeSnap.Policy(), minimumDragDistance: CGFloat = defaultMinimumDragDistance,
-        previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnap) -> ZonePreviewHandle?)? = nil, previewOrigin: (@MainActor () -> CGPoint)? = nil,
-        acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)? = nil
+        policy: EdgeSnap.Policy = EdgeSnap.Policy(), minimumDragDistance: CGFloat = defaultMinimumDragDistance, preview: any SnapPreview = PlainSnapPreview(),
+        previewOrigin: (@MainActor () -> CGPoint)? = nil, acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)? = nil
     ) {
         self.policy = policy
         self.dragSession = Drag.Session(configuration: Drag.Configuration(minimumDistance: minimumDragDistance, cancelsOnEscape: true))
-        self.previewPresenter = previewPresenter
+        self.preview = preview
         self.previewOrigin = previewOrigin
         self.acceptSnap = acceptSnap
         super.init(frame: .zero)
@@ -103,7 +113,8 @@ public final class WindowSnapHandle: NSView {
 
     public func cancelActiveDrag() {
         dragSession.cancel(reason: .cancelled)
-        dismissPreview(move.take()?.preview)
+        move = nil
+        preview.dismiss(animated: false)
     }
 
     private func handleDragTransition(_ transition: Drag.Transition, releaseReason: Drag.Session.ReleaseReason?) {
@@ -116,10 +127,10 @@ public final class WindowSnapHandle: NSView {
             }
         case .ended:
             let completed = move.take()
-            dismissPreview(completed?.preview)
+            preview.dismiss(animated: false)
             switch (completed, completed?.window, transition.sample) {
             case (let completed?, let window?, let sample?):
-                let origin = WindowSnapCoordinateMath.appKitOrigin(initialOrigin: completed.dragOrigin, quartzTranslation: sample.translation)
+                let origin = completed.dragOrigin.moved(byQuartz: sample.translation)
                 switch snap(for: sample, previous: completed.snap) {
                 case (let snap, let frame)?:
                     switch acceptSnap {
@@ -132,7 +143,7 @@ public final class WindowSnapHandle: NSView {
             }
         case .cancelled:
             let cancelled = move.take()
-            dismissPreview(cancelled?.preview)
+            preview.dismiss(animated: false)
             switch (releaseReason, cancelled) {
             case (.escapeKey, let cancelled?): cancelled.window?.setFrameOrigin(cancelled.initialOrigin)
             default: ()
@@ -143,16 +154,13 @@ public final class WindowSnapHandle: NSView {
     private func updateWindowAndSnapPreview(for sample: Drag.Sample) {
         switch (move, move?.window) {
         case (let moving?, let window?):
-            let origin = WindowSnapCoordinateMath.appKitOrigin(initialOrigin: moving.dragOrigin, quartzTranslation: sample.translation)
+            let origin = moving.dragOrigin.moved(byQuartz: sample.translation)
             window.setFrameOrigin(origin.pixelAligned(scale: window.backingScaleFactor))
             let candidate = snap(for: sample, previous: moving.snap)
             move?.snap = candidate?.0
             switch candidate {
-            case (let snap, let frame)?: showPreview(frame: frame, snap: snap)
-            case nil:
-                let preview = move?.preview
-                move?.preview = nil
-                dismissPreview(preview)
+            case (let snap, let frame)?: preview.show(snap, at: frame, for: window, cursor: sample.location)
+            case nil: preview.dismiss(animated: false)
             }
         default: ()
         }
@@ -166,33 +174,9 @@ public final class WindowSnapHandle: NSView {
             }
         }
     }
-
-    // --- [PREVIEW]
-
-    private func showPreview(frame: CGRect, snap: EdgeSnap) {
-        switch move?.preview {
-        case .custom(let handle): handle.update(frame, snap)
-        case .fallback: fallbackPreviewPanel.show(at: .frame(frame))
-        case nil:
-            switch previewPresenter?(frame, snap) {
-            case let handle?: move?.preview = .custom(handle)
-            case nil:
-                move?.preview = .fallback
-                fallbackPreviewPanel.show(at: .frame(frame))
-            }
-        }
-    }
-
-    private func dismissPreview(_ preview: Preview?) {
-        switch preview {
-        case .custom(let handle): handle.dismiss()
-        case .fallback: fallbackPreviewPanel.dismiss(animated: false)
-        case nil: ()
-        }
-    }
 }
 
-private struct DefaultZonePreviewView: View {
+private struct PlainSnapPreviewView: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -202,23 +186,18 @@ private struct DefaultZonePreviewView: View {
 
 public struct WindowSnapHandleView: NSViewRepresentable {
     private let policy: EdgeSnap.Policy
-    private let previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnap) -> ZonePreviewHandle?)?
+    private let preview: (any SnapPreview)?
     private let acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)?
 
-    public init(
-        policy: EdgeSnap.Policy = EdgeSnap.Policy(), previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnap) -> ZonePreviewHandle?)? = nil,
-        acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)? = nil
-    ) {
-        self.policy = policy
-        self.previewPresenter = previewPresenter
-        self.acceptSnap = acceptSnap
+    public init(policy: EdgeSnap.Policy = EdgeSnap.Policy(), preview: (any SnapPreview)? = nil, acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)? = nil) {
+        (self.policy, self.preview, self.acceptSnap) = (policy, preview, acceptSnap)
     }
 
-    public func makeNSView(context _: Context) -> WindowSnapHandle { WindowSnapHandle(policy: policy, previewPresenter: previewPresenter, acceptSnap: acceptSnap) }
+    public func makeNSView(context _: Context) -> WindowSnapHandle { WindowSnapHandle(policy: policy, preview: preview ?? PlainSnapPreview(), acceptSnap: acceptSnap) }
 
     public func updateNSView(_ view: WindowSnapHandle, context _: Context) {
         view.policy = policy
-        view.previewPresenter = previewPresenter
+        view.preview = preview ?? view.preview
         view.acceptSnap = acceptSnap
     }
 
@@ -227,8 +206,4 @@ public struct WindowSnapHandleView: NSViewRepresentable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public enum WindowSnapCoordinateMath: Sendable {
-    public static func appKitOrigin(initialOrigin: CGPoint, quartzTranslation: CGSize) -> CGPoint {
-        CGPoint(x: initialOrigin.x + quartzTranslation.width, y: initialOrigin.y - quartzTranslation.height)
-    }
-}
+extension CGPoint { func moved(byQuartz translation: CGSize) -> Self { Self(x: x + translation.width, y: y - translation.height) } }

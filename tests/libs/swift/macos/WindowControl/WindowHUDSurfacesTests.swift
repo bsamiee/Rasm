@@ -22,10 +22,7 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(item.normalizedRect(within: CGRect(x: 0, y: 0, width: 800, height: 600)), CGRect(x: 0.25, y: 1.0 / 6, width: 0.5, height: 0.5))
     }
 
-    @Test func aWindowDraggedDownInQuartzMovesDownInAppKit() {
-        let moved = WindowSnapCoordinateMath.appKitOrigin(initialOrigin: CGPoint(x: 100, y: 500), quartzTranslation: CGSize(width: 40, height: -25))
-        expectNoDifference(moved, CGPoint(x: 140, y: 525))
-    }
+    @Test func aWindowDraggedDownInQuartzMovesDownInAppKit() { expectNoDifference(CGPoint(x: 100, y: 500).moved(byQuartz: CGSize(width: 40, height: 25)), CGPoint(x: 140, y: 475)) }
 
     @Test(arguments: [(0, SIMD2<Float>(0, -1)), (2, SIMD2(1, 0)), (4, SIMD2(0, 1)), (6, SIMD2(-1, 0))]) func theMenuLightsTheSlotItRuns(slot: Int, direction: SIMD2<Float>) {
         let configuration = RadialMenuConfiguration()
