@@ -187,6 +187,8 @@ extension VoiceOrbActivity.State {
 }
 
 public enum InterfaceEffect {
+    fileprivate static let mostRegions = 1024
+
     public struct MergeRegion: Equatable, Sendable {
         public let shape: SurfaceRegion
         public let fill: Color?
@@ -225,7 +227,7 @@ public enum InterfaceEffect {
         public var authoredColors: Set<Color> { Set(regions.compactMap(\.fill)).union([fill, rim.color]) }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let records = regions.filter(\.shape.isDrawable).map { region in
+            let records = regions.filter(\.shape.isDrawable).prefix(mostRegions).map { region in
                 MergeRegionRecord(region: region.shape.record(isRTL: context.isRTL), fill: context.resolveLinearSRGB(region.fill ?? fill))
             }
             return rim.draw(records, function: .controlMerge, radius: radius, context: context)
@@ -240,7 +242,7 @@ public enum InterfaceEffect {
         public var authoredColors: Set<Color> { [rim.color] }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let records = regions.filter(\.isDrawable).map { region in MergeRegionRecord(region: region.record(isRTL: context.isRTL), fill: .zero) }
+            let records = regions.filter(\.isDrawable).prefix(mostRegions).map { region in MergeRegionRecord(region: region.record(isRTL: context.isRTL), fill: .zero) }
             return rim.draw(records, function: .contentMerge, radius: radius, context: context)
         }
     }
@@ -282,7 +284,7 @@ public enum InterfaceEffect {
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let offset = pointer?.position ?? .zero
-            let lit = regions.filter(\.isDrawable).map { region in region.record(isRTL: context.isRTL, offset: offset) }
+            let lit = regions.filter(\.isDrawable).prefix(mostRegions).map { region in region.record(isRTL: context.isRTL, offset: offset) }
             let presence = unit(pointer?.presence ?? 1)
             let attenuation = SIMD4<Float>(1, 1, 1, presence)
             let record = SpotlightRecord(

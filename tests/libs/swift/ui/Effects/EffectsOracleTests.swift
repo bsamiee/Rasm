@@ -156,6 +156,20 @@ struct EffectsOracleTests {
         #expect(record.frequency.isFinite && record.amplitude.isFinite)
     }
 
+    // --- [REGIONS]
+
+    @Test func aPixelReadsNoMoreRegionsThanTheScreenHasTimeFor() {
+        let regions = (0..<5000).map { index in SurfaceRegion(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
+        let size = CGSize(width: 100, height: 100)
+        let spotlight = InterfaceEffect.Spotlight(regions: regions).draw(in: size, context: .idle, budget: .full)
+        let merge = InterfaceEffect.MergedContent(regions: regions).draw(in: size, context: .idle, budget: .full)
+        let counts = unsafe [
+            spotlight.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: SpotlightRecord.self).regions },
+            merge.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ControlMergeRecord.self).regions }
+        ]
+        expectNoDifference(counts, [1024, 1024])
+    }
+
     // --- [LUMINANCE]
 
     @Test func aColorReachesAnHDRVideoSurfaceInItsPrimaries() {
