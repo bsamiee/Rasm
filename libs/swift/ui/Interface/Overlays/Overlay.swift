@@ -223,14 +223,7 @@ extension Overlay {
 
         public var endReason: EndReason? { self[case: \.dismissing] ?? self[case: \.finished] }
     }
-
-    @CasePathable @dynamicMemberLookup public enum Outcome<Output: Sendable>: Sendable {
-        case completed(Output)
-        case ended(EndReason)
-    }
 }
-
-extension Overlay.Outcome: Equatable where Output: Equatable {}
 
 extension Overlay {
     public enum Event: Hashable, Sendable {

@@ -134,6 +134,17 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     #expect(stage.phase(low) == .dismissing(.timedOut))
 }
 
+@Test func renewedMessageStaysItsWholeTimeFromThen() {
+    let stage = Stage()
+    let volume = stage.show(overlay(.hud) { $0.timeout = .seconds(3) })
+    stage.advance(by: .seconds(2))
+    stage.send(.renewed(volume))
+    stage.advance(by: .seconds(2))
+    #expect(stage.phase(volume) == .presented)
+    stage.advance(by: .seconds(1))
+    #expect(stage.phase(volume) == .dismissing(.timedOut))
+}
+
 @Test func postponedReplacementReturnsAfterItsTargetIsGone() {
     let stage = Stage()
     let lane = Overlay.Lane(id: "claims", arrival: .postponesWeaker)
@@ -335,7 +346,9 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     #expect(stage.phase(id) == .dismissing(.timedOut))
 }
 
-@Test(arguments: [(Overlay.Interaction.passive, Overlay.Phase.dismissing(.timedOut)), (.nonmodal, .presented)]) func windowBehindShowsWhatNeedsNoInput(_ interaction: Overlay.Interaction, phase: Overlay.Phase) {
+@Test(arguments: [(Overlay.Interaction.passive, Overlay.Phase.dismissing(.timedOut)), (.nonmodal, .presented)]) func windowBehindShowsWhatNeedsNoInput(
+    _ interaction: Overlay.Interaction, phase: Overlay.Phase
+) {
     let stage = Stage()
     stage.send(.host(.init(isAttached: true, exposure: .visible(acceptsInput: false, activity: .active))))
     let id = stage.show(overlay(.toast) { ($0.interaction, $0.timeout) = (interaction, .seconds(1)) })

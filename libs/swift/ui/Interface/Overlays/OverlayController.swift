@@ -74,7 +74,7 @@ extension Overlay {
     @ObservationIgnored private let clock: AnyClock<Duration>
     @ObservationIgnored private let epoch: AnyClock<Duration>.Instant
     @ObservationIgnored private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void
-    @ObservationIgnored private let presenter: SurfacePanelPresenter
+    @ObservationIgnored let presenter: SurfacePanelPresenter
 
     public init(clock: any Clock<Duration> = ContinuousClock(), spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, presenter: SurfacePanelPresenter = .live) {
         self.clock = AnyClock(clock)
@@ -198,6 +198,8 @@ extension Overlay {
     func hover(_ isHovered: Bool, over id: UUID) { send(.hovered(id, isHovered)) }
 
     func expose(_ exposure: OverlaySchedule.Exposure, panel id: UUID) { send(.exposed(id, exposure)) }
+
+    func renew(_ id: UUID) { send(.renewed(id)) }
 
     func holdReading(_ isHeld: Bool, of id: UUID) { send(.readingHeld(id, isHeld)) }
 

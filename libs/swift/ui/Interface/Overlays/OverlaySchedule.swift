@@ -53,6 +53,7 @@ extension OverlaySchedule {
     struct Request: Identifiable, Equatable, Sendable {
         var id = UUID()
         fileprivate(set) var overlay: Overlay
+        fileprivate let fullTime: Duration?
         fileprivate(set) var replaces: UUID?
         var parent: UUID?
         var animated = true
@@ -61,6 +62,7 @@ extension OverlaySchedule {
 
         init(id: UUID = UUID(), _ overlay: Overlay, replaces: UUID? = nil, parent: UUID? = nil, animated: Bool = true) {
             (self.id, self.overlay, self.replaces, self.parent, self.animated) = (id, overlay, replaces, parent, animated)
+            fullTime = overlay.timeout
         }
 
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
@@ -199,6 +201,7 @@ extension OverlaySchedule {
         case exposed(UUID, Exposure)
         case hovered(UUID, Bool)
         case readingHeld(UUID, Bool)
+        case renewed(UUID)
         case escape(UUID?)
         case disarm(UUID)
         case dismiss(UUID, DismissReason, animated: Bool)
@@ -311,6 +314,10 @@ extension OverlaySchedule {
             return []
         case .readingHeld(let id, let isHeld):
             entries[id: id]?.presence?.isReadingHeld = isHeld
+            return []
+        case .renewed(let id):
+            let budget = entries[id: id]?.request.fullTime.map(Budget.paused)
+            entries[id: id]?.presence?.budget = budget
             return []
         case .escape(let id): return escape(id ?? topInteractive?.id)
         case .disarm(let id): return disarm(id)

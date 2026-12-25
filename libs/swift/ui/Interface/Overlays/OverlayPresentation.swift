@@ -45,6 +45,8 @@ extension Overlay {
 
         public func holdReading(_ isHeld: Bool) { controller?.holdReading(isHeld, of: id) }
 
+        public func renew() { controller?.renew(id) }
+
         func withdraw(animated: Bool) { controller?.withdraw(id, animated: animated) }
 
         func enter(_ next: Phase) {

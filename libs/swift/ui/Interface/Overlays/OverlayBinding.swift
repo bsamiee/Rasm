@@ -1,9 +1,12 @@
 public import CasePaths
 internal import Foundation
+internal import Logging
 internal import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+private let overlayLogger = Logger(label: "Interface.Overlay")
 
 @MainActor @Observable private final class BoundOverlay {
     private(set) var endings = 0
@@ -83,7 +86,10 @@ private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewMod
                     return isCleared
                 }
             ) { content(shown) }
-        case (nil, _), (_, nil): bound.withdraw(animated: bound.animated)
+        case (.some, nil):
+            overlayLogger.warning("An overlay is not shown, as its view stands in no WindowRoot and names no controller")
+            bound.withdraw(animated: bound.animated)
+        case (nil, _): bound.withdraw(animated: bound.animated)
         }
     }
 
@@ -100,14 +106,19 @@ extension View {
         _ overlay: Overlay, isPresented: Binding<Bool>, in controller: OverlayController? = nil, onEnd: (@MainActor (Overlay.EndReason) -> Void)? = nil,
         @ContentBuilder content: @escaping @MainActor () -> Card
     ) -> some View {
-        let shown = Binding<Bool?>(get: { isPresented.wrappedValue ? true : nil }, set: { isPresented.wrappedValue = $0 ?? false })
+        let shown = Binding<Bool?>(get: { isPresented.wrappedValue ? true : nil }, set: { next, transaction in isPresented.transaction(transaction).wrappedValue = next ?? false })
         return modifier(OverlayBinding(overlay: overlay, controller: controller, item: shown, identify: { $0 }, onEnd: onEnd) { _ in content() })
     }
 
     public func overlay<Item: Identifiable & Sendable, Card: View>(
         _ overlay: Overlay, item: Binding<Item?>, in controller: OverlayController? = nil, onEnd: (@MainActor (Overlay.EndReason) -> Void)? = nil,
         @ContentBuilder content: @escaping @MainActor (Item) -> Card
-    ) -> some View { modifier(OverlayBinding(overlay: overlay, controller: controller, item: item, identify: \.id, onEnd: onEnd, content: content)) }
+    ) -> some View { self.overlay(overlay, item: item, id: \.id, in: controller, onEnd: onEnd, content: content) }
+
+    public func overlay<Item: Sendable, ID: Hashable, Card: View>(
+        _ overlay: Overlay, item: Binding<Item?>, id: @escaping @MainActor (Item) -> ID, in controller: OverlayController? = nil, onEnd: (@MainActor (Overlay.EndReason) -> Void)? = nil,
+        @ContentBuilder content: @escaping @MainActor (Item) -> Card
+    ) -> some View { modifier(OverlayBinding(overlay: overlay, controller: controller, item: item, identify: id, onEnd: onEnd, content: content)) }
 
     public func overlay<Enum: CasePathable & Sendable, Case: Identifiable & Sendable, Card: View>(
         _ overlay: Overlay, item: Binding<Enum?>, case path: CaseKeyPath<Enum, Case>, in controller: OverlayController? = nil, onEnd: (@MainActor (Overlay.EndReason) -> Void)? = nil,

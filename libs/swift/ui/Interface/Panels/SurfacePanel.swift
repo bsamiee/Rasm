@@ -32,6 +32,7 @@ public import SwiftUI
     public var returnActivation: @MainActor (NSRunningApplication) -> Void = { _ in }
     public var present: @MainActor (SurfacePanelWindow?, PanelProfile) -> Void = { _, _ in }
     public var dismiss: @MainActor (SurfacePanelWindow?) -> Void = { _ in }
+    public var answer: (@MainActor (NSAlert) async -> NSApplication.ModalResponse)? = nil
 }
 
 @MainActor @Observable private final class SurfacePanelContentBox<Content: View> {

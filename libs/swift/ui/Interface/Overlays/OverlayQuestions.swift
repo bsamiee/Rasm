@@ -1,5 +1,6 @@
 internal import Algorithms
 public import AppKit
+public import Color
 internal import Concurrency
 public import Foundation
 internal import MemberwiseInit
@@ -43,10 +44,11 @@ private struct HUDCard: View {
     let title: LocalizedStringResource
     let subtitle: LocalizedStringResource?
     let systemImage: String?
+    let tone: SolvedColorScheme.Role
 
     var body: some View {
         HStack(spacing: theme.spacing.sm) {
-            systemImage.map { Image(systemName: $0).imageScale(.large).accessibilityHidden(true) }
+            systemImage.map { Image(systemName: $0).imageScale(.large).foregroundStyle(theme.colors[tone]).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: theme.spacing.xxs) {
                 Text(title).font(theme.typography.headline)
                 subtitle.map { Text($0).font(theme.typography.subheadline).foregroundStyle(.secondary) }
@@ -94,11 +96,12 @@ extension OverlayController {
     ) async -> Item? { await present(overlay) { reply in ChoiceCard(title: title, items: items, choose: reply, row: row) } }
 
     @discardableResult public func presentHUD(
-        _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, for duration: Duration = .seconds(1.5), overlay: Overlay = .hud
+        _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, tone: SolvedColorScheme.Role = .primary, for duration: Duration = .seconds(1.5),
+        overlay: Overlay = .hud
     ) -> Overlay.Presentation {
         let spoken = [title, subtitle].compacted().map { String(localized: $0) }.joined(separator: ". ")
         let shown = Overlay(overlay) { ($0.timeout, $0.announcement, $0.allowsInteractiveDismissal) = ($0.timeout ?? duration, $0.announcement ?? AttributedString(spoken), false) }
-        return present(shown) { HUDCard(title: title, subtitle: subtitle, systemImage: systemImage) }
+        return present(shown) { HUDCard(title: title, subtitle: subtitle, systemImage: systemImage, tone: tone) }
     }
 
     private func alert(_ title: LocalizedStringResource, message: LocalizedStringResource?, severity: NSAlert.Style) -> NSAlert {
@@ -121,20 +124,22 @@ extension OverlayController {
     }
 
     private func response(to alert: NSAlert, on window: NSWindow?) async -> NSApplication.ModalResponse {
-        let target =
-            switch window {
-            case let window?: window
-            case nil: await attachedWindow()
+        let target: NSWindow? =
+            switch (window, presenter.answer) {
+            case (let window?, nil): window
+            case (nil, nil): await attachedWindow()
+            case (_, .some): nil
             }
-        switch target {
-        case let window?:
+        switch (presenter.answer, target) {
+        case (let answer?, _): return await answer(alert)
+        case (nil, let window?):
             switch await present(alert, on: window).outcome() {
             case .success(let response)?: return response
             case nil:
                 window.endSheet(alert.window, returnCode: .cancel)
                 return .cancel
             }
-        case nil: return .cancel
+        case (nil, nil): return .cancel
         }
     }
 
