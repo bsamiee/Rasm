@@ -281,6 +281,7 @@ package struct ServerTransport: Sendable {
         }
     package var processDisplayName: @Sendable (pid_t, Int32) -> String? = { _, _ in nil }
     package var isExposeShieldVisible: @Sendable (Int32) -> Bool = { _ in false }
+    package var stageManagerWindows: @Sendable (Int32) -> [CGRect] = { _ in [] }
     package var authenticateEvent: @Sendable (CGEvent, pid_t, UInt32) -> Bool = { _, _, _ in false }
     package var postEvent: @Sendable (CGEvent, pid_t) -> Void = { _, _ in }
     package var hardwareButtonHeld: @Sendable (CGMouseButton) -> Bool = { _ in false }
@@ -312,7 +313,7 @@ extension ServerTransport {
             try WindowServerError.check(unsafe SLSRequestNotificationsForWindows?(connection, windows, Int32(windows.count)) ?? .notImplemented)
         }, subscribeNotifications: { kinds, connection, missionControl, event throws(WindowServerError) in try SkyLightRegistry.subscribe(kinds, on: connection, (missionControl, event)) },
         processDisplayName: { pid, _ in ServerConnection.processDisplayName(of: pid) }, isExposeShieldVisible: SkyLightRegistry.exposeShieldVisible(on:),
-        authenticateEvent: authenticateSkyLightEvent(_:pid:version:), postEvent: { event, pid in event.postToPid(pid) },
+        stageManagerWindows: SkyLightRegistry.stageManagerWindows(on:), authenticateEvent: authenticateSkyLightEvent(_:pid:version:), postEvent: { event, pid in event.postToPid(pid) },
         hardwareButtonHeld: { button in CGEventSource.buttonState(.hidSystemState, button: button) }, setWindowCaptureIgnored: SkyLightRegistry.ignoreCapture(_:of:on:),
         windows: { connection, ids, fields in SkyLightRegistry.windows(ids, reading: fields, on: connection) }, managedDisplays: SkyLightRegistry.managedDisplays(on:),
         windowAt: SkyLightRegistry.window(at:on:),
@@ -524,6 +525,8 @@ public final class ServerConnection: Sendable {
 
     private var exposeShieldVisible: Bool { withQueryConnection(transport.isExposeShieldVisible) }
 
+    var stageManagerWindows: [CGRect] { withQueryConnection(transport.stageManagerWindows) }
+
     func recordNotificationState(_ event: WindowServerEvent) {
         state.withLock { held in
             switch event {
@@ -648,9 +651,16 @@ enum SkyLightRegistry {
 
     // --- [MISSION_CONTROL]
 
+    private static func processes(of bundleIdentifier: String) -> Set<pid_t> { Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).map(\.processIdentifier)) }
+
+    static func stageManagerWindows(on connection: Int32) -> [CGRect] {
+        let windowManager = processes(of: "com.apple.WindowManager")
+        let records = windowManager.isEmpty ? [] : windows([], reading: .onscreen, on: connection) ?? []
+        return records.filter { record in windowManager.contains(record.ownerPID) && record.alpha > 0 && !record.tags.contains(.hidden) }.map(\.bounds)
+    }
+
     static func exposeShieldVisible(on connection: Int32) -> Bool {
-        let dock = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
-        let windowManager = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").map(\.processIdentifier))
+        let (dock, windowManager) = (processes(of: "com.apple.dock"), processes(of: "com.apple.WindowManager"))
         let displays: [CGRect] =
             switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map(\.bounds) }) {
             case .success(let bounds): bounds

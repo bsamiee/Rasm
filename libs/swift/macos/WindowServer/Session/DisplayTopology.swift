@@ -22,8 +22,15 @@ public struct DisplayTopology: Equatable, Sendable {
         let workspace = NSWorkspace.shared
         let screens = NotificationCenter.default.signals(of: NSApplication.self, for: .didChangeScreenParameters)
         let focus = workspace.notificationCenter.signals(of: NSWorkspace.self, for: .didActivateApplication)
+        let extents = Mutex<[Display.ID: Double]>([:])
         return changes(on: merge(merge(quartz, screens, focus), merge(session.map { _ in () }, connection.transport.spaceChanges()))) {
-            let (areas, focus, layout) = await MainActor.run { (Display.screens(), NSScreen.main?.displayID, connection.spaceLayout) }
+            let (screens, focus, layout) = await MainActor.run { (Display.screens(), NSScreen.main?.displayID, connection.spaceLayout) }
+            let strips = screens.contains { screen in screen.stageManagerEdge != nil } ? connection.stageManagerWindows : []
+            let areas = extents.withLock { known in
+                let measured = screens.map { screen in screen.measuring(stageManagerWindows: strips, last: known[screen.id]) }
+                known = measured.keyed(by: \.id).compactMapValues(\.stageManagerExtent)
+                return measured
+            }
             let activeIDs = Set(areas.map(\.id))
             let selected = focus.flatMap { id in activeIDs.contains(id) ? id : nil } ?? CGEvent(source: nil).flatMap { event in areas.first { area in area.bounds.contains(event.location) }?.id }
             let observed = connection.managedDisplays().keyed(by: \.displayUUID) { _, first, _ in first }
