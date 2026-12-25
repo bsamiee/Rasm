@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -84,6 +86,7 @@ public sealed class SolvingTests(Fixtures fixtures) {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task AnInertSolveStartedOnRhinosMainThreadRunsEveryUiIterationWithItsOwnIndex() {
         int main = await RhinoHost.RunAsync(IO.lift(static () => Environment.CurrentManagedThreadId).OnMainThread);
         (int[] threads, int[] stations) = await RhinoHost.RunAsync((
@@ -95,6 +98,7 @@ public sealed class SolvingTests(Fixtures fixtures) {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task AShortWholeSolutionReportsTheMismatchBeforePublishingAnyPrefix()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Truncated>(Garden.TreeFromList([17, 23, 37]))
@@ -108,6 +112,7 @@ public sealed class SolvingTests(Fixtures fixtures) {
             select unit).Bracket());
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ApplyingAWarningRemedyRecalculatesItsOwnerAndUndoBringsTheWarningBack()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Trim>(Garden.TreeFromList([7]), Garden.TreeFromList([13]))

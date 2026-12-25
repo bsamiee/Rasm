@@ -1,3 +1,7 @@
+#if !WINDOWS
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+#endif
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Deformation;
@@ -61,6 +65,7 @@ public sealed class MorphTests {
 
 #if !WINDOWS
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task StairlikeFlowCarriesUprightsIntoTheTargetUpDirectionAcrossChangesInSlope() {
         using LineCurve rail = new(Point3d.Origin, new Point3d(12, 0, 0));
         using Curve rising = Curve.CreateInterpolatedCurve([new Point3d(0, 0, 0), new(3, 0.5, 0), new(6, 3, 0), new(9, 5.5, 0), new(12, 6, 0)], 3);

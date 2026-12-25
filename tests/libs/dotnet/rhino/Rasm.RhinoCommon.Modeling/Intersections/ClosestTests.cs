@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Intersections;
@@ -41,6 +43,7 @@ public sealed class ClosestTests {
         });
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task CurveSearchReturnsTheWinningCandidateAndBothClosestPoints() {
         using LineCurve source = new(new Point3d(0, 0, 0), new Point3d(10, 0, 0));
         using LineCurve farther = new(new Point3d(8, 5, 9), new Point3d(8, 5, 12));

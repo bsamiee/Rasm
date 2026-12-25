@@ -1,4 +1,6 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -14,6 +16,7 @@ public sealed class LayerStatesTests {
     [Theory]
     [InlineData(RestoreLayerProperties.Color, KnownColor.Blue, false)]
     [InlineData(RestoreLayerProperties.Locked, KnownColor.Red, true)]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task SavingTemporaryLayerEditsRestoresTheLayerAndOnlyTheRequestedPropertyCanBeRecalled(
         RestoreLayerProperties property, KnownColor expected, bool expectedLock) {
         StateName name = StateName.Validated("Coordination").ThrowIfFail();

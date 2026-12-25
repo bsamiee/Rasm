@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.States;
@@ -10,6 +12,7 @@ namespace Rasm.RhinoCommon.Documents.Tests.States;
 
 public sealed class NamedStatesTests(Fixtures fixtures) {
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task CancellingDuringASecondNamedSaveRestoresTheFirstAndSkipsTheRemainingSaves() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         StateName first = StateName.Validated("Steel").ThrowIfFail();

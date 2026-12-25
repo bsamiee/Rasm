@@ -1,3 +1,7 @@
+#if !WINDOWS
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+#endif
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.SubDs;
@@ -75,6 +79,7 @@ public sealed class SubDEditTests {
 
 #if !WINDOWS
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task AnOffCenterFanReplacesOnlyThePickedCapWithFourTriangles() {
         using SubD caps = Caps(new MeshFace(4, 5, 6, 7));
         uint top = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 8d).Id;
@@ -111,6 +116,7 @@ public sealed class SubDEditTests {
     [Theory]
     [InlineData(1)]
     [InlineData(-1)]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ReflectionKeepsTheControlNetHalfFacingThePlaneNormal(int direction) {
         using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(-1, 0, 0, 2, 1, 1), 3, 1, 1);
         using SubD source = SubD.CreateFromMesh(mesh);

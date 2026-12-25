@@ -70,10 +70,15 @@ public sealed class MetalImagesTests {
             })
             select unit));
 
+    public static TheoryData<MTLPixelFormat, int> SampledFormats
+        => new() {
+            { MTLPixelFormat.RGBA8Unorm, 4 },
+            { MTLPixelFormat.BGRA8Unorm, 4 },
+            { MTLPixelFormat.RGBA16Float, 8 },
+        };
+
     [Theory]
-    [InlineData(MTLPixelFormat.RGBA8Unorm, 4)]
-    [InlineData(MTLPixelFormat.BGRA8Unorm, 4)]
-    [InlineData(MTLPixelFormat.RGBA16Float, 8)]
+    [MemberData(nameof(SampledFormats))]
     public Task AGraphiteOpenWrapsASampledTextureAndReadsBackOneItCannotSample(MTLPixelFormat format, int texel)
         => RhinoHost.RunAsync(RhinoHost.Native((
             from encoder in PassEncoder.Default

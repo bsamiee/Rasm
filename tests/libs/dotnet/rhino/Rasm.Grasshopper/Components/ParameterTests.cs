@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Eto.Drawing;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
@@ -94,6 +96,7 @@ public sealed class ParameterTests(Fixtures fixtures) {
             select unit));
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task UndoingAParameterModifierRestoresBranchBoundariesWithoutCollectingTheValuesTwice()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([100d]), Garden.TreeFromList([3d]))

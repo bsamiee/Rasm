@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -68,6 +70,7 @@ public sealed class FrameArrayTests {
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ADetachedPathStillNeedsRhinosThreadWhenItsFrameUsesADocumentTrim(bool morph) {
         using PlaneSurface plane = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 4));
         using Brep sheet = plane.ToBrep();
