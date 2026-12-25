@@ -22,6 +22,26 @@ private struct WorkError: Error, Equatable {}
         #expect(try file.filePath.stat().permissions == FilePermissions(rawValue: mode))
     }
 
+    @Test(arguments: ["settings/record", "settings/absent/record", "chained"]) func aReplacementOfALinkWritesTheFileItNames(destination: String) throws {
+        let folder = try TemporaryFolder.current.url
+        let (link, chained) = (folder.appending(component: "link"), folder.appending(component: "chained"))
+        let target = folder.appending(path: destination == "chained" ? "settings/record" : destination)
+        try FileManager.default.createDirectory(at: folder.appending(component: "settings"), withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(atPath: chained.path(percentEncoded: false), withDestinationPath: "settings/record")
+        try FileManager.default.createSymbolicLink(atPath: link.path(percentEncoded: false), withDestinationPath: destination)
+        try ["old", "new"].forEach { text in try link.writeAtomically(Data(text.utf8)) }
+        expectNoDifference(try String(contentsOf: target, encoding: .utf8), "new")
+        expectNoDifference(try FileManager.default.destinationOfSymbolicLink(atPath: link.path(percentEncoded: false)), destination)
+        expectNoDifference(try FileManager.default.contentsOfDirectory(at: target.deletingLastPathComponent(), includingPropertiesForKeys: nil).map(\.lastPathComponent), ["record"])
+    }
+
+    @Test func aLinkThatNamesItselfIsRefused() throws {
+        let link = try TemporaryFolder.current.url.appending(component: "link")
+        try FileManager.default.createSymbolicLink(atPath: link.path(percentEncoded: false), withDestinationPath: "link")
+        let failure = #expect(throws: FileError.self) { try link.writeAtomically(Data()) }
+        expectNoDifference(failure?[case: \.system]?.0, .tooManySymbolicLinkLevels)
+    }
+
     @Test func aFailedReplacementLeavesWhatItWouldReplaceAndNothingBeside() throws {
         let folder = try TemporaryFolder.current.url
         let occupied = folder.appending(component: "record")

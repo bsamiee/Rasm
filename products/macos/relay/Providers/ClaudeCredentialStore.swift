@@ -202,7 +202,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     static func withLock<Value: Sendable>(directories: [URL], _ body: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }.map { directory throws(AccountError) in
             try directory.createDirectory()
-            let canonical = try AccountError.catching(directory.canonical()) { (code: Errno) in .file(FileError.system(code, at: directory.filePath)) }
+            let canonical = try AccountError.catching { try directory.canonical() }
             return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in
                 Lockfile(url.filePath, policy: .init(stale: .seconds(60), update: .seconds(5)))
             } + [Lockfile(storageWriteLockfile(in: directory).filePath, policy: .init(stale: .seconds(15)))]
