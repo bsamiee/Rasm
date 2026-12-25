@@ -20,7 +20,7 @@ type Module = { readonly entry: string; readonly label: string; readonly symbol:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeManifest = Schema.decodeEffect(Manifest);
-const refuse = (message: string) => () => new CliError.UserError({ cause: message, userMessage: message });
+const userError = (message: string) => () => new CliError.UserError({ cause: message, userMessage: message });
 const firstLine = (text: string) => /\S.*/v.exec(text)?.[0] ?? '';
 const targets: (value: unknown) => readonly string[] = Match.type<unknown>().pipe(
     Match.when(Predicate.isString, (value) => [value]),
@@ -42,18 +42,18 @@ const subpaths = Effect.fnUntraced(function* (root: string, exports: Schema.Json
     return [...literal, ...matched.flat()];
 });
 
-const describe = (checker: Checker, each: Symbol, target: Symbol) => {
+const describe = (checker: Checker, exported: Symbol, target: Symbol) => {
     const declared = nodes(target);
     return Result.map(
-        Result.fromNullishOr(declared[0]?.getSourceFile(), () => each.name),
+        Result.fromNullishOr(declared[0]?.getSourceFile(), () => exported.name),
         (file) => {
             const isLocal = (node: (typeof declared)[number]) => node.getSourceFile() === file;
             const local = declared.filter(isLocal);
-            const statements = [...local, ...nodes(each).filter(isLocal)].map((node) => (isVariableDeclaration(node) ? node.parent.parent : node));
+            const statements = [...local, ...nodes(exported).filter(isLocal)].map((node) => (isVariableDeclaration(node) ? node.parent.parent : node));
             const [start, end] = statements.reduce<readonly [number, number]>(([left, right], node) => [Math.min(left, node.getStart(file, true)), Math.max(right, node.getEnd())], [Infinity, -Infinity]);
             const span = [start, end].map((position) => file.getLineAndCharacterOfPosition(position).line + 1).join('-');
             const kinds = Array.dedupe(local.map(({ kind }) => SyntaxKind[kind])).join('+');
-            return [each.name, kinds, `${relative(process.cwd(), file.fileName)}:${span}`, firstLine(each.getDocumentationComment(checker)) || firstLine(target.getDocumentationComment(checker))].join('\t');
+            return [exported.name, kinds, `${relative(process.cwd(), file.fileName)}:${span}`, firstLine(exported.getDocumentationComment(checker)) || firstLine(target.getDocumentationComment(checker))].join('\t');
         },
     );
 };
@@ -63,9 +63,9 @@ const inspect = (checker: Checker, { entry, label, symbol }: Module) => {
         .getExports()
         .values()
         .filter(({ name }) => name === 'export=');
-    const members = [...checker.getExportsOfModule(symbol), ...assigned].map((each) => ({ each, target: (each.flags & SymbolFlags.Alias) === 0 ? each : checker.getAliasedSymbol(each) }));
-    const [modules, values] = Array.partition(members, ({ each, target }) => (target.declarations[0]?.kind === SyntaxKind.SourceFile ? Result.succeed<Module>({ entry, label: `${label}.${each.name}`, symbol: target }) : Result.fail({ each, target })));
-    const [rows, unresolved] = Array.partition(values, ({ each, target }) => describe(checker, each, target));
+    const members = [...checker.getExportsOfModule(symbol), ...assigned].map((exported) => ({ exported, target: (exported.flags & SymbolFlags.Alias) === 0 ? exported : checker.getAliasedSymbol(exported) }));
+    const [modules, values] = Array.partition(members, ({ exported, target }) => (target.declarations[0]?.kind === SyntaxKind.SourceFile ? Result.succeed<Module>({ entry, label: `${label}.${exported.name}`, symbol: target }) : Result.fail({ exported, target })));
+    const [rows, unresolved] = Array.partition(values, ({ exported, target }) => describe(checker, exported, target));
     const first = nodes(symbol)[0]?.getSourceFile().statements[0];
     const isOverview = first !== undefined && (isImportDeclaration(first) || isExportDeclaration(first) || (first.jsDoc?.length ?? 0) > 1);
     const summary = isOverview ? firstLine(first.jsDoc?.[0]?.comment.map(({ text }) => text).join('') ?? '') : '';
@@ -93,7 +93,7 @@ const command = Command.make(
         const { options } = api.parseCommandLine(['--module', 'nodenext', '--allowJs', '--skipLibCheck', '--types', '']);
         const resolver = yield* Effect.acquireDisposable(Effect.sync(() => api.createModuleResolver(options)));
         const locate = (entry: string) => resolver.resolveModuleName(entry, project, type === 'module' ? ModuleKind.ESNext : ModuleKind.CommonJS).resolvedModule;
-        const { name, version } = yield* Effect.fromNullishOr(locate(specifier)?.packageId).pipe(Effect.mapError(refuse(`${specifier} does not resolve from ${project}`)));
+        const { name, version } = yield* Effect.fromNullishOr(locate(specifier)?.packageId).pipe(Effect.mapError(userError(`${specifier} does not resolve from ${project}`)));
         const manifest = findPackageJSON(name, pathToFileURL(join(project, 'package.json')));
         const listed = name === specifier && manifest !== undefined ? yield* Effect.flatMap(read(manifest), ({ exports = null }) => subpaths(dirname(manifest), exports)) : [];
         const entries = Array.dedupeWith(
@@ -108,11 +108,11 @@ const command = Command.make(
                 .flatMap(({ entry }, index) => Array.fromNullishOr(modules[index]).map((symbol) => ({ entry, label: entry, symbol })))
                 .reduce(collect(checker), Array.empty<Group>())
                 .filter(({ rows }) => Array.isReadonlyArrayNonEmpty(rows));
-        }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, refuse(`${specifier} exports nothing`)));
+        }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, userError(`${specifier} exports nothing`)));
         const folder = join(tmpdir(), 'exports', `${name}@${version}`);
         yield* Effect.forEach(groups, ({ label, rows }) => Effect.andThen(fs.makeDirectory(dirname(join(folder, label)), { recursive: true }), fs.writeFileString(join(folder, `${label}.tsv`), `${rows.join('\n')}\n`)), { discard: true });
         const count = (counted: readonly Group[]) => Number.sumAll(counted.map(({ rows }) => rows.length));
-        const { [specifier]: own = [], ...others } = Array.groupBy(groups, Struct.get('entry'));
+        const { [specifier]: requestedGroups = [], ...others } = Array.groupBy(groups, Struct.get('entry'));
         const unresolved = groups.flatMap(Struct.get('unresolved'));
         yield* Console.log(
             [
@@ -120,10 +120,10 @@ const command = Command.make(
                 `folder: ${folder}`,
                 `members: ${count(groups)}`,
                 ...(Array.isReadonlyArrayEmpty(unresolved) ? [] : [`unresolved: ${unresolved.join(', ')}`]),
-                `groups: ${own.length}`,
-                ...own.map(({ label, rows, summary }) => `    ${[label, rows.length, summary].join('\t')}`),
+                `groups: ${requestedGroups.length}`,
+                ...requestedGroups.map(({ label, rows, summary }) => `    ${[label, rows.length, summary].join('\t')}`),
                 ...(Record.isEmptyReadonlyRecord(others) ? [] : [`entries: ${Record.size(others)}`]),
-                ...Record.toEntries(others).map(([entry, owned]) => `    ${[entry, owned.length, count(owned)].join('\t')}`),
+                ...Record.toEntries(others).map(([entry, entryGroups]) => `    ${[entry, entryGroups.length, count(entryGroups)].join('\t')}`),
             ].join('\n'),
         );
     }, Effect.scoped),
