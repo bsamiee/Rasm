@@ -33,9 +33,9 @@ stdenvNoCC.mkDerivation {
     expose('harfbuzz.symbols', [...Symbols.face, ...Symbols.font]);
     expose('harfbuzz-subset.symbols', Symbols.subset);
 
-    const enumerate = ([name, [header, prefix]]) => {
+    const enumerate = ([name, [header, prefix, read = 'toString']]) => {
         const rows = readFileSync('harfbuzz/src/' + header, 'utf8').matchAll(new RegExp('^\\s*' + prefix + '(\\w+)\\s*(?:=\\s*(?:HB_TAG \\((.+?)\\)|(\\w+?)u?\\b))?', 'gm'));
-        const entries = [...rows].map(([, key, tag, value], index) => [key, tag === undefined ? Number(value ?? index) : tag.replaceAll(/\W/g, "")]);
+        const entries = [...rows].map(([, key, tag, value], index) => [key, tag === undefined ? Number(value ?? index) : Buffer.from(tag.replaceAll(/\W/g, ""))[read]()]);
         return 'export const ' + name + ' = ' + JSON.stringify(Object.fromEntries(entries)) + ' as const;\nexport type ' + name + ' = ValueOf<typeof ' + name + '>;\n';
     };
     appendFileSync('src/types.ts', Object.entries(${
@@ -44,6 +44,10 @@ stdenvNoCC.mkDerivation {
           "hb-ot-layout.h"
           "HB_OT_LAYOUT_BASELINE_TAG_"
         ];
+        GlyphClass = [
+          "hb-ot-layout.h"
+          "HB_OT_LAYOUT_GLYPH_CLASS_"
+        ];
         MathConstant = [
           "hb-ot-math.h"
           "HB_OT_MATH_CONSTANT_"
@@ -51,6 +55,15 @@ stdenvNoCC.mkDerivation {
         MathKern = [
           "hb-ot-math.h"
           "HB_OT_MATH_KERN_"
+        ];
+        MemoryMode = [
+          "hb-blob.h"
+          "HB_MEMORY_MODE_"
+        ];
+        MetricsTag = [
+          "hb-ot-metrics.h"
+          "HB_OT_METRICS_TAG_"
+          "readUInt32BE"
         ];
         StyleTag = [
           "hb-style.h"
@@ -66,6 +79,9 @@ stdenvNoCC.mkDerivation {
         ];
       }
     }).map(enumerate).join('\n'));
+    writeFileSync('src/helpers.ts', "import createHarfBuzz from './harfbuzz.js';\n" + readFileSync('src/helpers.ts', 'utf8') + 'init(await createHarfBuzz());\n');
+    writeFileSync('src/index.ts', readFileSync('src/index.ts', 'utf8').replaceAll(/^(?:import|init).*$/gm, "") + "export { GlyphClass, MetricsTag } from './types';\n");
+    writeFileSync('tsdown.config.ts', readFileSync('tsdown.config.ts', 'utf8').replace('dts: true', "dts: { generator: 'tsgo', tsgo: { moduleUrl: import.meta.resolve('@typescript/native') } }"));
     EOF
     export EM_CACHE=$NIX_BUILD_TOP/emscripten
     cp -r --no-preserve=mode ${emscripten}/share/emscripten/cache "$EM_CACHE"
@@ -76,7 +92,7 @@ stdenvNoCC.mkDerivation {
     "-f"
     (builtins.toFile "subset.mk" ''
       HARFBUZZ_SUBSET_CXXFLAGS += -DHB_EXPERIMENTAL_API
-      HARFBUZZ_SUBSET_LDFLAGS := $(patsubst INITIAL_MEMORY=%,ALLOW_MEMORY_GROWTH,$(HARFBUZZ_SUBSET_LDFLAGS)) -s PURE_WASI
+      HARFBUZZ_SUBSET_LDFLAGS := $(patsubst INITIAL_MEMORY=%,ALLOW_MEMORY_GROWTH,$(HARFBUZZ_SUBSET_LDFLAGS)) -s ALLOW_TABLE_GROWTH -s PURE_WASI
     '')
   ];
   buildFlags = [
@@ -90,6 +106,8 @@ stdenvNoCC.mkDerivation {
     mkdir "$out"
     cp -r package.json src tsconfig.json tsdown.config.ts "$out"
     cp -r dist "$out/engine"
+    printf '%s\n' "import source subsetModule from './harfbuzz-subset.wasm';" 'export { subsetModule };' >"$out/engine/harfbuzz-subset.mjs"
+    printf '%s\n' 'export declare const subsetModule: WebAssembly.Module;' >"$out/engine/harfbuzz-subset.d.mts"
     runHook postInstall
   '';
 }

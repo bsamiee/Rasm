@@ -9,14 +9,11 @@
     ],
     "type": "module",
     "sideEffects": [
-        "./engine/index.mjs"
+        "./engine/helpers.mjs"
     ],
     "imports": {
         "#/*": "./*.ts",
-        "#/engine/*": {
-            "types": "./engine/*.d.mts",
-            "default": "./engine/*.mjs"
-        }
+        "#/engine/*": "./engine/*.mjs"
     },
     "exports": {
         ".": {
@@ -28,14 +25,51 @@
             "default": "./engine/*.mjs"
         },
         "./engine/*.wasm": "./engine/*.wasm",
+        "./blob": {
+            "types": "./engine/blob.d.mts",
+            "default": "./engine/blob.mjs"
+        },
+        "./buffer": {
+            "types": "./engine/buffer.d.mts",
+            "default": "./engine/buffer.mjs"
+        },
+        "./draw-funcs": {
+            "types": "./engine/draw-funcs.d.mts",
+            "default": "./engine/draw-funcs.mjs"
+        },
         "./face": "./face.ts",
+        "./feature": {
+            "types": "./engine/feature.d.mts",
+            "default": "./engine/feature.mjs"
+        },
         "./font": "./font.ts",
+        "./font-funcs": {
+            "types": "./engine/font-funcs.d.mts",
+            "default": "./engine/font-funcs.mjs"
+        },
+        "./paint-funcs": {
+            "types": "./engine/paint-funcs.d.mts",
+            "default": "./engine/paint-funcs.mjs"
+        },
+        "./shape": {
+            "types": "./engine/shape.d.mts",
+            "default": "./engine/shape.mjs"
+        },
         "./subsetter": "./subsetter.ts",
+        "./types": {
+            "types": "./engine/types.d.mts",
+            "default": "./engine/types.mjs"
+        },
+        "./variation": {
+            "types": "./engine/variation.d.mts",
+            "default": "./engine/variation.mjs"
+        },
         "./package.json": "./package.json"
     },
     "devDependencies": {
         "@types/emscripten": "catalog:",
         "@types/node": "catalog:",
+        "@typescript/native": "catalog:",
         "effect": "catalog:",
         "tsdown": "catalog:",
         "typescript": "catalog:"

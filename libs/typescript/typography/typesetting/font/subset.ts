@@ -71,13 +71,13 @@ const FontSubset = Effect.gen(function* () {
                     Record.toEntries(plan.axes),
                     ([tag, axis]) =>
                         Effect.filterOrFail(
-                            Effect.sync(() => Match.valueTags(axis, { Pinned: ({ value }) => input.pinAxisLocation(source, tag, value), Range: (range) => input.setAxisRange(source, tag, Option.getOrUndefined(range.min), Option.getOrUndefined(range.max), Option.getOrUndefined(range.default)) })),
+                            Effect.sync(() => Match.valueTags(axis, { Pinned: ({ value }) => input.pinAxisLocation(source, tag, value), Range: (range) => input.setAxisRange(source, tag, Record.map(Struct.pick(range, ['min', 'default', 'max']), Option.getOrUndefined)) })),
                             Function.identity,
                             () => TypographyError.of({ _tag: 'Unsupported' }, `${String.trimEnd(tag)} axis of ${subject}`),
                         ),
                     { discard: true },
                 );
-                return yield* Effect.fromOption(Option.fromUndefinedOr(subsetter.subset(source, input)), () => TypographyError.of({ _tag: 'Unsupported' }, subject));
+                return yield* Effect.fromOption(Option.fromUndefinedOr(source.subset(input)), () => TypographyError.of({ _tag: 'Unsupported' }, subject));
             }),
         );
         return yield* Effect.try({ try: () => CONTAINERS[plan.container](sfnt, codec), catch: TypographyError.from({ _tag: 'Unsupported' }, `${plan.container} encoding of ${subject}`) });

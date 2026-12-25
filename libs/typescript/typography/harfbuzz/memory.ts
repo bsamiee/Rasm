@@ -1,4 +1,4 @@
-import { Array, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Predicate, Schema } from 'effect';
 import { Symbols } from '#/symbols';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,7 +10,7 @@ class Memory<const Name extends string> {
     readonly #memory: WebAssembly.Memory;
 
     constructor(exports: object, names: readonly Name[]) {
-        this.calls = Record.map(Struct.Record([...Symbols.memory, ...names], exports), (held, name) => decodeCall(Reflect.get(held, name)));
+        this.calls = Schema.decodeUnknownSync(Schema.Record(Schema.Literals([...Symbols.memory, ...names]), Call))(exports);
         this.#memory = decodeExports(exports).memory;
     }
 
@@ -23,11 +23,21 @@ class Memory<const Name extends string> {
         return this.#memory.buffer;
     }
 
+    write(data: Uint8Array): number {
+        const pointer = this.calls.malloc(data.byteLength);
+        new Uint8Array(this.buffer, pointer, data.byteLength).set(data);
+        return pointer;
+    }
+
     words<A>(count: number, use: (pointer: number, view: () => DataView) => A): A {
         const pointer = this.calls.malloc(count * 4);
         const result = use(pointer, () => new DataView(this.buffer, pointer, count * 4));
         this.calls.free(pointer);
         return result;
+    }
+
+    outputs<A>(call: typeof Call.Type, args: readonly number[], count: number, read: (held: ArrayBuffer) => A): A | undefined {
+        return this.words(count, (pointer) => (call(...args, ...Array.makeBy(count, (index) => pointer + index * 4)) === 0 ? undefined : read(this.buffer.slice(pointer, pointer + count * 4))));
     }
 
     rows(call: typeof Call.Type, args: readonly number[], { width = 1, rest = [] }: { readonly width?: number; readonly rest?: readonly number[] } = {}): number[][] {
@@ -56,8 +66,6 @@ class Memory<const Name extends string> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeCall = Schema.decodeUnknownSync(Call);
 
 const decodeExports = Schema.decodeUnknownSync(Schema.Struct({ memory: Schema.instanceOf(WebAssembly.Memory) }));
 
