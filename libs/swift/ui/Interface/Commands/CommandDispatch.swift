@@ -15,6 +15,7 @@ private struct CommandContribution: Equatable {
     let scopeDepth: Int?
     let title: LocalizedStringResource
     let commands: [Command]
+    weak var actions: CommandSectionActions?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.center === rhs.center && lhs.source == rhs.source && lhs.overlayID == rhs.overlayID && lhs.scopeDepth == rhs.scopeDepth && lhs.title == rhs.title
@@ -224,7 +225,7 @@ enum WindowCommandAdmission: Equatable {
             case nil: break
             }
         case .some(.success), nil: break
-        case .some(.failure(let error)): onFailure?(error)
+        case .some(.failure(let error)): (registrations[key.source]?.actions?.reportFailure ?? onFailure)?(error)
         }
     }
 }
@@ -273,17 +274,13 @@ enum WindowCommandAdmission: Equatable {
     @ObservationIgnored private var monitor: EventMonitor?
     @ObservationIgnored private var observation: WindowObservation?
     @ObservationIgnored private var responderObservation: NSKeyValueObservation?
-    @ObservationIgnored private var touches: TouchObservation?
-    private let focusInput: FocusModalityTracker
     @ObservationIgnored private var keys = PhysicalKeys()
     @ObservationIgnored private var consumedKeys: Set<UInt16> = []
 
     private init(window: NSWindow) {
         self.window = window
-        focusInput = .for(window)
         self.observedResponder = FocusRestoreStack.unwrapResponder(window.firstResponder)
         monitor = EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in self?.handle(event) == true ? nil : event }
-        touches = TouchObservation(in: window) { [weak self] location in self?.selectScope(at: location) }
         observation = WindowObservation(for: window) { [weak self] event, _ in self?.handleWindowEvent(event) }
         responderObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.followResponder() } }
     }
@@ -337,7 +334,6 @@ enum WindowCommandAdmission: Equatable {
         window = nil
         observation = nil
         responderObservation = nil
-        touches = nil
         pointerSelection = nil
         monitor.take()?.cancel()
         reset()
@@ -436,16 +432,14 @@ enum WindowCommandAdmission: Equatable {
 
     // --- [INPUT]
 
-    private func selectScope(at location: CGPoint) {
-        pointerSelection = owner(at: CGRect(origin: location, size: .zero), among: eligibleCenters).map { .scope(ObjectIdentifier($0)) } ?? .outsideScopes
-        reconcile()
-    }
-
     private func handle(_ event: NSEvent) -> Bool {
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             switch window {
-            case let window? where event.window === window: selectScope(at: event.locationInWindow)
+            case let window? where event.window === window:
+                let location = CGRect(origin: event.locationInWindow, size: .zero)
+                pointerSelection = owner(at: location, among: eligibleCenters).map { .scope(ObjectIdentifier($0)) } ?? .outsideScopes
+                reconcile()
             default: break
             }
             return false
@@ -474,7 +468,7 @@ enum WindowCommandAdmission: Equatable {
     private func routeKeyboard(_ event: NSEvent, in window: NSWindow, centers: [CommandCenter]) -> Bool {
         switch event.type {
         case .keyDown:
-            focusInput.recordKeyboardInput(event)
+            FocusModalityTracker.for(window).recordKeyboardInput(event)
             return handleKeyDown(event, in: window, centers: centers)
         case .keyUp:
             _ = keys.updateModifiers(event)
@@ -640,8 +634,12 @@ private struct WindowCommandScopeProbe: NSViewRepresentable {
 
 @MainActor private final class CommandSectionActions {
     private var actions: [CommandID: @MainActor @Sendable () async throws(any Error) -> Void] = [:]
+    private(set) var reportFailure: (@MainActor (any Error) -> Void)?
 
-    func update(_ commands: [Command]) { actions = Dictionary(commands.lazy.map { ($0.id, $0.action) }, uniquingKeysWith: { _, latest in latest }) }
+    func update(_ commands: [Command], reportFailure: (@MainActor (any Error) -> Void)?) {
+        actions = Dictionary(commands.lazy.map { ($0.id, $0.action) }, uniquingKeysWith: { _, latest in latest })
+        self.reportFailure = reportFailure
+    }
 
     func perform(_ id: CommandID) async throws(any Error) {
         switch actions[id] {
@@ -659,11 +657,12 @@ private struct CommandSection: ViewModifier {
     @Environment(OverlayController.self) private var overlays: OverlayController?
     @Environment(\.overlayPresentation) private var overlayPresentation
     @Environment(\.commandScopeDepth) private var scopeDepth
+    @Environment(\.reportActionFailure) private var reportActionFailure
     @State private var registered: CommandContribution?
     @State private var actions = CommandSectionActions()
 
     func body(content: Content) -> some View {
-        actions.update(commands)
+        actions.update(commands, reportFailure: reportActionFailure)
         let forwarded = commands.map { command in
             let id = command.id
             return command.replacingAction { [weak actions] () async throws(any Error) in
@@ -673,7 +672,8 @@ private struct CommandSection: ViewModifier {
                 }
             }
         }
-        let contribution = CommandContribution(center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title, commands: forwarded)
+        let contribution = CommandContribution(
+            center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title, commands: forwarded, actions: actions)
         return content.onAppear { install(contribution) }.onChange(of: contribution) { _, current in
             switch registered {
             case .some: install(current)

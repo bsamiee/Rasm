@@ -293,6 +293,7 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
 
     @Environment(\.actionTriggerCenter) private var triggerCenter
     @Environment(\.actionPresentation) private var presentation
+    @Environment(\.reportActionFailure) private var reportActionFailure
     @Environment(\.configuredTheme.spacing) private var spacing
     @Environment(\.isEnabled) private var isEnabled
     @State private var runner = AsyncActionRunner<Failure>()
@@ -347,13 +348,13 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
             warns ? Image(systemName: "exclamationmark.triangle").accessibilityHidden(true) : nil
             label
         }
-        let start: @MainActor () -> Bool = { [weak runner, isEnabled, concurrency, action, onFailure] in
+        let start: @MainActor () -> Bool = { [weak runner, isEnabled, concurrency, action, onFailure, reportActionFailure] in
             runner?.start(isEnabled: isEnabled, policy: concurrency, action: action) { outcome in
                 switch outcome {
                 case .some(.success), nil: break
                 case .some(.failure(let failure)):
                     AccessibilityNotification.Announcement(AttributedString(failure.localizedDescription, attributes: AttributeContainer.accessibilitySpeechAnnouncementPriority(.high))).post()
-                    onFailure?(failure)
+                    (onFailure ?? reportActionFailure)?(failure)
                 }
             } ?? false
         }
@@ -458,6 +459,7 @@ extension EnvironmentValues {
     @Entry public var actionStatusMessage: String?
     @Entry public var actionPresentation: ActionPresentation = .standard
     @Entry public var actionTriggerCenter: ActionTriggerCenter?
+    @Entry var reportActionFailure: (@MainActor (any Error) -> Void)?
 
     public var buttonMetrics: ButtonMetrics {
         let spacing = configuredTheme.spacing
@@ -479,6 +481,8 @@ extension View {
     public func actionPresentation(_ presentation: ActionPresentation) -> some View { environment(\.actionPresentation, presentation) }
 
     public func actionTriggerCenter(_ center: ActionTriggerCenter) -> some View { environment(\.actionTriggerCenter, center) }
+
+    public func onActionFailure(perform report: @escaping @MainActor (any Error) -> Void) -> some View { environment(\.reportActionFailure, report) }
 }
 
 extension ButtonStyle where Self == SurfaceButtonStyle {

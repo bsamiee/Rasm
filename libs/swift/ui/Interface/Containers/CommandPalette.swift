@@ -14,7 +14,6 @@ public import SwiftUI
     public var maxHeight: CGFloat? = nil
     public var recentLimit: Int = 12
     public var recentStorageKey: String? = nil
-    public var onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
 }
 
 public struct PanelSections<Primary: View, Results: View>: View {
@@ -54,6 +53,7 @@ private struct WindowCommandPalette: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.windowObserver) private var windowObserver
     @Environment(\.commandPaletteConfiguration) private var configuration
+    @Environment(\.reportActionFailure) private var reportActionFailure
     @State private var dispatch = CommandDispatch()
 
     func body(content: Content) -> some View {
@@ -65,7 +65,12 @@ private struct WindowCommandPalette: ViewModifier {
             palette.transition = { AnyTransition(ScaleTransition(scale, anchor: .top).combined(with: .opacity)) }
         }
 
-        content.commands(LocalizedStringResource("Commands", bundle: .module)) {
+        center.onFailure =
+            reportActionFailure ?? { [weak overlays] error in
+                overlays?.presentHUD(LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle", tone: .destructive)
+            }
+
+        return content.commands(LocalizedStringResource("Commands", bundle: .module)) {
             Command(.palette, LocalizedStringResource("Command Palette", bundle: .module), systemImage: "command", shortcut: configuration.shortcut, isEnabled: isAttached, recordsRecent: false) {
                 [weak center, weak overlays, configuration] in
                 let chosen: CommandID? = await overlays?.present(palette) { choose in
@@ -79,11 +84,6 @@ private struct WindowCommandPalette: ViewModifier {
         }.environment(\.commandCenter, center).onChange(of: windowObserver.map(ObjectIdentifier.init), initial: true) { dispatch.attach(to: windowObserver?.window, center: center) }.onChange(
             of: installation, initial: true
         ) { [overlays] in
-            center.onFailure =
-                configuration.onFailure ?? { [weak overlays] error in
-                    overlays?.presentHUD(
-                        LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle", tone: .destructive)
-                }
             center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage)
             center.rebuild()
         }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
