@@ -58,23 +58,27 @@ const findNearestId = (node: HTMLElement): Option.Option<string> =>
             ),
     });
 
-const Track = Mount.makeStream('CarouselTrack', { args: { current: Schema.String, ids: Schema.Array(Schema.String) } }, (node: HTMLElement, _, changes) => {
+const Track = Mount.makeStream('CarouselTrack', { args: { current: Schema.String, ids: Schema.Array(Schema.String) } }, (node: HTMLElement, initial, changes) => {
     const requestedId = MutableRef.make(Option.none<string>());
     const scrollToSlide = (id: string, behavior: ScrollBehavior): boolean => {
         const offset = Option.match(Option.fromNullOr(node.querySelector(`[${slideId}="${CSS.escape(id)}"]`)), { onNone: () => 0, onSome: (slide) => measureOffset(node, slide) });
         node.scrollTo({ left: node.scrollLeft + offset, behavior });
         return offset !== 0;
     };
+    scrollToSlide(initial.current, 'instant');
     return Stream.mergeAll(
         [
             changes.pipe(
+                Stream.prepend([initial]),
+                Stream.changes,
                 Stream.zipWithPrevious,
-                Stream.tap(([previous, { current, ids }]) =>
-                    Effect.sync(() => {
-                        const hasSameSlides = Option.exists(previous, (args) => Equal.equals(args.ids, ids));
-                        MutableRef.set(requestedId, scrollToSlide(current, hasSameSlides ? 'auto' : 'instant') ? Option.some(current) : Option.none());
-                    }),
+                Stream.filterMap(([previous, args]) =>
+                    Result.fromOption(
+                        Option.map(previous, ({ ids }) => ({ ...args, hasSameSlides: Equal.equals(ids, args.ids) })),
+                        Function.constVoid,
+                    ),
                 ),
+                Stream.tap(({ current, hasSameSlides }) => Effect.sync(() => MutableRef.set(requestedId, scrollToSlide(current, hasSameSlides ? 'auto' : 'instant') ? Option.some(current) : Option.none()))),
                 Stream.drain,
             ),
             ...(['pointerdown', 'wheel', 'keydown'] as const).map((type) =>

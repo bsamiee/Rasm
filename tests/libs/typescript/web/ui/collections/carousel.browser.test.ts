@@ -63,6 +63,16 @@ it.live(
 );
 
 it.live(
+    'turns by an arrow key pressed the moment it opens',
+    Effect.fnUntraced(function* () {
+        const { viewport, showsSlides } = yield* open(CarouselCases.pages);
+        viewport.focus();
+        yield* Effect.promise(() => userEvent.keyboard('{ArrowRight}'));
+        yield* showsSlides('Two', 'Three');
+    }),
+);
+
+it.live(
     'keeps the slide a person was at when the slides change their order',
     Effect.fnUntraced(function* () {
         const { showsSlides, press } = yield* open(CarouselCases.english);
