@@ -74,18 +74,8 @@ BenchmarkCase("find-nearest", "scattered", 100_000, "rectangles", moves: [.instr
 ## [06]-[SUITES]
 
 Each case group names the production change that turns it red and the metric that change moves first:
-- `Appearance` `PerceptualColor.gamutMapped`: `Gamut.maximumChroma(lightness:hue:)` taking more steps, or `gamutMapped` dropping its in-gamut return (`instructions`)
-- `Appearance` `PerceptualColor.encoded`: `Gamut.encode` applies its transfer per scalar in place of per `SIMD3` (`instructions`)
-- `Appearance` `PerceptualColor.mixed`: `PerceptualColor.mixed` computes `.oklab` twice per operand (`instructions`)
-- `Appearance` `PerceptualColor.deltaE`: `deltaE2000` computes `cieLab` per term in place of once per color (`instructions`)
-- `Appearance` `PerceptualColor.contrast`: `Contrast.Evaluation` rebuilds its backdrop arrays or readings per surface (`alloc_count`)
-- `Appearance` `ViewingConditions.correlates`: `correlates(of:model:)` building a `Response` per call (`instructions`)
-- `Appearance` `ViewingConditions.color`: `color(_:_:_:model:)` building a `Response` or inverting `cat16` per call (`instructions`)
-- `Appearance` `ColorDeficiency.simulate`: `ColorDeficiency.Cone.projected` builds its projections per call in place of the static table (`alloc_count`)
-- `Appearance` `ColorDeficiency.daltonize`: `daltonize` simulates twice before redistributing (`instructions`)
-- `Appearance` `PerceptualColor.isConfusable`: `isConfusable` builds the dichromacy list per call or tests every deficiency (`alloc_count`)
-- `Appearance` `SolvedColorScheme.init`: `corrected(_:)` rebuilding the scheme per bisection probe (`instructions`)
-- `Appearance` `PerceptualColor.tones`: `tones` finding the cusp per tone, or more `Contrast.Evaluation` samples (`instructions`)
+- `Appearance` `map-gamut`: `Gamut.maximumChroma(lightness:hue:)` takes more steps, or `gamutMapped` drops its in-gamut return (`instructions`)
+- `Appearance` `solve-scheme`: `corrected(_:)` rebuilds the scheme per bisection probe (`instructions`)
 - `ConcurrencyRPC` `Broadcast.yield`: `Broadcast.yield` copies its continuations into a new array per message (`alloc_count`)
 - `ConcurrencyRPC` `JSONRPCError.encode`: `EncodedError.encode` bridges errors conforming to `DomainError` through `NSError` (`alloc_count`)
 - `ConcurrencyRPC` `JSONRPCError.init(classifying:)`: `JSONRPCError.init(classifying:)` tests its casts before the cheap cases (`instructions`)
