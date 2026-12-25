@@ -337,16 +337,26 @@ layer(Registries.layer)('Registries', (server) => {
         );
 
         methods.effect(
-            'registers a Protobuf file by itself, then the message that imports it',
+            'registers a Protobuf file by itself, then exchanges a message that imports it',
             Effect.fnUntraced(function* () {
-                const { register, call } = yield* SchemaRegistry;
-                const kind = protoFile({ name: 'kind.proto', enumType: [{ name: 'Kind', value: [{ name: 'KIND_NONE', number: 0 }] }] }).file;
-                const parcel = protoFile({ name: 'parcel.proto', dependency: ['kind.proto'], messageType: [{ name: 'Parcel', field: [{ name: 'kind', number: 1, label: FieldDescriptorProto_Label.OPTIONAL, type: FieldDescriptorProto_Type.ENUM, typeName: '.audit.Kind' }] }] }, kind).message('Parcel');
+                const { register } = yield* SchemaRegistry;
+                const kind = protoFile({
+                    name: 'kind.proto',
+                    enumType: [
+                        {
+                            name: 'Kind',
+                            value: [
+                                { name: 'KIND_NONE', number: 0 },
+                                { name: 'KIND_BOX', number: 1 },
+                            ],
+                        },
+                    ],
+                }).file;
+                const parcel = protoFile({ name: 'parcel.proto', dependency: ['kind.proto'], messageType: [{ name: 'Parcel', field: [{ name: 'kind', jsonName: 'kind', number: 1, label: FieldDescriptorProto_Label.OPTIONAL, type: FieldDescriptorProto_Type.ENUM, typeName: '.audit.Kind' }] }] }, kind).message('Parcel');
                 const format = new ProtobufSchemaFormat(parcel, { references: [{ name: 'kind.proto', subject: 'kind-value', version: 1 }] });
                 assert.strictEqual((yield* Effect.flip(register('parcel-value', format))).reason._tag, 'InvalidSchema');
                 yield* register('kind-value', { info: ProtobufSchemaFormat.info(kind) });
-                yield* register('parcel-value', format);
-                assert.deepStrictEqual(yield* call('parcel-value', (client, subject) => client.getAllVersions(subject)), [1]);
+                yield* exchange(format, 'parcel', fromJson(parcel, { kind: 'KIND_BOX' }));
             }),
         );
 
