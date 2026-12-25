@@ -141,15 +141,19 @@ it('lays a deferred overlay out unseen and inert until revealed', async ({ page 
     expect(states).toStrictEqual({ deferred: { inert: true, laidOut: true, seen: false }, revealed: { inert: false, laidOut: true, seen: true } });
 });
 
-it('refuses to reveal an overlay removed from its page', async ({ page }) => {
-    const revealed = await page.evaluate((options) => {
-        const { ExtensionOverlay, Option } = globalThis.window.modules;
-        const overlay = Option.getOrThrow(ExtensionOverlay.open(options));
-        document.querySelector(options.tag)?.remove();
-        return overlay.reveal();
-    }, OPTIONS);
+it.for(['removed by its page', 'closed before it was shown'] as const)('refuses to reveal an overlay %s', async (ending, { page }) => {
+    const refused = await page.evaluate(
+        ({ options, ended }) => {
+            const { ExtensionOverlay, Option } = globalThis.window.modules;
+            const overlay = Option.getOrThrow(ExtensionOverlay.open({ ...options, deferred: true }));
+            const endings = { 'removed by its page': () => document.querySelector(options.tag)?.remove(), 'closed before it was shown': () => overlay.close() };
+            endings[ended]();
+            return { revealed: overlay.reveal(), seen: overlay.popover.checkVisibility({ opacityProperty: true }) };
+        },
+        { options: OPTIONS, ended: ending },
+    );
 
-    expect(revealed).toBe(false);
+    expect(refused).toStrictEqual({ revealed: false, seen: false });
 });
 
 it('lets styles of its caller win over its reset in the order the caller gives their layers, and replaces them', async ({ page }) => {

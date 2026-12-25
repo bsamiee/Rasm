@@ -186,8 +186,9 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
     }
 
     reveal(): boolean {
-        this.popover.inert = false;
-        return this.popover.isConnected && this.popover.togglePopover(true);
+        const isOpen = this.popover.matches(':popover-open');
+        this.popover.inert &&= !isOpen;
+        return isOpen;
     }
 
     close(): void {
