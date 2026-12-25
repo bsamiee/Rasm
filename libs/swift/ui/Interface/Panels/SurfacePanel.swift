@@ -49,6 +49,7 @@ public import SwiftUI
     let transition: SurfaceTransitionConfiguration?
     var effectiveCornerRadii: RectangleCornerRadii?
     var isPinned = false
+    var isWhole = false
 
     var theme: Theme
     var profile: PanelProfile
@@ -102,7 +103,10 @@ private struct SurfacePanelRootView<Content: View>: View {
         let clip = drawsSurface && customGlass == nil ? AnyShape(surfaceOutline) : AnyShape(Rectangle())
         let isPinnable = box.profile.allowsPinning
         let takesKey = box.profile.keyFocus == .whenShown
-        let rooted = WindowRoot(overlays: overlays) { panelContent.environment(\.isOnGlass, isGlass) }.frame(maxHeight: heldHeight, alignment: .top).background {
+        let rooted = WindowRoot(overlays: overlays) {
+            panelContent.environment(\.isOnGlass, isGlass).fixedSize(horizontal: box.isWhole, vertical: box.isWhole).frame(
+                maxWidth: box.isWhole ? .infinity : nil, maxHeight: box.isWhole ? .infinity : nil, alignment: .top)
+        }.frame(maxHeight: heldHeight, alignment: .top).background {
             switch (drawsSurface, customGlass) {
             case (true, let treatment?):
                 let glass = treatment.interactive(chrome.isInteractive == true)
@@ -194,6 +198,7 @@ private struct EditingRegionReader: ViewModifier {
     private var phase: Phase = .hidden
     public private(set) var panelWindow: SurfacePanelWindow?
     private var offscreenFrame: CGRect?
+    @ObservationIgnored private var resizeTarget: CGRect?
     private var glassView: SurfaceGlassView?
     let sleepGate: SurfaceSleepGate
     public private(set) var notchBehavior: NotchBehavior?
@@ -306,7 +311,7 @@ private struct EditingRegionReader: ViewModifier {
         case .hidden, .presented: profile.ignoresMouseEvents
         }
     }
-    public var frame: CGRect? { panelWindow?.frame ?? offscreenFrame }
+    public var frame: CGRect? { resizeTarget ?? panelWindow?.frame ?? offscreenFrame }
 
     package var inheritedScope: WindowScope? {
         get { contentBox.windowScope }
@@ -510,6 +515,12 @@ private struct EditingRegionReader: ViewModifier {
         default: break
         }
         fittedSize = followedSize(within: size)
+        let ideal = hostingView?.intrinsicContentSize
+        let isWhole = source?.fitsContent == true && profile.sizing != .tallest && ideal.map { ideal in ideal.width <= size?.width ?? .infinity && ideal.height <= size?.height ?? .infinity } == true
+        switch contentBox.isWhole {
+        case isWhole: break
+        default: contentBox.isWhole = isWhole
+        }
     }
 
     private func followedSize(within room: CGSize?) -> FittedSize {
@@ -524,7 +535,24 @@ private struct EditingRegionReader: ViewModifier {
 
     private func applyFrame(_ frame: CGRect, to window: SurfacePanelWindow?) {
         switch window {
-        case let window? where frame.isFiniteNonEmpty && window.frame != frame: window.setFrame(frame, display: false)
+        case let window? where frame.isFiniteNonEmpty && (resizeTarget ?? window.frame) != frame:
+            let resizes = isPresented && source?.fitsContent == true && (resizeTarget != nil || window.frame.size != frame.size)
+            let motion = contentBox.panelTheme.motion
+            switch resizes ? motion.animation(motion.panelResize, policy: motionPolicy, fallback: .cut) : nil {
+            case let animation?:
+                resizeTarget = frame
+                NSAnimationContext.animate(animation) {
+                    window.animator().setFrame(frame, display: false)
+                } completion: { [weak self] in
+                    switch self?.resizeTarget {
+                    case frame: self?.resizeTarget = nil
+                    default: break
+                    }
+                }
+            case nil:
+                resizeTarget = nil
+                window.setFrame(frame, display: false)
+            }
         case nil: offscreenFrame = frame.isFiniteNonEmpty ? frame : nil
         default: break
         }
@@ -712,7 +740,7 @@ private struct EditingRegionReader: ViewModifier {
         fittedSize = FittedSize()
         panelWindow?.onLayout = nil
         panelWindow = nil
-        offscreenFrame = nil
+        (offscreenFrame, resizeTarget) = (nil, nil)
         glassView = nil
         hostingView = nil
         dragOverlayView = nil

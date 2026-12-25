@@ -51,6 +51,7 @@ public import SwiftUI
     public var reducedDuration: TimeInterval = 0.14
     public var panelOpenDuration: TimeInterval = 0.18
     public var panelCloseDuration: TimeInterval = 0.14
+    public var panelResize: Timing = .snappy
     public var scaleFadeFactor: CGFloat = 0.96
     public var slideFadeOffset: CGFloat = 16
 
