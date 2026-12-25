@@ -25,54 +25,69 @@ struct SelectionTests {
     @MainActor
     @Test(
         arguments: [
-            ([Click(id: "b"), Click(id: "e", modifiers: .shift)], ["b", "c", "d", "e"], "b"), ([Click(id: "d"), Click(id: "b", modifiers: .shift)], ["b", "c", "d"], "d"),
-            ([Click(id: "b"), Click(id: "d", modifiers: .shift), Click(id: "a", modifiers: .shift)], ["a", "b"], "b"), ([Click(id: "a"), Click(id: "c", modifiers: .command)], ["a", "c"], "c"),
-            ([Click(id: "a"), Click(id: "c", modifiers: .command), Click(id: "e", modifiers: [.shift, .command])], ["a", "c", "d", "e"], "c"),
-            ([Click(id: "a"), Click(id: "c", modifiers: .command), Click(id: "c", modifiers: .command)], ["a"], "a"), ([Click(id: "a"), Click(id: "a", modifiers: .command)], [], nil),
-            ([Click(id: "a"), Click(id: "z")], ["a"], "a")
-        ] as [([Click], Set<String>, String?)]) func clicksSelectWhatFinderSelects(clicks: [Click], selected: Set<String>, anchor: String?)
+            ([("b", [])], 0...Int.max, ["b"], "b"), ([("b", []), ("d", .shift)], 0...Int.max, ["b", "c", "d"], "b"), ([("b", []), ("d", .command)], 0...Int.max, ["b", "d"], "d"),
+            ([("b", []), ("d", .command), ("e", [.shift, .command])], 0...Int.max, ["b", "d", "e"], "d"), ([("b", []), ("d", .command), ("d", .command)], 0...Int.max, ["b"], "b"),
+            ([("b", []), ("b", .command)], 0...Int.max, [], nil), ([("b", []), ("b", .command)], 1...3, ["b"], "b"), ([("d", []), ("a", .shift)], 0...2, ["c", "d"], "d"),
+            ([("b", []), ("e", .shift)], 0...2, ["b", "c"], "b"), ([("a", []), ("c", .command), ("e", .command)], 0...2, ["a", "c"], "c"), ([("b", []), ("d", .shift)], 0...1, ["d"], "d"),
+            ([("b", []), ("d", .command)], 0...1, ["d"], "d"), ([("b", []), ("x", [])], 0...Int.max, ["b"], "b")
+        ] as [([(String, EventModifiers)], ClosedRange<Int>, Set<String>, String?)]) func clicksChooseAsInFinder(
+            clicks: [(String, EventModifiers)], count: ClosedRange<Int>, selected: Set<String>, anchor: String?
+        )
     {
-        let model = SelectionModel<String>()
-        clicks.forEach { click in model.handleClick(on: click.id, in: rows, modifiers: click.modifiers) }
-        expectNoDifference(model.selectedIDs, selected)
-        expectNoDifference(model.anchorID, anchor)
+        var model = SelectionModel<String>(count: count)
+        clicks.forEach { id, modifiers in model.select(id, in: rows, modifiers: modifiers) }
+        expectNoDifference(model.ids, selected)
+        expectNoDifference(model.anchor, anchor)
     }
 
-    @MainActor @Test(arguments: [("d", "a", ["c", "d"]), ("b", "e", ["b", "c"])] as [(String, String, Set<String>)]) func aRangePastTheLimitKeepsTheRowsNextToItsStart(
-        first: String, last: String, selected: Set<String>
-    ) {
-        let model = SelectionModel<String>(selectionLimit: 2)
-        model.handleClick(on: first, in: rows)
-        model.handleClick(on: last, in: rows, modifiers: .shift)
-        expectNoDifference(model.selectedIDs, selected)
-    }
-
-    @MainActor @Test func noClickPassesTheLimitOrEmptiesASelectionThatMustHoldOne() async {
+    @Test func noClickLeavesTheRangeOfASelection() async {
         await propertyCheck(
-            input: Gen.int(in: 0...19).array(of: 1...12), Gen.int(in: 1...4), Gen.bool, Gen.bool,
-            perform: { clicks, limit, takesMany, takesNone in
-                let model = SelectionModel<String>(selectionLimit: limit, allowsMultipleSelection: takesMany, allowsEmptySelection: takesNone)
+            input: Gen.int(in: 0...19).array(of: 1...12), Gen.int(in: 0...1), Gen.int(in: 1...4),
+            perform: { clicks, fewest, most in
+                var model = SelectionModel<String>(count: fewest...most)
                 let modifiers: [EventModifiers] = [[], .shift, .command, [.shift, .command]]
                 let sizes = clicks.map { click in
-                    model.handleClick(on: rows[click % 5], in: rows, modifiers: modifiers[click / 5])
-                    return model.selectedIDs.count
+                    model.select(rows[click % 5], in: rows, modifiers: modifiers[click / 5])
+                    return model.ids.count
                 }
-                expectNoDifference(sizes.filter { size in size > (takesMany ? limit : 1) || size == 0 && !takesNone }, [])
+                expectNoDifference(sizes.filter { !model.count.contains($0) }, [])
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @MainActor @Test(arguments: [(true, SelectionClickDisposition.activate, ["b"]), (false, .ignore, [])] as [(Bool, SelectionClickDisposition, Set<String>)])
-    func aDoubleClickInAWindowBehindOnlyBringsItForward(isActive: Bool, disposition: SelectionClickDisposition, selected: Set<String>) {
-        let model = SelectionModel<String>()
-        expectNoDifference(model.handleClick(on: "b", in: rows, isWindowActive: isActive, clickCount: 2), disposition)
-        expectNoDifference(model.selectedIDs, selected)
+    @Test(arguments: [(0, ["b", "d"], ["a", "b"], ["b"]), (0, ["d"], ["a", "b"], []), (1, ["d"], ["a", "b"], ["a"])] as [(Int, [String], [String], Set<String>)]) func rowsThatAreGoneLeaveTheSelection(
+        fewest: Int, selected: [String], remaining: [String], expected: Set<String>
+    ) {
+        var model = SelectionModel(selected, count: fewest...3)
+        model.keep(only: remaining)
+        expectNoDifference(model.ids, expected)
     }
 
-    @MainActor @Test(arguments: [(true, ["b", "d"], ["a", "b"], ["b"]), (true, ["d"], ["a", "b"], []), (false, ["d"], ["a", "b"], ["a"])] as [(Bool, [String], [String], Set<String>)])
-    func rowsThatAreGoneLeaveTheSelection(takesNone: Bool, selected: [String], remaining: [String], expected: Set<String>) {
-        let model = SelectionModel<String>(selectedIDs: selected, allowsEmptySelection: takesNone)
-        model.reconcile(validIDs: remaining)
-        expectNoDifference(model.selectedIDs, expected)
+    @Test func allIsAsManyAsTheLimitAllows() {
+        var model = SelectionModel<Int>(count: 0...3)
+        model.selectAll(in: Array(1...9))
+        expectNoDifference(model.ids, [1, 2, 3])
+        model.replace(with: [4, 5])
+        expectNoDifference(model.ids, [4, 5])
+        model.clear()
+        expectNoDifference(model.ids, [])
+    }
+
+    // --- [GRID]
+
+    @Test(arguments: [(330, 3, 102, 114), (90, 1, 90, 102), (0, 1, 0, 12)] as [(CGFloat, Int, CGFloat, CGFloat)]) func aGridFitsWholeColumnsIntoItsWidth(
+        width: CGFloat, columns: Int, side: CGFloat, second: CGFloat
+    ) {
+        let grid = GridArrangement(width: width, metrics: GridMetrics(minimumCellWidth: 96, aspectRatio: 1, spacing: 12))
+        expectNoDifference(grid.columns, columns)
+        expectNoDifference(grid.cell.width, side)
+        expectNoDifference(grid.frame(at: columns, layoutDirection: .leftToRight).minY, second)
+    }
+
+    @Test(arguments: [(.leftToRight, [0, 114, 228]), (.rightToLeft, [228, 114, 0])] as [(LayoutDirection, [CGFloat])]) func theFirstTileStandsAtTheLeadingEdge(
+        direction: LayoutDirection, origins: [CGFloat]
+    ) {
+        let grid = GridArrangement(width: 330, metrics: GridMetrics())
+        expectNoDifference((0..<3).map { grid.frame(at: $0, layoutDirection: direction).minX }, origins)
     }
 
     // --- [RECTANGLE]
