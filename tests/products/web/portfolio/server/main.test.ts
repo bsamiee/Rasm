@@ -131,8 +131,9 @@ const walk = Effect.fnUntraced(function* (commands: readonly (typeof Command.Typ
                 const { attempt, keys } = yield* past(library, file, index);
                 const known = Option.filter(Record.get(library.held, file), ({ attempts }) => Record.has(attempts, attempt));
                 const next = Option.map(known, ({ stored, attempts }) => ({ attempts, stored: Option.orElse(stored, () => (attempts[attempt]?.length === keys.length ? Option.some(attempt) : Option.none())) }));
+                const kept = Option.map(next, ({ stored, attempts }) => ({ stored, attempts: Option.match(stored, { onNone: () => attempts, onSome: (only) => Record.filter(attempts, (_, one) => one === only) }) }));
                 assert.strictEqual((yield* complete(ids[file], attempt)).status, Option.match(next, { onNone: () => 409, onSome: ({ stored }) => (Option.isSome(stored) ? 204 : 400) }));
-                return { ...library, held: Option.match(next, { onNone: () => library.held, onSome: (changed) => Record.set(library.held, file, changed) }) };
+                return { ...library, held: Option.match(kept, { onNone: () => library.held, onSome: (changed) => Record.set(library.held, file, changed) }) };
             }),
         Discard: ({ file }) =>
             Effect.fnUntraced(function* (library: Library) {
@@ -195,6 +196,21 @@ const walk = Effect.fnUntraced(function* (commands: readonly (typeof Command.Typ
         }),
     ).pipe(Effect.ensuring(Effect.ignore(empty)));
 });
+
+const released = { shown: '0b0f7a52-6a0e-4b0e-9d59-6f0f3c1f7a11', open: '5d0c1a7e-2f3b-4c11-8a77-3f1f5f9b2c22', leaving: '9e1d2b8f-4a5c-4d22-9b88-4a2a6a0c3d33' } as const;
+const restore = (file: string) =>
+    Effect.sync(() => {
+        using database = new DatabaseSync(file);
+        database.exec(`DROP TABLE IF EXISTS documents;
+DROP TABLE IF EXISTS assets;
+CREATE TABLE "documents" /* {"origin":"documents","generation":0} */ ("state" /* {"origin":"state","generation":0,"digest":"2f291c4451ddf045c11707be4e76acce7fe3e1c4bb1c747873d2f84c04bd5a67"} */ TEXT NOT NULL CHECK ("state" IN ('draft', 'published')),"body" /* {"origin":"body","generation":0,"digest":"3b6976a1196688f809b40df1c8f6923e61ba8289a1ce00e2cb1965596f7485bf"} */ TEXT NOT NULL CHECK (json_valid("body")),"revision" /* {"origin":"revision","generation":0,"digest":"8831876248e7124c65ed059aa7bd9536bbb2fc65dc4ca5289f273b72fbc3b20a"} */ INTEGER NOT NULL DEFAULT 0 CHECK ("revision" BETWEEN -9007199254740991 AND 9007199254740991 AND "revision" >= 0),PRIMARY KEY ("state")) STRICT;
+CREATE TABLE "assets" /* {"origin":"assets","generation":0} */ ("id" /* {"origin":"id","generation":0,"digest":"b97f245654879cf7b0d00d2b2b51afa759281465e96133ca8d751845ab3886b2"} */ TEXT NOT NULL,"body" /* {"origin":"body","generation":0,"digest":"3b6976a1196688f809b40df1c8f6923e61ba8289a1ce00e2cb1965596f7485bf"} */ TEXT NOT NULL CHECK (json_valid("body")),"object_key" /* {"origin":"object_key","generation":0,"digest":"e6d45637b0a959de2600bc363609d446df3da150b5d806bc161d641f921502d8"} */ TEXT AS ("body" ->> '$."objectKey"') VIRTUAL,"removing" /* {"origin":"removing","generation":0,"digest":"c7119b8fffd0e7dfbb13d73c2d774eaf0d93e35f6427b1f47c2ed2a8a3542fe0"} */ INTEGER AS ("body" ->> '$."removing"') VIRTUAL,"uploads" /* {"origin":"uploads","generation":0,"digest":"3578c6db63d6b6e50ed297daa6ba14b7986aa56118936497a14a88830a4339fe"} */ TEXT AS ("body" -> '$."uploads"') VIRTUAL,"available" /* {"origin":"available","generation":0,"digest":"0fa3288cb606edcc553284f3c72604de06427b682499d3c3045d52f2b280c520"} */ INTEGER AS ("object_key" IS NOT NULL AND ("removing" IN (1)) IS NOT TRUE) VIRTUAL NOT NULL,PRIMARY KEY ("id")) STRICT;
+INSERT INTO assets (id, body) VALUES
+('${released.shown}', '{"name":"room.png","size":70,"kind":"image","mime":"image/png","width":1200,"height":1800,"uploads":[{"id":"shown","discard":false,"objects":[{"key":"shown"}]}],"objectKey":"shown"}'),
+('${released.open}', '{"name":"section.png","size":70,"kind":"image","mime":"image/png","width":1600,"height":1000,"renditions":[{"width":320,"size":70,"mime":"image/png"}],"uploads":[{"id":"open","discard":false,"objects":[{"key":"open/320","width":320},{"key":"open"}]}]}'),
+('${released.leaving}', '{"name":"plan.png","size":70,"kind":"image","mime":"image/png","width":1600,"height":1000,"renditions":[{"width":320,"size":70,"mime":"image/png"}],"uploads":[{"id":"leaving","discard":true,"objects":[{"key":"leaving/320","width":320},{"key":"leaving"}]}],"objectKey":"leaving","removing":true}');
+INSERT INTO documents (state, body, revision) VALUES ('published', '{"hero":{"kind":"image","assetId":"${released.shown}","role":"drawing"}}', 4), ('draft', '{"hero":{"kind":"image","assetId":"${released.shown}","role":"drawing"}}', 4);`);
+    });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -332,29 +348,39 @@ it.layer(Layer.merge(layerNodeHttp, layer), { excludeTestServices: true, timeout
         'opens with its published files, its open uploads and a removal that stopped halfway, and finishes both',
         Effect.fnUntraced(function* () {
             const state = yield* folder;
-            const shown = '0b0f7a52-6a0e-4b0e-9d59-6f0f3c1f7a11';
-            const open = '5d0c1a7e-2f3b-4c11-8a77-3f1f5f9b2c22';
-            const leaving = '9e1d2b8f-4a5c-4d22-9b88-4a2a6a0c3d33';
-            yield* Effect.sync(() => {
-                using database = new DatabaseSync(join(state, 'portfolio.sqlite'));
-                database.exec(`CREATE TABLE "documents" /* {"origin":"documents","generation":0} */ ("state" /* {"origin":"state","generation":0,"digest":"2f291c4451ddf045c11707be4e76acce7fe3e1c4bb1c747873d2f84c04bd5a67"} */ TEXT NOT NULL CHECK ("state" IN ('draft', 'published')),"body" /* {"origin":"body","generation":0,"digest":"3b6976a1196688f809b40df1c8f6923e61ba8289a1ce00e2cb1965596f7485bf"} */ TEXT NOT NULL CHECK (json_valid("body")),"revision" /* {"origin":"revision","generation":0,"digest":"8831876248e7124c65ed059aa7bd9536bbb2fc65dc4ca5289f273b72fbc3b20a"} */ INTEGER NOT NULL DEFAULT 0 CHECK ("revision" BETWEEN -9007199254740991 AND 9007199254740991 AND "revision" >= 0),PRIMARY KEY ("state")) STRICT;
-CREATE TABLE "assets" /* {"origin":"assets","generation":0} */ ("id" /* {"origin":"id","generation":0,"digest":"b97f245654879cf7b0d00d2b2b51afa759281465e96133ca8d751845ab3886b2"} */ TEXT NOT NULL,"body" /* {"origin":"body","generation":0,"digest":"3b6976a1196688f809b40df1c8f6923e61ba8289a1ce00e2cb1965596f7485bf"} */ TEXT NOT NULL CHECK (json_valid("body")),"object_key" /* {"origin":"object_key","generation":0,"digest":"e6d45637b0a959de2600bc363609d446df3da150b5d806bc161d641f921502d8"} */ TEXT AS ("body" ->> '$."objectKey"') VIRTUAL,"removing" /* {"origin":"removing","generation":0,"digest":"c7119b8fffd0e7dfbb13d73c2d774eaf0d93e35f6427b1f47c2ed2a8a3542fe0"} */ INTEGER AS ("body" ->> '$."removing"') VIRTUAL,"uploads" /* {"origin":"uploads","generation":0,"digest":"3578c6db63d6b6e50ed297daa6ba14b7986aa56118936497a14a88830a4339fe"} */ TEXT AS ("body" -> '$."uploads"') VIRTUAL,"available" /* {"origin":"available","generation":0,"digest":"0fa3288cb606edcc553284f3c72604de06427b682499d3c3045d52f2b280c520"} */ INTEGER AS ("object_key" IS NOT NULL AND ("removing" IN (1)) IS NOT TRUE) VIRTUAL NOT NULL,PRIMARY KEY ("id")) STRICT;
-INSERT INTO assets (id, body) VALUES
-('${shown}', '{"name":"room.png","size":70,"kind":"image","mime":"image/png","width":1200,"height":1800,"uploads":[{"id":"shown","discard":false,"objects":[{"key":"shown"}]}],"objectKey":"shown"}'),
-('${open}', '{"name":"section.png","size":70,"kind":"image","mime":"image/png","width":1600,"height":1000,"renditions":[{"width":320,"size":70,"mime":"image/png"}],"uploads":[{"id":"open","discard":false,"objects":[{"key":"open/320","width":320},{"key":"open"}]}]}'),
-('${leaving}', '{"name":"plan.png","size":70,"kind":"image","mime":"image/png","width":1600,"height":1000,"renditions":[{"width":320,"size":70,"mime":"image/png"}],"uploads":[{"id":"leaving","discard":true,"objects":[{"key":"leaving/320","width":320},{"key":"leaving"}]}],"objectKey":"leaving","removing":true}');
-INSERT INTO documents (state, body, revision) VALUES ('published', '{"hero":{"kind":"image","assetId":"${shown}","role":"drawing"}}', 4), ('draft', '{"hero":{"kind":"image","assetId":"${shown}","role":"drawing"}}', 4);`);
-            });
+            yield* restore(join(state, 'portfolio.sqlite'));
             const { arrive, bucket, complete, send } = yield* start(state);
             yield* Effect.forEach(['shown', 'open/320', 'open', 'leaving'], (key) => arrive(key, 'image/png'));
             const uploads = Effect.map(send('GET', '/api/assets/recovery'), Struct.get('body'));
             assert.deepStrictEqual(yield* uploads, [
-                { id: open, name: 'section.png', status: 'incomplete' },
-                { id: leaving, name: 'plan.png', status: 'removing' },
+                { id: released.open, name: 'section.png', status: 'incomplete' },
+                { id: released.leaving, name: 'plan.png', status: 'removing' },
             ]);
-            assert.deepStrictEqual({ visitor: (yield* send('GET', `/api/assets/${shown}`, { as: {} })).status, revision: (yield* send('GET', '/api/draft')).etag }, { visitor: 200, revision: '"4"' });
-            assert.deepStrictEqual([(yield* complete(open, 'open')).status, (yield* send('DELETE', `/api/assets/${leaving}`)).status], [204, 204]);
+            assert.deepStrictEqual({ visitor: (yield* send('GET', `/api/assets/${released.shown}`, { as: {} })).status, revision: (yield* send('GET', '/api/draft')).etag }, { visitor: 200, revision: '"4"' });
+            assert.deepStrictEqual([(yield* complete(released.open, 'open')).status, (yield* send('DELETE', `/api/assets/${released.leaving}`)).status], [204, 204]);
             assert.deepStrictEqual({ uploads: yield* uploads, bucket: (yield* Effect.promise(() => bucket.list())).objects.map(({ key }) => key) }, { uploads: [], bucket: ['open', 'open/320', 'shown'] });
+        }),
+    );
+
+    methods.effect(
+        'opens in the database of a Worker, and finishes the removal',
+        Effect.fnUntraced(function* () {
+            const [state, identity] = yield* Effect.all([folder, Identity.encodeEnv(provider, [owner['x-forwarded-email']])]);
+            yield* Effect.scoped(Effect.flatMap(hosts.workerd(state, identity), ({ client }) => client.get('/')));
+            const stored = yield* FileSystem.FileSystem.use((disk) => disk.readDirectory(state, { recursive: true }));
+            const database = stored.find((file) => /[\/\\]d1[\/\\].*\.sqlite$/v.test(file) && !file.endsWith('metadata.sqlite'));
+            yield* Effect.flatMap(Effect.fromNullishOr(database), (file) => restore(join(state, file)));
+            const { client } = yield* hosts.workerd(state, identity);
+            const uploads = client.get('/api/assets/recovery', { headers: owner }).pipe(Effect.flatMap(({ json }) => json));
+            assert.deepStrictEqual(yield* uploads, [
+                { id: released.open, name: 'section.png', status: 'incomplete' },
+                { id: released.leaving, name: 'plan.png', status: 'removing' },
+            ]);
+            const page = yield* Effect.flatMap(client.get('/'), ({ text }) => text);
+            const draft = yield* client.get('/api/draft', { headers: owner });
+            assert.deepStrictEqual({ hero: page.includes(`src="/api/assets/${released.shown}"`), revision: draft.headers['draft-etag'] }, { hero: true, revision: '"4"' });
+            assert.strictEqual((yield* client.del(`/api/assets/${released.leaving}`, { headers: owner })).status, 204);
+            assert.deepStrictEqual(yield* uploads, [{ id: released.open, name: 'section.png', status: 'incomplete' }]);
         }),
     );
 });

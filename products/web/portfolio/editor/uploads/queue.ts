@@ -39,13 +39,13 @@ const Uploads = <Msg>(
         readonly notices: readonly string[];
         readonly selectedId: string | null;
         readonly onDestination: (target: typeof EditorState.UploadDestination.Type) => Msg;
-        readonly onSelectFile: (id: string | null) => Msg;
-        readonly onFileDestination: (id: string, target: typeof EditorState.UploadDestination.Type) => Msg;
+        readonly onSelectFile: (id: typeof Asset.Id.Type | null) => Msg;
+        readonly onFileDestination: (id: typeof Asset.Id.Type, target: typeof EditorState.UploadDestination.Type) => Msg;
         readonly onPicked: (files: readonly File[]) => Msg;
         readonly onRejected: (reason: FileDropRejectReason, files: readonly File[]) => Msg;
         readonly onStartAll: Msg;
-        readonly onRetry: (id: string) => Msg;
-        readonly onRemove: (id: string) => Msg;
+        readonly onRetry: (id: typeof Asset.Id.Type) => Msg;
+        readonly onRemove: (id: typeof Asset.Id.Type) => Msg;
         readonly onClearDone: Msg;
         readonly onPlace: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
     },

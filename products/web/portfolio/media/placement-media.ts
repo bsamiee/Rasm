@@ -30,7 +30,7 @@ const PlacementMediaMessage = UiSchema.TaggedEnum({ FailedLoad: {}, ClickedRetry
 
 const pictured = (image: typeof Asset.cases.image.Type) => ({ image, src: Asset.href(image), sources: (image.renditions ?? []).map(({ width, mime }) => ({ width, mime, src: Asset.href(image, width) })) });
 
-const focalPoint = Match.type<Extract<typeof Placement.Type, { readonly kind: 'image' }>>().pipe(
+const readFocalPoint = Match.type<Extract<typeof Placement.Type, { readonly kind: 'image' }>>().pipe(
     Match.when({ role: 'photograph', framing: { mode: 'cover' } }, ({ framing: { x, y } }) => ({ focalPoint: Rendition.FocalPoint.make({ x: x / Placement.focalPointRange.maximum, y: y / Placement.focalPointRange.maximum }) })),
     Match.orElse(() => ({})),
 );
@@ -78,7 +78,7 @@ const PlacementMedia = Object.assign(
                                         })
                                         .on('error', PlacementMediaMessage.FailedLoad())
                                         .onMount(PauseInactive({ active })),
-                          image: (image) => Picture(h, { key: image.asset.id, props: { ...pictured(image.asset), ...(shown.whole && { sources: [] }), ...focalPoint(image), alt, sizes: '100vw', priority: priority ? 'critical' : load } }),
+                          image: (image) => Picture(h, { key: image.asset.id, props: { ...pictured(image.asset), ...(shown.whole && { sources: [] }), ...readFocalPoint(image), alt, sizes: '100vw', priority: priority ? 'critical' : load } }),
                       }),
                   );
         },

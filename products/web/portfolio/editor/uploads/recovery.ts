@@ -10,7 +10,7 @@ import { Labels } from '#/model/labels';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const actions = {
+const discardTexts = {
     incomplete: { label: 'Discard incomplete upload', description: 'Deletes partial upload data. Add original file again to upload it' },
     leftover: { label: 'Remove leftover upload data', description: 'Uploaded file and its placements stay' },
     removing: { label: 'Finish removal', description: 'Deletes remaining upload data of removed file' },
@@ -53,18 +53,18 @@ const UploadRecovery = <Msg>(
                               h.p.class('hint').children('Interrupted uploads stay private. Discard uploads missing from queue and add their files again'),
                               h.ul(
                                   uploads.map((upload) => {
-                                      const active = queuedAssetIds.has(upload.id);
-                                      const { label, description } = actions[upload.status];
-                                      const discard = Labels.confirm(label, Labels.joinDetails([upload.name, description]));
+                                      const isQueued = queuedAssetIds.has(upload.id);
+                                      const { label, description } = discardTexts[upload.status];
+                                      const confirmation = Labels.confirm(label, Labels.joinDetails([upload.name, description]));
                                       return h.li
                                           .key(upload.id)
                                           .attr('data-row', 'between')
                                           .children(
                                               h.span.class('caption').children(upload.name),
-                                              Button(h, { props: { disabled: discarding || active }, onPress: onDiscard(discard, upload) })
+                                              Button(h, { props: { disabled: discarding || isQueued }, onPress: onDiscard(confirmation, upload) })
                                                   .class('button', 'button-ghost')
-                                                  .children(discard.title),
-                                              active ? h.p.class('hint').children('Retry or remove file in upload queue first') : undefined,
+                                                  .children(confirmation.title),
+                                              isQueued ? h.p.class('hint').children('Retry or remove file in upload queue first') : undefined,
                                           );
                                   }),
                               ),

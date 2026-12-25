@@ -68,7 +68,7 @@ const EditorModel = Schema.Struct({
     uploadDestination: EditorState.UploadDestination,
     uploads: Schema.Array(EditorState.UploadItem),
     uploadNotices: Schema.Array(Schema.String),
-    selectedUploadId: Schema.NullOr(Schema.String),
+    selectedUploadId: Schema.NullOr(Asset.Id),
     choosingComposition: Schema.Boolean,
     restored: Schema.Boolean,
     online: Schema.Boolean,
@@ -129,15 +129,15 @@ const EditorMessage = UiSchema.TaggedEnum({
     CompletedLoadRecovery: { outcome: EditorState.RecoveryLoad },
     CompletedDiscardUpload: { outcome: EditorState.DiscardUploadOutcome },
     SetUploadDestination: { destination: EditorState.UploadDestination },
-    SelectedUploadItem: { id: Schema.NullOr(Schema.String) },
-    SetFileDestination: { id: Schema.String, destination: EditorState.UploadDestination },
+    SelectedUploadItem: { id: Schema.NullOr(Asset.Id) },
+    SetFileDestination: { id: Asset.Id, destination: EditorState.UploadDestination },
     PickedUploadFiles: { files: Schema.Array(EditorState.UploadItem.fields.file) },
     RejectedUploadFiles: { reason: FileDropRejectReason, names: Schema.Array(Schema.String) },
     StartedAllUploads: {},
-    RetriedUpload: { id: Schema.String },
-    RemovedUpload: { id: Schema.String },
+    RetriedUpload: { id: Asset.Id },
+    RemovedUpload: { id: Asset.Id },
     ClearedCompletedUploads: {},
-    ReceivedUploadEvent: { id: Schema.String, event: UploadFile.Event },
+    ReceivedUploadEvent: { id: Asset.Id, event: UploadFile.Event },
     LocatedField: { path: FormField.Path, snapshot: Schema.toType(Portfolio) },
 });
 
@@ -160,7 +160,7 @@ const loadRecoveryCommand = () => Command.map(EditorState.LoadRecovery.make({}),
 const saveDraftCommand = (args: Parameters<typeof EditorState.SaveDraft.make>[0]) => Command.map(EditorState.SaveDraft.make(args), (outcome) => EditorMessage.CompletedSaveDraft({ outcome }));
 const markUpload = (id: (typeof EditorState.UploadItem.Type)['id'], status: (previous: typeof EditorState.UploadStatus.Type) => typeof EditorState.UploadStatus.Type) => Array.map((item: typeof EditorState.UploadItem.Type) => (item.id === id ? { ...item, status: status(item.status) } : item));
 
-const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(UploadFile.make({ file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
+const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(UploadFile.make({ id, file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
 
 const editDraft = (model: typeof EditorModel.Type, update: (draft: typeof EditorState.Draft.Type) => typeof EditorState.Draft.Type): typeof EditorModel.Type => (EditorState.DraftLoad.guards.Loaded(model.document) ? { ...model, document: EditorState.DraftLoad.Loaded({ draft: update(model.document.draft) }) } : model);
 
@@ -286,7 +286,10 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
         SelectedComposition: ($, { entry, composition }) => $.evolve({ workspace: EditorState.Workspace.cases.Entry.make({ entry, composition }), choosingComposition: false }),
         RequestedUnpair: ($, { entry, composition }) => $.run(Command.map(EditorState.MakeIds.make({ count: 1 }), ([id]) => EditorMessage.UnpairedComposition({ entry, composition, second: Portfolio.Composition.fields.id.make(id) }))),
         UnpairedComposition: ($, { entry, composition, second }) =>
-            editDraft($.model, EditorState.updateEntry(entry, Struct.evolve({ compositions: Array.flatMap((candidate: (typeof Portfolio.Composition)['Type']) => (candidate.id === composition ? candidate.items.map((item, slot) => ({ ...candidate, id: slot === 0 ? candidate.id : second, items: [item] as const })) : [candidate])) }))),
+            editDraft(
+                $.model,
+                EditorState.updateEntry(entry, Struct.evolve({ compositions: Array.flatMap((candidate: (typeof Portfolio.Composition)['Type']) => (candidate.id === composition ? candidate.items.map((item, slot) => ({ ...candidate, id: slot === 0 ? candidate.id : second, items: [item] as const })) : [candidate])) })),
+            ),
         UpdatedCompositions: ($, { entry, compositions }) => editDraft($.model, EditorState.updateEntry(entry, Struct.assign({ compositions }))),
         SetHero: ($, { placement }) => editDraft($.model, EditorState.updateHero(placement ?? undefined)),
         SetEntryCover: ($, { entry, placement }) => editDraft($.model, EditorState.updateEntry(entry, Struct.assign({ cover: placement }))),
@@ -317,7 +320,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
         PickedUploadFiles: ($, { files }) => {
             const accepted = $.model.uploadDestination._tag === 'Hero' ? Array.take(files, EditorState.isPendingHero($.model.uploads) ? 0 : 1) : files;
             return $.evolve({
-                uploads: Array.appendAll(accepted.map((file) => ({ id: SecureRandom.uuidV7Unsafe(), file, destination: $.model.uploadDestination, status: EditorState.UploadStatus.cases.Queued.make({}) }))),
+                uploads: Array.appendAll(accepted.map((file) => ({ id: Asset.Id.make(SecureRandom.uuidV7Unsafe()), file, destination: $.model.uploadDestination, status: EditorState.UploadStatus.cases.Queued.make({}) }))),
                 uploadNotices: accepted.length < files.length ? ['Finish or remove queued hero file first'] : [],
             });
         },

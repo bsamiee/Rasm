@@ -21,7 +21,7 @@ const PdfSheetMessage = UiSchema.TaggedEnum({ Received: { event: Reader.Emitted 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const copy = Match.type<(typeof SheetState.cases.Failed.Type)['reason']>().pipe(
+const failureText = Match.type<(typeof SheetState.cases.Failed.Type)['reason']>().pipe(
     Match.tags({ Missing: () => 'PDF not found', Unavailable: () => 'PDF failed to load', PasswordRequired: () => 'PDF is password protected', PasswordRejected: () => 'PDF is password protected', Render: () => 'Sheet failed to render' }),
     Match.orElse(() => 'Browser cannot read PDF'),
 );
@@ -60,7 +60,7 @@ const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model:
         });
         return h.div
             .class(expanded ? 'pdf-sheet' : 'pdf-sheet-preview')
-            .children(SheetState.match(model.state, { Loading: () => MediaStatus.loading(h), Ready: () => undefined, Failed: ({ reason }) => MediaStatus.failure(h, { asset, message: copy(reason), onRetry: Predicate.isTagged(reason, 'Unavailable') ? PdfSheetMessage.ClickedRetry() : undefined }) }), reader);
+            .children(SheetState.match(model.state, { Loading: () => undefined, Ready: () => undefined, Failed: ({ reason }) => MediaStatus.failure(h, { asset, message: failureText(reason), onRetry: Predicate.isTagged(reason, 'Unavailable') ? PdfSheetMessage.ClickedRetry() : undefined }) }), reader, SheetState.guards.Loading(model.state) ? MediaStatus.loading(h) : undefined);
     },
 });
 

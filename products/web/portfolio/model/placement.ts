@@ -15,7 +15,7 @@ const reference = <K extends (typeof Asset.Type)['kind']>(kind: K) =>
             decode: SchemaGetter.transformEffect((assetId, options) =>
                 Asset.Library.pipe(
                     Effect.flatMap((assets) => Effect.fromOption(Record.get(assets, assetId), () => new SchemaIssue.InvalidValue({ message: `File ${assetId} missing from library` }, assetId, options))),
-                    Effect.filterOrFail(Asset.isAnyOf([kind]), (other) => new SchemaIssue.InvalidValue({ message: `${other.name} is ${other.kind}, placement needs ${kind}` }, assetId, options)),
+                    Effect.filterOrFail(Asset.isAnyOf([kind]), (asset) => new SchemaIssue.InvalidValue({ message: `${asset.name} is ${asset.kind}, placement needs ${kind}` }, assetId, options)),
                 ),
             ),
             encode: SchemaGetter.transform(({ id }) => id),

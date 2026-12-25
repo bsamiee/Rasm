@@ -65,7 +65,7 @@ const verify = Effect.fnUntraced(function* (body: Body, objects: Body['uploads']
         arrived.filter(({ held, declared }) => !Option.exists(held, ({ size, contentType }) => Equal.equals({ size, mime: contentType }, { size: declared?.size, mime: declared?.mime }))),
     );
 });
-const release = Effect.fn('release')(
+const release = Effect.fn('Assets.release')(
     function* (id: typeof Asset.Id.Type) {
         const storage = yield* ObjectStorage;
         const released = yield* modify(id, (body) => {
@@ -101,7 +101,7 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
                 ),
                 orServiceUnavailable,
             ),
-        begin: Effect.fnUntraced(
+        begin: Effect.fn('Assets.begin')(
             function* ({ payload: { id, ...file } }) {
                 const attempt = yield* SecureRandom.SecureRandom.use((random) => random.uuidV7());
                 const objects = filesOf(file).map(({ width }) => (width === undefined ? { key: attempt } : { key: `${attempt}/${width}`, width }));
@@ -126,6 +126,7 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
                 Effect.catchTag('NoSuchElementError', () => Effect.fail(Api.Refusal.cases.UploadRefused.make({ reason: 'Unknown', keys: [payload.key] }))),
                 Effect.flatMap(({ size, mime }) => ObjectStorage.use((storage) => storage.sign(payload, { size, contentType: mime }))),
                 orServiceUnavailable,
+                Effect.withSpan('Assets.sign'),
             ),
         complete: ({ params: { id, attempt } }) =>
             modify(
@@ -133,18 +134,20 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
                 Effect.fnUntraced(function* (body) {
                     const { objects } = yield* Effect.fromOption(Array.findFirst(body.removing === true ? [] : body.uploads, (upload) => upload.id === attempt && (!upload.discard || body.objectKey !== undefined)));
                     yield* body.objectKey === undefined ? verify(body, objects) : Effect.void;
-                    return [undefined, Option.some({ objectKey: attempt, ...body })];
+                    return [body.uploads.length > 1, Option.some({ objectKey: attempt, ...body })];
                 }),
             ).pipe(
-                Effect.catchTag('NoSuchElementError', () => HttpApiError.Conflict.make()),
+                Effect.flatMap((others) => (others ? release(id) : Effect.void)),
+                Effect.catchTag(['NoSuchElementError', 'NotFound'], () => HttpApiError.Conflict.make()),
                 orServiceUnavailable,
+                Effect.withSpan('Assets.complete'),
             ),
         discard: ({ params: { id } }) => release(id).pipe(orServiceUnavailable),
-        delete: Effect.fnUntraced(function* ({ params: { id } }) {
+        delete: Effect.fn('Assets.delete')(function* ({ params: { id } }) {
             const [marked, held] = yield* Effect.all([markRemoving(id), assets.exists({ id })]);
             yield* held && Option.isNone(marked) ? HttpApiError.Conflict.make() : release(id);
         }, orServiceUnavailable),
-        read: Effect.fnUntraced(
+        read: Effect.fn('Assets.read')(
             function* ({ params: { id, width } }) {
                 const { body, published } = yield* readAsset(id);
                 yield* published ? Effect.void : Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make());

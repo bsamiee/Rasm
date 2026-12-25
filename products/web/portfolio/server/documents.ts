@@ -41,16 +41,16 @@ const JsonPath = Schema.String.pipe(Schema.decodeTo(Schema.Array(Schema.Union([S
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readDocument = Effect.fn('readDocument')(
+const readDocument = Effect.fn('Documents.read')(
     Function.flow(
         SqlSchema.findOne({
             Request: documents.schema.fields.state,
             Result: Schema.Struct({ revision: documents.schema.fields.revision, data: Schema.fromJsonString(Portfolio.Document) }),
-            execute: (requested) =>
+            execute: (state) =>
                 SqlClient.SqlClient.use(
                     (sql) => sql`SELECT COALESCE(d.revision, 0) AS revision, json_object('portfolio', json(COALESCE(d.body, json_object())), 'assets', json((
                         SELECT json_group_object(a.id, json_set(a.body, '$.id', a.id)) FROM assets a WHERE a.available AND (s.state = 'draft' OR a.id IN (SELECT asset_id FROM (${references(sql)}) WHERE state = s.state))
-                    ))) AS data FROM (SELECT ${requested} AS state) s LEFT JOIN documents d ON d.state = s.state`,
+                    ))) AS data FROM (SELECT ${state} AS state) s LEFT JOIN documents d ON d.state = s.state`,
                 ),
         }),
         Effect.catchTag('NoSuchElementError', Effect.die),
@@ -76,7 +76,7 @@ const storeDraft = SqlSchema.findOne({
             return Effect.map(Database.atomic([save, ...(publish ? [published] : []), current]), Array.lastNonEmpty);
         }),
 });
-const writeDocument = Effect.fn('writeDocument')(
+const writeDocument = Effect.fn('Documents.write')(
     function* (request: Parameters<typeof storeDraft>[0]) {
         const { revision, stored, unplaced } = yield* storeDraft(request);
         yield* stored ? Effect.void : Array.match(revision === request.revision ? unplaced : [], { onEmpty: () => Effect.fail(Api.Refusal.cases.PreconditionFailed.make({ revision })), onNonEmpty: (placements) => Effect.fail(Api.Refusal.cases.PlacementConflict.make({ placements })) });
@@ -98,7 +98,7 @@ const Documents = Layer.merge(
     ),
     htmlRoutes(
         SiteRoute,
-        Effect.fn('page')(function* (route, stated) {
+        Effect.fn('Documents.page')(function* (route, stated) {
             const [{ data }, session, request] = yield* Effect.all([readDocument('published'), Identity.session, HttpServerRequest.HttpServerRequest], { concurrency: 'unbounded' });
             const { origin } = yield* Effect.fromOption(HttpServerRequest.toURL(request), () => HttpApiError.BadRequest.make());
             const status = SiteRoute.match(route, { Work: ({ search: { project } }) => (project === undefined || data.portfolio.entries.some(({ id }) => id === project) ? stated.status : HttpStatus.fromLiteral('NotFound')), NotFound: () => stated.status });

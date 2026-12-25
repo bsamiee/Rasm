@@ -42,7 +42,7 @@ const UploadStatus = Schema.TaggedUnion({
     Failed: { message: Schema.String, asset: Schema.NullOr(Asset.Id) },
 });
 
-const UploadItem = Schema.Struct({ id: Schema.String, file: Schema.declare((input): input is File => input instanceof File), destination: UploadDestination, status: UploadStatus });
+const UploadItem = Schema.Struct({ id: Asset.Id, file: Schema.declare((input): input is File => input instanceof File), destination: UploadDestination, status: UploadStatus });
 
 const portfolioCodec: Schema.Codec<Portfolio> = Schema.toType(Portfolio);
 const assetsCodec: Schema.Codec<typeof Asset.Library.schema.Type> = Schema.toType(Asset.Library.schema);

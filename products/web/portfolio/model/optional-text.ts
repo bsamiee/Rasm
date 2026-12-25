@@ -2,9 +2,9 @@ import { Option, Schema, SchemaTransformation, String } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const trimToNonEmpty = (given: Option.Option<string>) => given.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty));
+const trimToNonEmpty = (text: Option.Option<string>) => text.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty));
 
-const optionalText = (kept: Schema.Codec<string> = Schema.NonEmptyString) => Schema.optionalKey(Schema.String).pipe(Schema.decodeTo(Schema.optionalKey(kept), SchemaTransformation.transformOptional({ decode: trimToNonEmpty, encode: trimToNonEmpty })));
+const optionalText = (schema: Schema.Codec<string> = Schema.NonEmptyString) => Schema.optionalKey(Schema.String).pipe(Schema.decodeTo(Schema.optionalKey(schema), SchemaTransformation.transformOptional({ decode: trimToNonEmpty, encode: trimToNonEmpty })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

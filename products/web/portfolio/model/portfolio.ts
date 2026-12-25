@@ -39,9 +39,9 @@ class Portfolio extends Schema.Opaque<Portfolio>()(
         Schema.Struct({ portfolio: Schema.Unknown, assets: Asset.Library.schema }).pipe(
             Schema.decodeTo(Schema.Struct({ portfolio: Schema.toType(Portfolio), assets: Schema.toType(Asset.Library.schema) }), {
                 decode: SchemaGetter.transformEffect(({ portfolio, assets }, options) =>
-                    SchemaParser.decodeUnknownEffect(Portfolio)(portfolio, options).pipe(Effect.provideService(Asset.Library, assets), Effect.mapBoth({ onFailure: (issue) => new SchemaIssue.Pointer(['portfolio'], issue), onSuccess: (resolved) => ({ portfolio: resolved, assets }) })),
+                    SchemaParser.decodeUnknownEffect(Portfolio)(portfolio, options).pipe(Effect.provideService(Asset.Library, assets), Effect.mapBoth({ onFailure: (issue) => new SchemaIssue.Pointer(['portfolio'], issue), onSuccess: (decoded) => ({ portfolio: decoded, assets }) })),
                 ),
-                encode: SchemaGetter.transformEffect(({ portfolio, assets }, options) => Effect.map(SchemaParser.encodeEffect(Portfolio)(portfolio, options), (stored) => ({ portfolio: stored, assets }))),
+                encode: SchemaGetter.transformEffect(({ portfolio, assets }, options) => Effect.map(SchemaParser.encodeEffect(Portfolio)(portfolio, options), (encoded) => ({ portfolio: encoded, assets }))),
             }),
         ),
     );

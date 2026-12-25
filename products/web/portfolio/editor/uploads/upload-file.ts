@@ -28,29 +28,31 @@ const unreadableMessage = Match.type<string>().pipe(
     Match.orElse(() => 'Browser cannot read or resize image. Remove it and add new export'),
 );
 
-class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { args: Struct.pick(EditorState.UploadItem.fields, ['file', 'destination']), success: Event, stream: true }) {
+class UploadFile extends Command.Service<UploadFile>()('Editor.UploadFile', { args: Struct.pick(EditorState.UploadItem.fields, ['id', 'file', 'destination']), success: Event, stream: true }) {
     static readonly Event = Event;
 
     static readonly layer: Layer.Layer<UploadFile> = this.toLayer(
         IngestWorker.useSync(
             (worker) =>
-                ({ file, destination }) =>
+                ({ id: assetId, file, destination }) =>
                 Stream.unwrap(
                     Effect.gen(function* () {
                         const unavailable = WebMediaError.from({ _tag: 'Unavailable' }, file.name);
                         const [{ inspectFile }, { uploadObject }] = yield* Effect.all([Effect.tryPromise({ try: () => import('#/editor/uploads/inspect-file'), catch: unavailable }), Effect.tryPromise({ try: () => import('@rasm/object-storage/upload-object'), catch: unavailable })], { concurrency: 'unbounded' });
                         const [random, api] = yield* Effect.all([SecureRandom.SecureRandom, HttpApiClient.make(Api)]);
-                        const { asset, original, renditions } = yield* inspectFile(file, yield* random.uuidV7());
+                        const { asset, original, renditions } = yield* inspectFile(file, assetId);
                         const { attempt, objects } = yield* api.assets.begin({ payload: asset });
                         const params = { id: asset.id, attempt };
                         const sign = (payload: Parameters<typeof api.assets.sign>[0]['payload']) => api.assets.sign({ params, payload });
                         yield* Effect.forEach(Array.zip(objects, renditions), ([{ key }, rendition]) => Stream.runDrain(uploadObject({ key, file: rendition, sign })), { concurrency: 'unbounded', discard: true });
                         const compositions = yield* Effect.forEach(destination._tag === 'Entry' && !Asset.guards.pdf(asset) ? Placement.fromAsset(asset) : [], (placement) => Effect.map(random.uuidV7(), (id) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(id), items: [placement] })));
-                        return uploadObject({ key: attempt, file: original, sign, concurrency: 3 }).pipe(
+                        const completed = Event.cases.Completed.make({ asset, compositions });
+                        const sent = uploadObject({ key: attempt, file: original, sign, concurrency: 3 }).pipe(
                             Stream.map(({ uploaded }) => Event.cases.Uploading.make({ asset: asset.id, uploaded, total: ByteSize.bytes(original.size) })),
                             Stream.concat(Stream.make(Event.cases.Saving.make({ asset: asset.id }))),
-                            Stream.concat(Stream.fromEffect(api.assets.complete({ params }).pipe(Effect.as(Event.cases.Completed.make({ asset, compositions }))))),
+                            Stream.concat(Stream.fromEffect(api.assets.complete({ params }).pipe(Effect.as(completed)))),
                         );
+                        return Array.isReadonlyArrayEmpty(objects) ? Stream.make(completed) : sent;
                     }),
                 ).pipe(
                     Stream.catch((error) =>
