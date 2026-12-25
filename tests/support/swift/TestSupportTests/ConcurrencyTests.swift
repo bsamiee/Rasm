@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Synchronization
 internal import TestSupport
 internal import Testing
@@ -25,7 +26,7 @@ internal import Testing
         executor.release()
         await work.value
         let finished = log.withLock(\.self)
-        #expect([untouched, suspended, finished] == [[], ["started"], ["started", "answered"]])
+        expectNoDifference([untouched, suspended, finished], [[], ["started"], ["started", "answered"]])
     }
 
     // --- [CLOCK]
@@ -41,7 +42,9 @@ internal import Testing
         call.answer()
         try await sleep.value
         #expect(call.input == .seconds(5))
-        #expect([held, start.duration(to: clock.now)] == [.seconds(2), .seconds(5)])
+        let slept = start.duration(to: clock.now)
+        #expect(held == .seconds(2))
+        #expect(slept == .seconds(5))
     }
 
     @Test func aClockCancelledInItsPauseStaysWhereItWas() async {
@@ -69,7 +72,8 @@ internal import Testing
                 throw Refusal(step: "body")
             }
         }
-        #expect(stopped.withLock(\.self) == true)
+        let isStopped = stopped.withLock(\.self)
+        #expect(isStopped)
     }
 
     @Test func theBodyFailsWithItsOwnErrorWhenTheServiceFailsToo() async {

@@ -6,4 +6,4 @@ extension ClosedRange where Bound: BinaryFloatingPoint {
     }
 }
 
-extension ClosedRange where Bound: FixedWidthInteger { public var valuesOutside: [Bound] { [lowerBound &- 1, upperBound &+ 1, .min, .max].filter { value in !contains(value) } } }
+extension ClosedRange where Bound: FixedWidthInteger { public var valuesOutside: [Bound] { Set([lowerBound &- 1, upperBound &+ 1, .min, .max]).filter { value in !contains(value) }.sorted() } }

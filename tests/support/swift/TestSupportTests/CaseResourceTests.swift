@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Foundation
 internal import Synchronization
 internal import System
@@ -24,7 +25,7 @@ private struct SharedVisit: CaseResource {
         let folder = try TemporaryFolder.current.url
         try Data().write(to: folder.appending(component: name))
         let entries = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(entries.map(\.lastPathComponent) == [name])
+        expectNoDifference(entries.map(\.lastPathComponent), [name])
     }
 
     @Test(Scoped<SharedVisit>(()), arguments: [1, 2]) func casesOfOneTestReadOneSharedResource(_: Int) throws { #expect(try SharedVisit.current.number == 1) }

@@ -25,7 +25,8 @@ internal import Testing
             }
             try await group.waitForAll()
         }
-        #expect(count.withLock(\.self) == 64)
+        let counted = count.withLock(\.self)
+        #expect(counted == 64)
     }
 
     @Test func aHolderThatDiedMakesTheNextOneRecoverFirst() async throws {

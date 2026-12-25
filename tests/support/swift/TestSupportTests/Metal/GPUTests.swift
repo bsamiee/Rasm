@@ -1,3 +1,5 @@
+internal import CustomDump
+internal import Darwin
 internal import Fixtures
 internal import Metal
 internal import TestSupport
@@ -30,10 +32,10 @@ internal import Testing
         try await gpu.dispatch("doubled", in: library, over: MTLSize(width: 4, height: 2, depth: 1), buffers: [gpu.device.buffer([Float(1), 2, 3, 4]), output], textures: [image])
         let numbers = try output.values(Float.self, count: 6)
         let pixels = try image.raster(.rgba32)
-        #expect(Array(numbers.prefix(4)) == [2, 4, 6, 8])
-        #expect(numbers.map(\.isNaN) == [false, false, false, false, true, true])
+        let written: SIMD4<Float> = [3, 1, 0, 1]
+        expectNoDifference(numbers.filter { number in !number.isNaN }, [2, 4, 6, 8])
         #expect(pixels.map(\.x.isNaN) == Raster(width: 5, height: 3) { x, y in x == 4 || y == 2 })
-        #expect(pixels[3, 1] == [3, 1, 0, 1])
+        #expect(pixels[3, 1] == written)
     }
 
     @Test func aWriteJustPastAnOutputMakesItUnreadable() async throws {
@@ -46,7 +48,7 @@ internal import Testing
     }
 
     @Test func aWriteFarPastAnOutputEndsItsProcess() async {
-        await #expect(processExitsWith: .failure) {
+        await #expect(processExitsWith: .signal(SIGABRT)) {
             try await GPU.provide(.metal4) { gpu in
                 let library = try await gpu.device.makeLibrary(source: GPUTests.source, options: nil)
                 let (input, output) = try (gpu.device.buffer([Float](repeating: 1, count: 1_024)), gpu.device.output(of: Float.self, count: 3, margin: 0))

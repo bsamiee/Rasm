@@ -5,9 +5,11 @@ internal import Testing
 
 struct RangesTests {
     @Test func integersOutsideStopAtTheEndsOfTheirType() {
-        #expect((1...256).valuesOutside == [0, 257, .min, .max])
-        #expect((UInt8.min...7).valuesOutside == [255, 8, 255])
-        #expect((UInt8.min ... .max).valuesOutside == [])
+        let outside: [Int] = [.min, 0, 257, .max]
+        let pastBytes: [UInt8] = [8, .max]
+        #expect((1...256).valuesOutside == outside)
+        #expect((UInt8.min...7).valuesOutside == pastBytes)
+        #expect((UInt8.min ... .max).valuesOutside.isEmpty)
     }
 
     @Test func numbersOutsideHoldTheNearestTheLargestAndNone() {
