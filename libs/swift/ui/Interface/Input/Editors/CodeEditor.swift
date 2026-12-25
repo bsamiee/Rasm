@@ -36,21 +36,6 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
     }
 }
 
-@MemberwiseInit(.public) public struct TextAssistance: Hashable, Sendable {
-    public static let prose = Self(substitutes: false)
-    public static let source = Self(
-        corrects: false, substitutes: false, checksSpelling: false, completes: false, spacesPastedWords: false, detectsLinks: false, writingTools: .none, rewritesAsPlainText: true)
-
-    public var corrects = true
-    public var substitutes = true
-    public var checksSpelling = true
-    public var completes = true
-    public var spacesPastedWords = true
-    public var detectsLinks = false
-    public var writingTools: NSWritingToolsBehavior = .default
-    public var rewritesAsPlainText = false
-}
-
 public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
     public var showsLineNumbers: Bool
     public var wrapsLines: Bool
@@ -78,33 +63,13 @@ public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
     }
 }
 
-struct EditorParkingState: Equatable, Sendable {
-    private(set) var isParked: Bool = false
-    private(set) var needsRestyle: Bool = false
-    private(set) var needsGutterRefresh: Bool = false
-
-    mutating func setParked(_ parked: Bool) -> (flushRestyle: Bool, flushGutter: Bool) {
-        isParked = parked
-        return parked ? (false, false) : (exchange(&needsRestyle, with: false), exchange(&needsGutterRefresh, with: false))
-    }
-
-    mutating func requestRestyle() -> Bool {
-        needsRestyle = needsRestyle || isParked
-        return !isParked
-    }
-
-    mutating func requestGutterRefresh() -> Bool {
-        needsGutterRefresh = needsGutterRefresh || isParked
-        return !isParked
-    }
-}
-
 final class CodeLineGutterView: NSView {
     private struct WidthKey: Equatable {
         let digits: Int
         let fontSize: CGFloat
         let minimumWidth: CGFloat
         let horizontalPadding: CGFloat
+        let diagnosticWidth: CGFloat
     }
 
     private struct DrawPalette {
@@ -115,20 +80,28 @@ final class CodeLineGutterView: NSView {
         let currentLine: NSColor
         let breakpoint: NSColor
         let diff: [CodeDiffMarker: NSColor]
+        let symbols: [CodeDiagnostic.Severity: NSImage]
     }
 
     weak var textView: NSTextView?
-    var lineIndex = CodeLineIndex()
-    var resolvedTheme: ResolvedSyntaxTheme? { didSet { refreshPalette() } }
-    var font: NSFont = .monospacedSystemFont(ofSize: 12, weight: .regular) { didSet { cachedWidth = nil } }
-    var activeLineIndex: Int? = 0
-    var diffMarkers: [Int: CodeDiffMarker] = [:]
-    var breakpoints: Binding<Set<Int>>?
+    var lineIndex = CodeLineIndex() { didSet { needsDisplay = true } }
+    var resolvedTheme: ResolvedSyntaxTheme? { didSet { (oldValue == resolvedTheme ? nil : self)?.refreshPalette() } }
+    @Invalidating(.display) var font: NSFont = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    @Invalidating(.display) var activeLineIndex: Int? = 0
+    @Invalidating(.display) var diffMarkers: [Int: CodeDiffMarker] = [:]
+    @Invalidating(.display) var breakpointLines: Set<Int> = []
+    @Invalidating(.display) var metrics = EditorMetrics.standard
+    @Invalidating(.display) var diagnostics: [CodeDiagnostic] = []
+    var breakpoints: Binding<Set<Int>>? { didSet { breakpointLines = breakpoints?.wrappedValue ?? [] } }
     var canToggleBreakpoints = true
-    var folds = Set<Range<Int>>() { didSet { refreshFoldStarts() } }
+    var folds = Set<Range<Int>>() { didSet { (oldValue == folds ? nil : self)?.refreshFoldStarts() } }
     var unfold: (@MainActor (Range<Int>) -> Void)?
-    var metrics = EditorMetrics.standard { didSet { cachedWidth = nil } }
-    var isRightToLeft = false { didSet { paragraphStyle.alignment = isRightToLeft ? .left : .right } }
+    var isRightToLeft = false {
+        didSet {
+            paragraphStyle.alignment = isRightToLeft ? .left : .right
+            needsDisplay = true
+        }
+    }
 
     private var cachedWidth: (key: WidthKey, width: CGFloat)?
     private var foldStarts: [Int: Range<Int>] = [:]
@@ -152,13 +125,15 @@ final class CodeLineGutterView: NSView {
 
     override var fittingSize: NSSize {
         let digits = max(2, String(max(1, lineIndex.lineCount)).count)
-        let key = WidthKey(digits: digits, fontSize: font.pointSize, minimumWidth: metrics.gutterMinimumWidth, horizontalPadding: metrics.gutterHorizontalPadding)
+        let key = WidthKey(
+            digits: digits, fontSize: font.pointSize, minimumWidth: metrics.gutterMinimumWidth, horizontalPadding: metrics.gutterHorizontalPadding,
+            diagnosticWidth: diagnostics.isEmpty ? 0 : metrics.gutterDiagnosticSize + 4)
         let width: CGFloat
         switch cachedWidth {
         case let cached? where cached.key == key: width = cached.width
         default:
             let digitWidth = ceil(("8" as NSString).size(withAttributes: [.font: font]).width)
-            width = max(metrics.gutterMinimumWidth, CGFloat(digits) * digitWidth + metrics.gutterHorizontalPadding)
+            width = max(metrics.gutterMinimumWidth, CGFloat(digits) * digitWidth + metrics.gutterHorizontalPadding + key.diagnosticWidth)
             cachedWidth = (key, width)
         }
         return NSSize(width: width, height: NSView.noIntrinsicMetric)
@@ -188,7 +163,7 @@ final class CodeLineGutterView: NSView {
                 let dotSize = metrics.gutterBreakpointDiameter
                 let activeAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: palette.activeNumber, .paragraphStyle: paragraphStyle]
                 let normalAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: palette.lineNumber, .paragraphStyle: paragraphStyle]
-                let activeBreakpoints = breakpoints?.wrappedValue
+                let severities = Dictionary(diagnostics.map { diagnostic in (lineIndex.lineIndex(atUTF16Offset: diagnostic.range.location), diagnostic.severity) }, uniquingKeysWith: max)
 
                 let start =
                     manager.textLayoutFragment(for: CGPoint(x: 0, y: max(0, visible.lowerBound - insetTop)))?.rangeInElement.location ?? manager.textViewportLayoutController.viewportRange?.location
@@ -204,12 +179,12 @@ final class CodeLineGutterView: NSView {
                             let offset = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
                             let line = lineIndex.lineIndex(atUTF16Offset: offset)
                             let yInGutter = y - scrollOffsetY
-                            switch line == activeLineIndex ? palette.currentLine : nil {
-                            case let color?:
-                                color.setFill()
+                            switch line == activeLineIndex {
+                            case true:
+                                palette.currentLine.setFill()
                                 let highlightX = isRightToLeft ? 1 : CGFloat(0)
                                 NSRect(x: highlightX, y: yInGutter, width: max(0, bounds.width - 1), height: frame.height).fill()
-                            case nil: break
+                            case false: ()
                             }
                             switch diffMarkers[line + 1] {
                             case let marker?:
@@ -225,12 +200,17 @@ final class CodeLineGutterView: NSView {
                                 in: NSRect(x: textX, y: yInGutter, width: max(0, bounds.width - 12), height: frame.height),
                                 withAttributes: line == activeLineIndex ? activeAttributes : normalAttributes)
 
-                            switch activeBreakpoints?.contains(line + 1) == true ? palette.breakpoint : nil {
-                            case let ink?:
-                                ink.setFill()
+                            let size = metrics.gutterDiagnosticSize
+                            let symbolX = isRightToLeft ? bounds.width - dotSize - 6 - size : dotSize + 6
+                            severities[line].flatMap { severity in palette.symbols[severity] }?.draw(
+                                in: NSRect(x: symbolX, y: yInGutter + max(0, (frame.height - size) / 2), width: size, height: size))
+
+                            switch breakpointLines.contains(line + 1) {
+                            case true:
+                                palette.breakpoint.setFill()
                                 let dotX = isRightToLeft ? bounds.width - dotSize - 4 : 4
                                 NSBezierPath(ovalIn: NSRect(x: dotX, y: yInGutter + max(0, (frame.height - dotSize) / 2), width: dotSize, height: dotSize)).fill()
-                            case nil: break
+                            case false: ()
                             }
                             return true
                         }
@@ -244,15 +224,18 @@ final class CodeLineGutterView: NSView {
     }
 
     private func refreshPalette() {
+        needsDisplay = true
         drawPalette = resolvedTheme.map { theme in
             DrawPalette(
                 background: NSColor(theme.gutterBackground.swiftUIColor), divider: NSColor(theme.gutterDivider.swiftUIColor), lineNumber: NSColor(theme[.lineNumber].swiftUIColor),
                 activeNumber: NSColor(theme[.plain].swiftUIColor), currentLine: NSColor(theme[.currentLine].swiftUIColor), breakpoint: NSColor(theme[.diagnosticError].swiftUIColor),
-                diff: Dictionary(uniqueKeysWithValues: CodeDiffMarker.allCases.map { marker in (marker, NSColor(theme[marker.highlight].swiftUIColor)) }))
+                diff: Dictionary(uniqueKeysWithValues: CodeDiffMarker.allCases.map { marker in (marker, NSColor(theme[marker.highlight].swiftUIColor)) }),
+                symbols: Dictionary(uniqueKeysWithValues: CodeDiagnostic.Severity.allCases.compactMap { severity in severity.image(in: theme).map { image in (severity, image) } }))
         }
     }
 
     private func refreshFoldStarts() {
+        needsDisplay = true
         foldStarts = folds.reduce(into: [Int: Range<Int>]()) { lookup, fold in
             switch lookup[fold.lowerBound] {
             case let existing? where existing.upperBound >= fold.upperBound: break
@@ -263,41 +246,33 @@ final class CodeLineGutterView: NSView {
 
     // --- [INPUT]
 
-    override func mouseDown(with event: NSEvent) {
-        let toggled =
-            textView.flatMap { textView in
-                let point = textView.convert(event.locationInWindow, from: nil)
-                let origin = textView.textContainerOrigin
-                let location = CGPoint(x: 0, y: point.y - origin.y)
-                return textView.textLayoutManager.flatMap { manager in
-                    manager.textLayoutFragment(for: location).flatMap { fragment in
-                        manager.textContentManager.map { content in
-                            let offset = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
-                            let line = lineIndex.lineIndex(atUTF16Offset: offset)
-                            let end = lineIndex.lineRange(forLine: line).upperBound
-                            let gutterPoint = convert(event.locationInWindow, from: nil)
-                            let disclosure = isRightToLeft ? gutterPoint.x <= bounds.minX + 24 : gutterPoint.x >= bounds.maxX - 24
-                            let fold = foldStarts[end]
-                            switch (disclosure, fold) {
-                            case (true, let fold?):
-                                unfold?(fold)
-                                return true
-                            default: return toggleBreakpoint(atLine: line)
-                            }
-                        }
-                    }
+    func line(at point: NSPoint) -> Int? {
+        textView.flatMap { textView in
+            let y = textView.convert(point, from: self).y - textView.textContainerOrigin.y
+            return textView.textLayoutManager.flatMap { manager in
+                manager.textLayoutFragment(for: CGPoint(x: 0, y: y)).flatMap { fragment in
+                    manager.textContentManager.map { content in lineIndex.lineIndex(atUTF16Offset: content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)) }
                 }
-            } ?? false
-        switch toggled {
-        case false: super.mouseDown(with: event)
-        case true: ()
+            }
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let line = line(at: point)
+        let isDisclosure = isRightToLeft ? point.x <= bounds.minX + 24 : point.x >= bounds.maxX - 24
+        let fold = line.flatMap { line in foldStarts[lineIndex.lineRange(forLine: line).upperBound] }
+        switch (line, isDisclosure, fold) {
+        case (_, true, let fold?): unfold?(fold)
+        case (let line?, _, _) where toggleBreakpoint(atLine: line): ()
+        default: super.mouseDown(with: event)
         }
     }
 
     func toggleBreakpoint(atLine line: Int) -> Bool {
         (canToggleBreakpoints ? breakpoints : nil).map { breakpoints in
             breakpoints.wrappedValue.formSymmetricDifference([line + 1])
-            needsDisplay = true
+            breakpointLines = breakpoints.wrappedValue
             return true
         } ?? false
     }
@@ -313,17 +288,18 @@ public struct CodeEditor: View {
     private var findQuery: Binding<FindQuery>?
     private var breakpoints: Binding<Set<Int>>?
     private var scrollToken: ScrollToken?
+    private var prompt: LocalizedStringResource?
     private var header = Visibility.hidden
     private var onFind: (@MainActor () -> Void)?
     private var onSelectionChange: (@MainActor ([NSRange], [CodeLinePosition]) -> Void)?
 
     @Environment(\.theme) private var theme
-    @State private var held = EditorSession(document: EditorDocument(.source("")))
+    @State private var held = EditorSession(document: EditorDocument())
 
     public init(
         _ title: LocalizedStringResource, session: EditorSession, highlight: CodeHighlighter? = nil, configuration: CodeEditorConfiguration = CodeEditorConfiguration(),
-        diffMarkers: [Int: CodeDiffMarker] = [:], findQuery: Binding<FindQuery>? = nil, breakpoints: Binding<Set<Int>>? = nil, scrollToken: ScrollToken? = nil, header: Visibility = .hidden,
-        onFind: (@MainActor () -> Void)? = nil, onSelectionChange: (@MainActor ([NSRange], [CodeLinePosition]) -> Void)? = nil
+        diffMarkers: [Int: CodeDiffMarker] = [:], findQuery: Binding<FindQuery>? = nil, breakpoints: Binding<Set<Int>>? = nil, prompt: LocalizedStringResource? = nil, scrollToken: ScrollToken? = nil,
+        header: Visibility = .hidden, onFind: (@MainActor () -> Void)? = nil, onSelectionChange: (@MainActor ([NSRange], [CodeLinePosition]) -> Void)? = nil
     ) {
         self.title = title
         given = session
@@ -334,14 +310,19 @@ public struct CodeEditor: View {
         self.diffMarkers = diffMarkers
         self.findQuery = findQuery
         self.breakpoints = breakpoints
+        self.prompt = prompt
         self.scrollToken = scrollToken
         self.onFind = onFind
         self.onSelectionChange = onSelectionChange
     }
 
-    public init(_ title: LocalizedStringResource, text: Binding<String>, highlight: CodeHighlighter? = nil, configuration: CodeEditorConfiguration = CodeEditorConfiguration()) {
+    public init(
+        _ title: LocalizedStringResource, text: Binding<String>, highlight: CodeHighlighter? = nil, configuration: CodeEditorConfiguration = CodeEditorConfiguration(),
+        prompt: LocalizedStringResource? = nil
+    ) {
         self.title = title
         given = nil
+        self.prompt = prompt
         self.text = text
         self.highlight = highlight
         self.configuration = configuration
@@ -358,18 +339,26 @@ public struct CodeEditor: View {
                     Spacer(minLength: 0)
                     CopyFeedbackButton(Text("Copy code", bundle: .module)) {
                         NSPasteboard.general.clearContents()
-                        return NSPasteboard.general.setString(session.document.content.string, forType: .string)
+                        return NSPasteboard.general.setString(session.document.text, forType: .string)
                     }
                 }
             case .hidden: EmptyView()
             }
             EditorHost(
-                title: title, session: session, presentation: session.presentation, mode: .code(highlight), configuration: configuration, diffMarkers: diffMarkers, findQuery: findQuery?.wrappedValue,
-                findBinding: findQuery, breakpoints: breakpoints, scrollToken: scrollToken, onFind: onFind, onSelectionChange: onSelectionChange
+                title: title, session: session, presentation: session.presentation, mode: .code(highlight), configuration: configuration, diffMarkers: diffMarkers, findQuery: findQuery,
+                prompt: prompt, breakpoints: breakpoints, scrollToken: scrollToken, onFind: onFind
             ).accessibilityTextContentType(.sourceCode)
-        }.windowFocusScope().onChange(of: text?.wrappedValue, initial: true) { _, text in text.map { text in held.document.replace(with: .source(text)) } }.onChange(of: held.document.revision) {
-            let edited = held.document.content.string
+        }.windowFocusScope().onChange(of: text?.wrappedValue, initial: true) { _, text in text.map { text in held.document.replace(with: text) } }.onChange(of: held.document.revision) {
+            let edited = held.document.text
             text.flatMap { text in text.wrappedValue == edited ? nil : text }?.wrappedValue = edited
-        }
+        }.onChange(of: session.selectedRanges) { _, ranges in onSelectionChange?(ranges, ranges.map { range in session.document.lineIndex.position(atUTF16Offset: range.location) }) }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CodeDiagnostic.Severity {
+    fileprivate func image(in theme: ResolvedSyntaxTheme) -> NSImage? {
+        NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [NSColor(color(in: theme).swiftUIColor)]))
     }
 }

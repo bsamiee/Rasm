@@ -5,16 +5,48 @@ internal import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 final class EditorTextView: NSTextView {
+    struct InsertionPoint: Equatable {
+        let location: Int
+        let color: NSColor
+    }
+
+    struct PasteboardReader {
+        let type: NSPasteboard.PasteboardType
+        var isLast = false
+        var otherwise: NSPasteboard.PasteboardType?
+        let text: @MainActor (NSPasteboard) -> String?
+    }
+
+    private static let assistances: [(stated: WritableKeyPath<TextAssistance, Bool>, native: ReferenceWritableKeyPath<NSTextView, Bool>)] = [
+        (\.correctsSpelling, \.isAutomaticSpellingCorrectionEnabled), (\.replacesText, \.isAutomaticTextReplacementEnabled), (\.substitutesQuotes, \.isAutomaticQuoteSubstitutionEnabled),
+        (\.substitutesDashes, \.isAutomaticDashSubstitutionEnabled), (\.checksSpelling, \.isContinuousSpellCheckingEnabled), (\.checksGrammar, \.isGrammarCheckingEnabled),
+        (\.completes, \.isAutomaticTextCompletionEnabled), (\.spacesPastedWords, \.smartInsertDeleteEnabled), (\.detectsLinks, \.isAutomaticLinkDetectionEnabled),
+        (\.detectsData, \.isAutomaticDataDetectionEnabled)
+    ]
+
     var onFragmentLayout: (@MainActor (NSTextRange) -> Void)?
     var onViewportLayout: (@MainActor () -> Void)?
-    var currentLineColor: NSColor?
-    var findInsertionPoint: (location: Int, color: NSColor)?
+    @Invalidating(.display) var currentLineColor: NSColor?
+    @Invalidating(.display) var activeLineIndex: Int?
+    @Invalidating(.display) var findInsertionPoint: InsertionPoint?
+    @Invalidating(.display) var prompt: String?
+    @Invalidating(.display) var isBlank = true
+    var promptColor = NSColor.placeholderTextColor
     var onInputBoundary: (@MainActor () -> Void)?
-    var onFocusChange: (@MainActor (Bool) -> Void)?
+    var onFocusChange: (@MainActor () -> Void)?
+    var onAssistance: (@MainActor (TextAssistance) -> Void)?
+    var rotors: (@MainActor () -> [NSAccessibilityCustomRotor])?
     var onLineCommand: (@MainActor (CodeEditingCommand) -> Bool)?
     var openLink: (@MainActor (Int) -> Bool)?
     var findCommand: (@MainActor (NSTextFinder.Action) -> (@MainActor () -> Void)?)?
     weak var documentUndoManager: UndoManager?
+    var completionTriggers: Set<Character> = []
+    var readers: [PasteboardReader] = [] { didSet { (oldValue.map(\.type) == readers.map(\.type) ? nil : self)?.updateDragTypeRegistration() } }
+    var writers: [(type: NSPasteboard.PasteboardType, text: @MainActor (String) -> String?)] = []
+    var assistsInPlace = true { didSet { (oldValue == assistsInPlace ? nil : self)?.settleAssistance() } }
+    private var stated: TextAssistance?
+    private var assistance = TextAssistance.source
+    private(set) var actionName: LocalizedStringResource?
     private(set) var isHandlingInput = false
 
     override var undoManager: UndoManager? { documentUndoManager ?? super.undoManager }
@@ -64,6 +96,12 @@ final class EditorTextView: NSTextView {
             }
         default: break
         }
+        let inset = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0)
+        let place = NSRect(x: inset, y: textContainerOrigin.y, width: max(0, bounds.width - 2 * inset), height: bounds.height)
+        (isBlank ? prompt : nil).map { prompt in
+            (prompt as NSString).draw(
+                in: place, withAttributes: [.font: font ?? .systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: promptColor, .paragraphStyle: defaultParagraphStyle ?? .default])
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -83,22 +121,117 @@ final class EditorTextView: NSTextView {
 
     // --- [INPUT]
 
-    func assist(_ assistance: TextAssistance) {
-        isAutomaticSpellingCorrectionEnabled = assistance.corrects
-        isAutomaticTextReplacementEnabled = assistance.corrects
-        isAutomaticQuoteSubstitutionEnabled = assistance.substitutes
-        isAutomaticDashSubstitutionEnabled = assistance.substitutes
-        isContinuousSpellCheckingEnabled = assistance.checksSpelling
-        isGrammarCheckingEnabled = assistance.checksSpelling
-        isAutomaticTextCompletionEnabled = assistance.completes
-        inlinePredictionType = assistance.completes ? .default : .no
-        mathExpressionCompletionType = inlinePredictionType
-        smartInsertDeleteEnabled = assistance.spacesPastedWords
-        isAutomaticLinkDetectionEnabled = assistance.detectsLinks
-        isAutomaticDataDetectionEnabled = assistance.detectsLinks
+    func assist(_ next: TextAssistance) {
+        assistance = stated == next ? assistance : next
+        stated = next
+        settleAssistance()
         writingToolsBehavior = assistance.writingTools
         allowedWritingToolsResultOptions = assistance.rewritesAsPlainText ? .plainText : []
     }
+
+    private func settleAssistance() {
+        let active = assistsInPlace ? assistance : .source
+        Self.assistances.forEach { entry in self[keyPath: entry.native] = active[keyPath: entry.stated] }
+        inlinePredictionType = active.completes ? .default : .no
+        mathExpressionCompletionType = inlinePredictionType
+    }
+
+    private func choosing(_ toggle: () -> Void) {
+        assistsInPlace = true
+        toggle()
+        assistance = Self.assistances.reduce(into: assistance) { chosen, entry in chosen[keyPath: entry.stated] = self[keyPath: entry.native] }
+        onAssistance?(assistance)
+    }
+
+    override func toggleAutomaticSpellingCorrection(_ sender: Any?) { choosing { super.toggleAutomaticSpellingCorrection(sender) } }
+
+    override func toggleAutomaticTextReplacement(_ sender: Any?) { choosing { super.toggleAutomaticTextReplacement(sender) } }
+
+    override func toggleAutomaticQuoteSubstitution(_ sender: Any?) { choosing { super.toggleAutomaticQuoteSubstitution(sender) } }
+
+    override func toggleAutomaticDashSubstitution(_ sender: Any?) { choosing { super.toggleAutomaticDashSubstitution(sender) } }
+
+    override func toggleContinuousSpellChecking(_ sender: Any?) { choosing { super.toggleContinuousSpellChecking(sender) } }
+
+    override func toggleGrammarChecking(_ sender: Any?) { choosing { super.toggleGrammarChecking(sender) } }
+
+    override func toggleSmartInsertDelete(_ sender: Any?) { choosing { super.toggleSmartInsertDelete(sender) } }
+
+    override func toggleAutomaticTextCompletion(_ sender: Any?) { choosing { super.toggleAutomaticTextCompletion(sender) } }
+
+    override func toggleAutomaticLinkDetection(_ sender: Any?) { choosing { super.toggleAutomaticLinkDetection(sender) } }
+
+    override func toggleAutomaticDataDetection(_ sender: Any?) { choosing { super.toggleAutomaticDataDetection(sender) } }
+
+    // --- [PASTEBOARD]
+
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { ordered(around: super.readablePasteboardTypes) }
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] { ordered(around: super.acceptableDragTypes) }
+
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { super.writablePasteboardTypes + writers.map(\.type) }
+
+    private func ordered(around types: [NSPasteboard.PasteboardType]) -> [NSPasteboard.PasteboardType] {
+        let own = readers.map(\.type)
+        return readers.filter { reader in !reader.isLast }.map(\.type) + types.filter { type in !own.contains(type) } + readers.filter(\.isLast).map(\.type)
+    }
+
+    override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        let reader = readers.first { reader in reader.type == type }
+        switch (reader, reader?.text(board)) {
+        case (nil, _): return super.readSelection(from: board, type: type)
+        case (_, let text?):
+            insertText(text, replacementRange: rangeForUserTextChange)
+            return true
+        case (let reader?, nil): return reader.otherwise.map { type in super.readSelection(from: board, type: type) } ?? false
+        }
+    }
+
+    override func writeSelection(to board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        let selected = (string as NSString).substring(with: selectedRange())
+        let written = writers.first { writer in writer.type == type }?.text(selected)
+        return written.map { text in board.setString(text, forType: type) } ?? super.writeSelection(to: board, type: type)
+    }
+
+    private func naming(_ name: LocalizedStringResource, _ edit: () -> Void) {
+        actionName = name
+        edit()
+        actionName = nil
+    }
+
+    override func paste(_ sender: Any?) { naming(LocalizedStringResource("Paste", bundle: .module)) { super.paste(sender) } }
+
+    override func pasteAsPlainText(_ sender: Any?) { naming(LocalizedStringResource("Paste", bundle: .module)) { super.pasteAsPlainText(sender) } }
+
+    override func cut(_ sender: Any?) { naming(LocalizedStringResource("Cut", bundle: .module)) { super.cut(sender) } }
+
+    override func delete(_ sender: Any?) { naming(LocalizedStringResource("Delete", bundle: .module)) { super.delete(sender) } }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        var isAccepted = false
+        naming(LocalizedStringResource("Drop", bundle: .module)) { isAccepted = super.performDragOperation(sender) }
+        return isAccepted
+    }
+
+    // --- [COMPLETION]
+
+    override var rangeForUserCompletion: NSRange {
+        let caret = selectedRange().location
+        let text = string as NSString
+        let gap = text.rangeOfCharacter(from: .whitespacesAndNewlines, options: .backwards, range: NSRange(0..<min(caret, text.length)))
+        let word = NSRange((gap.location == NSNotFound ? 0 : gap.upperBound)..<min(caret, text.length))
+        let opens = text.substring(with: word).first.map(completionTriggers.contains) ?? false
+        return opens ? word : super.rangeForUserCompletion
+    }
+
+    override func insertCompletion(_ word: String, forPartialWordRange range: NSRange, movement: Int, isFinal: Bool) {
+        isHandlingInput = true
+        super.insertCompletion(word, forPartialWordRange: range, movement: movement, isFinal: isFinal)
+        isHandlingInput = !isFinal
+        (isFinal ? onInputBoundary : nil)?()
+    }
+
+    // --- [FINDING]
 
     private func finding(_ item: Any?) -> (@MainActor () -> Void)? {
         (item as? any NSValidatedUserInterfaceItem).flatMap { item in NSTextFinder.Action(rawValue: item.tag) }.flatMap { action in findCommand?(action) }
@@ -113,6 +246,8 @@ final class EditorTextView: NSTextView {
         item.action == #selector(NSResponder.performTextFinderAction(_:)) && !usesFindBar ? finding(item) != nil : super.validateUserInterfaceItem(item)
     }
 
+    override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] { super.accessibilityCustomRotors() + (rotors?() ?? []) }
+
     override func accessibilityFrame() -> NSRect {
         let whole = super.accessibilityFrame()
         let shown = unsafe window.map { window in whole.intersection(window.convertToScreen(convert(visibleRect, to: nil))) } ?? whole
@@ -122,14 +257,14 @@ final class EditorTextView: NSTextView {
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         needsDisplay = true
-        (accepted ? onFocusChange : nil)?(true)
+        (accepted ? onFocusChange : nil)?()
         return accepted
     }
 
     override func resignFirstResponder() -> Bool {
         let accepted = super.resignFirstResponder()
         needsDisplay = true
-        (accepted ? onFocusChange : nil)?(false)
+        (accepted ? onFocusChange : nil)?()
         return accepted
     }
 
@@ -139,7 +274,11 @@ final class EditorTextView: NSTextView {
 
     override func unmarkText() { handleInput { super.unmarkText() } }
 
-    override func insertText(_ string: Any, replacementRange: NSRange) { handleInput { super.insertText(string, replacementRange: replacementRange) } }
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        handleInput { super.insertText(string, replacementRange: replacementRange) }
+        let opens = (string as? String)?.last.map(completionTriggers.contains) ?? false
+        (opens && actionName == nil ? self : nil)?.complete(nil)
+    }
 
     private func handleInput(_ operation: () -> Void) {
         let wasHandlingInput = exchange(&isHandlingInput, with: true)
@@ -149,34 +288,22 @@ final class EditorTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        let handler = event.modifierFlags.contains(.command) ? openLink : nil
-        let opened =
-            handler.flatMap { handle in
-                textLayoutManager.flatMap { manager in
-                    manager.textContentManager.map { content in
-                        let origin = textContainerOrigin
-                        let cursor = convert(event.locationInWindow, from: nil)
-                        let point = CGPoint(x: cursor.x - origin.x, y: cursor.y - origin.y)
-                        let start = content.documentRange.location
-                        let hits = manager.textSelectionNavigation.textSelections(
-                            interactingAt: point, inContainerAt: start, anchors: [], modifiers: [], selecting: false, bounds: visibleRect.offsetBy(dx: -origin.x, dy: -origin.y))
-                        return hits.first?.textRanges.first.map { range in handle(content.offset(from: start, to: range.location)) } ?? false
-                    }
-                }
-            } ?? false
-        switch opened {
-        case false: super.mouseDown(with: event)
-        case true: ()
+        let link = event.modifierFlags.contains(.command) ? openLink : nil
+        switch link?(characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))) {
+        case true?: ()
+        case false?, nil: super.mouseDown(with: event)
         }
     }
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let command: CodeEditingCommand? =
-            switch modifiers == [.command, .control] ? event.specialKey : nil {
-            case .upArrow: .moveLinesUp
-            case .downArrow: .moveLinesDown
-            case .leftArrow: .toggleFold
+            switch (modifiers, event.specialKey, event.charactersIgnoringModifiers) {
+            case ([.command, .control], .upArrow?, _): .moveLinesUp
+            case ([.command, .control], .downArrow?, _): .moveLinesDown
+            case ([.command, .control], .leftArrow?, _): .toggleFold
+            case ([.command], _, "'"): .nextProblem
+            case ([.command, .shift], _, "'"), ([.command, .shift], _, "\""): .previousProblem
             default: nil
             }
         switch command {
@@ -191,6 +318,8 @@ final class EditorViewport: NSScrollView {
     private let textContainer: NSTextContainer
     var onBoundsChange: (@MainActor () -> Void)?
     var motionScale = Motion()
+    var height = EditorHeight.fills
+    var overscroll: CGFloat = 0 { didSet { (oldValue == overscroll ? nil : self)?.settleOverscroll() } }
     var isRightToLeft = false { didSet { (oldValue == isRightToLeft ? nil : self)?.tile() } }
     var leadingGutterView: NSView? {
         didSet {
@@ -210,7 +339,7 @@ final class EditorViewport: NSScrollView {
     private var tokenObserver: UUID?
     private var lastObservedGeneration: UInt64 = 0
     private var observations: [NotificationCenter.ObservationToken] = []
-    private var restoreOrigin: CGPoint?
+    private var restored: EditorSession.ScrollPosition?
     private var findTarget: NSRange?
     private var isSettling = false
     private var gutterWidth: CGFloat = 0
@@ -245,7 +374,20 @@ final class EditorViewport: NSScrollView {
         }
     }
 
-    var scrollOrigin: CGPoint { restoreOrigin ?? contentView.bounds.origin }
+    var scrollPosition: EditorSession.ScrollPosition? {
+        let visible = contentView.bounds
+        let origin = textView.textContainerOrigin
+        let manager = textView.textLayoutManager
+        let first = manager?.textLayoutFragment(for: CGPoint(x: 0, y: max(0, visible.minY - origin.y)))
+        let current = first.flatMap { fragment in
+            manager?.textContentManager.map { content in
+                EditorSession.ScrollPosition(
+                    offset: content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location), distance: fragment.layoutFragmentFrame.minY + origin.y - visible.minY,
+                    x: visible.minX)
+            }
+        }
+        return restored ?? current
+    }
 
     // --- [LAYOUT]
 
@@ -292,14 +434,47 @@ final class EditorViewport: NSScrollView {
         (textContainer.size.width == width ? nil : textContainer)?.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
     }
 
+    func settleOverscroll() {
+        let line = textView.font.map { font in font.ascender - font.descender + font.leading } ?? 0
+        let room = textView.frame.height > bounds.height ? max(0, bounds.height * overscroll - line) : 0
+        switch contentInsets.bottom == room {
+        case true: ()
+        case false:
+            contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: room, right: 0)
+            scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: -room, right: 0)
+        }
+    }
+
+    func height(fitting width: CGFloat, limit: CGFloat) -> CGFloat {
+        let insets = textView.textContainerInset
+        let room = width - (leadingGutterView?.fittingSize.width ?? 0) - 2 * insets.width
+        (textView.isHorizontallyResizable || room <= 0 || textContainer.size.width == room ? nil : textContainer)?.size = CGSize(width: room, height: .greatestFiniteMagnitude)
+        defer { resizeDocument() }
+        var height: CGFloat = 0
+        _ = textView.textLayoutManager.flatMap { manager in
+            manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: [.ensuresLayout, .ensuresExtraLineFragment]) { fragment in
+                height = fragment.layoutFragmentFrame.maxY
+                return height + 2 * insets.height < limit
+            }
+        }
+        return height + 2 * insets.height
+    }
+
     // --- [SCROLLING]
 
-    func restoreScroll(to origin: CGPoint?) {
-        restoreOrigin = origin
+    override func scrollWheel(with event: NSEvent) {
+        switch height {
+        case .fits where textView.frame.height <= contentView.bounds.height: nextResponder?.scrollWheel(with: event)
+        case .fits, .fills: super.scrollWheel(with: event)
+        }
+    }
+
+    func restoreScroll(to position: EditorSession.ScrollPosition?) {
+        restored = position
         findTarget = nil
     }
 
-    func cancelRestoration() { restoreOrigin = nil }
+    func cancelRestoration() { restored = nil }
 
     func settle(find range: NSRange?) {
         let clip = contentView
@@ -307,12 +482,11 @@ final class EditorViewport: NSScrollView {
         case (.some, false):
             isSettling = true
             defer { isSettling = false }
-            switch restoreOrigin.take() {
-            case let origin?:
+            switch restored.take() {
+            case let position?:
                 layoutSubtreeIfNeeded()
-                let target = CGRect(origin: origin, size: clip.bounds.size)
-                (origin == .zero ? nil : textView.textLayoutManager)?.ensureLayout(for: target)
-                clip.scroll(to: clip.constrainBoundsRect(target).origin)
+                let y = layOut(at: position.offset).map { frame in frame.minY + textView.textContainerOrigin.y - position.distance } ?? 0
+                clip.scroll(to: clip.constrainBoundsRect(CGRect(origin: CGPoint(x: position.x, y: y), size: clip.bounds.size)).origin)
                 reflectScrolledClipView(clip)
             case nil: break
             }
@@ -322,16 +496,22 @@ final class EditorViewport: NSScrollView {
         }
     }
 
-    private func show(_ range: NSRange) {
-        layOut(at: range.location)
+    func show(_ range: NSRange) {
+        _ = layOut(at: range.location)
         textView.scrollRangeToVisible(range)
         (range.length > 0 ? textView : nil)?.showFindIndicator(for: range)
     }
 
-    private func layOut(at offset: Int) {
-        let manager = textView.textLayoutManager
-        let location = manager?.textContentManager.flatMap { content in content.location(content.documentRange.location, offsetBy: offset) }
-        _ = location.flatMap { location in manager?.textViewportLayoutController.relocateViewport(to: location) }
+    private func layOut(at offset: Int) -> CGRect? {
+        textView.textLayoutManager.flatMap { manager in
+            manager.textContentManager.flatMap { content in
+                let length = content.offset(from: content.documentRange.location, to: content.documentRange.endLocation)
+                return content.location(content.documentRange.location, offsetBy: min(max(0, offset), length)).flatMap { location in
+                    _ = manager.textViewportLayoutController.relocateViewport(to: location)
+                    return manager.textLayoutFragment(for: location)?.layoutFragmentFrame
+                }
+            }
+        }
     }
 
     func attachToken(_ next: ScrollToken?) {
@@ -358,7 +538,7 @@ final class EditorViewport: NSScrollView {
     private func performScroll(to target: ScrollTargetOffset, motion: Motion.Timing) {
         switch target {
         case .bottom:
-            layOut(at: (textView.string as NSString).length)
+            _ = layOut(at: .max)
             layoutSubtreeIfNeeded()
         case .top, .leading, .trailing, .point, .rect: ()
         }

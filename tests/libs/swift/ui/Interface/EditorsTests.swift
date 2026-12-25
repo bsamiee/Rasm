@@ -5,6 +5,7 @@ internal import Concurrency
 internal import CustomDump
 internal import Foundation
 internal import Observation
+internal import PropertyBased
 internal import SwiftUI
 internal import Synchronization
 internal import Testing
@@ -19,9 +20,9 @@ struct EditorsTests {
     @MainActor private func mounted(
         _ text: String, mode: EditorHost.Mode = .code(nil), configuration: CodeEditorConfiguration = .init(), find: Binding<FindQuery>? = nil
     ) -> (controller: EditorTextController, session: EditorSession) {
-        let session = EditorSession(document: EditorDocument(.source(text)))
+        let session = EditorSession(document: EditorDocument(text))
         let controller = EditorTextController()
-        controller.sync(EditorHost(title: "Source", session: session, presentation: session.presentation, mode: mode, configuration: configuration, findQuery: find?.wrappedValue, findBinding: find))
+        controller.sync(EditorHost(title: "Source", session: session, presentation: session.presentation, mode: mode, configuration: configuration, findQuery: find))
         return (controller, session)
     }
 
@@ -30,7 +31,7 @@ struct EditorsTests {
         let view = controller.scrollView.textView
         controller.textViewWritingToolsWillBegin(view)
         view.insertText("two ", replacementRange: NSRange(0..<0))
-        expectNoDifference(session.document.content, .source("two one"))
+        expectNoDifference(session.document.text, "two one")
         #expect(!session.document.hasActiveInput)
     }
 
@@ -117,31 +118,31 @@ struct EditorsTests {
     }
 
     @MainActor @Test func undoTakesBackARunOfTypingAndThenTheLineBeforeIt() {
-        let document = EditorDocument(.source(""))
+        let document = EditorDocument("")
         let session = EditorSession(document: document)
         "one\ntwo".forEach { character in
-            let edit = EditorSourceEdit([.init(range: NSRange(location: document.content.string.utf16.count, length: 0), text: String(character))])
-            let text = edit.applying(to: document.content.string)
-            document.commit(.source(text), selection: .init(selections: [NSRange(location: text.utf16.count, length: 0)]), in: session, at: document.version, edit: edit)
+            let edit = EditorSourceEdit([.init(range: NSRange(location: document.text.utf16.count, length: 0), text: String(character))])
+            let text = edit.applying(to: document.text)
+            document.commit(text, edit: edit, selection: .init(selections: [NSRange(location: text.utf16.count, length: 0)]), in: session, at: document.version)
         }
         document.undoManager.undo()
-        expectNoDifference(document.content, .source("one\n"))
+        expectNoDifference(document.text, "one\n")
         expectNoDifference(session.selectedRanges, [NSRange(4..<4)])
         document.undoManager.undo()
-        expectNoDifference(document.content, .source(""))
+        expectNoDifference(document.text, "")
         document.undoManager.redo()
-        expectNoDifference(document.content, .source("one\n"))
+        expectNoDifference(document.text, "one\n")
     }
 
     @MainActor @Test(arguments: [("if a {\n    b", "    if a {\n        b"), ("if a {\n\tb", "\tif a {\n\t\tb")]) func indentingKeepsTheStyleOfTheFileAndIsTakenBackByOutdenting(
         _ source: String, _ expected: String
     ) {
-        let session = EditorSession(document: EditorDocument(.source(source)))
+        let session = EditorSession(document: EditorDocument(source))
         session.select([NSRange(0..<source.utf16.count)])
         session.perform(.indentLines)
-        expectNoDifference(session.document.content, .source(expected))
+        expectNoDifference(session.document.text, expected)
         session.perform(.outdentLines)
-        expectNoDifference(session.document.content, .source(source))
+        expectNoDifference(session.document.text, source)
     }
 
     @Test(arguments: [("  let a = 1", "\n  "), ("  if a { ", "\n    "), ("\tcall(", "\n\t  "), ("a", "\n")]) func returnKeepsTheIndentOfItsLineAndDeepensItAfterABracket(
@@ -152,42 +153,76 @@ struct EditorsTests {
         _ line: String, _ expected: String?
     ) { expectNoDifference(MarkdownLineOpening(line[...])?.next, expected) }
 
+    @Test func anEditedLineIndexEqualsAFreshOne() async {
+        let pieces = ["a", "\n", "\r", "\r\n", "🚀"]
+        await propertyCheck(input: Gen.int(in: 0..<5).array(of: 0...40), Gen.int(in: 0..<100_000).array(of: 1...12), Gen.int(in: 0..<5).array(of: 0...6)) { start, places, typed in
+            let text = start.map { piece in pieces[piece] }.joined()
+            let insertion = typed.map { piece in pieces[piece] }.joined()
+            _ = places.reduce((text: text, index: CodeLineIndex(text: text))) { state, place in
+                let length = state.text.utf16.count
+                let location = place % (length + 1)
+                let edit = EditorSourceEdit([.init(range: NSRange(location: location, length: min(place / 1_000 % 4, length - location)), text: insertion)])
+                let next = edit.applying(to: state.text)
+                let index = state.index.applying(edit, to: next as NSString)
+                #expect(index == CodeLineIndex(text: next))
+                return (next, index)
+            }
+        }
+    }
+
+    @MainActor @Test func aProblemMovesWithTheTextBeforeItAndTheNextOneIsSelected() {
+        let document = EditorDocument("let a\nlet b")
+        let session = EditorSession(document: document)
+        document.diagnostics = [CodeDiagnostic(range: NSRange(4..<5), severity: .warning, message: "a"), CodeDiagnostic(range: NSRange(10..<11), severity: .error, message: "b")]
+        session.select([NSRange(0..<0)])
+        session.perform(.indentLines, indentation: .spaces(2))
+        expectNoDifference(document.diagnostics.map(\.range), [NSRange(6..<7), NSRange(12..<13)])
+        session.perform(.nextProblem)
+        session.perform(.nextProblem)
+        expectNoDifference(session.selectedRanges, [NSRange(12..<13)])
+        session.perform(.nextProblem)
+        expectNoDifference(session.selectedRanges, [NSRange(6..<7)])
+    }
+
+    @Test(arguments: [(nil, true, "", 0), (0, true, "", 4), (4, false, "", 0), (4, true, "", nil), (nil, false, "", 4), (nil, true, "tw", 4)]) func aRotorStepsThroughLandmarksInBothDirections(
+        _ location: Int?, _ forward: Bool, _ filter: String, _ expected: Int?
+    ) {
+        let landmarks = [EditorLandmark(range: NSRange(0..<3), label: "one"), EditorLandmark(range: NSRange(4..<7), label: "two")]
+        let found = landmarks.next(after: location, forward: forward, naming: filter) { landmark in landmark.label ?? "" }
+        expectNoDifference(found?.range.location, expected)
+    }
+
+    @MainActor @Test func completingAWordAfterATriggerReplacesTheTriggerToo() {
+        let view = mounted("to @ma").controller.scrollView.textView
+        view.completionTriggers = ["@"]
+        view.setSelectedRange(NSRange(6..<6))
+        expectNoDifference(view.rangeForUserCompletion, NSRange(3..<6))
+    }
+
+    @MainActor @Test func spellingAPersonTurnsOffStaysOffWhenTheEditorUpdates() {
+        let view = EditorTextView(frame: .zero)
+        view.assist(.prose)
+        view.toggleContinuousSpellChecking(nil)
+        view.assist(.prose)
+        #expect(!view.isContinuousSpellCheckingEnabled)
+    }
+
     @MainActor @Test func editingCommandsWaitForCompositionInAnotherPane() {
-        let document = EditorDocument(.source("first\nsecond"))
+        let document = EditorDocument("first\nsecond")
         let composing = EditorSession(document: document)
         composing.select([NSRange(6..<12)])
         let editing = EditorSession(document: document)
         composing.hasActiveInput = true
         editing.perform(.indentLines)
-        expectNoDifference(document.content, .source("first\nsecond"))
+        expectNoDifference(document.text, "first\nsecond")
         #expect(!document.undoManager.canUndo)
         composing.hasActiveInput = false
         editing.perform(.indentLines)
-        expectNoDifference(document.content, .source("\tfirst\nsecond"))
+        expectNoDifference(document.text, "\tfirst\nsecond")
         expectNoDifference(composing.selectedRanges, [NSRange(7..<13)])
         document.undoManager.undo()
-        expectNoDifference(document.content, .source("first\nsecond"))
+        expectNoDifference(document.text, "first\nsecond")
         expectNoDifference(composing.selectedRanges, [NSRange(6..<12)])
-    }
-
-    @Test func editorParkingDefersAndFlushesRestyleAndGutterWork() {
-        var parking = EditorParkingState()
-        let immediateRestyle = parking.requestRestyle()
-        let immediateGutter = parking.requestGutterRefresh()
-        #expect(immediateRestyle)
-        #expect(immediateGutter)
-
-        let parkedFlush = parking.setParked(true)
-        #expect(!parkedFlush.flushRestyle && !parkedFlush.flushGutter)
-        let deferredRestyle = parking.requestRestyle()
-        let deferredGutter = parking.requestGutterRefresh()
-        #expect(!deferredRestyle)
-        #expect(!deferredGutter)
-        #expect(parking.needsRestyle && parking.needsGutterRefresh)
-
-        let unparkedFlush = parking.setParked(false)
-        #expect(unparkedFlush.flushRestyle && unparkedFlush.flushGutter)
-        #expect(!parking.needsRestyle && !parking.needsGutterRefresh)
     }
 
     @Test func findQuerySearchesStepsAndReplacesDeterministically() {
@@ -280,28 +315,6 @@ struct EditorsTests {
         expectNoDifference(index.utf16Offset(at: pos), 18)
     }
 
-    @Test func codeLineIndexIncrementalUpdatesMatchFreshParse() {
-        var text = "alpha\nbeta\ngamma\ndelta"
-        var incremental = CodeLineIndex(text: text)
-
-        let edits: [(range: NSRange, replacement: String)] = [
-            (NSRange(location: 6, length: 4), "b1\nb2\nb3"), (NSRange(location: 5, length: 1), " "), (NSRange(location: 0, length: 0), "header\n"), (NSRange(location: 12, length: 6), ""),
-            (NSRange(location: 0, length: 0), "\r\n"), (NSRange(location: 0, length: 1), ""), (NSRange(location: 0, length: 0), "\r"), (NSRange(location: 1, length: 1), ""),
-            (NSRange(location: 0, length: 0), "🚀")
-        ]
-
-        edits.forEach { edit in
-            let nsBefore = text as NSString
-            let updatedText = nsBefore.replacingCharacters(in: edit.range, with: edit.replacement)
-            let editedRange = NSRange(location: edit.range.location, length: edit.replacement.utf16.count)
-            incremental.update(text: updatedText as NSString, editedRange: editedRange)
-            text = updatedText
-
-            let fresh = CodeLineIndex(text: text)
-            expectNoDifference(incremental, fresh)
-        }
-    }
-
     @Test func codeSyntaxSnapshotResolvesOverlapsFiltersInvalidAndMergesAdjacentSpans() {
         let source = "let x = \"🚀\""
         let snapshot = CodeSyntaxSnapshot(
@@ -322,7 +335,5 @@ struct EditorsTests {
         let adjacent = CodeSyntaxSnapshot(
             source: "abcdef", spans: [CodeSyntaxSpan(range: NSRange(location: 0, length: 3), role: .keyword), CodeSyntaxSpan(range: NSRange(location: 3, length: 3), role: .keyword)])
         expectNoDifference(adjacent.renderingSpans, [CodeSyntaxSpan(range: NSRange(location: 0, length: 6), role: .keyword)])
-        let rebuilt = CodeSyntaxSnapshot(source: adjacent.source, spans: adjacent.renderingSpans)
-        #expect(rebuilt != adjacent)
     }
 }

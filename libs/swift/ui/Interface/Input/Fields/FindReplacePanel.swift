@@ -262,7 +262,7 @@ public struct FindReplacePanel: View {
             switch self {
             case .readOnly(let text): text
             case .editable(let text): text.wrappedValue
-            case .session(let session): session.document.content.string
+            case .session(let session): session.document.text
             }
         }
 
@@ -343,8 +343,8 @@ public struct FindReplacePanel: View {
         case (let plan?, .session(let session), let version?):
             let action = scope == .all ? String(localized: "Replace All", bundle: .module) : String(localized: "Replace", bundle: .module)
             switch session.replace(plan.edit, at: version, selectionStart: input.ranges == nil ? .after : .before, actionName: action) {
-            case let content?:
-                let updated = query.input(for: content.string, ranges: input.ranges.map { _ in session.selectedRanges })
+            case let text?:
+                let updated = query.input(for: text, ranges: input.ranges.map { _ in session.selectedRanges })
                 query.publish(query.resolve(updated), advancing: plan)
             case nil: ()
             }
@@ -442,8 +442,6 @@ extension NSPasteboard.Name {
         }
     }
 }
-
-extension String { fileprivate func hasSameBytes(as other: String) -> Bool { isTriviallyIdentical(to: other) || utf8.elementsEqual(other.utf8) } }
 
 extension EnvironmentValues { @Entry public var findReplacePanelMetrics = FindReplacePanelMetrics.standard }
 

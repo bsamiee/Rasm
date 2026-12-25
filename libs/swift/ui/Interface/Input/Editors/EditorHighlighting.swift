@@ -75,7 +75,7 @@ internal import Foundation
                 let sameLineage = previous.map { $0.version.isSameLineage(as: key.version) && $0.provider == key.provider } ?? false
                 (sameLineage ? nil : self)?.publish(nil)
                 awaited = key
-                worker.yield(Work(request: key, source: document.content.string, mode: mode, onChange: onChange))
+                worker.yield(Work(request: key, source: document.text, mode: mode, onChange: onChange))
             }
         case (.some, false): ()
         }

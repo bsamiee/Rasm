@@ -1,5 +1,6 @@
 internal import Color
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,50 +43,29 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
     }
 }
 
-public struct EditorMetrics: Equatable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct EditorMetrics: Hashable, Sendable {
     public static let standard = Self()
 
-    public var richTextMinimumHeight: CGFloat
-    public var richTextFloorHeight: CGFloat
-    public var commandButtonWidth: CGFloat
-    public var commandButtonHeight: CGFloat
-    public var textContainerHorizontalInset: CGFloat
-    public var textContainerVerticalInset: CGFloat
-    public var gutterMinimumWidth: CGFloat
-    public var gutterHorizontalPadding: CGFloat
-    public var gutterDiffMarkerWidth: CGFloat
-    public var gutterBreakpointDiameter: CGFloat
-    public var blockquoteBarWidth: CGFloat
-
-    public init(
-        richTextMinimumHeight: CGFloat = 140, richTextFloorHeight: CGFloat = 64, commandButtonWidth: CGFloat = 26, commandButtonHeight: CGFloat = 24, textContainerHorizontalInset: CGFloat = 8,
-        textContainerVerticalInset: CGFloat = 8, gutterMinimumWidth: CGFloat = 38, gutterHorizontalPadding: CGFloat = 20, gutterDiffMarkerWidth: CGFloat = 3, gutterBreakpointDiameter: CGFloat = 6,
-        blockquoteBarWidth: CGFloat = 3
-    ) {
-        self.richTextMinimumHeight = richTextMinimumHeight.positiveFinite ?? 140
-        self.richTextFloorHeight = richTextFloorHeight.positiveFinite ?? 64
-        self.commandButtonWidth = commandButtonWidth.positiveFinite ?? 26
-        self.commandButtonHeight = commandButtonHeight.positiveFinite ?? 24
-        self.textContainerHorizontalInset = textContainerHorizontalInset.nonnegativeFinite ?? 8
-        self.textContainerVerticalInset = textContainerVerticalInset.nonnegativeFinite ?? 8
-        self.gutterMinimumWidth = gutterMinimumWidth.positiveFinite ?? 38
-        self.gutterHorizontalPadding = gutterHorizontalPadding.nonnegativeFinite ?? 20
-        self.gutterDiffMarkerWidth = gutterDiffMarkerWidth.positiveFinite ?? 3
-        self.gutterBreakpointDiameter = gutterBreakpointDiameter.positiveFinite ?? 6
-        self.blockquoteBarWidth = blockquoteBarWidth.positiveFinite ?? 3
-    }
+    public var richTextMinimumHeight: CGFloat = 140
+    public var richTextFloorHeight: CGFloat = 64
+    public var commandButtonWidth: CGFloat = 26
+    public var commandButtonHeight: CGFloat = 24
+    public var textContainerHorizontalInset: CGFloat = 8
+    public var textContainerVerticalInset: CGFloat = 8
+    public var gutterMinimumWidth: CGFloat = 38
+    public var gutterHorizontalPadding: CGFloat = 20
+    public var gutterDiffMarkerWidth: CGFloat = 3
+    public var gutterBreakpointDiameter: CGFloat = 6
+    public var gutterDiagnosticSize: CGFloat = 10
+    public var blockquoteBarWidth: CGFloat = 3
 
     public var textContainerInset: CGSize { CGSize(width: textContainerHorizontalInset, height: textContainerVerticalInset) }
 }
 
 public struct RichTextEditor: View {
-    private enum Storage {
-        case binding(text: Binding<AttributedString>, selection: Binding<AttributedTextSelection>?)
-        case session(EditorSession)
-    }
-
     private let title: LocalizedStringResource
-    private let storage: Storage
+    private let text: Binding<AttributedString>
+    private let selection: Binding<AttributedTextSelection>?
     private let formattingBar: Visibility
     private let commands: [RichTextCommand]
     private let requestedMinimumHeight: CGFloat?
@@ -103,19 +83,8 @@ public struct RichTextEditor: View {
         commands: [RichTextCommand] = RichTextCommand.allCases, minimumHeight: CGFloat? = nil
     ) {
         self.title = title
-        storage = .binding(text: text, selection: selection)
-        self.prompt = prompt
-        self.formattingBar = formattingBar
-        self.commands = commands
-        requestedMinimumHeight = minimumHeight
-    }
-
-    public init(
-        _ title: LocalizedStringResource, session: EditorSession, prompt: Text? = nil, formattingBar: Visibility = .automatic, commands: [RichTextCommand] = RichTextCommand.allCases,
-        minimumHeight: CGFloat? = nil
-    ) {
-        self.title = title
-        storage = .session(session)
+        self.text = text
+        self.selection = selection
         self.prompt = prompt
         self.formattingBar = formattingBar
         self.commands = commands
@@ -124,82 +93,28 @@ public struct RichTextEditor: View {
 
     private var minimumHeight: CGFloat { requestedMinimumHeight.flatMap { value in value.isFinite ? max(metrics.richTextFloorHeight, value) : nil } ?? metrics.richTextMinimumHeight }
 
-    private var attributedTextBinding: Binding<AttributedString> {
-        switch storage {
-        case .binding(let text, _): text
-        case .session(let session):
-            Binding(
-                get: {
-                    switch session.document.content {
-                    case .attributed(let text): text
-                    case .source(let source): AttributedString(source)
-                    }
-                },
-                set: { updated in
-                    let ranges = localSelection.nsRanges(in: updated)
-                    let position = session.position.selecting(ranges, in: String(updated.characters))
-                    session.document.commit(.attributed(updated), selection: position, in: session, at: session.document.version)
-                })
-        }
-    }
-
-    private var selectionBinding: Binding<AttributedTextSelection> {
-        switch storage {
-        case .binding(_, let explicit?): explicit
-        case .binding(_, nil): $localSelection
-        case .session(let session):
-            Binding(
-                get: {
-                    let text = attributedTextBinding.wrappedValue
-                    return session.richTextSelection(in: text)
-                },
-                set: { updated in
-                    localSelection = updated
-                    let text = attributedTextBinding.wrappedValue
-                    var next = session.position.selecting(updated.nsRanges(in: text), in: String(text.characters))
-                    next.typing = updated.typingAttributes(in: text)
-                    session.position = next
-                })
-        }
-    }
-
-    private var activeCommands: Set<RichTextCommand> {
-        switch storage {
-        case .binding(let text, let explicit): (explicit?.wrappedValue ?? localSelection).activeCommands(in: text.wrappedValue)
-        case .session(let session): session.activeRichTextCommands
-        }
-    }
-
-    private var isDisabledBar: Bool {
-        switch storage {
-        case .binding: !isEnabled
-        case .session(let session): !isEnabled || session.document.hasActiveInput
-        }
-    }
-
     public var body: some View {
-        let textBinding = attributedTextBinding
-        let isEmpty = textBinding.wrappedValue.characters.isEmpty
+        let isEmpty = text.wrappedValue.characters.isEmpty
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             switch formattingBar {
             case .automatic, .visible: commandBar
             case .hidden: EmptyView()
             }
 
-            TextEditor(text: textBinding, selection: selectionBinding).scrollContentBackground(.hidden).font(theme.typography.body).focused($isEditorFocused).frame(minHeight: minimumHeight).overlay(
-                alignment: .topLeading
-            ) { (isEmpty ? prompt : nil).map { prompt in prompt.foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).allowsHitTesting(false).accessibilityHidden(true) } }
-            .background {
-                switch formattingBar {
-                case .hidden: hiddenShortcutBridge
-                case .automatic, .visible: EmptyView()
-                }
-            }.fieldFrame().accessibilityLabel(Text(title))
+            TextEditor(text: text, selection: selection ?? $localSelection).scrollContentBackground(.hidden).font(theme.typography.body).focused($isEditorFocused).frame(minHeight: minimumHeight)
+                .overlay(alignment: .topLeading) {
+                    (isEmpty ? prompt : nil).map { prompt in prompt.foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).allowsHitTesting(false).accessibilityHidden(true) }
+                }.background {
+                    switch formattingBar {
+                    case .hidden: hiddenShortcutBridge
+                    case .automatic, .visible: EmptyView()
+                    }
+                }.fieldFrame().accessibilityLabel(Text(title))
         }.windowFocusScope()
     }
 
     private var hiddenShortcutBridge: some View {
-        let active = isEditorFocused && !isDisabledBar
+        let active = isEditorFocused && isEnabled
         return ZStack {
             ForEach(commands.filter { $0.shortcut != nil }, id: \.self) { command in
                 Button {
@@ -213,7 +128,7 @@ public struct RichTextEditor: View {
 
     private var commandBar: some View {
         let shape = theme.surfaceShape(.control)
-        let active = activeCommands
+        let active = (selection?.wrappedValue ?? localSelection).activeCommands(in: text.wrappedValue)
         return HStack(spacing: theme.spacing.xxs) {
             ForEach(commands, id: \.self) { command in
                 let isActive = active.contains(command)
@@ -227,22 +142,15 @@ public struct RichTextEditor: View {
                     .accessibilityAddTraits(isActive ? .isSelected : []).keyboardShortcut(isEditorFocused || focusedCommand != nil ? command.shortcut : nil)
             }
             Spacer(minLength: 0)
-        }.padding(theme.spacing.xxs).surface(.control(), in: shape).disabled(isDisabledBar)
+        }.padding(theme.spacing.xxs).surface(.control(), in: shape).disabled(!isEnabled)
     }
 
     private func apply(_ command: RichTextCommand) {
-        switch storage {
-        case .binding(let text, let explicit):
-            var copy = text.wrappedValue
-            var selection = explicit?.wrappedValue ?? localSelection
-            copy.apply(command, in: &selection)
-            text.wrappedValue = copy
-            switch explicit {
-            case let binding?: binding.wrappedValue = selection
-            case nil: localSelection = selection
-            }
-        case .session(let session): session.apply(command)
-        }
+        let selection = selection ?? $localSelection
+        var (formatted, selected) = (text.wrappedValue, selection.wrappedValue)
+        formatted.apply(command, in: &selected)
+        text.wrappedValue = formatted
+        selection.wrappedValue = selected
     }
 }
 
@@ -264,15 +172,6 @@ extension AttributedTextSelection {
                 case .clear: false
                 }
             })
-    }
-
-    fileprivate func nsRanges(in text: AttributedString) -> [NSRange] {
-        switch indices(in: text) {
-        case .insertionPoint(let index): return [NSRange(index..<index, in: text)]
-        case .ranges(let set):
-            let converted = set.ranges.map { range in NSRange(range, in: text) }
-            return converted.isEmpty ? [NSRange(location: 0, length: 0)] : converted
-        }
     }
 }
 
@@ -313,38 +212,5 @@ extension Font {
         let base = intent.contains(.code) ? monospaced() : self
         let emphasis = intent.contains(.stronglyEmphasized) ? base.bold() : base
         return intent.contains(.emphasized) ? emphasis.italic() : emphasis
-    }
-}
-
-extension EditorSession {
-    var activeRichTextCommands: Set<RichTextCommand> {
-        switch document.content {
-        case .source: []
-        case .attributed(let text): richTextSelection(in: text).activeCommands(in: text)
-        }
-    }
-
-    fileprivate func richTextSelection(in text: AttributedString) -> AttributedTextSelection {
-        let ranges = selectedRanges.compactMap { range in range.length > 0 ? Range(range, in: text) : nil }
-        switch ranges.first {
-        case nil:
-            let offset = selectedRanges.first?.location ?? 0
-            let point = Range(NSRange(location: offset, length: 0), in: text)?.lowerBound ?? text.endIndex
-            return AttributedTextSelection(insertionPoint: point, typingAttributes: position.typing)
-        case .some: return AttributedTextSelection(ranges: RangeSet(ranges))
-        }
-    }
-
-    func apply(_ command: RichTextCommand) {
-        switch document.content {
-        case .source: break
-        case .attributed(var text):
-            var selection = richTextSelection(in: text)
-            text.apply(command, in: &selection)
-            switch selection.indices(in: text) {
-            case .insertionPoint: position.typing = selection.typingAttributes(in: text)
-            case .ranges: document.commit(.attributed(text), selection: position, in: self, at: document.version, actionName: String(localized: command.label), attributedRanges: selectedRanges)
-            }
-        }
     }
 }

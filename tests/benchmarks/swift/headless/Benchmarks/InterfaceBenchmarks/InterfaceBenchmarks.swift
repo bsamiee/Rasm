@@ -164,7 +164,7 @@ private struct Graph: View {
 
     init(_ source: String) throws(CocoaError) {
         self.source = source
-        session = EditorSession(document: EditorDocument(.source(source)))
+        session = EditorSession(document: EditorDocument(source))
         window = Window(CodeEditor("Source", session: session), width: 800, height: 600)
         view =
             switch window.textView {
@@ -173,7 +173,7 @@ private struct Graph: View {
             }
     }
 
-    var text: String { session.document.content.string }
+    var text: String { session.document.text }
 
     func isRestored(after lengths: [Int]) -> Bool {
         let length = source.utf16.count

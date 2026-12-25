@@ -36,7 +36,8 @@ public struct MarkdownEditingConfiguration: Sendable {
 
     public init<Scope: AttributeScope>(
         directives: Scope.Type = AttributeScopes.FoundationAttributes.self, allowsExtendedAttributes: Bool? = nil, baseURL: URL? = nil, highlight: CodeHighlighter? = .standard,
-        assistance: TextAssistance = .prose, marks: MarkdownMarks = .shown, role: @escaping @Sendable (AttributeContainer) -> SyntaxRole? = { _ in nil }, open: (@MainActor @Sendable (Link) -> Bool)? = nil
+        assistance: TextAssistance = .prose, marks: MarkdownMarks = .shown, role: @escaping @Sendable (AttributeContainer) -> SyntaxRole? = { _ in nil },
+        open: (@MainActor @Sendable (Link) -> Bool)? = nil
     ) {
         let extends = allowsExtendedAttributes ?? (Scope.self != AttributeScopes.FoundationAttributes.self)
         parse = { source in
