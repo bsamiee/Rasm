@@ -43,8 +43,8 @@ class HandleState extends Data.Class<
             onNone: () => this,
             onSome: ({ notice, state = this.values }) => {
                 const notices = notice === undefined ? this.notices : Array.sortWith([...this.notices.filter(({ key }) => !Option.exists(key, (held) => held === notice.key)), Notice.make({ sequence, event: notice.event, key: Option.fromUndefinedOr(notice.key) })], Struct.get('sequence'), Number.Order);
-                const gone = Number.max(notices.length - limit, 0);
-                return state === this.values && notices === this.notices ? this : this.with({ values: state, dropped: this.dropped + gone, notices: Array.drop(notices, gone) });
+                const droppedCount = Number.max(notices.length - limit, 0);
+                return state === this.values && notices === this.notices ? this : this.with({ values: state, dropped: this.dropped + droppedCount, notices: Array.drop(notices, droppedCount) });
             },
         });
     }

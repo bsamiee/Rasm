@@ -62,8 +62,8 @@ const endCall = Effect.fnUntraced(function* ({ limit, nextSequence }: State, { r
     const before = yield* TxRef.get(callEnd);
     const after = { ...before, ...change };
     yield* TxRef.set(callEnd, after);
-    yield* Match.value({ ...after, fresh: Option.isNone(before.exit) || Option.isNone(before.detached) }).pipe(
-        Match.when({ exit: Option.isSome, detached: Option.isSome, fresh: true }, ({ exit, detached }) =>
+    yield* Match.value({ ...after, isFirstEnd: Option.isNone(before.exit) || Option.isNone(before.detached) }).pipe(
+        Match.when({ exit: Option.isSome, detached: Option.isSome, isFirstEnd: true }, ({ exit, detached }) =>
             Exit.isFailure(exit.value) && Option.exists(Cause.findErrorOption(exit.value.cause), Cause.isNoSuchElementError)
                 ? TxSubscriptionRef.update(ref, (state) => state.without(detached.value.call))
                 : Effect.flatMap(nextSequence, (sequence) => TxSubscriptionRef.update(ref, (state) => state.finish(detached.value, exit.value, { sequence, limit }))),
@@ -152,32 +152,32 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
             Stream.runForEach(() => SubscriptionRef.updateAndGet(pace, Struct.evolve({ last: Number.increment, offset: Number.increment })).pipe(Effect.flatMap(({ last }) => notify({ progress: last })))),
             Effect.andThen(Effect.never),
         );
-        const returned = yield* Fiber.await(fiber).pipe(
+        const earlyReason = yield* Fiber.await(fiber).pipe(
             Effect.as(Option.none<Option.Option<Schema.Json>>()),
             Effect.raceFirst(Stream.runHead(ends).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })), Effect.timeoutOption(server.answerWithin), Effect.asSome)),
             Effect.raceFirst(Option.isSome(token) ? keepAlive : Effect.never),
             Effect.interruptible,
         );
-        yield* Option.isSome(returned) ? detach : Effect.void;
+        yield* Option.isSome(earlyReason) ? detach : Effect.void;
         const forget = Option.isNone(wanted) ? RcMap.invalidate(server.handles, id) : TxSubscriptionRef.update(ref, (state) => state.with({ calls: Number.max(state.calls - 1, 0) }));
-        const outcome = yield* Option.match(returned, { onNone: () => Effect.tapError(Fiber.join(fiber), (error) => (Cause.isNoSuchElementError(error) ? forget : Effect.void)), onSome: () => Effect.succeed(McpSchema.CallToolResult.make({ content: [], structuredContent: {} })) });
+        const outcome = yield* Option.match(earlyReason, { onNone: () => Effect.tapError(Fiber.join(fiber), (error) => (Cause.isNoSuchElementError(error) ? forget : Effect.void)), onSome: () => Effect.succeed(McpSchema.CallToolResult.make({ content: [], structuredContent: {} })) });
         const seal = Effect.fnUntraced(function* ({ inputRequests, requestState }: McpSchema.InputRequired) {
             const sealed = yield* Jwt.encrypt(Resumed, { handle: id, issued: Option.isSome(issued), state: Option.fromUndefinedOr(requestState), aud: tool }, server.key).pipe(Effect.provideContext(server.crypto), Effect.orDie);
             return McpSchema.InputRequired.make({ inputRequests, requestState: Redacted.value(sealed) });
         });
         const lead = Effect.fnUntraced(function* (result: McpSchema.CallToolResult) {
-            const taken = yield* TxSubscriptionRef.modify(ref, (state): [HandleState, HandleState] => {
+            const delivered = yield* TxSubscriptionRef.modify(ref, (state): [HandleState, HandleState] => {
                 const settled = state.settle();
                 return [settled, settled.with({ dropped: 0, notices: [], blocks: [] })];
             });
             const leading = Record.getSomes<string, Schema.Json>({
                 handle: issued,
-                dropped: Option.liftPredicate(taken.dropped, Number.isGreaterThan(0)),
-                notices: Option.liftPredicate(taken.notices.map(Struct.get('event')), Array.isReadonlyArrayNonEmpty),
-                early: Option.map(returned, (reason) => ({ call, tool, ...Record.getSomes({ ended: reason }) })),
-                pending: Option.liftPredicate(taken.running.filter((each) => each !== running).map(Struct.pick(['call', 'tool'])), Array.isReadonlyArrayNonEmpty),
+                dropped: Option.liftPredicate(delivered.dropped, Number.isGreaterThan(0)),
+                notices: Option.liftPredicate(delivered.notices.map(Struct.get('event')), Array.isReadonlyArrayNonEmpty),
+                early: Option.map(earlyReason, (reason) => ({ call, tool, ...Record.getSomes({ ended: reason }) })),
+                pending: Option.liftPredicate(delivered.running.filter((each) => each !== running).map(Struct.pick(['call', 'tool'])), Array.isReadonlyArrayNonEmpty),
             });
-            return mergeResult(result, leading, taken.blocks);
+            return mergeResult(result, leading, delivered.blocks);
         });
         return yield* isInputRequired(outcome) ? seal(outcome) : lead(outcome);
     }).pipe(

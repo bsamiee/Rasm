@@ -15,6 +15,7 @@ const Tools = Toolkit.make(
     Tool.make('set_count', { parameters: Schema.Struct({ count: Schema.Int }), success: Schema.Int, dependencies: [Handle] }),
     Tool.make('get_count', { success: Schema.Int, dependencies: [Handle] }),
     Tool.make('work', { description: 'Runs until the server ends, answering at once', success: Schema.String }),
+    Tool.make('hold', { description: 'Reports progress once, then runs until the server ends', success: Schema.String }),
     Tool.make('child_folders', { description: 'Folders a child process reads from its environment', success: Schema.String, failure: Schema.ErrorInstance() }),
     Tool.make('quit', { success: Schema.String }),
 );
@@ -31,6 +32,7 @@ const tools = Server.toolkit(Tools).pipe(
                     set_count: ({ count }) => Handle.use(({ set }) => set(Count, count)).pipe(Effect.as(count)),
                     get_count: () => Handle.use(({ get }) => get(Count)),
                     work: () => ToolCall.use(({ returnEarly }) => returnEarly(Stream.succeed('started'))).pipe(Effect.andThen(Effect.never)),
+                    hold: () => ToolCall.use(({ progress }) => progress({ progress: 1 })).pipe(Effect.andThen(Effect.never)),
                     child_folders: Effect.fnUntraced(function* () {
                         const { stdout, exitCode } = yield* spawner.spawn(ChildProcess.make(process.execPath, ['-p', '[process.env.SAMPLE_OUTPUT_DIR, process.env.SAMPLE_STATE_DIR].join(" ")'], { stderr: 'inherit' }));
                         const [printed] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), Effect.filterOrFail(exitCode, (code) => code === 0)], { concurrency: 'unbounded' });

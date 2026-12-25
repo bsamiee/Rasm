@@ -28,6 +28,8 @@ const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapte
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type StdioTransport = Pick<Parameters<typeof McpServer.runStdio>[0], 'protocols' | 'extensions' | 'cacheHints' | 'onStdinEnd' | 'maxBufferSize'>;
+
 class Cli extends Context.Service<Cli, { readonly identifier: string; readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string }>()('@rasm/mcp/cli.node/Cli') {
     static readonly run = <A, E>(program: Effect.Effect<A, E, Command.Environment>) => program.pipe(Effect.provide(nodeServices), runMain({ teardown: NodeTelemetry.teardown }));
 
@@ -36,7 +38,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
         registrations,
         settings,
         address,
-        descriptors,
+        descriptors = [],
         gracefulShutdownTimeout,
         provider = ConfigProvider.fromEnv(),
         ending,
@@ -44,25 +46,28 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
         protocols = Server.protocols,
         extensions,
         cacheHints,
+        onStdinEnd = 'interrupt',
+        maxBufferSize,
         ...served
-    }: Omit<Parameters<typeof Server.layerHttp<A, E, R>>[0], 'name' | 'store' | 'path' | 'address' | 'hosts' | 'retention' | 'notices' | 'answerWithin' | 'endedBefore'> & {
-        readonly identifier: string;
-        readonly settings?: Flags | undefined;
-        readonly address?: Host.HostPort | undefined;
-        readonly descriptors?: readonly number[] | undefined;
-        readonly gracefulShutdownTimeout?: Duration.Input | undefined;
-        readonly provider?: ConfigProvider.ConfigProvider | undefined;
-        readonly ending?: Effect.Effect<void, E2, R2> | undefined;
-        readonly telemetry?: ((...options: Parameters<typeof NodeTelemetry.layer>) => Layer.Layer<never, never, R3>) | undefined;
-    }) => {
+    }: Pick<StdioTransport, 'onStdinEnd' | 'maxBufferSize'> &
+        Omit<Parameters<typeof Server.layerHttp<A, E, R>>[0], 'name' | 'store' | 'path' | 'address' | 'hosts' | 'retention' | 'notices' | 'answerWithin' | 'endedBefore'> & {
+            readonly identifier: string;
+            readonly settings?: Flags | undefined;
+            readonly address?: Host.HostPort | undefined;
+            readonly descriptors?: readonly number[] | undefined;
+            readonly gracefulShutdownTimeout?: Duration.Input | undefined;
+            readonly provider?: ConfigProvider.ConfigProvider | undefined;
+            readonly ending?: Effect.Effect<void, E2, R2> | undefined;
+            readonly telemetry?: ((...options: Parameters<typeof NodeTelemetry.layer>) => Layer.Layer<never, never, R3>) | undefined;
+        }) => {
         const name = Array.lastNonEmpty(String.split(identifier, '.'));
-        const listenFlag = Flag.String('listen').pipe(
-            Flag.withSchema(Schema.HostPortFromString),
-            Flag.withFallbackConfig(Config.schema(Schema.HostPortFromString, 'listen')),
-            Flag.optional,
-            Flag.map(Option.orElse(() => Option.fromUndefinedOr(address))),
-            Flag.withDescription('host:port or [IPv6]:port, every address a host name resolves to, service manager address when absent. Over stdio the routes of the application are not served'),
+        const managed = Option.fromUndefinedOr(address);
+        const statedAddress = Flag.String('listen').pipe(Flag.withSchema(Schema.HostPortFromString), Flag.withFallbackConfig(Config.schema(Schema.HostPortFromString, 'listen')), Flag.optional);
+        const listenFlag = statedAddress.pipe(
+            Flag.map(Option.orElse(() => (Array.isReadonlyArrayNonEmpty(descriptors) ? managed : Option.none()))),
+            Flag.withDescription('host:port or [IPv6]:port, every address a host name resolves to. When absent the sockets a service manager hands over, else stdio, which serves no routes of the application'),
         );
+        const serverFlag = statedAddress.pipe(Flag.map(Option.orElse(() => managed)), Flag.withDescription('host:port or [IPv6]:port of the running server, service manager address when absent'));
         const folders = Effect.flatMap(Effect.all([Settings.output, Settings.state, Path.Path]), ([output, state, path]) => {
             const dirs = UserDirectories.make();
             return Effect.all({
@@ -78,7 +83,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
         }).pipe(Effect.orDie);
         const call = Command.make(
             'call',
-            { ...CallArguments, address: listenFlag },
+            { ...CallArguments, address: serverFlag },
             Effect.fnUntraced(
                 function* (args: { readonly tool: string; readonly given: Record.ReadonlyRecord<string, Schema.Json>; readonly handle: Option.Option<string>; readonly address: Option.Option<Host.HostPort> }) {
                     const { tool: target, given, handle } = args;
@@ -102,7 +107,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                             ),
                             Effect.tap((path) => files.writeFile(path, data)),
                         );
-                    const printed = (yield* Effect.forEach(
+                    const output = (yield* Effect.forEach(
                         result.content,
                         Match.type<McpSchema.ContentBlock>().pipe(
                             Match.discriminatorsExhaustive('type')({
@@ -114,7 +119,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                             }),
                         ),
                     )).join('\n');
-                    return yield* result.isError === true ? CliError.UserError.make({ cause: result, userMessage: printed }) : Console.log(printed);
+                    return yield* result.isError === true ? CliError.UserError.make({ cause: result, userMessage: output }) : Console.log(output);
                 },
                 Effect.scoped,
                 Effect.provide(layerNodeHttpOptions({ keepAlive: true })),
@@ -135,7 +140,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                     registrations: registrations.pipe(Layer.provide(Layer.succeed(Cli)({ identifier, ...paths })), Layer.updateService(ChildProcessSpawner.ChildProcessSpawner, extendEnvironment(environment))),
                 };
                 return yield* Option.match(listen, {
-                    onNone: () => serveStdio(Server.layer(options), { protocols, extensions, cacheHints }, ending),
+                    onNone: () => serveStdio(Server.layer(options), { protocols, extensions, cacheHints, onStdinEnd, maxBufferSize }, ending),
                     onSome: (hostPort) => serveHttp(Server.layerHttp({ ...options, protocols, extensions, cacheHints, hosts, address: hostPort, path: '/' }), { address: hostPort, descriptors, gracefulShutdownTimeout, ending }),
                 });
             },
@@ -152,8 +157,8 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                     present: (event) =>
                         event._tag !== 'Version' && Option.contains(Array.last(event.commandPath), call.name)
                             ? Effect.gen(function* () {
-                                  const [, listened] = yield* listenFlag.parse({ flags: {}, arguments: [] });
-                                  const listed = yield* listened.pipe(
+                                  const [, listenAddress] = yield* serverFlag.parse({ flags: {}, arguments: [] });
+                                  const listing = yield* listenAddress.pipe(
                                       Effect.fromOption,
                                       Effect.flatMap(connectClient(name, served.version)),
                                       Effect.flatMap((client) => client.listTools()),
@@ -161,8 +166,8 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                                       Effect.provide(layerNodeHttpOptions({ keepAlive: true })),
                                       Effect.option,
                                   );
-                                  return Option.match(listed, {
-                                      onNone: () => ({ ...event.helpDoc, description: [event.helpDoc.description, Option.match(listened, { onNone: () => 'No server address, set --listen', onSome: (hostPort) => `No server at ${Host.formatHostPort(hostPort)}, start one with ${name}` })].join('\n  ') }),
+                                  return Option.match(listing, {
+                                      onNone: () => ({ ...event.helpDoc, description: [event.helpDoc.description, Option.match(listenAddress, { onNone: () => 'No server address, set --listen', onSome: (hostPort) => `No server at ${Host.formatHostPort(hostPort)}, start one with ${name}` })].join('\n  ') }),
                                       onSome: (tools) =>
                                           Array.match(tools, {
                                               onEmpty: () => event.helpDoc,
@@ -203,7 +208,7 @@ const warnUnserved = (router: HttpRouter.HttpRouter) => {
     return HttpRouter.HttpRouter.of({ ...router, add: (...route) => Effect.andThen(warning, router.add(...route)), addAll: (routes) => Effect.andThen(warning, router.addAll(routes)) });
 };
 
-const serveStdio = Effect.fnUntraced(function* <A, E, R, E2, R2>(application: Layer.Layer<A | Server, E, R>, transport: Pick<Parameters<typeof McpServer.runStdio>[0], 'protocols' | 'extensions' | 'cacheHints'>, ending: Effect.Effect<void, E2, R2> = Effect.never) {
+const serveStdio = Effect.fnUntraced(function* <A, E, R, E2, R2>(application: Layer.Layer<A | Server, E, R>, transport: StdioTransport, ending: Effect.Effect<void, E2, R2> = Effect.never) {
     const ended = yield* Deferred.make<void, E2 | Cause.IllegalArgumentError | PlatformError.PlatformError>();
     const session = Effect.gen(function* () {
         const { implementation, instructions } = yield* Server;
@@ -225,11 +230,11 @@ const serveHttp = Effect.fnUntraced(function* <A, E, R, E2, R2>(
         Effect.provideContext(httpServices),
     );
     const handler = yield* Deferred.make<Effect.Success<typeof building>>();
-    const listening = yield* Array.match(descriptors, {
+    const bindings = yield* Array.match(descriptors, {
         onNonEmpty: (fds) => Effect.succeed(fds.map((fd) => ({ fd }))),
         onEmpty: () => AddressResolver.AddressResolver.use((resolver) => resolver.resolve(address)).pipe(Effect.map(Array.map((resolved) => ({ host: NetAddress.formatHost(resolved), port: resolved.port }))), Effect.provide(layer.pipe(Layer.provide(dnsLayer)))),
     });
-    const servers = Array.map(listening, (listen) => ({ listen, server: createServer() }));
+    const servers = Array.map(bindings, (listen) => ({ listen, server: createServer() }));
     const closeIdle = () => servers.filter(({ server }) => !server.listening).forEach(({ server }) => server.closeIdleConnections());
     yield* Effect.acquireRelease(
         Effect.sync(() => subscribe('http.server.response.finish', closeIdle)),
