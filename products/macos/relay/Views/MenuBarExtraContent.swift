@@ -27,8 +27,8 @@ struct RelayMenuItems: View {
         Divider()
         Button("Check All Usage Now") { menuBar.store.checkUsage() }.keyboardShortcut("r", modifiers: .command).disabled(!menuBar.store.canCheckUsage)
         switch menuBar.loginStatus {
-        case .requiresApproval: Button("Allow Relay to Open at Login…") { Task { await menuBar.toggleLoginItem() } }
-        default: Toggle("Open at Login", isOn: Binding(get: { menuBar.opensAtLogin }, set: { _ in Task { await menuBar.toggleLoginItem() } }))
+        case .requiresApproval: Button("Allow Relay to Open at Login…") { Task { await menuBar.openAtLogin(true) } }
+        default: Toggle("Open at Login", isOn: Binding(get: { menuBar.opensAtLogin }, set: { isOn in Task { await menuBar.openAtLogin(isOn) } }))
         }
         Button("Quit Relay") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q", modifiers: .command)
     }

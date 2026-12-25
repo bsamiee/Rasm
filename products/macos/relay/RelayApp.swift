@@ -87,13 +87,14 @@ internal import SwiftUI
 
     // --- [LOGIN_ITEM]
 
-    func toggleLoginItem() async {
+    func openAtLogin(_ isWanted: Bool) async {
         let item = LaunchdService.mainApp
         do throws(HostingError) {
-            switch item.status {
-            case .enabled: try await item.unregister()
-            case .requiresApproval: LaunchdService.openSettings()
-            default: try await item.register()
+            switch (isWanted, item.status) {
+            case (true, .enabled), (false, .notRegistered), (false, .notFound): break
+            case (true, .requiresApproval): LaunchdService.openSettings()
+            case (true, _): try await item.register()
+            case (false, _): try await item.unregister()
             }
             loginStatus = item.status
             opensAtLogin = [.enabled, .requiresApproval].contains(loginStatus)
