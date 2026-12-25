@@ -1,8 +1,8 @@
 #pragma once
 
-#include "fronts.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
+#include "fronts.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,7 +38,8 @@ typedef struct material_crust {
     float crystal PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Size of the crumbs on its skin, 0 for none") USUAL(0.0001F, 0.001F);
     float crumble PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the height of the crumbs over their size");
     float variation PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Deviation of the logarithm of the age between places and between mounds");
-    float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the largest place that ages, dries or closes alike, smaller ones differing as much down to 1/128 of it, 0 for none") USUAL(0.02F, 0.5F);
+    float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the largest place that ages, dries or closes alike, smaller ones differing as much down to 1/128 of it, 0 for none")
+        USUAL(0.02F, 0.5F);
     float renewal PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time in which rain renews the skin between mounds, 0 where it stays");
 } material_crust;
 
@@ -127,7 +128,7 @@ static inline auto crusted(const material_crust crust, const material_fronts fro
 
 static inline auto laid(const metal_surface_properties host, const material_matter matter, const Deposit layer) -> metal_surface_properties {
     constexpr float air = 1.0F;
-    constexpr float micrometers = 1.0E+6F;
+    constexpr float micrometers = 1.0e+6F;
     const float depth = layer.depth.value;
     const auto covered = [&] {
         const float years = layer.age * metal::exp(layer.mottle.ageing);
@@ -140,9 +141,16 @@ static inline auto laid(const metal_surface_properties host, const material_matt
         const float shown = metal::max3(through.x, through.y, through.z);
         const float3 ground = host.base.rgb * (host.base.a * (1.0F - host.conductor.a));
         const float3 color = metal::saturate(safe_div(film.over(Band_spectrum::reflecting(ground)).color(), float3(1.0F - host.conductor.a * shown)));
-        const auto cover = with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::ior, &metal_surface_properties::opacity, &metal_surface_properties::thickness, &metal_surface_properties::thin_wall, &metal_surface_properties::fuzz>(
+        const auto cover = with<&metal_surface_properties::diffuse_roughness,
+            &metal_surface_properties::ior,
+            &metal_surface_properties::opacity,
+            &metal_surface_properties::thickness,
+            &metal_surface_properties::thin_wall,
+            &metal_surface_properties::fuzz>(
             dielectric_surface(color, tone.roughness), 1.0F, metal::mix(matter.ior, air, matter.porosity), host.opacity, host.thickness, host.thin_wall, float4(color, matter.fuzz));
-        const auto filmed = host.film_weight > 0.0F ? host : with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
+        const auto filmed = host.film_weight > 0.0F ? host
+                                                    : with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
+                                                          host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
         const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::conductor>(filmed, cover.base, host.conductor * float4(safe_div(through, float3(shown)), 1.0F));
         return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));
     };
@@ -163,7 +171,10 @@ inline auto material_growth::operator()(const Surface_state held) const -> Surfa
         const Deposit even{progress * left * (1.0F + edge * edge * rim) * thickness, since.value, {}, 0.0F};
         const Deposit skin = thickness > 0.0F ? crusted(crust, fronts, held, since, even) : even;
         const float wet = soaking * progress.value;
-        const auto bleached = [&] { return with<&metal_surface_properties::base>(held.surface, float4(deep_reflectance(absorption_ratio(held.surface.base.rgb) * (1.0F - fading * progress.value), float3(1.0F)), held.surface.base.a)); };
+        const auto bleached = [&] {
+            return with<&metal_surface_properties::base>(
+                held.surface, float4(deep_reflectance(absorption_ratio(held.surface.base.rgb) * (1.0F - fading * progress.value), float3(1.0F)), held.surface.base.a));
+        };
         const metal_surface_properties dry = fading > 0.0F ? bleached() : held.surface;
         const metal_surface_properties host = wet * held.pores > 0.0F ? wetted(dry, held.pores, wet, matter.ior) : dry;
         const Deposit seen = skin.worn(held.surroundings.worn.value);

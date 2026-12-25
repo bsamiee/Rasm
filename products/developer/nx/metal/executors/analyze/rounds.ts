@@ -8,7 +8,9 @@ import { Array, Clock, Console, Effect, FileSystem, Function, Record, Ref, Sched
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PLACE = /^[ \t]*(?<path>[^\s:\(]+\.\w+)[:\(](?<line>\d+)[:,]\d+\)?:? (?<text>(?:fatal )?(?:error|warning|notice|hint)[^\n]*)/v;
+const PLACE = /^[ \t]*(?<path>[^\s:\(]+\.\w+)[:\(](?<line>\d+)(?:[:,]\d+)?\)?:? (?<text>(?:fatal )?(?:error|warning|notice|hint)[^\n]*)/v;
+const TITLED = /^(?<level>error|warning)\[(?<code>[\w\-]+)\]: (?<message>[^\n]*)\n\s*--> (?<at>[^\n]+:\d+:\d+)/gmv;
+const CODED = /^(?<at>[^\s:]+\.py:\d+:\d+):? (?=\[?[A-Z]+\d+)/gmv;
 const STOPPED = /stops (?<count>\d+ shaders)\n$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,7 +38,10 @@ const Rounds = Effect.fnUntraced(function* <E, R>(root: string, { owners: table,
         const { stdout: shaders } = yield* run(['git', '-C', tree, 'ls-files', '--', '*.metal']);
         const [compiled, read] = yield* Effect.all([check(tree, shaders.split('\n').filter(String.isNonEmpty)), Effect.forEach(files, diagnose, { concurrency: ContentStore.places })], { concurrency: 'unbounded' });
         const told = yield* run(['bash', '-c', also], { cwd: root, accepts: Function.constTrue });
-        const printed = stripVTControlCharacters(`${told.stdout}\n${told.stderr}`).split(/(?<=\n)/v);
+        const printed = stripVTControlCharacters(`${told.stdout}\n${told.stderr}`)
+            .replaceAll(TITLED, '$<at>: $<level>: $<message> [$<code>]')
+            .replaceAll(CODED, '$<at>: error: ')
+            .split(/(?<=\n)/v);
         const rows = [...printed, ...compiled.findings, ...read.flatMap(({ text }) => text.split(/(?<=\n)/v))].flatMap((finding) =>
             Array.fromNullishOr(PLACE.exec(finding)?.groups).map(({ path = '', line = '', text = '' }) => ({ path: relative(root, resolve(root, path)), line, text })).map(({ path, line, text }) => ({ owner: Record.keys(owners).find((owner) => owners[owner]?.test(path) === true) ?? 'lead', row: `- \`${path}:${line}\` ${text}${STOPPED.exec(finding)?.groups?.['count']?.replace(/^/v, ', stops ') ?? ''}` })),
         );

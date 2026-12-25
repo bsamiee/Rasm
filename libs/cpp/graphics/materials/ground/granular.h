@@ -239,6 +239,12 @@ inline auto material_ruts::operator()(const Surface_state held) const -> Surface
 
 // --- [BED]
 
+static inline auto watered(const metal_surface_properties dry, const float porosity, const float moisture) -> metal_surface_properties {
+    constexpr float sodium_line = 0.5893F;
+    const metal_refractive_index water = dielectric_water.index;
+    return wetted(dry, porosity, moisture, water({.length = float4(sodium_line)}).x);
+}
+
 inline auto material_bed::grained(const Surface_location at) const -> Dual<2> { return (relief + speckle) * grain > 0.0F ? ruggedness(at, grain, persistence, branch(seed, 1U)) : Dual<2>(); }
 
 inline auto material_bed::operator()(const Surface_state held) const -> Surface_state { return formed(held, grained(held.stock)); }
@@ -253,9 +259,7 @@ inline auto material_bed::formed(const Surface_state held, const Dual<2> rough) 
     const Dual<2> swells = swell.amplitude > 0.0F ? along(broken_face(swell, at, branch(seed, 2U)), at) : Dual<2>();
     const float tone = uneven(at.point, patch, brownian, mottle, at.footprint(), branch(seed, 3U)) * uneven(rough)(speckle) * metal::exp(ripples.sorting * blown.value);
     const auto dry = with<&metal_surface_properties::diffuse_roughness>(retoned(surfaced(body), tone), body.roughness);
-    constexpr float sodium_line = 0.5893F;
-    const metal_refractive_index water = dielectric_water.index;
-    const auto damp = wetted(dry, porosity, moisture, water({.length = float4(sodium_line)}).x);
+    const auto damp = watered(dry, porosity, moisture);
     const Dual<2> grains = rough * untouched * (relief * (1.0F - moisture));
     const Dual<2> formed = swells + trodden.rise + blown * safe_div(ripples.wavelength, ripples.index) + grains + held.surroundings.loose;
     return held
@@ -268,7 +272,10 @@ inline auto material_bed::formed(const Surface_state held, const Dual<2> rough) 
 template <typename Recess>
 inline auto material_stones::settled(const Surface_state held, const Recess recess, const Dual<2> beneath) const -> Surface_state {
     const auto laid_out = [&] {
-        const auto weathered = [&](const metal_surface_properties fresh) { return phase_mixed(with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(fresh, roughness, roughness), held.surface, dusting); };
+        const auto weathered = [&](const metal_surface_properties fresh) {
+            const auto dry = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(fresh, roughness, roughness);
+            return phase_mixed(held.moisture * held.pores > 0.0F ? watered(dry, held.pores, held.moisture) : dry, held.surface, dusting);
+        };
         const Surface_state laid = aggregate(held, held.stock, exposure, recess, unobstructed, weathered);
         const auto faced = [&] { return laid.raised(((face.amplitude > 0.0F ? along(broken_face(face, held.stock, laid.element), held.stock) : Dual<2>()) - beneath) * coverage(laid.edge)); };
         return laid.element != held.element ? faced() : laid;

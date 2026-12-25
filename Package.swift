@@ -298,7 +298,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
 let layouts: [Target] = [
     .systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"),
-    .target(name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging", exclude: ["analysis", "color", "filters", "finish", "lens", "media", "present", "print", "procedural", "relief", "warping"],
+    .target(name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging", exclude: ["analysis", "color", "depth", "filters", "lens", "media", "painting", "present", "print", "procedural", "relief", "warping"],
         publicHeadersPath: ".", cSettings: cSettings),
     .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"), .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/scheduling"),
     .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"), .systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector")
