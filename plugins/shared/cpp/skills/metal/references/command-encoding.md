@@ -35,6 +35,7 @@ auto resident(id<MTL4CommandQueue> queue, std::span<const id<MTLAllocation>> all
 - Give shared allocations one set per owner or track owners in a shared set, since Metal ignores repeated membership in one set
 - Remove allocations after their last GPU use. Queue detachment affects later commits, while set membership changes reach active users
 - Balance `requestResidency` with `endResidency` when preparing a set ahead of submission
+- Compare `allocatedSize` of the attached sets with `recommendedMaxWorkingSetSize` before submitting, as the kernel can stall on memory past it
 - Keep within the 32-set attachment limits for queues and command buffers and reuse sets by allocation lifetime
 - Residency sets hold allocations. A heap entry makes the heap resident, and a memoryless attachment needs no entry
 - Reapply `useResidencySet:` after `beginCommandBufferWithAllocator:` clears the previous recording's attachments
@@ -79,7 +80,10 @@ auto present(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands, id<CAMe
 - Reset the allocator only after every submission that uses its memory completes
 - Use `CAMetalDisplayLink`'s `targetTimestamp` for submission pacing and `targetPresentationTimestamp` for display timing
 - Present display-link drawables with `present` before the deadline. Pace a lower rate by choosing which updates to submit
-- Publish success-dependent results and signals only when `addFeedbackHandler:` reports success
+- Present a late frame, as dropping it after encoding shows nothing once every frame is late
+- Draw a dropped frame (`presentedTime` of 0) again once, as a covered layer drops each one and an open retry runs at the refresh rate
+- Pause the link while picture, input, and size stay equal, its window is occluded, or the GPU refuses the process
+- Publish success-dependent results, cache entries, and signals only when `addFeedbackHandler:` reports success, as a dropped buffer writes nothing
 - Use one ordered publisher per shared event timeline. A Metal 4 queue wait can unblock on timeout
 - Bind per-submission constant storage with `setAddress:atIndex:` and keep it intact until GPU completion
 

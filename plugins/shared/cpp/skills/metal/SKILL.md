@@ -130,6 +130,11 @@ Threads of different threadgroups exchange memory through `coherent(device)` and
 - Release and acquire operations fail to compile without `mem_flags`
 - `access::read_write` textures take `image.fence()` between one thread's write and its next read of the same texel
 
+Loops and folds end by their own arithmetic whatever their buffers hold, as a command that never ends keeps every window of the Mac from drawing:
+- `min(count, limit)` bounds each count read from memory, as a record at a wrong offset or one nobody wrote holds billions
+- `subsat(end, first)` stops at 0, where `end - first` and `count - 1U` wrap near 2³² for an empty or reversed range
+- Endless loops are undefined in MSL, so the compiler can delete one and the bounds checks around it
+
 Metal 4.1 sampler reads limit each offset component to `-8...7`. Add wider displacements to the signed coordinate before calling `read`, as in `image.read(edge, first + int2(tap))`. For a small stencil, fold over static tap offsets and let the sampler extend the edge. Dispatch one thread per destination texel across a destination that has the source dimensions and separate storage.
 
 ```metal
@@ -242,7 +247,28 @@ Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these
 - Retain resources and keep their allocations resident until `MTL4CommandQueue` work completes
 - Encode barriers or fences for conflicting accesses within an `MTL4CommandQueue`
 
-## [06]-[VALIDATION]
+## [06]-[LONG_WORK_AND_FAULTS]
+
+Every app and the window server share one GPU, so the display waits behind a long command buffer. macOS ends one after seconds, or sooner while the display waits, but that limit can fail to act and leave the Mac to a restart:
+- Split long work over command buffers shorter than a display refresh, as dispatches within one buffer share its time limit
+- Size each buffer from the GPU interval in the last commit's feedback, and cut one heavy dispatch into tiles spread over buffers
+- Clamp settings that multiply work (samples, iterations, substeps) where the host builds their record as well as in the shader
+- Bound each CPU wait (`waitUntilSignaledValue:timeoutMS:`) and return an error its caller sees
+
+`MTL4CommitFeedback.error` reads `MTL4CommandQueueErrorTimeout` for every fault, so walk `underlyingErrors` to the code of domain `IOGPUCommandQueueErrorDomain`:
+
+| [INDEX] | [CODE]   | [FAULT]                                    | [ANSWER]                                      |
+| :-----: | :------- | :----------------------------------------- | :-------------------------------------------- |
+|  [01]   | 2, 3, 14 | Timeout, hang, display kept waiting        | Smaller work, or none until its input changes |
+|  [02]   | 4        | Submissions refused after repeated faults  | GPU work of the process ends                  |
+|  [03]   | 5        | Discarded beside a fault of other work     | Same work submitted again                     |
+|  [04]   | 8        | Out of memory                              | Caches freed, then one smaller attempt        |
+|  [05]   | 11       | Address outside an allocation or residency | Shader withdrawn and logged as a defect       |
+
+- One commit can hold a hang and buffers discarded behind it, so its work is blameless only where every leaf reads 5
+- Refused work still gets its feedback while its queue signals no event, so the CPU signals each event a waiter needs
+
+## [07]-[VALIDATION]
 
 Run shader tests under both validation layers, then without them:
 
@@ -259,7 +285,7 @@ MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR
 - Ordering errors, partial-group mistakes, and NaN propagation can survive both validation layers
 - `MTL_HUD_ENABLED=1` displays runtime GPU metrics during interactive profiling
 
-## [07]-[CAPTURES_AND_LOGGING]
+## [08]-[CAPTURES_AND_LOGGING]
 
 Use `metalperftrace collect --last "$window" "$directory"` for recent frame history and `metalperftrace overview --json "$trace"` to locate a slow interval. Metal System Trace shows CPU and GPU waits and overlap. Replay a scoped capture to inspect a dispatch's bindings, resource contents, and shader cost.
 

@@ -83,7 +83,7 @@ Map independent outputs over the grid, expand static taps with packs, and expres
 
 ```metal
 static inline auto strongest(const metal::array<float3, 9> window, constant metal::float3x3* const weights, const uint count) -> float3 {
-    return fold(0U, count, 1U, float3(0.0F), [&](const uint index, const float3 peak) {
+    return fold(0U, metal::min(count, 8U), 1U, float3(0.0F), [&](const uint index, const float3 peak) {
         const auto response = [=](const auto... tap) { return (... + (window[tap] * weights[index][tap / 3U][tap % 3U])); };
         return metal::max(peak, metal::abs(response(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U)));
     });
@@ -91,6 +91,7 @@ static inline auto strongest(const metal::array<float3, 9> window, constant meta
 ```
 
 - Derive static tap indices with `metal::integer_sequence` when the stencil follows one pattern
+- Clamp a count read from a buffer to the limit its fold states, as garbage in one record runs a command until the Mac freezes
 - Define the fold over a half-open range with positive stride and an initial accumulator. Keep its traversal at constant stack depth
 - Put termination on the state before the next step. A covered pixel can stop sampling early when the step has no collective operations
 - Tail-position lambdas can consume GPU stack per element, since inlining gives no bound across specializations and instrumentation modes
@@ -223,3 +224,4 @@ Use the expression that represents the operation's meaning.
 |  [05]   | Rounded-up grid for independent outputs                       | Exact threads where the kernel permits partial groups                 |
 |  [06]   | Duplicate logical count and physical capacity                 | One work domain with derived padding                                  |
 |  [07]   | Unconditional use of a device-specific intrinsic              | `metal::interleave` on supported GPUs, shared bit spreading elsewhere |
+|  [08]   | Loop to `record.count` or `end - first` as memory holds them  | `metal::min(count, limit)`, `metal::subsat(end, first)`               |
