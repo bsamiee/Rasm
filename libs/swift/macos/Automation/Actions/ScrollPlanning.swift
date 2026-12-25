@@ -179,7 +179,7 @@ extension ActionStep {
                 case nil: nil
                 }
             return (step.window, step.host, step.position, step.proof, scrolled)
-        case .arrange, .press, .set, .select, .replace, .input: return nil
+        case .arrange, .press, .set, .copy, .select, .replace, .input: return nil
         }
     }
 

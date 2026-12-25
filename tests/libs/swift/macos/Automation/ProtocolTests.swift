@@ -136,6 +136,21 @@ struct ProtocolTests {
         expectNoDifference(length, .milliseconds(1500))
     }
 
+    @Test(arguments: [
+        (#"{"_tag":"files","urls":["file:///Users/jane/a.png"]}"#, Pasteboard.Content.files(urls: [URL(filePath: "/Users/jane/a.png", directoryHint: .notDirectory)])),
+        (#"{"_tag":"image","data":"AQIDBA=="}"#, .image(data: Data([1, 2, 3, 4]))), (#"{"_tag":"styled","html":"<b>copied</b>","value":"copied"}"#, .styled(value: "copied", html: "<b>copied</b>"))
+    ]) func readsAndWritesContentOfTheClipboardAlike(text: String, content: Pasteboard.Content) throws {
+        let step = try read(ActionStep.self, #"{"_tag":"press","at":4,"to":\#(text)}"#)
+        let copied: Pasteboard.Content? =
+            switch step.action {
+            case .copy(ref: 4, let content): content
+            default: nil
+            }
+        expectNoDifference(copied, content)
+        expectNoDifference(try written(content), text)
+        #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"press","at":4,"to":\#(text),"range":"copied"}"#) }
+    }
+
     @Test(arguments: try RecordedMessages.recorded.get().lines) func decodesRPCRequestsIncludingOmittedAndNullSubscriptionParameters(raw: String) async throws {
         let (decoded, request) = AsyncStream<AutomationRequest>.makeStream()
         try await Server(on: .messages([Data(raw.utf8)].async, write: { _ in }), onDrop: { failure in Issue.record(failure) }) { (received: AutomationRequest) in

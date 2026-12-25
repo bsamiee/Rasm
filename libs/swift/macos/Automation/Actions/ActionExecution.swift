@@ -38,7 +38,7 @@ extension ActionStep {
         let (focus, waypoints): (Int?, [PointerTarget]) =
             switch action {
             case .input(_, let path, let focus, _, _, _, _, _): (focus, path)
-            case .arrange, .press, .set, .select, .replace: (action.ref, [])
+            case .arrange, .press, .set, .copy, .select, .replace: (action.ref, [])
             }
         let path = waypoints.compactMap(\.binding)
         let refs = [focus].compactMap(\.self) + path
@@ -53,12 +53,19 @@ extension ActionStep {
         case (.press(_, let name), let scope?) where (from ?? .accessibility) == .accessibility: try await session.invoke(name, on: scope)
         case (.arrange(let ref, let arrangement, let motion), _): try await session.applyArrangement(arrangement, at: ref, motion: motion, policy: environment.policy, clock: environment.clock)
         case (.set(let ref, let value), _) where ref == clipboard:
-            switch try value.text.map({ text throws(AutomationError) in try Pasteboard.write(text, to: .general) }) {
-            case .some: StepOutcome(proof: .accepted)
-            case .none: throw .invalidValue(value)
+            switch value.text {
+            case let text?: try await copied(.text(value: text))
+            case nil: throw .invalidValue(value)
             }
+        case (.copy(let ref, let content), _) where ref == clipboard: try await copied(content)
+        case (.copy, _): throw .refused
         default: try await reaching(focus.map { [$0] } ?? path, on: session, environment: environment)
         }
+    }
+
+    private func copied(_ content: Pasteboard.Content) async throws(AutomationError) -> StepOutcome {
+        try await Pasteboard.write(content, to: .general)
+        return StepOutcome(proof: .accepted)
     }
 
     private func reaching(_ refs: [Int], on session: ApplicationSession, environment: InputEnvironment<some Clock<Duration>>) async throws(AutomationError) -> StepOutcome {
@@ -95,7 +102,7 @@ extension ActionStep {
         let prepared: ReadyStep =
             switch (action, scrolled) {
             case (_, .some((_, _, _, let proof?, let report))): ReadyStep(planned: Planned(window: nil, plan: .proven(proof)), revealed: report)
-            case (.arrange, _): throw .refused
+            case (.arrange, _), (.copy, _): throw .refused
             case (.input(let contact, let path, .none, let hold, let modifiers, let schedule, let edges, let windows), let scrolled):
                 try await pointing(
                     contact, along: path, hold: hold, modifiers: modifiers, schedule: schedule, edges: edges, windows: windows, after: (scrolled?.window, scrolled?.position ?? []), on: session,
@@ -130,7 +137,7 @@ extension ActionStep {
         let keeping =
             switch action {
             case .press: opening.action != nil
-            case .arrange, .set, .select, .replace, .input: false
+            case .arrange, .set, .copy, .select, .replace, .input: false
             }
         let presented = try await session.presenting([ref], foreground: environment.policy.foreground, by: opening.action, keeping: keeping, validating: opening.validating, clock: environment.clock) {
             containers async throws(AutomationError) in (plan: try await session.plan(self, on: ref, presented: opening.action != nil, policy: environment.policy), shown: containers.last?.ref)

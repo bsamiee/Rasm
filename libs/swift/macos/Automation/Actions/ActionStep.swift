@@ -71,13 +71,14 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case arrange(ref: Int, arrangement: WindowLayoutAction, motion: WindowMotion)
         case press(ref: Int, action: NSAccessibility.Action)
         case set(ref: Int, value: AttributeScalar)
+        case copy(ref: Int, content: Pasteboard.Content)
         case select(ref: Int, range: TextRange)
         case replace(ref: Int, range: TextRange, text: String)
         case input(contact: Input.Contact, path: [PointerTarget], focus: Int?, hold: Duration, modifiers: Set<Modifier>, schedule: Input.Schedule, edges: Set<Edge>, windows: [CGWindowID])
 
         var ref: Int? {
             switch self {
-            case .arrange(let ref, _, _), .press(let ref, _), .set(let ref, _), .select(let ref, _), .replace(let ref, _, _): ref
+            case .arrange(let ref, _, _), .press(let ref, _), .set(let ref, _), .copy(let ref, _), .select(let ref, _), .replace(let ref, _, _): ref
             case .input(_, let path, let focus, _, _, _, _, _): focus ?? path.first?.binding
             }
         }
@@ -448,6 +449,16 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         func scope(_ step: ActionStep) -> ActionStep { ActionStep(action: step.action, from: step.from, reference: reference) }
     }
 
+    fileprivate enum WireValue: Decodable {
+        case content(Pasteboard.Content)
+        case scalar(AttributeScalar)
+
+        init(from decoder: any Decoder) throws(any Error) {
+            let value = try decoder.singleValueContainer()
+            self = try value.decodeIfMatching(Pasteboard.Content.self).map(Self.content) ?? .scalar(value.decode(AttributeScalar.self))
+        }
+    }
+
     @TaggedDecodable fileprivate enum Wire {
         case key(
             key: Key?, text: String?, at: ActionStep.WireReference?, modifiers: Set<Modifier>?, hold: ActionStep.Milliseconds?, count: Int?, every: ActionStep.Milliseconds?,
@@ -455,7 +466,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case pointer(
             pointer: ActionStep.PointerTarget, path: [ActionStep.PointerTarget]?, by: SIMD2<Double>?, button: ActionStep.Button?, unit: ActionStep.ScrollUnit?, modifiers: Set<Modifier>?,
             windows: [CGWindowID]?, hold: ActionStep.Milliseconds?, count: Int?, every: ActionStep.Milliseconds?, jitter: ActionStep.Milliseconds?, edge: ActionStep.Edge?, from: InputRoute.Kind?)
-        case press(at: ActionStep.WireReference, action: String?, to: AttributeScalar?, range: ActionStep.TextRange?, from: InputRoute.Kind?)
+        case press(at: ActionStep.WireReference, action: String?, to: ActionStep.WireValue?, range: ActionStep.TextRange?, from: InputRoute.Kind?)
         case hold(modifiers: Set<Modifier>, hold: ActionStep.Milliseconds)
     }
 
@@ -561,6 +572,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case .arrange(let ref, _, _): "arrange window at ref \(ref)"
         case .press(_, let action): action.rawValue
         case .set(_, let value): "set \(value)"
+        case .copy(_, let content): "copy \(content)"
         case .select(_, let range): "select \(range)"
         case .replace(_, let range, let text): "replace \(range) with \(text.debugDescription)"
         case .input(let contact, let path, _, _, let modifiers, let schedule, let edges, _): Self.gesture(contact, path, modifiers, schedule, edges)
@@ -616,6 +628,8 @@ extension ActionStep {
     public static func set(_ ref: ElementReference, to value: AttributeScalar, from route: InputRoute.Kind? = nil) -> Self {
         Self(action: .set(ref: ref.binding, value: value), from: route, reference: ref)
     }
+
+    public static func copy(_ content: Pasteboard.Content, to ref: Int) -> Self { Self(action: .copy(ref: ref, content: content), from: nil) }
 
     public static func select(_ range: TextRange, in ref: Int, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
         Self(action: .select(ref: ref, range: try checked(range)), from: route)
@@ -764,10 +778,11 @@ extension ActionStep {
                     let step: Self =
                         switch (action, value, range) {
                         case (.raise, _, _): try .press(ref.binding, action: action, from: route)
-                        case (_, .some(.text(let text)), let range?): try .replace(range, in: ref.binding, with: text, from: route)
+                        case (_, .scalar(.text(let text))?, let range?): try .replace(range, in: ref.binding, with: text, from: route)
                         case (_, _?, _?): throw .invalidStep(field: .to, rules: [.textRequiredForReplacement])
                         case (_, nil, let range?): try .select(range, in: ref.binding, from: route)
-                        case (_, let value?, nil): .set(ref.binding, to: value, from: route)
+                        case (_, .scalar(let value)?, nil): .set(ref.binding, to: value, from: route)
+                        case (_, .content(let content)?, nil): .copy(content, to: ref.binding)
                         case (_, nil, nil): try .press(ref.binding, action: action, from: route)
                         }
                     return ref.scope(step)

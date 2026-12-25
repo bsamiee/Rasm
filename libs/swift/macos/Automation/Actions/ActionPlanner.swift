@@ -531,7 +531,7 @@ extension ActionStep {
         case (.set, let reason?, _), (.select, let reason?, _), (.replace, let reason?, _), (.input, let reason?, _), (.arrange, let reason?, _), (.press, _, let reason?), (.set, _, let reason?),
             (.select, _, let reason?), (.replace, _, let reason?):
             throw reason
-        case (.arrange, _, _): throw .refused
+        case (.arrange, _, _), (.copy, _, _): throw .refused
         case (.press(_, let action), _, _): try await planner.press(action)
         case (.set(let ref, let value), _, _): try await planner.assign(value, at: ref)
         case (.select(_, let range), _, _): try planner.select(range, replacing: nil)
@@ -551,7 +551,7 @@ extension ApplicationSession {
         case _ where closed: throw .system(.noSuchProcess)
         case .set(_, .rect) where Task.isCancelled: throw .cancelled
         case .set(_, .rect(let frame)): try await place(element, at: frame, within: Display.screens(), policy: policy)
-        case .arrange, .press, .set, .select, .replace, .input: try await step.plan(on: element, in: self, presented: presented, policy: policy)
+        case .arrange, .press, .set, .copy, .select, .replace, .input: try await step.plan(on: element, in: self, presented: presented, policy: policy)
         }
     }
 
