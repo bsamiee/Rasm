@@ -103,3 +103,13 @@ extension EnvironmentValues {
 
     public var focusRingWidth: CGFloat { configuredTheme.controls.focusRingWidth(for: effectiveColorSchemeContrast) }
 }
+
+extension View { public func theme(_ change: @escaping (inout Theme) -> Void) -> some View { transformEnvironment(\.configuredTheme, transform: change) } }
+
+extension Palette.Role: ShapeStyle { public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR { environment.resolvedPalette[self].resolved } }
+
+extension Palette.Wash: ShapeStyle { public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR { environment.resolvedPalette[self].resolved } }
+
+extension ShapeStyle where Self == Palette.Role { public static func theme(_ role: Palette.Role) -> Self { role } }
+
+extension ShapeStyle where Self == Palette.Wash { public static func theme(_ wash: Palette.Wash) -> Self { wash } }
