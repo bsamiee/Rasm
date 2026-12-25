@@ -12,14 +12,14 @@ import { InDesignObject } from '#/object';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const roots = InDesign.useSync(({ app }): readonly [typeof InterfaceDescription.LocatorPath.Type, typeof InterfaceDescription.LocatorPath.Type] => [[[app.menuActions.constructorName, app.constructorName]], [[app.panels.constructorName, app.constructorName]]]);
-const rendered = (node: DefaultTreeAdapterMap['childNode']): string =>
-    Option.match(Option.liftPredicate(node, defaultTreeAdapter.isElementNode), { onNone: () => (defaultTreeAdapter.isTextNode(node) ? node.value : ''), onSome: ({ tagName, childNodes }) => (html.getTagID(tagName) === html.TAG_ID.BR ? '\n' : childNodes.map(rendered).join('')) });
+const readText = (node: DefaultTreeAdapterMap['childNode']): string =>
+    Option.match(Option.liftPredicate(node, defaultTreeAdapter.isElementNode), { onNone: () => (defaultTreeAdapter.isTextNode(node) ? node.value : ''), onSome: ({ tagName, childNodes }) => (html.getTagID(tagName) === html.TAG_ID.BR ? '\n' : childNodes.map(readText).join('')) });
 
 const InDesignInterface = InterfaceSource.toolbar({
     current: Effect.map(InDesign.activeTool, ({ hint, ...tool }) => {
         const help = String.trim(
             parseFragment(hint)
-                .childNodes.map(rendered)
+                .childNodes.map(readText)
                 .join('')
                 .split('\n')
                 .map((line) => line.replaceAll(/\s+/gv, ' ').trim())
@@ -40,11 +40,11 @@ const InDesignInterface = InterfaceSource.toolbar({
 }).merge(
     new InterfaceSource({
         roots,
-        describe: Effect.fn('describe')(function* ({ within }: { readonly within?: typeof InterfaceDescription.LocatorPath.Type }) {
+        describe: Effect.fn('InDesignInterface.describe')(function* ({ within }: { readonly within?: typeof InterfaceDescription.LocatorPath.Type }) {
             const [{ app }, [menuRoot, panelRoot]] = yield* Effect.all([InDesign, roots]);
             const { panels, menuActions } = app;
-            const areaAt = (named: string) => Array.append(menuRoot, [menuActions.constructorName, named] as const);
-            const levelAt = (named: string) => Array.append(areaAt(named), ['menu' satisfies InterfaceDescription['containers'][number]['kind'], named] as const);
+            const areaLocator = (named: string) => Array.append(menuRoot, [menuActions.constructorName, named] as const);
+            const menuLocator = (named: string) => Array.append(areaLocator(named), ['menu' satisfies InterfaceDescription['containers'][number]['kind'], named] as const);
             return yield* UndefinedOr.match(within, {
                 onUndefined: () =>
                     Effect.try({
@@ -61,14 +61,14 @@ const InDesignInterface = InterfaceSource.toolbar({
                                             Array.map(({ constructorName, name, visible }): InterfaceDescription['containers'][number]['controls'][number] => ({ locator: Array.append(panelRoot, [constructorName, name] as const), kind: 'toggle', label: { text: name }, value: { _tag: 'bool', value: visible } })),
                                         ),
                                     },
-                                    { locator: menuRoot, kind: 'menuBar', controls: Array.map(Array.dedupe(menuActions.everyItem().area), (area): InterfaceDescription['containers'][number]['controls'][number] => ({ locator: areaAt(area), kind: 'item', label: { text: area }, opens: levelAt(area) })) },
+                                    { locator: menuRoot, kind: 'menuBar', controls: Array.map(Array.dedupe(menuActions.everyItem().area), (area): InterfaceDescription['containers'][number]['controls'][number] => ({ locator: areaLocator(area), kind: 'item', label: { text: area }, opens: menuLocator(area) })) },
                                 ],
                             }),
                         catch: ObjectModelError.refused('panels and menu areas'),
                     }),
                 onDefined: Effect.fnUntraced(function* (locator) {
                     const [, area] = Array.lastNonEmpty(locator);
-                    yield* Option.liftPredicate(area, (named) => !Equal.equals(locator, areaAt(named))).pipe(
+                    yield* Option.liftPredicate(area, (named) => !Equal.equals(locator, areaLocator(named))).pipe(
                         Option.map((named) => SearchError.from({ _tag: 'Missing' }, 'menu area', { query: named, candidates: Array.dedupe(menuActions.everyItem().area) })()),
                         Effect.transposeOption,
                     );
@@ -78,17 +78,17 @@ const InDesignInterface = InterfaceSource.toolbar({
                             return InterfaceDescription.make({
                                 containers: [
                                     {
-                                        locator: levelAt(area),
+                                        locator: menuLocator(area),
                                         kind: 'menu',
                                         title: area,
                                         parent: menuRoot,
                                         controls: Array.map(
                                             Array.filterMap(Array.zip(every.area, every.id), ([named, id]) => (named === area ? Result.succeed(menuActions.itemByID(id)) : Result.failVoid)),
                                             (action): InterfaceDescription['containers'][number]['controls'][number] => ({
-                                                locator: Array.append(areaAt(area), [action.constructorName, action.toSpecifier()] as const),
+                                                locator: Array.append(areaLocator(area), [action.constructorName, action.toSpecifier()] as const),
                                                 kind: 'item',
                                                 label: { text: action.name },
-                                                ...(Option.isNone(new InDesignObject({ object: action }).unavailable('enabled', 'read')) && { enabled: action.enabled, ...(action.checked && { mark: '✓' }) }),
+                                                ...(Option.isNone(new InDesignObject({ object: action }).crashReason('enabled', 'read')) && { enabled: action.enabled, ...(action.checked && { mark: '✓' }) }),
                                             }),
                                         ),
                                     },
@@ -100,12 +100,12 @@ const InDesignInterface = InterfaceSource.toolbar({
                 }),
             });
         }),
-        operate: Effect.fn('operate')(function* (payload: typeof InterfaceDescription.Operation.Type) {
+        operate: Effect.fn('InDesignInterface.operate')(function* (payload: typeof InterfaceDescription.Operation.Type) {
             const { app } = yield* InDesign;
             const { panels, menuActions } = app;
             const text = Formatter.format(payload.locator);
             const refused = ObjectModelError.refused(text);
-            const { locator, to } = yield* Match.valueTags(payload, { press: (press) => Effect.succeed(press), pointer: () => SearchError.from({ _tag: 'Missing' }, 'canvas of the workspace', { query: text })() });
+            const { locator, to } = yield* Match.valueTags(payload, { press: (press) => Effect.succeed(press), pointer: () => SearchError.from({ _tag: 'Missing' }, 'canvas of the interface', { query: text })() });
             yield* Match.value([Array.headNonEmpty(locator)[0], ...Array.map(Array.tailNonEmpty(locator), ([, identifier]) => identifier)]).pipe(
                 Match.when([panels.constructorName, Match.string], ([, name]) =>
                     Effect.try({ try: () => panels.itemByName(name), catch: refused }).pipe(
@@ -121,13 +121,13 @@ const InDesignInterface = InterfaceSource.toolbar({
                         Effect.flatMap(InDesign.resolve),
                         Effect.filterOrFail(InDesign.is.MenuAction, () => SearchError.from({ _tag: 'Missing' }, 'menu action', { query: Array.lastNonEmpty(identifiers) })()),
                         Effect.filterOrFail(
-                            (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(new InDesignObject({ object: action }).unavailable('checked', 'read'))),
+                            (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(new InDesignObject({ object: action }).crashReason('checked', 'read'))),
                             () => ObjectModelError.invalid(`${text} takes no value, or a boolean where its action holds a checked state`)(),
                         ),
                         Effect.flatMap((action) => (to === undefined || to !== action.checked ? Effect.try({ try: action.invoke.bind(action), catch: refused }) : Effect.void)),
                     ),
                 ),
-                Match.orElse(() => SearchError.from({ _tag: 'Missing' }, 'control of the workspace', { query: text })()),
+                Match.orElse(() => SearchError.from({ _tag: 'Missing' }, 'control of the interface', { query: text })()),
             );
         }),
     }),

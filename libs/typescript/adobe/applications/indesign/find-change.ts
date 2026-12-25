@@ -14,60 +14,65 @@ type Preferences<Name extends string> = Name extends keyof Application ? Partial
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const countItems = Match.type<number | readonly unknown[]>().pipe(Match.when(Predicate.isNumber, identity<number>), Match.orElse(Array.length));
-const spellText = Match.type<unknown>().pipe(
+const formatContents = Match.type<unknown>().pipe(
     Match.when(InDesign.is.Enumerator, (special) => `<${special.toString()}>`),
     Match.when(Predicate.isString, identity<string>),
     Match.orElse(Formatter.format),
 );
-const describeMatch = (hit: Text | PageItem) => {
-    const text = Option.liftPredicate(hit, InDesign.is.Text);
-    const placed = Option.match(text, { onNone: () => Option.liftPredicate(hit, InDesign.is.PageItem), onSome: ({ parentTextFrames }) => Option.filter(Array.head(parentTextFrames), InDesign.is.PageItem) });
-    return { specifier: hit.toSpecifier(), text: Option.map(text, ({ contents }) => Array.ensure<unknown>(contents).map(spellText).join('')), page: placed.pipe(Option.flatMapNullishOr(Struct.get('parentPage')), Option.map(Struct.get('name'))) };
+const describeMatch = (match: Text | PageItem) => {
+    const text = Option.liftPredicate(match, InDesign.is.Text);
+    const container = Option.match(text, { onNone: () => Option.liftPredicate(match, InDesign.is.PageItem), onSome: ({ parentTextFrames }) => Option.filter(Array.head(parentTextFrames), InDesign.is.PageItem) });
+    return { specifier: match.toSpecifier(), text: Option.map(text, ({ contents }) => Array.ensure<unknown>(contents).map(formatContents).join('')), page: container.pipe(Option.flatMapNullishOr(Struct.get('parentPage')), Option.map(Struct.get('name'))) };
 };
 const applyPreferences = Effect.fnUntraced(function* (member: `${'find' | 'change'}${Mode}Preferences` | `findChange${Mode}Options`, values: object = {}) {
     const { app, NothingEnum } = yield* InDesign;
     const reset = Effect.try({ try: () => Object.assign(app, { [member]: NothingEnum.NOTHING })[member], catch: ObjectModelError.refused(`reset of ${member}`) });
-    yield* Effect.acquireRelease(new InDesignObject({ object: app[member] }).snapshot().pipe(Effect.tap(reset)), (held) =>
+    yield* Effect.acquireRelease(new InDesignObject({ object: app[member] }).snapshot().pipe(Effect.tap(reset)), (saved) =>
         reset.pipe(
             Effect.orDie,
-            Effect.flatMap((cleared) => preserve(cleared, {}, held).pipe(Effect.scoped, Effect.orDie)),
+            Effect.flatMap((cleared) => preserve(cleared, {}, saved).pipe(Effect.scoped, Effect.orDie)),
         ),
     );
     yield* new InDesignObject({ object: app[member] }).write({ ...values });
 });
-const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options, within }: { readonly find?: object | undefined; readonly change?: object | undefined; readonly options?: object | undefined; readonly within?: readonly InDesignDOMObject<unknown>[] | undefined }) {
-    const members = { find: `find${mode}`, change: `change${mode}` } as const;
+const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options, scopes }: { readonly find?: object | undefined; readonly change?: object | undefined; readonly options?: object | undefined; readonly scopes?: readonly InDesignDOMObject<unknown>[] | undefined }) {
+    const methods = { find: `find${mode}`, change: `change${mode}` } as const;
     const { app } = yield* InDesign;
-    yield* Effect.all([applyPreferences(`${members.find}Preferences`, find), applyPreferences(`findChange${mode}Options`, options), applyPreferences(`${members.change}Preferences`, change)]);
-    const scopes = yield* Effect.forEach(within ?? [yield* InDesign.currentDocument], (each) =>
+    yield* Effect.all([applyPreferences(`${methods.find}Preferences`, find), applyPreferences(`findChange${mode}Options`, options), applyPreferences(`${methods.change}Preferences`, change)]);
+    const searched = yield* Effect.forEach(scopes ?? [yield* InDesign.currentDocument], (each) =>
         Effect.fromOption(
-            Option.liftPredicate(each, (held): held is InDesignDOMObject<unknown> & Pick<Document, `${'find' | 'change'}${Mode}`> => Predicate.hasProperty(held, members.change)),
+            Option.liftPredicate(each, (scope): scope is InDesignDOMObject<unknown> & Pick<Document, `${'find' | 'change'}${Mode}`> => InDesign.hasMember(methods.change)(scope)),
             () => SearchError.from({ _tag: 'Missing' }, `${mode} search target`, { query: each.toSpecifier() })(),
         ),
     );
-    const answers = yield* Effect.forEach(
-        scopes,
+    const results = yield* Effect.forEach(
+        searched,
         Effect.fnUntraced(function* (scope) {
             yield* new InDesignObject({ object: scope }).document.pipe(
                 Option.filter(({ windows }) => windows.length > 0),
                 Option.map((document) => preserve(app, { activeDocument: document })),
                 Effect.transposeOption,
             );
-            return yield* Effect.try({
+            const refused = ObjectModelError.refused(`${mode} search of ${scope.toSpecifier()}`);
+            const [found, matches] = yield* Effect.try({
                 try: () => {
-                    const hits = scope[members.find]();
-                    const matches = Predicate.isNumber(hits) ? [] : hits.map(describeMatch);
-                    return { found: countItems(hits), matches, changed: change === undefined ? 0 : countItems(scope[members.change]()) };
+                    const hits = scope[methods.find]();
+                    return [countItems(hits), Predicate.isNumber(hits) ? [] : hits.map(describeMatch)] as const;
                 },
-                catch: ObjectModelError.refused(`${mode} search of ${scope.toSpecifier()}`),
+                catch: refused,
             });
+            const settings = app[`findChange${mode}Options`];
+            const count = Effect.try({ try: () => countItems(scope[methods.find]()), catch: refused });
+            const changeable = settings.includeLockedLayersForFind || settings.includeLockedStoriesForFind ? Effect.andThen(preserve(settings, { includeLockedLayersForFind: false, includeLockedStoriesForFind: false }), count) : Effect.succeed(found);
+            const applyChange = Effect.tap(changeable, Effect.try({ try: () => scope[methods.change](), catch: refused }));
+            return { found, matches, changed: change === undefined ? 0 : yield* applyChange };
         }, Effect.scoped),
     );
-    return { found: Number.sumAll(Array.map(answers, Struct.get('found'))), changed: change === undefined ? Option.none() : Option.some(Number.sumAll(Array.map(answers, Struct.get('changed')))), matches: Array.flatMap(answers, Struct.get('matches')) };
+    return { found: Number.sumAll(Array.map(results, Struct.get('found'))), changed: change === undefined ? Option.none() : Option.some(Number.sumAll(Array.map(results, Struct.get('changed')))), matches: Array.flatMap(results, Struct.get('matches')) };
 }, Effect.scoped);
 const findChange = <const M extends Mode>(
     mode: M,
-    query: { readonly find?: Preferences<`find${M}Preferences`> | undefined; readonly change?: Preferences<`change${M}Preferences`> | undefined; readonly options?: Preferences<`findChange${M}Options`> | undefined; readonly within?: readonly InDesignDOMObject<unknown>[] | undefined },
+    query: { readonly find?: Preferences<`find${M}Preferences`> | undefined; readonly change?: Preferences<`change${M}Preferences`> | undefined; readonly options?: Preferences<`findChange${M}Options`> | undefined; readonly scopes?: readonly InDesignDOMObject<unknown>[] | undefined },
 ) => (query.change === undefined ? search(mode, query) : InDesign.commit(`Change ${mode}`, search(mode, query)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -10,8 +10,9 @@
     },
     "exports": {
         "./application": "./application.ts",
+        "./fields": "./fields.ts",
         "./find-change": "./find-change.ts",
-        "./inspect": "./inspect.ts",
+        "./inspection": "./inspection.ts",
         "./interface": "./interface.ts",
         "./object": "./object.ts",
         "./preflight-process": "./preflight-process.ts",

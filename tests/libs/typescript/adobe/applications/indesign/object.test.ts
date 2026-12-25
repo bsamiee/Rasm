@@ -25,7 +25,7 @@ it.effect('reads objects as references, collections by count, maps as records an
         Function.identity,
     );
     return Effect.map(
-        new InDesignObject({ object: page }).read(Schema.Struct({ held: Schema.JsonObject }), () => ({ held: fields })),
+        new InDesignObject({ object: page }).read(Schema.Struct({ held: Schema.JsonObject }), () => ({ held: Effect.succeed(fields) })),
         ({ held }) =>
             assert.deepStrictEqual(held, {
                 page: { type: 'Page', specifier: '/document[0]/page[@id=4]', name: '4', valid: true },
@@ -51,31 +51,46 @@ it.effect('picks the declared fields of each collection item, leaving out a refu
     });
     const shape = Schema.Struct({ name: Schema.String, pages: Schema.Array(Schema.Struct({ label: Schema.String })), refused: Schema.optionalKey(Schema.String), supplied: Schema.Int });
     return Effect.map(
-        new InDesignObject({ object: document }).read(shape, () => ({ supplied: 42 })),
+        new InDesignObject({ object: document }).read(shape, () => ({ supplied: Effect.succeed(42) })),
         (picked) => assert.deepStrictEqual(picked, { name: 'Draft', pages: [{ label: 'A' }, { label: 'B' }], supplied: 42 }),
     );
 });
 
 FakeInDesign.suite('InDesignObject', (suite) => {
-    suite.effect(
-        'reads the fields of a shadow setting one by one, never touching a field InDesign crashes on',
-        Effect.fnUntraced(function* () {
+    suite.effect.each([
+        { kind: 'FindChangeDropShadowSetting', id: 0, crashing: ['angle', 'distance', 'xOffset', 'yOffset'], harmless: { opacity: 35 } },
+        { kind: 'FindChangeInnerShadowSetting', id: 0, crashing: ['angle', 'distance', 'xOffset', 'yOffset'], harmless: { opacity: 35 } },
+        { kind: 'EventListener', id: 0, crashing: ['handler'], harmless: { eventType: 'afterOpen' } },
+        { kind: 'MenuAction', id: 26_996, crashing: ['enabled', 'checked'], harmless: { title: 'Stylistic Set 1' } },
+        { kind: 'MenuAction', id: 27_015, crashing: ['enabled', 'checked'], harmless: { title: 'Stylistic Set 20' } },
+        { kind: 'MenuAction', id: 26_995, crashing: [], harmless: { enabled: true, checked: false } },
+        { kind: 'MenuAction', id: 27_016, crashing: [], harmless: { enabled: true, checked: false } },
+    ])(
+        'reads $kind $id without touching $crashing, on which InDesign crashes',
+        Effect.fnUntraced(function* ({ kind, id, crashing, harmless }) {
             const crash = vi.fn<() => never>(() => {
                 throw new Error('InDesign crashed');
             });
-            const setting = FakeInDesign.domObject('FindChangeDropShadowSetting', '/findObjectPreferences/dropShadowSettings', {
-                opacity: 35,
-                get properties() {
-                    return crash();
-                },
-                get angle() {
-                    return crash();
-                },
-            });
-            const held = yield* new InDesignObject({ object: setting }).properties();
-            assert.propertyVal(held, 'opacity', 35);
-            assert.notProperty(held, 'angle');
+            const object = FakeInDesign.domObject(kind, `/${kind}[0]`, { id, invoke: () => undefined, handler: undefined, ...harmless, properties: harmless });
+            Object.defineProperties(
+                object,
+                Record.fromIterableWith(crashing.length === 0 ? [] : [...crashing, 'properties'], (field) => [field, { get: crash, set: crash }]),
+            );
+            const held = yield* new InDesignObject({ object }).properties();
+            assert.deepInclude(held, harmless);
+            assert.doesNotHaveAnyKeys(held, ['none', ...crashing]);
             assert.isEmpty(crash.mock.calls);
+        }),
+    );
+
+    suite.effect(
+        'refuses to write a field of a shadow setting InDesign crashes on, and writes none of the others',
+        Effect.fnUntraced(function* () {
+            const crash = vi.fn<(value: unknown) => void>();
+            const setting = FakeInDesign.domObject('FindChangeDropShadowSetting', '/findObjectPreferences/dropShadowSettings', { opacity: 35, distance: 0 });
+            Object.defineProperty(setting, 'distance', { get: () => 0, set: crash });
+            assert.include(yield* Effect.flip(new InDesignObject({ object: setting }).write({ opacity: 50, distance: 3 })), { _tag: 'ObjectModelError' });
+            assert.deepStrictEqual([setting.opacity, crash.mock.calls], [35, []]);
         }),
     );
 
@@ -87,6 +102,23 @@ FakeInDesign.suite('InDesignObject', (suite) => {
             const decode = (name: string) => object.decode(name, ['DigitsTypeOptions']);
             assert.deepStrictEqual(yield* decode('FARSI_DIGITS'), host.DigitsTypeOptions.FARSI_DIGITS);
             assert.include(yield* decode('ROMAN_DIGITS').pipe(Effect.asVoid, Effect.flip), { _tag: 'SearchError', subject: 'DigitsTypeOptions member' });
+        }),
+    );
+
+    suite.effect(
+        'finds a frame by its name where a group of the document holds it, and offers the frames there are for a name none has',
+        Effect.fnUntraced(function* () {
+            const document = FakeInDesign.domObject('Document', '/document[0]', { createTOC: () => undefined });
+            const inGroup = FakeInDesign.domObject('TextFrame', '/document[0]/group[0]/textFrame[0]', { name: 'Caption', parent: document });
+            Object.defineProperty(document, 'selection', {
+                get: () => {
+                    throw new Error('no window');
+                },
+            });
+            Object.assign(document, { selectedPageItems: [], allPageItems: [FakeInDesign.domObject('Group', '/document[0]/group[0]', { name: 'Caption' }), inGroup], textFrames: { constructorName: 'TextFrames', length: 0, everyItem: () => ({ getElements: () => [] }) } });
+            const frame = new InDesignObject({ object: FakeInDesign.domObject('TextFrame', '/document[0]/textFrame[0]', { parent: document }) });
+            assert.strictEqual(yield* frame.decode('Caption', ['TextFrame']), inGroup);
+            assert.deepStrictEqual((yield* frame.decode('Legend', ['TextFrame']).pipe(Effect.asVoid, Effect.flip)).candidates, ['/document[0]/group[0]/textFrame[0]']);
         }),
     );
 

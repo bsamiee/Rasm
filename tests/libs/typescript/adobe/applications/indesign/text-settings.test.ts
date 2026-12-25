@@ -2,11 +2,12 @@ import { assert } from '@effect/vitest';
 import { InDesign } from '@rasm/indesign/application';
 import { InDesignText } from '@rasm/indesign/text';
 import { Effect, Option, Record, Schema } from 'effect';
+import { vi } from 'vitest';
 import { FakeInDesign } from '#/fake-indesign';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const readTarget = (fields: object = {}, side = 'SINGLE_SIDED') =>
+const sampleText = (fields: object = {}, side = 'SINGLE_SIDED') =>
     Option.liftPredicate(
         FakeInDesign.domObject('Text', '/document[@id=8]//text[0]', {
             paragraphDirection: 'LEFT_TO_RIGHT_DIRECTION',
@@ -71,8 +72,8 @@ FakeInDesign.suite('InDesignText settings', (it) => {
     ] as const)(
         'reads alignment toward and away from the binding on a $side page of $direction text as $inside and $outside',
         Effect.fnUntraced(function* ({ direction, side, inside, outside }) {
-            const toward = yield* readTarget({ paragraphDirection: direction, justification: 'TO_BINDING_SIDE' }, side).settings();
-            const away = yield* readTarget({ paragraphDirection: direction, justification: 'AWAY_FROM_BINDING_SIDE' }, side).settings();
+            const toward = yield* sampleText({ paragraphDirection: direction, justification: 'TO_BINDING_SIDE' }, side).settings();
+            const away = yield* sampleText({ paragraphDirection: direction, justification: 'AWAY_FROM_BINDING_SIDE' }, side).settings();
             assert.deepStrictEqual(
                 [toward.paragraph.alignment, away.paragraph.alignment],
                 [
@@ -89,7 +90,7 @@ FakeInDesign.suite('InDesignText settings', (it) => {
     ] as const)(
         'reads $justification with single words $singleWordJustification in $direction text as a last line at $last and single words at $single',
         Effect.fnUntraced(function* ({ direction, justification, singleWordJustification, last, single }) {
-            const { paragraph } = yield* readTarget({ paragraphDirection: direction, justification, singleWordJustification }).settings();
+            const { paragraph } = yield* sampleText({ paragraphDirection: direction, justification, singleWordJustification }).settings();
             assert.deepStrictEqual(paragraph.alignment, { _tag: 'Justified', last, single });
         }),
     );
@@ -97,7 +98,7 @@ FakeInDesign.suite('InDesignText settings', (it) => {
     it.effect(
         'reads percentages and thousandths as ratios, points as points, and small caps from the document preference',
         Effect.fnUntraced(function* () {
-            const { paragraph, character } = yield* readTarget().settings();
+            const { paragraph, character } = yield* sampleText().settings();
             assert.deepStrictEqual(paragraph.spacing, { word: { min: 0.8, desired: 1.05, max: 1.25 }, letter: { min: -0.04, desired: 0, max: 0.07 }, glyph: { min: 0.95, desired: 1, max: 1.02 } });
             assert.deepStrictEqual(paragraph.space, { before: 3, after: 8 });
             assert.deepStrictEqual(character.marks, { x: -0.125, y: 0.375 });
@@ -115,7 +116,7 @@ FakeInDesign.suite('InDesignText settings', (it) => {
     ] as const)(
         'reads kashida controls $fields as $kashida',
         Effect.fnUntraced(function* ({ fields, kashida }) {
-            const { paragraph } = yield* readTarget(fields).settings();
+            const { paragraph } = yield* sampleText(fields).settings();
             assert.include(paragraph.kashida, kashida);
         }),
     );
@@ -123,7 +124,7 @@ FakeInDesign.suite('InDesignText settings', (it) => {
     it.effect(
         'combines stylistic set bits, enumerated features and custom features, the custom value winning',
         Effect.fnUntraced(function* () {
-            const { character } = yield* readTarget({
+            const { character } = yield* sampleText({
                 otfStylisticSets: 524_289,
                 capitalization: 'CAP_TO_SMALL_CAP',
                 otfFigureStyle: 'PROPORTIONAL_OLDSTYLE',
@@ -142,7 +143,7 @@ FakeInDesign.suite('InDesignText settings', (it) => {
         'reads each set bit of the 20-bit stylistic set mask as its own feature',
         { mask: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_048_575 })) },
         Effect.fnUntraced(function* ({ mask }) {
-            const { character } = yield* readTarget({ otfStylisticSets: mask }).settings();
+            const { character } = yield* sampleText({ otfStylisticSets: mask }).settings();
             assert.sameDeepMembers(
                 Record.toEntries(character.features).filter(([tag]) => /^ss\d\d$/v.test(tag)),
                 [...mask.toString(2).padStart(20, '0')].toReversed().flatMap((bit, index) => (bit === '1' ? [[`ss${String(index + 1).padStart(2, '0')}`, 1]] : [])),
@@ -153,7 +154,7 @@ FakeInDesign.suite('InDesignText settings', (it) => {
     it.effect(
         'keeps the stored spelling of an equivalent enumerator when writing back what it read',
         Effect.fnUntraced(function* () {
-            const target = readTarget({ paragraphJustification: 'ARABIC_JUSTIFICATION' });
+            const target = sampleText({ paragraphJustification: 'ARABIC_JUSTIFICATION' });
             const { character, paragraph } = yield* target.settings();
             yield* target.change({ character: { numberingSystem: character.numberingSystem }, paragraph: { kashida: paragraph.kashida } });
             assert.deepStrictEqual([String(target.text.digitsType), String(target.text.paragraphJustification)], ['FULL_FARSI_DIGITS', 'ARABIC_JUSTIFICATION']);
@@ -163,7 +164,7 @@ FakeInDesign.suite('InDesignText settings', (it) => {
     it.effect(
         'writes fractional marks, fixed leading and stylistic features to the native fields, and reads them back',
         Effect.fnUntraced(function* () {
-            const target = readTarget({ otfStylisticSets: 2, opentypeFeatures: [['cv03', 1]] });
+            const target = sampleText({ otfStylisticSets: 2, opentypeFeatures: [['cv03', 1]] });
             const { character } = yield* target.change({ character: { marks: { x: 0.243, y: -0.092 }, leading: { _tag: 'Fixed', length: 19 }, features: { ss02: null, ss01: 1, ss20: 1, cv03: 5 } } });
             assert.deepInclude<object>(target.text, { xOffsetDiacritic: 243, yOffsetDiacritic: -92, leading: 19, otfStylisticSets: 524_289, opentypeFeatures: [['cv03', 5]] });
             assert.deepStrictEqual([character.marks, character.leading, character.features['cv03']], [{ x: 0.243, y: -0.092 }, { _tag: 'Fixed', length: 19 }, 5]);
@@ -171,28 +172,10 @@ FakeInDesign.suite('InDesignText settings', (it) => {
         }),
     );
 
-    it.effect.each([
-        { host: { position: 'SUPERSCRIPT', capitalization: 'ALL_CAPS' }, position: 'super', letters: 'uppercase' },
-        { host: { position: 'SUBSCRIPT', capitalization: 'LOWER_CASE' }, position: 'sub', letters: 'lowercase' },
-        { host: { position: 'OT_SUPERSCRIPT', capitalization: 'SMALL_CAPS' }, position: 'normal', letters: 'none' },
-    ] as const)(
-        'reads $host as position $position in $letters letters, and keeps both through a change of features',
-        Effect.fnUntraced(function* ({ host, position, letters }) {
-            const target = readTarget(host);
-            const { character } = yield* target.settings();
-            assert.deepStrictEqual([character.position, character.transform], [position, { case: letters, fullWidth: false, fullSizeKana: false }]);
-            yield* target.change({ character: { features: { ss01: 1 } } });
-            assert.deepStrictEqual(
-                Record.map(host, (_, member) => String(target.text[member])),
-                host,
-            );
-        }),
-    );
-
     it.effect(
         'writes a position and a letter case beside features of the same host members, and refuses a case the host lacks',
         Effect.fnUntraced(function* () {
-            const target = readTarget({ capitalization: 'SMALL_CAPS' });
+            const target = sampleText({ capitalization: 'SMALL_CAPS' });
             const { character } = yield* target.change({ character: { position: 'sub', transform: { case: 'uppercase' } } });
             assert.deepInclude<object>(target.text, { opentypeFeatures: [['smcp', 1]] });
             assert.deepStrictEqual([String(target.text.position), String(target.text.capitalization)], ['SUBSCRIPT', 'ALL_CAPS']);
@@ -205,7 +188,7 @@ FakeInDesign.suite('InDesignText settings', (it) => {
     it.effect(
         'keeps alignment toward the binding where an equivalent physical edge would also hold',
         Effect.fnUntraced(function* () {
-            const target = readTarget({ justification: 'TO_BINDING_SIDE' }, 'LEFT_HAND');
+            const target = sampleText({ justification: 'TO_BINDING_SIDE' }, 'LEFT_HAND');
             yield* target.change({ paragraph: { alignment: { _tag: 'Aligned', side: 'end' } } });
             assert.strictEqual(String(target.text.justification), 'TO_BINDING_SIDE');
         }),
@@ -215,9 +198,59 @@ FakeInDesign.suite('InDesignText settings', (it) => {
         'refuses a small cap scale on one text, as the document holds it for every text',
         Effect.fnUntraced(function* () {
             const textPreferences = { smallCap: 67 };
-            const target = readTarget({ parent: FakeInDesign.domObject('Document', '/document[@id=8]', { createTOC: () => undefined, textPreferences }) });
+            const target = sampleText({ parent: FakeInDesign.domObject('Document', '/document[@id=8]', { createTOC: () => undefined, textPreferences }) });
             assert.strictEqual((yield* Effect.flip(target.change({ character: { smallCapScale: 0.8 } })))._tag, 'SchemaError');
             assert.strictEqual(textPreferences.smallCap, 67);
+        }),
+    );
+
+    it.effect(
+        'writes the settings of several texts inside one undo step of its caller, and names the fields each write set',
+        Effect.fnUntraced(function* () {
+            const { app } = yield* FakeInDesign;
+            const doScript = vi.spyOn(app, 'doScript');
+            const texts = [sampleText({ spaceBefore: 1 }), sampleText({ spaceBefore: 2 })];
+            const written = yield* InDesign.commit(
+                'Space paragraphs',
+                Effect.forEach(texts, (text) => text.write({ paragraph: { space: { before: 9 } } })),
+            );
+            assert.deepStrictEqual(written, [
+                ['spaceBefore', 'spaceAfter'],
+                ['spaceBefore', 'spaceAfter'],
+            ]);
+            assert.deepStrictEqual(yield* Effect.forEach(texts, (text) => Effect.map(text.settings(), ({ paragraph }) => paragraph.space.before)), [9, 9]);
+            assert.strictEqual(doScript.mock.calls.length, 1);
+        }),
+    );
+
+    it.effect.each([
+        { capitalization: 'ALL_CAPS', position: 'SUPERSCRIPT', style: ['normal', 'uppercase', 'super'], change: { caps: 'small-caps', transform: { case: 'none' } }, written: ['SMALL_CAPS', 'SUPERSCRIPT'] },
+        { capitalization: 'SMALL_CAPS', position: 'SUBSCRIPT', style: ['small-caps', 'none', 'sub'], change: { transform: { case: 'lowercase' }, caps: 'normal' }, written: ['LOWER_CASE', 'SUBSCRIPT'] },
+        { capitalization: 'CAP_TO_SMALL_CAP', position: 'OT_SUPERSCRIPT', style: ['all-small-caps', 'none', 'normal'], change: { position: 'sub' }, written: ['CAP_TO_SMALL_CAP', 'SUBSCRIPT'] },
+        { capitalization: 'LOWER_CASE', position: 'NORMAL', style: ['normal', 'lowercase', 'normal'], change: { features: { subs: 1 } }, written: ['LOWER_CASE', 'OT_SUBSCRIPT'] },
+        { capitalization: 'ALL_CAPS', position: 'SUPERSCRIPT', style: ['normal', 'uppercase', 'super'], change: { features: { ss01: 1 } }, written: ['ALL_CAPS', 'SUPERSCRIPT'] },
+        { capitalization: 'SMALL_CAPS', position: 'OT_SUBSCRIPT', style: ['small-caps', 'none', 'normal'], change: { features: { smcp: null, subs: null } }, written: ['NORMAL', 'NORMAL'] },
+    ] as const)(
+        'reads $capitalization and $position as $style, and writes $change as $written',
+        Effect.fnUntraced(function* ({ capitalization, position, style, change, written }) {
+            const target = sampleText({ capitalization, position });
+            const { character } = yield* target.settings();
+            assert.deepStrictEqual([character.caps, character.transform.case, character.position], [...style]);
+            yield* target.change({ character: change });
+            assert(InDesign.is.Text(target.text));
+            assert.deepStrictEqual([target.text.capitalization, target.text.position].map(String), [...written]);
+            assert.isEmpty(target.text.opentypeFeatures);
+        }),
+    );
+
+    it.effect(
+        'refuses capitals InDesign has no member for, and writes nothing',
+        Effect.fnUntraced(function* () {
+            const target = sampleText({ capitalization: 'ALL_CAPS' });
+            const failed = yield* Effect.flip(target.change({ character: { caps: 'petite-caps' } }));
+            assert.include(failed.message, 'petite-caps with uppercase');
+            assert(InDesign.is.Text(target.text));
+            assert.strictEqual(String(target.text.capitalization), 'ALL_CAPS');
         }),
     );
 });
