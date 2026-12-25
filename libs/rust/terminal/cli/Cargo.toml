@@ -98,13 +98,13 @@ settings = [
     "dep:clap_builder",
     "dep:fs-err",
     "dep:futures",
+    "dep:itertools",
     "dep:nonempty-collections",
     "dep:serde_core",
     "dep:serde_path_to_error",
     "dep:sysexits",
     "dep:thiserror",
     "dep:toml",
-    "dep:validated",
     "dep:yoke",
 ]
 stdio    = ["dep:nix", "dep:rustix", "dep:tokio", "dep:tokio-util", "nix/fs", "nix/ioctl", "tokio/io-std", "tokio/net"]
