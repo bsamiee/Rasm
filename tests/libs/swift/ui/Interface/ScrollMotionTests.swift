@@ -57,11 +57,11 @@ struct ScrollMotionTests {
         expectNoDifference(QuarticMomentum(initialVelocity: velocity, deceleration: 500, maxDuration: 3).duration, duration)
     }
 
-    @Test func residualScrollCurveStartsAtDeltaAndReturnsToZero() {
-        let curve = ResidualScrollCurve(delta: 48, spring: .snappy)
-        expectNoDifference(curve.residual(at: 0), 48)
-        #expect(abs(curve.residual(at: curve.restDuration * 0.25)) < 48)
-        expectNoDifference(curve.residual(at: curve.restDuration + 0.1), 0)
+    @Test(arguments: [(48, 0), (-300, 900), (0, -2_000)] as [(Double, Double)]) func whatAScrollHasLeftComesToRestWithoutAJump(delta: Double, velocity: Double) {
+        let curve = ResidualScrollCurve(delta: delta, spring: .snappy, restEpsilon: 0.1, initialVelocity: velocity)
+        expectNoDifference(curve.residual(at: 0), delta)
+        #expect(abs(curve.residual(at: curve.restDuration.nextDown)) < 1)
+        expectNoDifference(curve.residual(at: curve.restDuration), 0)
     }
 
     @Test(arguments: [0, -1, CGFloat.nan, .infinity]) func pixelStepsRefuseASizeThatCountsNothing(size: CGFloat) { expectNoDifference(PixelStepAccumulator(stepSize: size), nil) }
@@ -82,41 +82,34 @@ struct ScrollMotionTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func framePacerCountsActiveTimeAloneAtTheRateItsActivityAllows() throws {
-        var state = FramePacerState(preferredFrameRateRange: CAFrameRateRange(minimum: 80, maximum: 120, preferred: 96))
-        let ticks: [(elapsed: TimeInterval, duration: TimeInterval, hz: Int)?] = [
-            state.recordFrame(timestamp: 16, targetTimestamp: 16.015625), state.recordFrame(timestamp: 16.03125, targetTimestamp: 16.046875),
-            state.recordFrame(timestamp: 16.03125, targetTimestamp: 16.04),
-            {
-                state.isPaused = true
-                return state.recordFrame(timestamp: 20, targetTimestamp: 20.015625)
-            }(),
-            {
-                state.isPaused = false
-                state.activity = .throttled(hz: 47)
-                return state.recordFrame(timestamp: 32, targetTimestamp: 32.015625)
-            }(),
-            {
-                state.activity = .paused
-                return state.recordFrame(timestamp: 33, targetTimestamp: 33.015625)
-            }(),
-            {
-                state.activity = .active
-                return state.recordFrame(timestamp: 34, targetTimestamp: 34.015625)
-            }(),
-            {
-                state.reset()
-                return state.recordFrame(timestamp: 40, targetTimestamp: 40.015625)
-            }()
-        ].map { tick in tick.map { ($0.elapsed, $0.duration, $0.targetHz) } }
-        expectNoDifference(ticks.map(\.?.elapsed), [0.015625, 0.046875, nil, nil, 0.0625, nil, 0.078125, 0.015625])
-        expectNoDifference(ticks.map(\.?.duration), [0.015625, 0.03125, nil, nil, 0.015625, nil, 0.015625, 0.015625])
-        expectNoDifference(ticks.map(\.?.hz), [96, 96, nil, nil, 47, nil, 96, 96])
+    @Test func aFrameLastsSinceTheOneBeforeItAndIsCountedOnce() {
+        var state = FramePacerState()
+        let ticks = [(16, 16.25), (16.75, 17), (16.75, 16.875)].map { shown, target in state.recordFrame(timestamp: shown, targetTimestamp: target) }
+        expectNoDifference(ticks.map { $0?.duration }, [0.25, 0.75, nil])
+        expectNoDifference(ticks.map { $0?.elapsed }, [0.25, 1, nil])
     }
 
-    @Test func aFrameWithoutAPreferredRateRunsAtTheRateOfItsOwnInterval() {
+    @Test(arguments: [(RenderActivity.paused, false), (.active, true)]) func timeStandsStillWhileFramesRest(activity: RenderActivity, isPaused: Bool) {
         var state = FramePacerState()
-        expectNoDifference(state.recordFrame(timestamp: 16, targetTimestamp: 16.015625)?.targetHz, 64)
-        expectNoDifference(state.recordFrame(timestamp: 16.03125, targetTimestamp: 16.046875)?.targetHz, 64)
+        let shown = state.recordFrame(timestamp: 16, targetTimestamp: 16.25)
+        (state.activity, state.isPaused) = (activity, isPaused)
+        let held = state.recordFrame(timestamp: 20, targetTimestamp: 20.25)
+        (state.activity, state.isPaused) = (.active, false)
+        let resumed = state.recordFrame(timestamp: 32, targetTimestamp: 32.25)
+        expectNoDifference([shown, held, resumed].map { $0?.elapsed }, [0.25, nil, 0.5])
+    }
+
+    @Test(arguments: [(.active, nil, 64), (.active, 96, 96), (.throttled(hz: 47), 96, 47)] as [(RenderActivity, Float?, Int)]) func aFrameRunsAtTheRateAskedForOrElseAtItsOwn(
+        activity: RenderActivity, preferred: Float?, hz: Int
+    ) {
+        var state = FramePacerState(activity: activity, preferredFrameRateRange: preferred.map { CAFrameRateRange(minimum: 80, maximum: 120, preferred: $0) })
+        expectNoDifference(state.recordFrame(timestamp: 16, targetTimestamp: 16.015625)?.targetHz, hz)
+    }
+
+    @Test func resetFramesCountFromZero() {
+        var state = FramePacerState()
+        _ = state.recordFrame(timestamp: 16, targetTimestamp: 16.25)
+        state.reset()
+        expectNoDifference(state.recordFrame(timestamp: 40, targetTimestamp: 40.25)?.elapsed, 0.25)
     }
 }
