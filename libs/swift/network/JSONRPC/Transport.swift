@@ -66,7 +66,7 @@ final class Descriptor: Sendable {
                 try await body(
                     Peer(
                         lines: JSONLines.chunks(input.chunks(queue: queue), maxBytes: maxLineBytes),
-                        write: { line throws(JSONRPCError) in try await JSONRPCError.catching(await output.write(line, on: queue)) { code in Task.isCancelled ? .cancelled : .system(code) } }))
+                        write: { line throws(JSONRPCError) in do throws(Errno) { try await output.write(line, on: queue) } catch { throw Task.isCancelled ? .cancelled : .system(error) } }))
             },
             cleanup: { () async throws(JSONRPCError) in
                 output.close(flags: .stop)

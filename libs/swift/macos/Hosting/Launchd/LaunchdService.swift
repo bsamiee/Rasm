@@ -136,7 +136,7 @@ public struct LaunchdService: Sendable {
 
     private func unregister(_ service: SMAppService) async throws(HostingError) {
         Self.logger.info("Unregistering launchd service", metadata: ["label": .string(label)])
-        try await HostingError.catching(await service.unregister()) { failure in refusal(service.status, failure) }
+        do { try await service.unregister() } catch { throw refusal(service.status, error) }
     }
 
     private func reconcileRegistration(of service: SMAppService, replacing: Bool) async throws(HostingError) -> Registration {

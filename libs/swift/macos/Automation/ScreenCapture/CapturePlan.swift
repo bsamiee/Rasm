@@ -36,8 +36,8 @@ struct CapturePlan: Sendable {
     static func shareable(onScreenWindowsOnly: Bool = true) async throws(AutomationError) -> SCShareableContent {
         try AutomationError.checkCancellation()
         let content = await Result { () async throws(AutomationError) in
-            try await AutomationError.catching(await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: onScreenWindowsOnly)) { error in
-                Permission.screenCapture.missing.map(AutomationError.init) ?? .foundation(error as NSError)
+            do { return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: onScreenWindowsOnly) } catch {
+                throw Permission.screenCapture.missing.map(AutomationError.init) ?? .foundation(error as NSError)
             }
         }
         try AutomationError.checkCancellation()
@@ -55,19 +55,19 @@ struct CapturePlan: Sendable {
                     let captured = try await backingStore.captureWindow(number, region: frame, options: CaptureOptions(longestSide: side), ownerPID: ownerPID)
                     return (captured.image, captured.bounds, true)
                 } catch where error == .noBackingStore && !Task.isCancelled {
-                    let captured = try await WindowServerError.catching(await native.captureWindow(number, region: frame, options: CaptureOptions(longestSide: side), ownerPID: ownerPID)) { fallback in
-                        error.adding([fallback])
-                    }
-                    return (captured.image, captured.bounds, false)
+                    do throws(WindowServerError) {
+                        let captured = try await native.captureWindow(number, region: frame, options: CaptureOptions(longestSide: side), ownerPID: ownerPID)
+                        return (captured.image, captured.bounds, false)
+                    } catch let fallback { throw error.adding([fallback]) }
                 }
             case .regions(let parts, let displays):
                 do throws(WindowServerError) { return (try await native.capture(parts, in: frame, options: CaptureOptions(longestSide: side), fallbackDisplays: displays), frame, false) } catch {
                     switch error.canRetryBackingStore && !Task.isCancelled ? backingStoreWindow : nil {
                     case let number?:
-                        let captured = try await WindowServerError.catching(await backingStore.captureWindow(number, region: frame, options: CaptureOptions(longestSide: side), ownerPID: ownerPID)) {
-                            fallback in error.adding([fallback])
-                        }
-                        return (captured.image, captured.bounds, true)
+                        do throws(WindowServerError) {
+                            let captured = try await backingStore.captureWindow(number, region: frame, options: CaptureOptions(longestSide: side), ownerPID: ownerPID)
+                            return (captured.image, captured.bounds, true)
+                        } catch let fallback { throw error.adding([fallback]) }
                     case nil: throw error
                     }
                 }

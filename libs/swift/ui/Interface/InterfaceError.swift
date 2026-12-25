@@ -66,7 +66,7 @@ extension InterfaceError {
         try catching(JSONDecoder().decode(type, from: data)) { failure in .decoding(file, failure) }
     }
 
-    static func checkCancellation() throws(Self) { try catching(Task.checkCancellation()) { _ in .cancelled } }
+    static func checkCancellation() throws(Self) { do { try Task.checkCancellation() } catch { throw .cancelled } }
 
     static func system(_ code: Errno, at file: URL) -> Self { .file(file, .system(code, at: file.filePath)) }
 }

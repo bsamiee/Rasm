@@ -137,7 +137,7 @@ extension CodeSignature {
 
     public static func satisfies(_ process: ProcessInstance, requirement: ProcessCodeRequirement) throws(ApplicationError) -> Bool {
         try inspecting(process, task) { task throws(ApplicationError) in
-            try ApplicationError.catching(SecTaskValidateForRequirement(task: task, requirement: requirement)) { error in
+            try ApplicationError.catching(SecTaskValidateForRequirement(task: task, requirement: requirement)) { (error: any Error) in
                 switch error {
                 case ConstraintError.taskIsNoLongerValid: .system(.noSuchProcess)
                 case let failure: ApplicationError(security: failure)
@@ -166,7 +166,7 @@ extension CodeSignature {
         _ process: ProcessInstance, _ handle: (audit_token_t) throws(ApplicationError) -> Handle, _ body: (Handle) throws(ApplicationError) -> Value
     ) throws(ApplicationError) -> Value {
         try process.read(exited: ApplicationError.system(.noSuchProcess)) { () throws(ApplicationError) -> Value in
-            let token = try ApplicationError.catching(process.auditToken()) { error in
+            let token = try ApplicationError.catching(process.auditToken()) { (error: ProcessError) in
                 switch error {
                 case .system(.noSuchProcess): .system(.noSuchProcess)
                 default: .process(error)

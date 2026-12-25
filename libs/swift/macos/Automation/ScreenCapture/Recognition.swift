@@ -78,15 +78,15 @@ extension Recognition {
             }
         let parameters = DocumentRecognitionParameters(
             minimumTextHeight: policy.minimumTextHeight, maximumCandidateCount: labels.isEmpty ? policy.captureCandidateCount : policy.labelCandidateCount, detectsBarcodes: barcodes)
-        let result = try await AutomationError.catching(
-            await VisionRecognizer.observeDocuments(in: image, options: RecognitionOptions(parameters: parameters, languages: [language], words: Array(labels)), allowingLanguageFallback: true)
-        ) { error in
+        let result = try await Result { () async throws(VisionRecognitionError) in
+            try await VisionRecognizer.observeDocuments(in: image, options: RecognitionOptions(parameters: parameters, languages: [language], words: Array(labels)), allowingLanguageFallback: true)
+        }.mapError { error -> AutomationError in
             switch error.reason {
             case .cancelled: .cancelled
             case .vision(let cause): .foundation(cause)
             case .unsupportedLanguages: .foundation(error as NSError)
             }
-        }
+        }.get()
         let documents = result.documents.map(\.document)
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let tables: [DocumentObservation.Container.Table] = documents.flatMap(\.tables)

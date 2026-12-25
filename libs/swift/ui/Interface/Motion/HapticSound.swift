@@ -161,10 +161,10 @@ public actor SoundEffectPlayer {
         let admits = { [maximumDuration] (frames: Int64, sampleRate: Double) in Double(frames) <= (maximumDuration / .seconds(1) * sampleRate).rounded(.up) }
         switch source {
         case .file(let url):
-            let file = try InterfaceError.catching(AVAudioFile(forReading: url)) { failure in .soundFile(url, failure as NSError) }
+            let file = try InterfaceError.catching(AVAudioFile(forReading: url)) { (failure: any Error) in .soundFile(url, failure as NSError) }
             return switch AVAudioFrameCount(exactly: file.length) {
             case let frameCount? where admits(file.length, file.processingFormat.sampleRate):
-                try InterfaceError.catching(file.read(frameCount: frameCount)) { failure in .soundFile(url, failure as NSError) }
+                try InterfaceError.catching(file.read(frameCount: frameCount)) { (failure: any Error) in .soundFile(url, failure as NSError) }
             default: throw InterfaceError.soundDuration(source, limit: maximumDuration)
             }
         case .pcm(let clip):
@@ -217,7 +217,7 @@ public actor SoundEffectPlayer {
     }
 
     private static func driving<Value>(_ body: () throws(any Error) -> Value) throws(InterfaceError) -> Value {
-        try InterfaceError.catching(body(), as: { failure in .audioEngine(failure as NSError) })
+        try InterfaceError.catching(body()) { (failure: any Error) in .audioEngine(failure as NSError) }
     }
 
     public func stopAll() {

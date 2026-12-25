@@ -106,7 +106,7 @@ enum Socket {
         defer { withExtendedLifetime(directory) {} }
         let fd = listener.descriptor.rawValue
         let directoryFD = directory.descriptor
-        try await JSONRPCError.catching(await directory.descriptor.lock(.exclusive)) { code in Task.isCancelled ? .cancelled : failed(code) }
+        do throws(Errno) { try await directory.descriptor.lock(.exclusive) } catch { throw Task.isCancelled ? .cancelled : failed(error) }
         let bound = try JSONRPCError.withCleanup(
             { () throws(JSONRPCError) -> Stat in
                 try JSONRPCError.checkCancellation()

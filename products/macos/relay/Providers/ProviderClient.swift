@@ -217,9 +217,9 @@ nonisolated extension Provider {
         switch desktopBundleIdentifier {
         case nil: return (try await work(), [])
         case let identifier?:
-            let (outcome, reopened, restoration) = try await AccountError.catching(
-                await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
-            ) { failure in failure == .refused ? .desktopRunning(self) : .application(failure) }
+            let (outcome, reopened, restoration) = try await Result { () async throws(ApplicationError) in
+                try await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
+            }.mapError { failure -> AccountError in failure == .refused ? .desktopRunning(self) : .application(failure) }.get()
             return (try AccountError.combine(outcome, restoration.map { failure in .failure(.application(failure)) } ?? .success(())).0, reopened)
         }
     }

@@ -43,5 +43,7 @@ public import System
 
     public static func catching<Value: ~Copyable>(at file: URL, _ body: () throws(any Error) -> Value) throws(Self) -> Value { try catching(body()) { .at(file, Self($0)) } }
 
-    public static func catching<Value: ~Copyable>(at file: URL, _ body: () async throws(any Error) -> Value) async throws(Self) -> Value { try await catching(await body()) { .at(file, Self($0)) } }
+    public static func catching<Value: ~Copyable>(at file: URL, _ body: () async throws(any Error) -> Value) async throws(Self) -> Value {
+        do { return try await body() } catch { throw .at(file, Self(error)) }
+    }
 }

@@ -55,12 +55,12 @@ package enum ProcessSampler: Sendable {
             let reports = directory ?? self.directory(for: process, configuration: configuration)
             let report = reports.appending(component: "\(Date.now.formatted(.iso8601)).\(configuration.fileExtension)")
             try HostingError.catching(at: reports) { try FileManager.default.createDirectory(at: reports, withIntermediateDirectories: true) }
-            _ = try await HostingError.catching(
-                await Subprocess.Configuration(
+            do throws(ProcessError) {
+                _ = try await Subprocess.Configuration(
                     executable: .name(configuration.executableName),
                     arguments: [String(process.pid), String(max(1, Int((duration / .seconds(1)).rounded(.up)))), "-mayDie", "-file", report.path(percentEncoded: false)]
                 ).output(.discarded, errorLimit: configuration.errorByteLimit)
-            ) { error in process.hasExited ? .system(.noSuchProcess) : .process(error) }
+            } catch { throw process.hasExited ? .system(.noSuchProcess) : .process(error) }
             return switch Result(catching: { () throws(Errno) in try ProcessInstance(of: process.pid) }) {
             case .success(let current) where current != process:
                 try HostingError.catching(at: report) { try FileManager.default.removeItem(at: report) }

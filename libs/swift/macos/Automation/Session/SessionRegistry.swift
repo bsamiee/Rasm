@@ -43,7 +43,7 @@ struct ScriptingDictionaries: Sendable {
     let cache: DictionaryCache
 
     func dictionary(of installation: Installation) async throws(AutomationError) -> ScriptingDictionary {
-        try await AutomationError.catching(await cache.dictionary(of: installation), as: AutomationError.event)
+        do throws(ApplicationError) { return try await cache.dictionary(of: installation) } catch { throw .event(error) }
     }
 }
 

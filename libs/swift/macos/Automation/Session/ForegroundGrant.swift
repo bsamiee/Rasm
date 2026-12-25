@@ -155,7 +155,7 @@ actor ForegroundGrant {
         let journal = try Journal(path)
         let refusal: AutomationError? =
             switch await Result(catching: { () async throws(AutomationError) -> Int in
-                try await AutomationError.catching(await journal.owner.descriptor.lock(.exclusive)) { error in error == .canceled ? .cancelled : .system(error) }
+                do throws(Errno) { try await journal.owner.descriptor.lock(.exclusive) } catch { throw error == .canceled ? .cancelled : .system(error) }
                 try AutomationError.checkCancellation()
                 try journal.clear()
                 return try AutomationError.catching { try ProcessSerial.permittedFrontCount() }

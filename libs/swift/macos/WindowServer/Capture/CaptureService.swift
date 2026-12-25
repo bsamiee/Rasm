@@ -121,9 +121,12 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
         {
             let windows = filter.includedWindows.filter(\.isOnScreen)
             let fallback = windows.isEmpty ? [] : screenRegions(of: region, on: fallbackDisplays) { display in SCContentFilter(display: display, including: windows) }
-            return switch fallback.first {
+            switch fallback.first {
             case nil: throw error
-            case .some: try await WindowServerError.catching(await capture(fallback, in: region, density: density)) { failure in failure == .cancelled ? .cancelled : error.adding([failure]) }
+            case .some:
+                do throws(WindowServerError) { return try await capture(fallback, in: region, density: density) } catch let refused {
+                    throw refused == .cancelled ? .cancelled : error.adding([refused])
+                }
             }
         }
     }

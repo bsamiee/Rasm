@@ -132,7 +132,7 @@ extension WindowController {
             case .execute, .query: .value(try await self.handle(request, timeout: requestTimeout))
             }
         }
-        try await WindowControlError.catching(await server.run(), as: WindowControlError.rpc)
+        do throws(JSONRPCError) { try await server.run() } catch { throw .rpc(error) }
     }
 }
 

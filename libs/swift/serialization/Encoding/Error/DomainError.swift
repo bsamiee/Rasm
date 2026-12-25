@@ -30,9 +30,6 @@ extension DomainError {
         do throws(Failure) { return try call() } catch { throw failure(error) }
     }
 
-    public static func catching<Value: ~Copyable, Failure: Error>(_ call: @autoclosure () async throws(Failure) -> Value, as failure: (Failure) -> Self) async throws(Self) -> Value {
-        do throws(Failure) { return try await call() } catch { throw failure(error) }
-    }
 }
 
 public protocol ClassifyingError: DomainError { init(classifying error: any Error) }
