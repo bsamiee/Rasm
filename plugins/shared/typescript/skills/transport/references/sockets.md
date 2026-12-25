@@ -10,7 +10,8 @@ Bytes and text between peers, and the addresses that name them.
 - `reader.upgrade(options)` turns a plain connection into TLS in place, and fails with `SocketUpgradeError` where a host cannot
 - `SocketCloseError` is the reason of `Socket.SocketError` that holds a peer's close code
 - `NodeSocket.makeTls` and `NodeSocketServer.layerTls` open TLS from the first byte
-- `NodeWS.layerWebSocketConstructor` adds read backpressure, a `Host` header, and message compression to WebSocket clients
+- `NodeWS.layerWebSocketConstructor` adds read backpressure, a `Host` header, message compression, and the HTTP `status` of a refused upgrade
+- `Socket.layerWebSocket` takes that constructor, and `NodeSocket.layerWebSocket` keeps Node's global `WebSocket` whatever is provided
 
 ## [02]-[FETCH_AND_WORKERS_WEBSOCKETS]
 

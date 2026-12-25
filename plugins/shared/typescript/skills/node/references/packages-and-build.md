@@ -8,7 +8,7 @@ Packages run from source in the workspace and from compiled files once published
 - Importers name a module (`@scope/catalog/document`), as a package without a `.` entry evaluates only what it uses
 - `"#/*"` in `imports` resolves files of the package itself
 - `exports` is a closed one-to-one map of public modules, and no internal folder exists to close
-- The Nx pack executor rewrites nested `exports` and `imports` in the staged manifest to point to compiled files
+- Nx's pack executor rewrites nested `exports` and `imports` in the staged manifest to point to compiled files
 - `access` and `gitChecks` sit in `pnpm-workspace.yaml`, and trusted publishing (`id-token: write`) attaches provenance
 - Packages an exported declaration names are `dependencies` or peers, `@types/*` included, as consumers resolve them from the `.d.ts`
 - Inferred export types can name a package no source imports, which fails with `TS2883` until the manifest lists it or the export states its type
@@ -35,7 +35,7 @@ Packages run from source in the workspace and from compiled files once published
 
 ## [02]-[TSCONFIG]
 
-The root solution points to one config per runtime in `.config/typescript`. Each extends `base.json` and states its `types`, `lib`, files, and `references`:
+Root `tsconfig.json` points to one config per runtime in `.config/typescript`. Each extends `base.json` and states its `types`, `lib`, files, and `references`:
 
 ```json
 {
@@ -69,6 +69,7 @@ Published libraries emit one `.js` and `.d.ts` per source, and a bundle serves a
 - Vite bundles with Rolldown, configured by `build.rolldownOptions` and `optimizeDeps.rolldownOptions`
 - Vite configs hold only erasable syntax and load with `--configLoader native`, skipping the bundled temp copy
 - Shared `config` hook keys Vite's workspace cache by package folder. `node_modules/.vite` stays empty
+- Rolldown reports `INEFFECTIVE_DYNAMIC_IMPORT` where another module imports a lazy module statically, so a lazy dependency has one importer
 - Server and CLI bundles inline every dependency (`environments.ssr.resolve.noExternal: true`), and only `node:*` builtins stay external
 - `node --build-sea <config.json>` writes one executable, and `useVfs` with `useCodeCache` embeds V8 code cache for every archived module
 - `--build-sea` runs on a nodejs.org binary of the same version, as Nix `nodejs-slim` links `/nix/store` libz, libuv, llhttp, and abseil

@@ -35,6 +35,7 @@ const ItemsClient = (url: string) =>
 ```
 
 - `layerHttp` serves a WebSocket for `RpcClient.layerProtocolSocket` unless `protocol` is `http`
+- `RpcServer.layerHandlersHttp` in place of `toLayer` lets handlers read `HttpServerRequest`, which over a WebSocket is the request that opened it
 - `RpcServer.layer(group)` serves over any protocol layer (`layerProtocolSocketServer`, `layerProtocolStdio`, `layerProtocolWorkerRunner`)
 - `disableFatalDefects: true` returns a defect to its caller and keeps the connection open
 - `Rpc.fork` runs a handler past the server's `concurrency`, and `Rpc.uninterruptible` finishes it once its caller leaves

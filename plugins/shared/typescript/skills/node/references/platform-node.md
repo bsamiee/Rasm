@@ -44,7 +44,7 @@ Clients choose an engine, and servers take a Node `createServer`:
 - `layerNodeHttpOptions` serves a peer that needs `http.Agent`, with `keepAlive: true` to reuse connections
 - `http2.createSecureServer` takes `allowHTTP1: true` to accept WebSocket upgrades
 - `gracefulShutdownTimeout` bounds the wait for open connections at shutdown, and `disablePreemptiveShutdown` skips the wait
-- `websocket.highWaterMark` bounds bytes waiting on one inbound socket
+- `websocket.highWaterMark` bounds bytes waiting on one inbound socket, and `closeTimeout` (500 ms) the wait for its close frame at shutdown
 - `createServer` answers `408` to a body still open after 5 minutes, so upload servers set `requestTimeout: 0`
 - `requestTimeout: 0` drops the 60-second header deadline as well, which `headersTimeout: 60_000` restores
 

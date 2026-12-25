@@ -40,6 +40,8 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - T3 Code tunnels previews from the engine host's loopback
 - Containers use the engine's default log driver
 - Apps state CPU and memory as `limits` and shutdown time as `gracefulShutdownTimeout` in their hosting config
+- Containers keep each SQLite, key-value, queue, workflow and Durable Object binding in one SQLite file on a volume of its own
+- `Images` bindings and `infrequentAccess` rules need Cloudflare, so an app declaring either fails before its image builds
 - Packages declaring a Docker client and .NET projects resolving `Testcontainers` hold `containers` in `metadata.channels`
 - `containers` opens its channel to each suite and benchmark such a project runs
 - Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve
@@ -84,7 +86,7 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - Compilers, clang-tidy and vcpkg share results at `compiler-cache` on Derby's disk, behind every machine's own disk cache
 - Reads of `compiler-cache` take no token, writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`, and results leave 3 days after their last read
 - Machines key compiles alike: Rust profiles set `trim-paths = "all"`, and Linux builders name Cargo's home `/usr/local/cargo`
-- Each compiling shell names Cargo's home, its Rust toolchain and the checkout root as sccache base directories, and Forge's sccache adds Cargo's build folder
+- Compiling shells name Cargo's home, Rust toolchain and checkout root as sccache base directories, and Forge's sccache adds the build folder
 - Repositories share Rust results with Rasm once their profiles, `rustflags` and Forge pin equal Rasm's, wherever each keeps its `build-dir`
 - `--message-format` leaves the keys of dependencies equal, as rustc prints no lint of a crate under `--cap-lints allow`
 - Boat sandboxes read these caches without a secret, the base builder included. Members write with the token their Boat environment holds
