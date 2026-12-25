@@ -203,25 +203,21 @@ extension Installation {
             Result { () throws(ApplicationError) in try resolvedBundle(candidate) }.mapError { failure in Listing.Unreadable(url: candidate, failure: failure) }
         }
         let bundles = Array(resolved.compactMap { $0[case: \.success] }.uniqued())
-        let refreshed = await withTaskGroup(of: (bundle: URL, held: Held?).self) { group in
-            bundles.forEach { bundle in
-                group.addTask {
-                    let stamp = Result { () throws(ApplicationError) -> (directory: Duration, information: Duration)? in
-                        try ApplicationError.catching { try bundle.ifPresent { try (Duration(bundle.filePath.stat().st_ctim), Duration(infoPlist(in: bundle).filePath.stat().st_mtim)) } }
-                    }
-                    let held: Held? =
-                        switch (stamp, kept[bundle]) {
-                        case (.success(nil), _): nil
-                        case (.success(let stamp?), let reused?) where reused.stamp.map({ $0 == stamp }) == true: reused
-                        case (.success(let stamp?), _): Held(stamp: stamp, read: Result { () throws(ApplicationError) in try Self(resolvedDirectory: bundle) })
-                        case (.failure(let failure), _): Held(stamp: nil, read: .failure(failure))
-                        }
-                    return (bundle, held)
-                }
+        let reads = await bundles.concurrentMap { bundle -> (bundle: URL, held: Held)? in
+            let stamp = Result { () throws(ApplicationError) -> (directory: Duration, information: Duration)? in
+                try ApplicationError.catching { try bundle.ifPresent { try (Duration(bundle.filePath.stat().st_ctim), Duration(infoPlist(in: bundle).filePath.stat().st_mtim)) } }
             }
-            return await group.reduce(into: [URL: Held]()) { reads, read in reads[read.bundle] = read.held }
-        }
-        let ordered: [Result<Installation, Listing.Unreadable>] = bundles.compactMap { bundle in refreshed[bundle]?.read.mapError { failure in Listing.Unreadable(url: bundle, failure: failure) } }
-        return (Listing(installations: ordered.compactMap { $0[case: \.success] }, unreadable: resolved.compactMap { $0[case: \.failure] } + ordered.compactMap { $0[case: \.failure] }), refreshed)
+            return switch (stamp, kept[bundle]) {
+            case (.success(nil), _): nil
+            case (.success(let stamp?), let reused?) where reused.stamp.map({ $0 == stamp }) == true: (bundle, reused)
+            case (.success(let stamp?), _): (bundle, Held(stamp: stamp, read: Result { () throws(ApplicationError) in try Self(resolvedDirectory: bundle) }))
+            case (.failure(let failure), _): (bundle, Held(stamp: nil, read: .failure(failure)))
+            }
+        }.compacted()
+        let listing = Listing(
+            installations: reads.compactMap { read in read.held.read[case: \.success] },
+            unreadable: resolved.compactMap { $0[case: \.failure] }
+                + reads.compactMap { read in read.held.read[case: \.failure].map { failure in Listing.Unreadable(url: read.bundle, failure: failure) } })
+        return (listing, Dictionary(reads.map { read in (read.bundle, read.held) }) { _, latest in latest })
     }
 }
