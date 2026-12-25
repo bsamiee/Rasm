@@ -1,4 +1,4 @@
-internal import CasePaths
+internal import CasePathsCore
 internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
@@ -10,63 +10,48 @@ nonisolated let readingSeparator: String = " · "
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable nonisolated enum RateLimitKind: Codable, CustomStringConvertible, Hashable, Sendable {
-    fileprivate enum Bucket: Hashable {
+nonisolated struct RateLimitKind: Codable, CustomStringConvertible, Hashable, Sendable {
+    enum Scope: Codable, Hashable, Sendable {
         case account
         case model(String)
         case metered(String)
         case spendControl(String?)
     }
 
-    case weekly
-    case secondaryWeekly
-    case interval(minutes: Int?)
-    case secondaryInterval(id: String?)
-    case model(String)
-    case metered(id: String, minutes: Int?)
-    case spendControl(id: String?)
-
     static let weeklyMinutes = 7 * 24 * 60
+    static let weekly = Self(minutes: weeklyMinutes)
 
-    var name: String {
-        switch self {
-        case .weekly: "Weekly"
-        case .secondaryWeekly: "Secondary Weekly"
-        case .interval(let minutes): Self.durationLabel(minutes) ?? "Usage"
-        case .secondaryInterval(let id): id.map { "\($0) secondary usage" } ?? "Secondary usage"
-        case .model(let name): name
-        case .metered(let id, let minutes): [id, Self.durationLabel(minutes)].compactMap(\.self).joined(separator: " ")
-        case .spendControl: "Spend limit"
-        }
+    let scope: Scope
+    let minutes: Int?
+    let isSecondary: Bool
+
+    init(_ scope: Scope = .account, minutes: Int? = nil, isSecondary: Bool = false) { (self.scope, self.minutes, self.isSecondary) = (scope, minutes, isSecondary) }
+
+    var description: String { name() }
+
+    func name(of named: String? = nil) -> String {
+        let subject: String? =
+            switch scope {
+            case .model(let name), .metered(let name): named ?? name
+            case .account, .spendControl: named
+            }
+        let measure: String? =
+            switch (scope, isSecondary) {
+            case (.spendControl, _): "Spend limit"
+            case (_, true): subject == nil ? "Secondary usage" : "secondary usage"
+            case (.account, false): durationLabel ?? "Usage"
+            case (.model, false), (.metered, false): durationLabel
+            }
+        return [subject, measure].compactMap(\.self).joined(separator: " ")
     }
 
-    var description: String { name }
+    fileprivate var isWeeklyOrLonger: Bool? { minutes.map { minutes in minutes >= Self.weeklyMinutes } }
 
-    fileprivate var bucket: Bucket {
-        switch self {
-        case .weekly, .secondaryWeekly, .interval: .account
-        case .secondaryInterval(let id): id.map(Bucket.metered) ?? .account
-        case .model(let name): .model(name)
-        case .metered(let id, _): .metered(id)
-        case .spendControl(let id): .spendControl(id)
-        }
-    }
-
-    var minutes: Int? {
-        switch self {
-        case .weekly, .secondaryWeekly: Self.weeklyMinutes
-        case .interval(let minutes), .metered(_, let minutes): minutes
-        case .secondaryInterval, .model, .spendControl: nil
-        }
-    }
-
-    fileprivate var weeklyOrLonger: Bool? { minutes.map { minutes in minutes >= Self.weeklyMinutes } }
-
-    fileprivate static func durationLabel(_ minutes: Int?) -> String? {
+    private var durationLabel: String? {
         switch minutes {
-        case let minutes? where minutes == weeklyMinutes: "Weekly"
+        case Self.weeklyMinutes?: "Weekly"
         case let minutes? where minutes > 0: Duration.seconds(Double(minutes) * 60).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow))
-        default: nil
+        case .some, nil: nil
         }
     }
 }
@@ -77,11 +62,12 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Identifiable, Sendable {
     let kind: RateLimitKind
     let percent: Double
     let resetsAt: Date?
+    let observedAt: Date
     let bucketName: String?
 
-    init(kind: RateLimitKind, percent: Double, resetsAt: Date?, bucketName: String? = nil) throws(AccountError) {
+    init(kind: RateLimitKind, percent: Double, resetsAt: Date?, observedAt: Date, bucketName: String? = nil) throws(AccountError) {
         switch percent {
-        case Self.validPercent: (self.kind, self.percent, self.resetsAt, self.bucketName) = (kind, percent, resetsAt, bucketName)
+        case Self.validPercent: (self.kind, self.percent, self.resetsAt, self.observedAt, self.bucketName) = (kind, percent, resetsAt, observedAt, bucketName)
         default: throw AccountError.outOfRange(kind, percent: percent)
         }
     }
@@ -90,25 +76,17 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Identifiable, Sendable {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self = try Self(
             kind: fields.decode(RateLimitKind.self, forKey: .kind), percent: fields.decode(Double.self, forKey: .percent), resetsAt: fields.decodeIfPresent(Date.self, forKey: .resetsAt),
-            bucketName: fields.decodeIfPresent(String.self, forKey: .bucketName))
+            observedAt: fields.decode(Date.self, forKey: .observedAt), bucketName: fields.decodeIfPresent(String.self, forKey: .bucketName))
     }
 
-    var name: String {
-        switch (kind, bucketName) {
-        case (.metered(_, let minutes), let name?): [name, RateLimitKind.durationLabel(minutes)].compactMap(\.self).joined(separator: " ")
-        case (.secondaryInterval, let name?): "\(name) secondary usage"
-        case (.spendControl, let name?): "\(name) \(kind.name)"
-        default: kind.name
-        }
-    }
-
+    var name: String { kind.name(of: bucketName) }
     var id: RateLimitKind { kind }
     var fraction: Double { percent / 100 }
     func hasReset(at now: Date) -> Bool { resetsAt.map { reset in reset <= now } ?? false }
     func blocks(at now: Date) -> Bool { !hasReset(at: now) && percent >= 100 }
 
-    fileprivate static func moreRestrictive(_ lhs: Self, _ rhs: Self, observedAt: Date) -> Self {
-        switch (lhs.hasReset(at: observedAt), rhs.hasReset(at: observedAt)) {
+    fileprivate static func moreRestrictive(_ lhs: Self, _ rhs: Self, at now: Date) -> Self {
+        switch (lhs.hasReset(at: now), rhs.hasReset(at: now)) {
         case (true, false): rhs
         case (false, true): lhs
         case (false, false), (true, true): (lhs.percent, lhs.resetsAt ?? .distantPast) >= (rhs.percent, rhs.resetsAt ?? .distantPast) ? lhs : rhs
@@ -151,12 +129,12 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
         init(from decoder: any Decoder) { value = Result { try decoder.singleValueContainer().decode(Value.self) }[case: \.success] }
     }
 
-    enum Restriction: String, Codable, Sendable {
-        case rateLimit
+    enum Restriction: String, CaseIterable, Codable, CodingKeyRepresentable, Sendable {
         case spendControl
-        case includedUsage
+        case rateLimit
         case workspaceCredits
         case workspaceUsage
+        case includedUsage
 
         var label: String? {
             switch self {
@@ -205,59 +183,49 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case windows
-        case retained = "retainedWindows"
-        case ordinaryUsageAllowed, spendControlReached, restriction, retainedRestriction, unlimitedSpend, balance, observedAt, signInExpiresAt
-    }
-
     private(set) var windows: IdentifiedArray<RateLimitKind, RateLimitWindow> = []
     let observedAt: Date
     var signInExpiresAt: Date?
-    var ordinaryUsageAllowed: Bool?
-    var spendControlReached: Bool?
-    var restriction: Restriction?
+    var blocks: [Restriction: Bool] = [:]
     var unlimitedSpend: UnlimitedSpend?
     var balance: CreditBalance?
-    private var retained: OrderedSet<RateLimitKind>?
     private(set) var retainedRestriction: Restriction?
 
-    var retainedWindows: OrderedSet<RateLimitKind> { retained ?? [] }
-    private var currentWindows: some Sequence<RateLimitWindow> { windows.lazy.filter { window in !retainedWindows.contains(window.kind) } }
-    var nextReset: Date? { currentWindows.lazy.compactMap(\.resetsAt).filter { reset in reset > observedAt }.min() }
-    var reportedRestriction: Restriction? { spendControlReached == true ? .spendControl : restriction ?? (ordinaryUsageAllowed == false ? .includedUsage : nil) }
+    var reportedRestriction: Restriction? { Restriction.allCases.first { restriction in blocks[restriction] == true } }
+    var nextReset: Date? { windows.lazy.filter(isCurrent).compactMap(\.resetsAt).filter { reset in reset > observedAt }.min() }
+
+    func isCurrent(_ window: RateLimitWindow) -> Bool { window.observedAt == observedAt }
 
     func displayedWindows(at now: Date) -> [RateLimitWindow] {
-        let longBuckets = Dictionary(currentWindows.lazy.filter { $0.kind.weeklyOrLonger == true }.map { ($0.kind.bucket, !$0.hasReset(at: now)) }, uniquingKeysWith: { lhs, rhs in lhs || rhs })
+        let long = windows.lazy.filter { window in isCurrent(window) && window.kind.isWeeklyOrLonger == true }.map { window in (window.kind.scope, !window.hasReset(at: now)) }
+        let longScopes = Dictionary(long, uniquingKeysWith: { lhs, rhs in lhs || rhs })
         let shown = windows.lazy.filter { window in
-            switch (window.kind.weeklyOrLonger, longBuckets[window.kind.bucket]) {
-            case (false?, let active?): !retainedWindows.contains(window.kind) && (active ? window.blocks(at: now) : !window.hasReset(at: now))
+            switch (window.kind.isWeeklyOrLonger, longScopes[window.kind.scope]) {
+            case (false?, let isActive?): isCurrent(window) && (isActive ? window.blocks(at: now) : !window.hasReset(at: now))
             default: true
             }
         }
-        return OrderedDictionary(shown.map { window in (window.kind.bucket, window) }) { lhs, rhs in
-            switch (retainedWindows.contains(lhs.kind), retainedWindows.contains(rhs.kind)) {
-            case (true, false): rhs
-            case (false, true): lhs
-            case (false, false), (true, true): RateLimitWindow.moreRestrictive(lhs, rhs, observedAt: now)
+        return OrderedDictionary(shown.map { window in (window.kind.scope, window) }) { lhs, rhs in
+            switch (isCurrent(lhs), isCurrent(rhs)) {
+            case (false, true): rhs
+            case (true, false): lhs
+            case (false, false), (true, true): RateLimitWindow.moreRestrictive(lhs, rhs, at: now)
             }
         }.values.elements
     }
 
     func retainingWindows(from previous: Self?) -> Self {
-        let earlier: IdentifiedArray<RateLimitKind, RateLimitWindow> =
-            previous?.windows.filter { window in windows[id: window.kind] == nil && (unlimitedSpend == nil || window.kind != .spendControl(id: nil)) } ?? []
-        let prior = previous?.reportedRestriction ?? previous?.retainedRestriction
         var retaining = self
-        retaining.windows.append(contentsOf: earlier)
-        retaining.retained = earlier.isEmpty ? nil : earlier.ids
-        retaining.retainedRestriction =
-            switch (reportedRestriction, prior) {
-            case (.some, _): nil
-            case (nil, .spendControl): spendControlReached == false || unlimitedSpend != nil ? nil : prior
-            case (nil, _): ordinaryUsageAllowed == true ? nil : prior
-            }
+        retaining.windows.append(contentsOf: previous?.windows.filter { window in windows[id: window.kind] == nil && (unlimitedSpend == nil || window.kind.scope != .spendControl(nil)) } ?? [])
+        retaining.retainedRestriction = reportedRestriction == nil ? (previous?.reportedRestriction ?? previous?.retainedRestriction).flatMap { earlier in lifts(earlier) ? nil : earlier } : nil
         return retaining
+    }
+
+    private func lifts(_ earlier: Restriction) -> Bool {
+        switch earlier {
+        case .spendControl: blocks[.spendControl] == false || unlimitedSpend != nil
+        case .rateLimit, .workspaceCredits, .workspaceUsage, .includedUsage: blocks[.includedUsage] == false
+        }
     }
 }
 
@@ -269,5 +237,5 @@ nonisolated extension FormatStyle where Self == Date.FormatStyle {
 }
 
 nonisolated extension IdentifiedArray where Element == RateLimitWindow, ID == RateLimitKind {
-    init(_ reported: some Sequence<RateLimitWindow>, observedAt: Date) { self.init(reported) { lhs, rhs in .moreRestrictive(lhs, rhs, observedAt: observedAt) } }
+    init(tightest reported: some Sequence<RateLimitWindow>) { self.init(reported) { lhs, rhs in .moreRestrictive(lhs, rhs, at: lhs.observedAt) } }
 }

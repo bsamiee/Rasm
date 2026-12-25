@@ -23,7 +23,7 @@ private struct Reading: CustomTestStringConvertible, Sendable {
 }
 
 private func window(_ percent: Double, resetsIn seconds: TimeInterval?) throws -> RateLimitWindow {
-    try RateLimitWindow(kind: .weekly, percent: percent, resetsAt: seconds.map(Date.testEpoch.addingTimeInterval))
+    try RateLimitWindow(kind: .weekly, percent: percent, resetsAt: seconds.map(Date.testEpoch.addingTimeInterval), observedAt: .testEpoch)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -35,14 +35,15 @@ struct UsageTests {
     @MainActor @Test func storedAccountKeepsItsReadingInOrder() throws {
         let stored = #"""
             { "id": "6F0A2C5E-0B6B-4B7E-9C55-0C6E1B3B7A10", "provider": "claude", "accountID": "ada", "email": "ada@example.com", "usageIsStale": true,
-              "usage": { "observedAt": 757382400, "signInExpiresAt": 759110400, "ordinaryUsageAllowed": false, "retainedWindows": [{ "model": { "_0": "Sonnet" } }],
-                "windows": [{ "kind": { "weekly": {} }, "percent": 62, "resetsAt": 757641600 }, { "kind": { "model": { "_0": "Sonnet" } }, "percent": 25 }] } }
+              "usage": { "observedAt": 757382400, "signInExpiresAt": 759110400, "blocks": { "includedUsage": true },
+                "windows": [{ "kind": { "scope": { "account": {} }, "minutes": 10080, "isSecondary": false }, "percent": 62, "resetsAt": 757641600, "observedAt": 757382400 },
+                  { "kind": { "scope": { "model": { "_0": "Sonnet" } }, "isSecondary": false }, "percent": 25, "observedAt": 757296000 }] } }
             """#
         let model = try JSONDecoder().decode(AccountModel.self, from: Data(stored.utf8))
         let usage = try #require(model.usage)
         expectNoDifference(model.account.identifyingName, "ada@example.com")
-        expectNoDifference(usage.windows.map(\.kind), [.weekly, .model("Sonnet")])
-        expectNoDifference(usage.retainedWindows, [.model("Sonnet")])
+        expectNoDifference(usage.windows.map(\.kind), [.weekly, RateLimitKind(.model("Sonnet"))])
+        expectNoDifference(usage.windows.map(usage.isCurrent), [true, false])
         expectNoDifference(usage.reportedRestriction, .includedUsage)
         expectNoDifference(usage.nextReset, Date(timeIntervalSinceReferenceDate: 757_641_600))
         #expect(model.usageIsStale)
@@ -51,23 +52,45 @@ struct UsageTests {
     }
 
     @Test func laterReadingKeepsWindowsItLeavesOut() throws {
-        let earlier = AccountUsage(windows: [try window(40, resetsIn: 60), try RateLimitWindow(kind: .model("Sonnet"), percent: 9, resetsAt: nil)], observedAt: .testEpoch, ordinaryUsageAllowed: false)
+        let before = Date.testEpoch.addingTimeInterval(-600)
+        let sonnet = try RateLimitWindow(kind: RateLimitKind(.model("Sonnet")), percent: 9, resetsAt: nil, observedAt: before)
+        let earlier = AccountUsage(windows: [try window(40, resetsIn: 60), sonnet], observedAt: before, blocks: [.includedUsage: true])
         let later = AccountUsage(windows: [try window(55, resetsIn: 60)], observedAt: .testEpoch).retainingWindows(from: earlier)
         expectNoDifference(later.windows.map(\.percent), [55, 9])
-        expectNoDifference(later.retainedWindows, [.model("Sonnet")])
+        expectNoDifference(later.windows.map(later.isCurrent), [true, false])
         expectNoDifference(later.retainedRestriction, .includedUsage)
+    }
+
+    @Test(
+        arguments: [
+            ([.spendControl: true], nil, .spendControl), ([.spendControl: true], [.includedUsage: false], .spendControl), ([.spendControl: true], [.spendControl: false], nil),
+            ([.rateLimit: true], [.includedUsage: false], nil), ([.rateLimit: true], [.spendControl: false], .rateLimit), ([.includedUsage: true], [.workspaceCredits: true], nil)
+        ] as [([AccountUsage.Restriction: Bool], [AccountUsage.Restriction: Bool]?, AccountUsage.Restriction?)]) func earlierBlockHoldsUntilAReportLiftsIt(
+            earlier: [AccountUsage.Restriction: Bool], later: [AccountUsage.Restriction: Bool]?, retained: AccountUsage.Restriction?
+        )
+    {
+        let previous = AccountUsage(observedAt: .testEpoch, blocks: earlier)
+        expectNoDifference(AccountUsage(observedAt: .testEpoch, blocks: later ?? [:]).retainingWindows(from: previous).retainedRestriction, retained)
+    }
+
+    @MainActor @Test func accountWhoseReadingNoLongerDecodesKeepsItsPlace() throws {
+        let stored =
+            #"{ "id": "6F0A2C5E-0B6B-4B7E-9C55-0C6E1B3B7A10", "provider": "claude", "accountID": "ada", "usage": { "observedAt": 757382400, "windows": [{ "kind": { "weekly": {} }, "percent": 62 }] } }"#
+        let model = try JSONDecoder().decode(AccountModel.self, from: Data(stored.utf8))
+        expectNoDifference(model.account.identity.accountID, "ada")
+        #expect(model.usage == nil)
     }
 
     // --- [LIMITS]
 
     @Test(arguments: [(-0.1, false), (0, true), (100, true), (100.1, false)]) func percentageStaysWithinItsScale(percent: Double, isAccepted: Bool) throws {
-        let refusal = Result { () throws(AccountError) in try RateLimitWindow(kind: .weekly, percent: percent, resetsAt: nil) }[case: \.failure]
+        let refusal = Result { () throws(AccountError) in try RateLimitWindow(kind: .weekly, percent: percent, resetsAt: nil, observedAt: .testEpoch) }[case: \.failure]
         expectNoDifference(refusal?[case: \.outOfRange]?.percent, isAccepted ? nil : percent)
     }
 
     @Test func oneKindReportedTwiceKeepsItsTighterWindow() throws {
         let reported = [try window(32, resetsIn: 500), try window(88, resetsIn: 200), try window(88, resetsIn: 300)]
-        expectNoDifference(IdentifiedArray(reported, observedAt: .testEpoch).map(\.resetsAt), [Date.testEpoch.addingTimeInterval(300)])
+        expectNoDifference(IdentifiedArray(tightest: reported).map(\.resetsAt), [Date.testEpoch.addingTimeInterval(300)])
     }
 
     @Test(arguments: zip([59, 60, 3_599, 3_600, 86_399, 86_400, 518_399, 518_400] as [TimeInterval], ["<1m", "1m", "59m", "1h", "23h 59m", "Thu 12:00 AM", "Mon 11:59 PM", "Jan 7"]))
@@ -85,14 +108,14 @@ struct UsageTests {
     @Test(arguments: [
         Reading.codex(
             "two durations", #""primary":{"usedPercent":40,"windowDurationMins":10080},"secondary":{"usedPercent":75,"windowDurationMins":20160}"#,
-            windows: [.weekly: 40, .interval(minutes: 20_160): 75], shown: [.interval(minutes: 20_160)]),
+            windows: [.weekly: 40, RateLimitKind(minutes: 20_160): 75], shown: [RateLimitKind(minutes: 20_160)]),
         .codex("one duration twice", #""primary":{"usedPercent":35,"windowDurationMins":10080},"secondary":{"usedPercent":82,"windowDurationMins":10080}"#, windows: [.weekly: 82], shown: [.weekly]),
         .codex(
             "short beside weekly", #""primary":{"usedPercent":90,"windowDurationMins":300},"secondary":{"usedPercent":51,"windowDurationMins":10080}"#,
-            windows: [.interval(minutes: 300): 90, .weekly: 51], shown: [.weekly]),
+            windows: [RateLimitKind(minutes: 300): 90, .weekly: 51], shown: [.weekly]),
         .codex(
             "exhausted short beside weekly", #""primary":{"usedPercent":100,"windowDurationMins":300},"secondary":{"usedPercent":51,"windowDurationMins":10080}"#,
-            windows: [.interval(minutes: 300): 100, .weekly: 51], shown: [.interval(minutes: 300)]),
+            windows: [RateLimitKind(minutes: 300): 100, .weekly: 51], shown: [RateLimitKind(minutes: 300)]),
         .codex("window out of range", #""primary":{"usedPercent":140,"windowDurationMins":300},"secondary":{"usedPercent":51,"windowDurationMins":10080}"#, windows: [.weekly: 51], shown: [.weekly])
     ]) private func codexReplyShowsItsTightestWindow(reading: Reading) throws {
         let identity = try AccountIdentity(accountID: "user-1", organizationID: "org-1", email: nil, plan: "pro")

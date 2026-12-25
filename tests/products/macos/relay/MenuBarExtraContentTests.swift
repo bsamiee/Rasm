@@ -57,7 +57,7 @@ private struct RenderedBand: Equatable, Sendable {
     private func model(provider: Provider, email: String, isActive: Bool, signIn: SignInCause?, windows: [RateLimitWindow], observedAt: Date) throws -> AccountModel {
         let identity = try AccountIdentity(accountID: email, organizationID: nil, email: email, plan: "pro")
         let account = Account(id: UUID(), provider: provider, identity: identity)
-        let usage = AccountUsage(windows: IdentifiedArray(windows, observedAt: observedAt), observedAt: observedAt, ordinaryUsageAllowed: true)
+        let usage = AccountUsage(windows: IdentifiedArray(tightest: windows), observedAt: observedAt)
         let model = AccountModel(account, usage: usage, isStale: signIn != nil, signIn: signIn)
         model.isActive = isActive
         return model
@@ -69,22 +69,22 @@ private struct RenderedBand: Equatable, Sendable {
         let claude = try model(
             provider: .claude, email: "active@example.com", isActive: true, signIn: nil,
             windows: [
-                RateLimitWindow(kind: .weekly, percent: 62, resetsAt: epoch.addingTimeInterval(3 * 86_400)),
-                RateLimitWindow(kind: .model("Sonnet"), percent: 28, resetsAt: epoch.addingTimeInterval(2 * 86_400))
+                RateLimitWindow(kind: .weekly, percent: 62, resetsAt: epoch.addingTimeInterval(3 * 86_400), observedAt: epoch),
+                RateLimitWindow(kind: RateLimitKind(.model("Sonnet")), percent: 28, resetsAt: epoch.addingTimeInterval(2 * 86_400), observedAt: epoch)
             ], observedAt: epoch)
         let codex = try model(
             provider: .openAI, email: "inactive@example.com", isActive: false, signIn: nil,
             windows: [
-                RateLimitWindow(kind: .weekly, percent: 45, resetsAt: epoch.addingTimeInterval(4 * 86_400)),
-                RateLimitWindow(kind: .secondaryWeekly, percent: 80, resetsAt: epoch.addingTimeInterval(10 * 86_400))
+                RateLimitWindow(kind: .weekly, percent: 45, resetsAt: epoch.addingTimeInterval(4 * 86_400), observedAt: epoch),
+                RateLimitWindow(kind: RateLimitKind(minutes: 20_160), percent: 80, resetsAt: epoch.addingTimeInterval(10 * 86_400), observedAt: epoch)
             ], observedAt: epoch)
         let antigravity = try model(
             provider: .antigravity, email: "signin@example.com", isActive: false, signIn: .missing,
             windows: [
-                RateLimitWindow(kind: .model("Gemini weekly"), percent: 95, resetsAt: epoch.addingTimeInterval(5 * 86_400)),
-                RateLimitWindow(kind: .model("Gemini 5h"), percent: 15, resetsAt: epoch.addingTimeInterval(7_200)),
-                RateLimitWindow(kind: .model("Claude and GPT weekly"), percent: 70, resetsAt: epoch.addingTimeInterval(5 * 86_400)),
-                RateLimitWindow(kind: .model("Claude and GPT 5h"), percent: 5, resetsAt: epoch.addingTimeInterval(3_600))
+                RateLimitWindow(kind: RateLimitKind(.model("Gemini weekly")), percent: 95, resetsAt: epoch.addingTimeInterval(5 * 86_400), observedAt: epoch),
+                RateLimitWindow(kind: RateLimitKind(.model("Gemini 5h")), percent: 15, resetsAt: epoch.addingTimeInterval(7_200), observedAt: epoch),
+                RateLimitWindow(kind: RateLimitKind(.model("Claude and GPT weekly")), percent: 70, resetsAt: epoch.addingTimeInterval(5 * 86_400), observedAt: epoch),
+                RateLimitWindow(kind: RateLimitKind(.model("Claude and GPT 5h")), percent: 5, resetsAt: epoch.addingTimeInterval(3_600), observedAt: epoch)
             ], observedAt: epoch)
 
         let cardsView = AccountCards(accounts: [claude, codex, antigravity], menuBar: menuBar, now: epoch).padding(16).frame(width: 384).background(Color.black)

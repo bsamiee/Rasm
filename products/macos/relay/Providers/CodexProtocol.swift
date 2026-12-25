@@ -115,8 +115,8 @@ nonisolated enum CodexProtocol {
 
             private var isUnlimited: Bool { limit == "unlimited" }
 
-            func window(in bucketID: String?, named name: String?) -> Relay.RateLimitWindow? {
-                isUnlimited ? nil : .init(reported: .spendControl(id: bucketID), percent: 100 - Double(remainingPercent), resetsAt: resetsAt, bucketName: name)
+            func window(in bucketID: String?, named name: String?, observedAt: Date) -> Relay.RateLimitWindow? {
+                isUnlimited ? nil : .init(reported: RateLimitKind(.spendControl(bucketID)), percent: 100 - Double(remainingPercent), resetsAt: resetsAt, observedAt: observedAt, bucketName: name)
             }
 
             var unlimitedSpend: AccountUsage.UnlimitedSpend? {
@@ -136,17 +136,12 @@ nonisolated enum CodexProtocol {
 
         var name: String? { limitName?.value?.filled ?? normalModelSlug?.filled }
 
-        func windows(in bucketID: String?, named name: String?) -> [Relay.RateLimitWindow] {
+        func windows(in bucketID: String?, named name: String?, observedAt: Date) -> [Relay.RateLimitWindow] {
             [(primary?.value, false), (secondary?.value, true)].compactMap { reported, isSecondary in
                 reported.flatMap { window in
-                    let kind: RateLimitKind =
-                        switch (bucketID, window.minutes, isSecondary) {
-                        case (let id, nil, true): .secondaryInterval(id: id)
-                        case (let id?, let minutes, _): .metered(id: id, minutes: minutes)
-                        case (nil, let minutes?, _) where minutes == RateLimitKind.weeklyMinutes: .weekly
-                        case (nil, let minutes, _): .interval(minutes: minutes)
-                        }
-                    return .init(reported: kind, percent: Double(window.usedPercent), resetsAt: window.resetsAt?.value, bucketName: name)
+                    .init(
+                        reported: RateLimitKind(bucketID.map(RateLimitKind.Scope.metered) ?? .account, minutes: window.minutes, isSecondary: isSecondary && window.minutes == nil),
+                        percent: Double(window.usedPercent), resetsAt: window.resetsAt?.value, observedAt: observedAt, bucketName: name)
                 }
             }
         }
@@ -167,24 +162,28 @@ nonisolated enum CodexProtocol {
 
         private func usage(observedAt: Date) throws(AccountError) -> AccountUsage {
             let codex = "codex"
-            let stated = rateLimitsByLimitId?.value?.compactMapValues(\.value).filter { id, snapshot in (snapshot.limitId ?? id) == id }.mapValues { [$0] } ?? [:]
+            let listed = rateLimitsByLimitId?.value?.compactMapValues(\.value).filter { id, snapshot in (snapshot.limitId ?? id) == id }.mapValues { [$0] } ?? [:]
             let legacy = (rateLimits?.value).map { snapshot in [snapshot.limitId ?? codex: [snapshot]] } ?? [:]
-            let buckets = stated.merging(legacy) { stated, legacy in stated + legacy }
+            let buckets = listed.merging(legacy) { stated, legacy in stated + legacy }
             let names = Dictionary(uniqueKeysWithValues: buckets.filter { id, _ in id != codex }.map { id, sources in (id, sources.lazy.compactMap(\.name).first ?? id) })
             let uses = Dictionary(grouping: names.values, by: \.self)
             let windows = buckets.sorted { first, second in second.key != codex && (first.key == codex || first.key < second.key) }.flatMap { id, sources in
                 let (bucketID, name) = (names[id].map { _ in id }, names[id].map { name in uses[name]?.count == 1 ? name : "\(name) (\(id))" })
                 let rolling = OrderedDictionary(
-                    sources.flatMap { source in OrderedDictionary(grouping: source.windows(in: bucketID, named: name), by: \.kind) }, uniquingKeysWith: { stated, _ in stated })
+                    sources.flatMap { source in OrderedDictionary(grouping: source.windows(in: bucketID, named: name, observedAt: observedAt), by: \.kind) }, uniquingKeysWith: { stated, _ in stated })
                 return rolling.values.joined().sorted { lhs, rhs in (lhs.kind.minutes ?? 0) < (rhs.kind.minutes ?? 0) }
-                    + sources.lazy.compactMap { $0.individualLimit?.value }.prefix(1).compactMap { limit in limit.window(in: bucketID, named: name) }
+                    + sources.lazy.compactMap { $0.individualLimit?.value }.prefix(1).compactMap { limit in limit.window(in: bucketID, named: name, observedAt: observedAt) }
             }
             let account = buckets[codex] ?? []
+            let reached = account.lazy.compactMap(\.rateLimitReachedType).first.flatMap(RateLimitSnapshot.Reached.init(rawValue:))?.restriction
+            let stated: [(AccountUsage.Restriction, Bool?)] = [
+                (.spendControl, account.lazy.compactMap(\.spendControlReached).first), (.includedUsage, ordinaryUsageAllowed.map { isAllowed in !isAllowed })
+            ]
+            let blocks = Dictionary(uniqueKeysWithValues: stated.compactMap { restriction, holds in holds.map { holds in (restriction, holds) } }).merging(
+                reached.map { restriction in [restriction: true] } ?? [:]
+            ) { _, reached in reached }
             let usage = AccountUsage(
-                windows: IdentifiedArray(windows, observedAt: observedAt), observedAt: observedAt, ordinaryUsageAllowed: ordinaryUsageAllowed,
-                spendControlReached: account.lazy.compactMap(\.spendControlReached).first,
-                restriction: account.lazy.compactMap(\.rateLimitReachedType).first.flatMap(RateLimitSnapshot.Reached.init(rawValue:))?.restriction,
-                unlimitedSpend: account.lazy.compactMap { $0.individualLimit?.value }.first?.unlimitedSpend)
+                windows: IdentifiedArray(tightest: windows), observedAt: observedAt, blocks: blocks, unlimitedSpend: account.lazy.compactMap { $0.individualLimit?.value }.first?.unlimitedSpend)
             switch usage {
             case AccountUsage(observedAt: observedAt): throw AccountError.usageUnavailable(.openAI)
             default: return usage
@@ -304,9 +303,10 @@ nonisolated extension Account {
 }
 
 nonisolated extension RateLimitWindow {
-    fileprivate init?(reported kind: RateLimitKind, percent: Double, resetsAt: Int?, bucketName: String?) {
+    fileprivate init?(reported kind: RateLimitKind, percent: Double, resetsAt: Int?, observedAt: Date, bucketName: String?) {
         switch percent {
-        case Self.validPercent: (self.kind, self.percent, self.resetsAt, self.bucketName) = (kind, percent, resetsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }, bucketName)
+        case Self.validPercent:
+            (self.kind, self.percent, self.resetsAt, self.observedAt, self.bucketName) = (kind, percent, resetsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }, observedAt, bucketName)
         default: return nil
         }
     }

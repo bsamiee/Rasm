@@ -93,12 +93,13 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
         }
         let windows = try reported.mapCollectingErrors { group, bucket, remaining throws(AccountError) in
             try RateLimitWindow(
-                kind: .metered(id: group, minutes: bucket.window.flatMap(Bucket.Window.init(rawValue:))?.minutes), percent: 100 - remaining * 100,
-                resetsAt: bucket.resetTime.flatMap { time in time.timeIntervalSince1970 == 0 ? nil : time }, bucketName: group.replacing(#/\s+models$/#.ignoresCase(), with: ""))
+                kind: RateLimitKind(.metered(group), minutes: bucket.window.flatMap(Bucket.Window.init(rawValue:))?.minutes), percent: 100 - remaining * 100,
+                resetsAt: bucket.resetTime.flatMap { time in time.timeIntervalSince1970 == 0 ? nil : time }, observedAt: observedAt, bucketName: group.replacing(#/\s+models$/#.ignoresCase(), with: "")
+            )
         }
         switch windows {
         case []: throw AccountError.usageUnavailable(.antigravity)
-        default: return AccountUsage(windows: IdentifiedArray(windows, observedAt: observedAt), observedAt: observedAt)
+        default: return AccountUsage(windows: IdentifiedArray(tightest: windows), observedAt: observedAt)
         }
     }
 }

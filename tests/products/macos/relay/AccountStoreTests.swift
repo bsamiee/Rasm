@@ -185,7 +185,9 @@ private actor InMemoryClient: ProviderClient {
     @Test func failedReadAndPassedResetRestBeforeTheNextAttempt() async throws {
         let (pauses, pause) = Call<Duration, Void>.held()
         let reads = Mutex(0)
-        let passed = AccountUsage(windows: [try RateLimitWindow(kind: .weekly, percent: 40, resetsAt: .testEpoch.addingTimeInterval(-50))], observedAt: .testEpoch.addingTimeInterval(-100))
+        let passed = AccountUsage(
+            windows: [try RateLimitWindow(kind: .weekly, percent: 40, resetsAt: .testEpoch.addingTimeInterval(-50), observedAt: .testEpoch.addingTimeInterval(-100))],
+            observedAt: .testEpoch.addingTimeInterval(-100))
         @Sendable func readUsage(_: UUID) async throws -> AccountUsage {
             reads.withLock { count in count += 1 }
             throw AccountError.usageUnavailable(.claude)

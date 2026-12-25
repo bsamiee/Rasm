@@ -26,7 +26,7 @@ internal import Observation
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
         let isStale = try fields.decodeIfPresent(Bool.self, forKey: .usageIsStale) ?? false
-        try self.init(Account(from: decoder), usage: fields.decodeIfPresent(AccountUsage.self, forKey: .usage), isStale: isStale || signIn != nil, signIn: signIn)
+        try self.init(Account(from: decoder), usage: fields.decodeIfPresent(AccountUsage.Reported<AccountUsage>.self, forKey: .usage)?.value, isStale: isStale || signIn != nil, signIn: signIn)
     }
 
     var provider: Provider { account.provider }

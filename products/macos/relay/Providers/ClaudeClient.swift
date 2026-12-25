@@ -35,7 +35,7 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
         var rateLimitKind: RateLimitKind? {
             switch (kind, scope?.model) {
             case (.known(.weeklyAll), _): .weekly
-            case (.known(.weeklyScoped), .some(let model)): .model(model.displayName)
+            case (.known(.weeklyScoped), .some(let model)): RateLimitKind(.model(model.displayName))
             case (.known(.weeklyScoped), .none), (.unknown, _): nil
             }
         }
@@ -49,8 +49,10 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
     func usage(observedAt: Date, signInExpiresAt: Date?) throws(AccountError) -> AccountUsage {
         switch rateLimits?.limits?.compactMap({ limit in limit.rateLimitKind.map { kind in (kind: kind, limit: limit) } }) {
         case let windows? where rateLimitsAvailable != false && !windows.isEmpty:
-            let reported = try windows.mapCollectingErrors { entry throws(AccountError) in try RateLimitWindow(kind: entry.kind, percent: entry.limit.percent, resetsAt: entry.limit.resetsAt) }
-            return AccountUsage(windows: IdentifiedArray(reported, observedAt: observedAt), observedAt: observedAt, signInExpiresAt: signInExpiresAt)
+            let reported = try windows.mapCollectingErrors { entry throws(AccountError) in
+                try RateLimitWindow(kind: entry.kind, percent: entry.limit.percent, resetsAt: entry.limit.resetsAt, observedAt: observedAt)
+            }
+            return AccountUsage(windows: IdentifiedArray(tightest: reported), observedAt: observedAt, signInExpiresAt: signInExpiresAt)
         default: throw AccountError.usageUnavailable(.claude)
         }
     }

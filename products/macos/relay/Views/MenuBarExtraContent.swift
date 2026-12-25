@@ -282,19 +282,19 @@ struct AccountCard: View {
     }
 
     private func currentNotes(_ reading: AccountUsage) -> [String?] {
-        let hasReading = reading.windows.count > reading.retainedWindows.count || reading.reportedRestriction?.label != nil || reading.unlimitedSpend != nil || reading.balance != nil
+        let hasReading = reading.windows.contains(where: reading.isCurrent) || reading.reportedRestriction?.label != nil || reading.unlimitedSpend != nil || reading.balance != nil
         return [
             reading.reportedRestriction?.label, reading.retainedRestriction?.label.map { label in "Last report showed \(label.lowercased())" },
             reading.unlimitedSpend.map { "Spent \($0.formattedAmount)" }, reading.balance?.activityNote(in: locale), hasReading ? nil : "Usage unavailable",
-            reading.retainedWindows.isEmpty ? nil : "Previous meters shown"
+            reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown"
         ]
     }
 
     private func staleNotes(_ reading: AccountUsage) -> [String?] {
         [
             (reading.reportedRestriction?.label ?? reading.retainedRestriction?.label).map { label in "Last report showed \(label.lowercased())" },
-            reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" }, reading.balance?.activityNote(in: locale), reading.retainedWindows.isEmpty ? nil : "Previous meters shown",
-            "Updated \(reading.observedAt.formatted(.relative(presentation: .named)))"
+            reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" }, reading.balance?.activityNote(in: locale),
+            reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown", "Updated \(reading.observedAt.formatted(.relative(presentation: .named)))"
         ]
     }
 
@@ -330,7 +330,7 @@ struct AccountCard: View {
 
     private func gauges(_ usage: AccountUsage) -> some View {
         VStack(alignment: .leading, spacing: theme.spacing.item) {
-            ForEach(usage.displayedWindows(at: model.usageIsStale ? usage.observedAt : now)) { window in gauge(window, isFresh: !model.usageIsStale && !usage.retainedWindows.contains(window.kind)) }
+            ForEach(usage.displayedWindows(at: model.usageIsStale ? usage.observedAt : now)) { window in gauge(window, isFresh: !model.usageIsStale && usage.isCurrent(window)) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -340,7 +340,7 @@ struct AccountCard: View {
             isFresh && !hasReset ? (.primary, .secondary, .accent, Self.warnings) : (.secondary, .muted, .muted, [:])
         let reset: Text =
             switch (isFresh, window.resetsAt) {
-            case (false, _): Text("Previous reading")
+            case (false, _): Text("Read \(window.observedAt, format: .relative(presentation: .named))")
             case (true, nil): Text("No reset scheduled")
             case (true, let time?): Text("\(Text(hasReset ? "Reset" : "Resets")) \(time, format: .detail)")
             }
