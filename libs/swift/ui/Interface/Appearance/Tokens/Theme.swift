@@ -30,6 +30,7 @@ public import SwiftUI
     public var carousel: CarouselMetrics = .init()
     public var field: FieldMetrics = .init()
     public var filterBar: FilterBarMetrics = .init()
+    public var symbolToggle: SymbolToggleMetrics = .init()
     public var adjustment: AdjustmentMetrics = .init()
     public var slider: SliderMetrics = .init()
     public var rulerDial: RulerDialMetrics = .init()
