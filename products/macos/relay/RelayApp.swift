@@ -69,7 +69,7 @@ internal import UserNotifications
             UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: action.identifier, actions: [action], intentIdentifiers: [])])
         case nil: ()
         }
-        let signIns = Observations { [self] in isPresented ? [] : [store.signIn.flatMap(AccountNotice.init(signIn:))].compactMap(\.self) }.removeDuplicates()
+        let signIns = Observations { [self] in panel.isPresented ? [] : [store.signIn.flatMap(AccountNotice.init(signIn:))].compactMap(\.self) }.removeDuplicates()
         let resets = Observations { [store] in store.resetNotices }.removeDuplicates()
         let names = Observations { [store] in store.accounts.map(\.account.identifyingName) }.removeDuplicates()
         await withDiscardingTaskGroup { group in

@@ -21,7 +21,7 @@ internal enum GlassFunction: String, EffectFunction {
     var usage: Shader.UsageType { .layerEffect }
 }
 
-public enum GlassEffect {
+public enum GlassEffect: Sendable {
     public enum Refraction: Equatable, Sendable {
         case dome(bend: CGFloat = 0.12, height: CGFloat? = nil, index: CGFloat? = nil, material: OpticalMaterial = .bk7, dispersion: CGFloat = 2.5)
         case rim(pull: CGFloat = 60, depth: CGFloat = 20)

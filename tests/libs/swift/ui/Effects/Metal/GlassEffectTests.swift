@@ -68,7 +68,10 @@ import Testing
 
     @Test(arguments: [GlassEffect.Refraction.dome(dispersion: 0), .rim()]) func aLongBarNeverShowsItsOtherHalf(_ refraction: GlassEffect.Refraction) async throws {
         let positions = try await Self.pane(refraction: refraction).sampledPositions(width: 512, height: 16)
-        let crossed = (0..<positions.height).flatMap { y in (0..<positions.width).map { x in (x: x, y: y) } }.filter { at in (Float(at.y) + 0.5 - 8) * (positions[at.x, at.y].y - 8) < 0 }
+        let crossed = (0..<positions.height).flatMap { y in (0..<positions.width).map { x in (x: x, y: y) } }.filter { at -> Bool in
+            let (drawn, sampled): (Float, Float) = (Float(at.y) + 0.5 - 8, positions[at.x, at.y].y - 8)
+            return drawn * sampled < 0
+        }
         #expect(crossed.isEmpty)
     }
 

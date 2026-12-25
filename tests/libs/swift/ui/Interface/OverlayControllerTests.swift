@@ -105,7 +105,8 @@ internal import Testing
 @MainActor @Test(.timeLimit(.minutes(1))) func cardDrawnByItsReaderIsPresentedAndOpensNoPanel() async {
     let controller = attachedController(host: PanelHost(offscreen: .detached, present: { _, _ in Issue.record("A panel opened") }))
     let presentation = controller.present(.peek, animated: false) { Text("Volume") }
-    await expectNoDifference(presentation.isPresented(), true)
+    let isPresented = await presentation.isPresented()
+    expectNoDifference(isPresented, true)
     expectNoDifference(controller.cards, [])
 }
 

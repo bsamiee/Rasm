@@ -269,7 +269,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let state = Binding(get: { layout.window }, set: { layout = layout.replacingWindow($0) })
         window.panels = entries.compactMapValues(\.containerValues.workbenchPanel)
         return Workbench(state, panes: Array(OrderedSet(panes + layout.groups.keys))) { pane in groupView(pane, entries: entries) }.allowsSplit(permitsSplit).layoutSteps(
-            undo: history.canUndo ? { restore { $0.undo() } } : nil, redo: history.canRedo ? { restore { $0.redo() } } : nil)
+            undo: history.canUndo ? { @MainActor in restore { $0.undo() } } : nil, redo: history.canRedo ? { @MainActor in restore { $0.redo() } } : nil)
     }
 
     private func groupView(_ pane: Pane, entries: [WorkbenchTab<Document>.ID: Subview]) -> some View {

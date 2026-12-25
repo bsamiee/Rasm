@@ -215,7 +215,9 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                 animated { commit(extended(layout.tree, direction)) }
             }.targeting(activePane)
         }
-        let (undo, redo): ((@MainActor () -> Void)?, (@MainActor () -> Void)?) = steps ?? (history.canUndo ? { restore { $0.undo() } } : nil, history.canRedo ? { restore { $0.redo() } } : nil)
+        let undoing: (@MainActor () -> Void)? = history.canUndo ? { @MainActor in restore { $0.undo() } } : nil
+        let redoing: (@MainActor () -> Void)? = history.canRedo ? { @MainActor in restore { $0.redo() } } : nil
+        let (undo, redo) = steps ?? (undoing, redoing)
         let layoutCommands: [Command] =
             [
                 Command("interface.workbench.close", LocalizedStringResource("Close Panel", bundle: .module), systemImage: "xmark", isEnabled: canClose) {

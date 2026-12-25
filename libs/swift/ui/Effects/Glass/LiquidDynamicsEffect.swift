@@ -18,7 +18,7 @@ internal enum LiquidFunction: String, EffectFunction {
     var usage: Shader.UsageType { .layerEffect }
 }
 
-public enum LiquidDynamicsEffect {
+public enum LiquidDynamicsEffect: Sendable {
     @MemberwiseInit(.public) public struct OrganicGlass: DrawnEffect {
         public var morphSmoothness: CGFloat = 24
         public var dropletScale: CGFloat = 0.28

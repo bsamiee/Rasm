@@ -26,10 +26,10 @@ final class EditorTextView: NSTextView {
 
     var onFragmentLayout: (@MainActor (NSTextRange) -> Void)?
     var onViewportLayout: (@MainActor () -> Void)?
-    @Invalidating(.display) var currentLineColor: NSColor?
-    @Invalidating(.display) var activeLineIndex: Int?
-    @Invalidating(.display) var findInsertionPoint: InsertionPoint?
-    @Invalidating(.display) var prompt: String?
+    @Invalidating(.display) var currentLineColor: NSColor? = nil
+    @Invalidating(.display) var activeLineIndex: Int? = nil
+    @Invalidating(.display) var findInsertionPoint: InsertionPoint? = nil
+    @Invalidating(.display) var prompt: String? = nil
     @Invalidating(.display) var isBlank = true
     var promptColor = NSColor.placeholderTextColor
     var onInputBoundary: (@MainActor () -> Void)?
@@ -96,7 +96,7 @@ final class EditorTextView: NSTextView {
             }
         default: break
         }
-        let inset = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0)
+        let inset = unsafe textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0)
         let place = NSRect(x: inset, y: textContainerOrigin.y, width: max(0, bounds.width - 2 * inset), height: bounds.height)
         (isBlank ? prompt : nil).map { prompt in
             (prompt as NSString).draw(
@@ -467,7 +467,7 @@ final class EditorViewport: NSScrollView {
 
     override func scrollWheel(with event: NSEvent) {
         switch height {
-        case .fits where textView.frame.height <= contentView.bounds.height: nextResponder?.scrollWheel(with: event)
+        case .fits where textView.frame.height <= contentView.bounds.height: unsafe nextResponder?.scrollWheel(with: event)
         case .fits, .fills: super.scrollWheel(with: event)
         }
     }

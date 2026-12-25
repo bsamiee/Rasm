@@ -6,7 +6,7 @@ internal import IdentifiedCollections
 
 public nonisolated struct RelayIntents: AppIntentsPackage, Sendable {}
 
-nonisolated struct AccountEntity: AppEntity {
+struct AccountEntity: AppEntity {
     static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Account")
     static let defaultQuery = AccountEntityQuery()
 
@@ -24,7 +24,7 @@ nonisolated struct AccountEntity: AppEntity {
     var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)", subtitle: "\(service)") }
 }
 
-nonisolated struct AccountEntityQuery: EntityStringQuery, EnumerableEntityQuery {
+struct AccountEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     static let allowedExecutionTargets: IntentExecutionTargets = .main
 
     @Dependency private var store: AccountStore
@@ -38,7 +38,7 @@ nonisolated struct AccountEntityQuery: EntityStringQuery, EnumerableEntityQuery 
     func allEntities() async -> [AccountEntity] { await store.entities }
 }
 
-nonisolated struct SwitchAccountIntent: AppIntent {
+struct SwitchAccountIntent: AppIntent {
     static let allowedExecutionTargets: IntentExecutionTargets = .main
     static let supportedModes: IntentModes = [.background]
     static let title: LocalizedStringResource = "Switch Account"
@@ -54,7 +54,7 @@ nonisolated struct SwitchAccountIntent: AppIntent {
     }
 }
 
-nonisolated struct CheckUsageIntent: AppIntent {
+struct CheckUsageIntent: AppIntent {
     static let allowedExecutionTargets: IntentExecutionTargets = .main
     static let supportedModes: IntentModes = [.background]
     static let title: LocalizedStringResource = "Check Usage"
@@ -67,7 +67,7 @@ nonisolated struct CheckUsageIntent: AppIntent {
     func perform() async throws(AccountError) -> some IntentResult & ReturnsValue<Double> { .result(value: try await store.readUse(of: account.id)) }
 }
 
-nonisolated struct RelayShortcuts: AppShortcutsProvider {
+struct RelayShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: SwitchAccountIntent(), phrases: ["Switch to \(\.$account) in \(.applicationName)"], shortTitle: "Switch Account", systemImageName: "person.2")
         AppShortcut(intent: CheckUsageIntent(), phrases: ["Check usage of \(\.$account) in \(.applicationName)"], shortTitle: "Check Usage", systemImageName: "gauge")

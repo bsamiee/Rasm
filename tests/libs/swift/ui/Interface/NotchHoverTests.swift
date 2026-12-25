@@ -110,9 +110,9 @@ private func notch(_ events: NotchHover.Event..., in region: CGRect = open) -> N
     arguments: [
         ([(.began, 0), (.changed, 20), (.changed, 20), (.changed, 40)], true, [nil, nil, true, nil]), ([(.began, -20), (.changed, -20)], true, [nil, false]),
         ([(.began, 20), (.changed, 20)], false, [nil, nil]), ([(.began, 20), (.ended, 0), (.changed, 20)], true, [nil, nil, nil])
-    ] as [([(WheelEvent.Timing.Edge, CGFloat)], Bool, [Bool?])]) func aSwipeThatBeganOnTheStripTurnsTheNotchOnce(steps: [(WheelEvent.Timing.Edge, CGFloat)], isInside: Bool, turns: [Bool?])
+    ] as [([(GesturePhase, CGFloat)], Bool, [Bool?])]) func aSwipeThatBeganOnTheStripTurnsTheNotchOnce(steps: [(GesturePhase, CGFloat)], isInside: Bool, turns: [Bool?])
 {
-    let phases: [WheelEvent.Timing.Edge: NSEvent.Phase] = [.began: .began, .changed: .changed, .ended: .ended, .cancelled: .cancelled]
+    let phases: [GesturePhase: NSEvent.Phase] = [.began: .began, .changed: .changed, .ended: .ended, .cancelled: .cancelled]
     var swipe = NotchSwipe()
     let answers = steps.map { edge, delta in
         let event = WheelEvent(delta: CGVector(dx: 0, dy: delta), unit: .points, timing: .init(direct: phases[edge] ?? [], timestamp: 0))

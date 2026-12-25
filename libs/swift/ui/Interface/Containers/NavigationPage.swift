@@ -99,19 +99,18 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
     }
 
     func register<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, by token: UUID, deliver: @escaping @MainActor (Value) -> Void) {
-        checkpoints[token] = (AnyHashable(checkpoint), { value in (value as? Value).map(deliver) })
+        let delivering: @MainActor (any Sendable) -> Void = { value in (value as? Value).map(deliver) }
+        checkpoints[token] = (AnyHashable(checkpoint), delivering)
     }
 
     func receive<Route: Hashable & Sendable>(_ type: Route.Type, by token: UUID, perform: @escaping @MainActor (Route) async throws(any Error) -> Void) {
-        receivers[token] = (
-            ObjectIdentifier(type),
-            { value async throws(any Error) in
-                switch value as? Route {
-                case let route?: try await perform(route)
-                case nil: break
-                }
+        let performing: @MainActor (any Sendable) async throws(any Error) -> Void = { value async throws(any Error) in
+            switch value as? Route {
+            case let route?: try await perform(route)
+            case nil: break
             }
-        )
+        }
+        receivers[token] = (ObjectIdentifier(type), performing)
     }
 
     func release(_ token: UUID) {

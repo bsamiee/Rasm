@@ -9,7 +9,7 @@ private final class SupplementalCommandTarget: NSResponder {
     struct Registration {
         weak var view: NSView?
         weak var center: CommandCenter?
-        let overlayID: UUID?
+        let overlayID: Overlay.Presentation.ID?
         let depth: Int
         let resolve: @MainActor (Selector, Any?) -> AnyObject?
     }

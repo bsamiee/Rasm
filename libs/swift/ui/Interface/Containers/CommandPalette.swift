@@ -44,7 +44,7 @@ private struct WindowCommandPalette: ViewModifier {
         let isAttached: Bool
         let recentLimit: Int
         let recentStorage: String?
-        let modal: UUID?
+        let modal: Overlay.Presentation.ID?
     }
 
     let overlays: OverlayController

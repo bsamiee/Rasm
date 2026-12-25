@@ -164,7 +164,7 @@ struct EditorsTests {
 
     @Test func anEditedLineIndexEqualsAFreshOne() async {
         let pieces = ["a", "\n", "\r", "\r\n", "🚀"]
-        await propertyCheck(input: Gen.int(in: 0..<5).array(of: 0...40), Gen.int(in: 0..<100_000).array(of: 1...12), Gen.int(in: 0..<5).array(of: 0...6)) { start, places, typed in
+        await propertyCheck(input: Gen.int(in: 0..<5).array(of: 0...40), Gen.int(in: 0..<100_000).array(of: 1...12), Gen.int(in: 0..<5).array(of: 0...6), perform: { start, places, typed in
             let text = start.map { piece in pieces[piece] }.joined()
             let insertion = typed.map { piece in pieces[piece] }.joined()
             _ = places.reduce((text: text, index: CodeLineIndex(text: text))) { state, place in
@@ -176,7 +176,7 @@ struct EditorsTests {
                 #expect(index == CodeLineIndex(text: next))
                 return (next, index)
             }
-        }
+        }, sourceLocation: #Testing::sourceLocation)
     }
 
     @MainActor @Test func aProblemMovesWithTheTextBeforeItAndTheNextOneIsSelected() {
@@ -193,7 +193,7 @@ struct EditorsTests {
         expectNoDifference(session.selectedRanges, [NSRange(6..<7)])
     }
 
-    @Test(arguments: [(nil, true, "", 0), (0, true, "", 4), (4, false, "", 0), (4, true, "", nil), (nil, false, "", 4), (nil, true, "tw", 4)]) func aRotorStepsThroughLandmarksInBothDirections(
+    @Test(arguments: [(nil, true, "", 0), (0, true, "", 4), (4, false, "", 0), (4, true, "", nil), (nil, false, "", 4), (nil, true, "tw", 4)] as [(Int?, Bool, String, Int?)]) func aRotorStepsThroughLandmarksInBothDirections(
         _ location: Int?, _ forward: Bool, _ filter: String, _ expected: Int?
     ) {
         let landmarks = [EditorLandmark(range: NSRange(0..<3), label: "one"), EditorLandmark(range: NSRange(4..<7), label: "two")]

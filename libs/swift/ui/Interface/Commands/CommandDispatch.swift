@@ -16,7 +16,7 @@ let commandLogger = Logger(label: "Interface.Commands")
 private struct CommandContribution: Equatable {
     weak var center: CommandCenter?
     let source: Namespace.ID
-    let overlayID: UUID?
+    let overlayID: Overlay.Presentation.ID?
     let scopeDepth: Int?
     let title: LocalizedStringResource
     let placement: CommandPlacement
@@ -38,7 +38,7 @@ enum WindowCommandAdmission: Equatable {
 @MainActor @Observable public final class CommandCenter {
     struct Route: Equatable {
         let source: Namespace.ID
-        let overlayID: UUID?
+        let overlayID: Overlay.Presentation.ID?
         let target: ConcurrencyExtras.AnyHashableSendable?
         let scopeDepth: Int
     }
@@ -196,7 +196,7 @@ enum WindowCommandAdmission: Equatable {
 
     func allowsWindowRoute(_ id: CommandID) -> Bool { allowsWindowRoute(overlay: routes[id]?.overlayID) }
 
-    func allowsWindowRoute(overlay id: UUID?) -> Bool { overlays?.isBlocked(id) != true }
+    func allowsWindowRoute(overlay id: Overlay.Presentation.ID?) -> Bool { overlays?.isBlocked(id) != true }
 
     // --- [SHORTCUTS]
 

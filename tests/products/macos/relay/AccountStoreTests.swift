@@ -160,9 +160,8 @@ private actor InMemoryClient: ProviderClient {
         }
         try await Running.store(["ada", "bo"], active: "ada", refusesWrites: true, folder: TemporaryFolder.current.url) { running in
             let id = try running.account("bo").id
-            let refusal = await Result { () async throws(AccountError) in try await running.store.switchAccount(to: id) }
-            let cause = try #require(refusal[case: \.failure]).cause
-            #expect(cause.is(\.keyringStorage))
+            let refusal = await #expect(throws: AccountError.self) { try await running.store.switchAccount(to: id) }
+            #expect(try #require(refusal).cause.is(\.keyringStorage))
         }
     }
 

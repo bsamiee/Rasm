@@ -25,7 +25,7 @@ struct ColorGlyphTests {
         context.translateBy(x: -CGFloat(glyph.bounds.x), y: -CGFloat(glyph.bounds.y))
         CTLineDraw(line, context)
         let data = unsafe context.data
-        let drawn = try #require(unsafe data)
+        let drawn = try unsafe #require(unsafe data)
         let codes = unsafe Array(UnsafeBufferPointer(start: drawn.assumingMemoryBound(to: SIMD4<UInt8>.self), count: width * height))
         let code = { (light: Float) -> Float in 255 * (light <= 0.0031308 ? 12.92 * max(0, light) : 1.055 * pow(light, 1 / 2.4) - 0.055) }
         let errors = zip(glyph.pixels, codes).filter { _, expected in expected.w == .max }.flatMap { light, expected -> [Float] in

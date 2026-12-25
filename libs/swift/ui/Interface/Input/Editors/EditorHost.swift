@@ -447,7 +447,7 @@ internal import os
 
     private func invalidatePendingRendering(in range: NSTextRange) {
         switch offsets(of: range) {
-        case let visible? where !isEditingTransaction && pendingRendering.intersects(visible):
+        case let visible? where !isEditingTransaction && !pendingRendering.isDisjoint(RangeSet(visible)):
             pendingRendering.remove(contentsOf: visible)
             layoutManager.invalidateRenderingAttributes(for: range)
         case .some, nil: ()
@@ -681,9 +681,11 @@ internal import os
         let selected = lines.covering(textView.selectedRanges.map(\.rangeValue))
         let changed = exchange(&revealed, with: selected).symmetricDifference(selected)
         let hides = editor?.mode.hidesMarks == true && !isEditingTransaction
-        (hides ? changed.ranges : []).filter { block in block.upperBound <= lines.lineCount }.compactMap { block in
-            textRange(lines.lineStart(forLine: block.lowerBound)..<lines.lineRange(forLine: block.upperBound - 1).upperBound)
-        }.forEach { range in layoutManager.invalidateLayout(for: range) }
+        let shown: RangeSet<Int> = hides ? changed : RangeSet()
+        shown.ranges.filter { block in block.upperBound <= lines.lineCount }.forEach { block in
+            let (start, end): (Int, Int) = (lines.lineStart(forLine: block.lowerBound), lines.lineRange(forLine: block.upperBound - 1).upperBound)
+            textRange(start..<end).map { range in layoutManager.invalidateLayout(for: range) }
+        }
     }
 
     // --- [INPUT]
