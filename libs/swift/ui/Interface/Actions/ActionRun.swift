@@ -111,7 +111,7 @@ extension ProgressManager {
 
     public func advance(over estimate: Duration, through fraction: Double = 0.85, clock: some Clock<Duration> = SuspendingClock()) async {
         setCounts { completed, total in (completed, total) = (0, 100) }
-        await AsyncTimerSequence(interval: estimate / 100, clock: clock).prefix(Int(min(1, max(0, fraction)) * 100)).forEach { _ in complete(count: 1) }
+        await AsyncTimerSequence(interval: estimate / 100, clock: clock).prefix(Int((min(1, max(0, fraction)) * 100).rounded())).forEach { _ in complete(count: 1) }
     }
 }
 

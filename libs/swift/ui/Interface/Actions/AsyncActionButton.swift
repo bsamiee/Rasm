@@ -29,6 +29,18 @@ public enum ControlShape: Hashable, CaseIterable, Sendable {
 }
 
 @MemberwiseInit(.public) public struct ActionPresentation: Equatable, Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Indicator: Hashable, Sendable {
+        public enum Placement: Hashable, Sendable {
+            case beside(HorizontalEdge)
+            case inPlaceOfLabel(keepsWidth: Bool = true)
+        }
+
+        public var placement: Placement = .inPlaceOfLabel()
+        public var controlSize: ControlSize = .mini
+        public var delay: Duration = .milliseconds(200)
+        public var minimumDuration: Duration = .milliseconds(300)
+    }
+
     public static let standard = Self()
     public static let icon = Self(prominence: .subtle, shape: .circle)
 
@@ -36,8 +48,7 @@ public enum ControlShape: Hashable, CaseIterable, Sendable {
     public var shape: ControlShape = .automatic
     public var surface: SurfaceStyle.Tier? = nil
     public var feedback: ControlFeedback = ControlFeedback()
-    public var preservesWidthWhileLoading: Bool = true
-    public var showsProgress: Bool = true
+    public var indicator: Indicator? = Indicator()
 }
 
 @MemberwiseInit(.public) public struct ButtonMetrics: Equatable, Sendable {
@@ -145,6 +156,61 @@ private struct SquareControlLayout: Layout {
 
 // --- [BUTTONS]
 
+private struct ActionLabel<Title: View>: View {
+    let run: ActionRun
+    let isIndicated: Bool
+    let title: Title
+
+    @Environment(\.actionPresentation) private var presentation
+    @Environment(\.buttonMetrics) private var metrics
+    @Environment(\.configuredTheme.spacing) private var spacing
+
+    var body: some View {
+        switch presentation.indicator?.placement {
+        case .beside(let edge)?:
+            HStack(spacing: spacing.xs) {
+                place(isMarked: edge == .leading)
+                title
+                place(isMarked: edge == .trailing)
+            }
+        case .inPlaceOfLabel(false)? where isIndicated: indicator
+        case .inPlaceOfLabel?, nil:
+            HStack(spacing: spacing.xs) {
+                warning
+                title
+            }.opacity(isIndicated ? 0 : 1).overlay { isIndicated ? indicator : nil }
+        }
+    }
+
+    private func place(isMarked: Bool) -> some View {
+        let extent = metrics.minimumDimension - 2 * metrics.padding.height
+        return SwiftUI.Color.clear.frame(width: extent, height: extent).overlay {
+            switch (isMarked, isIndicated) {
+            case (true, true): indicator
+            case (true, false): warning
+            case (false, _): EmptyView()
+            }
+        }
+    }
+
+    private var indicator: some View {
+        let reached = run.progress?.determinateFraction
+        let fraction =
+            switch run.execution {
+            case .succeeded: reached.map { _ in 1.0 }
+            case .idle, .running, .failed: reached
+            }
+        return presentation.indicator.map { look in ProgressView(value: fraction).progressViewStyle(.circular).controlSize(look.controlSize).accessibilityHidden(true) }
+    }
+
+    @ContentBuilder private var warning: some View {
+        switch (run.execution, presentation.shape) {
+        case (.failed, .automatic), (.failed, .rounded), (.failed, .capsule): Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+        case (.failed, .circle), (.idle, _), (.running, _), (.succeeded, _): EmptyView()
+        }
+    }
+}
+
 public struct AsyncActionButton<Label: View, Failure: Error>: View {
     private let role: ButtonRole?
     private let concurrency: ActionConcurrencyPolicy
@@ -156,9 +222,9 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
 
     @Environment(\.actionPresentation) private var presentation
     @Environment(\.reportActionFailure) private var reportActionFailure
-    @Environment(\.configuredTheme.spacing) private var spacing
     @Environment(\.isEnabled) private var isEnabled
     @State private var held = ActionRun()
+    @State private var indicatedSince: ContinuousClock.Instant?
 
     public init(
         role: ButtonRole? = nil, concurrency: ActionConcurrencyPolicy = .ignoreWhileRunning, run: ActionRun? = nil, cancelsOnDisappear: Bool = false, onFailure: (@MainActor (Failure) -> Void)? = nil,
@@ -184,13 +250,12 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         let run = given ?? held
         let owner = ObjectIdentifier(held)
         let execution = run.execution
-        let progress: (running: Bool, fraction: Double?) =
-            switch execution {
-            case .running(let fraction): (true, fraction)
-            case .idle, .succeeded, .failed: (false, nil)
+        let isIndicated = indicatedSince != nil && presentation.indicator != nil
+        let hidesTitle =
+            switch presentation.indicator?.placement {
+            case .inPlaceOfLabel?: isIndicated
+            case .beside?, nil: false
             }
-        let showsProgress = progress.running && presentation.showsProgress
-        let indicator = ProgressView(value: progress.fraction).progressViewStyle(.circular).controlSize(.mini).accessibilityHidden(true)
         let value: Text? =
             switch (execution, run.statusMessage) {
             case (.idle, _), (.succeeded, _): nil
@@ -199,15 +264,6 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             case (.running(nil), nil): Text("In progress", bundle: .module)
             case (.failed, nil): nil
             }
-        let warns =
-            switch (execution, presentation.shape) {
-            case (.failed, .automatic), (.failed, .rounded), (.failed, .capsule): true
-            case (.failed, .circle), (.idle, _), (.running, _), (.succeeded, _): false
-            }
-        let title = HStack(spacing: spacing.xs) {
-            warns ? Image(systemName: "exclamationmark.triangle").accessibilityHidden(true) : nil
-            label
-        }
         let start: @MainActor () -> Bool = { [weak run, isEnabled, concurrency, action, onFailure, reportActionFailure] in
             isEnabled
                 && run?.start(concurrency, action: action) { outcome in
@@ -223,19 +279,23 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         return Button(role: role) {
             _ = start()
         } label: {
-            switch (presentation.preservesWidthWhileLoading, showsProgress) {
-            case (true, _): title.opacity(showsProgress ? 0 : 1).overlay { showsProgress ? indicator : nil }
-            case (false, false): title
-            case (false, true): indicator
+            ActionLabel(run: run, isIndicated: isIndicated, title: label)
+        }.accessibilityAddTraits(run.isRunning ? .updatesFrequently : []).accessibilityLabel { existing in
+            switch hidesTitle {
+            case true: label
+            case false: existing
             }
-        }.accessibilityAddTraits(progress.running ? .updatesFrequently : []).accessibilityLabel { existing in
-            switch execution {
-            case .running where showsProgress: label
-            default: existing
+        }.accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(\.actionExecution, execution).environment(\.actionStatusMessage, run.statusMessage).task(
+            id: run.isRunning
+        ) {
+            let look = presentation.indicator ?? .init()
+            let now = ContinuousClock.now
+            let due = run.isRunning ? now + look.delay : indicatedSince.map { since in since + look.minimumDuration } ?? now
+            switch await Result(catching: { try await Task.sleep(until: due, clock: .continuous) }) {
+            case .success: indicatedSince = run.isRunning ? indicatedSince ?? .now : nil
+            case .failure: break
             }
-        }.accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(\.actionExecution, execution).environment(\.actionStatusMessage, run.statusMessage).onAppear {
-            run.attach(owner, action: start)
-        }.onDisappear {
+        }.onAppear { run.attach(owner, action: start) }.onDisappear {
             run.detach(owner)
             (cancelsOnDisappear ? run : nil)?.cancel()
         }.id(ObjectIdentifier(run))
