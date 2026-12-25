@@ -14,7 +14,7 @@ const decodeCaptures = Schema.decodeUnknownEffect(Schema.Struct({ captures: Sche
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, frame, instance, open, supervised, target, window } = FakeApplication;
+const { container, control, frame, instance, open, target, window, withSupervisor } = FakeApplication;
 const panel = { ...window, number: 5, kind: 'panel' as const };
 const prompt = { ...window, number: 9, prompting: true, kind: 'dialog' as const };
 const shows = (...windows: readonly (typeof window)[]) => Instance.State.cases.running.make({ active: true, status: { _tag: 'responding' }, windows });
@@ -169,7 +169,7 @@ it.effect('views a window number or a container it read without reading the inte
 );
 
 it.effect('reports the seconds recorded to a client that asks for progress, until the recording ends', () =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const { client, target: choose } = yield* viewing({ client: { capture: ({ mode }) => Effect.as(Effect.sleep(mode._tag === 'recording' ? mode.duration : 0), { frames: [Result.succeed(frame)] }) } });
             const { handle } = yield* choose;

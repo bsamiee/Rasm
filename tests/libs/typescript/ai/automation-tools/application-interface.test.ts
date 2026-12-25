@@ -19,10 +19,10 @@ const resolved = (held: InterfaceOutline, at: number | string) => Effect.fromRes
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, instance, open, remembered, target } = FakeApplication;
+const { container, control, entry, instance, open, storedControl, target } = FakeApplication;
 const index = (elements: readonly InterfaceElement[], map = InterfaceMap.empty) => InterfaceOutline.make({ instance: instance.instance, tree: { sequence: 0, elements }, map });
 const mapOf = (containers: InterfaceMap['containers']) => new InterfaceMap({ application: InterfaceMap.empty.application, containers });
-const gallery = index([container(1, 'main', { title: 'Canvas', children: [control(12, 'shown', { text: 'Live' })] })], mapOf({ closed: entry('Gallery', { past: remembered('Past') }) }));
+const gallery = index([container(1, 'main', { title: 'Canvas', children: [control(12, 'shown', { text: 'Live' })] })], mapOf({ closed: entry('Gallery', { past: storedControl('Past') }) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -138,7 +138,7 @@ it.effect('grafts a newly opened menu into the initiating window rather than dup
         });
         yield* run(target.read());
         yield* run(target.read({ _tag: 'menu', ref: 11 }));
-        const { value } = yield* run(target.last());
+        const { value } = yield* run(target.current());
         const held = yield* Effect.fromOption(value);
         assert.deepStrictEqual(
             held.tree.elements.map(({ ref }) => ref),
@@ -163,7 +163,7 @@ it.effect.each([{ total: 21 }, { total: 245 }])('finds the last of $total rows, 
         });
         yield* call('applications', { action: 'open', application: instance.instance });
         const { value } = yield* call('inspect', { find: `Layer ${total}` });
-        assert.deepStrictEqual([value['items'], value['unread']], [[{ ref: 99 + total, kind: 'row', label: `Layer ${total}` }], undefined]);
+        assert.deepStrictEqual([value['items'], value['partialCollections']], [[{ ref: 99 + total, kind: 'row', label: `Layer ${total}` }], undefined]);
         const read = yield* Ref.get(requested);
         assert.deepStrictEqual(
             read.flatMap(({ from, count }) => Array.makeBy(count, (at) => from + at)),
@@ -174,7 +174,7 @@ it.effect.each([{ total: 21 }, { total: 245 }])('finds the last of $total rows, 
     }),
 );
 
-it.effect('keeps the rows read before one page of a list failed, and names the list as unread', () =>
+it.effect('keeps the rows read before one page of a list failed, and names the list as read in part', () =>
     Effect.gen(function* () {
         const refused = AutomationError.of({ _tag: 'unanswered' }, 'rows');
         const layers = Array.makeBy(20, (at) => control(100 + at, `layer-${at}`, { text: `Layer ${at + 1}`, kind: 'row' }));
@@ -189,7 +189,7 @@ it.effect('keeps the rows read before one page of a list failed, and names the l
         yield* call('applications', { action: 'open', application: instance.instance });
         const { value } = yield* call('inspect', { find: 'Layer 20' });
         assert.deepStrictEqual(value['items'], [{ ref: 119, kind: 'row', label: 'Layer 20' }]);
-        assert.deepStrictEqual(value['unread'], [{ ref: 10, total: 245, read: { $error: { _tag: 'AutomationError', reason: 'unanswered', values: [], message: refused.message } } }]);
+        assert.deepStrictEqual(value['partialCollections'], [{ ref: 10, total: 245, read: { $error: { _tag: 'AutomationError', reason: 'unanswered', values: [], message: refused.message } } }]);
     }),
 );
 
@@ -255,7 +255,7 @@ it.effect('expands unread menu bar items and submenus along a label path without
         assert.deepStrictEqual([opener.value.live, opener.value.element._tag, locator(opener.value.element)], [true, 'control', 'file']);
         const bold = yield* run(target.resolve('Format > Font > Bold'));
         assert.deepStrictEqual([bold.value.live, locator(bold.value.element), bold.value.path], [true, 'bold', Option.some('Format > Font > Bold')]);
-        const recalled = index([], mapOf({ bar: entry('', { file: remembered('File') }), menu: entry('File', { new: remembered('New') }, { openers: [{ container: 'bar', control: 'file' }] }) }));
+        const recalled = index([], mapOf({ bar: entry('', { file: storedControl('File') }), menu: entry('File', { new: storedControl('New') }, { openers: [{ container: 'bar', control: 'file' }] }) }));
         const rememberedNew = yield* resolved(recalled, 'File > New');
         assert.deepStrictEqual([locator(rememberedNew.element), rememberedNew.path], ['new', Option.some('File > New')]);
     }),

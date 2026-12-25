@@ -64,7 +64,7 @@ Cli.run(
                         const [target, { client }] = yield* Effect.all([decodeSpecifier(id), links.current.pipe(Effect.flatMap((peers) => lookup(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
                         return { image: (yield* client.render({ target })).image, title: target.leaf };
                     }),
-                    logs: (row) => Effect.map(logs(row), Option.toArray),
+                    logFolders: (row) => Effect.map(logs(row), Option.toArray),
                     source: (row) =>
                         Effect.map(links.current, (peers) =>
                             Option.map(Array.findFirst(peers, matching(row, InterfaceRpcs)), ({ client }) => ({ describe: (payload) => Effect.map(Effect.all([client.describe(payload), toolSpecs(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)), operate: client.operate })),

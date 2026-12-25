@@ -63,10 +63,10 @@ const instance = Instance.Watched.make({
     listeningPorts: Result.succeed([]),
 });
 const frame: typeof Capture.Image.Type = Capture.Image.make({ png: Uint8Array.of(137, 80, 78, 71), width: 120, height: 80, frame: window.frame, windows: [window.number], backingStore: true });
-const target = new ApplicationInterface({ application: installation, live: instance, source: Effect.succeedNone });
-const stats = ({ first = '2026-01-01T00:00:00Z', ...stated }: { readonly first?: string; readonly lastBuild?: string } = {}) => ({ seen: 1, missed: 0, first, last: first, lastOpened: first, persistent: true, unexplained: [], ...stated });
-const remembered = (text: string, stated?: Parameters<typeof stats>[0]) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(stated) });
-const unexpected = () => Effect.die(new Error('unexpected host call'));
+const target = new ApplicationInterface({ application: installation, watched: instance, source: Effect.succeedNone });
+const stats = ({ first = '2026-01-01T00:00:00Z', ...fields }: { readonly first?: string; readonly lastBuild?: string } = {}) => ({ seen: 1, missed: 0, first, last: first, lastOpened: first, persistent: true, unexplained: [], ...fields });
+const storedControl = (text: string, fields?: Parameters<typeof stats>[0]) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(fields) });
+const failUnexpected = () => Effect.die(new Error('unexpected host call'));
 const ordinaryPressure = Effect.succeed({ memory: { pressure: 'DISPATCH_MEMORYPRESSURE_NORMAL', freePercentage: 61 }, thermal: 'kOSThermalPressureLevelNominal', advisory: {}, lowPowerMode: false } as const);
 
 const FakeApplication: {
@@ -75,9 +75,9 @@ const FakeApplication: {
     readonly window: typeof window;
     readonly frame: typeof frame;
     readonly target: typeof target;
-    readonly remembered: typeof remembered;
+    readonly storedControl: typeof storedControl;
     readonly entry: (title: string, controls: Readonly<Record<string, unknown>>, options?: { readonly openers?: readonly { readonly container: string; readonly control: string }[]; readonly lastBuild?: string }) => InterfaceMap['containers'][string];
-    readonly supervised: <E, R>(task: (settle: Effect.Effect<void>) => Effect.Effect<void, E, R>) => Effect.Effect<void, E, Exclude<R, Scope.Scope>>;
+    readonly withSupervisor: <E, R>(task: (settle: Effect.Effect<void>) => Effect.Effect<void, E, R>) => Effect.Effect<void, E, Exclude<R, Scope.Scope>>;
     readonly container: (ref: number, locator: string, options: { readonly title: string; readonly children: readonly InterfaceElement[] } & Partial<typeof InterfaceElement.cases.container.Type>) => typeof InterfaceElement.cases.container.Type;
     readonly control: (ref: number, locator: string, options: { readonly text: string } & Partial<typeof InterfaceElement.cases.control.Type>) => typeof InterfaceElement.cases.control.Type;
     readonly open: (options?: {
@@ -112,9 +112,9 @@ const FakeApplication: {
     window,
     frame,
     target,
-    remembered,
-    entry: (title, controls, { openers = [], ...stated } = {}) => decodeEntry({ container: { title, kind: 'window', modal: false, readings: [], stats: stats(stated), openers: openers.map((opener) => ({ ...opener, stats: stats(stated) })) }, controls }),
-    supervised: (task) => Effect.flatMap(FiberDiagnostics.make(), (diagnostics) => task(FiberDiagnostics.settle(diagnostics)).pipe(Effect.scoped, Effect.withSupervisor(diagnostics))),
+    storedControl,
+    entry: (title, controls, { openers = [], ...fields } = {}) => decodeEntry({ container: { title, kind: 'window', modal: false, readings: [], stats: stats(fields), openers: openers.map((opener) => ({ ...opener, stats: stats(fields) })) }, controls }),
+    withSupervisor: (task) => Effect.flatMap(FiberDiagnostics.make(), (diagnostics) => task(FiberDiagnostics.settle(diagnostics)).pipe(Effect.scoped, Effect.withSupervisor(diagnostics))),
     container: (ref, locator, options) => InterfaceElement.cases.container.make({ ref, locator, kind: 'window', ...options }),
     control: (ref, locator, { text, ...options }) => InterfaceElement.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options }),
     open: Effect.fnUntraced(function* ({ running = [instance], installed = [installation], map, read = () => Effect.succeed({ sequence: 0, elements: [] }), client: answers = {}, session, pressure = ordinaryPressure, toolkit, limits = {}, store = KeyValueStore.layerMemory, handle: restored } = {}) {
@@ -129,22 +129,22 @@ const FakeApplication: {
         // --- [APPLICATION]
 
         const requests = AutomationRpcs.toLayer({
-            installations: unexpected,
-            installation: unexpected,
-            pasteboard: unexpected,
-            query: unexpected,
-            actions: unexpected,
-            intern: unexpected,
-            installationsOpening: unexpected,
-            act: unexpected,
-            activate: unexpected,
-            quit: unexpected,
-            dictionary: unexpected,
-            execute: unexpected,
-            capture: unexpected,
-            screen: unexpected,
-            scale: unexpected,
-            diagnostics: unexpected,
+            installations: failUnexpected,
+            installation: failUnexpected,
+            pasteboard: failUnexpected,
+            query: failUnexpected,
+            actions: failUnexpected,
+            intern: failUnexpected,
+            installationsOpening: failUnexpected,
+            act: failUnexpected,
+            activate: failUnexpected,
+            quit: failUnexpected,
+            dictionary: failUnexpected,
+            execute: failUnexpected,
+            capture: failUnexpected,
+            screen: failUnexpected,
+            scale: failUnexpected,
+            diagnostics: failUnexpected,
             launch: () => Stream.die(new Error('unexpected launch')),
             watch: (request) => SubscriptionRef.update(watches, Array.append(request)).pipe(Effect.as(instance)),
             release: () => Effect.void,

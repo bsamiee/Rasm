@@ -19,32 +19,32 @@ interface Image extends Pick<Instance, 'instance'>, Pick<typeof Capture.Image.Ty
     readonly image: string;
     readonly windows: Array.NonEmptyReadonlyArray<number>;
     readonly bounds: Option.Option<ReturnType<typeof boundsOf>>;
-    readonly whole: boolean;
+    readonly isWholeWindow: boolean;
 }
 
 class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
     static readonly Current = Context.Reference<ShownImages>('@rasm/automation-tools/shown-images/Current', { defaultValue: () => new ShownImages({ images: [] }) });
-    static readonly movie = (into: URL, index: number) => (index === 0 ? into : pipe(posix.parse(into.pathname), ({ name, ...path }) => Url.setPathname(into, posix.format({ ...Struct.pick(path, ['root', 'dir', 'ext']), name: `${name}-${index}` }))));
+    static readonly movieUrl = (movie: URL, index: number) => (index === 0 ? movie : pipe(posix.parse(movie.pathname), ({ name, ...path }) => Url.setPathname(movie, posix.format({ ...Struct.pick(path, ['root', 'dir', 'ext']), name: `${name}-${index}` }))));
 
-    static readonly show = Effect.fnUntraced(function* <E>(source: Capture['source'], taken: readonly Result.Result<typeof Capture.Image.Type, E>[], { instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }) {
+    static readonly show = Effect.fnUntraced(function* <E>(source: Capture['source'], images: readonly Result.Result<typeof Capture.Image.Type, E>[], { instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }) {
         const [{ add }, handle, random] = yield* Effect.all([ToolCall, Handle, SecureRandom.SecureRandom]);
-        const whole = source._tag === 'windows';
-        const last = taken.findLastIndex(Result.isSuccess);
+        const isWholeWindow = source._tag === 'windows';
+        const last = images.findLastIndex(Result.isSuccess);
         const keep = Effect.fnUntraced(function* ({ frame, width, height }: Pick<Image, 'frame' | 'width' | 'height'>, windows: Image['windows']) {
             const image = yield* random.uuidV4();
             const captured = HashSet.filter(boundsOf(before), ([number]) => windows.includes(number));
-            const final = boundsOf(state);
-            const bounds = Option.liftPredicate(captured, (seen) => HashSet.isSubset(seen, final) && windows.every((number) => HashSet.some(seen, ([each]) => number === each)));
-            yield* handle.update(ShownImages.Current, (shown) => shown.with({ image, instance, windows, bounds, whole, frame, width, height }));
+            const boundsAfter = boundsOf(state);
+            const bounds = Option.liftPredicate(captured, (seen) => HashSet.isSubset(seen, boundsAfter) && windows.every((number) => HashSet.some(seen, ([each]) => number === each)));
+            yield* handle.update(ShownImages.Current, (shown) => shown.with({ image, instance, windows, bounds, isWholeWindow, frame, width, height }));
             return { image };
         });
         const place = Effect.fnUntraced(function* ({ png, ...image }: typeof Capture.Image.Type, index: number) {
             yield* add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' }));
-            const takesPixels = image.at === undefined || (index === last && (!whole || Predicate.isTupleOf(source.numbers, 1)));
+            const takesPixels = image.at === undefined || (index === last && (!isWholeWindow || Predicate.isTupleOf(source.numbers, 1)));
             const kept = yield* takesPixels && Array.isReadonlyArrayNonEmpty(image.windows) ? keep(image, image.windows) : Effect.succeed({});
             return { ...image, ...kept };
         });
-        return yield* Effect.forEach(taken, (read, index) =>
+        return yield* Effect.forEach(images, (read, index) =>
             Effect.fromResult(read).pipe(
                 Effect.flatMap((image) => place(image, index)),
                 Effect.result,
@@ -53,8 +53,8 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
     });
 
     with(image: Image) {
-        const kept = image.whole ? this.images.filter(({ instance, windows }) => instance !== image.instance || Array.headNonEmpty(windows) !== Array.headNonEmpty(image.windows)) : this.images;
-        return new ShownImages({ images: [...kept, image] });
+        const otherImages = image.isWholeWindow ? this.images.filter(({ instance, windows }) => instance !== image.instance || Array.headNonEmpty(windows) !== Array.headNonEmpty(image.windows)) : this.images;
+        return new ShownImages({ images: [...otherImages, image] });
     }
 
     screenPointOf({ instance, state }: Pick<Instance, 'instance' | 'state'>, { window, space }: { readonly window: Option.Option<number>; readonly space?: string | undefined }) {
@@ -63,15 +63,15 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
                 .filter(({ onScreen }) => onScreen)
                 .map(Struct.get('number')),
         );
-        const preferring = (images: readonly Image[], test: (image: Image) => boolean) => Array.match(images.filter(test), { onEmpty: () => images, onNonEmpty: (preferred) => preferred });
-        const owned = this.images.filter((each) => each.instance === instance && Option.match(window, { onNone: () => true, onSome: (number) => each.windows.includes(number) }));
-        const newest = Record.values(Array.groupBy(owned, ({ windows }) => `${Array.headNonEmpty(windows)}`)).map((shown) => Option.getOrElse(Array.findLast(shown, Struct.get('whole')), () => Array.lastNonEmpty(shown)));
-        const latest = Option.match(window, { onNone: () => preferring(newest, ({ windows }) => windows.some((number) => visible.has(number))), onSome: (named) => preferring(preferring(newest, Struct.get('whole')), ({ windows }) => Array.headNonEmpty(windows) === named) });
+        const preferMatching = (images: readonly Image[], test: (image: Image) => boolean) => Array.match(images.filter(test), { onEmpty: () => images, onNonEmpty: (preferred) => preferred });
+        const candidates = this.images.filter((each) => each.instance === instance && Option.match(window, { onNone: () => true, onSome: (number) => each.windows.includes(number) }));
+        const newest = Record.values(Array.groupBy(candidates, ({ windows }) => `${Array.headNonEmpty(windows)}`)).map((shown) => Option.getOrElse(Array.findLast(shown, Struct.get('isWholeWindow')), () => Array.lastNonEmpty(shown)));
+        const latest = Option.match(window, { onNone: () => preferMatching(newest, ({ windows }) => windows.some((number) => visible.has(number))), onSome: (named) => preferMatching(preferMatching(newest, Struct.get('isWholeWindow')), ({ windows }) => Array.headNonEmpty(windows) === named) });
         const current = Match.value(space).pipe(
             Match.when('screen', () => Result.succeed(Option.none<Image>())),
             Match.when(Predicate.isString, (id) =>
                 Result.fromOption(
-                    Array.findFirst(owned, ({ image }) => image === id),
+                    Array.findFirst(candidates, ({ image }) => image === id),
                     () => McpSchema.InvalidParams.make({ message: `Image ${id} is unavailable for this target and window. Use view for a current image.` }),
                 ).pipe(Result.map(Option.some)),
             ),
@@ -89,13 +89,13 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
                 ),
             ),
         );
-        return ([x, y]: readonly [x: number, y: number], inside: typeof Number.isLessThan = Number.isLessThan) =>
+        return ([x, y]: readonly [x: number, y: number], isInside: typeof Number.isLessThan = Number.isLessThan) =>
             current.pipe(
                 Result.flatMap(
                     Option.match({
                         onNone: () => Result.succeed({ at: Tuple.make(x, y), windows: Array.empty<number>() }),
                         onSome: ({ frame: [[left, top], [across, down]], width, height, windows }) =>
-                            x >= 0 && y >= 0 && inside(x, width) && inside(y, height)
+                            x >= 0 && y >= 0 && isInside(x, width) && isInside(y, height)
                                 ? Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: [...windows] })
                                 : Result.fail(McpSchema.InvalidParams.make({ message: `point ${x},${y} outside image of ${width} by ${height} pixels` })),
                     }),

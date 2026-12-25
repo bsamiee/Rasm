@@ -14,14 +14,14 @@ type Folders = (typeof AutomationRpcs.Diagnostics.payloadSchema.Type)['folders']
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const diagnostics = ({ logs = () => Effect.succeed([]), serverLogs = [] }: { readonly logs?: ((application: typeof ApplicationCatalog.Application.Type) => Effect.Effect<Folders, Error>) | undefined; readonly serverLogs?: Folders | undefined }) =>
+const diagnostics = ({ logFolders = () => Effect.succeed([]), serverLogFolders = [] }: { readonly logFolders?: ((application: typeof ApplicationCatalog.Application.Type) => Effect.Effect<Folders, Error>) | undefined; readonly serverLogFolders?: Folders | undefined }) =>
     Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<(typeof AutomationTools)['tools']['diagnostics']>) {
         const [client, handle, { findUnclaimed }, { logEntries }] = yield* Effect.all([AutomationClient, Handle, Target, AutomationTools.Limits]);
         const named = yield* Option.fromUndefinedOr(application).pipe(Option.map(findUnclaimed), Effect.transposeOption);
         const subject = yield* Option.match(named, {
-            onNone: () => Effect.succeed({ folders: serverLogs }),
+            onNone: () => Effect.succeed({ folders: serverLogFolders }),
             onSome: Effect.fnUntraced(function* (row) {
-                const [instances, state, folders] = yield* Effect.all([client.instances.get, handle.get(TargetState.Current), logs(row)]);
+                const [instances, state, folders] = yield* Effect.all([client.instances.get, handle.get(TargetState.Current), logFolders(row)]);
                 return { application: { url: row.url, ...Array.head(state.matching(instances, row).matched).pipe(Option.map(Struct.pick(['instance'])), Option.getOrUndefined) }, folders };
             }),
         });

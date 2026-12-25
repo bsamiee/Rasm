@@ -18,7 +18,7 @@ const decodeQuit = Schema.decodeUnknownEffect(Schema.Struct({ quit: Schema.NonEm
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, installation, instance, open, supervised } = FakeApplication;
+const { container, installation, instance, open, withSupervisor } = FakeApplication;
 const { LaunchEvent } = AutomationRpcs;
 const launching = ({ instance: id, identifier, state }: Instance, { until = Effect.void, ...found }: { readonly until?: Effect.Effect<unknown>; readonly created?: boolean; readonly replacedOnDisk?: boolean } = {}) =>
     Stream.make(LaunchEvent.cases.launched.make({ instance: id, identifier, created: true, replacedOnDisk: false, ...found })).pipe(Stream.concat(Stream.fromEffectDrain(until)), Stream.concat(Stream.make(LaunchEvent.cases.state.make({ state }))));
@@ -47,7 +47,7 @@ it.effect('reopens an application when open is given the instance id of a proces
             Effect.scoped,
         );
         const relaunched = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('777@888') }));
-        yield* supervised((settle) =>
+        yield* withSupervisor((settle) =>
             Effect.gen(function* () {
                 const { call } = yield* open({ store, handle, running: [], client: { watch: () => Effect.succeed(relaunched), launch: () => launching(relaunched) } });
                 yield* settle;
@@ -69,7 +69,7 @@ it.effect('targets a running instance by instance id without launching and activ
 );
 
 it.effect('keeps the target of an open while the running list changes during it', () =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const other = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('999@111'), identifier: 'test.other', name: 'Other', url: new URL('file:///Applications/Other.app/') }));
             const [begun, listed] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
@@ -120,6 +120,16 @@ it.effect('prints what a launch found: a replaced installation, the reply of its
         const { call } = yield* open({ client: { launch: () => Stream.concat(launching(instance, { created: false, replacedOnDisk: true }), Stream.make(LaunchEvent.cases.opened.make({ reply: 'board' }), LaunchEvent.cases.failed.make({ failure: missing }))) } });
         const { value } = yield* call('applications', { ...opening, documents: ['file:///synthetic/draft.sketch'] });
         assert.deepStrictEqual(value['launched'], { replacedOnDisk: true, reply: 'board', failed: [{ _tag: 'AutomationError', reason: 'absent', values: [], message: missing.message }] });
+    }),
+);
+
+it.effect('launches with the open parameters a call states, and quits in the mode it states', () =>
+    Effect.gen(function* () {
+        const requests = yield* Ref.make<readonly unknown[]>([]);
+        const { call } = yield* open({ client: { launch: (request) => Stream.unwrap(Ref.update(requests, Array.append(request.opening)).pipe(Effect.as(launching(instance)))), quit: ({ mode }) => Ref.update(requests, Array.append(mode)).pipe(Effect.as({ state: instance.state })) } });
+        yield* call('applications', { ...opening, openParameters: { template: 'board', visible: false } });
+        yield* call('applications', { action: 'close', quitMode: 'discarding' });
+        assert.deepStrictEqual(yield* Ref.get(requests), [{ template: 'board', visible: false }, 'discarding']);
     }),
 );
 
@@ -181,7 +191,7 @@ it.effect.each([
     { first: 'answers', second: 'leaves' },
     { first: 'leaves', second: 'answers' },
 ] as const)('returns from close once the process asked to quit both $first and $second, the running list being what it leaves', ({ first, second }) =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const exited = Instance.State.cases.exited.make({ termination: { _tag: 'status', status: 0 } });
             const answered = yield* Deferred.make<void>();
@@ -264,17 +274,17 @@ it.effect('prints the parameters of an open command as the dictionary of TextEdi
         const parameters = [{ name: 'direct', code: '----', types: ['file'], list: true, enumerators: [] }];
         const dictionary = yield* decodeDictionary({ suite: [{ name: 'Standard Suite', code: 'core' }], class: [], 'record-type': [], 'value-type': [], enumeration: [], command: [{ name: 'open', code: 'aevtodoc', parameters }], open: { name: 'open', code: 'aevtodoc', parameters } });
         const { call } = yield* open({ client: { dictionary: () => Effect.succeed(dictionary) } });
-        assert.deepStrictEqual((yield* call('applications', { application: 'Sketchbook' })).value['opening'], parameters);
+        assert.deepStrictEqual((yield* call('applications', { application: 'Sketchbook' })).value['openParameters'], parameters);
     }),
 );
 
 it.effect.each([
-    { described: 'declares itself scriptable', scriptable: Option.some(true), unread: [{ _tag: 'AutomationError', reason: 'absent', values: [], message: 'dictionary absent' }] },
-    { described: 'does not', scriptable: Option.none<boolean>(), unread: undefined },
-])('reports an unreadable dictionary only of an application that $described', ({ scriptable, unread }) =>
+    { described: 'declares itself scriptable', scriptable: Option.some(true), unreadable: [{ _tag: 'AutomationError', reason: 'absent', values: [], message: 'dictionary absent' }] },
+    { described: 'does not', scriptable: Option.none<boolean>(), unreadable: undefined },
+])('reports an unreadable dictionary only of an application that $described', ({ scriptable, unreadable }) =>
     Effect.gen(function* () {
         const row = Installation.make({ ...gallery, scriptable });
         const { call } = yield* open({ installed: [row], client: { dictionary: () => AutomationError.of({ _tag: 'absent' }, 'dictionary') } });
-        assert.deepStrictEqual((yield* call('applications', { application: 'Gallery' })).value['unread'], unread);
+        assert.deepStrictEqual((yield* call('applications', { application: 'Gallery' })).value['unreadable'], unreadable);
     }),
 );

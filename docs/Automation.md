@@ -4,7 +4,7 @@ Rasad and Atelier read and drive macOS applications through Accessibility action
 
 ## [01]-[PARTS]
 
-Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, logs and interface descriptions to `AutomationToolkit.layer`.
+Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, log folders and interface descriptions to `AutomationToolkit.layer`.
 
 - `AutomationToolkit.serve` starts a product from its launch agent, and `program` starts one from a terminal or an MCP client over stdio
 - `AutomationTools.Limits` holds what an answer returns where a call names no number, and each server flag changes one limit

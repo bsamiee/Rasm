@@ -19,7 +19,7 @@ const using = (id: Instance['instance']) => Target.use(({ lease }) => lease([{ _
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { installation, instance, open, supervised, window } = FakeApplication;
+const { installation, instance, open, window, withSupervisor } = FakeApplication;
 const target = Target.use(({ set }) => set(installation, instance.instance));
 const unwatched = Instance.make({ instance: instance.instance, identifier: installation.identifier, name: installation.name, url: installation.url, state: instance.state, listeningPorts: Result.succeed([]) });
 const reopened = Effect.gen(function* () {
@@ -80,7 +80,7 @@ it.effect('keeps the earlier target where watching its replacement fails, and cl
 );
 
 it.effect('clears a restored target whose process is gone, and reports it gone', () =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const { run } = yield* (yield* reopened)({ running: [] });
             yield* settle;
@@ -112,7 +112,7 @@ it.effect.each([
     { earlier: 'passive', begin: () => Target.use(({ find }) => find('Sketchbook')) },
     { earlier: 'released', begin: (watched: Effect.Effect<unknown>) => using(instance.instance).pipe(Effect.andThen(watched), Effect.scoped) },
 ] as const)('leaves a target watched actively where the server applies an earlier request late ($earlier), beside a process that never answers', ({ earlier, begin }) =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const [applied, begun, late] = yield* Effect.all([SubscriptionRef.make<readonly string[]>([]), Deferred.make<void>(), Deferred.make<void>()]);
             const apply = (given: Instance['instance'], mode: string) =>
@@ -132,7 +132,7 @@ it.effect.each([
 );
 
 it.effect('asks nothing more of a process that ended while its watch was unanswered, and reports no failure of that watch', () =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const asked = yield* Ref.make<readonly string[]>([]);
             const reply = yield* Deferred.make<typeof instance, AutomationError>();
@@ -151,7 +151,7 @@ it.effect('asks nothing more of a process that ended while its watch was unanswe
 );
 
 it.effect('asks for no further watch as a watched application changes', () =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const { run, list, watches } = yield* open();
             yield* run(target);
@@ -176,7 +176,7 @@ it.effect('watches an instance a call holds, and releases it once that call ends
 );
 
 it.effect('watches a target itself after the watch of its attachment failed, and reports that failure', () =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const refused = AutomationError.of({ _tag: 'unanswered' }, 'watch');
             const replies = yield* Ref.make([Effect.fail(refused)]);
@@ -192,7 +192,7 @@ it.effect('watches a target itself after the watch of its attachment failed, and
             });
             yield* settle;
             const { value, notices } = yield* run(current);
-            assert.deepStrictEqual(value.live, instance);
+            assert.deepStrictEqual(value.watched, instance);
             assert.deepStrictEqual(notices, [{ application: installation.name, instance: instance.instance, change: { _tag: 'unwatched', failure: refused.message } }]);
         }),
     ),
@@ -214,7 +214,7 @@ it.effect('waits for the first watch of a restored target, and fails where the p
 
 // --- [CONDITIONS]
 
-const condition = (isTroubled = false) => Target.use((service) => service.condition([instance.instance], isTroubled));
+const hostState = (isTroubled = false) => Target.use((service) => service.hostState([instance.instance], isTroubled));
 
 it.effect.each([
     { session: 'is ordinary', stated: AutomationRpcs.LoginSession.make({}), expected: {} },
@@ -222,7 +222,7 @@ it.effect.each([
 ])('states what departs from an ordinary session where it $session', ({ stated, expected }) =>
     Effect.gen(function* () {
         const { run } = yield* open({ session: stated });
-        assert.deepStrictEqual<unknown>((yield* run(condition())).value, expected);
+        assert.deepStrictEqual<unknown>((yield* run(hostState())).value, expected);
     }),
 );
 
@@ -234,6 +234,6 @@ it.effect.each([
         const pressure = { memory: { pressure: 'DISPATCH_MEMORYPRESSURE_WARN', freePercentage: 18 }, thermal: 'kOSThermalPressureLevelHeavy', advisory: { user: 'kIOSystemLoadAdvisoryLevelBad' }, lowPowerMode: true } as const;
         const { run, list } = yield* open({ pressure: Effect.succeed(pressure) });
         yield* list([Instance.Watched.make(Struct.assign(instance, { state: Instance.State.cases.running.make({ active: true, status, windows: [window] }) }))]);
-        assert.deepStrictEqual((yield* run(condition(troubled))).value, { pressure: Result.succeed(pressure) });
+        assert.deepStrictEqual((yield* run(hostState(troubled))).value, { pressure: Result.succeed(pressure) });
     }),
 );

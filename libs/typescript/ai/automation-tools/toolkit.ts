@@ -33,7 +33,7 @@ interface Script {
     readonly description: string;
     readonly run: (target: ApplicationInterface, code: string) => Effect.Effect<Tool.Success<Tools['execute_script']>, Error, AutomationClient>;
 }
-interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<Parameters<typeof diagnostics>[0], 'serverLogs'> {
+interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<Parameters<typeof diagnostics>[0], 'serverLogFolders'> {
     readonly tools?: readonly (keyof Tools)[] | undefined;
     readonly descriptions?: Readonly<Partial<Record<Exclude<keyof Tools, 'execute_script'>, string>>> | undefined;
     readonly script?: Script | undefined;
@@ -42,31 +42,31 @@ interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<P
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (built) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<Handle>) => Context.merge(built, request)));
+const withServices = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (services) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<Handle>) => Context.merge(services, request)));
 
 const clipboard = Effect.fnUntraced(function* () {
-    const [client, { current, condition }] = yield* Effect.all([AutomationClient, Target]);
-    const { live } = yield* current;
-    const { instance } = live;
+    const [client, { current, hostState }] = yield* Effect.all([AutomationClient, Target]);
+    const { watched } = yield* current;
+    const { instance } = watched;
     const pasteboard = yield* client.pasteboard({ content: true });
     const refs = yield* client.intern({ instance, locators: [pasteboard.locator] });
     const ref = yield* Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
-    return { clipboard: { ...pasteboard, ref }, ...(yield* condition([instance])) };
+    return { clipboard: { ...pasteboard, ref }, ...(yield* hostState([instance])) };
 }, Effect.scoped);
 const executeScript = (run: Script['run']) =>
     Effect.fnUntraced(function* ({ code }: Tool.Parameters<Tools['execute_script']>) {
         const { current, returnEarly } = yield* Target;
         const target = yield* current;
-        yield* returnEarly(target.application, target.live.instance);
+        yield* returnEarly(target.application, target.watched.instance);
         return yield* run(target, code);
     }, Effect.scoped);
 const scriptCommand: Script = {
     description: 'code is the direct parameter of the script command in the target dictionary',
-    run: Effect.fnUntraced(function* ({ application, live }, code) {
+    run: Effect.fnUntraced(function* ({ application, watched }, code) {
         const client = yield* AutomationClient;
         const { script, command } = yield* client.dictionary({ url: application.url });
         yield* Effect.fromOption(script, SearchError.from({ _tag: 'Missing' }, `script command in the dictionary of ${application.name}`, { candidates: command.map(Struct.get('name')) }));
-        const { reply, ...ran } = yield* client.execute({ instance: live.instance, arguments: { direct: code } });
+        const { reply, ...ran } = yield* client.execute({ instance: watched.instance, arguments: { direct: code } });
         return { result: Option.some(reply), ...ran };
     }),
 };
@@ -76,10 +76,18 @@ const scriptCommand: Script = {
 const Limit = Schema.Int.check(Schema.isGreaterThan(0));
 const limitSetting = <const Name extends string>(name: Name, fallback: number, description: string) => GlobalFlag.Setting(name)({ flag: Flag.Int(name).pipe(Flag.withSchema(Limit), Flag.withFallbackConfig(Config.schema(Limit, String.split(name, '-'))), Flag.withDefault(fallback), Flag.withDescription(description)) });
 
-const layerNoDeps = ({ tools = Struct.keys(AutomationTools.tools), descriptions, script = scriptCommand, render, source, logs, serverLogs }: Options & Pick<Parameters<typeof diagnostics>[0], 'serverLogs'> = {}) => {
+const layerNoDeps = ({ tools = Struct.keys(AutomationTools.tools), descriptions, script = scriptCommand, render, source, logFolders, serverLogFolders }: Options & Pick<Parameters<typeof diagnostics>[0], 'serverLogFolders'> = {}) => {
     const offered = { ...AutomationTools.tools, ...(render === undefined && { view: AutomationTools.viewWithoutObjects }) };
     const served = Toolkit.make(...tools.map((name) => offered[name]));
-    const handlers = Effect.all({ applications: bind(applications), view: bind(view(render)), inspect: bind(inspect), clipboard: bind(clipboard), act: bind(act), execute_script: bind(executeScript(script.run)), diagnostics: bind(diagnostics({ logs, serverLogs })) });
+    const handlers = Effect.all({
+        applications: withServices(applications),
+        view: withServices(view(render)),
+        inspect: withServices(inspect),
+        clipboard: withServices(clipboard),
+        act: withServices(act),
+        execute_script: withServices(executeScript(script.run)),
+        diagnostics: withServices(diagnostics({ logFolders, serverLogFolders })),
+    });
     return Server.toolkit(served, { descriptions: { ...descriptions, execute_script: script.description } }).pipe(Layer.provide(AutomationTools.toLayer(handlers)), Layer.merge(notices), Layer.merge(drivingApplications), Layer.provideMerge(Target.layer({ source })), Layer.provide(SecureRandom.layerWebCrypto));
 };
 
@@ -94,7 +102,7 @@ const AutomationToolkit = {
             Effect.gen(function* () {
                 const [{ logs, state }, path] = yield* Effect.all([Cli, Path.Path]);
                 const url = yield* Effect.orDie(path.toFileUrl(logs));
-                return layerNoDeps({ ...options, serverLogs: [{ url, glob: '*.log' }] }).pipe(Layer.provideMerge([ApplicationCatalog.layer({ identify }), InterfaceMaps.layer({ folder: state })]), Layer.provide(Host.layer));
+                return layerNoDeps({ ...options, serverLogFolders: [{ url, glob: '*.log' }] }).pipe(Layer.provideMerge([ApplicationCatalog.layer({ identify }), InterfaceMaps.layer({ folder: state })]), Layer.provide(Host.layer));
             }),
         ),
     serve: Effect.fnUntraced(

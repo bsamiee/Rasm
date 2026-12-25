@@ -24,8 +24,8 @@ const DISJUNCTION = new Intl.ListFormat('en', { type: 'disjunction' });
 const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], option: [] } as const;
 const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
 const REQUESTS = {
-    open: { by: 'action:"open"', reads: ['application', 'documents', 'arguments', 'environment', 'new', 'activate', 'opening'] },
-    close: { by: 'action:"close"', reads: ['application', 'mode', 'wait'] },
+    open: { by: 'action:"open"', reads: ['application', 'documents', 'arguments', 'environment', 'new', 'activate', 'openParameters'] },
+    close: { by: 'action:"close"', reads: ['application', 'quitMode', 'wait'] },
     list: { by: 'action:"list" without application', reads: ['documents', 'installed'] },
     describe: { by: 'application alone', reads: ['application'] },
 } as const;
@@ -36,7 +36,7 @@ type ShownElement = { readonly [Tag in keyof typeof HIDDEN]: Omit<(typeof Interf
 
 // --- [INPUTS]
 
-const At = Schema.Union([InterfaceElement.Ref, Schema.NonEmptyString]).annotate({ description: 'Reference number or label path (File > Export)' });
+const ElementTarget = Schema.Union([InterfaceElement.Ref, Schema.NonEmptyString]).annotate({ description: 'Reference number or label path (File > Export)' });
 const ActionTarget = Schema.Union([Action.Target, Schema.NonEmptyString]).annotate({ description: 'Reference number, label path (File > Export), or session reference from an Accessibility hit test' });
 const Image = Schema.String.check(Schema.isUUID());
 const Space = Schema.optionalKey(Schema.Union([Schema.Literal('screen'), Image])).annotate({ description: 'Image ID from view or act, or screen for absolute screen points. Omit to use the last image of the whole window. Pixels of a rectangle or element need its image ID.' });
@@ -81,7 +81,7 @@ const Step = Schema.Union([
             by: fields.by.annotate({ description: 'Scroll distance [horizontal, vertical]' }),
             unit: fields.unit.annotate({ description: 'pixel when absent' }),
             ...timing,
-            in: Schema.optionalKey(At.annotate({ description: 'Window number or reference for coordinate input. Identifies the window when several are visible.' })),
+            in: Schema.optionalKey(ElementTarget.annotate({ description: 'Window number or reference for coordinate input. Identifies the window when several are visible.' })),
             space: Space,
             from: fields.from.annotate({ description: 'First macOS route allowed. Choose window for a position inside a custom drawing or canvas.' }),
         }),
@@ -101,7 +101,7 @@ const Step = Schema.Union([
     ),
     Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: HoldModifiers, hold: timing.hold.schema })),
 ]);
-const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
+const ViewSubject = Schema.Literals(['front', 'all', 'document', 'object']);
 const Rectangle = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(({ 2: wide, 3: high }: readonly [number, number, number, number]) => wide > 0 && high > 0, { expected: 'rectangle [x, y, width, height] with positive size' }));
 
 // --- [RESULTS]
@@ -114,13 +114,13 @@ const ReportedPressure = Host.Pressure.mapFields(
         lowPowerMode: (flag) => omitDefault(flag, false),
     }),
 );
-const condition = { session: Schema.optionalKey(AutomationRpcs.LoginSession), pressure: Schema.optionalKey(AutomationError.Result(ReportedPressure)) };
+const hostState = { session: Schema.optionalKey(AutomationRpcs.LoginSession), pressure: Schema.optionalKey(AutomationError.Result(ReportedPressure)) };
 const ShownImage = Capture.Image.mapFields((fields) => ({ ...Struct.omit(fields, ['png']), image: Schema.optionalKey(Image).annotate({ description: 'Pixel coordinates in this image can be passed to space' }) }));
 
-const unread = SchemaGetter.forbidden<never, unknown>(() => 'Tool results are written, never read');
-const Label = Schema.Union([Schema.String, InterfaceElement.cases.control.fields.label.schema]).pipe(Schema.decodeTo(Schema.toType(InterfaceElement.cases.control.fields.label.schema), { decode: unread, encode: SchemaGetter.transform((label) => (label.source === undefined ? label.text : label)) }));
+const encodeOnly = SchemaGetter.forbidden<never, unknown>(() => 'Tool results are written, never read');
+const Label = Schema.Union([Schema.String, InterfaceElement.cases.control.fields.label.schema]).pipe(Schema.decodeTo(Schema.toType(InterfaceElement.cases.control.fields.label.schema), { decode: encodeOnly, encode: SchemaGetter.transform((label) => (label.source === undefined ? label.text : label)) }));
 const ShownValue = Schema.Union([InterfaceElement.Scalar, InterfaceElement.AttributeValue]).pipe(
-    Schema.decodeTo(InterfaceElement.AttributeValue, { decode: unread, encode: SchemaGetter.transform((value) => (value._tag === 'bool' || value._tag === 'integer' || value._tag === 'real' || value._tag === 'text' || value._tag === 'rect' ? value.value : value)) }),
+    Schema.decodeTo(InterfaceElement.AttributeValue, { decode: encodeOnly, encode: SchemaGetter.transform((value) => (value._tag === 'bool' || value._tag === 'integer' || value._tag === 'real' || value._tag === 'text' || value._tag === 'rect' ? value.value : value)) }),
 );
 const shownChildren = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<ShownElement, Schema.Json> => ShownElement)), []);
 const ShownElement: Schema.Codec<ShownElement, Schema.Json> = Schema.Union([
@@ -132,41 +132,41 @@ const ShownTree = InterfaceTree.mapFields(Struct.assign({ elements: shownChildre
 const Pasteboard = Action.Pasteboard.mapFields(Struct.omit(['locator']));
 const ListedInstance = Instance.mapFields(Struct.omit(['usage', 'powerAssertions']));
 const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
-const Recalled = Schema.Struct({ ref: InterfaceElement.Ref, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(InterfaceElement.Scalar) });
+const RememberedItem = Schema.Struct({ ref: InterfaceElement.Ref, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(InterfaceElement.Scalar) });
 const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.JsonObject) });
 const decodeRecord = Schema.decodeOption(Schema.fromJsonString(LogRecord));
-const LogLine = Schema.Union([LogRecord, Schema.String]).pipe(Schema.decodeTo(Schema.String, { decode: unread, encode: SchemaGetter.transform((line: string) => Option.getOrElse(decodeRecord(line), () => line)) }));
+const LogLine = Schema.Union([LogRecord, Schema.String]).pipe(Schema.decodeTo(Schema.String, { decode: encodeOnly, encode: SchemaGetter.transform((line: string) => Option.getOrElse(decodeRecord(line), () => line)) }));
 
 // --- [TOOLS]
 
-const shared = { failure: Schema.ErrorInstance(), dependencies: [Handle] };
-const isIdentified = Schema.is(Shown.pick(['document', 'object']));
-const isObject = Schema.is(Shown.pick(['object']));
+const toolOptions = { failure: Schema.ErrorInstance(), dependencies: [Handle] };
+const isIdentified = Schema.is(ViewSubject.pick(['document', 'object']));
+const isObject = Schema.is(ViewSubject.pick(['object']));
 const isRectangle = Schema.is(Rectangle);
 const refusals = (issues: Record.ReadonlyRecord<string, string | false>) => Record.toEntries(issues).flatMap(([field, issue]) => (issue === false ? [] : [{ path: [field], issue }]));
 
-const parameters = (shown: Schema.Literals<readonly (typeof Shown.literals)[number][]>) => {
-    const named = shown.literals.filter(isIdentified);
-    const objects = named.some(isObject);
-    const identified = DISJUNCTION.format(named.map((each) => `of:"${each}"`));
+const parameters = (shown: Schema.Literals<readonly (typeof ViewSubject.literals)[number][]>) => {
+    const identified = shown.literals.filter(isIdentified);
+    const objects = identified.some(isObject);
+    const choices = DISJUNCTION.format(identified.map((each) => `of:"${each}"`));
     return Schema.Struct({
-        of: Schema.optionalKey(Schema.Union([shown, At, Rectangle]).annotate({ description: `front when absent, all for every target window or the whole screen without a target, ${DISJUNCTION.format(named)} by id, window number, reference number, label path, or rectangle [x, y, width, height]` })),
-        in: Schema.optionalKey(At.annotate({ description: 'Window number, reference, or label path of the window holding the rectangle, among several viewed' })),
+        of: Schema.optionalKey(Schema.Union([shown, ElementTarget, Rectangle]).annotate({ description: `front when absent, all for every target window or the whole screen without a target, ${DISJUNCTION.format(identified)} by id, window number, reference number, label path, or rectangle [x, y, width, height]` })),
+        in: Schema.optionalKey(ElementTarget.annotate({ description: 'Window number, reference, or label path of the window holding the rectangle, among several viewed' })),
         space: Space,
-        id: Schema.optionalKey(Schema.String.annotate({ description: named.map((each) => IDENTIFIED_BY[each]).join(', or ') })),
+        id: Schema.optionalKey(Schema.String.annotate({ description: identified.map((each) => IDENTIFIED_BY[each]).join(', or ') })),
         annotations: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draws the frame and reference of each control' })),
         text: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Reads on-screen text with clickable coordinates' })),
         duration: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.duration.pipe(Schema.annotateEncoded({ description: 'Milliseconds of recording, returned as key frames' }))),
-        frames: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' })),
-        into: Schema.optionalKey(Movie.pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
+        keyFrameLimit: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' })),
+        movie: Schema.optionalKey(Movie.pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
-        Schema.makeFilter(({ of, id, in: within, space, annotations = false, text = false, duration, frames, into }) =>
+        Schema.makeFilter(({ of, id, in: within, space, annotations = false, text = false, duration, keyFrameLimit, movie }) =>
             refusals({
-                annotations: annotations && isIdentified(of) && `not taken with ${identified}`,
+                annotations: annotations && isIdentified(of) && `not taken with ${choices}`,
                 text: text && isObject(of) && 'not taken with of:"object"',
                 duration: duration !== undefined && (annotations || text || isObject(of)) && `not taken with ${DISJUNCTION.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}`,
-                ...(duration === undefined && { frames: frames !== undefined && 'takes duration', into: into !== undefined && 'takes duration' }),
-                id: isIdentified(of) === (id === undefined) && `${id === undefined ? 'required with' : 'takes'} ${identified}`,
+                ...(duration === undefined && { keyFrameLimit: keyFrameLimit !== undefined && 'takes duration', movie: movie !== undefined && 'takes duration' }),
+                id: isIdentified(of) === (id === undefined) && `${id === undefined ? 'required with' : 'takes'} ${choices}`,
                 in: within !== undefined && !isRectangle(of) && 'takes a rectangle in of',
                 space: space !== undefined && !isRectangle(of) && 'takes a rectangle in of',
             }),
@@ -184,8 +184,8 @@ const applications = Tool.make('applications', {
         environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate({ description: 'Environment variables of a new instance' })),
         new: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Opens an instance beside running ones' })),
         activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front, which steps and views work without' })),
-        opening: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
-        mode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
+        openParameters: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
+        quitMode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
         wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds close waits' }))),
     }).check(
         Schema.makeFilter(({ action = 'list', ...given }) => {
@@ -200,35 +200,35 @@ const applications = Tool.make('applications', {
         applications: Schema.Struct({ ...Struct.pick(ApplicationCatalog.Application.fields, ['name', 'url', 'drivenBy']), instances: Schema.Array(ListedInstance.mapFields(Struct.omit(['url', 'name']))), opens: omitDefault.optional(Schema.Array(Schema.URL), []) }).pipe(Schema.Array, Schema.optionalKey),
         installed: Schema.optionalKey(Schema.Union([Schema.Natural, Schema.Array(Schema.String)])),
         installation: Schema.optionalKey(ApplicationCatalog.Application),
-        opening: Schema.optionalKey(Installation.ScriptingDictionary.fields.command.value.fields.parameters),
+        openParameters: Schema.optionalKey(Installation.ScriptingDictionary.fields.command.value.fields.parameters),
         maps: omitDefault.optional(Schema.Record(Schema.String, InterfaceMap.Coverage), {}),
         instances: ListedInstance.pipe(Schema.Array, Schema.optionalKey),
         launched: omitDefault.optional(Schema.Struct({ created: omitDefault(Schema.Boolean, false), replacedOnDisk: omitDefault(Schema.Boolean, false), reply: Schema.optionalKey(Schema.Json), failed: omitDefault(Schema.Array(AutomationError.Json), []), otherAgents: omitDefault(Schema.Natural, 0) }), {}),
         activation: Schema.optionalKey(AutomationError.Result(Instance.ActivationState)),
         tree,
         quit: Schema.Struct({ instance: ListedInstance, outcome: AutomationError.Result(Schema.Struct({ released: Schema.optionalKey(AutomationError.Json) })) }).pipe(Schema.Array, Schema.optionalKey),
-        unread: omitDefault.optional(Schema.Array(AutomationError.Thrown), []),
-        ...condition,
+        unreadable: omitDefault.optional(Schema.Array(AutomationError.Thrown), []),
+        ...hostState,
     }),
-    ...shared,
+    ...toolOptions,
 })
     .annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.Idempotent, false), Context.add(Tool.OpenWorld, false), Context.add(Annotations.AlwaysLoad, true)))
     .annotate(Annotations.Instructions, ['Start with applications, open sets the target of later calls.', 'Results open with events, dialogs, hangs, and exits of attached applications since the last call.']);
 const view = Tool.make('view', {
     description: 'Shows windows, elements, documents, or rectangles as images or key frames. Use the returned image ID for pixel coordinates.',
-    parameters: parameters(Shown),
+    parameters: parameters(ViewSubject),
     success: Schema.Struct({
         captures: omitDefault(Schema.Array(Capture.Outcome.mapFields(Struct.assign({ instance: Schema.optionalKey(Instance.fields.instance), frames: Schema.Array(AutomationError.Result(ShownImage)), movie: Schema.optionalKey(Schema.URL) }))), []),
         elements: omitDefault.optional(Schema.Array(ShownElement), []),
         object: Schema.optionalKey(Schema.Struct({ title: Schema.String, ...Struct.pick(ShownImage.fields, ['width', 'height']) })),
-        ...condition,
+        ...hostState,
     }),
-    ...shared,
+    ...toolOptions,
 }).annotateMerge(Context.make(Tool.Destructive, false).pipe(Context.add(Annotations.AlwaysLoad, true)));
 const inspect = Tool.make('inspect', {
     description: 'Reads or searches the target interface, or asks macOS which accessible element is at a point',
     parameters: Schema.Struct({
-        in: Schema.optionalKey(At.annotate({ description: 'Window for a point hit test. For an interface read, container or control read in full: menu items, a page of the rows of a collection, text runs, control actions.' })),
+        in: Schema.optionalKey(ElementTarget.annotate({ description: 'Window for a point hit test. For an interface read, container or control read in full: menu items, a page of the rows of a collection, text runs, control actions.' })),
         at: Schema.optionalKey(InterfaceElement.Point.annotate({ description: 'Point [x, y] to hit test. Access depends on what the application exposes through macOS Accessibility.' })),
         space: Space,
         find: Schema.optionalKey(Schema.String.annotate({ description: 'Text of labels, values, and help' })),
@@ -247,24 +247,24 @@ const inspect = Tool.make('inspect', {
             InterfaceQuery.Results.mapFields((fields) => ({ ...fields, at: InterfaceElement.Point, window: Schema.optionalKey(InterfaceElement.WindowNumber), matches: Schema.Array(fields.matches.value.mapFields(Struct.assign({ actions: AutomationError.Result(Schema.Array(InterfaceQuery.ElementAction)) }))) })),
         ),
         items: ShownElement.pipe(Schema.Array, Schema.optionalKey),
-        remembered: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Recalled)).annotate({ description: 'Items no read shows, under the path of their container; act and view take each ref' })),
+        remembered: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(RememberedItem)).annotate({ description: 'Items no read shows, under the path of their container; act and view take each ref' })),
         next: Schema.optionalKey(Schema.Struct({ in: InterfaceElement.Ref, from: InterfaceTree.Scope.cases.rows.fields.from })),
         event: Schema.optionalKey(InstanceEvent.fields.change),
-        unread: omitDefault.optional(Schema.Array(Schema.Struct({ ref: InterfaceElement.Ref, total: Schema.Natural, read: AutomationError.Result(Schema.Natural) })), []),
+        partialCollections: omitDefault.optional(Schema.Array(Schema.Struct({ ref: InterfaceElement.Ref, total: Schema.Natural, read: AutomationError.Result(Schema.Natural) })), []),
         cursorTools: omitDefault.optional(Schema.Array(Schema.String), []),
-        ...condition,
+        ...hostState,
     }),
-    ...shared,
+    ...toolOptions,
 }).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Annotations.AlwaysLoad, true), Context.add(Annotations.Instructions, ['Search with inspect find before opening a menu or dialog, act takes each ref or path it prints.'])));
 
-const clipboard = Tool.make('clipboard', { description: 'Reads the clipboard with the reference a press step takes as to, copying its text', success: Schema.Struct({ clipboard: Pasteboard.mapFields(Struct.assign({ ref: InterfaceElement.Ref })), ...condition }), ...shared }).annotate(Tool.Readonly, true);
+const clipboard = Tool.make('clipboard', { description: 'Reads the clipboard with the reference a press step takes as to, copying its text', success: Schema.Struct({ clipboard: Pasteboard.mapFields(Struct.assign({ ref: InterfaceElement.Ref })), ...hostState }), ...toolOptions }).annotate(Tool.Readonly, true);
 const act = Tool.make('act', {
     description: 'Runs steps in the target application in order until a step fails, goes unanswered, or the application exits. Use at for an element action, pointer for a position or gesture, and text or key for typing or a shortcut.',
     parameters: Schema.Struct({
         steps: Schema.Array(Step).check(Schema.isMinLength(1)),
         through: Action.fields.through.annotate({ description: 'Last macOS route allowed for this call. Use window to allow targeted window input while excluding temporary focus.' }),
         record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
-        into: Schema.optionalKey(Movie.pipe(Schema.annotateEncoded({ description: 'Path the run is recorded to beside its key frames, .mov or .mp4, a recording begun at a later step taking its index as suffix' }))),
+        movie: Schema.optionalKey(Movie.pipe(Schema.annotateEncoded({ description: 'Path the run is recorded to beside its key frames, .mov or .mp4, a recording begun at a later step taking its index as suffix' }))),
         observe: Action.fields.observe.annotate({ description: 'Requests diagnostics on failed or stalled runs, files written, the front for a step that needs its application there, pixel change, or pasteboard metadata. Choose pasteboardText to also request readable text.' }),
     }),
     success: Schema.Struct({
@@ -274,12 +274,12 @@ const act = Tool.make('act', {
         written: Schema.URL.pipe(Schema.Array, Schema.optionalKey),
         pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
         frames: omitDefault.optional(Schema.Array(ShownImage), []),
-        unread: omitDefault.optional(Schema.Array(AutomationError.Thrown).annotate({ description: 'Written files or key frames of a part of the run that could not be read, beside those that could' }), []),
+        unreadable: omitDefault.optional(Schema.Array(AutomationError.Thrown).annotate({ description: 'Written files or key frames of a part of the run that could not be read, beside those that could' }), []),
         movies: omitDefault.optional(Schema.Array(Schema.URL), []),
         events: omitDefault(Schema.Array(InstanceEvent.fields.change), []),
-        ...condition,
+        ...hostState,
     }),
-    ...shared,
+    ...toolOptions,
 }).annotateMerge(
     Context.make(Tool.Destructive, true).pipe(
         Context.add(Tool.OpenWorld, false),
@@ -306,7 +306,7 @@ const executeScript = Tool.make('execute_script', {
     description: 'Runs code in the target and returns its result, or returns early at a prompt, hang, or exit',
     parameters: Schema.Struct({ code: Schema.String }),
     success: Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json), written: omitDefault.optional(Action.WrittenFiles, []), released: Schema.optionalKey(AutomationError.Thrown) }),
-    ...shared,
+    ...toolOptions,
 }).annotate(Tool.OpenWorld, false);
 const diagnostics = Tool.make('diagnostics', {
     description: 'Reads newest log lines of this server, or of an application beside its crash and hang reports, samples, and unified log entries',
@@ -324,12 +324,12 @@ const diagnostics = Tool.make('diagnostics', {
             unreadable: () => omitDefault(Schema.Array(AutomationError.Json), []),
         }),
     ),
-    ...shared,
+    ...toolOptions,
 }).annotate(Tool.Readonly, true);
 
 class AutomationTools extends Toolkit.make(applications, view, inspect, clipboard, act, executeScript, diagnostics) {
     static readonly Limits = Context.Reference<{ readonly longestSide: number; readonly keyFrames: number; readonly rows: number; readonly logEntries: number }>('@rasm/automation-tools/tools/Limits', { defaultValue: () => ({ longestSide: 1568, keyFrames: 6, rows: 20, logEntries: 50 }) });
-    static readonly viewWithoutObjects = view.setParameters(parameters(Shown.pick(['front', 'all', 'document'])));
+    static readonly viewWithoutObjects = view.setParameters(parameters(ViewSubject.pick(['front', 'all', 'document'])));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

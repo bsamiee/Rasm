@@ -14,7 +14,7 @@ const decodeFrames = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ mar
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, frame, instance, open, remembered, window } = FakeApplication;
+const { container, control, entry, frame, instance, open, storedControl, window } = FakeApplication;
 const canvasRefusal = AutomationError.of({ _tag: 'notOpen' }, 'canvas');
 const opening = { action: 'open', application: instance.instance } as const;
 const refusalOf = ({ reason, message }: AutomationError) => ({ $error: { _tag: 'AutomationError', reason: reason._tag, values: [], message } });
@@ -81,7 +81,7 @@ it.effect('keeps the files and frames of the batches that could be read beside t
         const { value, content } = yield* call('act', { steps: [{ key: 'return' }, { key: 'a' }], record: true, observe: ['files'] });
         assert.deepStrictEqual(value['written'], [saved.href]);
         assert.strictEqual(content.filter(({ type }) => type === 'image').length, 1);
-        assert.deepStrictEqual(value['unread'], [refusalOf(unreadable).$error, refusalOf(canvasRefusal).$error]);
+        assert.deepStrictEqual(value['unreadable'], [refusalOf(unreadable).$error, refusalOf(canvasRefusal).$error]);
     }),
 );
 
@@ -102,7 +102,7 @@ it.effect('records a run whose file is named, whether or not it is asked to reco
         const recorded = yield* Ref.make<readonly unknown[]>([]);
         const { call } = yield* open({ client: { act: ({ steps, record }) => Ref.update(recorded, Array.append(record?.movie?.href)).pipe(Effect.as(proved(steps, { proof: 'delivered' }))) } });
         yield* call('applications', opening);
-        const { value } = yield* call('act', { steps: [{ key: 'return' }, { key: 'a' }], record: false, into: '/synthetic/run.mov' });
+        const { value } = yield* call('act', { steps: [{ key: 'return' }, { key: 'a' }], record: false, movie: '/synthetic/run.mov' });
         assert.deepStrictEqual(yield* Ref.get(recorded), ['file:///synthetic/run.mov', 'file:///synthetic/run-1.mov']);
         assertUndefined(value['frames']);
     }),
@@ -121,7 +121,7 @@ it.effect('sends a reference number no read printed as it stands', () =>
 it.effect('starts a plain press at the route remembered for its control, and learns one from a plain press alone', () =>
     Effect.gen(function* () {
         const sent = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
-        const map = new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main: entry('Canvas', { save: { ...remembered('Save'), route: { passed: 'window', failed: [] } }, export: remembered('Export') }) } });
+        const map = new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main: entry('Canvas', { save: { ...storedControl('Save'), route: { passed: 'window', failed: [] } }, export: storedControl('Export') }) } });
         const main = container(1, 'main', { title: 'Canvas', children: [control(2, 'save', { text: 'Save' }), control(3, 'export', { text: 'Export' })] });
         const { call, run } = yield* open({
             map,
@@ -143,7 +143,7 @@ it.effect('starts a plain press at the route remembered for its control, and lea
 it.effect('opens what hides a remembered control first, names the step that blocked it, and sends nothing after a step left unanswered', () =>
     Effect.gen(function* () {
         const batches = yield* Ref.make<readonly unknown[]>([]);
-        const map = new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main: entry('Canvas', { prefs: remembered('Preferences') }), prefs: entry('Preferences', { apply: remembered('Apply') }, { openers: [{ container: 'main', control: 'prefs' }] }) } });
+        const map = new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main: entry('Canvas', { prefs: storedControl('Preferences') }), prefs: entry('Preferences', { apply: storedControl('Apply') }, { openers: [{ container: 'main', control: 'prefs' }] }) } });
         const main = container(1, 'main', { title: 'Canvas', children: [control(10, 'prefs', { text: 'Preferences' })] });
         const { call } = yield* open({
             map,
