@@ -53,18 +53,21 @@ const modify = <A, E, R>(id: typeof Asset.Id.Type, decide: (body: Body) => Effec
 
 const withoutPreview = (file: Readonly<Record<string, unknown>>) => Struct.omit(file, ['dynamicRange', 'placeholder']);
 const filesOf = ({ renditions = [], size, mime }: { readonly size: ByteSize.ByteSize; readonly mime: string; readonly renditions?: readonly { readonly width: number; readonly size: ByteSize.ByteSize; readonly mime: string }[] }) => [...renditions, { width: undefined, size, mime }];
+const inspect = (body: Body, objects: Body['uploads'][number]['objects']) =>
+    ObjectStorage.use((storage) =>
+        Effect.forEach(
+            objects,
+            (object) =>
+                Effect.map(storage.head(object.key), (held) => {
+                    const expected = filesOf(body).find(({ width }) => width === object.width);
+                    return { ...object, state: Option.match(held, { onNone: () => 'Missing' as const, onSome: ({ size, contentType }) => (Equal.equals({ size, mime: contentType }, { size: expected?.size, mime: expected?.mime }) ? ('Held' as const) : ('Mismatch' as const)) }) };
+                }),
+            { concurrency: 'unbounded' },
+        ),
+    );
 const verify = Effect.fnUntraced(function* (body: Body, objects: Body['uploads'][number]['objects']) {
-    const storage = yield* ObjectStorage;
-    const arrived = yield* Effect.forEach(objects, ({ key, width }) => Effect.map(storage.head(key), (held) => ({ key, held, declared: filesOf(body).find((file) => file.width === width) })), { concurrency: 'unbounded' });
-    const refuse = (reason: 'Missing' | 'Mismatch', refused: typeof arrived) => Array.match(refused.map(Struct.get('key')), { onEmpty: () => Effect.void, onNonEmpty: (keys) => Effect.fail(Api.Refusal.cases.UploadRefused.make({ reason, keys })) });
-    yield* refuse(
-        'Missing',
-        arrived.filter(({ held }) => Option.isNone(held)),
-    );
-    yield* refuse(
-        'Mismatch',
-        arrived.filter(({ held, declared }) => !Option.exists(held, ({ size, contentType }) => Equal.equals({ size, mime: contentType }, { size: declared?.size, mime: declared?.mime }))),
-    );
+    const inspected = yield* inspect(body, objects);
+    yield* Effect.forEach(['Missing', 'Mismatch'] as const, (reason) => Array.match(inspected.filter(({ state }) => state === reason).map(Struct.get('key')), { onEmpty: () => Effect.void, onNonEmpty: (keys) => Effect.fail(Api.Refusal.cases.UploadRefused.make({ reason, keys })) }), { discard: true });
 });
 const release = Effect.fn('Assets.release')(
     function* (id: typeof Asset.Id.Type) {
@@ -107,12 +110,23 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
                 const attempt = yield* SecureRandom.SecureRandom.use((random) => random.uuidV7());
                 const objects = filesOf(file).map(({ width }) => (width === undefined ? { key: attempt } : { key: `${attempt}/${width}`, width }));
                 yield* assets.ensure([{ id, body: { ...file, uploads: [] } }]);
-                return yield* modify(id, (body) => {
-                    const { uploads, objectKey, removing = false, ...stored } = body;
-                    return removing || !Equal.equals(withoutPreview(stored), withoutPreview(file))
-                        ? HttpApiError.Conflict.make()
-                        : Effect.succeed([{ attempt, objects: objectKey === undefined ? objects : [] }, Option.some(objectKey === undefined ? { ...body, ...file, uploads: [...uploads, { id: attempt, discard: false, objects }] } : body)]);
-                });
+                return yield* modify(
+                    id,
+                    Effect.fnUntraced(function* (body) {
+                        const { uploads, objectKey, removing = false, ...stored } = body;
+                        yield* removing || !Equal.equals(withoutPreview(stored), withoutPreview(file)) ? HttpApiError.Conflict.make() : Effect.void;
+                        const opened = Array.findLast(uploads, ({ id: held, discard }) => (objectKey === undefined ? !discard : held === objectKey));
+                        const described = objectKey === undefined ? { ...body, ...file } : body;
+                        const inspected = yield* inspect(described, objectKey === undefined ? Option.toArray(opened).flatMap(Struct.get('objects')) : []);
+                        return Option.match(
+                            Option.filter(opened, () => inspected.every(({ state }) => state !== 'Mismatch')),
+                            {
+                                onNone: () => [{ attempt, objects }, Option.some({ ...described, uploads: [...uploads.map((upload) => ({ ...upload, discard: true })), { id: attempt, discard: false, objects }] })] as const,
+                                onSome: ({ id: held }) => [{ attempt: held, objects: inspected.filter(({ state }) => state === 'Missing') }, Option.some(described)] as const,
+                            },
+                        );
+                    }),
+                );
             },
             Effect.catchTag('NoSuchElementError', () => HttpApiError.Conflict.make()),
             orServiceUnavailable,
@@ -123,7 +137,7 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
                     Option.flatMap(({ objects }) => Array.findFirst(objects, ({ key }) => key === payload.key)),
                     Option.flatMap(({ width }) => Array.findFirst(filesOf(body), (file) => file.width === width)),
                     Effect.fromOption,
-                    Effect.map((file) => [file, Option.some('uploadId' in payload ? { ...body, uploads: body.uploads.map((upload) => ({ ...upload, objects: upload.objects.map((object) => (object.key === payload.key ? { uploadId: payload.uploadId, ...object } : object)) })) } : body)]),
+                    Effect.map((file) => [file, Option.some('uploadId' in payload ? { ...body, uploads: body.uploads.map((upload) => ({ ...upload, objects: upload.objects.map((object) => (object.key === payload.key ? { ...object, uploadId: payload.uploadId } : object)) })) } : body)]),
                 ),
             ).pipe(
                 Effect.catchTag('NoSuchElementError', () => Effect.fail(Api.Refusal.cases.UploadRefused.make({ reason: 'Unknown', keys: [payload.key] }))),

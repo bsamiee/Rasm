@@ -14,6 +14,7 @@ import { Portfolio } from '#/model/portfolio';
 
 const uploadProgress = EditorState.UploadStatus.match({
     Queued: () => ({ value: 0, text: 'Queued' }),
+    Waiting: () => ({ value: 0, text: 'Waiting for other uploads' }),
     Reading: () => ({ value: null, text: 'Reading file…' }),
     Uploading: ({ uploaded, total }) => {
         const value = ByteSize.isZero(total) ? null : Math.min(100, (ByteSize.toNumberUnsafe(uploaded) / ByteSize.toNumberUnsafe(total)) * 100);

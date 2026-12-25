@@ -5,7 +5,7 @@ import { FormField } from '@rasm/web-ui/form/field';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay } from '@rasm/web-ui/overlay/host';
-import { Array, Function, Layer, Match, Optic, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Layer, Match, Optic, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Command, Component, type Renderer, Router, Subscription, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlSubscription } from 'effect/ui/html';
@@ -159,7 +159,7 @@ const focusControl = <T extends HTMLElement>(ref: Renderer.Ref<T>) => HtmlComman
 const loadDraftCommand = () => Command.map(EditorState.LoadDraft.make({}), (outcome) => EditorMessage.CompletedLoadDraft({ outcome }));
 const loadRecoveryCommand = () => Command.map(EditorState.LoadRecovery.make({}), (outcome) => EditorMessage.CompletedLoadRecovery({ outcome }));
 const saveDraftCommand = (args: Parameters<typeof EditorState.SaveDraft.make>[0]) => Command.map(EditorState.SaveDraft.make(args), (outcome) => EditorMessage.CompletedSaveDraft({ outcome }));
-const markUpload = (id: (typeof EditorState.UploadItem.Type)['id'], status: (previous: typeof EditorState.UploadStatus.Type) => typeof EditorState.UploadStatus.Type) => Array.map((item: typeof EditorState.UploadItem.Type) => (item.id === id ? { ...item, status: status(item.status) } : item));
+const markUpload = (id: (typeof EditorState.UploadItem.Type)['id'], status: typeof EditorState.UploadStatus.Type) => Array.map((item: typeof EditorState.UploadItem.Type) => (item.id === id ? { ...item, status } : item));
 
 const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(UploadFile.make({ id, file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
 
@@ -329,16 +329,16 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
             $.evolve({ uploadNotices: [`${Labels.format.list(names)}: ${({ 'file-too-large': `Exceeds ${Labels.format.bytes(Asset.maxSize)} limit`, 'invalid-type': 'Unsupported file type', 'too-many-files': 'Too many files selected' } satisfies Record<FileDropRejectReason, string>)[reason]}`] }),
         StartedAllUploads: ($) => {
             const queued = $.model.uploads.filter(({ status }) => EditorState.UploadStatus.guards.Queued(status));
-            return Array.isReadonlyArrayEmpty(queued) ? $.model : $.evolve({ uploadNotices: [], uploads: Array.map((item) => (EditorState.UploadStatus.guards.Queued(item.status) ? { ...item, status: EditorState.UploadStatus.cases.Reading.make({}) } : item)) }).run(...queued.map(uploadFileCommand));
+            return Array.isReadonlyArrayEmpty(queued) ? $.model : $.evolve({ uploadNotices: [], uploads: Array.map((item) => (EditorState.UploadStatus.guards.Queued(item.status) ? { ...item, status: EditorState.UploadStatus.cases.Waiting.make({}) } : item)) }).run(...queued.map(uploadFileCommand));
         },
         RetriedUpload: ($, { id }) =>
             Option.match(
                 Array.findFirst($.model.uploads, (candidate) => candidate.id === id),
-                { onNone: () => $.model, onSome: (item) => $.evolve({ uploads: markUpload(id, () => EditorState.UploadStatus.cases.Reading.make({})) }).run(uploadFileCommand(item)) },
+                { onNone: () => $.model, onSome: (item) => $.evolve({ uploads: markUpload(id, EditorState.UploadStatus.cases.Waiting.make({})) }).run(uploadFileCommand(item)) },
             ),
         RemovedUpload: ($, { id }) => {
             const next = $.evolve({ uploads: Array.filter((candidate) => candidate.id !== id), selectedUploadId: (selected) => (selected === id ? null : selected) });
-            return $.model.uploads.some((candidate) => candidate.id === id && Option.isSome(EditorState.pendingAsset(candidate.status))) ? next.run(loadRecoveryCommand()) : next;
+            return $.model.uploads.some((candidate) => candidate.id === id && EditorState.UploadStatus.guards.Failed(candidate.status)) ? next.run(loadRecoveryCommand()) : next;
         },
         ClearedCompletedUploads: ($) => {
             const doneIds = new Set(
@@ -380,12 +380,12 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                       });
                                   });
                         return $.set(updated)
-                            .evolve({ uploads: markUpload(id, () => EditorState.UploadStatus.cases.Done.make({ asset: asset.id, compositions: compositions.map(Struct.get('id')) })) })
+                            .evolve({ uploads: markUpload(id, EditorState.UploadStatus.cases.Done.make({ asset: asset.id, compositions: compositions.map(Struct.get('id')) })) })
                             .run(loadRecoveryCommand());
                     },
-                    Failed: ({ message }) => $.evolve({ uploads: markUpload(id, (status) => EditorState.UploadStatus.cases.Failed.make({ message, asset: Option.getOrNull(EditorState.pendingAsset(status)) })) }).run(loadRecoveryCommand()),
+                    Failed: ({ message }) => $.evolve({ uploads: markUpload(id, EditorState.UploadStatus.cases.Failed.make({ message })) }).run(loadRecoveryCommand()),
                 },
-                (status) => $.evolve({ uploads: markUpload(id, Function.constant(status)) }),
+                (status) => $.evolve({ uploads: markUpload(id, status) }),
             ),
         LocatedField: ($, { path, snapshot }) => {
             const [first, second, third, fourth] = path;

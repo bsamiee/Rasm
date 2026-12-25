@@ -110,11 +110,15 @@ const walk = Effect.fnUntraced(function* (commands: readonly (typeof Command.Typ
     const step = Command.match({
         Begin: ({ file }) =>
             Effect.fnUntraced(function* (library: Library) {
-                const answer = yield* begin({ id: ids[file], ...files[file] });
-                const keys = answer.objects.map(({ key }) => key);
                 const { stored, attempts } = Option.getOrElse(Record.get(library.held, file), (): Held => ({ stored: Option.none(), attempts: {} }));
-                assert.deepStrictEqual({ status: answer.status, objects: keys.length }, { status: 200, objects: Option.isSome(stored) ? 0 : { section: 2, room: 1 }[file] });
-                return { ...library, begun: { ...library.begun, [file]: [...library.begun[file], { attempt: answer.attempt, keys }] }, held: Record.set(library.held, file, { stored, attempts: Option.isSome(stored) ? attempts : Record.set(attempts, answer.attempt, []) }) };
+                const opened = Option.orElse(stored, () => Array.head(Record.keys(attempts)));
+                const known = Array.findFirst(library.begun[file], ({ attempt }) => Option.contains(opened, attempt));
+                const answer = yield* begin({ id: ids[file], ...files[file] });
+                const answered = answer.objects.map(({ key }) => key);
+                const { attempt, keys } = Option.getOrElse(known, () => ({ attempt: answer.attempt, keys: answered }));
+                const arrived = Option.getOrElse(Record.get(attempts, attempt), () => []);
+                assert.deepStrictEqual({ status: answer.status, attempt: answer.attempt, whole: keys.length, missing: answered }, { status: 200, attempt, whole: { section: 2, room: 1 }[file], missing: Option.isSome(stored) ? [] : Array.difference(keys, arrived) });
+                return { ...library, begun: Option.isSome(known) ? library.begun : { ...library.begun, [file]: [...library.begun[file], { attempt, keys }] }, held: Record.set(library.held, file, { stored, attempts: Record.set(attempts, attempt, arrived) }) };
             }),
         Put: ({ file, attempt: index, whole }) =>
             Effect.fnUntraced(function* (library: Library) {
@@ -263,16 +267,19 @@ it.layer(Site.layer, { excludeTestServices: true, timeout: '1 minute' })('answer
         { fault: 'a file cut short', reason: 'Mismatch', sent: { type: 'image/png', bytes: PIXEL.slice(1) } },
         { fault: 'a file of another type', reason: 'Mismatch', sent: { type: 'image/webp', bytes: PIXEL } },
     ] as const)(
-        'names $fault when an upload completes, and completes once it is there',
+        'names $fault when an upload completes, takes it again as a new upload where the store holds another file, and completes once it is there',
         Effect.fnUntraced(function* ({ reason, sent }) {
-            const { arrive, begin, complete } = yield* Site;
+            const { arrive, begin, bucket, complete } = yield* Site;
             const id = SecureRandom.uuidV7Unsafe();
             const { attempt } = yield* begin({ id, ...files.section });
             yield* arrive(attempt, 'image/png');
             yield* sent === undefined ? Effect.void : arrive(`${attempt}/320`, sent.type, sent.bytes);
             assert.deepStrictEqual(yield* complete(id, attempt), { status: 400, body: { _tag: 'UploadRefused', reason, keys: [`${attempt}/320`] } });
-            yield* arrive(`${attempt}/320`, 'image/png');
-            assert.deepStrictEqual(yield* complete(id, attempt), { status: 204, body: '' });
+            const again = yield* begin({ id, ...files.section });
+            assert.deepStrictEqual({ same: again.attempt === attempt, missing: again.objects.map(({ key }) => key) }, reason === 'Missing' ? { same: true, missing: [`${attempt}/320`] } : { same: false, missing: [`${again.attempt}/320`, again.attempt] });
+            yield* Effect.forEach(again.objects, ({ key }) => arrive(key, 'image/png'));
+            assert.deepStrictEqual(yield* complete(id, again.attempt), { status: 204, body: '' });
+            assert.deepStrictEqual((yield* Effect.promise(() => bucket.list({ prefix: attempt }))).objects.length, reason === 'Missing' ? 2 : 0);
         }),
     );
 

@@ -17,6 +17,7 @@ const UNREVISED = { 'if-match': '"0"' } as const;
 
 const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
 
+const decodeAsset = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }));
 const decodeUpload = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, renditions: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Finite })) }));
 
 const editing = (owner: Page) => owner.getByRole('dialog', { name: /Portfolio editor/v });
@@ -33,6 +34,26 @@ const create = async (owner: Page, title: string) => {
     await edit(owner);
     await editing(owner).getByRole('button', { name: 'New project' }).click();
     await editing(owner).getByRole('textbox', { name: 'Title' }).fill(title);
+};
+
+const isStored = (url: URL) => url.searchParams.has('X-Amz-Signature');
+const isPart = (part: string) => (url: URL) => isStored(url) && url.searchParams.get('partNumber') === part;
+const uploading = (owner: Page, name: string) => editing(owner).getByRole('progressbar', { name: `${name} upload progress` });
+
+const upload = async (owner: Page, files: readonly { readonly name: string; readonly mimeType: string; readonly buffer: Buffer }[]) => {
+    await edit(owner);
+    await editing(owner).getByRole('tab', { name: 'Files' }).click();
+    await editing(owner)
+        .getByText('Drop files here or choose files from device')
+        .drop({ files: [...files] });
+    await editing(owner)
+        .getByRole('button', { name: /^Upload \d+ files?$/v })
+        .click();
+};
+
+const drawingSet = ({ files }: { readonly files: readonly { readonly asset: { readonly kind: string }; readonly bytes: Uint8Array }[] }) => {
+    const [sheet = Buffer.alloc(0)] = files.filter(({ asset }) => asset.kind === 'pdf').map(({ bytes }) => Buffer.from(bytes));
+    return { name: 'site-set.pdf', mimeType: 'application/pdf', buffer: Buffer.concat([sheet, Buffer.alloc(11 * 2 ** 20, '\n'), sheet.subarray(sheet.lastIndexOf('startxref'))]) };
 };
 
 const contrasts = async (owner: Page, targets: readonly string[]) => {
@@ -327,6 +348,85 @@ it('sends a failed upload again as the same file, and leaves nothing of the firs
 
     await expect(progress).toHaveAttribute('aria-valuetext', 'Uploaded');
     expect(await request.get('/api/assets/recovery', { headers: headers.owner }).then((response) => response.json())).toStrictEqual([]);
+});
+
+(
+    [
+        { listed: 'the parts it holds', behavior: 'sends the part it lacks', sent: ['2'] },
+        { listed: 'nothing, as it dropped the upload', behavior: 'sends the whole file', sent: ['1', '2', '3'] },
+    ] as const
+).forEach(({ listed, behavior, sent: expected }) =>
+    it(`goes on after a broken connection where the store lists ${listed}, and ${behavior}`, async ({ owner, problems, request, app: { content, headers } }) => {
+        const isHeld = listed === 'the parts it holds';
+        [/^PUT .*partNumber=2/v, ...(isHeld ? [] : [/^GET .*uploadId=.* 404/v])].forEach(problems.expect);
+        const file = drawingSet(content);
+        const refused = isPart('2');
+        const others = Promise.all(['1', '3'].map((part) => owner.waitForResponse((answer) => answer.request().method() === 'PUT' && isPart(part)(new URL(answer.url())))));
+        await owner.route(refused, async (route) => {
+            await others;
+            await route.abort('connectionreset');
+        });
+        await owner.route(
+            (url) => isStored(url) && url.searchParams.has('uploadId') && !url.searchParams.has('partNumber'),
+            async (route) => {
+                const held = await others;
+                const parts = held.map((answer) => ({ part: new URL(answer.url()).searchParams.get('partNumber'), etag: answer.headers()['etag'], size: answer.request().postDataBuffer()?.length }));
+                await (route.request().method() === 'GET'
+                    ? route.fulfill({
+                          status: isHeld ? 200 : 404,
+                          contentType: 'application/xml',
+                          headers: { 'access-control-allow-origin': '*' },
+                          body: `<ListPartsResult><IsTruncated>false</IsTruncated>${parts.map(({ part, etag, size }) => `<Part><PartNumber>${part}</PartNumber><ETag>${etag}</ETag><Size>${size}</Size></Part>`).join('')}</ListPartsResult>`,
+                      })
+                    : route.continue());
+            },
+        );
+        await upload(owner, [file]);
+        await expect(uploading(owner, file.name)).toHaveAttribute('aria-valuetext', 'Upload could not reach storage. Retry', { timeout: 30_000 });
+        await owner.unroute(refused);
+        const sent = new Set<string | null>();
+        owner.on('request', (part) => (part.method() === 'PUT' ? sent.add(new URL(part.url()).searchParams.get('partNumber')) : undefined));
+        const begun = owner.waitForRequest((started) => started.method() === 'POST' && new URL(started.url()).pathname === '/api/assets');
+
+        await editing(owner).getByRole('button', { name: 'Retry' }).click();
+
+        await expect(uploading(owner, file.name)).toHaveAttribute('aria-valuetext', 'Uploaded');
+        const asset = await begun;
+        const { id } = decodeAsset(asset.postDataJSON());
+        const stored = await request.get(`/api/assets/${id}`, { headers: headers.owner }).then((response) => response.body());
+        expect({ sent, whole: stored.equals(file.buffer) }).toStrictEqual({ sent: new Set(expected), whole: true });
+        expect(await request.get('/api/assets/recovery', { headers: headers.owner }).then((response) => response.json())).toStrictEqual([]);
+    }),
+);
+
+it('sends a part the store refused once again by itself', async ({ owner, problems, app: { content } }) => {
+    problems.expect(/^PUT .*partNumber=2/v);
+    const file = drawingSet(content);
+    await owner.route(isPart('2'), (route) => route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' } }), { times: 1 });
+
+    await upload(owner, [file]);
+
+    await expect(uploading(owner, file.name)).toHaveAttribute('aria-valuetext', 'Uploaded', { timeout: 30_000 });
+});
+
+it('uploads two files at a time, and says which ones wait', async ({ owner }) => {
+    await edit(owner);
+    const buffer = await owner.screenshot({ clip: { x: 0, y: 0, width: 160, height: 100 } });
+    const names = ['north.png', 'east.png', 'south.png', 'west.png'];
+    const opened = Promise.withResolvers<void>();
+    await owner.route(isStored, async (route) => {
+        await opened.promise;
+        await route.continue();
+    });
+
+    await upload(
+        owner,
+        names.map((name) => ({ name, mimeType: 'image/png', buffer })),
+    );
+
+    await expect.poll(() => Promise.all(names.map((name) => uploading(owner, name).getAttribute('aria-valuetext')))).toStrictEqual(['Uploading 0%', 'Uploading 0%', 'Waiting for other uploads', 'Waiting for other uploads']);
+    opened.resolve();
+    await Promise.all(names.map((name) => expect(uploading(owner, name)).toHaveAttribute('aria-valuetext', 'Uploaded', { timeout: 30_000 })));
 });
 
 it('deletes a library file no work places, and refuses to delete a file the published page places', async ({ app: { content, headers }, request }) => {

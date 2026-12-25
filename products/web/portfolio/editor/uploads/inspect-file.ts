@@ -22,9 +22,8 @@ const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) 
               Effect.flatMap((ingested) => Effect.map(encodeMedia(ingested.asset), (media) => ({ encoded: ingested.encoded, asset: media.kind === 'image' ? Struct.omit(media, ['renditions']) : media, original: ingested.file }))),
           );
     return {
-        original,
+        files: new Map<number | undefined, Blob>([...encoded.map(({ rendition, blob }) => [rendition.width, blob] as const), [undefined, original]]),
         asset: yield* decodeAsset({ ...asset, id, name: file.name, size: original.size, ...(Array.isReadonlyArrayNonEmpty(encoded) && { renditions: encoded.map(({ rendition, blob }) => ({ width: rendition.width, size: blob.size, mime: rendition.mime })) }) }),
-        renditions: encoded.map(({ blob }) => blob),
     };
 });
 
