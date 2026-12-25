@@ -213,10 +213,10 @@ struct DomainErrorTests {
         expectNoDifference(error.localizedDescription, "refused")
     }
 
-    @Test func classifiesForeignErrorsAndKeepsItsOwn() {
-        expectNoDifference(#expect(throws: SampleError.self) { try SampleError.catching { () throws -> Int in throw CancellationError() } }, .cancelled)
-        expectNoDifference(#expect(throws: SampleError.self) { try SampleError.catching { () throws -> Int in throw SampleError.pair(1, "a") } }, .pair(1, "a"))
-        expectNoDifference(#expect(throws: SampleError.self) { try SampleError.catching { () throws -> Int in throw cause } }, .caused(cause))
+    @Test(arguments: [(CancellationError(), .cancelled), (SampleError.pair(1, "a"), .pair(1, "a")), (cause, .caused(cause))] as [(any Error, SampleError)])
+    private func classifiesForeignErrorsAndKeepsItsOwn(thrown: any Error, expected: SampleError) {
+        let caught = #expect(throws: SampleError.self) { try SampleError.catching { () throws -> Int in throw thrown } }
+        expectNoDifference(caught, expected)
     }
 }
 
