@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import childProcess, { type SpawnOptions } from 'node:child_process';
+import { tracingChannel } from 'node:diagnostics_channel';
 import { once } from 'node:events';
-import { appendFileSync, closeSync, openSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { connect } from 'node:net';
 import os, { homedir, tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ import process, { platform } from 'node:process';
 import { Writable } from 'node:stream';
 import { workspaceRoot } from '@nx/devkit';
 import { resetWorkspaceContext } from '@nx/devkit/internal';
-import { Array, Console, DateTime, Duration, Effect, Predicate, Record, UndefinedOr } from 'effect';
+import { Console, DateTime, Duration, Effect, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import { aroundEach, inject, vi } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -24,7 +24,7 @@ const LAUNCHER = /^(?:BOATPARTY_HAND_BACK|CALLER_PLATFORM|CI|FORCE_COLOR|GITHUB_
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Variables = Readonly<Record<string, string | undefined>>;
-type Scope = { readonly root: string; readonly environment: NodeJS.ProcessEnv; readonly started: number; readonly output?: string; readonly printing?: number };
+type Scope = { readonly root: string; readonly environment: NodeJS.ProcessEnv; readonly stubbed: Map<string, string | undefined>; readonly started: number; readonly output?: string; readonly printing?: number };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,7 +51,9 @@ const ambient = state(
         () => undefined,
     ),
 );
-const file: Scope = { root: CHECKOUT, environment: ambient, started: 0 };
+const copied = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => new Proxy({ ...environment }, { set: (held, name, value) => Reflect.set(held, name, String(value)) });
+
+const file: Scope = { root: CHECKOUT, environment: ambient, stubbed: new Map(), started: 0 };
 const current = () => cases.getStore() ?? file;
 
 const CaseScope = {
@@ -63,7 +65,7 @@ const CaseScope = {
     },
     at: (root: string, variables: Variables): Scope => {
         const scope = current();
-        return scope.root === root ? scope : { ...scope, root, environment: state({ ...scope.environment }, variables) };
+        return scope.root === root ? scope : { ...scope, root, environment: state(copied(scope.environment), variables), stubbed: new Map(scope.stubbed) };
     },
     operate: <A>(scope: Scope, operation: () => Promise<A>): Promise<A> =>
         cases.run(scope, () => {
@@ -76,7 +78,11 @@ const CaseScope = {
             UndefinedOr.map(printing, closeSync);
         });
     },
-    printed: ({ output }: Scope): string => UndefinedOr.match(output, { onUndefined: () => '', onDefined: (at) => readFileSync(at, { encoding: 'utf-8', flag: 'a+' }) }),
+    printed: ({ output }: Scope) =>
+        Option.fromUndefinedOr(output).pipe(
+            Option.filter((at) => existsSync(at)),
+            Option.map((at) => readFileSync(at, 'utf-8')),
+        ),
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -91,9 +97,11 @@ Object.defineProperties(
     getter('workspaceRoot', () => cases.getStore()?.root ?? CHECKOUT),
 );
 
-const { spawn } = childProcess;
-const redirect = (options: SpawnOptions, printing: number): SpawnOptions => ({ ...options, stdio: Array.map(Array.isArray(options.stdio) ? options.stdio : Array.replicate(options.stdio, 3), (target, index) => (target === 'inherit' && index > 0 ? printing : target)) });
-Object.assign(childProcess, { spawn: (program: string, args: readonly string[], options: SpawnOptions = {}) => spawn(program, args, UndefinedOr.match(current().printing, { onUndefined: () => options, onDefined: (printing) => redirect(options, printing) })) });
+const isStarting = Schema.is(Schema.Struct({ options: Schema.Struct({ stdio: Schema.Array(Schema.Struct({ fd: Schema.optionalKey(Schema.Unknown) })) }) }));
+const outputs = new Set<unknown>([1, 2]);
+tracingChannel('child_process.spawn').start.subscribe((message) => {
+    UndefinedOr.map(current().printing, (fd) => isStarting(message) && Object.assign(message.options, { stdio: message.options.stdio.map((target) => (outputs.has(target.fd) ? { type: 'fd', fd } : target)) }));
+});
 Object.assign(os, { homedir: () => process.env[platform === 'win32' ? 'USERPROFILE' : 'HOME'] ?? HOME, tmpdir: () => process.env['TMPDIR'] ?? TEMP });
 syncBuiltinESMExports();
 
@@ -119,7 +127,15 @@ streams
 
 Object.assign(vi, {
     stubEnv: (name: string, value: string | undefined) => {
-        state(process.env, { [name]: value });
+        const { environment, stubbed } = current();
+        stubbed.getOrInsert(name, environment[name]);
+        state(environment, { [name]: value });
+        return vi;
+    },
+    unstubAllEnvs: () => {
+        const { environment, stubbed } = current();
+        state(environment, Object.fromEntries(stubbed));
+        stubbed.clear();
         return vi;
     },
 });
@@ -129,8 +145,8 @@ vi.setConfig({ testTimeout: LIMIT, hookTimeout: LIMIT });
 aroundEach(async (attempt, { onTestFailed, task }) => {
     const turn = UndefinedOr.map(inject('nxTools'), ({ turns }) => connect(turns));
     await UndefinedOr.map(turn, (socket) => once(socket, 'data'));
-    const scope = { root: file.root, environment: { ...ambient }, started: DateTime.toEpochMillis(DateTime.nowUnsafe()), output: join(os.tmpdir(), `${task.id}.log`) };
-    onTestFailed(() => Effect.runPromise(Console.log(CaseScope.printed(scope))));
+    const scope = { root: file.root, environment: copied(ambient), stubbed: new Map(), started: DateTime.toEpochMillis(DateTime.nowUnsafe()), output: join(os.tmpdir(), `${task.id}.log`) };
+    onTestFailed(() => Effect.runPromise(Option.match(CaseScope.printed(scope), { onNone: () => Effect.void, onSome: (text) => Console.log(text) })));
     await cases.run(scope, attempt).finally(() => {
         turn?.destroy();
     });

@@ -93,7 +93,7 @@ class Workspace {
         return CaseScope.at(this.root, this.#environment);
     }
     get printed() {
-        return CaseScope.printed(this.#scope);
+        return Option.getOrThrowWith(CaseScope.printed(this.#scope), () => new Cause.NoSuchElementError('No executor ran in this case'));
     }
 
     [Symbol.dispose]() {
