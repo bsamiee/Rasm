@@ -25,7 +25,6 @@ internal import Testing
     var enabledSymbolic: Set<UInt32> = [79]
     var symbolic: [UInt32: SystemShortcut] = Dictionary(uniqueKeysWithValues: (79...81).map { id in (id, SystemShortcut(keyCode: CGKeyCode(id), modifiers: [.control])) })
     var failingSymbolic: Set<UInt32> = []
-    var symbolicUpdates: [(id: UInt32, enabled: Bool)] = []
     var mapped: [HIDUsage: [HIDUsage]] = [:]
     var handlers: [SystemShortcut: @MainActor @Sendable (GlobalHotKey.Phase) -> Void] = [:]
 
@@ -36,7 +35,6 @@ internal import Testing
                 return reserved
             }, runLoopMode: { [self] in runLoopMode }, symbolicHotKeys: { [self] in symbolic }, isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
             setSymbolicHotKey: { [self] hotKeyID, enabled throws(WindowControlError) in
-                symbolicUpdates.append((hotKeyID, enabled))
                 switch failingSymbolic.firstIndex(of: hotKeyID) {
                 case .some: throw .cancelled
                 case nil: enabledSymbolic = enabled ? enabledSymbolic.union([hotKeyID]) : enabledSymbolic.subtracting([hotKeyID])
@@ -67,27 +65,35 @@ private func taking(_ codes: CGKeyCode...) -> BindingStore<KeyChord> {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct HotkeyRegistrarTests {
-    @Test func rejectsReservedAndDuplicateShortcutsAndReconcilesConfigChanges() throws {
+    @Test(
+        arguments: [
+            ([KeyChord(.special(.tab), [.command])], .reservedShortcut(SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.command]))),
+            (
+                [KeyChord(.special(.space), [.control]), KeyChord(.code(Key.Special.space.codes.key), [.control])],
+                .duplicateBinding(SystemShortcut(keyCode: Key.Special.space.codes.key, modifiers: [.control]))
+            )
+        ] as [([KeyChord], WindowControlError)]) func aRefusedSetOfBindingsLeavesTheFormerOneAtWork(chords: [KeyChord], refusal: WindowControlError) throws
+    {
         let double = TestHotKeyState()
-        let (reserved, left, duplicate, right) = (
-            BindingLink(trigger: KeyChord(.special(.tab), [.command]), command: .tile(.promote)), BindingLink(trigger: KeyChord(.special(.space), [.control, .option]), command: .tile(.promote)),
-            BindingLink(trigger: KeyChord(.code(Key.Special.space.codes.key), [.control, .option]), command: .tile(.balance)),
-            BindingLink(trigger: KeyChord(.special(.right), [.control, .option]), command: .tile(.flatten))
-        )
-        let (reservedShortcut, leftShortcut, rightShortcut) = try (reserved.trigger.shortcut(), left.trigger.shortcut(), right.trigger.shortcut())
-        double.reserved = [reservedShortcut]
-
+        double.reserved = [SystemShortcut(keyCode: Key.Special.tab.codes.key, modifiers: [.command])]
         let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
+        let former = try registrar.configure(bindings: bindings(BindingLink(trigger: KeyChord(.special(.right), [.control]), command: .tile(.flatten))), input: input())
+        let refused = BindingStore(bindings: chords.map { chord in BindingLink(trigger: chord, command: .tile(.promote)) })
+        #expect(throws: refusal) { try registrar.configure(bindings: refused, input: input()) }
+        expectNoDifference(Set(registrar.registrationAvailability.keys), Set(former.bindings.map(\.trigger)))
+    }
 
-        let reservedFailure = #expect(throws: WindowControlError.self) { try registrar.configure(bindings: bindings(reserved), input: input()) }
-        expectNoDifference(reservedFailure?[case: \.reservedShortcut], reservedShortcut)
-
-        _ = try registrar.configure(bindings: bindings(left), input: input())
-        let duplicateFailure = #expect(throws: WindowControlError.self) { try registrar.configure(bindings: bindings(left, duplicate), input: input()) }
-        expectNoDifference(duplicateFailure?[case: \.duplicateBinding], leftShortcut)
-
-        _ = try registrar.configure(bindings: bindings(right), input: input())
-        expectNoDifference(Set(registrar.registrationAvailability.keys), [rightShortcut])
+    @Test(.timeLimit(.minutes(1))) func onlyTheBindingConfiguredLastIsAtWork() async throws {
+        let double = TestHotKeyState()
+        let events = Broadcast<InputEvent>()
+        let registrar = HotkeyRegistrar(broadcast: events, client: double.makeClient())
+        let links = [Key.Special.left, .right].map { key in BindingLink(trigger: KeyChord(.special(key), [.control]), command: .tile(.promote)) }
+        let configured = try links.flatMap { link in try registrar.configure(bindings: bindings(link), input: input()).bindings }
+        let stream = events.stream()
+        configured.forEach { link in double.trigger(link.trigger) }
+        events.finish()
+        let delivered = await Array(stream)
+        expectNoDifference(delivered, configured.suffix(1).map { link in InputEvent.hotKey(bindingID: link.id, shortcut: link.trigger, phase: .pressed) })
     }
 
     @Test(.timeLimit(.minutes(1))) func deliversPressAndReleaseOfEachRegisteredBinding() async throws {
