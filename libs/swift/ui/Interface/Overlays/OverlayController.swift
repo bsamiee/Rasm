@@ -410,7 +410,7 @@ extension Overlay {
             panel.overlays.invalidate()
             panel.dismiss(animated: false)
         }
-        lanes.elements.compactMap { lane, entries in sharedPanels[lane] == nil ? entries.first : nil }.forEach(openSharedPanel)
+        lanes.elements.compactMap { lane, entries in sharedPanels[lane] == nil ? entries.first(where: \.isLive) : nil }.forEach(openSharedPanel)
     }
 
     private func openSharedPanel(for entry: OverlaySchedule.Entry) {
