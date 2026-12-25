@@ -1,0 +1,30 @@
+{
+    "name": "@rasm/test-nx-swift-macos",
+    "private": true,
+    "description": "@rasm/nx-swift suites on macOS alone: inputs of the targets it infers there, and its executors over xcodebuild, SwiftPM and signing tools",
+    "os": [
+        "darwin"
+    ],
+    "type": "module",
+    "devDependencies": {
+        "@rasm/benchmark": "workspace:*",
+        "@rasm/nx": "workspace:*",
+        "@rasm/nx-swift": "workspace:*",
+        "@rasm/test-nx-swift": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "nx": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test": {
+                "inputs": [
+                    "...",
+                    "xcode"
+                ]
+            }
+        }
+    }
+}

@@ -4,8 +4,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, FileSystem, Option, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
-import type { ChildProcess } from 'effect/process';
+import { Array, Duration, Effect, FileSystem, Option, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
 import { runSanitized } from '#/run-sanitized';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -46,6 +45,7 @@ const run = executor(
     Schema.Struct({
         runs: Schema.Array(Invocation).annotate({ description: 'Invocations as argument lists, run in order up to the first failure' }),
         checks: executor.defaulted(Schema.Array(Invocation), [], 'Invocations run in order after successful runs, collecting all failures'),
+        within: Schema.Finite.pipe(Schema.optionalKey).annotate({ description: 'Seconds after which a check still running ends with the processes it started' }),
         results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Result bundle path of each check by index, replaced by each run' }),
         stage: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Folder Xcode leaves unwatched, on the volume of the results paths, where xcodebuild writes each result bundle before it moves to its results path, the folder of that path when absent' }),
         sdk: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations' }),
@@ -55,15 +55,15 @@ const run = executor(
             .annotate({ description: 'Folders of the modules the Swift sources of the checks read, and invocations run to refresh log when it lacks a checked source or a source it lists below folders changed after it' }),
         outputs: executor.outputs,
     }).annotate({ description: 'Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks' }),
-    function* ({ runs, checks, results = [], stage, sdk, log, record, __unparsed__: unparsed }, { root }) {
+    function* ({ runs, checks, within, results = [], stage, sdk, log, record, __unparsed__: unparsed }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
         const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runSanitized(argv, { cwd: root }), ({ stdout }) => stdout.trim());
         const located = sdk === undefined ? [] : ['--', '-isysroot', yield* read(['xcrun', '--sdk', sdk, '--show-sdk-path']), '-resource-dir', yield* read(['xcrun', '--sdk', sdk, 'clang', '-print-resource-dir'])];
         const [[program] = []] = [...runs, ...checks];
-        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, added: readonly string[] = [], stdout: NonNullable<ChildProcess.CommandOptions['stdout']> = 'inherit') => {
+        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { added = [], ...options }: { readonly added?: readonly string[] } & Pick<NonNullable<Parameters<typeof runSanitized>[1]>, 'stdout' | 'within'> = {}) => {
             const command = argv[0] === 'clang-tidy-cache' && unparsed.length > 0 ? (['clang-tidy', ...argv.slice(2)] as const) : argv;
-            return runSanitized([...command, ...(argv.includes('--') ? located.slice(1) : located), ...(argv[0] === program ? unparsed : []), ...added], { cwd: root, stdin: 'inherit', stdout, stderr: 'inherit' });
+            return runSanitized([...command, ...(argv.includes('--') ? located.slice(1) : located), ...(argv[0] === program ? unparsed : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
         };
         const invocations = UndefinedOr.map(log, (at) => resolve(root, at));
         const sources = new Map(
@@ -99,7 +99,7 @@ const run = executor(
                 Sink.mapInputEffect((chunk: Uint8Array) => Stream.run(Stream.succeed(chunk), terminal).pipe(Effect.as(chunk))),
                 Sink.as(new Uint8Array()),
             );
-            const compiled = yield* Effect.exit(Effect.forEach(round, (argv) => invoke(argv, [], teed), { discard: true }));
+            const compiled = yield* Effect.exit(Effect.forEach(round, (argv) => invoke(argv, { stdout: teed }), { discard: true }));
             const records = yield* Effect.filter(
                 yield* readInvocations(printed, at),
                 ({ sources: held }) =>
@@ -151,7 +151,7 @@ const run = executor(
             (argv, index) =>
                 invoke(
                     Array.map(argv, (word) => (word === log ? (compilerLog ?? word) : (sources.get(word) ?? word))),
-                    bundles.slice(index, index + 1).flatMap(([written]) => ['-resultBundlePath', written]),
+                    { added: bundles.slice(index, index + 1).flatMap(([written]) => ['-resultBundlePath', written]), within: UndefinedOr.map(within, Duration.seconds) },
                 ),
             { discard: true },
         ).pipe(

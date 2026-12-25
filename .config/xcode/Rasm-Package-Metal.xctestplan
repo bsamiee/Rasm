@@ -8,6 +8,8 @@
   ],
   "defaultOptions": {
     "codeCoverage": false,
+    "defaultTestExecutionTimeAllowance": 60,
+    "maximumTestExecutionTimeAllowance": 60,
     "environmentVariableEntries": [
       {
         "key": "MTL_DEBUG_LAYER",

@@ -1,18 +1,17 @@
 {
     "name": "@rasm/test-nx-swift",
     "private": true,
-    "description": "@rasm/nx-swift suites over SwiftPM packages and Xcode projects in temporary workspaces, and its executors, generator, and version actions over real tools",
-    "os": [
-        "darwin"
-    ],
+    "description": "@rasm/nx-swift suites every system runs: projects, edges and invocations inferred from SwiftPM packages and Xcode projects, the scheme generator, and version actions",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
     },
+    "exports": {
+        "./xcode-workspace": "./xcode-workspace.ts"
+    },
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",
-        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-swift": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
@@ -26,7 +25,9 @@
             "test": {
                 "inputs": [
                     "...",
-                    "xcode"
+                    {
+                        "runtime": "swift --version"
+                    }
                 ]
             }
         }

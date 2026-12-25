@@ -11,7 +11,8 @@ import { SwiftPackage } from '#/swift-package';
 
 const BUILD_FOR_ATTRIBUTES = ['buildForTesting', 'buildForRunning', 'buildForProfiling', 'buildForArchiving', 'buildForAnalyzing'] as const;
 const TEST_ONLY_FLAGS = { ...Struct.Record(BUILD_FOR_ATTRIBUTES, 'NO'), buildForTesting: 'YES' } as const;
-const ALL_YES_FLAGS = Struct.Record(BUILD_FOR_ATTRIBUTES, 'YES');
+const SUITE_BUILT = { buildForTesting: 'NO' } as const;
+const MODULE_FLAGS = { ...Struct.Record(BUILD_FOR_ATTRIBUTES, 'YES'), ...SUITE_BUILT } as const;
 
 const line: Xml.Text = { _tag: 'Text', text: '\n' };
 
@@ -63,7 +64,7 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
                   return added.length === 0 ? current : expandTestOnly(new Set([...current, ...added.map(Struct.get('id'))]));
               };
               const testOnlyIds = expandTestOnly(new Set(declared.filter(({ type }) => type === 'test').map(Struct.get('id'))));
-              const template = members.find(({ id }) => !testOnlyIds.has(id))?.entry ?? withBuildForFlags(head.entry, ALL_YES_FLAGS);
+              const template = withBuildForFlags(members.find(({ id }) => !testOnlyIds.has(id))?.entry ?? withBuildForFlags(head.entry, MODULE_FLAGS), SUITE_BUILT);
               const templateFlags = Record.fromIterableWith(BUILD_FOR_ATTRIBUTES, (key) => [key, template.attributes[key] ?? 'YES'] as const);
               const held = new Map(members.map(({ id, entry }) => [id, entry]));
               const listed = declared
@@ -73,7 +74,7 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
                       const entry = testOnlyIds.has(id)
                           ? withBuildForFlags(existing ?? template, TEST_ONLY_FLAGS)
                           : Option.fromUndefinedOr(existing).pipe(
-                                Option.map((heldEntry) => (BUILD_FOR_ATTRIBUTES.every((key) => heldEntry.attributes[key] === TEST_ONLY_FLAGS[key]) ? withBuildForFlags(heldEntry, templateFlags) : heldEntry)),
+                                Option.map((heldEntry) => (BUILD_FOR_ATTRIBUTES.every((key) => heldEntry.attributes[key] === TEST_ONLY_FLAGS[key]) ? withBuildForFlags(heldEntry, templateFlags) : withBuildForFlags(heldEntry, SUITE_BUILT))),
                                 Option.getOrElse(() => template),
                             );
                       return { id, name, container, entry };

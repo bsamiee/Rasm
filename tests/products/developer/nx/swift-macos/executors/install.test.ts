@@ -5,7 +5,7 @@ import swiftPlugin from '@rasm/nx-swift';
 import { install } from '@rasm/nx-swift/executors/install/executor';
 import { Array } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/xcode-workspace';
+import { test } from '@rasm/test-nx-swift/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

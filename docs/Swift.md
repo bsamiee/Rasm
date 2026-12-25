@@ -51,7 +51,7 @@ Sources of each tool and variable:
 |  [02]   | Forge `swift` row of `swift`    | Swift toolchain bundle `TOOLCHAINS` and `EXTERNAL_TOOLCHAINS_DIR` select, host libraries patched |
 |  [03]   | Environments `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `NODE_SEA_EXECUTABLE`                           |
 |  [04]   | Environment `native-build`      | `XCODE_XCCONFIG_FILE`; Forge `cpp` row: `SDKROOT`, `Package.swift`'s `MACOSX_DEPLOYMENT_TARGET`  |
-|  [05]   | Environment `apple`             | Forge's patched `swiftlint`, `app-store-connect`, `rclone`, Sparkle tools (`generate_appcast`)   |
+|  [05]   | Environment `apple`             | Forge's patched `swiftlint` and `metal-analyzer`, `app-store-connect`, `rclone`, Sparkle tools   |
 |  [06]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer` and `swiftlint`, run with the shell environment       |
 
 On macOS the default shell includes `apple`, a shell of its own with Swift, C++ and TypeScript tools.
@@ -84,7 +84,7 @@ Root `Package.swift` declares targets as data under these constants:
 |  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                |
 |  [11]   | `catalog`               | Remote dependencies with their products, grouped by capability                            |
 |  [12]   | `exported`              | `(target, suite)` rows grouped by field                                                   |
-|  [13]   | `suites(of:_:)`         | Test targets of exported modules, GPU cases in a target of their own                      |
+|  [13]   | `suites(of:at:_:)`      | Test targets of exported modules, GPU cases in a target of their own                      |
 |  [14]   | `layouts`               | C modules published as products                                                           |
 |  [15]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin` |
 |  [16]   | `internalTargets`       | Build tools, native targets and test support without a published product                  |
@@ -95,7 +95,7 @@ Declaration rules:
 - Targets extending settings pass `swift: <settings constant> + [<setting>]`
 - Suite field `nil` declares no suite, `[]` a suite with `suiteDependencies` alone, and a list the suite's extra dependencies
 - `Suite([<dependencies>], metal: [<dependencies>])` adds a Metal suite with its own extra dependencies
-- `suites(of:_:)` derives `<Target>Tests` at its path under `tests/`, and `<Target>MetalTests` in the `Metal/` folder there, linking `Metal`
+- `suites(of:at:_:)` derives `<Target>Tests` at its path under `tests/`, or at a stated folder, and `<Target>MetalTests` in its `Metal/` folder, linking `Metal`
 - Products derive from rows: `exported` and `layouts` targets become `.library` and plugins `.plugin`
 - App library targets pass `packageAccess: false`
 - Shader targets hold a `Metal/` folder, exclude `Metal`, and take `plugins: ["MetalShaderPlugin"]`
@@ -175,7 +175,7 @@ Package, build, and test settings in force:
 | :-----: | :----------------------------------------------- | :------------------------ | :------------------------------------------------------- |
 |  [01]   | `.defaultIsolation(MainActor.self)`              | `Package.swift`           | Main-actor default isolation of app library `Relay`      |
 |  [02]   | `-std=c2y`, `-Xcc -std=c2y`, `-std=c++2d`        | `Package.swift`           | C2y for C and Swift imports, C++2d for Objective-C++     |
-|  [03]   | Prerelease lower bounds, `Experimental` traits   | `Package.swift`           | Beta packages (`Sparkle`), experimental APIs             |
+|  [03]   | Trait `Experimental`                             | `Package.swift`           | OpenTelemetry conventions still in development           |
 |  [04]   | `COMPILATION_CACHE_*`, `*_PREFIX_MAPPING*`       | `xcode.xcconfig`          | One relocatable compilation cache for every checkout     |
 |  [05]   | `CLANG_DISABLE_CXX_MODULES = NO`                 | `xcode.xcconfig`          | Clang modules in Objective-C++ as in C and Objective-C   |
 |  [06]   | `ARCHS = arm64`                                  | `xcode.xcconfig`          | Apple silicon alone, where `ARCHS_STANDARD` adds Intel   |
@@ -185,8 +185,8 @@ Package, build, and test settings in force:
 |  [10]   | `ENABLE_ENHANCED_SECURITY`, `app.entitlements`   | `app.xcconfig`            | Hardened heap, read-only dyld, platform restrictions     |
 |  [11]   | `ENABLE_POINTER_AUTHENTICATION = NO`             | `app.xcconfig`            | Plain `arm64`, as arm64e stays closed to outside apps    |
 |  [12]   | `project.xcproj` in place of `project.pbxproj`   | App projects              | Project files `xcprojformatter` formats and Nx reads     |
-|  [13]   | `testInteropMode`                                | `Rasm-Package.xctestplan` | Strict Swift Testing and XCTest interoperability         |
-|  [14]   | `testTimeoutsEnabled`                            | `Rasm-Package.xctestplan` | Time limits on every test                                |
+|  [13]   | `testInteropMode`                                | Both test plans           | Strict Swift Testing and XCTest interoperability         |
+|  [14]   | `defaultTestExecutionTimeAllowance`              | Both test plans           | 60 seconds for a test, where Xcode allows 600            |
 |  [15]   | `codeCoverage` off                               | Both test plans           | Plain builds without the coverage plans turn on          |
 |  [16]   | `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION_*`     | Metal host plan           | Shader faults abort opted-in pipelines                   |
 |  [17]   | Alpha analyzer checkers, `-analyzer-werror`      | `.config/metal.cfg`       | Every MSL analyzer finding fails the check               |
@@ -251,6 +251,7 @@ Inference rules:
 - Hosts without Xcode infer no Apple project, as `swift package dump-package` alone names the modules an app reaches
 - `xcode-project.ts` reads project files, schemes, test plans, xcconfig layers, `SUFeedURL`, and `MARKETING_VERSION` for the plugin
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
+- Scheme entries build test support alone for testing, as a suite's dependencies bring in what it tests
 - Targets of `Rasm-Package` name that generator, so a Mac updates its files ahead of each target reading them
 - Embedding `.artifacts/vite/...` or `libDarwinExports.dylib` adds an implicit dependency on its producer
 - Producers run `build` and `codegen` before the app runs `build`, `install` or `archive`
@@ -270,7 +271,7 @@ Commands:
 - `nx build Rasm-Package` -> compiles the library and tool targets of the root package
 - `nx test Rasm-Package` -> runs the root test plan, with optional `-c asan` or `-c tsan`
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test
-- `nx test-host <Target>MetalTests` -> runs GPU cases uncached through plan `Rasm-Package-Metal`
+- `nx test-host <Target>MetalTests` -> runs GPU cases uncached through plan `Rasm-Package-Metal`, ending the run after 600 seconds
 - `nx test-host DarwinExportsVisionTests` -> runs text and document recognition uncached
 - `nx check <container>` -> analyzes each scheme, then runs the `check` of each Swift module
 - `nx build <App>` / `nx archive <App>` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
@@ -298,7 +299,7 @@ Suites, fixtures, and runs:
 - Default cases pass Rendering a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
 - `GPU.current` gives the case its device and queue. Construct arguments and compute expected values without acquiring a device
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
-- Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` through `xcodebuild` switches
+- Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` through `xcodebuild` switches, with 600 seconds for a test
 - Results go to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<configuration>].xcresult`
 - Use `docs/benchmarks/swift.md` for Swift benchmarks
 
@@ -357,6 +358,7 @@ Add a dependency:
 1. Add `(.package(url: "<url>", from: "<newest tag>"), [<products>])` to `catalog` under its field divider
 2. Name each product as a string in target dependency lists
 3. Run `nx upgrade Rasm-Package` to resolve it into `Package.resolved`
+4. Run `nx upgrade` on `DarwinExports` and both benchmark packages, as their locks hold each package a root module needs and builds refuse an old one
 
 Change a setting:
 1. Find its owner in `[04]-[SETTINGS]`, and edit that file alone

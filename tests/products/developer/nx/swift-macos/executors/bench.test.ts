@@ -6,7 +6,7 @@ import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/xcode-workspace';
+import { test } from '@rasm/test-nx-swift/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

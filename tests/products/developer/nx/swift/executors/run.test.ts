@@ -1,37 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import swiftPlugin from '@rasm/nx-swift';
+import { join } from 'node:path';
 import { run } from '@rasm/nx-swift/executors/run/executor';
-import { Workspace } from '@rasm/testing-nx/workspace';
-import { expect, vi } from 'vitest';
+import { Effect } from 'effect';
+import { expect } from 'vitest';
 import { test } from '#/xcode-workspace';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const it = test.extend('graph', { scope: 'file' }, ({ fileWorkspace, xcode, swiftpm }) =>
-    fileWorkspace.write({ ...xcode, ...swiftpm({ 'packages/cli/Package.swift': 'let package = Package(name: "Cli", targets: [.executableTarget(name: "Cli")])\n' }), 'packages/cli/Sources/Cli/main.swift': 'print("cli")\n' }).graph(swiftPlugin, { outputPath: 'dist' }),
-);
-
 // --- [TESTS] ---------------------------------------------------------------------------
-
-it('writes each declared output of a build where swift build puts the product, writing nothing else in the workspace', async ({ graph, fileWorkspace }) => {
-    const { runs } = await fileWorkspace.targetOptions(run.options, { graph, project: 'Cli', target: 'build' });
-    const written = runs.flat().filter((_, index, words) => words[index - 1] === '--scratch-path');
-    const before = fileWorkspace.files('tmp', ...written);
-
-    const { success } = await fileWorkspace.execute(run, { graph, project: 'Cli', target: 'build' });
-    const declared = Workspace.outputs({ graph, project: 'Cli', target: 'build' });
-
-    expect({ success, written: declared.filter((output) => existsSync(join(fileWorkspace.root, output))).map((output) => basename(output)), files: fileWorkspace.files('tmp', ...written) }).toStrictEqual({ success: true, written: ['Cli'], files: before });
-});
-
-it('runs the tests of a package directly through its workspace scheme', async ({ graph, fileWorkspace }) => {
-    vi.stubEnv('CFFIXED_USER_HOME', fileWorkspace.root);
-    vi.stubEnv('XDG_CONFIG_HOME', join(fileWorkspace.root, '.config'));
-    const { success } = await fileWorkspace.execute(run, { graph, project: 'Fixture-Package', target: 'test' });
-
-    expect(success).toBe(true);
-});
 
 test('hands SwiftLint the compiler invocations of every build so far, a failed one included, and extra arguments to xcodebuild alone', async ({ workspace }) => {
     const { root } = workspace;
@@ -54,4 +28,19 @@ test('hands SwiftLint the compiler invocations of every build so far, a failed o
             .match(/(?<=-module-name )\w+/gv)
             ?.toSorted(),
     ).toStrictEqual(['One', 'Two']);
+});
+
+test('ends a check still running at its limit, with the processes it started', async ({ workspace }) => {
+    const late = join(workspace.root, 'late');
+
+    await expect(
+        run(
+            { runs: [], checks: [['sh', '-c', `(sleep 1; touch '${late}') & wait`]], within: 0.2 },
+            workspace.context({ graph: { nodes: { Kit: { name: 'Kit', type: 'lib', data: { root: '.' } } }, dependencies: {} }, project: 'Kit', target: 'test-host' }),
+        ),
+    ).rejects.toThrow(/timed out/v);
+
+    await Effect.runPromise(Effect.sleep('1500 millis'));
+
+    expect(existsSync(late)).toBe(false);
 });
