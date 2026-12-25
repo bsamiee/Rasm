@@ -98,7 +98,7 @@ private func open(_ path: FilePath) throws -> OwnedFileDescriptor { OwnedFileDes
                 return remaining < 0 ? 7 : -1
             }
         }
-        let expected = answer.map(Result.success) ?? .failure(.interrupted)
+        let expected: Result<Int, Errno> = answer.map(Result.success) ?? .failure(.interrupted)
         expectNoDifference(result, expected)
     }
 }

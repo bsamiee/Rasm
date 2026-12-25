@@ -145,7 +145,7 @@ private func all(_ lines: any AsyncSequence<String, ProcessError> & Sendable) as
         var command = shell("echo started > \(log)")
         command.platformOptions.teardownSequence = [.send(signal: .windowSizeChange, allowedDurationToNextStep: .seconds(5))]
         let start = Task { [command] in
-            _ = await AsyncStream<Never>.makeStream().stream.first { _ in true }
+            _ = await AsyncStream<Void>.makeStream().stream.first { _ in true }
             return await Result { () async throws(ProcessError) in try await command.output() }
         }
         start.cancel()

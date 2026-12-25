@@ -1,3 +1,4 @@
+import Concurrency
 import CustomDump
 internal import Encoding
 import Foundation
@@ -117,6 +118,6 @@ struct RunningCodeTests {
     @Test func aProcessThatEndedSatisfiesNothing() async throws {
         let (ended, exit) = try ProcessInstance.spawn(executable: "/usr/bin/true")
         _ = await exit.outcome()
-        #expect(try !ended.satisfies(.allOf { TeamIdentifier("ABCDE12345") }))
+        #expect(try !ended.satisfies(ProcessCodeRequirement.allOf { TeamIdentifier("ABCDE12345") }))
     }
 }

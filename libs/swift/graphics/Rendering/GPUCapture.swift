@@ -1,5 +1,5 @@
 public import Foundation
-public import Metal
+internal import Metal
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
