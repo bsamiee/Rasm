@@ -615,6 +615,13 @@ struct AccessibilityTests {
 
     // --- [FOCUS]
 
+    @Test(
+        arguments: [
+            ("/Applications/CrossOver.app/Contents/SharedSupport/CrossOver/bin/wine64-preloader", nil, true), ("/private/tmp/winetemp-41/Game.exe", nil, true),
+            ("/Applications/Safari.app/Contents/MacOS/Safari", "Wine Cellar", false), (nil, "Wine", true), (nil, "Safari", false), (nil, nil, false)
+        ] as [(String?, String?, Bool)]) func anAppRunningThroughWineIsToldByItsFileAndByItsNameOnlyWithoutOne(path: String?, name: String?, isWine: Bool)
+    { expectNoDifference(ApplicationSigns.wine.match(executable: path.map { path in URL(filePath: path) }, name: name), isWine) }
+
     enum FocusStep: Equatable, Sendable {
         case keyFocus(ProcessSerial, CGWindowID, isGained: Bool)
         case wait(Duration)
@@ -633,7 +640,7 @@ struct AccessibilityTests {
         let take: @Sendable (FocusStep) -> Void = { step in taken.withLock { steps in steps.append(step) } }
         let driver = FocusDriver(
             serial: { pid in pid == 99 ? Self.owner : nil }, postKeyFocus: { serial, windowID, isGained in take(.keyFocus(serial, windowID, isGained: isGained)) },
-            focusKeyWindow: { serial, windowID, _ in take(.front(serial, windowID)) })
+            focusKeyWindow: { serial, windowID, _, _ in take(.front(serial, windowID)) })
         let access = TestAXWindowState().makeAccess { windowID, pid in take(.raise(windowID, pid)) }
         try await driver.focus(11, of: 99, through: access, replacing: 7, handoff: handoff, clock: HeldClock { delay in take(.wait(delay)) })
         expectNoDifference(taken.withLock(\.self), steps)

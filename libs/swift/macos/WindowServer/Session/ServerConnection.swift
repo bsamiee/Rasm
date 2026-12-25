@@ -225,13 +225,12 @@ public enum SpaceLayout: Equatable, Sendable {
         try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x0D, fields)))
     }
 
-    package func focusKeyWindow(_ windowID: CGWindowID, options: FrontOptions = .causedByUser) throws(WindowServerError) {
+    package func focusKeyWindow(_ windowID: CGWindowID, options: FrontOptions = .causedByUser, clicking: Bool = true) throws(WindowServerError) {
         let fields: [(offset: Int, bytes: [UInt8])] = [
             (0x20, unsafe withUnsafeBytes(of: CGPoint(x: 300_000, y: 300_000), Array.init)), (0x3A, [0x10]), (0x3C, unsafe withUnsafeBytes(of: windowID, Array.init))
         ]
         try setFront(windowID: windowID, options: options)
-        try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x01, fields)))
-        try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x02, fields)))
+        _ = try (clicking ? [0x01, 0x02] : []).map { kind throws(WindowServerError) in try WindowServerError.check(unsafe post(Self.eventRecord(kind: kind, fields))) }
     }
 
     static func windowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) -> CGEvent {
