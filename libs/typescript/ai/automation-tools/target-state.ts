@@ -51,9 +51,9 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     }
 
     matching(instances: Instances, application: Pick<Instance, 'url' | 'identifier'>) {
-        const { here, elsewhere } = instances.of(application);
-        const [attached, foreign] = Array.partition(elsewhere, (each) => (this.isAttached(each) ? Result.succeed(each) : Result.fail(each)));
-        return { matched: Array.isReadonlyArrayNonEmpty(here) ? here : attached, foreign };
+        const { sameBundle, otherBundles } = instances.ofApplication(application);
+        const [attached, foreign] = Array.partition(otherBundles, (each) => (this.isAttached(each) ? Result.succeed(each) : Result.fail(each)));
+        return { matched: Array.isReadonlyArrayNonEmpty(sameBundle) ? sameBundle : attached, foreign };
     }
 
     // --- [TRANSITIONS]

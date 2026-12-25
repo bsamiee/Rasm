@@ -17,8 +17,8 @@ const controlValue = Match.type<boolean | number | string>().pipe(
 );
 
 const PhotoshopInterface = InterfaceSource.toolbar({
-    current: Effect.map(Photoshop.activeTool, Struct.pick(['id', 'label'])),
-    select: Photoshop.selectTool,
+    activeTool: Effect.map(Photoshop.activeTool, Struct.pick(['id', 'label'])),
+    selectTool: Photoshop.selectTool,
     changes: Stream.unwrap(Photoshop.useSync(Struct.get('notifications'))),
     pointer: Effect.map(Photoshop.use(Struct.get('modalOperations')), (operations) => ({ operations })),
     options: {

@@ -98,7 +98,7 @@ class Instance extends Schema.Opaque<Instance>()(
             () => Array.head(presentedWindows),
         );
     };
-    static readonly isAlive = ({ state }: Pick<Instance, 'state'>) => state._tag !== 'exited';
+    static readonly isRunning = ({ state }: Pick<Instance, 'state'>) => state._tag !== 'exited';
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

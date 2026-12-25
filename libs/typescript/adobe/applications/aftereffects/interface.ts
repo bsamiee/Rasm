@@ -3,7 +3,7 @@ import { AfterEffects } from '#/application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const AfterEffectsInterface = InterfaceSource.toolbar({ current: AfterEffects.activeTool, listed: AfterEffects.tools, select: AfterEffects.selectTool });
+const AfterEffectsInterface = InterfaceSource.toolbar({ activeTool: AfterEffects.activeTool, tools: AfterEffects.tools, selectTool: AfterEffects.selectTool });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

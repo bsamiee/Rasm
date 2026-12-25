@@ -107,7 +107,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
         Effect.forkScoped,
     );
     yield* client.instances.changes.pipe(
-        Stream.runForEach(({ rows }) => SubscriptionRef.update(departed, HashMap.setMany(rows.map(({ instance, url }): readonly [string, URL] => [instance, url])))),
+        Stream.runForEach((instances) => SubscriptionRef.update(departed, HashMap.setMany(instances.entries.map(({ instance, url }): readonly [string, URL] => [instance, url])))),
         Effect.forkScoped({ startImmediately: true }),
     );
     const find = Effect.fnUntraced(function* (query: string, prefer?: HashSet.HashSet<string>) {
@@ -119,7 +119,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
             Option.map((url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/`, url))),
         );
         const search = Effect.suspend(() => {
-            const running = rankInstances(Array.dedupeWith(Array.differenceWith<Pick<Instance, 'url' | 'identifier' | 'name'>>(sameBundle)(instances.rows, entries), sameBundle), query);
+            const running = rankInstances(Array.dedupeWith(Array.differenceWith<Pick<Instance, 'url' | 'identifier' | 'name'>>(sameBundle)(instances.entries, entries), sameBundle), query);
             return Effect.all([Effect.map(client.installations({ name: query }), Struct.get('installations')), Effect.filterMapEffect(running, ({ item: { url } }) => client.installation({ url }).pipe(Effect.tapError(Effect.logWarning), Effect.result), { concurrency: 'unbounded' })], { concurrency: 'unbounded' }).pipe(
                 Effect.map(([named, active]) => Array.dedupeWith([...named, ...active], sameBundle)),
                 Effect.map(Array.differenceWith<Installation>(sameBundle)(entries)),
@@ -142,7 +142,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
             const application = yield* find(query, prefer);
             return yield* Option.match(application.drivenBy, { onNone: () => Effect.succeed(application), onSome: (owner) => Effect.fail(new Cause.IllegalArgumentError(`${application.name}: driven by MCP server ${owner.server} (${owner.scope})`)) });
         }),
-        owner: (identifier: string) => Effect.map(client.installed.get, ({ installations }) => claimant(installations)(identifier)),
+        drivenBy: (identifier: string) => Effect.map(client.installed.get, ({ installations }) => claimant(installations)(identifier)),
     };
 });
 

@@ -34,7 +34,7 @@ const makeLinkedPlugins = Effect.fnUntraced(function* <Plugin extends Pick<Peer<
         const { returnEarly } = yield* ToolCall;
         const absent = ObjectModelError.unavailable(`linked plugin of ${application.name}`);
         yield* returnEarly(Stream.succeed({ application: application.name, route: 'Unlinked' }));
-        return yield* links.changes.pipe(Stream.flattenIterable, Stream.filter(servesIn(application, group)), Stream.runHead, Effect.flatMap(Effect.fromOption(absent)), Effect.raceFirst(Effect.andThen(server.exit(watched.instance), absent())));
+        return yield* links.changes.pipe(Stream.flattenIterable, Stream.filter(servesIn(application, group)), Stream.runHead, Effect.flatMap(Effect.fromOption(absent)), Effect.raceFirst(Effect.andThen(server.awaitExit(watched.instance), absent())));
     });
     const require = Effect.fnUntraced(function* <Sub extends Rpc.Any>(target: Target, group: RpcGroup.RpcGroup<Sub>) {
         const { application } = target;

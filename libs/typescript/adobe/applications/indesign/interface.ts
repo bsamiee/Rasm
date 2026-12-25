@@ -16,7 +16,7 @@ const readText = (node: DefaultTreeAdapterMap['childNode']): string =>
     Option.match(Option.liftPredicate(node, defaultTreeAdapter.isElementNode), { onNone: () => (defaultTreeAdapter.isTextNode(node) ? node.value : ''), onSome: ({ tagName, childNodes }) => (html.getTagID(tagName) === html.TAG_ID.BR ? '\n' : childNodes.map(readText).join('')) });
 
 const InDesignInterface = InterfaceSource.toolbar({
-    current: Effect.map(InDesign.activeTool, ({ hint, ...tool }) => {
+    activeTool: Effect.map(InDesign.activeTool, ({ hint, ...tool }) => {
         const help = String.trim(
             parseFragment(hint)
                 .childNodes.map(readText)
@@ -27,8 +27,8 @@ const InDesignInterface = InterfaceSource.toolbar({
         );
         return { ...tool, ...(String.isNonEmpty(help) && { help }) };
     }),
-    listed: InDesign.tools,
-    select: InDesign.selectTool,
+    tools: InDesign.tools,
+    selectTool: InDesign.selectTool,
     changes: InDesign.useSync(({ app, Application, Document, PageItem, ToolBox }) => Stream.merge(InDesign.listen(app.toolBoxTools, [ToolBox.AFTER_ATTRIBUTE_CHANGED]), InDesign.listen(app, [Application.AFTER_CONTEXT_CHANGED, Document.AFTER_IMPORT, PageItem.AFTER_PLACE]))).pipe(Stream.unwrap),
     pointer: Effect.gen(function* () {
         const document = yield* Effect.option(InDesign.currentDocument);

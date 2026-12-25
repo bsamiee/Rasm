@@ -45,7 +45,7 @@ const encodeNotice = Schema.encodeEffect(Notice);
 const notices = Layer.effectDiscard(
     Effect.gen(function* () {
         const [client, server] = yield* Effect.all([AutomationClient, Server]);
-        const stream = client.changes.pipe(
+        const stream = client.events.pipe(
             Stream.map((event): InstanceEvent | readonly TargetState[] => event),
             Stream.merge(Stream.changes(server.states(TargetState.Current))),
             Stream.mapAccum(
@@ -77,8 +77,8 @@ const notices = Layer.effectDiscard(
                 Option.filter((current) => current.instance === instance),
             );
             const isRead = (container: number) =>
-                Option.exists(outline, ({ snapshots }) =>
-                    snapshots.pipe(
+                Option.exists(outline, ({ containerReads }) =>
+                    containerReads.pipe(
                         HashMap.get(container),
                         Option.exists((snapshot) => sequence <= snapshot.sequence),
                     ),
@@ -88,11 +88,11 @@ const notices = Layer.effectDiscard(
             const whenUnresponsive = () => (wasUnresponsive ? notify() : Option.none());
             const changed = Change.matchOrElse(
                 {
-                    opened: ({ container, kind }) => (isDialog(kind) || (InterfaceOutline.Kinds.windows(kind) && !isRead(container)) ? notify(isDialog(kind) ? { key: `${instance}/${container}` } : {}) : Option.none()),
+                    opened: ({ container, kind }) => (isDialog(kind) || (InterfaceOutline.Kinds.isWindow(kind) && !isRead(container)) ? notify(isDialog(kind) ? { key: `${instance}/${container}` } : {}) : Option.none()),
                     closed: ({ _tag, container, kind, front }) => {
                         const facts = [_tag, DateTime.formatIso(at), ...Array.fromNullishOr(front)];
                         const next = Option.match(outline, { onNone: () => state, onSome: (current) => Context.add(state, ApplicationInterface.Current, Option.some(current.close({ sequence, ref: container, facts }))) });
-                        const isShown = (isDialog(kind) || (isTarget && (InterfaceOutline.Kinds.windows(kind) || front !== undefined))) && !isRead(container);
+                        const isShown = (isDialog(kind) || (isTarget && (InterfaceOutline.Kinds.isWindow(kind) || front !== undefined))) && !isRead(container);
                         const drivesFront = ({ leases }: TargetState) => leases.some((each) => applications.pipe(HashMap.get(each.instance), Option.flatMap(Struct.get('name')), Option.contains(front)));
                         const otherAgent = front !== undefined && Array.countBy(targets, drivesFront) > (drivesFront(target) ? 1 : 0);
                         return isShown ? notify({ state: next, otherAgent }) : Option.some({ state: next });

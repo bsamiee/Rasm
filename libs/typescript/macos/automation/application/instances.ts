@@ -3,9 +3,9 @@ import { Instance } from '#/application/instance';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Instances extends Data.Class<{ readonly rows: readonly Instance[] }> {
-    static readonly #byInstance = Function.memoize(({ rows }: Instances) => Record.fromIterableBy(rows, Struct.get('instance')));
-    static readonly #running = Function.memoize(({ rows }: Instances) => rows.filter(Instance.isAlive));
+class Instances extends Data.Class<{ readonly entries: readonly Instance[] }> {
+    static readonly #byInstance = Function.memoize(({ entries }: Instances) => Record.fromIterableBy(entries, Struct.get('instance')));
+    static readonly #running = Function.memoize(({ entries }: Instances) => entries.filter(Instance.isRunning));
     static readonly #byIdentifier = Function.memoize((instances: Instances) => Map.groupBy(instances.running, Struct.get('identifier')));
 
     get running() {
@@ -18,12 +18,12 @@ class Instances extends Data.Class<{ readonly rows: readonly Instance[] }> {
 
     isRunning(instance: Instance['instance']) {
         const found = Instances.#byInstance(this)[instance];
-        return found !== undefined && Instance.isAlive(found);
+        return found !== undefined && Instance.isRunning(found);
     }
 
-    of({ url, identifier }: Pick<Instance, 'url' | 'identifier'>) {
-        const [here, elsewhere] = Array.partition(Instances.#byIdentifier(this).get(identifier) ?? [], (each) => (each.url.href === url.href ? Result.succeed(each) : Result.fail(each)));
-        return { here, elsewhere };
+    ofApplication({ url, identifier }: Pick<Instance, 'url' | 'identifier'>) {
+        const [sameBundle, otherBundles] = Array.partition(Instances.#byIdentifier(this).get(identifier) ?? [], (each) => (each.url.href === url.href ? Result.succeed(each) : Result.fail(each)));
+        return { sameBundle, otherBundles };
     }
 }
 
