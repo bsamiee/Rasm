@@ -210,6 +210,7 @@ Files cross by Git's rules:
 - Step text holds x86-64 Linux store paths on every caller, so a Mac and a Linux machine write one definition and name one base
 - Sandboxes created from a base record each `[[ensure]]` key on a passing `check` and skip the step
 - Sandboxes keep the disk of their creation, so a need of every sandbox is an `[[ensure]]` step, reaching old ones at their next command
+- Steps running `dev-setup` name the shell's profile in their text in place of `flake.lock`, so a Forge move reruns them only where a tool of that shell moved
 - Step `machine-id` binds a sandbox's first machine id over each later machine's, as Nx names its task database by that id
 - Setup applies `kernel.perf_event_paranoid` for counters `nx bench` reads and `kernel.yama.ptrace_scope` for tests attaching to a process
 - `[run.env]` sets `XDG_CACHE_HOME` to `$HOME/.local/cache`, as a snapshot drops `~/.cache`, `/tmp`, `/var/tmp` and `/var/cache`

@@ -13,6 +13,10 @@
       sysroot = pkgs.local.llvm-sysroot;
       inherit (sysroot) llvmPackages;
       blenderRoot = config.devEnvs.blender.python.project;
+      profiles = withSystem "x86_64-linux" (
+        { config, ... }:
+        lib.mapAttrs (_: shell: builtins.unsafeDiscardStringContext shell.profile) config.devShells
+      );
       pythonBuild = {
         nativeLibs = [
           pkgs.hdf5_2
@@ -566,7 +570,6 @@
             {
               name = "workspace";
               key_files = [
-                "flake.lock"
                 "pnpm-lock.yaml"
                 "uv.lock"
               ];
@@ -577,6 +580,7 @@
               '';
               run = ''
                 [ "''${BOATPARTY_ENSURE_REPAIR:-0}" = 0 ] || git ls-files -z -- package.json '*/package.json' | xargs -0 dirname -z | xargs -0 -I{} rm -rf {}/node_modules
+                : ${profiles.default}
                 flakenv exec -- dev-setup
               '';
             }
@@ -607,13 +611,13 @@
             }
             {
               name = "blender";
-              key_files = [
-                "flake.lock"
-                "${blenderRoot}/uv.lock"
-              ];
+              key_files = [ "${blenderRoot}/uv.lock" ];
               timeout_seconds = 1800;
               check = "test -x ${blenderRoot}/.venv/bin/python";
-              run = "flakenv exec --dev-shell blender -- dev-setup ${baseNameOf blenderRoot}";
+              run = ''
+                : ${profiles.blender}
+                flakenv exec --dev-shell blender -- dev-setup ${baseNameOf blenderRoot}
+              '';
             }
           ];
           base = {
