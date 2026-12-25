@@ -53,6 +53,11 @@ const Settings = NxWorkspace.listOf(
         kind: Schema.Struct({ ...Struct.Record(['define', 'headerSearchPath', 'linkedFramework'], SettingValue), unsafeFlags: Schema.Struct({ value: Strings }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey), defaults: Schema.Struct({}).pipe(Schema.optionalKey) }),
     }),
 );
+const RemoteDependency = Schema.Struct({
+    identity: Schema.String,
+    location: Schema.Struct({ remote: NxWorkspace.listOf(Schema.Struct({ urlString: Schema.String })) }),
+    requirement: Schema.Struct({ range: NxWorkspace.listOf(Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString })), exact: NxWorkspace.listOf(Schema.SemVerFromString) }),
+});
 const Dumped = Schema.fromJsonString(
     Schema.Struct({
         name: Schema.String,
@@ -63,10 +68,7 @@ const Dumped = Schema.fromJsonString(
         dependencies: Schema.Array(
             Schema.Struct({
                 fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
-                sourceControl: Schema.Struct({
-                    location: Schema.Struct({ remote: Schema.Struct({ urlString: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }),
-                    requirement: Schema.Struct({ range: Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString }).pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.optionalKey),
-                }).pipe(Schema.Array, Schema.optionalKey),
+                sourceControl: NxWorkspace.listOf(RemoteDependency),
             }),
         ),
         targets: Schema.Array(
@@ -83,6 +85,7 @@ const Dumped = Schema.fromJsonString(
         ),
     }),
 );
+const decodeRemotes = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Array(Schema.Struct({ sourceControl: NxWorkspace.listOf(RemoteDependency) })) })));
 const decodeTargetInfo = Schema.decodeEffect(Schema.Struct({ compilerVersion: Schema.NonEmptyString, paths: Schema.Struct({ runtimeResourcePath: Schema.NonEmptyString }) }).pipe(Schema.fromJsonString));
 const PublishedFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
 
@@ -119,6 +122,11 @@ const SwiftPackage = {
     home: { variable: 'HOME', links: ['Library/Caches/org.swift.swiftpm'], copies: ['Library/org.swift.swiftpm/configuration/*.json'] },
     manifestSources,
     scratch: scratchAt,
+    remoteDependencies: (folder: string, { cwd, scratch }: { readonly cwd: string; readonly scratch: string }) =>
+        runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch, 'dump-package'], { cwd }).pipe(
+            Effect.flatMap(({ stdout }) => decodeRemotes(stdout)),
+            Effect.map(({ dependencies }) => dependencies.flatMap(Struct.get('sourceControl'))),
+        ),
     products: productsAt,
     open: Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot, answers }: Inferring, manifests: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
@@ -295,7 +303,7 @@ const SwiftPackage = {
                     }),
                     UNBOUNDED,
                 );
-                const remotes = dumped.dependencies.flatMap(({ sourceControl = [] }) => sourceControl.flatMap(({ location: { remote = [] }, requirement }) => remote.map(({ urlString }) => ({ url: urlString, ranges: requirement?.range ?? [] })))).filter(({ url }) => !isAbsolute(url));
+                const remotes = dumped.dependencies.flatMap(({ sourceControl }) => sourceControl.flatMap(({ location: { remote }, requirement: { range } }) => remote.map(({ urlString }) => ({ url: urlString, ranges: range })))).filter(({ url }) => !isAbsolute(url));
                 const decoded = {
                     file,
                     folder,

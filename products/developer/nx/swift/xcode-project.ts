@@ -11,7 +11,6 @@ const VERSION_KEY = 'MARKETING_VERSION';
 const SCRIPT_PATH = /\$(?:\((?:PROJECT_DIR|SOURCE_ROOT|SRCROOT)\)|\{(?:PROJECT_DIR|SOURCE_ROOT|SRCROOT)\}|PROJECT_DIR|SOURCE_ROOT|SRCROOT)\/(?<path>[^\s"$&';<>\\`\|]+)/gv;
 const RESOLVED_SETTINGS = ['INFOPLIST_FILE', 'CODE_SIGN_ENTITLEMENTS'] as const;
 const APPLICATION_TYPES: ReadonlySet<string | undefined> = new Set(['application', 'com.apple.product-type.application']);
-const VIRTUAL_PREFIXES = ['<PRODUCTS>/', '<DEVELOPER>/', '<SDK>/', '<SOURCE_ROOT>/'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -181,7 +180,7 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
             const location = Match.value(node.path).pipe(
                 Match.when(Predicate.isUndefined, () => groupDir),
                 Match.when(String.startsWith('<PROJECT>/'), (held) => Xcconfig.locate(root, held.slice('<PROJECT>/'.length))),
-                Match.when((held) => VIRTUAL_PREFIXES.some((tag) => held.startsWith(tag)), Function.constUndefined),
+                Match.when(String.startsWith('<'), Function.constUndefined),
                 Match.when(isAbsolute, posix.normalize),
                 Match.orElse((held) => UndefinedOr.map(groupDir, (dir) => Xcconfig.locate(dir, held))),
             );
@@ -217,10 +216,13 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                 configurations,
                 Effect.fnUntraced(function* (configuration) {
                     const builtins: Record.ReadonlyRecord<string, string> = { SRCROOT: '.', PROJECT_DIR: '.', SOURCE_ROOT: '.', PROJECT_NAME: stemOf(path), TARGET_NAME: target.name, PRODUCT_NAME: target.name, CONFIGURATION: configuration };
-                    const settings = Xcconfig.evaluate([...projectBase.assignmentsFor(configuration), ...Xcconfig.assignments(project['build-settings']), ...targetBase.assignmentsFor(configuration), ...Xcconfig.assignments(target['build-settings'])], {
-                        conditions: { config: configuration, target: target.name },
-                        unstated: (name) => builtins[name],
-                    });
+                    const assignments = [...projectBase.assignmentsFor(configuration), ...Xcconfig.assignments(project['build-settings']), ...targetBase.assignmentsFor(configuration), ...Xcconfig.assignments(target['build-settings'])];
+                    const evaluate = (conditions?: Record.ReadonlyRecord<'sdk' | 'arch', string>) => Xcconfig.evaluate(assignments, { conditions: { config: configuration, target: target.name, ...conditions }, unstated: (name) => builtins[name] });
+                    const sdk = evaluate().setting('SDKROOT').pipe(
+                        Option.filter((stated) => stated !== '' && stated !== 'auto'),
+                        Option.getOrElse(() => 'macosx'),
+                    );
+                    const settings = evaluate({ sdk, arch: 'arm64' });
                     const placed = (texts: readonly string[]) => texts.flatMap((text) => Option.toArray(Option.map(settings.expand(text), (at) => Xcconfig.locate(root, at))));
                     const references = RESOLVED_SETTINGS.filter((setting) => settings.states(setting) && !Option.contains(settings.setting(setting), '')).map((setting): Reference => ({ owner, setting, path: Option.getOrUndefined(Option.map(settings.setting(setting), (at) => Xcconfig.locate(root, at))) }));
                     const fileLists = placed(scripted.flatMap(Struct.get('lists')));

@@ -13,9 +13,6 @@ import { SwiftPackage } from '#/swift-package';
 const decodeTag = Schema.decodeUnknownResult(Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString, published: Schema.DateTimeUtcFromString }));
 
 const Requirement = Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString });
-const Bound = Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString });
-const SourceControl = Schema.Struct({ identity: Schema.String, location: Schema.Struct({ remote: NxWorkspace.listOf(Schema.Struct({ urlString: Schema.String })) }), requirement: Schema.Struct({ range: NxWorkspace.listOf(Bound), exact: NxWorkspace.listOf(Schema.SemVerFromString) }) });
-const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Array(Schema.Struct({ sourceControl: NxWorkspace.listOf(SourceControl) })) })));
 
 interface Node {
     readonly identity: string;
@@ -36,7 +33,7 @@ const boundOf = ({ url, from }: { readonly url: string; readonly from: string })
 
 const admits =
     (version: SemVer.SemVer) =>
-    ({ lowerBound, upperBound }: typeof Bound.Type): boolean =>
+    ({ lowerBound, upperBound }: Record.ReadonlyRecord<'lowerBound' | 'upperBound', SemVer.SemVer>): boolean =>
         (!SemVer.isPrerelease(version) || ((SemVer.isPrerelease(lowerBound) || SemVer.isPrerelease(upperBound)) && (SemVer.isPrerelease(upperBound) || !version.pipe(SemVer.release, SemVer.equals(upperBound))))) &&
         (SemVer.equals(version, lowerBound) || (SemVer.isGreaterThanOrEqualTo(version, lowerBound) && SemVer.isLessThan(version, upperBound)));
 
@@ -71,17 +68,13 @@ const upgrade = executor(
             lookup: Effect.fnUntraced(function* (folder: string) {
                 const work = yield* fs.makeTempDirectoryScoped();
                 const graph = yield* runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), 'show-dependencies', '--format', 'json'], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => decodeGraph(stdout)));
-                const dump = ({ identity, path }: Node) =>
-                    run(['swift', 'package', '--package-path', path, '--scratch-path', join(work, identity), 'dump-package'], { cwd: root }).pipe(
-                        Effect.flatMap(({ stdout }) => decodeManifest(stdout)),
-                        Effect.map(({ dependencies }) => dependencies.flatMap(Struct.get('sourceControl'))),
-                    );
+                const remotes = ({ identity, path }: Node) => SwiftPackage.remoteDependencies(path, { cwd: root, scratch: join(work, identity) });
                 const [stated, dependents] = yield* Effect.all(
                     [
-                        dump(graph),
+                        remotes(graph),
                         Effect.forEach(
                             Array.dedupeWith(graph.dependencies.flatMap(descendants), (left, right) => left.identity === right.identity),
-                            (node) => Effect.map(dump(node), (held) => held.flatMap(({ identity, requirement: { range, exact } }) => [...range, ...exact.map((version) => ({ lowerBound: version, upperBound: version }))].map((bound) => ({ ...bound, identity, dependent: `${node.identity} ${node.version}` })))),
+                            (node) => Effect.map(remotes(node), (held) => held.flatMap(({ identity, requirement: { range, exact } }) => [...range, ...exact.map((version) => ({ lowerBound: version, upperBound: version }))].map((bound) => ({ ...bound, identity, dependent: `${node.identity} ${node.version}` })))),
                             { concurrency: 16 },
                         ),
                     ],

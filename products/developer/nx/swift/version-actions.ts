@@ -9,6 +9,7 @@ import { XcodeProject } from '#/xcode-project';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const VERSION_KEY = 'CFBundleShortVersionString';
+const SPARKLE = 'http://www.andymatuschak.org/xml-namespaces/sparkle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,7 +52,7 @@ const SwiftVersionActions = versionActions({
                     ),
                 );
                 const feedRoot = yield* body.pipe(
-                    Option.map((xml) => Effect.fromResult(Xml.parse(xml))),
+                    Option.map((xml) => Effect.fromResult(Xml.parse(xml, { namespaces: 'strict' }))),
                     Effect.transposeOption,
                 );
                 const versions = Option.toArray(feedRoot)
@@ -59,13 +60,7 @@ const SwiftVersionActions = versionActions({
                     .flatMap(Xml.children('item'))
                     .flatMap((item) => {
                         const enclosure = Xml.child(item, 'enclosure');
-                        const stated = ['shortVersionString', 'version'].flatMap((key) => [
-                            Xml.child(item, `sparkle:${key}`).pipe(
-                                Option.orElse(() => Xml.child(item, key)),
-                                Option.map(Xml.text),
-                            ),
-                            Option.flatMapNullishOr(enclosure, ({ attributes }) => attributes[`sparkle:${key}`]),
-                        ]);
+                        const stated = ['shortVersionString', 'version'].flatMap((name) => [Option.map(Xml.child(item, `{${SPARKLE}}${name}`), Xml.text), Option.flatMap(enclosure, (held) => Xml.attribute(held, SPARKLE, name))]);
                         return Option.toArray(Array.findFirst(Array.getSomes(stated).map(String.trim), String.isNonEmpty));
                     });
                 return (

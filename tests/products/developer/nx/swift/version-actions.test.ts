@@ -140,6 +140,11 @@ describe(SwiftVersionActions, () => {
             ),
             version: { currentVersion: '1.2.0', logText: `Sparkle appcast at ${FEED}` },
         },
+        {
+            case: 'the version of a feed binding the namespace of Sparkle to a prefix of its own',
+            response: new Response('<rss version="2.0" xmlns:update="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><enclosure url="https://example.com/app-1.3.0.dmg" update:shortVersionString="1.3.0" /></item></channel></rss>'),
+            version: { currentVersion: '1.3.0', logText: `Sparkle appcast at ${FEED}` },
+        },
         { case: 'no version from a feed answering 404', response: new Response(null, { status: 404 }), version: null },
     ])('reads $case', async ({ response, version }) => {
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
