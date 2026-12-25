@@ -103,6 +103,7 @@ describe('List', () => {
         { name: 'leaves a scrolled view where it is through a search that stays empty', steps: [Step.cases.Turned.make({ direction: 'down' }), Step.cases.Searched.make({ query: '' })] },
         { name: 'leaves a scrolled view where it is through a resize to the size it has', steps: [Step.cases.Resized.make({ height: 8 }), Step.cases.Turned.make({ direction: 'down' }), Step.cases.Resized.make({ height: 8 })] },
         { name: 'keeps its row through a reload after a search that starts with that row', steps: [Step.cases.Loaded.make({ from: 3, count: 16 }), Step.cases.Searched.make({ query: 'amber' }), Step.cases.Loaded.make({ from: 0, count: 4 })] },
+        { name: 'lights the row nearest the place its row had last, as a reload moved that row and the next dropped it', steps: [Step.cases.Loaded.make({ from: 10, count: 2 }), Step.cases.Loaded.make({ from: 4, count: 7 }), Step.cases.Loaded.make({ from: 0, count: 3 })] },
     ])('$name', followRow);
 
     it.live.prop('keeps its row lit and its rows filled while items, search and size change', { steps: Schema.Array(Step).check(Schema.isMaxLength(12)) }, followRow, { arbitrary: { runs: 40 } });

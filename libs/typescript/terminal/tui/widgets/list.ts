@@ -102,7 +102,7 @@ const TuiList = OpenTui.component({ name: 'List', props: Props, model: Model, me
     subscriptions: ({ props, model }) => {
         const { index, lit, rows } = shownBy(props, model);
         return [
-            Subscription.make('@rasm/tui/List/Highlighted', Option.match(lit, { onNone: () => null, onSome: Struct.get('id') }), () => Stream.succeed(Message.Highlighted())),
+            Subscription.make('@rasm/tui/List/Highlighted', Option.match(lit, { onNone: () => null, onSome: ({ id }) => [id, index] }), () => Stream.succeed(Message.Highlighted())),
             props.focused !== false &&
                 TuiKeymap.subscribe([
                     { on: 'down', message: Message.Moved({ by: 1 }) },
