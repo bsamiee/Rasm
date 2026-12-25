@@ -1,7 +1,7 @@
 {
     "name": "@rasm/macos-automation",
     "version": "0.1.0",
-    "description": "Node client and wire contract of a macOS automation server, with its application catalog, interface map, and plug-in interface descriptions",
+    "description": "Client and wire contract of a macOS automation server, with its application catalog, interface map, and plug-in interface descriptions",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -14,17 +14,21 @@
     "exports": {
         "./action": "./action.ts",
         "./application/catalog.node": "./application/catalog.node.ts",
-        "./application/event": "./application/event.ts",
         "./application/installation": "./application/installation.ts",
         "./application/instance": "./application/instance.ts",
+        "./application/instance-event": "./application/instance-event.ts",
         "./capture": "./capture.ts",
-        "./client.node": "./client.node.ts",
+        "./client": "./client.ts",
         "./errors": "./errors.ts",
         "./interface/description": "./interface/description.ts",
         "./interface/element": "./interface/element.ts",
         "./interface/map.node": "./interface/map.node.ts",
+        "./interface/observation": "./interface/observation.ts",
         "./interface/query": "./interface/query.ts",
+        "./interface/shortcut": "./interface/shortcut.ts",
+        "./interface/tree": "./interface/tree.ts",
         "./omit-default": "./omit-default.ts",
+        "./rpcs": "./rpcs.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

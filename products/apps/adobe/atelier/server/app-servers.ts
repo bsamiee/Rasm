@@ -2,7 +2,7 @@ import { Target } from '@rasm/automation-tools/target';
 import { readPreferences } from '@rasm/illustrator/preferences.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Upstream } from '@rasm/mcp/client/upstream';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { SearchError } from '@rasm/search/errors';

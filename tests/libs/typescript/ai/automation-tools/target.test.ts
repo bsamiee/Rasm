@@ -4,10 +4,10 @@ import { AutomationToolsError } from '@rasm/automation-tools/errors';
 import { Target } from '@rasm/automation-tools/target';
 import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { Event } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
+import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { ServerHandle, ServerHandleStore } from '@rasm/mcp/server';
 import { Deferred, Effect, Fiber, HashSet, Option, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
@@ -23,7 +23,7 @@ const application = (name: string, stated: Partial<typeof installation> = {}) =>
     ApplicationCatalog.Application.make({ url: new URL(`file:///Applications/${name}.app/`), identifier: `test.${name.toLowerCase()}`, name, product: name, channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular', ...stated });
 const runs = ({ identifier, name, url }: typeof installation, id: string, shown: Pick<typeof Instance.State.cases.running.Type, 'windows' | 'statusItems'>) =>
     Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make(id), identifier, name, url, state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, ...shown }) }));
-const conditioned = ({ session, pressure }: { readonly session: typeof Event.Session.Type; readonly pressure: Host['Service']['pressure'] }, troubled = false) =>
+const conditioned = ({ session, pressure }: { readonly session: typeof AutomationRpcs.Session.Type; readonly pressure: Host['Service']['pressure'] }, troubled = false) =>
     Effect.flatMap(Effect.all([AutomationClient, Host]), ([client, host]) => Target.condition([instance.instance], troubled).pipe(Effect.provideService(AutomationClient, { ...client, session: Effect.succeedSome(session) }), Effect.provideService(Host, { ...host, pressure })));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -45,7 +45,7 @@ it.effect.each([
     { state: 'is not running', listed: [], status: 'not running' },
     {
         state: 'failed',
-        listed: [Instance.make({ instance: instance.instance, identifier: installation.identifier, name: installation.name, url: installation.url, state: Instance.State.cases.failed.make({ failure: AutomationError.of({ _tag: 'Undelivered' }, 'launch') }), listeningPorts: Result.succeed([]) })],
+        listed: [Instance.make({ instance: instance.instance, identifier: installation.identifier, name: installation.name, url: installation.url, state: Instance.State.cases.failed.make({ failure: AutomationError.of({ _tag: 'undelivered' }, 'launch') }), listeningPorts: Result.succeed([]) })],
         status: 'launch undelivered',
     },
 ])('refuses a target that $state, stating $status', ({ listed, status }) =>
@@ -62,7 +62,7 @@ it.effect.each([
 it.effect('keeps the earlier target where watching its replacement fails', () =>
     Effect.gen(function* () {
         const replacement = Instance.fields.instance.make('321@654');
-        const refused = AutomationError.of({ _tag: 'NotOpen' }, 'replacement');
+        const refused = AutomationError.of({ _tag: 'notOpen' }, 'replacement');
         const { run } = yield* open({ client: { watch: ({ instance: given }) => (given === replacement ? refused : Effect.succeed(instance)) } });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         const { value } = yield* run(Effect.flip(Target.set({ row: installation, instance: replacement })));
@@ -162,14 +162,14 @@ it.effect('clears a restored target whose process is gone, and reports it gone',
 it.effect('states no condition while the target responds and the session is ordinary', () =>
     Effect.gen(function* () {
         const { run } = yield* open();
-        const { value } = yield* run(conditioned({ session: Event.Session.make({}), pressure: Effect.die(new Error('unexpected pressure read')) }));
+        const { value } = yield* run(conditioned({ session: AutomationRpcs.Session.make({}), pressure: Effect.die(new Error('unexpected pressure read')) }));
         assert.deepStrictEqual(value, {});
     }),
 );
 
 it.effect('states what departs from an ordinary session', () =>
     Effect.gen(function* () {
-        const session = Event.Session.make({ locked: true });
+        const session = AutomationRpcs.Session.make({ locked: true });
         const { run } = yield* open();
         const { value } = yield* run(conditioned({ session, pressure: Effect.die(new Error('unexpected pressure read')) }));
         assert.deepStrictEqual(value, { session });
@@ -184,7 +184,7 @@ it.effect.each([
         const pressure = { memory: { pressure: 'DISPATCH_MEMORYPRESSURE_WARN', freePercentage: 18 }, thermal: 'kOSThermalPressureLevelHeavy', advisory: { user: 'kIOSystemLoadAdvisoryLevelBad' }, lowPowerMode: true } as const;
         const { run, running } = yield* open();
         yield* SubscriptionRef.set(running, [Instance.Watched.make(Struct.assign(instance, { state: Instance.State.cases.running.make({ active: true, status, windows: [window] }) }))]);
-        const { value } = yield* run(conditioned({ session: Event.Session.make({}), pressure: Effect.succeed(pressure) }, troubled));
+        const { value } = yield* run(conditioned({ session: AutomationRpcs.Session.make({}), pressure: Effect.succeed(pressure) }, troubled));
         assert.deepStrictEqual(value, { pressure: Result.succeed(pressure) });
     }),
 );

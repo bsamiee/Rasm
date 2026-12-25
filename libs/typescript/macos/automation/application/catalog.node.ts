@@ -5,7 +5,7 @@ import { Query } from '@rasm/search/query';
 import { Array, Cause, Context, Effect, Equivalence, Function, HashMap, HashSet, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
 import { Installation } from '#/application/installation';
 import type { Instance } from '#/application/instance';
-import { AutomationClient } from '#/client.node';
+import { AutomationClient } from '#/client';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

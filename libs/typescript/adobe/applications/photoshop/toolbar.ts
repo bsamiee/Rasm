@@ -1,4 +1,4 @@
-import type { PointerInput } from '@rasm/macos-automation/action';
+import type { Action } from '@rasm/macos-automation/action';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
@@ -20,7 +20,7 @@ interface Drawing {
 }
 interface Route {
     readonly member: string;
-    readonly carries: PointerInput['modifiers'];
+    readonly carries: (typeof Action.Gesture.Type)['modifiers'];
     readonly draw: (drawing: Drawing) => Effect.Effect<unknown, ObjectModelError>;
 }
 
@@ -163,7 +163,7 @@ const toolbar = {
                 }),
             ),
         ),
-        apply: Effect.fnUntraced(function* ({ pointer, path = [], modifiers, hold, every, jitter }: PointerInput) {
+        apply: Effect.fnUntraced(function* ({ pointer, path = [], modifiers, hold, every, jitter }: typeof Action.Gesture.Type) {
             const [{ classId, title }, document] = yield* Effect.all([Photoshop.activeTool, Effect.fromOption(Option.fromNullishOr(app.activeDocument), ObjectModelError.unavailable('active document'))]);
             const { member, carries, draw } = yield* Effect.fromOption(Record.get(routes, classId), () => SearchError.of({ subject: 'tool Photoshop draws through a member', query: Option.some(classId), candidates: Record.keys(routes) }));
             const samples = Array.prepend(path, pointer);

@@ -1,5 +1,5 @@
 import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import type { ServerHandle } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';

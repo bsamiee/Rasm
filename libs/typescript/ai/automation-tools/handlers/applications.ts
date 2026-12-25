@@ -1,7 +1,7 @@
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
@@ -99,7 +99,7 @@ const Applications = {
                         const elsewhere = Option.flatMap(found, ({ foreign }) => Array.head(foreign));
                         return Option.match(chosen, {
                             onNone: () => McpSchema.InvalidParams.make({ message: 'application required, no opened application running' }),
-                            onSome: ({ name }) => AutomationError.of({ _tag: 'NotOpen' }, name, { values: Option.match(elsewhere, { onNone: () => ['not running'], onSome: ({ url }) => [`runs from ${url.href}, not opened by you`] }) }),
+                            onSome: ({ name }) => AutomationError.of({ _tag: 'notOpen' }, name, { values: Option.match(elsewhere, { onNone: () => ['not running'], onSome: ({ url }) => [`runs from ${url.href}, not opened by you`] }) }),
                         });
                     },
                     onNonEmpty: Effect.fnUntraced(function* (closing) {

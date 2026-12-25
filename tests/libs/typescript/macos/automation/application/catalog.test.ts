@@ -2,14 +2,15 @@ import { assert, describe, it } from '@effect/vitest';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
+import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Array, Cause, Effect, HashSet, Layer, Logger, Option, Queue, Record, References, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { RpcGroup, RpcTest } from 'effect/rpc';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const lookupRpcs = RpcGroup.make(...Array.filter(AutomationClient.Rpcs.requests.values(), (rpc) => rpc._tag === 'installations' || rpc._tag === 'installation'));
+const lookupRpcs = RpcGroup.make(...Array.filter(AutomationRpcs.requests.values(), (rpc) => rpc._tag === 'installations' || rpc._tag === 'installation'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -38,7 +39,7 @@ const catalogService = Effect.fnUntraced(function* <E extends Error = never>(
                 installation: ({ url }) =>
                     Effect.fromOption(
                         Array.findFirst(additional, (row) => row.url.href === url.href),
-                        () => AutomationError.of({ _tag: 'Absent' }, url.href),
+                        () => AutomationError.of({ _tag: 'absent' }, url.href),
                     ),
             }),
         ),
@@ -237,9 +238,9 @@ describe(ApplicationCatalog, () => {
     it.effect(
         'logs each unreadable bundle once across listings',
         Effect.fnUntraced(function* () {
-            const first = AutomationError.of({ _tag: 'Absent' }, 'broken-a');
-            const repeated = AutomationError.of({ _tag: 'Absent' }, 'broken-a');
-            const second = AutomationError.of({ _tag: 'Absent' }, 'broken-b');
+            const first = AutomationError.of({ _tag: 'absent' }, 'broken-a');
+            const repeated = AutomationError.of({ _tag: 'absent' }, 'broken-a');
+            const second = AutomationError.of({ _tag: 'absent' }, 'broken-b');
             const { offered, logs } = yield* catalogService(listing([editor], [first]));
 
             assert.deepStrictEqual(warning(yield* Queue.take(logs)), { severity: 'Warn', message: ['application bundle left out of listing'], failure: Option.some('broken-a absent') });

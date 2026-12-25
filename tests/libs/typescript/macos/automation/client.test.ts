@@ -1,10 +1,10 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertInstanceOf, assertUndefined } from '@effect/vitest/utils';
-import { Event } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { Array, type Cause, Context, DateTime, Deferred, Effect, Fiber, Layer, Logger, Option, Path, Queue, Ref, References, Schema, Sink, Stream, Struct, SubscriptionRef } from 'effect';
+import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
+import { Array, type Cause, DateTime, Deferred, Effect, Fiber, Logger, Option, Queue, Ref, References, Schema, Sink, Stream, Struct, SubscriptionRef } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { RpcSchema, RpcSerialization } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
@@ -79,9 +79,8 @@ const openClient = Effect.gen(function* () {
             Effect.map(Struct.get('handle')),
         ),
     );
-    const { layer, ended } = yield* AutomationClient.fromBundle('/Applications/Automation.app/Contents/MacOS/automation-server', Option.none()).pipe(Effect.provide(Path.layer));
-    const built = Layer.build(layer.pipe(Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)))).pipe(
-        Effect.map(Context.get(AutomationClient)),
+    const built = AutomationClient.make('/Applications/Automation.app/Contents/MacOS/automation-server').pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(References.MinimumLogLevel, 'Warn'),
         Effect.provideService(Logger.CurrentLoggers, new Set([Logger.make((entry) => Queue.offerUnsafe(logs, entry))])),
     );
@@ -89,7 +88,7 @@ const openClient = Effect.gen(function* () {
     const peer = yield* Queue.take(peers);
     const subscription = yield* peer.take;
     assert.strictEqual(subscription.tag, 'subscribe');
-    return { started, ended, peer, subscription: subscription.id, peers, log: Queue.take(logs) };
+    return { started, peer, subscription: subscription.id, peers, log: Queue.take(logs) };
 });
 
 const connectedClient = Effect.gen(function* () {
@@ -112,14 +111,14 @@ const launched = Effect.fnUntraced(function* (...events: readonly Schema.Json[])
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('AutomationClient.Rpcs', () => {
+describe('AutomationRpcs', () => {
     const responses = messages.responses.map(({ method, result }) => {
-        const { successSchema } = Option.getOrThrow(Option.fromUndefinedOr(AutomationClient.Rpcs.requests.get(method)));
+        const { successSchema } = Option.getOrThrow(Option.fromUndefinedOr(AutomationRpcs.requests.get(method)));
         return { method, result, schema: RpcSchema.isStreamSchema(successSchema) ? successSchema.success : successSchema };
     });
 
     it.each(messages.requests)('writes a $method request as the server reads it', ({ method, params }) => {
-        const rpc = AutomationClient.Rpcs.requests.get(method);
+        const rpc = AutomationRpcs.requests.get(method);
         assertDefined(rpc);
         assert.deepStrictEqual<unknown>(rewritten(rpc.payloadSchema, params), params);
     });
@@ -129,7 +128,7 @@ describe('AutomationClient.Rpcs', () => {
     });
 
     it.each(messages.pushes)('reads every field of a pushed $_tag event', (event) => {
-        assert.deepStrictEqual<unknown>(rewritten(Event, event), event);
+        assert.deepStrictEqual<unknown>(rewritten(AutomationRpcs.Event, event), event);
     });
 
     it.each(messages.failures)('reads every field of the failure "$message"', (failure) => {
@@ -232,8 +231,8 @@ describe('AutomationClient subscription', () => {
     it.effect(
         'ends once a restarted server exits before answering',
         Effect.fnUntraced(function* () {
-            const { peer, peers, ended } = yield* connectedClient;
-            const watching = yield* ended.pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+            const { peer, peers, client } = yield* connectedClient;
+            const watching = yield* client.ended.pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
             yield* peer.close;
             yield* TestClock.adjust('5 seconds');
             const next = yield* Queue.take(peers);
@@ -241,7 +240,7 @@ describe('AutomationClient subscription', () => {
             yield* next.close;
             const failure = yield* Fiber.join(watching);
             assertInstanceOf(failure, AutomationError);
-            assert.deepStrictEqual({ reason: failure.reason, message: failure.message }, { reason: { _tag: 'Ended' }, message: 'automation-server ended' });
+            assert.deepStrictEqual({ reason: failure.reason, message: failure.message }, { reason: { _tag: 'ended' }, message: '/Applications/Automation.app/Contents/MacOS/automation-server ended' });
         }),
     );
 });
@@ -293,7 +292,7 @@ describe('AutomationClient.launch', () => {
             const { result, notified } = yield* launched(...events);
             const failure = yield* result.pipe(Effect.fromResult, Effect.flip);
             assertInstanceOf(failure, AutomationError);
-            assert.deepStrictEqual<unknown>(yield* Schema.encodeEffect(Schema.toCodecJson(AutomationError.Stated))(failure), expected);
+            assert.deepStrictEqual<unknown>(yield* Schema.encodeEffect(Schema.toCodecJson(AutomationError.Json))(failure), expected);
             assert.deepStrictEqual(notified, []);
         }),
     );

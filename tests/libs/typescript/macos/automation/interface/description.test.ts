@@ -1,9 +1,9 @@
 import { assert, describe, it, vi } from '@effect/vitest';
 import { assertDefined, assertInstanceOf, assertSome } from '@effect/vitest/utils';
-import type { PointerInput } from '@rasm/macos-automation/action';
+import type { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { ElementPointer, InterfaceTree } from '@rasm/macos-automation/interface/element';
+import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { SearchError } from '@rasm/search/errors';
 import { Array, Cause, Effect, Formatter, HashMap, Option, Order, Ref, Result, Schema, Stream, Struct } from 'effect';
 import { RpcTest } from 'effect/rpc';
@@ -220,7 +220,7 @@ describe('InterfaceDescription.compose', () => {
                     [20, 17],
                 ],
             } as const;
-            const nativePointer = ElementPointer.make({ tool: 'Selection', shortcut: { key: 'v', modifiers: ['shift'] }, help: 'Choose shapes', holding: HOLDING, ...native });
+            const nativePointer = InterfaceTree.Pointer.make({ tool: 'Selection', shortcut: { key: 'v', modifiers: ['shift'] }, help: 'Choose shapes', holding: HOLDING, ...native });
             const { model } = yield* InterfaceDescription.compose(InterfaceTree.make({ sequence: 8, pointer: nativePointer }), InterfaceDescription.make({ containers: [], pointer }), () => Effect.succeed([]));
             assert.deepStrictEqual(model.pointer, { ...expected, ...native });
         }),
@@ -360,7 +360,7 @@ describe('InterfaceDescription.fromToolbar', () => {
                 [10, 20],
                 [100, 60],
             ] as const;
-            const apply = vi.fn<(input: PointerInput) => Effect.Effect<{ readonly member: string; readonly approximated: readonly ['pressure'] }>>(() => Effect.succeed({ member: 'draw', approximated: ['pressure'] }));
+            const apply = vi.fn<(input: typeof Action.Gesture.Type) => Effect.Effect<{ readonly member: string; readonly approximated: readonly ['pressure'] }>>(() => Effect.succeed({ member: 'draw', approximated: ['pressure'] }));
             const source = InterfaceDescription.fromToolbar({ current: Effect.succeed(TOOLS[0]), select: () => Effect.void, canvas: { view: Effect.succeedSome({ frame, transform: [2, -1, 3, 4, 7, -9] }), apply } });
             assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls[1], { locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame });
             const route = yield* source.operate({
@@ -587,7 +587,7 @@ describe('InterfaceDescription.serve', () => {
         Effect.fnUntraced(function* () {
             const client = yield* RpcTest.makeClient(InterfaceDescription.Rpcs).pipe(Effect.provide(served.handlers));
             const failure = yield* Effect.flip(client.describe({}));
-            assertInstanceOf(failure, AutomationError.ForeignError);
+            assertInstanceOf(failure, AutomationError);
             assert.strictEqual(failure.message, 'server offline');
             assert.deepStrictEqual(yield* client.operate({ _tag: 'press', locator: PEN }), { _tag: 'source', member: 'draw', approximated: [] });
         }),

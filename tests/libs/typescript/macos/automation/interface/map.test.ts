@@ -3,21 +3,23 @@ import { assert, describe, it, layer } from '@effect/vitest';
 import { assertDefined } from '@effect/vitest/utils';
 import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
-import { Event } from '@rasm/macos-automation/application/event';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { ElementObservation, type ElementPointer, type ElementShortcut } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap, InterfaceMapEntry } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceObservation } from '@rasm/macos-automation/interface/observation';
+import type { Shortcut } from '@rasm/macos-automation/interface/shortcut';
+import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
+import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Array, DateTime, Deferred, Effect, FileSystem, Formatter, Layer, Option, Path, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { TestConsole } from 'effect/testing';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeObservation = Schema.decodeSync(ElementObservation);
+const decodeObservation = Schema.decodeSync(InterfaceObservation);
 const optionFacts = ({ containers }: InterfaceDescription) => Array.flatMap(containers, ({ controls }) => Array.flatMap(controls, ({ options = [] }) => Array.map(options, (option) => Struct.omit(option, ['locator']))));
 const storedReads = Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT locator, body ->> '$.container.stats.last' AS last FROM containers ORDER BY locator`);
 
@@ -47,10 +49,10 @@ const RECTANGLE: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOO
 const PEN: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'PEN_TOOL'] as const);
 const DOCUMENT = '[{"key":{"document":{"type":"example.synthetic.document"}},"role":"AXWindow"}]';
 const instant = (minute: number) => DateTime.formatIso(DateTime.makeUnsafe(START + minute * 60_000));
-const observation = ({ at = 0, opened = at, ...patch }: Omit<Partial<typeof ElementObservation.Encoded>, 'opened' | 'at'> & { readonly at?: number; readonly opened?: number } = {}) =>
+const observation = ({ at = 0, opened = at, ...patch }: Omit<Partial<typeof InterfaceObservation.Encoded>, 'opened' | 'at'> & { readonly at?: number; readonly opened?: number } = {}) =>
     decodeObservation({ container: DOCUMENT, kind: 'window', build: BUILDS[0], opened: instant(opened), at: instant(at), documents: [], conditions: [], controls: {}, layout: {}, values: {}, ...patch });
-const observedMap = (reads: readonly ElementObservation[], initial = InterfaceMap.empty) => reads.reduce((map, read) => map.observe(read, OWNER)[1], initial);
-const customPointer = (tool: string, digest: string): ElementPointer => ({ tool, cursor: { _tag: 'custom', digest, hotSpot: [2, 3], size: [12, 16] } });
+const observedMap = (reads: readonly InterfaceObservation[], initial = InterfaceMap.empty) => reads.reduce((map, read) => map.observe(read, OWNER)[1], initial);
+const customPointer = (tool: string, digest: string): typeof InterfaceTree.Pointer.Type => ({ tool, cursor: { _tag: 'custom', digest, hotSpot: [2, 3], size: [12, 16] } });
 const storageLayer = Effect.map(Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path]), ([folder, path]) => Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') })));
 
 const newDocument = [
@@ -80,7 +82,7 @@ const newDocument = [
     }),
 ] as const;
 
-const toolbarDescription = (current: string, [rectangle, pen]: readonly [{ readonly label: string; readonly shortcut?: ElementShortcut; readonly help?: string }, { readonly label: string; readonly shortcut?: ElementShortcut; readonly help?: string }]) =>
+const toolbarDescription = (current: string, [rectangle, pen]: readonly [{ readonly label: string; readonly shortcut?: Shortcut; readonly help?: string }, { readonly label: string; readonly shortcut?: Shortcut; readonly help?: string }]) =>
     InterfaceDescription.make({
         containers: [
             {
@@ -406,19 +408,19 @@ describe(InterfaceMap, () => {
                 proof: 'change',
                 route: { _tag: 'window', number: 7 },
                 tried: [
-                    { route: 'accessibility', failure: AutomationError.of({ _tag: 'Reported', code: 'readBack' }, 'value') },
-                    { route: 'focused', failure: AutomationError.of({ _tag: 'Reported', code: 'readBack' }, 'value') },
+                    { route: 'accessibility', failure: AutomationError.of({ _tag: 'reported', code: 'readBack' }, 'value') },
+                    { route: 'focused', failure: AutomationError.of({ _tag: 'reported', code: 'readBack' }, 'value') },
                 ],
                 popUps: [],
                 disturbed: [],
             }),
         });
-        const failed = passed.prove({ at, from: 'window', outcome: Result.fail(AutomationError.of({ _tag: 'Reported', code: 'readBack' }, 'every route from window failed read-back')) });
+        const failed = passed.prove({ at, from: 'window', outcome: Result.fail(AutomationError.of({ _tag: 'reported', code: 'readBack' }, 'every route from window failed read-back')) });
         const [, dialog] = newDocument;
         const [, rebuilt] = passed.observe(Struct.assign(dialog, { build: Option.some(BUILDS[1]), opened: DateTime.add(dialog.at, { minutes: 5 }), at: DateTime.add(dialog.at, { minutes: 5 }) }), OWNER);
         assert.deepStrictEqual({ unread: read.route(at), passed: passed.route(at), failed: failed.route(at), rebuilt: rebuilt.route(at) }, { unread: Option.none(), passed: Option.some('window'), failed: Option.none(), rebuilt: Option.none() });
         assert.deepStrictEqual({ passed: failedRoutes(passed), failed: failedRoutes(failed) }, { passed: ['accessibility', 'focused'], failed: ['accessibility', 'focused', 'window'] });
-        assert.strictEqual(passed.prove({ at: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(AutomationError.of({ _tag: 'Absent' }, 'gone')) }), passed);
+        assert.strictEqual(passed.prove({ at: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(AutomationError.of({ _tag: 'absent' }, 'gone')) }), passed);
     });
 
     it('remembers where a write started when only the focused route passed', () => {
@@ -623,7 +625,7 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMap storage', (suite)
             );
             const installed = yield* SubscriptionRef.make<typeof Installation.Listing.Type>({ installations: [], unreadable: [] });
             const delivered = yield* Deferred.make<void>();
-            const observations = Stream.make(Event.cases.observed.make({ instance: firstId, identifier: BUNDLE, language: 'en', observation: observed }), Event.cases.observed.make({ instance: firstId, language: 'en', observation: observation({ container: 'unidentified' }) })).pipe(
+            const observations = Stream.make(AutomationRpcs.Event.cases.observed.make({ instance: firstId, identifier: BUNDLE, language: 'en', observation: observed }), AutomationRpcs.Event.cases.observed.make({ instance: firstId, language: 'en', observation: observation({ container: 'unidentified' }) })).pipe(
                 Stream.onEnd(Deferred.succeed(delivered, undefined)),
             );
 

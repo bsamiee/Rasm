@@ -5,10 +5,11 @@ import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
 import { Act } from '@rasm/automation-tools/handlers/act';
 import { Inspect } from '@rasm/automation-tools/handlers/inspect';
 import { Target } from '@rasm/automation-tools/target';
-import { StepOutcome } from '@rasm/macos-automation/action';
+import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { ServerHandle } from '@rasm/mcp/server';
 import { Array, Effect, Function, HashMap, Match, Option, Predicate, Ref, Result } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
@@ -29,7 +30,7 @@ const gallery = index([container(1, 'main', { title: 'Canvas', children: [contro
 
 it.effect.each(['Inspect', 'Act refresh'] as const)('%s reads only the known container', (operation) =>
     Effect.gen(function* () {
-        const scopes = yield* Ref.make<readonly (typeof Element.ReadScope.Type)[]>([]);
+        const scopes = yield* Ref.make<readonly (typeof InterfaceTree.Scope.Type)[]>([]);
         const main = container(1, 'main', { title: 'Inbox', children: [] });
         const subject = control(3, 'subject', { text: 'Subject', kind: 'text' });
         const draft = container(2, 'draft', { title: 'New Message', children: [subject] });
@@ -44,7 +45,7 @@ it.effect.each(['Inspect', 'Act refresh'] as const)('%s reads only the known con
                         ),
                     ),
                 ),
-            client: { act: () => Effect.succeed({ outcomes: [Result.succeed(StepOutcome.make({ proof: 'value' }))], state: instance.state, released: [] }) },
+            client: { act: () => Effect.succeed({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'value' }))], state: instance.state, released: [] }) },
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         yield* run(InterfaceIndex.read(target));
@@ -122,7 +123,7 @@ it.effect('rejects a circular remembered opener chain with no live starting poin
         const wanted = yield* resolved(held, 'Open A');
         const refused = yield* InterfaceIndex.open(held, wanted).pipe(Effect.fromResult, Effect.flip);
         assertInstanceOf(refused, AutomationError);
-        assert.strictEqual(refused.reason._tag, 'NotOpen');
+        assert.strictEqual(refused.reason._tag, 'notOpen');
     }),
 );
 
@@ -179,7 +180,7 @@ it.effect('keeps a container a close older than its read names, and refuses its 
         assert.deepStrictEqual(InterfaceIndex.list(closed), []);
         const refused = yield* Effect.flip(resolved(closed, 2));
         assertInstanceOf(refused, AutomationError);
-        assert.deepStrictEqual([refused.reason._tag, refused.values], ['NotOpen', ['window Canvas 1', 'closed', '2026-01-01']]);
+        assert.deepStrictEqual([refused.reason._tag, refused.values], ['notOpen', ['window Canvas 1', 'closed', '2026-01-01']]);
     }),
 );
 
@@ -226,7 +227,7 @@ it.effect('fills incomplete collections with at most 200 rows and skips already-
     Effect.gen(function* () {
         const collection = control(10, 'layers', { text: 'Layers', kind: 'collection', total: 245, children: [control(11, 'one', { text: 'One', kind: 'row' })] });
         const page = container(1, 'main', { title: 'Canvas', children: [control(10, 'layers', { text: 'Layers', kind: 'collection', total: 245, children: [control(11, 'one', { text: 'One', kind: 'row' }), control(12, 'two', { text: 'Two', kind: 'row' })] })] });
-        const requested = yield* Ref.make<readonly (typeof Element.ReadScope.Type)[]>([]);
+        const requested = yield* Ref.make<readonly (typeof InterfaceTree.Scope.Type)[]>([]);
         const { run } = yield* open({
             read: (scope) =>
                 Ref.update(requested, (held) => [...held, scope]).pipe(

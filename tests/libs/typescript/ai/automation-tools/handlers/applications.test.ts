@@ -184,7 +184,7 @@ it.effect('refuses to close a copy of the application run from another place, na
         yield* SubscriptionRef.set(running, [Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('555@1'), url: new URL('file:///Volumes/Other/Sketchbook.app/') }))]);
         const { value } = yield* run(Effect.flip(Applications.run({ action: 'close', application: 'Sketchbook' })));
         assertInstanceOf(value, AutomationError);
-        assert.strictEqual(value.reason._tag, 'NotOpen');
+        assert.strictEqual(value.reason._tag, 'notOpen');
         assert.deepStrictEqual(value.values, ['runs from file:///Volumes/Other/Sketchbook.app/, not opened by you']);
     }),
 );
@@ -299,7 +299,7 @@ it.effect.each([
 ])('reports an unreadable dictionary as $unread of an application that $described', ({ scriptable, unread }) =>
     Effect.gen(function* () {
         const row = ApplicationCatalog.Application.make({ ...gallery, scriptable });
-        const { run } = yield* open({ catalog: { find: () => Effect.succeed(row) }, client: { dictionary: () => AutomationError.of({ _tag: 'Absent' }, 'dictionary') } });
+        const { run } = yield* open({ catalog: { find: () => Effect.succeed(row) }, client: { dictionary: () => AutomationError.of({ _tag: 'absent' }, 'dictionary') } });
         const { value } = yield* run(Applications.run({ application: 'Gallery' }));
         assert('installation' in value);
         assert.deepStrictEqual(value.unread.map(Struct.get('message')), unread);

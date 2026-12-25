@@ -6,12 +6,12 @@ import { Notifications } from '@rasm/darwin/notifications';
 import { Processes } from '@rasm/darwin/processes';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import type { ServerHandle } from '@rasm/mcp/server';
-import { Array, Context, Duration, Effect, type FileSystem, Layer, Option, type Path, type PlatformError } from 'effect';
+import { Array, Context, Deferred, Duration, Effect, type FileSystem, Layer, Option, type Path, type PlatformError, Record, Struct } from 'effect';
 import { type McpServer, type Tool, Toolkit } from 'effect/ai';
 import type { Command } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
@@ -84,8 +84,8 @@ const AutomationTools = {
     }) =>
         Launchd.use(({ identifier, version, executable, address, descriptors, exitTimeout, preferences }) => {
             const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
-            return AutomationClient.fromBundle(executable, exitWindow).pipe(
-                Effect.flatMap((client) =>
+            return Deferred.make<AutomationClient['Service']>().pipe(
+                Effect.flatMap((connected) =>
                     Cli.serve({
                         manifest: { description, version, identifier },
                         instructions,
@@ -94,8 +94,15 @@ const AutomationTools = {
                         descriptors,
                         gracefulShutdownTimeout: exitWindow,
                         provider: preferences,
-                        app: app({ identifier }).pipe(Layer.provideMerge(client.layer)),
-                        ending: client.ended,
+                        app: app({ identifier }).pipe(
+                            Layer.provideMerge(
+                                AutomationClient.make(executable, Record.getSomes({ forceKillAfter: exitWindow })).pipe(
+                                    Effect.tap((client) => Deferred.succeed(connected, client)),
+                                    Layer.effect(AutomationClient),
+                                ),
+                            ),
+                        ),
+                        ending: Effect.flatMap(Deferred.await(connected), Struct.get('ended')),
                     }),
                 ),
             );

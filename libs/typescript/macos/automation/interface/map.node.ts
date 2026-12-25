@@ -6,11 +6,13 @@ import type { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
 import { Array, Context, Data, DateTime, Duration, Effect, Equal, Filter, Function, HashMap, Layer, Number, Optic, Option, Order, Predicate, RcMap, Record, Result, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Stream, String, Struct, SubscriptionRef, SynchronizedRef } from 'effect';
 import { SqlClient } from 'effect/sql';
-import { Action, type ActionOutcome, StepOutcome } from '#/action';
+import { Action } from '#/action';
 import { Instance } from '#/application/instance';
-import { AutomationClient } from '#/client.node';
+import { AutomationClient } from '#/client';
 import { InterfaceDescription } from '#/interface/description';
-import { Element, ElementObservation, type ElementPointer } from '#/interface/element';
+import { Element } from '#/interface/element';
+import { InterfaceObservation } from '#/interface/observation';
+import type { InterfaceTree } from '#/interface/tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -23,8 +25,10 @@ const WORD_CHAR = /[\p{L}\p{M}\p{N}]/v;
 type Watched = Pick<typeof Instance.Watched.Type, 'instance' | 'identifier' | 'language'>;
 type Storage = Effect.Services<ReturnType<typeof InterfaceMap.read>> | typeof Engine.Writes.Identifier;
 
-const Floor = Action.Route.Kind.pick(['accessibility', 'window']);
-const Remembered = ElementObservation.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt', 'menuBar', 'statusItem', 'menu']);
+const Condition = InterfaceObservation.fields.conditions.value;
+const Opener = InterfaceObservation.fields.opener.from.schema;
+const Floor = Action.RouteKind.pick(['accessibility', 'window']);
+const Remembered = InterfaceObservation.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt', 'menuBar', 'statusItem', 'menu']);
 class InterfaceMapStats extends Schema.Opaque<InterfaceMapStats>()(
     Schema.Struct({
         seen: Schema.Natural,
@@ -42,15 +46,15 @@ const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
     Schema.Struct({
         container: Schema.Struct({
             kind: Remembered,
-            ...Struct.pick(ElementObservation.fields, ['title', 'modal', 'layer', 'size', 'default', 'cancel', 'close']),
-            openers: Schema.Array(Schema.Struct({ ...Element.Opener.fields, stats: InterfaceMapStats })),
+            ...Struct.pick(InterfaceObservation.fields, ['title', 'modal', 'layer', 'size', 'default', 'cancel', 'close']),
+            openers: Schema.Array(Schema.Struct({ ...Opener.fields, stats: InterfaceMapStats })),
             stats: InterfaceMapStats,
             scopes: Schema.Array(Schema.Struct({ at: InterfaceMapStats.fields.last, atoms })),
         }),
         controls: Schema.Record(
             Element.Locator,
             Schema.Struct({
-                ...Struct.omit(Element.ControlDescriptor.fields, ['options']),
+                ...Struct.omit(InterfaceObservation.fields.controls.value.fields, ['options']),
                 options: Schema.OptionFromOptionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Struct({ count: Schema.Natural })])),
                 frame: Schema.OptionFromOptionalKey(Element.Frame),
                 value: Schema.OptionFromOptionalKey(Element.Value),
@@ -60,14 +64,14 @@ const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
                 route: Schema.OptionFromOptionalKey(
                     Schema.Struct({
                         build: Schema.OptionFromOptionalKey(Schema.String),
-                        passed: Schema.optionalKey(Action.Route.Kind).pipe(Schema.decodeTo(Schema.Option(Floor), SchemaTransformation.transformOptional({ decode: (held) => held.pipe(Option.filter(isFloor), Option.some), encode: Option.flatten }))),
-                        failed: Schema.Array(Action.Route.Kind),
+                        passed: Schema.optionalKey(Action.RouteKind).pipe(Schema.decodeTo(Schema.Option(Floor), SchemaTransformation.transformOptional({ decode: (held) => held.pipe(Option.filter(isFloor), Option.some), encode: Option.flatten }))),
+                        failed: Schema.Array(Action.RouteKind),
                     }),
                 ),
             }),
         ),
     });
-class InterfaceMapEntry extends Schema.Opaque<InterfaceMapEntry>()(Element.Condition.pipe(Schema.Array, entry)) {}
+class InterfaceMapEntry extends Schema.Opaque<InterfaceMapEntry>()(Condition.pipe(Schema.Array, entry)) {}
 class InterfaceMapApplication extends Schema.Opaque<InterfaceMapApplication>()(
     Schema.Struct({
         builds: Schema.Array(Schema.String),
@@ -75,7 +79,7 @@ class InterfaceMapApplication extends Schema.Opaque<InterfaceMapApplication>()(
         cursors: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Natural))).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
 ) {}
-const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ...Schema.Natural.pipe(Schema.Array, entry).fields }).pipe(
+const Interned = Schema.Struct({ conditions: Schema.Array(Condition), ...Schema.Natural.pipe(Schema.Array, entry).fields }).pipe(
     Schema.decodeTo(Schema.toType(InterfaceMapEntry), {
         decode: SchemaGetter.transformEffect((interned, options) => {
             const { conditions, container, controls } = interned;
@@ -91,7 +95,7 @@ const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ..
         encode: SchemaGetter.transform(({ container, controls }) => {
             const conditions = Array.dedupe([...container.scopes.flatMap(Struct.get('atoms')), ...Record.values(controls).flatMap(({ presence }) => Option.toArray(presence).flatMap(({ present, absent }) => [...present, ...absent]))]);
             const positions = HashMap.fromIterable(conditions.map((atom, at) => [atom, at] as const));
-            const place = Array.map((atom: typeof Element.Condition.Type) => HashMap.getUnsafe(positions, atom));
+            const place = Array.map((atom: typeof Condition.Type) => HashMap.getUnsafe(positions, atom));
             return { conditions, container: { ...container, scopes: container.scopes.map((scope) => ({ ...scope, atoms: place(scope.atoms) })) }, controls: Record.map(controls, (control) => ({ ...control, presence: Option.map(control.presence, Struct.evolve({ present: place, absent: place })) })) };
         }),
     }),
@@ -168,7 +172,7 @@ class InterfaceMap extends Data.Class<{ readonly application: InterfaceMapApplic
         return Record.get(InterfaceMap.#byOpener(this), opener).pipe(Option.filter((menu) => Equal.equals(build, menu.entry.container.stats.verified)));
     }
 
-    route({ container, control }: typeof Element.Opener.Type) {
+    route({ container, control }: typeof Opener.Type) {
         return Record.get(this.containers, container).pipe(
             Option.flatMap(({ controls }) => Record.get(controls, control)),
             Option.flatMap(({ route }) => Option.filter(route, ({ build }) => Equal.equals(Array.head(this.application.builds), build))),
@@ -182,7 +186,7 @@ class InterfaceMap extends Data.Class<{ readonly application: InterfaceMapApplic
 
     // --- [TRANSITIONS]
 
-    observe(read: ElementObservation, user: Pick<UserInfo<string>, 'username' | 'homedir'>): readonly [readonly Change[], InterfaceMap] {
+    observe(read: InterfaceObservation, user: Pick<UserInfo<string>, 'username' | 'homedir'>): readonly [readonly Change[], InterfaceMap] {
         return Option.match(Option.liftPredicate(read.kind, isRemembered), {
             onNone: () => [[], this],
             onSome: (kind) => {
@@ -209,7 +213,7 @@ class InterfaceMap extends Data.Class<{ readonly application: InterfaceMapApplic
                     },
                 );
                 const hideValue = (value: typeof Element.Value.Type) => (Predicate.isString(value) ? hide(value) : value);
-                const scope: ElementObservation['conditions'] = read.conditions.map(Element.Condition.matchOrElse({ value: (atom) => ({ ...atom, value: hideValue(atom.value) }) }, Function.identity));
+                const scope: InterfaceObservation['conditions'] = read.conditions.map(Condition.matchOrElse({ value: (atom) => ({ ...atom, value: hideValue(atom.value) }) }, Function.identity));
                 const application = build.pipe(
                     Option.filter((newest) => !Option.contains(Array.head(this.application.builds), newest)),
                     Option.match({ onNone: () => this.application, onSome: (newest) => ({ ...this.application, builds: Array.take(Array.union([newest], this.application.builds), HISTORY.builds) }) }),
@@ -353,7 +357,7 @@ class InterfaceMap extends Data.Class<{ readonly application: InterfaceMapApplic
         ];
     }
 
-    prove({ at, from, outcome }: { readonly at: typeof Element.Opener.Type; readonly from: typeof Floor.Type; readonly outcome: ActionOutcome['outcomes'][number] }): InterfaceMap {
+    prove({ at, from, outcome }: { readonly at: typeof Opener.Type; readonly from: typeof Floor.Type; readonly outcome: (typeof Action.Outcome.Type)['outcomes'][number] }): InterfaceMap {
         const build = Array.head(this.application.builds);
         const path = controlAt(at).key('route');
         return Option.match(
@@ -367,7 +371,7 @@ class InterfaceMap extends Data.Class<{ readonly application: InterfaceMapApplic
                             ),
                             failed: tried.map(Struct.get('route')),
                         })),
-                    onFailure: () => Option.some({ passed: Option.none<typeof Floor.Type>(), failed: Array.drop(Action.Route.Kind.literals, Action.Route.Kind.literals.indexOf(from)) }),
+                    onFailure: () => Option.some({ passed: Option.none<typeof Floor.Type>(), failed: Array.drop(Action.RouteKind.literals, Action.RouteKind.literals.indexOf(from)) }),
                 }),
                 held: Option.getSuccess(path.getResult(this.containers)),
             }),
@@ -384,7 +388,7 @@ class InterfaceMap extends Data.Class<{ readonly application: InterfaceMapApplic
         );
     }
 
-    observePointer(pointer: ElementPointer | undefined): InterfaceMap {
+    observePointer(pointer: typeof InterfaceTree.Pointer.Type | undefined): InterfaceMap {
         const { builds, cursors } = this.application;
         return Option.match(Option.all({ build: Array.head(builds), tool: Option.fromUndefinedOr(pointer?.tool), cursor: Option.filterMap(Option.fromUndefinedOr(pointer?.cursor), Filter.tagged('custom')) }), {
             onNone: () => this,
@@ -428,7 +432,7 @@ class InterfaceMap extends Data.Class<{ readonly application: InterfaceMapApplic
             });
         return {
             present: SynchronizedRef.get(state),
-            observe: Effect.fn('InterfaceMap.observe')(function* (read: ElementObservation) {
+            observe: Effect.fn('InterfaceMap.observe')(function* (read: InterfaceObservation) {
                 yield* Array.match(yield* change((map) => map.observe(read, user)), {
                     onEmpty: () => Effect.void,
                     onNonEmpty: (changes) =>
@@ -437,7 +441,7 @@ class InterfaceMap extends Data.Class<{ readonly application: InterfaceMapApplic
             }),
             learn: (described: InterfaceDescription) => change((map) => map.learn(described)),
             prove: (proofs: readonly Parameters<InterfaceMap['prove']>[0][]) => change((map) => [undefined, proofs.reduce((proven, proof) => proven.prove(proof), map)] as const),
-            observePointer: (pointer: ElementPointer | undefined) => change((map) => [undefined, map.observePointer(pointer)] as const),
+            observePointer: (pointer: typeof InterfaceTree.Pointer.Type | undefined) => change((map) => [undefined, map.observePointer(pointer)] as const),
         };
     });
     static readonly layer = (folder: string, user: Parameters<InterfaceMap['observe']>[1]) => Layer.effect(InterfaceMap.Store, makeStore(user)).pipe(Layer.provide(Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename: join(folder, 'map.sqlite') }))));
@@ -446,13 +450,13 @@ class InterfaceMap extends Data.Class<{ readonly application: InterfaceMapApplic
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isFloor = Schema.is(Floor);
-const isProven = Schema.is(StepOutcome.fields.proof.pick(['accepted', 'change', 'value', 'scrollLimit']));
+const isProven = Schema.is(Action.StepOutcome.fields.proof.pick(['accepted', 'change', 'value', 'scrollLimit']));
 const isRemembered = Schema.is(Remembered);
-const isSameShape = Schema.toEquivalence(Element.ControlDescriptor.mapFields(Struct.omit(['label', 'options', 'opens'])));
-const isAlike = Schema.toEquivalence(Element.ControlDescriptor.mapFields(Struct.pick(['parent', 'role', 'kind', 'help'])));
+const isSameShape = Schema.toEquivalence(InterfaceObservation.fields.controls.value.mapFields(Struct.omit(['label', 'options', 'opens'])));
+const isAlike = Schema.toEquivalence(InterfaceObservation.fields.controls.value.mapFields(Struct.pick(['parent', 'role', 'kind', 'help'])));
 const sameEntry = Schema.toEquivalence(InterfaceMapEntry);
 
-const controlAt = ({ container, control }: typeof Element.Opener.Type) => Optic.id<InterfaceMap['containers']>().at(container).key('controls').at(control);
+const controlAt = ({ container, control }: typeof Opener.Type) => Optic.id<InterfaceMap['containers']>().at(container).key('controls').at(control);
 
 const describedOptions = Optic.id<InterfaceDescription>()
     .key('containers')

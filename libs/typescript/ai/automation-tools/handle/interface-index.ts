@@ -1,9 +1,10 @@
 import type { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { type AttributeValue, Element, type InterfaceTree } from '@rasm/macos-automation/interface/element';
+import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap, type InterfaceMapEntry } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { ServerHandle } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
@@ -14,7 +15,7 @@ import type { Target } from '#/target';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const APPLICATION = Element.ReadScope.cases.application.make({});
+const APPLICATION = InterfaceTree.Scope.cases.application.make({});
 const ContainerKind = Element.cases.container.fields.kind;
 const WORD = /[\p{L}\p{Nd}]/v;
 
@@ -25,7 +26,7 @@ type Container = typeof Element.cases.container.Type;
 type Remembered = { readonly locator: typeof Element.Locator.Type } & (({ readonly _tag: 'container' } & InterfaceMapEntry['container']) | ({ readonly _tag: 'control' } & InterfaceMapEntry['controls'][string]));
 type Aimed = Data.TaggedEnum<{ Found: { readonly node: Node }; Unread: { readonly ref: typeof Element.Ref.Type } }>;
 type Node = ReturnType<typeof trace> & { readonly token: Option.Option<string> } & (
-        | { readonly live: true; readonly element: Element; readonly containers: Array.NonEmptyReadonlyArray<Container>; readonly value: Option.Option<AttributeValue> }
+        | { readonly live: true; readonly element: Element; readonly containers: Array.NonEmptyReadonlyArray<Container>; readonly value: Option.Option<typeof Element.AttributeValue.Type> }
         | { readonly live: false; readonly element: Remembered; readonly containers: Array.NonEmptyReadonlyArray<Extract<Remembered, { readonly _tag: 'container' }> & { readonly trail: readonly string[] }>; readonly value: Option.Option<typeof Element.Value.Type> }
     );
 
@@ -106,7 +107,7 @@ class InterfaceIndex extends Data.Class<{
         const kept = Option.getOrElse(among, () => [...walk(read).nodes, ...remember(read).nodes]).filter((each) => descends(each.above) && (Option.isNone(kind) || (each.element._tag === 'control' && Option.contains(kind, each.element.kind))));
         const texts = (each: Node) => [
             ...Option.toArray(each.name),
-            ...Option.toArray<AttributeValue | typeof Element.Value.Type>(each.value)
+            ...Option.toArray<typeof Element.AttributeValue.Type | typeof Element.Value.Type>(each.value)
                 .map((value) => (Predicate.hasProperty(value, 'value') ? value.value : value))
                 .filter(Predicate.isString),
             ...Match.value(each).pipe(
@@ -170,7 +171,7 @@ class InterfaceIndex extends Data.Class<{
     static readonly close = (read: InterfaceIndex, { sequence, ref, facts }: { readonly sequence: number; readonly ref: typeof Element.Ref.Type; readonly facts: readonly string[] }) =>
         HashMap.has(walk(read).byRef, ref) || HashMap.has(read.unvisited, ref) ? reconcile(read, { stated: { sequence, elements: [] }, cause: { _tag: 'closed', ref, facts }, map: read.map, routes: HashMap.empty() }) : read;
     static readonly lastOf = (instance: Instance['instance']) => ServerHandle.use((handle) => handle.get(Last)).pipe(Effect.map(Option.filter((read: InterfaceIndex) => read.instance === instance)));
-    static readonly read = (target: Current, scope: typeof Element.ReadScope.Type = APPLICATION) => Effect.map(scan(target, scope), ({ stated, held }) => Element.ReadScope.matchOrElse(scope, { application: () => held }, () => InterfaceIndex.narrow(held, stated.elements)));
+    static readonly read = (target: Current, scope: typeof InterfaceTree.Scope.Type = APPLICATION) => Effect.map(scan(target, scope), ({ stated, held }) => InterfaceTree.Scope.matchOrElse(scope, { application: () => held }, () => InterfaceIndex.narrow(held, stated.elements)));
     static readonly fill = Effect.fnUntraced(function* (target: Current) {
         const pages = yield* Effect.forEach(
             Option.toArray(yield* InterfaceIndex.lastOf(target.live.instance))
@@ -234,7 +235,7 @@ class InterfaceIndex extends Data.Class<{
                         onSome: (opener) =>
                             scan(target, { _tag: 'menu', ref: opener.element.ref }).pipe(
                                 Effect.map(({ held }) => ({ index: held, above: [...above, segment] })),
-                                Effect.catchFilter(Filter.reason('AutomationError', 'NotOpen'), () => Effect.succeed({ index, above: [...above, segment] })),
+                                Effect.catchFilter(Filter.reason('AutomationError', 'notOpen'), () => Effect.succeed({ index, above: [...above, segment] })),
                             ),
                     }),
                 );
@@ -248,7 +249,7 @@ class InterfaceIndex extends Data.Class<{
                 onSome: ({ last, ref }) =>
                     scan(target, { _tag: 'container', ref }).pipe(
                         Effect.map((now) => now.held),
-                        Effect.catchFilter(Filter.reason('AutomationError', 'NotOpen'), () => Effect.succeed(last)),
+                        Effect.catchFilter(Filter.reason('AutomationError', 'notOpen'), () => Effect.succeed(last)),
                     ),
             }),
         );
@@ -265,7 +266,7 @@ class InterfaceIndex extends Data.Class<{
     });
     static readonly aim = (target: Current, at: number | string) => {
         const found = Effect.map(InterfaceIndex.reach(target, at), (node): Aimed => Aimed.Found({ node }));
-        return Predicate.isNumber(at) ? Effect.catchIf(found, AutomationError.refuses('Absent'), () => Effect.succeed(Aimed.Unread({ ref: at }))) : found;
+        return Predicate.isNumber(at) ? Effect.catchIf(found, AutomationError.refuses('absent'), () => Effect.succeed(Aimed.Unread({ ref: at }))) : found;
     };
 }
 
@@ -303,7 +304,7 @@ const lineage = (controls: InterfaceMapEntry['controls'], at: Option.Option<stri
 const flatten = (elements: readonly Element[], above: readonly string[], containers: readonly Container[]): readonly Extract<Node, { readonly live: true }>[] =>
     elements.flatMap((element) => {
         const { named, value } = Element.match(element, {
-            container: (held): { readonly named: string | undefined; readonly value: Option.Option<AttributeValue> } => ({ named: held.title, value: Option.none() }),
+            container: (held): { readonly named: string | undefined; readonly value: Option.Option<typeof Element.AttributeValue.Type> } => ({ named: held.title, value: Option.none() }),
             control: (held) =>
                 Option.match(held.kind === 'label' ? Option.liftPredicate(held.value, (text) => Predicate.isTagged(text, 'text')) : Option.none(), {
                     onSome: (text) => ({ named: text.value, value: Option.none() }),
@@ -383,14 +384,14 @@ const show = (read: InterfaceIndex, locator: string) => Option.match(Record.get(
 const refuse = (read: InterfaceIndex, { subject, locator, known }: { readonly subject: string; readonly locator: string; readonly known: string }) =>
     Array.match(show(read, locator), {
         onEmpty: () =>
-            AutomationError.of({ _tag: 'NotOpen' }, subject, {
+            AutomationError.of({ _tag: 'notOpen' }, subject, {
                 values: read.unvisited.pipe(
                     HashMap.values,
                     Array.findFirst(({ node: { element }, gone }) => Option.map(Option.all({ held: Option.filter(Option.liftPredicate(element, isContainer), (each) => each.locator === locator), facts: gone }), ({ held, facts }) => [caption(held.kind, label(held.title), Option.some(held.ref)), ...facts])),
                     Option.getOrElse(() => [known]),
                 ),
             }),
-        onNonEmpty: (open) => AutomationError.of({ _tag: 'Absent' }, subject, { values: open.map(({ kind, title, ref }) => caption(kind, label(title), Option.some(ref))) }),
+        onNonEmpty: (open) => AutomationError.of({ _tag: 'absent' }, subject, { values: open.map(({ kind, title, ref }) => caption(kind, label(title), Option.some(ref))) }),
     });
 const dedupeMenuContainers = (matched: readonly Node[]) => {
     const openers = matched.filter(InterfaceIndex.isMenuOpener);
@@ -428,7 +429,7 @@ const seek = (read: InterfaceIndex, at: number | string, recalled: Option.Option
                         Option.map(Result.succeed),
                     ),
                 ),
-                Option.getOrElse(() => Result.fail(AutomationError.of({ _tag: 'Absent' }, `reference ${ref}`, { values: ['in no read of this handle'] }))),
+                Option.getOrElse(() => Result.fail(AutomationError.of({ _tag: 'absent' }, `reference ${ref}`, { values: ['in no read of this handle'] }))),
             );
         },
         onNone: () => {
@@ -458,7 +459,7 @@ const seek = (read: InterfaceIndex, at: number | string, recalled: Option.Option
 
 const reconcile = (
     before: InterfaceIndex,
-    { stated, cause, map, routes }: { readonly stated: InterfaceTree; readonly cause: typeof Element.ReadScope.Type | { readonly _tag: 'closed'; readonly ref: typeof Element.Ref.Type; readonly facts: readonly string[] }; readonly map: InterfaceMap; readonly routes: InterfaceIndex['routes'] },
+    { stated, cause, map, routes }: { readonly stated: InterfaceTree; readonly cause: typeof InterfaceTree.Scope.Type | { readonly _tag: 'closed'; readonly ref: typeof Element.Ref.Type; readonly facts: readonly string[] }; readonly map: InterfaceMap; readonly routes: InterfaceIndex['routes'] },
 ): InterfaceIndex => {
     const { nodes, byRef } = walk(before);
     const whole = cause._tag === 'application';
@@ -525,14 +526,14 @@ const reconcile = (
         interned: before.interned ?? HashMap.empty(),
     });
 };
-const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof Element.ReadScope.Type) {
+const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof InterfaceTree.Scope.Type) {
     const [server, maps, handle, source] = yield* Effect.all([AutomationClient, InterfaceMap.Store, ServerHandle, Source]);
     const [map, last, client] = yield* Effect.all([maps.use(live, Struct.get('present')), InterfaceIndex.lastOf(live.instance), source(row)], { concurrency: 'unbounded' });
     const whole = scope._tag === 'application';
-    const within = Option.flatMap(Option.liftPredicate(scope, Element.ReadScope.isAnyOf(['container', 'menu', 'rows'])), ({ ref }) => Option.flatMap(last, (held) => InterfaceIndex.route(held, ref)));
+    const within = Option.flatMap(Option.liftPredicate(scope, InterfaceTree.Scope.isAnyOf(['container', 'menu', 'rows'])), ({ ref }) => Option.flatMap(last, (held) => InterfaceIndex.route(held, ref)));
     const linked = whole || Option.isSome(within) ? client : Option.none();
-    const scopes: readonly (typeof Element.ReadScope.Type)[] = Element.ReadScope.matchOrElse(scope, { application: (held) => [held, Element.ReadScope.cases.menus.make({})] }, (held) => Option.match(linked, { onNone: () => [held], onSome: Array.empty }));
-    const trees = yield* Effect.forEach(scopes, (each) => server.interface({ instance: live.instance, scope: each, ...Element.ReadScope.matchOrElse(each, { application: () => Record.getSomes({ known: map.known }) }, () => ({})) }), { concurrency: 'unbounded' });
+    const scopes: readonly (typeof InterfaceTree.Scope.Type)[] = InterfaceTree.Scope.matchOrElse(scope, { application: (held) => [held, InterfaceTree.Scope.cases.menus.make({})] }, (held) => Option.match(linked, { onNone: () => [held], onSome: Array.empty }));
+    const trees = yield* Effect.forEach(scopes, (each) => server.interface({ instance: live.instance, scope: each, ...InterfaceTree.Scope.matchOrElse(each, { application: () => Record.getSomes({ known: map.known }) }, () => ({})) }), { concurrency: 'unbounded' });
     const accessible = Option.getOrElse(Array.head(trees), (): InterfaceTree => ({ sequence: Option.match(last, { onNone: () => 0, onSome: (held) => held.tree.sequence }), elements: [] }));
     const { model, routes } = yield* Option.match(yield* Option.map(linked, (from) => from.describe(Record.getSomes({ within }))).pipe(Effect.transposeOption), {
         onNone: () => Effect.succeed({ model: accessible, routes: HashMap.empty<typeof Element.Ref.Type, typeof InterfaceDescription.LocatorPath.Type>() }),

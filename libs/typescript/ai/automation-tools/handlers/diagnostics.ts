@@ -1,4 +1,5 @@
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
+import type { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ServerHandle } from '@rasm/mcp/server';
 import { Array, Context, Effect, Option, Path, Schema, Struct, SubscriptionRef, UndefinedOr } from 'effect';
@@ -8,7 +9,7 @@ import { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Logs = Context.Reference<(row: Effect.Success<typeof Target.current>['row']) => Effect.Effect<(typeof AutomationClient.Diagnostics.payloadSchema.Type)['folders'], Error>>('@rasm/automation-tools/handlers/diagnostics/Logs', { defaultValue: () => () => Effect.succeed([]) });
+const Logs = Context.Reference<(row: Effect.Success<typeof Target.current>['row']) => Effect.Effect<(typeof AutomationRpcs.Diagnostics.payloadSchema.Type)['folders'], Error>>('@rasm/automation-tools/handlers/diagnostics/Logs', { defaultValue: () => () => Effect.succeed([]) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

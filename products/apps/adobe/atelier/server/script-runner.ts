@@ -7,7 +7,7 @@ import { bundleScript } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/alert-suppression.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import type { Peer } from '@rasm/rpc/transport/peer';

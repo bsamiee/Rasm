@@ -5,14 +5,16 @@ import { View } from '@rasm/automation-tools/handlers/view';
 import { Target } from '@rasm/automation-tools/target';
 import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import type { InstanceEvent } from '@rasm/macos-automation/application/event';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { CaptureFrame } from '@rasm/macos-automation/capture';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import type { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
+import { Capture } from '@rasm/macos-automation/capture';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import type { AutomationError } from '@rasm/macos-automation/errors';
-import { Element, type InterfaceTree } from '@rasm/macos-automation/interface/element';
+import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap, InterfaceMapEntry } from '@rasm/macos-automation/interface/map.node';
+import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
+import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server, ServerHandle, ServerHandleStore } from '@rasm/mcp/server';
@@ -55,7 +57,7 @@ const instance = Instance.Watched.make({
     state: Instance.State.cases.running.make({ active: true, status: { _tag: 'responding' }, windows: [window] }),
     listeningPorts: Result.succeed([]),
 });
-const frame: CaptureFrame = CaptureFrame.make({ png: Uint8Array.of(137, 80, 78, 71), width: 120, height: 80, frame: window.frame, windows: [window.number], backingStore: true });
+const frame: typeof Capture.Frame.Type = Capture.Frame.make({ png: Uint8Array.of(137, 80, 78, 71), width: 120, height: 80, frame: window.frame, windows: [window.number], backingStore: true });
 const target = { row: installation, live: instance };
 const stats = ({ first = '2026-01-01T00:00:00Z', ...stated }: { readonly first?: string; readonly verified?: string } = {}) => ({ seen: 1, missed: 0, first, last: first, revision: first, persistent: true, unexplained: [], ...stated });
 const remembered = (text: string, stated?: Parameters<typeof stats>[0]) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(stated) });
@@ -73,8 +75,8 @@ const SyntheticApplication: {
     readonly control: (ref: number, locator: string, options: { readonly text: string } & Partial<typeof Element.cases.control.Type>) => typeof Element.cases.control.Type;
     readonly open: (options?: {
         readonly map?: InterfaceMap;
-        readonly read?: (scope: typeof Element.ReadScope.Type) => Effect.Effect<InterfaceTree, AutomationError>;
-        readonly client?: { readonly [R in Exclude<RpcGroup.Rpcs<typeof AutomationClient.Rpcs>, { readonly _tag: 'launch' | 'subscribe' }> as R['_tag']]?: (payload: Rpc.Payload<R>) => Effect.Effect<Rpc.Success<R>, Rpc.Error<R>> };
+        readonly read?: (scope: typeof InterfaceTree.Scope.Type) => Effect.Effect<InterfaceTree, AutomationError>;
+        readonly client?: { readonly [R in Exclude<RpcGroup.Rpcs<typeof AutomationRpcs>, { readonly _tag: 'launch' | 'subscribe' }> as R['_tag']]?: (payload: Rpc.Payload<R>) => Effect.Effect<Rpc.Success<R>, Rpc.Error<R>> };
         readonly catalog?: Partial<ApplicationCatalog['Service']>;
         readonly launch?: AutomationClient['Service']['launch'];
         readonly restored?: { readonly handle: string; readonly body: typeof ServerHandleStore.Record.Type };
@@ -106,7 +108,7 @@ const SyntheticApplication: {
     control: (ref, locator, { text, ...options }) => Element.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options }),
     open: Effect.fnUntraced(function* ({ map = InterfaceMap.empty, read = () => Effect.succeed({ sequence: 0, elements: [] }), client = {}, catalog: overrides = {}, launch = unexpected, restored, install } = {}) {
         const [running, events, watches, stored] = yield* Effect.all([SubscriptionRef.make<readonly Instance[]>([instance]), PubSub.unbounded<InstanceEvent>(), SubscriptionRef.make<readonly Parameters<AutomationClient['Service']['watch']>[0][]>([]), Ref.make(map)]);
-        const handlers = AutomationClient.Rpcs.toLayer({
+        const handlers = AutomationRpcs.toLayer({
             installations: unexpected,
             installation: unexpected,
             pasteboard: unexpected,
@@ -130,7 +132,7 @@ const SyntheticApplication: {
             subscribe: () => Stream.die(new Error('unexpected host subscription')),
             ...client,
         });
-        const rpc = yield* RpcTest.makeClient(AutomationClient.Rpcs).pipe(Effect.provide(handlers));
+        const rpc = yield* RpcTest.makeClient(AutomationRpcs).pipe(Effect.provide(handlers));
         const automation = AutomationClient.of({
             ...rpc,
             launch,

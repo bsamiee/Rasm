@@ -40,7 +40,7 @@ Opening Rasad or Atelier starts both processes:
 Tool calls take the same path in both products:
 1. Agent calls a tool, for example `act`, over MCP
 2. Tool code in `libs/typescript/ai/automation-tools` decides what to do
-3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.node.ts`
+3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.ts`
 4. `AutomationRequest` in `libs/swift/macos/Automation/Server/AutomationServer.swift` decodes and dispatches the request
 5. `Automation` reads or drives the application and replies
 6. Tool returns structured results omitting locators, element tags, and empty defaults, flattening plain labels and scalars, captures as image blocks
@@ -49,7 +49,7 @@ Swift pushes changes to installed applications, running instances, application e
 
 ## [03]-[REQUESTS]
 
-[AutomationClient](../libs/typescript/macos/automation/client.node.ts) declares every request. Each line holds a JSON message, and a request returns one result or a stream of chunks:
+[AutomationRpcs](../libs/typescript/macos/automation/rpcs.ts) declares every request. Each line holds a JSON message, and a request returns one result or a stream of chunks:
 - Swift encodes variants with `_tag` and failures with `$error`, and the client keeps nested causes and each attempted input route in order
 - Sessions track one running instance each, serialize window, dialog and control updates and read back once notifications settle
 - Accessibility workers batch reads and order requests by priority, and a new sheet interrupts a walk through its parent
@@ -137,7 +137,7 @@ Input can stop before delivery when it would interfere with another action.
 
 Events pass from a running instance to each interested handle:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
-2. Swift pushes each event, and `client.node.ts` publishes it on `changes`
+2. Swift pushes each event, and `client.ts` publishes it on `changes`
 3. `handle/notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
 4. `server.ts` queues notices on the handle and drains them to the next shared-handle call that answers
 
@@ -147,6 +147,6 @@ Changes go to the behavior's owner, and behavior both products share stays in `l
 - Reads, inputs, and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
 - Which events become notices -> `handle/notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
-- New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `client.node.ts`, and the tool, in one commit
-- Failure reasons pair a case in `AutomationError.swift` with an `ACTIONABLE` suggestion in `errors.ts` and a next call in `tools.ts`
+- New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `rpcs.ts`, and the tool, in one commit
+- Failure reasons pair a case in `AutomationError.swift` with a `SEVERITY` row of the same name in `errors.ts` and a next call in `tools.ts`
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`

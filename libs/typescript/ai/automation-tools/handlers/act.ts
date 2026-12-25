@@ -1,13 +1,13 @@
-import { Action, type ActionOutcome, PointerInput, StepOutcome } from '@rasm/macos-automation/action';
-import { InstanceEvent } from '@rasm/macos-automation/application/event';
+import { Action } from '@rasm/macos-automation/action';
 import { Instance } from '@rasm/macos-automation/application/instance';
+import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import type { Capture } from '@rasm/macos-automation/capture';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
+import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { ServerHandle } from '@rasm/mcp/server';
 import { Array, Chunk, Data, Effect, Equal, Filter, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
@@ -27,9 +27,9 @@ const Contact = Data.taggedEnum<Contact>();
 
 const isPointerOperation = Schema.is(InterfaceDescription.Operation.cases.pointer);
 const isScopedReference = Schema.is(InterfaceQuery.Reference);
-const isSample = Schema.is(PointerInput.fields.pointer);
+const isSample = Schema.is(Action.Gesture.fields.pointer);
 const isOpening = InstanceEvent.fields.change.isAnyOf(['opened', 'prompting']);
-const mayHaveRun = AutomationError.refuses('UnansweredMayHaveRun');
+const mayHaveRun = AutomationError.refuses('unansweredMayHaveRun');
 
 const targetRef = Action.Step.match({ key: ({ at }) => Option.liftPredicate(at, Predicate.isNumber), pointer: ({ pointer }) => Option.liftPredicate(pointer, Predicate.isNumber), press: ({ at }) => Option.liftPredicate(at, Predicate.isNumber), hold: () => Option.none<number>() });
 const edgeContact = Action.Step.matchOrElse(
@@ -40,10 +40,10 @@ const edgeContact = Action.Step.matchOrElse(
     Option.none,
 );
 const Edges = { down: HashSet.add, up: HashSet.remove };
-const Unbatchable = { key: Schema.is(Element.KeyName.pick(['return', 'enter', 'escape'])), modifier: Schema.is(Element.Modifier.pick(['command', 'control'])), text: /[\n\r]/v };
+const Unbatchable = { key: Schema.is(Shortcut.KeyName.pick(['return', 'enter', 'escape'])), modifier: Schema.is(Shortcut.Modifier.pick(['command', 'control'])), text: /[\n\r]/v };
 const isBatchable = Action.Step.match({ hold: Function.constTrue, press: Function.constFalse, pointer: ({ button, by }) => button === 'none' && by === undefined, key: ({ key, text = '', modifiers }) => !Unbatchable.key(key) && !Unbatchable.text.test(text) && !modifiers.some(Unbatchable.modifier) });
-const unanswered = ({ proof, tried }: StepOutcome) => proof === 'unanswered' || (proof === 'posted' && Option.exists(Array.last(tried), ({ failure }) => mayHaveRun(failure)));
-const ended = ({ outcomes }: Pick<ActionOutcome, 'outcomes'>) => outcomes.some((outcome) => Result.match(outcome, { onFailure: Function.constTrue, onSuccess: (step) => step.proof === 'exit' || step.proof === 'skipped' || unanswered(step) }));
+const unanswered = ({ proof, tried }: typeof Action.StepOutcome.Type) => proof === 'unanswered' || (proof === 'posted' && Option.exists(Array.last(tried), ({ failure }) => mayHaveRun(failure)));
+const ended = ({ outcomes }: Pick<typeof Action.Outcome.Type, 'outcomes'>) => outcomes.some((outcome) => Result.match(outcome, { onFailure: Function.constTrue, onSuccess: (step) => step.proof === 'exit' || step.proof === 'skipped' || unanswered(step) }));
 const responding = Instance.State.matchOrElse({ running: ({ status }) => Instance.State.Status.guards.responding(status) }, Function.constFalse);
 const locate = ({ element, containers }: Parameters<typeof InterfaceIndex.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
 const read = (target: Effect.Success<typeof Target.current>) => Effect.flatMap(InterfaceIndex.lastOf(target.live.instance), Option.match({ onNone: () => InterfaceIndex.read(target), onSome: Effect.succeed }));
@@ -102,7 +102,7 @@ const Act = {
                                             const aims = yield* Effect.forEach(Array.prepend(pointing.path ?? [], pointing.pointer), aim);
                                             const [first, ...remaining] = aims;
                                             yield* remaining.some(({ opening }) => opening.some(({ step: opener }) => !first.opening.some((earlier) => Equal.equals(earlier.step, opener))))
-                                                ? AutomationError.of({ _tag: 'NotOpen' }, 'pointer path', { values: ['open the waypoint’s container before starting the gesture'] })
+                                                ? AutomationError.of({ _tag: 'notOpen' }, 'pointer path', { values: ['open the waypoint’s container before starting the gesture'] })
                                                 : Effect.void;
                                             const { at } = first;
                                             const path = remaining.map(Struct.get('at'));
@@ -175,12 +175,12 @@ const Act = {
                         Stream.mapEffect(
                             Effect.fnUntraced(function* (group) {
                                 const { index, operation, step } = Array.headNonEmpty(group);
-                                const drawn: Option.Option<ActionOutcome['outcomes'][number]> = yield* Option.match(operation, {
+                                const drawn: Option.Option<(typeof Action.Outcome.Type)['outcomes'][number]> = yield* Option.match(operation, {
                                     onNone: () => Effect.succeedNone,
                                     onSome: (payload) =>
                                         sourceClient.pipe(
                                             Effect.flatMap(Option.match({ onNone: () => (payload._tag === 'pointer' ? Effect.succeedNone : AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.row.name)), onSome: (from) => Effect.asSome(from.operate(payload)) })),
-                                            Effect.match({ onSuccess: Option.map((route) => Result.succeed(StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) && { route }) }))), onFailure: (error) => AutomationError.normalize(error).pipe(Result.fail, Option.some) }),
+                                            Effect.match({ onSuccess: Option.map((route) => Result.succeed(Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) && { route }) }))), onFailure: (error) => AutomationError.normalize(error).pipe(Result.fail, Option.some) }),
                                         ),
                                 });
                                 const pointed = step._tag === 'pointer' ? Option.filter(Option.fromUndefinedOr(step.windows), Array.isReadonlyArrayNonEmpty) : Option.none();

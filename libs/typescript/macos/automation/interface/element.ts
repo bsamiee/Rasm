@@ -1,28 +1,14 @@
 import { Schema, Struct } from 'effect';
+import { Shortcut } from '#/interface/shortcut';
 import { omitDefault } from '#/omit-default';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Branch<Tag extends string, Child> {
-    readonly _tag: Tag;
-    readonly children: readonly Child[];
-}
-interface OptionFromOptionalKeyLambda extends Struct.Lambda {
-    <S extends Schema.Constraint>(self: S): Schema.OptionFromOptionalKey<S>;
-    readonly '~lambda.out': this['~lambda.in'] extends Schema.Constraint ? Schema.OptionFromOptionalKey<this['~lambda.in']> : never;
-}
+// --- [VALUES]
 
-const Ref = Schema.Natural;
-const Locator = Schema.String;
 const Point = Schema.Tuple([Schema.Finite, Schema.Finite]);
 const Frame = Schema.Tuple([Point, Point]);
-const WindowNumber = Schema.Finite.check(Schema.isUint32());
 const Value = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame]);
-const TextRange = Schema.Struct({ location: Schema.Natural, length: Schema.Natural });
 const scalars = [
     Schema.TaggedStruct('bool', { value: Schema.Boolean }),
     Schema.TaggedStruct('integer', { value: Schema.Finite }),
@@ -41,34 +27,24 @@ const scalars = [
 
 type AttributeValue = (typeof scalars)[number]['Type'] | { readonly _tag: 'list'; readonly values: readonly AttributeValue[] } | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, AttributeValue>> };
 
-const AttributeValue: Schema.Codec<AttributeValue> = Schema.Union([
-    ...scalars,
-    Schema.TaggedStruct('list', { values: Schema.Array(Schema.suspend((): Schema.Codec<AttributeValue> => AttributeValue)) }),
-    Schema.TaggedStruct('record', {
-        fields: Schema.Record(
-            Schema.String,
-            Schema.suspend((): Schema.Codec<AttributeValue> => AttributeValue),
-        ),
-    }),
-]);
-const Modifier = Schema.Literals(['command', 'shift', 'option', 'control', 'function']);
-const isSingleGrapheme = (text: string) => [...GRAPHEMES.segment(text)].length === 1;
-const KeyCode = Schema.Natural.check(Schema.isLessThanOrEqualTo(65_535));
-const KeyName = Schema.Literals(['return', 'enter', 'tab', 'space', 'delete', 'forwardDelete', 'escape', 'clear', 'home', 'end', 'pageUp', 'pageDown', 'left', 'right', 'down', 'up', 'help', 'contextualMenu', 'eisu', 'kana', 'globe', 'fn', 'capsLock', 'volumeUp', 'volumeDown', 'mute']);
-class ElementShortcut extends Schema.Opaque<ElementShortcut>()(
-    Schema.Struct({
-        key: Schema.Union([KeyName, Schema.TemplateLiteral(['f', Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])]), Schema.String.check(Schema.makeFilter(isSingleGrapheme, { expected: 'one character or a special key name' })), KeyCode]),
-        modifiers: omitDefault.list(Modifier),
-    }),
-) {}
-const stated = {
+const nested = Schema.suspend((): Schema.Codec<AttributeValue> => AttributeValue);
+const AttributeValue: Schema.Codec<AttributeValue> = Schema.Union([...scalars, Schema.TaggedStruct('list', { values: Schema.Array(nested) }), Schema.TaggedStruct('record', { fields: Schema.Record(Schema.String, nested) })]);
+
+// --- [ELEMENTS]
+
+const Ref = Schema.Natural;
+const Locator = Schema.String;
+const TextRange = Schema.Struct({ location: Schema.Natural, length: Schema.Natural });
+const WindowNumber = Schema.Finite.check(Schema.isUint32());
+const runs = Schema.Struct({ range: TextRange, text: Schema.String, attributes: Schema.Record(Schema.String, AttributeValue), frame: Schema.optionalKey(Frame) }).pipe(Schema.Array, Schema.optionalKey);
+const description = {
     label: Schema.Struct({ text: Schema.String, source: Schema.optionalKey(Schema.Literals(['value', 'roleDescription', 'recognized'])) }),
     labels: Schema.Array(Schema.String),
     section: Schema.String,
     help: Schema.String,
     range: Schema.Struct({ minimum: Schema.optionalKey(Schema.Finite), maximum: Schema.optionalKey(Schema.Finite), step: Schema.optionalKey(Schema.Finite), wraps: Schema.optionalKey(Schema.Boolean) }),
     mark: Schema.String,
-    shortcut: ElementShortcut,
+    shortcut: Shortcut,
     separated: Schema.Boolean,
 };
 const control = {
@@ -77,7 +53,7 @@ const control = {
     kind: Schema.Literals(['action', 'toggle', 'choice', 'collection', 'row', 'number', 'measure', 'text', 'color', 'date', 'item', 'region', 'label']),
     positional: omitDefault(Schema.Boolean, false),
     group: Schema.optionalKey(Schema.Boolean),
-    ...Struct.map(stated, Schema.optionalKey),
+    ...Struct.map(description, Schema.optionalKey),
     value: Schema.optionalKey(AttributeValue),
     enabled: Schema.optionalKey(Schema.Boolean),
     focused: Schema.optionalKey(Schema.Boolean),
@@ -101,7 +77,7 @@ const control = {
     selectedTextRanges: TextRange.pipe(Schema.Array, Schema.optionalKey),
     numberOfCharacters: Schema.optionalKey(Schema.Finite),
     insertionPointLineNumber: Schema.optionalKey(Schema.Finite),
-    runs: Schema.Struct({ range: TextRange, text: Schema.String, attributes: Schema.Record(Schema.String, AttributeValue), frame: Schema.optionalKey(Frame) }).pipe(Schema.Array, Schema.optionalKey),
+    runs,
     invalid: Schema.optionalKey(Schema.Literals(['true', 'grammar', 'spelling'])),
     required: Schema.optionalKey(Schema.Boolean),
     current: Schema.optionalKey(Schema.Literals(['true', 'page', 'step', 'location', 'date', 'time'])),
@@ -121,87 +97,26 @@ const container = {
     window: Schema.optionalKey(WindowNumber),
     frame: Schema.optionalKey(Frame),
     layer: Schema.optionalKey(Schema.Int),
-    closed: omitDefault(Schema.Boolean, false),
-    modal: omitDefault(Schema.Boolean, false),
-    prompting: omitDefault(Schema.Boolean, false),
+    ...Struct.Record(['closed', 'modal', 'prompting', 'truncated', 'opaque'], omitDefault(Schema.Boolean, false)),
     focused: Schema.optionalKey(Schema.Boolean),
     default: Schema.optionalKey(Ref),
     cancel: Schema.optionalKey(Ref),
     close: Schema.optionalKey(Ref),
     windowButtons: Ref.pipe(Schema.Array, Schema.optionalKey),
-    text: omitDefault.list(Schema.String),
-    runs: control.runs,
-    truncated: omitDefault(Schema.Boolean, false),
-    opaque: omitDefault(Schema.Boolean, false),
+    text: omitDefault(Schema.Array(Schema.String), []),
+    runs,
 };
-const option = { ref: Ref, label: Schema.String, ...Struct.map(Struct.pick(stated, ['help', 'shortcut']), Schema.optionalKey) };
+const option = { ref: Ref, label: Schema.String, ...Struct.map(Struct.pick(description, ['help', 'shortcut']), Schema.optionalKey) };
 
-type Element = (Schema.Struct.Type<typeof container> & Branch<'container', Element>) | (Schema.Struct.Type<typeof control> & Branch<'control', Element>) | (Schema.Struct.Type<typeof option> & Branch<'option', Element>);
+interface Branch<Tag extends string> {
+    readonly _tag: Tag;
+    readonly children: readonly Element[];
+}
+type Element = (Schema.Struct.Type<typeof container> & Branch<'container'>) | (Schema.Struct.Type<typeof control> & Branch<'control'>) | (Schema.Struct.Type<typeof option> & Branch<'option'>);
 
-const children = omitDefault.list(Schema.suspend((): Schema.Codec<Element, Schema.Json> => Element));
-class ElementPointer extends Schema.Opaque<ElementPointer>()(
-    Schema.Struct({
-        tool: Schema.optionalKey(Schema.String),
-        shortcut: Schema.optionalKey(ElementShortcut),
-        help: Schema.optionalKey(Schema.String),
-        holding: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-        operations: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-        cursor: Schema.optionalKey(Schema.TaggedUnion({ system: { name: Schema.String }, custom: { digest: Schema.String, hotSpot: Point, size: Point } })),
-        draggingFrame: Schema.optionalKey(Frame),
-    }),
-) {}
-const Condition = Schema.TaggedUnion({ value: { at: Locator, value: Value }, documents: { held: Schema.Boolean }, modal: { at: Schema.optionalKey(Locator) } });
-const Opener = Schema.Struct({ container: Locator, control: Locator });
-const ControlDescriptor = Schema.Struct({
-    ...Struct.pick(control, ['kind', 'positional']),
-    role: Schema.String,
-    ...Struct.map(stated, Struct.lambda<OptionFromOptionalKeyLambda>(Schema.OptionFromOptionalKey)),
-    options: Schema.String.pipe(Schema.Array, Schema.OptionFromOptionalKey),
-    opens: Schema.OptionFromOptionalKey(Locator),
-    alternate: Schema.OptionFromOptionalKey(Locator),
-    parent: Schema.OptionFromOptionalKey(Locator),
-});
-class ElementObservation extends Schema.Opaque<ElementObservation>()(
-    Schema.Struct({
-        build: Schema.OptionFromOptionalKey(Schema.String),
-        container: Locator,
-        ...Struct.pick(container, ['kind', 'modal', 'truncated']),
-        title: Schema.OptionFromOptionalKey(Schema.String),
-        layer: Schema.OptionFromOptionalKey(Schema.Int),
-        size: Schema.OptionFromOptionalKey(Point),
-        default: Schema.OptionFromOptionalKey(Locator),
-        cancel: Schema.OptionFromOptionalKey(Locator),
-        close: Schema.OptionFromOptionalKey(Locator),
-        opened: Schema.DateTimeUtcFromString,
-        at: Schema.DateTimeUtcFromString,
-        opener: Schema.OptionFromOptionalKey(Opener),
-        documents: Schema.Array(Schema.String),
-        conditions: Schema.Array(Condition),
-        controls: Schema.Record(Locator, ControlDescriptor),
-        layout: Schema.Record(Locator, Frame),
-        values: Schema.Record(Locator, Value),
-    }),
-) {}
-class InterfaceTree extends Schema.Opaque<InterfaceTree>()(Schema.Struct({ sequence: Schema.Int, elements: children, pointer: Schema.optionalKey(ElementPointer) })) {}
-
-const Element = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), {
-    Ref,
-    Locator,
-    Point,
-    Frame,
-    WindowNumber,
-    Value,
-    TextRange,
-    Modifier,
-    KeyCode,
-    KeyName,
-    ReadScope: Schema.TaggedUnion({ application: {}, container: { ref: Ref }, menu: { ref: Ref }, rows: { ref: Ref, from: Schema.Natural, count: Schema.Int.check(Schema.isGreaterThan(0)) }, text: { ref: Ref }, menus: {} }),
-    Condition,
-    Opener,
-    ControlDescriptor,
-    isSingleGrapheme,
-});
+const children = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<Element, Schema.Json> => Element)), []);
+const Element = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), { AttributeValue, Description: Schema.Struct(description), Frame, Locator, Point, Ref, TextRange, Value, WindowNumber });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { AttributeValue, Element, ElementObservation, ElementPointer, ElementShortcut, InterfaceTree };
+export { Element };

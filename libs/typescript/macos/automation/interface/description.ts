@@ -1,9 +1,10 @@
 import { SearchError } from '@rasm/search/errors';
 import { Array, Cause, Combiner, Effect, Equal, Exit, Formatter, Function, flow, HashMap, Iterable, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
-import { Action, PointerInput } from '#/action';
+import { Action } from '#/action';
 import { AutomationError } from '#/errors';
-import { Element, ElementPointer, type InterfaceTree } from '#/interface/element';
+import { Element } from '#/interface/element';
+import { InterfaceTree } from '#/interface/tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -32,9 +33,9 @@ class InterfaceControl extends Schema.Opaque<InterfaceControl>()(
     })),
 ) {}
 class InterfaceContainer extends Schema.Opaque<InterfaceContainer>()(Element.cases.container.mapFields((fields) => ({ ...Struct.pick(fields, ['kind', 'title']), locator: LocatorPath, parent: Schema.optionalKey(LocatorPath), controls: Schema.Array(InterfaceControl) }))) {}
-class InterfacePointer extends Schema.Opaque<InterfacePointer>()(ElementPointer.mapFields(Struct.omit(['cursor', 'draggingFrame']))) {}
+class InterfacePointer extends Schema.Opaque<InterfacePointer>()(InterfaceTree.Pointer.mapFields(Struct.omit(['cursor', 'draggingFrame']))) {}
 const Operation = Schema.TaggedUnion({
-    pointer: { locator: LocatorPath, input: PointerInput.check(Schema.makeFilter(({ button = 'left', by, edge, count = 1 }) => button === 'left' && by === undefined && edge === undefined && count === 1, { expected: 'left press or drag' })) },
+    pointer: { locator: LocatorPath, input: Action.Gesture.check(Schema.makeFilter(({ button = 'left', by, edge, count = 1 }) => button === 'left' && by === undefined && edge === undefined && count === 1, { expected: 'left press or drag' })) },
     press: { locator: LocatorPath, to: Schema.optionalKey(Element.Value) },
 });
 class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
@@ -83,7 +84,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         readonly pointer?: Effect.Effect<Omit<InterfacePointer, 'tool' | 'shortcut' | 'help'>, E, R>;
         readonly canvas?: {
             readonly view: Effect.Effect<Option.Option<{ readonly frame: typeof Element.Frame.Type; readonly transform: readonly [a: number, b: number, c: number, d: number, tx: number, ty: number] }>, E, R>;
-            readonly apply: (input: PointerInput) => Effect.Effect<Omit<typeof Action.Route.cases.source.Type, '_tag'>, E | SearchError, R>;
+            readonly apply: (input: typeof Action.Gesture.Type) => Effect.Effect<Omit<typeof Action.Route.cases.source.Type, '_tag'>, E | SearchError, R>;
         };
     }) => {
         const state = Effect.zipWith(current, pointer, (tool, held) => ({ tool, pointer: { ...held, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies InterfacePointer }), { concurrent: true });
@@ -119,7 +120,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                         frame: [[left, top]],
                         transform: [a, b, c, d, tx, ty],
                     } = yield* Effect.fromOption(yield* active.view, () => new Cause.NoSuchElementError('no active document'));
-                    const place = ([x, y, ...rest]: PointerInput['pointer']): PointerInput['pointer'] => [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty, ...rest];
+                    const place = ([x, y, ...rest]: (typeof Action.Gesture.Type)['pointer']): (typeof Action.Gesture.Type)['pointer'] => [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty, ...rest];
                     return Action.Route.cases.source.make(yield* active.apply({ ...input, pointer: place(input.pointer), ...UndefinedOr.map(input.path, (path) => ({ path: Array.map(path, place) })) }));
                 }),
                 press: Effect.fnUntraced(function* ({ locator, to }: typeof Operation.cases.press.Type): Effect.fn.Return<void, E | SearchError | Cause.IllegalArgumentError, R> {
@@ -273,7 +274,7 @@ const containersIn = (elements: readonly Element[]): readonly (typeof Element.ca
 const choices = Optic.id<InterfaceDescription>()
     .key('containers')
     .forEach((container) => container.key('controls').forEach((control) => control.check(Schema.makeFilter(({ locator }) => Equal.equals(locator, CHOICE)))));
-const overlay = UndefinedOr.makeReducer(Combiner.make<ElementPointer>((under, over) => ({ ...(over.tool === undefined ? under : Struct.omit(under, ['tool', 'shortcut', 'help'])), ...over })));
+const overlay = UndefinedOr.makeReducer(Combiner.make<typeof InterfaceTree.Pointer.Type>((under, over) => ({ ...(over.tool === undefined ? under : Struct.omit(under, ['tool', 'shortcut', 'help'])), ...over })));
 const toolAt = (id: string) => Array.append(TOOLBAR, ['tool', id] as const);
 const singles = <A extends { readonly kind: string }>(held: readonly A[]) =>
     Record.filter(

@@ -1,16 +1,16 @@
 import { assert, describe, it } from '@effect/vitest';
-import { ElementShortcut } from '@rasm/macos-automation/interface/element';
+import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import { Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decode = Schema.decodeSync(ElementShortcut);
-const encode = Schema.encodeSync(ElementShortcut);
-const read = Schema.decodeUnknownResult(ElementShortcut);
+const decode = Schema.decodeSync(Shortcut);
+const encode = Schema.encodeSync(Shortcut);
+const read = Schema.decodeUnknownResult(Shortcut);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('ElementShortcut', () => {
+describe('Shortcut', () => {
     it.each(['👩‍🎨', 'a\u0308', 'tab', 'f1', 'f20', 'globe', 0, 65_535] as const)('reads %s as one key without modifiers', (key) => {
         assert.deepStrictEqual(decode({ key }), { key, modifiers: [] });
         assert.deepStrictEqual(encode({ key, modifiers: ['option', 'shift'] }), { key, modifiers: ['option', 'shift'] });

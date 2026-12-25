@@ -1,6 +1,6 @@
-import { InstanceEvent } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
 import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Match, Option, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';

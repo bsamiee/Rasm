@@ -5,7 +5,7 @@ import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
 import { View } from '@rasm/automation-tools/handlers/view';
 import { Target } from '@rasm/automation-tools/target';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { Capture, CaptureFrame } from '@rasm/macos-automation/capture';
+import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { Array, Duration, Effect, Number, Ref, Result, Struct, SubscriptionRef } from 'effect';
 import { McpSchema } from 'effect/ai';
@@ -51,7 +51,7 @@ it.effect('asks which of several shown windows a pixel counts in, and takes the 
         const second = { ...window, number: 8, container: 2 };
         const state = shows(window, second);
         const { run } = yield* open();
-        yield* Effect.forEach([window, second], ({ number, frame: placed }) => run(View.emitFrames({ instance: instance.instance, state, before: state }, Capture.fields.source.cases.windows.make({ numbers: [number] }), [CaptureFrame.make({ ...frame, frame: placed, windows: [number] })])));
+        yield* Effect.forEach([window, second], ({ number, frame: placed }) => run(View.emitFrames({ instance: instance.instance, state, before: state }, Capture.fields.source.cases.windows.make({ numbers: [number] }), [Capture.Frame.make({ ...frame, frame: placed, windows: [number] })])));
         const unnamed = yield* run(View.point(target, { state, within: undefined }));
         const refused = yield* unnamed.value([25, 60]).pipe(Effect.fromResult, Effect.flip);
         assertInstanceOf(refused, McpSchema.InvalidParams);
@@ -176,7 +176,7 @@ it.effect('refuses front of a target that presents no window, naming the state o
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         const { value } = yield* run(Effect.flip(View.run({ of: 'front', frames: 6 })));
         assertInstanceOf(value, AutomationError);
-        assert.strictEqual(value.reason._tag, 'NotOpen');
+        assert.strictEqual(value.reason._tag, 'notOpen');
         assert.deepStrictEqual(value.values, ['window 7 minimized', 'window 8 not presented']);
     }),
 );
@@ -189,7 +189,7 @@ it.effect('shows the windows of a document in whatever application has it open, 
         assert.deepStrictEqual(yield* Ref.get(sources), [{ _tag: 'windows', numbers: [7] }]);
         const { value } = yield* run(Effect.flip(View.run({ of: 'document', id: 'file:///synthetic/none.sketch', frames: 6 })));
         assertInstanceOf(value, AutomationError);
-        assert.strictEqual(value.reason._tag, 'NotOpen');
+        assert.strictEqual(value.reason._tag, 'notOpen');
     }),
 );
 

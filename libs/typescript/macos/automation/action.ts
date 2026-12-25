@@ -1,9 +1,10 @@
-import { Duration, Effect, Predicate, Schema, SchemaTransformation, Struct } from 'effect';
-import { Instance, ResourceUsageInterval } from '#/application/instance';
-import { Capture, CaptureFrame } from '#/capture';
+import { Duration, Effect, Number, Predicate, Schema, SchemaTransformation, Struct } from 'effect';
+import { Instance } from '#/application/instance';
+import { Capture } from '#/capture';
 import { AutomationError } from '#/errors';
-import { Element, ElementShortcut } from '#/interface/element';
+import { Element } from '#/interface/element';
 import { InterfaceQuery } from '#/interface/query';
+import { Shortcut } from '#/interface/shortcut';
 import { omitDefault } from '#/omit-default';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -13,124 +14,159 @@ const DEADLINE = Duration.minutes(2);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+interface Paced {
+    readonly hold?: Duration.Duration;
+    readonly count?: number;
+    readonly every?: Duration.Duration;
+    readonly jitter?: Duration.Duration;
+}
+interface Pointed extends Pick<Paced, 'count'> {
+    readonly pointer?: unknown;
+    readonly path?: readonly unknown[];
+    readonly button?: unknown;
+    readonly by?: readonly [horizontal: number, vertical: number];
+}
+interface Pressed extends Pick<Paced, 'hold'> {
+    readonly key?: unknown;
+    readonly text?: string;
+    readonly modifiers?: readonly (typeof Shortcut.Modifier.Type)[];
+    readonly edge?: string;
+}
+
+// --- [INPUT]
+
 const Span = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: Duration.toMillis(DEADLINE) })).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const Pressure = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Tilt = Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 }));
-const Sample = Schema.Union([Schema.Tuple([Schema.Finite, Schema.Finite]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure, Tilt, Tilt])]);
+const Pen = [Schema.Tuple([Schema.Finite, Schema.Finite, Pressure]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure, Tilt, Tilt])] as const;
+const Sample = Schema.Union([Schema.Tuple([Schema.Finite, Schema.Finite]), ...Pen]);
+const isPen = Schema.is(Schema.Union(Pen));
 const isSample = Schema.is(Sample);
-const Button = Schema.Union([Schema.Literals(['left', 'right', 'middle', 'none']), Schema.Int.check(Schema.isBetween({ minimum: 3, maximum: 31 }))]);
-const paced = Schema.makeFilter(
-    ({ hold = Duration.zero, count = 1, every, jitter = Duration.zero }: { readonly hold?: Duration.Duration; readonly count?: number; readonly every?: Duration.Duration; readonly jitter?: Duration.Duration }) =>
-        (every ?? Duration.zero).pipe(Duration.times(count - 1), Duration.sum(hold), Duration.isLessThanOrEqualTo(DEADLINE)) && (every === undefined ? Duration.isZero(jitter) : Duration.isGreaterThanOrEqualTo(every, Duration.sum(hold, jitter))),
-    { expected: `run within ${Duration.format(DEADLINE)}, jitter only with every, every at least hold plus jitter` },
-);
-const pointed = Schema.makeFilter(
-    ({ pointer, path = [], button, by, count = 1 }: { readonly pointer?: unknown; readonly path?: readonly unknown[]; readonly button?: typeof Button.Type; readonly by?: readonly [number, number]; readonly count?: number }) => {
-        const points = [pointer, ...path].filter(isSample);
-        const pens = new Set(points.map((point) => point.length > 2));
-        const planar = points.every(([x, y]) => Math.abs(x) <= PLANE && Math.abs(y) <= PLANE);
-        const reach = by === undefined ? 1 : Math.round(Math.max(Math.abs(by[0]), Math.abs(by[1])));
-        return planar && reach >= 1 && reach < PLANE && (path.length === 0 || (by === undefined && count === 1)) && (!pens.has(true) || (points.length === path.length + 1 && !pens.has(false) && by === undefined && (button ?? 'left') === 'left'));
-    },
-    { expected: 'coordinates within 32 bits, by of 1 or more, path without by or count, pen data on every point of a left press without by' },
-);
-const modifiers = Schema.Array(Element.Modifier).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([])));
-const Target = Schema.Union([Element.Ref, InterfaceQuery.Reference]);
-const Timing = { hold: Schema.optionalKey(Span), count: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Duration.toMillis(DEADLINE) }))), every: Schema.optionalKey(Span), jitter: Schema.optionalKey(Span), edge: Schema.optionalKey(Schema.Literals(['down', 'up'])) };
-const input = <Position extends Schema.Top>(position: Position) =>
-    Schema.Struct({ pointer: position, path: position.pipe(Schema.Array, Schema.optionalKey), button: Schema.optionalKey(Button), by: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])), unit: Schema.optionalKey(Schema.Literals(['pixel', 'line'])), modifiers, ...Timing }).check(pointed, paced);
-const Kind = Schema.Literals(['source', 'accessibility', 'window', 'focused']);
-const Route = Object.assign(Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, window: { number: Element.WindowNumber }, focused: { number: Element.WindowNumber } }), { Kind });
-const NativeRoute = Schema.optionalKey(Kind.pick(['accessibility', 'window', 'focused']));
-
-class StepOutcome extends Schema.Opaque<StepOutcome>()(
+const paced = [
+    Schema.makeFilter(({ hold = Duration.zero, count = 1, every = Duration.zero }: Paced) => every.pipe(Duration.times(count - 1), Duration.sum(hold), Duration.isLessThanOrEqualTo(DEADLINE)), { expected: `run within ${Duration.format(DEADLINE)}` }),
+    Schema.makeFilter(({ every, jitter = Duration.zero }: Paced) => every !== undefined || Duration.isZero(jitter), { expected: 'jitter only with every' }),
+    Schema.makeFilter(({ hold = Duration.zero, every = Duration.infinity, jitter = Duration.zero }: Paced) => Duration.isGreaterThanOrEqualTo(every, Duration.sum(hold, jitter)), { expected: 'every at least hold plus jitter' }),
+] as const;
+const pointed = [
+    Schema.makeFilter(({ pointer, path = [] }: Pointed) => [pointer, ...path].filter(isSample).every(([x, y]) => Math.abs(x) <= PLANE && Math.abs(y) <= PLANE), { expected: 'coordinates within 32 bits' }),
+    Schema.makeFilter(({ by: [horizontal, vertical] = [1, 1] }: Pointed) => Number.between(Math.round(Math.max(Math.abs(horizontal), Math.abs(vertical))), { minimum: 1, maximum: PLANE - 1 }), { expected: 'by of 1 or more, within 32 bits' }),
+    Schema.makeFilter(({ path = [], by, count = 1 }: Pointed) => path.length === 0 || (by === undefined && count === 1), { expected: 'path without by or count' }),
+    Schema.makeFilter(({ pointer, path = [], button = 'left', by }: Pointed) => ([pointer, ...path].every(isPen) ? by === undefined && button === 'left' : ![pointer, ...path].some(isPen)), { expected: 'pen data on every point of a left press without by' }),
+] as const;
+const modifiers = Schema.Array(Shortcut.Modifier).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([])));
+const timing = { hold: Schema.optionalKey(Span), count: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Duration.toMillis(DEADLINE) }))), every: Schema.optionalKey(Span), jitter: Schema.optionalKey(Span), edge: Schema.optionalKey(Schema.Literals(['down', 'up'])) };
+const gesture = <Position extends Schema.Top>(position: Position) =>
     Schema.Struct({
-        proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged', 'skipped']).annotate({
-            description: 'Accepted records action acknowledgement. Delivered records process receipt. Posted records the send. Change and value report observed results. Unanswered means the expected result could not be established.',
-        }),
-        frame: Schema.optionalKey(Element.Frame),
-        route: Schema.optionalKey(Route),
-        inputDelivery: Schema.optionalKey(Schema.Struct({ posted: Schema.Natural, processReceipt: Schema.Boolean }).annotate({ description: 'Posted event count and receipt from the target process, independent of the observed result.' })),
-        tried: omitDefault.list(Schema.Struct({ route: Kind, failure: AutomationError.Stated })),
-        activation: Schema.optionalKey(Instance.ActivationState),
-        popUps: omitDefault.list(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })),
-        scrolled: Schema.optionalKey(Schema.Struct({ horizontal: Schema.optionalKey(Schema.Finite), vertical: Schema.optionalKey(Schema.Finite), rows: Schema.optionalKey(Schema.Int), showing: Schema.Array(Schema.Struct({ index: Schema.Int, label: Schema.optionalKey(Schema.String) })) })),
-        resolved: Schema.optionalKey(Schema.Struct({ ref: Element.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
-        evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Schema.Int), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
-        openedContainer: Schema.optionalKey(Element.Ref),
-        restored: Schema.optionalKey(AutomationError.Stated),
-        blockedBy: Schema.optionalKey(Schema.Natural),
-        disturbed: omitDefault.list(Schema.Struct({ invariant: Schema.Literals(['pointer', 'front', 'keyFocus', 'keyWindow', 'windowOrder', 'windowFrame']), repaired: Schema.Boolean })),
+        pointer: position,
+        path: position.pipe(Schema.Array, Schema.optionalKey),
+        button: Schema.optionalKey(Schema.Union([Schema.Literals(['left', 'right', 'middle', 'none']), Schema.Int.check(Schema.isBetween({ minimum: 3, maximum: 31 }))])),
+        by: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
+        unit: Schema.optionalKey(Schema.Literals(['pixel', 'line'])),
+        modifiers,
+        ...timing,
+    }).check(...pointed, ...paced);
+
+// --- [STEPS]
+
+const RouteKind = Schema.Literals(['source', 'accessibility', 'window', 'focused']);
+const from = Schema.optionalKey(RouteKind.pick(['accessibility', 'window', 'focused']));
+const Target = Schema.Union([Element.Ref, InterfaceQuery.Reference]);
+const Step = Schema.Union([
+    Schema.TaggedStruct('key', { key: Schema.optionalKey(Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Target), ...timing, from }).check(
+        ...paced,
+        Schema.makeFilter(({ key, text }: Pressed) => (key === undefined) !== (text === undefined), { expected: 'key or text' }),
+        Schema.makeFilter(({ text, modifiers: held = [], hold = Duration.zero, edge }: Pressed) => text === undefined || isCharacter(text) || (Duration.isZero(hold) && edge === undefined && !held.some(isCommanding)), { expected: 'multi-character text without hold, edge, command, or control' }),
+    ),
+    gesture(Schema.Union([Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
+    Schema.TaggedStruct('press', { at: Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Element.Value), range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])), from }).check(
+        Schema.makeFilter(({ action }) => action !== 'AXRaise', { expected: 'action other than AXRaise' }),
+        Schema.makeFilter(({ to, range }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'to as text beside range' }),
+    ),
+    Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Shortcut.Modifier), hold: Span }),
+]).pipe(Schema.toTaggedUnion('_tag'));
+
+// --- [OUTCOMES]
+
+const Route = Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, window: { number: Element.WindowNumber }, focused: { number: Element.WindowNumber } });
+const StepOutcome = Schema.Struct({
+    proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged', 'skipped']).annotate({
+        description: 'Accepted records action acknowledgement. Delivered records process receipt. Posted records the send. Change and value report observed results. Unanswered means the expected result could not be established.',
     }),
-) {}
+    frame: Schema.optionalKey(Element.Frame),
+    route: Schema.optionalKey(Route),
+    inputDelivery: Schema.optionalKey(Schema.Struct({ posted: Schema.Natural, processReceipt: Schema.Boolean }).annotate({ description: 'Posted event count and receipt from the target process, independent of the observed result.' })),
+    tried: omitDefault(Schema.Array(Schema.Struct({ route: RouteKind, failure: AutomationError.Json })), []),
+    activation: Schema.optionalKey(Instance.ActivationState),
+    popUps: omitDefault(Schema.Array(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })), []),
+    scrolled: Schema.optionalKey(Schema.Struct({ horizontal: Schema.optionalKey(Schema.Finite), vertical: Schema.optionalKey(Schema.Finite), rows: Schema.optionalKey(Schema.Int), showing: Schema.Array(Schema.Struct({ index: Schema.Int, label: Schema.optionalKey(Schema.String) })) })),
+    resolved: Schema.optionalKey(Schema.Struct({ ref: Element.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
+    evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Schema.Int), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
+    openedContainer: Schema.optionalKey(Element.Ref),
+    restored: Schema.optionalKey(AutomationError.Json),
+    blockedBy: Schema.optionalKey(Schema.Natural),
+    disturbed: omitDefault(Schema.Array(Schema.Struct({ invariant: Schema.Literals(['pointer', 'front', 'keyFocus', 'keyWindow', 'windowOrder', 'windowFrame']), repaired: Schema.Boolean })), []),
+});
 const Pasteboard = Schema.Struct({
     locator: Element.Locator,
     types: Schema.Array(Schema.String),
     accessBehavior: Schema.Union([Schema.Literals(['default', 'ask', 'alwaysAllow', 'alwaysDeny']), Schema.Int]),
-    detectedPatterns: omitDefault.list(Schema.String),
+    detectedPatterns: omitDefault(Schema.Array(Schema.String), []),
     contentType: Schema.optionalKey(Schema.String),
     content: Schema.optionalKey(Schema.TaggedUnion({ text: { value: Schema.String }, withheld: {}, concealed: {} })),
 });
-const LogEntry = Schema.Struct({
-    date: Schema.DateTimeUtcFromString,
-    level: Schema.optionalKey(Schema.Literals(['debug', 'info', 'notice', 'error', 'fault'])),
-    processIdentifier: Schema.Int,
-    process: Schema.String,
-    sender: Schema.String,
-    subsystem: Schema.String,
-    category: Schema.String,
-    composedMessage: Schema.String,
-});
-const Fields = Schema.Record(Schema.String, Schema.Finite);
-const SystemLoad = Schema.Struct({ vmStatistics: Fields, swapUsage: Fields, memoryFreePercentage: Schema.Int, loadAverage: Schema.Array(Schema.Finite) });
-const Load = Schema.Struct({ processorIdle: Schema.optionalKey(Schema.Finite), processorsIdle: Schema.Finite.pipe(Schema.NullOr, Schema.Array), vmStatistics: Fields, end: SystemLoad });
-const Diagnosis = Schema.Struct({ usage: AutomationError.Result(ResourceUsageInterval), powerAssertions: Instance.fields.powerAssertions.schema, load: AutomationError.Result(Load), faults: Schema.Array(LogEntry).pipe(AutomationError.Result) });
+const LogEntry = Schema.Struct({ date: Schema.DateTimeUtcFromString, level: Schema.optionalKey(Schema.Literals(['debug', 'info', 'notice', 'error', 'fault'])), processIdentifier: Schema.Int, ...Struct.Record(['process', 'sender', 'subsystem', 'category', 'composedMessage'], Schema.String) });
+const statistics = Schema.Record(Schema.String, Schema.Finite);
 const Written = AutomationError.Result(Schema.Array(Schema.URL));
-class PointerInput extends Schema.Opaque<PointerInput>()(Sample.pipe(input)) {}
-const Recording = Schema.Struct({ ...Struct.pick(Capture.fields, ['source', 'longestSide']), ...Struct.pick(Capture.fields.mode.cases.recording.fields, ['keyFrameLimit', 'movie']) });
-class ActionOutcome extends Schema.Opaque<ActionOutcome>()(
+class Action extends Schema.Opaque<Action>()(
     Schema.Struct({
+        instance: Instance.fields.instance,
+        steps: Schema.NonEmptyArray(Step),
+        record: Schema.optionalKey(Schema.Struct({ ...Struct.pick(Capture.fields, ['source', 'longestSide']), ...Struct.pick(Capture.fields.mode.cases.recording.fields, ['keyFrameLimit', 'movie']) })),
+        observe: Schema.Literals(['diagnostics', 'files', 'foreground', 'pixels', 'pasteboard', 'pasteboardText']).pipe(Schema.Array, Schema.optionalKey),
+        through: from,
+        batch: Schema.optionalKey(Schema.Literals(['sequential', 'independent'])),
+    }),
+) {
+    static readonly Gesture = gesture(Sample);
+    static readonly LogEntry = LogEntry;
+    static readonly Outcome = Schema.Struct({
         outcomes: Schema.Array(AutomationError.Result(StepOutcome)),
         state: Instance.State,
-        diagnosis: Schema.optionalKey(Diagnosis),
+        diagnosis: Schema.optionalKey(
+            Schema.Struct({
+                usage: Instance.State.cases.running.fields.usage.schema,
+                powerAssertions: Instance.fields.powerAssertions.schema,
+                load: AutomationError.Result(
+                    Schema.Struct({
+                        processorIdle: Schema.optionalKey(Schema.Finite),
+                        processorsIdle: Schema.Finite.pipe(Schema.NullOr, Schema.Array),
+                        vmStatistics: statistics,
+                        end: Schema.Struct({ vmStatistics: statistics, swapUsage: statistics, memoryFreePercentage: Schema.Int, loadAverage: Schema.Array(Schema.Finite) }),
+                    }),
+                ),
+                faults: Schema.Array(LogEntry).pipe(AutomationError.Result),
+            }),
+        ),
         written: Schema.optionalKey(Written),
         pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
         pasteboardChange: Schema.optionalKey(Schema.Struct({ before: Schema.Int, after: Schema.Int, attribution: Schema.Literal('unknown') })),
-        frames: Schema.optionalKey(CaptureFrame.pipe(Schema.Array, AutomationError.Result)),
-        released: omitDefault.list(AutomationError.Stated),
-    }),
-) {}
+        frames: Schema.optionalKey(Capture.Frame.pipe(Schema.Array, AutomationError.Result)),
+        released: omitDefault(Schema.Array(AutomationError.Json), []),
+    });
+    static readonly Pasteboard = Pasteboard;
+    static readonly Route = Route;
+    static readonly RouteKind = RouteKind;
+    static readonly Step = Step;
+    static readonly StepOutcome = StepOutcome;
+    static readonly Target = Target;
+    static readonly Written = Written;
+}
 
-const Action = {
-    Route,
-    Target,
-    Policy: Schema.Struct({ observe: Schema.Literals(['diagnostics', 'files', 'foreground', 'pixels', 'pasteboard', 'pasteboardText']).pipe(Schema.Array, Schema.optionalKey), through: NativeRoute, batch: Schema.optionalKey(Schema.Literals(['sequential', 'independent'])) }),
-    Step: Schema.Union([
-        Schema.TaggedStruct('key', { key: Schema.optionalKey(ElementShortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Target), ...Timing, from: NativeRoute }).check(
-            paced,
-            Schema.makeFilter(
-                ({ key, text, modifiers: held = [], hold = Duration.zero, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly (typeof Element.Modifier.Type)[]; readonly hold?: Duration.Duration; readonly edge?: string }) =>
-                    (key !== undefined) !== (text !== undefined) && (text === undefined || Element.isSingleGrapheme(text) || (Duration.isZero(hold) && edge === undefined && !held.some((modifier) => modifier === 'command' || modifier === 'control'))),
-                { expected: 'key or text; multi-character text cannot use hold, edge, command, or control' },
-            ),
-        ),
-        input(Schema.Union([Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from: NativeRoute }), { unsafePreserveChecks: true }),
-        Schema.TaggedStruct('press', { at: Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Element.Value), range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])), from: NativeRoute }).check(
-            Schema.makeFilter(({ action, to, range }) => action !== 'AXRaise' && (range === undefined || to === undefined || Predicate.isString(to)), { expected: 'action other than AXRaise, and to as text beside range' }),
-        ),
-        Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Span }),
-    ]).pipe(Schema.toTaggedUnion('_tag')),
-    Timing,
-    Button,
-    Pasteboard,
-    LogEntry,
-    SystemLoad,
-    Load,
-    Diagnosis,
-    Written,
-    Recording,
-} as const;
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isCharacter = Schema.is(Shortcut.Character);
+const isCommanding = Schema.is(Shortcut.Modifier.pick(['command', 'control']));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Action, ActionOutcome, PointerInput, StepOutcome };
+export { Action };

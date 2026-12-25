@@ -1,0 +1,89 @@
+import { Effect, Schema, SchemaTransformation, Struct } from 'effect';
+import { Rpc, RpcGroup } from 'effect/rpc';
+import { Action } from '#/action';
+import { Installation } from '#/application/installation';
+import { Instance } from '#/application/instance';
+import { InstanceEvent } from '#/application/instance-event';
+import { Capture } from '#/capture';
+import { AutomationError } from '#/errors';
+import { Element } from '#/interface/element';
+import { InterfaceObservation } from '#/interface/observation';
+import { InterfaceQuery } from '#/interface/query';
+import { InterfaceTree } from '#/interface/tree';
+import { omitDefault } from '#/omit-default';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const { instance } = Instance.fields;
+const released = Schema.optionalKey(AutomationError.Json);
+const Launch = Schema.TaggedUnion({ launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.Boolean }, state: { state: Instance.State }, opened: { reply: Schema.Json }, failed: { failure: AutomationError.Json } });
+const Session = Schema.Struct({ onConsole: omitDefault(Schema.Boolean, true), ...Struct.Record(['locked', 'asleep', 'secureInput'], omitDefault(Schema.Boolean, false)) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const request = <const Tag extends string, const Payload extends Schema.Struct.Fields, Success extends Schema.Top>(tag: Tag, payload: Payload, success: Success) => Rpc.make(tag, { payload, success, error: AutomationError.Thrown });
+
+const Diagnostics = request(
+    'diagnostics',
+    {
+        application: Schema.optionalKey(Schema.Struct({ url: Schema.URL, instance: Schema.optionalKey(instance) })),
+        folders: Schema.Array(Schema.Struct({ url: Schema.URL, glob: Schema.optionalKey(Schema.String) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+        since: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis))),
+        limit: Schema.Int.check(Schema.isGreaterThan(0)),
+        find: Schema.optionalKey(Schema.String),
+    },
+    Schema.Struct({ reports: Schema.Array(Instance.CrashReport), samples: Schema.Array(Schema.URL), logs: Schema.Array(Schema.Struct({ file: Schema.String, text: Schema.String })), unified: Action.LogEntry.pipe(Schema.Array, AutomationError.Result), unreadable: Schema.Array(AutomationError.Json) }),
+);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+class AutomationRpcs extends RpcGroup.make(
+    Rpc.make('subscribe', { success: Schema.Json, stream: true }),
+    request('installations', { name: Schema.String }, Installation.Listing),
+    request('installation', { url: Schema.URL }, Installation),
+    request('installationsOpening', { document: Schema.URL }, Installation.Listing),
+    request('dictionary', { url: Schema.URL }, Installation.Dictionary),
+    request('pasteboard', { content: Schema.Boolean }, Action.Pasteboard),
+    request('watch', { instance, mode: Instance.ObservationMode }, Instance.Watched),
+    request('release', { instance }, Schema.Void),
+    request('activate', { instance }, Instance.ActivationState),
+    request('quit', { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))) }, Schema.Struct({ state: Instance.State, released })),
+    request('interface', { instance, scope: InterfaceTree.Scope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(Element.Locator), labels: Schema.Array(Schema.String) })) }, InterfaceTree),
+    request('query', { instance, query: InterfaceQuery }, InterfaceQuery.Results),
+    request('actions', { instance, ref: InterfaceQuery.Reference }, Schema.Array(InterfaceQuery.Action)),
+    request('intern', { instance, locators: Schema.Array(Element.Locator) }, Schema.Array(Element.Ref)),
+    request('act', Action.fields, Action.Outcome),
+    request('execute', { instance, arguments: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))) }, Schema.Struct({ reply: Schema.Json, written: Action.Written, released })),
+    request('capture', { instance, ...Capture.fields }, Capture.Outcome),
+    request('screen', Struct.pick(Capture.fields, ['longestSide']), Capture.Outcome),
+    request('scale', { image: Schema.Uint8Array, longestSide: Capture.LongestSide }, Schema.Struct(Struct.pick(Capture.Frame.fields, ['png', 'width', 'height']))),
+    Diagnostics,
+    Rpc.make('launch', {
+        payload: {
+            url: Schema.URL,
+            documents: Schema.Array(Schema.URL).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+            arguments: Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+            environment: Schema.Record(Schema.String, Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
+            new: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
+            opening: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
+        },
+        success: Launch,
+        error: AutomationError.Thrown,
+        stream: true,
+    }),
+) {
+    static readonly Diagnostics = Diagnostics;
+    static readonly Launch = Launch;
+    static readonly Session = Session;
+    static readonly Event = Schema.TaggedUnion({
+        installations: Installation.Listing.fields,
+        instances: { read: Instance.pipe(Schema.Array, AutomationError.Result) },
+        changed: { read: AutomationError.Result(InstanceEvent) },
+        observed: { instance, identifier: Schema.optionalKey(Schema.String), language: Schema.String, observation: InterfaceObservation },
+        session: { read: AutomationError.Result(Session) },
+    });
+}
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { AutomationRpcs };

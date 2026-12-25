@@ -5,7 +5,7 @@ import { Inspect } from '@rasm/automation-tools/handlers/inspect';
 import { View } from '@rasm/automation-tools/handlers/view';
 import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
-import { Action, StepOutcome } from '@rasm/macos-automation/action';
+import { Action } from '@rasm/macos-automation/action';
 import { Duration, Effect, Result, Schema } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
@@ -144,7 +144,7 @@ it.effect.each([{}, { find: 'Fill' }])('omits _tag, locator, and positional whil
 it.effect('hides the locator of the clipboard an act observes, its content kept', () =>
     Effect.gen(function* () {
         const pasteboard = Action.Pasteboard.make({ locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'cobalt' } });
-        const { run } = yield* drawing({ act: () => Effect.succeed({ outcomes: [Result.succeed(StepOutcome.make({ proof: 'accepted' }))], state: instance.state, pasteboard: Result.succeed(pasteboard), released: [] }) });
+        const { run } = yield* drawing({ act: () => Effect.succeed({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'accepted' }))], state: instance.state, pasteboard: Result.succeed(pasteboard), released: [] }) });
         const { value } = yield* run(Act.run(yield* decodeAct({ steps: [{ at: 2 }], observe: ['pasteboardText'] })));
         const shown = yield* encodeAct(value);
         assert.deepStrictEqual(shown.pasteboard, { types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'cobalt' } });

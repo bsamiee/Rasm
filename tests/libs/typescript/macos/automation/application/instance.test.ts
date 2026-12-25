@@ -16,7 +16,7 @@ const instance = (identity: string, fields: Partial<Pick<Instance, 'state' | 'ur
 
 describe('Instance.forApplication', () => {
     const own = instance('10@100');
-    const ownFailed = instance('11@110', { state: { _tag: 'failed', failure: AutomationError.of({ _tag: 'Absent' }, 'canvas') } });
+    const ownFailed = instance('11@110', { state: { _tag: 'failed', failure: AutomationError.of({ _tag: 'absent' }, 'canvas') } });
     const held = instance('20@200', { url: new URL('file:///Applications/Copy.app') });
     const foreign = instance('20@300', { url: held.url });
     const exited = instance('40@400', { state: { _tag: 'exited', termination: { _tag: 'status', status: 0 } } });

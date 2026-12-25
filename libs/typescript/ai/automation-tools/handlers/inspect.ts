@@ -1,11 +1,12 @@
 import type { Host } from '@rasm/darwin/host';
 import type { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import type { InstanceEvent } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
-import { AutomationError, type ForeignError } from '@rasm/macos-automation/errors';
-import { Element, ElementPointer, InterfaceTree } from '@rasm/macos-automation/interface/element';
+import type { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
+import { AutomationClient } from '@rasm/macos-automation/client';
+import { AutomationError } from '@rasm/macos-automation/errors';
+import { Element } from '@rasm/macos-automation/interface/element';
 import type { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import type { ServerHandle } from '@rasm/mcp/server';
 import type { SearchError } from '@rasm/search/errors';
 import { Array, Effect, Function, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
@@ -23,7 +24,7 @@ const sameTree = Schema.toEquivalence(InterfaceTree.mapFields(Struct.omit(['sequ
 const sameState = Schema.toEquivalence(Instance.State);
 
 const descend = (read: InterfaceIndex, ref: typeof Element.Ref.Type): ReturnType<typeof InterfaceIndex.list> => Option.toArray(InterfaceIndex.get(read, ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descend(read, child.ref))]);
-const scopeFor = (node: Effect.Success<ReturnType<typeof InterfaceIndex.reach>>, from: number): Option.Option<typeof Element.ReadScope.Type> =>
+const scopeFor = (node: Effect.Success<ReturnType<typeof InterfaceIndex.reach>>, from: number): Option.Option<typeof InterfaceTree.Scope.Type> =>
     Match.value(node).pipe(
         Match.when({ live: true, element: { _tag: 'control', kind: 'collection' } }, ({ element }) => Option.some({ _tag: 'rows' as const, ref: element.ref, from, count: Tools.rows })),
         Match.when({ live: true, element: { _tag: 'control', kind: 'text' } }, ({ element }) => Option.some({ _tag: 'text' as const, ref: element.ref })),
@@ -59,7 +60,7 @@ const inspectTree = Effect.fnUntraced(function* ({ in: within, from = 0, wait, f
     const attempt = (event: typeof quiet) =>
         current(event).pipe(
             Effect.asSome,
-            Effect.catchIf(AutomationError.refuses('Unanswered'), () => Effect.succeed(Option.none<Effect.Success<ReturnType<typeof current>>>())),
+            Effect.catchIf(AutomationError.refuses('unanswered'), () => Effect.succeed(Option.none<Effect.Success<ReturnType<typeof current>>>())),
         );
     const settle = UndefinedOr.match(wait, {
         onUndefined: () => current(quiet),
@@ -108,7 +109,7 @@ const inspectTree = Effect.fnUntraced(function* ({ in: within, from = 0, wait, f
                   Option.map(({ node, asked }) =>
                       InterfaceIndex.read(target, asked).pipe(
                           Effect.map((read) => (Array.isReadonlyArrayNonEmpty(read.tree.elements) ? Option.some({ read, node, asked }) : Option.none())),
-                          Effect.catchIf(Predicate.or(AutomationError.refuses('NotOpen'), AutomationError.refuses('Absent')), () => Effect.succeedNone),
+                          Effect.catchIf(Predicate.or(AutomationError.refuses('notOpen'), AutomationError.refuses('absent')), () => Effect.succeedNone),
                       ),
                   ),
                   Effect.transposeOption,
@@ -116,7 +117,7 @@ const inspectTree = Effect.fnUntraced(function* ({ in: within, from = 0, wait, f
               )
             : Option.none();
     const { read, event, scope, rememberedContainer, reading, level } = yield* Option.match(direct, {
-        onSome: ({ read: scoped, node, asked }) => Effect.succeed({ read: scoped, event: quiet, scope: Option.some(node), rememberedContainer: Option.none<Effect.Success<ReturnType<typeof InterfaceIndex.reach>>>(), reading: Option.some<typeof Element.ReadScope.Type>(asked), level: Option.some(scoped) }),
+        onSome: ({ read: scoped, node, asked }) => Effect.succeed({ read: scoped, event: quiet, scope: Option.some(node), rememberedContainer: Option.none<Effect.Success<ReturnType<typeof InterfaceIndex.reach>>>(), reading: Option.some<typeof InterfaceTree.Scope.Type>(asked), level: Option.some(scoped) }),
         onNone: Effect.fnUntraced(function* () {
             const settled = yield* settle.pipe(Effect.withSpan('Inspect.read', { attributes: { application: row.identifier } }));
             const expanded = yield* Option.fromUndefinedOr(within).pipe(
@@ -138,7 +139,7 @@ const inspectTree = Effect.fnUntraced(function* ({ in: within, from = 0, wait, f
         }),
     });
     const shown = Option.filter(level, ({ tree }) => Array.isReadonlyArrayNonEmpty(tree.elements)).pipe(Option.getOrElse(() => read));
-    const menu = Option.exists(reading, Element.ReadScope.guards.menu) ? Option.flatMap(level, (held) => Option.flatMap(Array.head(held.tree.elements), ({ ref }) => InterfaceIndex.get(held, ref))) : Option.none();
+    const menu = Option.exists(reading, InterfaceTree.Scope.guards.menu) ? Option.flatMap(level, (held) => Option.flatMap(Array.head(held.tree.elements), ({ ref }) => InterfaceIndex.get(held, ref))) : Option.none();
     const at = Option.firstSomeOf([rememberedContainer, menu, scope]);
     const pages = yield* searched && Option.isNone(scope) && !unopened ? Effect.asSome(InterfaceIndex.fill(target)) : Effect.succeedNone;
     const unread = Option.getOrElse(pages, Array.empty)
@@ -167,7 +168,7 @@ const inspectTree = Effect.fnUntraced(function* ({ in: within, from = 0, wait, f
         Option.filter((node) => node.live),
         Option.flatMap((node) => InterfaceIndex.get(shown, node.element.ref)),
     );
-    const collection = Option.filter(reading, Element.ReadScope.isAnyOf(['rows'])).pipe(
+    const collection = Option.filter(reading, InterfaceTree.Scope.isAnyOf(['rows'])).pipe(
         Option.flatMap(({ ref }) => InterfaceIndex.get(shown, ref)),
         Option.map(({ element }) => element),
         Option.filter(Element.isAnyOf(['control'])),
@@ -178,7 +179,7 @@ const inspectTree = Effect.fnUntraced(function* ({ in: within, from = 0, wait, f
     });
     const { cursor, tool } = read.tree.pointer ?? {};
     const cursorTools = Option.fromUndefinedOr(cursor).pipe(
-        Option.filter(ElementPointer.fields.cursor.schema.guards.custom),
+        Option.filter(InterfaceTree.Pointer.fields.cursor.schema.guards.custom),
         Option.flatMap(({ digest }) => read.map.cursor(digest)),
         Option.map((tools) => Record.keys(tools).filter((named) => named !== tool)),
         Option.getOrElse(Array.empty<string>),
@@ -196,7 +197,7 @@ const inspectTree = Effect.fnUntraced(function* ({ in: within, from = 0, wait, f
 });
 
 const Inspect = {
-    clipboard: Effect.fnUntraced(function* (): Effect.fn.Return<Tool.Success<typeof Tools.clipboard>, AutomationError | AutomationToolsError | ForeignError | RpcClientError.RpcClientError | SearchError, ApplicationCatalog | AutomationClient | Host | ServerHandle | Scope.Scope> {
+    clipboard: Effect.fnUntraced(function* (): Effect.fn.Return<Tool.Success<typeof Tools.clipboard>, AutomationError | AutomationToolsError | RpcClientError.RpcClientError | SearchError, ApplicationCatalog | AutomationClient | Host | ServerHandle | Scope.Scope> {
         const [server, { live }] = yield* Effect.all([AutomationClient, Target.current]);
         const pasteboard = yield* server.pasteboard({ content: true });
         const ref = yield* Effect.flatMap(server.intern({ instance: live.instance, locators: [pasteboard.locator] }), (refs) => Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, Tools.clipboard.name)));

@@ -1,4 +1,4 @@
-import { ElementShortcut } from '@rasm/macos-automation/interface/element';
+import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import { Array, Effect, FileSystem, Match, Number, Path, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Dictionary } from '#/dictionary.node';
 import { readPreferences } from '#/preferences.node';
@@ -12,7 +12,7 @@ const KEYS = { tab: 9, functions: 13 } as const;
 
 const Code = Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Int));
 const Binding = Schema.Struct({ Modifiers: Code.check(Schema.makeFilter((bits) => (bits & ~Number.sumAll(Record.values(MODIFIERS))) === 0, { expected: 'Shift, Command, and Option modifier bits' })), Key: Code }).pipe(
-    Schema.decodeTo(Schema.Struct({ shortcut: Schema.optionalKey(ElementShortcut) }), {
+    Schema.decodeTo(Schema.Struct({ shortcut: Schema.optionalKey(Shortcut) }), {
         decode: SchemaGetter.transform(({ Modifiers: bits, Key: code }) => (code === 0 ? {} : { shortcut: { key: nameKey(code), modifiers: Struct.keys(MODIFIERS).filter((name) => (bits & MODIFIERS[name]) !== 0) } })),
         encode: SchemaGetter.forbiddenEncoding,
     }),

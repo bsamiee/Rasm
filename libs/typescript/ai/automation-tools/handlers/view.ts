@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { Capture, type CaptureFrame } from '@rasm/macos-automation/capture';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { Capture } from '@rasm/macos-automation/capture';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
@@ -24,7 +24,7 @@ const NUMBERS = new Intl.ListFormat('en');
 
 const Side = GlobalFlag.Setting('longest-side')({ flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')) });
 
-const FrameStore = Context.Reference<HashMap.HashMap<number, Pick<CaptureFrame, 'frame' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly image: string; readonly windows: Array.NonEmptyReadonlyArray<number>; readonly bounds: Option.Option<ReturnType<typeof bounds>> }>>(
+const FrameStore = Context.Reference<HashMap.HashMap<number, Pick<typeof Capture.Frame.Type, 'frame' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly image: string; readonly windows: Array.NonEmptyReadonlyArray<number>; readonly bounds: Option.Option<ReturnType<typeof bounds>> }>>(
     '@rasm/automation-tools/handlers/view/FrameStore',
     { defaultValue: HashMap.empty },
 );
@@ -112,7 +112,7 @@ const point = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.
         );
 });
 const movieAt = (into: URL, index: number) => (index === 0 ? into : pipe(posix.parse(into.pathname), ({ root, dir, name, ext }) => Url.setPathname(into, posix.format({ root, dir, name: `${name}-${index}`, ext }))));
-const emitFrames = Effect.fnUntraced(function* ({ instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }, source: Capture['source'], taken: readonly CaptureFrame[]) {
+const emitFrames = Effect.fnUntraced(function* ({ instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }, source: Capture['source'], taken: readonly (typeof Capture.Frame.Type)[]) {
     const [{ add }, handle, random] = yield* Effect.all([ToolCall, ServerHandle, SecureRandom.SecureRandom]);
     const initial = bounds(before);
     const final = bounds(state);
@@ -157,7 +157,7 @@ const View = {
         const show = Effect.fnUntraced(function* (pick: (state: Instance['state']) => readonly number[]) {
             const { row, live } = yield* target;
             const numbers = yield* Option.liftPredicate(pick(live.state), Array.isReadonlyArrayNonEmpty).pipe(
-                Effect.fromOption(() => AutomationError.of({ _tag: 'NotOpen' }, row.name, { values: Array.match(windows(live.state), { onEmpty: () => ['no window'], onNonEmpty: Array.map(({ number, minimized }) => `window ${number} ${minimized ? 'minimized' : 'not presented'}`) }) })),
+                Effect.fromOption(() => AutomationError.of({ _tag: 'notOpen' }, row.name, { values: Array.match(windows(live.state), { onEmpty: () => ['no window'], onNonEmpty: Array.map(({ number, minimized }) => `window ${number} ${minimized ? 'minimized' : 'not presented'}`) }) })),
             );
             return { captures: [yield* take(live, { _tag: 'windows', numbers })] };
         });
@@ -191,7 +191,7 @@ const View = {
                         const listed = windows(each.state).flatMap(({ document, number }) => (document === held ? [number] : []));
                         return Array.match(listed, { onEmpty: Array.empty, onNonEmpty: (numbers) => [{ each, numbers }] });
                     });
-                    const open = yield* Effect.fromOption(Option.liftPredicate(showing, Array.isReadonlyArrayNonEmpty), () => AutomationError.of({ _tag: 'NotOpen' }, held));
+                    const open = yield* Effect.fromOption(Option.liftPredicate(showing, Array.isReadonlyArrayNonEmpty), () => AutomationError.of({ _tag: 'notOpen' }, held));
                     yield* Target.hold(open.map(({ each }) => Target.Hold.Using({ instance: each.instance })));
                     return { captures: yield* Effect.forEach(open, ({ each, numbers }, index) => take(each, { _tag: 'windows', numbers }, index), { concurrency: 'unbounded' }) };
                 }),
@@ -224,7 +224,7 @@ const View = {
                                             Unread: ({ ref }) => Effect.map(take(aim.live, cases.element.make({ ref })), (capture) => ({ captures: [capture] })),
                                             Found: Effect.fnUntraced(function* ({ node }) {
                                                 const path = Option.getOrElse(Option.firstSomeOf([node.token, node.path]), () => `${at}`);
-                                                const refuse = () => AutomationError.of({ _tag: 'NotOpen' }, path);
+                                                const refuse = () => AutomationError.of({ _tag: 'notOpen' }, path);
                                                 const { element, containers } = yield* Option.liftPredicate(node, (each) => each.live).pipe(Effect.fromOption(refuse));
                                                 const container = Array.lastNonEmpty(containers);
                                                 const frame = Element.matchOrElse(element, { option: Function.constUndefined }, (each) => each.frame);

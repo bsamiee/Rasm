@@ -6,11 +6,11 @@ import { Act } from '@rasm/automation-tools/handlers/act';
 import { Inspect } from '@rasm/automation-tools/handlers/inspect';
 import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
-import { Action, StepOutcome } from '@rasm/macos-automation/action';
-import { InstanceEvent } from '@rasm/macos-automation/application/event';
+import { Action } from '@rasm/macos-automation/action';
+import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import type { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { DateTime, Deferred, Duration, Effect, Fiber, Match, Number, PubSub, Ref, Result, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { SyntheticApplication } from '#/synthetic-application';
@@ -46,7 +46,7 @@ it.effect('refuses a clipboard whose locator takes no reference in the target', 
 
 it.effect('continues a collection after the rows actually read, and names no next row past its total', () =>
     Effect.gen(function* () {
-        const requests = yield* Ref.make<readonly (typeof Element.ReadScope.Type)[]>([]);
+        const requests = yield* Ref.make<readonly (typeof InterfaceTree.Scope.Type)[]>([]);
         const { run } = yield* open({
             read: (scope) =>
                 Ref.update(requests, (held) => [...held, scope]).pipe(
@@ -187,7 +187,7 @@ it.effect('inspect with wait keeps waiting through unanswered launch reads until
                     ? attempts.pipe(
                           Ref.updateAndGet(Number.increment),
                           Effect.tap(() => Deferred.succeed(entered, undefined)),
-                          Effect.flatMap((attempt) => (attempt < 3 ? Effect.fail(AutomationError.of({ _tag: 'Unanswered' }, 'interface')) : Effect.succeed({ sequence: 4, elements: [container(1, 'main', { title: 'Canvas', children: [control(2, 'done', { text: 'Done' })] })] }))),
+                          Effect.flatMap((attempt) => (attempt < 3 ? Effect.fail(AutomationError.of({ _tag: 'unanswered' }, 'interface')) : Effect.succeed({ sequence: 4, elements: [container(1, 'main', { title: 'Canvas', children: [control(2, 'done', { text: 'Done' })] })] }))),
                       )
                     : Effect.succeed({ sequence: 0, elements: [] }),
         });
@@ -239,7 +239,7 @@ it.effect('groups remembered search matches under their container path with inte
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [container(1, 'main', { title: 'Canvas', children: [control(10, 'prefs', { text: 'Preferences' })] })] : [] }),
             client: {
                 intern: ({ locators }) => Effect.succeed(locators.map((loc) => (loc === 'apply' ? 88 : 99))),
-                act: ({ steps }) => Ref.update(sent, (held) => [...held, steps]).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(StepOutcome.make({ proof: 'accepted' }))), state: instance.state, released: [] })),
+                act: ({ steps }) => Ref.update(sent, (held) => [...held, steps]).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'accepted' }))), state: instance.state, released: [] })),
             },
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));

@@ -5,7 +5,7 @@ import { Act } from '@rasm/automation-tools/handlers/act';
 import { View } from '@rasm/automation-tools/handlers/view';
 import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
-import { Action, StepOutcome } from '@rasm/macos-automation/action';
+import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
@@ -19,13 +19,13 @@ const decodeAct = Schema.decodeUnknownEffect(Tools.act.parametersSchema);
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { container, control, entry, frame, installation, instance, open, remembered, target, window } = SyntheticApplication;
-const canvasRefusal = AutomationError.of({ _tag: 'NotOpen' }, 'canvas');
+const canvasRefusal = AutomationError.of({ _tag: 'notOpen' }, 'canvas');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { last: StepOutcome.make({ proof: 'accepted' }), continues: true },
-    { last: StepOutcome.make({ proof: 'posted', inputDelivery: { posted: 2, processReceipt: false }, tried: [{ route: 'window', failure: AutomationError.of({ _tag: 'UnansweredMayHaveRun' }, 'return') }] }), continues: false },
+    { last: Action.StepOutcome.make({ proof: 'accepted' }), continues: true },
+    { last: Action.StepOutcome.make({ proof: 'posted', inputDelivery: { posted: 2, processReceipt: false }, tried: [{ route: 'window', failure: AutomationError.of({ _tag: 'unansweredMayHaveRun' }, 'return') }] }), continues: false },
 ])('retains contact and sends the next batch only when the last response permits it', ({ last, continues }) =>
     Effect.gen(function* () {
         const batches = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
@@ -34,7 +34,7 @@ it.effect.each([
                 act: ({ steps, record }) =>
                     Ref.update(batches, Array.append(steps)).pipe(
                         Effect.as({
-                            outcomes: steps.map((_, index) => Result.succeed(index === 3 ? last : StepOutcome.make({ proof: (['delivered', 'posted', 'unchanged'] as const)[index] ?? 'unanswered' }))),
+                            outcomes: steps.map((_, index) => Result.succeed(index === 3 ? last : Action.StepOutcome.make({ proof: (['delivered', 'posted', 'unchanged'] as const)[index] ?? 'unanswered' }))),
                             state: instance.state,
                             released: [],
                             ...(record !== undefined && { frames: Result.succeed([Struct.assign(frame, { markers: [{ _tag: 'step' as const, index: 0, at: DateTime.makeUnsafe(1234) }] })]) }),
@@ -71,7 +71,7 @@ it.effect('forwards unseen numeric refs directly to act', () =>
         const sent = yield* Ref.make<readonly unknown[]>([]);
         const { run } = yield* open({
             read: () => Effect.succeed({ sequence: 1, elements: [container(1, 'main', { title: 'Notes', children: [] })] }),
-            client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(StepOutcome.make({ proof: 'value' }))), state: instance.state, released: [] })) },
+            client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'value' }))), state: instance.state, released: [] })) },
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         const acted = yield* run(Act.run(yield* decodeAct({ steps: [{ at: 59, to: 'Hello' }] })));
@@ -88,7 +88,7 @@ it.effect('passes remembered route on implicit press, omits it on explicit actio
         const { run } = yield* open({
             map,
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [main] : [] }),
-            client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(StepOutcome.make({ proof: 'accepted', route: { _tag: 'window', number: window.number } }))), state: instance.state, released: [] })) },
+            client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'accepted', route: { _tag: 'window', number: window.number } }))), state: instance.state, released: [] })) },
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         yield* run(InterfaceIndex.read(target));
@@ -116,7 +116,7 @@ it.effect('opens what hides a remembered control first, names the step that bloc
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [main] : [] }),
             client: {
                 intern: ({ locators }) => Effect.succeed(locators.map((loc) => (loc === 'apply' ? 20 : 99))),
-                act: ({ steps }) => Ref.update(batches, (held) => [...held, steps]).pipe(Effect.as({ outcomes: steps.map((_, index) => Result.succeed(StepOutcome.make(index === 0 ? { proof: 'unanswered' } : { proof: 'skipped', blockedBy: 0 }))), state: instance.state, released: [] })),
+                act: ({ steps }) => Ref.update(batches, (held) => [...held, steps]).pipe(Effect.as({ outcomes: steps.map((_, index) => Result.succeed(Action.StepOutcome.make(index === 0 ? { proof: 'unanswered' } : { proof: 'skipped', blockedBy: 0 }))), state: instance.state, released: [] })),
             },
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
@@ -135,7 +135,7 @@ it.effect('opens what hides a remembered control first, names the step that bloc
 );
 
 it.effect.each([
-    { reply: 'draws', answer: Effect.succeed({ member: 'canvas', approximated: [] }), expected: Result.succeed(StepOutcome.make({ proof: 'accepted', route: Action.Route.cases.source.make({ member: 'canvas', approximated: [] }) })) },
+    { reply: 'draws', answer: Effect.succeed({ member: 'canvas', approximated: [] }), expected: Result.succeed(Action.StepOutcome.make({ proof: 'accepted', route: Action.Route.cases.source.make({ member: 'canvas', approximated: [] }) })) },
     { reply: 'refuses', answer: Effect.fail(canvasRefusal), expected: Result.fail(AutomationError.normalize(canvasRefusal)) },
 ])('delivers a canvas pointer only once and returns the linked source’s outcome: $reply', ({ answer, expected }) =>
     Effect.gen(function* () {
@@ -149,7 +149,7 @@ it.effect.each([
         const linked = Effect.provideService(InterfaceIndex.Source, () => Effect.succeedSome(toolbar));
         const { run } = yield* open({
             read: () => Effect.succeed({ sequence: 1, elements: [] }),
-            client: { intern: ({ locators }) => Effect.succeed(locators.map((_, index) => 50 + index)), act: ({ steps }) => Ref.update(acted, Array.append(steps)).pipe(Effect.as({ outcomes: [Result.succeed(StepOutcome.make({ proof: 'delivered' }))], state: instance.state, released: [] })) },
+            client: { intern: ({ locators }) => Effect.succeed(locators.map((_, index) => 50 + index)), act: ({ steps }) => Ref.update(acted, Array.append(steps)).pipe(Effect.as({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'delivered' }))], state: instance.state, released: [] })) },
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         yield* run(View.emitFrames({ instance: instance.instance, state: instance.state, before: instance.state }, { _tag: 'windows', numbers: [window.number] }, [frame]));

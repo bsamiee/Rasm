@@ -1,10 +1,11 @@
 import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { Event, InstanceEvent } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { omitDefault } from '@rasm/macos-automation/omit-default';
+import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server, ServerHandle } from '@rasm/mcp/server';
 import { Array, Context, Data, Effect, Equal, Equivalence, FiberMap, Function, HashMap, HashSet, Layer, Number, Option, Predicate, PubSub, Record, Result, Schema, SchemaGetter, Stream, Struct, SubscriptionRef } from 'effect';
@@ -24,7 +25,7 @@ class Stored extends Schema.Opaque<Stored>()(
         named: Schema.OptionFromOptionalKey(Schema.String),
         attached: Schema.Array(Schema.String),
         seen: Schema.Array(InstanceBundle),
-        departed: omitDefault.list(InstanceBundle),
+        departed: omitDefault(Schema.Array(InstanceBundle), []),
         opened: Instance.fields.instance.pipe(Schema.Array),
     }),
 ) {}
@@ -364,7 +365,7 @@ const Target = Object.assign(Key, {
         const listed = Instance.byInstance(yield* SubscriptionRef.get(running));
         const strained = troubled || instances.some((instance) => Record.get(listed, instance).pipe(Option.exists(({ state }) => Instance.State.matchOrElse(state, { running: ({ status }) => !Instance.State.Status.isAnyOf(['responding'])(status) }, Function.constTrue))));
         const [screen, strain] = yield* Effect.all([session, strained ? Effect.asSome(pressure.pipe(Effect.mapError(AutomationError.normalize), Effect.result)) : Effect.succeedNone]);
-        return { ...screen.pipe(Option.filter(Predicate.not(Equal.equals(Event.cases.session.fields.read.success.make({})))), Option.match({ onNone: () => ({}), onSome: (read) => ({ session: read }) })), ...Option.match(strain, { onNone: () => ({}), onSome: (read) => ({ pressure: read }) }) };
+        return { ...screen.pipe(Option.filter(Predicate.not(Equal.equals(AutomationRpcs.Session.make({})))), Option.match({ onNone: () => ({}), onSome: (read) => ({ session: read }) })), ...Option.match(strain, { onNone: () => ({}), onSome: (read) => ({ pressure: read }) }) };
     }),
 });
 
