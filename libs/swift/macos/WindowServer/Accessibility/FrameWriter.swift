@@ -164,7 +164,11 @@ public enum WriteLane: Comparable, Sendable {
         let cancelled = Task.isCancelled
         let settled = { () async throws(WindowServerError) -> FrameWriteReport in
             try await self.accessor.perform(pid: pid) { () throws(WindowServerError) -> FrameWriteReport in
-                let suspended = try suspended ?? (suspends && batch.contains { request in self.holds(request, turn: turn) } ? self.suspend(pid) : false)
+                let suspended =
+                    switch suspended {
+                    case let suspended?: suspended
+                    case nil: try suspends && batch.contains { request in self.holds(request, turn: turn) } ? self.suspend(pid) : false
+                    }
                 let outcomes =
                     cancelled
                     ? self.settle(batch, turn: turn) { _ throws(WindowServerError) in throw WindowServerError.cancelled }
