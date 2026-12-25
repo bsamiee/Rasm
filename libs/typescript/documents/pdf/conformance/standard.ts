@@ -1,4 +1,4 @@
-import { Array, type DateTime, Equal, Option, pipe, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, DateTime, Equal, Option, pipe, Record, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 import type { CheckOnlyLevel, Level } from 'kura-pdf-wasm';
 import type { ValidationProfile } from '#/conformance/page-validation';
 
@@ -62,6 +62,8 @@ const { levels, facts } = pipe(
 
 const Literals = Schema.Literals<[Levels, (typeof levels)[number]] extends [(typeof levels)[number], Levels] ? typeof levels : never>(levels);
 
+const Timestamp = Schema.String.pipe(Schema.decodeTo(Schema.DateTimeUtc, { decode: SchemaGetter.dateTimeUtcFromInput(), encode: SchemaGetter.transform((at) => DateTime.formatIso(at).replace(/\.\d+Z$/v, 'Z')) }));
+
 const designation = (standard: typeof Literals.Type) => {
     const { family, part, conformance } = facts[standard];
     const name = `PDF/${family}-${part}${Option.getOrElse(conformance, () => '')}`;
@@ -72,6 +74,7 @@ const designation = (standard: typeof Literals.Type) => {
 type Standard = typeof Standard.Type;
 
 const Standard = Object.assign(Literals, {
+    Timestamp,
     facts,
     designation,
     of: (claim: { readonly namespace: string; readonly properties: Record.ReadonlyRecord<string, string> }) =>
@@ -83,7 +86,7 @@ const Standard = Object.assign(Literals, {
         const { properties, ...named } = identification(standard);
         const stamped = FAMILIES[facts[standard].family].modified.pipe(
             Option.toArray,
-            Record.fromIterableWith((key) => [key, Temporal.Instant.fromEpochMilliseconds(at.epochMilliseconds).toString({ smallestUnit: 'second', roundingMode: 'floor' })]),
+            Record.fromIterableWith((key) => [key, encodeTimestamp(at)]),
         );
         return { ...named, properties: { ...Record.getSomes(properties), ...stamped } };
     },
@@ -112,6 +115,8 @@ const Standard = Object.assign(Literals, {
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeTimestamp = Schema.encodeSync(Timestamp);
 
 const identification = (standard: typeof Literals.Type) => {
     const { family, part, conformance } = facts[standard];

@@ -1,5 +1,5 @@
 import { Locale } from '@rasm/format/locale';
-import { Array, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
+import { Array, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import type { PDFDocument } from 'mupdf';
 import { Standard } from '#/conformance/standard';
@@ -58,7 +58,7 @@ const spelled = <D extends Schema.Codec<DateTime.Utc, unknown>>(date: D) => ({
 const Info = Schema.DateTimeUtc.pipe(spelled, Schema.Struct);
 
 const Entries = PdfObject.Date.pipe(spelled, Schema.Struct);
-const Statements = Schema.String.pipe(Schema.decodeTo(Schema.DateTimeUtc, { decode: SchemaGetter.dateTimeUtcFromInput(), encode: SchemaGetter.transform((at) => Temporal.Instant.fromEpochMilliseconds(at.epochMilliseconds).toString({ smallestUnit: 'second', roundingMode: 'floor' })) }), spelled, Schema.Struct);
+const Statements = Standard.Timestamp.pipe(spelled, Schema.Struct);
 
 const OutputIntent = Schema.Struct({ subtype: Schema.String, condition: Schema.Option(Schema.String), identifier: Schema.Option(Schema.String), registry: Schema.Option(Schema.String), info: Schema.Option(Schema.String), profile: Schema.Option(Schema.Struct({ components: Schema.Int })) });
 
