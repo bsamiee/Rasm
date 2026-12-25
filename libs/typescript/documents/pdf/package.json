@@ -29,6 +29,7 @@
         "./content/optional-content": "./content/optional-content.ts",
         "./content/page-inventory": "./content/page-inventory.ts",
         "./content/raster": "./content/raster.ts",
+        "./content/reading-order": "./content/reading-order.ts",
         "./content/text-layout": "./content/text-layout.ts",
         "./conversion/office": "./conversion/office.ts",
         "./conversion/typeset.node": "./conversion/typeset.node.ts",

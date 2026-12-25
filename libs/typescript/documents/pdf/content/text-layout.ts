@@ -5,8 +5,9 @@ import { Span } from '@rasm/typesetting/text/span';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Effect, Equivalence, Filter, Function, Number, Option, Order, pipe, Predicate, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
+import { Array, Effect, Equivalence, Filter, Function, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
+import { inReadingOrder } from '#/content/reading-order';
 import type { Document } from '#/document';
 import { Mupdf } from '#/engines/mupdf';
 import { PdfError } from '#/errors';
@@ -23,7 +24,6 @@ const MARKS = new RegExp(MARK, 'gv');
 const SPACE = /\s+/v;
 const UNREADABLE = /(?<=<char c=")&#x[\da-f]+;(?=" hexc=)/gv;
 const FONT_NAME = /(?<=^<font name=").*(?=" size="[^"]*">$)/gmv;
-const AXES = { rows: ({ minY, maxY }: Box) => ({ start: minY, end: maxY }), columns: ({ minX, maxX }: Box) => ({ start: minX, end: maxX }) } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -111,16 +111,14 @@ class TextLayout extends Schema.Class<TextLayout, { readonly brand: unique symbo
         return TextLayout.make({
             blocks:
                 order === 'Geometric'
-                    ? cut(
-                          blocks,
-                          direction ??
-                              BidiLevels.of(
-                                  blocks
-                                      .flatMap(passages)
-                                      .flatMap(Array.map(Struct.get('text')))
-                                      .join(' '),
-                              ).base(),
-                      )
+                    ? inReadingOrder(blocks, {
+                          ...(direction !== undefined && { direction }),
+                          bounds: Struct.get('bounds'),
+                          text: (block) =>
+                              passages(block)
+                                  .flatMap((lines) => lines.map(({ text }) => text))
+                                  .join(' '),
+                      })
                     : blocks,
             ...(locale !== undefined && { locale }),
         });
@@ -383,29 +381,6 @@ const assembled = (nodes: readonly EngineNode[], structure: typeof Structure.Typ
             ];
         },
     });
-
-const banded = (blocks: readonly (typeof Block.Type)[], extent: (box: Box) => { readonly start: number; readonly end: number }): readonly (readonly (typeof Block.Type)[])[] => {
-    const [, placed] = Array.mapAccum(
-        Array.sortWith(blocks, (block) => extent(block.bounds).start, Order.Number),
-        { end: -Infinity, band: 0 },
-        (state, block) => {
-            const { start, end } = extent(block.bounds);
-            const band = start > state.end ? state.band + 1 : state.band;
-            return [
-                { end: Math.max(state.end, end), band },
-                { block, band },
-            ] as const;
-        },
-    );
-    return Array.isReadonlyArrayNonEmpty(placed) ? Array.groupWith(placed, (next, head) => next.band === head.band).map(Array.map(Struct.get('block'))) : [];
-};
-
-const cut = (blocks: readonly (typeof Block.Type)[], direction: TextDirection): readonly (typeof Block.Type)[] =>
-    pipe(
-        [banded(blocks, AXES.rows), TextDirection.reorder(direction, banded(blocks, AXES.columns))],
-        Array.findFirst((parts) => parts.length > 1),
-        Option.match({ onNone: () => blocks, onSome: (parts) => parts.flatMap((part) => cut(part, direction)) }),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

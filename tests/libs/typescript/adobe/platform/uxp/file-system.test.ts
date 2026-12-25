@@ -115,6 +115,17 @@ it.layer(layer)('the file system of UxpHost.layer', (suite) => {
         }, Effect.scoped),
     );
 
+    suite.effect.each([{ overwrite: true }, { overwrite: false }])(
+        "leaves in a folder it copies into what Node's file system leaves there, with overwrite $overwrite",
+        Effect.fnUntraced(function* ({ overwrite }) {
+            const tree = { 'from/both': 'copied', 'from/deep/new': 'new', 'to/both': 'kept', 'to/own': 'own' };
+            const [{ files }, node, ours, theirs] = yield* Effect.all([hosted(), FileSystem.FileSystem, temporaryFolder(tree), temporaryFolder(tree)]);
+            yield* files.copy(`${ours}/from`, `${ours}/to`, { overwrite });
+            yield* node.copy(`${theirs}/from`, `${theirs}/to`, { overwrite });
+            assert.deepStrictEqual(yield* contentsOf(files, ours), yield* contentsOf(node, theirs));
+        }, Effect.scoped),
+    );
+
     suite.effect.each([{ force: true }, { force: false }])(
         'removes a folder whole though a file listed in each folder is gone by then, with force $force',
         Effect.fnUntraced(function* ({ force }) {
