@@ -18,6 +18,14 @@ internal import SwiftUI
 
     override var undoManager: UndoManager? { documentUndoManager ?? super.undoManager }
 
+    var showsRewrite: Bool {
+        switch writingToolsCoordinator?.state {
+        case .interactiveResting, .interactiveStreaming: true
+        case .inactive, .noninteractive, nil: false
+        @unknown default: false
+        }
+    }
+
     // --- [RENDERING]
 
     override func drawBackground(in rect: NSRect) {

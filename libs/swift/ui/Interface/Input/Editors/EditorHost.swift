@@ -70,7 +70,7 @@ internal import os
     private var updatePhase: Phase?
     private var nativeEdit = NativeEdit.clean
     private var lastPublishedTransaction: (version: EditorDocumentVersion, id: UUID)?
-    private var writingToolsActive = false
+    private var isRewriting = false
     private var nativeFolds = Set<Range<Int>>()
     private var parking = EditorParkingState()
     private let highlighting = EditorHighlighting()
@@ -115,7 +115,7 @@ internal import os
 
     private var documentStorage: NSTextStorage? { textView.textLayoutManager == nil ? unsafe textView.textStorage : contentStorage.textStorage }
 
-    private var isEditingTransaction: Bool { textView.isHandlingInput || textView.hasMarkedText() || writingToolsActive }
+    private var isEditingTransaction: Bool { textView.isHandlingInput || textView.hasMarkedText() || (isRewriting && textView.showsRewrite) }
 
     private var activeLine: Int? {
         let range = textView.selectedRange()
@@ -188,6 +188,9 @@ internal import os
     func detach() {
         pendingEditor = nil
         (textView.hasMarkedText() ? textView : nil)?.unmarkText()
+        (isRewriting ? textView.writingToolsCoordinator : nil)?.stopWritingTools()
+        isRewriting = false
+        publishNativeEdit()
         highlighting.detach()
         lastPublishedTransaction = nil
         scrollView.attachToken(nil)
@@ -205,6 +208,9 @@ internal import os
     func sync(_ requested: EditorHost) {
         switch phase {
         case .unmounted, .ready: mount(requested)
+        case .nativeInput(let current) where current.host.session !== requested.session:
+            pendingEditor = requested
+            (isRewriting ? textView.writingToolsCoordinator : nil)?.stopWritingTools()
         case .nativeInput, .pendingEdit, .applyingPresentation, .publishingEdit: pendingEditor = requested
         }
     }
@@ -569,12 +575,12 @@ internal import os
     // --- [EDITING]
 
     func textViewWritingToolsWillBegin(_: NSTextView) {
-        writingToolsActive = true
-        editor?.session.hasActiveInput = true
+        isRewriting = true
+        editor?.session.hasActiveInput = isEditingTransaction
     }
 
     func textViewWritingToolsDidEnd(_: NSTextView) {
-        writingToolsActive = false
+        isRewriting = false
         editor?.session.hasActiveInput = isEditingTransaction
         publishNativeEdit()
     }
@@ -615,7 +621,10 @@ internal import os
         }
     }
 
-    func textDidChange(_: Notification) { publishNativeEdit() }
+    func textDidChange(_: Notification) {
+        editor?.session.hasActiveInput = isEditingTransaction
+        publishNativeEdit()
+    }
 
     private func publishNativeEdit() {
         switch phase {

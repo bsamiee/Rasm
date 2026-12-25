@@ -8,6 +8,22 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EditorsTests {
+    @MainActor private func mounted(_ text: String, mode: EditorHost.Mode = .code(nil), configuration: CodeEditorConfiguration = .init()) -> (controller: EditorTextController, session: EditorSession) {
+        let session = EditorSession(document: EditorDocument(.source(text)))
+        let controller = EditorTextController()
+        controller.sync(EditorHost(title: "Source", session: session, presentation: session.presentation, mode: mode, configuration: configuration))
+        return (controller, session)
+    }
+
+    @MainActor @Test func textTypedAfterAWritingToolsPanelThatReportsNoEndReachesTheDocument() {
+        let (controller, session) = mounted("one")
+        let view = controller.scrollView.textView
+        controller.textViewWritingToolsWillBegin(view)
+        view.insertText("two ", replacementRange: NSRange(0..<0))
+        expectNoDifference(session.document.content, .source("two one"))
+        #expect(!session.document.hasActiveInput)
+    }
+
     @MainActor @Test func editingCommandsWaitForCompositionInAnotherPane() {
         let document = EditorDocument(.source("first\nsecond"))
         let composing = EditorSession(document: document)
