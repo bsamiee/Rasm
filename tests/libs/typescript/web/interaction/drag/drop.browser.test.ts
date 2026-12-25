@@ -87,7 +87,7 @@ const clickInPlace = (name: string) =>
             .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
-const rested = Effect.promise(() => document.body.animate([], 100).finished);
+const settle = Effect.promise(() => document.body.animate([], 100).finished);
 
 const start = 'board: Draft Review Issued | Draft: Plan Section Detail | Review: Roof | Issued: ';
 
@@ -316,7 +316,7 @@ it.live(
             handleOf('Section').blur();
         });
         yield* clickInPlace('Push down');
-        yield* rested;
+        yield* settle;
 
         assert.strictEqual(document.activeElement, document.body);
     }),
@@ -366,7 +366,7 @@ it.live(
         yield* keyboard('{Escape}');
         yield* pointer({ coords: middle(grip('Plan').element()) });
         yield* release;
-        yield* rested;
+        yield* settle;
         yield* logs('pointer lifts Plan | cancelled');
         yield* lists(start);
     }),
@@ -476,9 +476,9 @@ it.live.each(['hand', 'key'] as const)(
         yield* clickInPlace('Remove Door');
         yield* aims(/film: film\/end/v);
         yield* clickInPlace('Close film');
-        yield* rested;
+        yield* settle;
         yield* letGo;
-        yield* rested;
+        yield* settle;
         yield* lists('library: Hall Stair | film:  | notes: Tag');
         yield* logs(/^(?!.*left)/v);
     }),
@@ -529,7 +529,7 @@ it.live(
         yield* clickInPlace('Withdraw');
         yield* logs('pointer lifts Plan | cancelled');
         const { scrollTop } = list;
-        yield* rested;
+        yield* settle;
 
         assert.isAbove(list.scrollHeight - list.clientHeight - scrollTop, 0);
         assert.strictEqual(list.scrollTop, scrollTop);

@@ -72,7 +72,7 @@ interface Modifiers {
 interface Host {
     readonly node: HTMLElement;
     readonly args: () => typeof Args.Type;
-    readonly emit: (event: typeof Event.Type, onTaken?: () => void) => void;
+    readonly emit: (event: typeof Event.Type, onDelivered?: () => void) => void;
     readonly spaceOf: (element: HTMLElement) => CoordinateSpace;
     readonly rowsOf: (area: HTMLElement) => readonly HTMLElement[];
     readonly zones: () => readonly HTMLElement[];
@@ -193,8 +193,8 @@ const setTarget = (source: Host, payload: Payload, target: Target): void => {
     (isSame ? undefined : target.host)?.emit(Event.Targeted({ payload, ...Struct.pick(target, ['place', 'refusal', 'operation']) }));
 };
 
-const finish = (source: Host, payload: Payload, { host, operation }: Target, place: Option.Option<Place>, onTaken?: () => void): void => {
-    Option.map(place, (destination) => host.emit(Event.Dropped({ payload, place: destination, operation }), onTaken));
+const finish = (source: Host, payload: Payload, { host, operation }: Target, place: Option.Option<Place>, onDelivered?: () => void): void => {
+    Option.map(place, (destination) => host.emit(Event.Dropped({ payload, place: destination, operation }), onDelivered));
     (host === source && Option.isSome(place) ? undefined : source)?.emit(Option.match(place, { onNone: () => Event.Cancelled(), onSome: () => Event.Exited({ payload, operation }) }));
 };
 
@@ -428,16 +428,16 @@ const trackPointer = Effect.fnUntraced(function* (host: Host, changes: Stream.St
     const land = ({ payload, target: { operation, host: destination }, imageIds }: PointerDrag, isDropped: boolean): (() => void) => {
         const listRows = () => query(destination, item);
         const rowsBefore = new Set(listRows());
-        const isTaken = MutableRef.make(!isDropped);
+        const isDelivered = MutableRef.make(!isDropped);
         const findTargets = () => {
             const addedRows = listRows().filter((element) => !rowsBefore.has(element));
             const findCopy = (id: string) => (isDropped && (operation === 'copy' || payload.from === null) ? addedRows[payload.ids.indexOf(id)] : undefined);
-            const isWaiting = !MutableRef.get(isTaken) || [host, destination].some((owner) => payload.ids.some((id) => HashSet.has(owner.args().pending ?? HashSet.empty(), id)));
+            const isWaiting = !MutableRef.get(isDelivered) || [host, destination].some((owner) => payload.ids.some((id) => HashSet.has(owner.args().pending ?? HashSet.empty(), id)));
             return isWaiting ? Option.none() : Option.some(imageIds.map((id) => addedRows.find((element) => element.getAttribute(item) === id) ?? findCopy(id) ?? findElement(destination, item, id) ?? findElement(host, item, id)));
         };
         images.land(findTargets);
         return () => {
-            MutableRef.set(isTaken, true);
+            MutableRef.set(isDelivered, true);
             images.land(findTargets);
         };
     };
@@ -677,8 +677,8 @@ const trackKeyboard = (host: Host, changes: Stream.Stream<typeof Args.Type>): St
         const isItself = owner === host && id !== undefined && getCarriedIds(lifted.payload).has(id);
         const isInside = event.composedPath().includes(node);
         const destination = isItself ? lifted.target : { host: owner, place: Option.orElse(buttonPlace, () => rowPlace) };
-        const kept = isInside ? { state: lifted, consume: true } : undefined;
-        return button === undefined ? kept : drop(lifted, destination);
+        const ignoredClick = isInside ? { state: lifted, consume: true } : undefined;
+        return button === undefined ? ignoredClick : drop(lifted, destination);
     };
     const press = (event: MouseEvent) => {
         const { button, owner, id } = findButton(event) ?? {};
@@ -705,14 +705,14 @@ const trackKeyboard = (host: Host, changes: Stream.Stream<typeof Args.Type>): St
                     ),
                     createTarget(host, operation, findOrigin(host, payload, payload.activeId ?? '')),
                 ];
-                const isKept = Option.isNone(place) || isAvailable(host, payload, lifted.target);
-                const replaced = () =>
+                const hasTarget = Option.isNone(place) || isAvailable(host, payload, lifted.target);
+                const replaceTarget = () =>
                     Option.match(
                         Array.findFirst(candidates, (target) => isAvailable(host, payload, target)),
                         { onNone: () => cancel(lifted, false), onSome: (target) => move(payload, target) },
                     );
-                const kept = payload === lifted.payload ? undefined : { state: KeyboardDrag.Lifted({ ...lifted, payload }) };
-                return isKept ? kept : replaced();
+                const payloadUpdate = payload === lifted.payload ? undefined : { state: KeyboardDrag.Lifted({ ...lifted, payload }) };
+                return hasTarget ? payloadUpdate : replaceTarget();
             },
         });
     return track<typeof Args.Type, KeyboardDrag, typeof Event.Type>(
@@ -851,9 +851,9 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
             const host: Host = {
                 node,
                 args: () => MutableRef.get(latest),
-                emit: (event, onTaken) => {
+                emit: (event, onDelivered) => {
                     Queue.offerUnsafe(events, () => {
-                        onTaken?.();
+                        onDelivered?.();
                         return event;
                     });
                 },
