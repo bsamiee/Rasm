@@ -66,8 +66,8 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
     encode(event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<CloudEvent, CloudEventError> {
         return Result.gen(this, function* () {
             const { data, extensions } = yield* this.#codec(event.type);
-            const written = yield* Result.flatMap(extensions.decode(event.extensions, options), (values) => extensions.encode(values, options));
-            return yield* event.with({ data: Option.fromUndefinedOr(yield* data.encode(Option.getOrUndefined(event.data), options)), extensions: { ...event.extensions, ...written } });
+            const extensionAttributes = yield* Result.flatMap(extensions.decode(event.extensions, options), (values) => extensions.encode(values, options));
+            return yield* event.with({ data: Option.fromUndefinedOr(yield* data.encode(Option.getOrUndefined(event.data), options)), extensions: { ...event.extensions, ...extensionAttributes } });
         });
     }
 
@@ -94,8 +94,8 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
 const unknownType = (type: string) => CloudEventError.from({ _tag: 'UnknownEventType' }, type);
 
 const codec = <I>(subject: string, schema: Schema.ConstraintCodec<unknown, I, never, never>) => {
-    const checked = <Arguments extends readonly unknown[], A>(run: (...input: Arguments) => Result.Result<A, unknown>) => flow(run, Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, subject)));
-    return { is: Schema.is(schema), make: checked(Schema.decodeUnknownResult(Schema.toType(schema))), decode: checked(Schema.decodeUnknownResult(schema)), encode: checked(Schema.encodeUnknownResult(schema)) };
+    const mapSchemaError = <Arguments extends readonly unknown[], A>(run: (...input: Arguments) => Result.Result<A, unknown>) => flow(run, Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, subject)));
+    return { is: Schema.is(schema), make: mapSchemaError(Schema.decodeUnknownResult(Schema.toType(schema))), decode: mapSchemaError(Schema.decodeUnknownResult(schema)), encode: mapSchemaError(Schema.encodeUnknownResult(schema)) };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -38,7 +38,7 @@ class Extension<S extends Fields = Fields> extends Data.Class<{ readonly schema:
         return (event) =>
             Schema.encodeUnknownResult(this.schema)(values).pipe(
                 Result.mapError(this.#malformed),
-                Result.flatMap((written) => event.with({ extensions: { ...Struct.omit(event.extensions, this.#names), ...written } })),
+                Result.flatMap((attributes) => event.with({ extensions: { ...Struct.omit(event.extensions, this.#names), ...attributes } })),
             );
     }
 

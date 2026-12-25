@@ -45,11 +45,11 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
     static readonly percentEncoded = {
         encode: (value) => ProtocolBinding.text.encode(value).replaceAll(PERCENT_UNSAFE, encodeURIComponent),
         decode: (raw, name) => {
-            const malformed = CloudEventError.from({ _tag: 'Malformed' }, name);
+            const toMalformedError = CloudEventError.from({ _tag: 'Malformed' }, name);
             return ProtocolBinding.text.decode(raw, name).pipe(
                 Result.map((text) => text.replaceAll(HEADER_WHITESPACE, '')),
-                Result.flatMap((text) => (text.startsWith('"') ? Result.fromNullishOr(QUOTED_STRING.exec(text)?.groups?.['quoted']?.replaceAll(QUOTED_PAIR, '$<char>'), malformed) : Result.succeed(text))),
-                Result.flatMap((text) => Result.try({ try: () => decodeURIComponent(text), catch: malformed })),
+                Result.flatMap((text) => (text.startsWith('"') ? Result.fromNullishOr(QUOTED_STRING.exec(text)?.groups?.['quoted']?.replaceAll(QUOTED_PAIR, '$<char>'), toMalformedError) : Result.succeed(text))),
+                Result.flatMap((text) => Result.try({ try: () => decodeURIComponent(text), catch: toMalformedError })),
             );
         },
     } as const satisfies ValueEncoding<string>;
@@ -76,20 +76,17 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
         return Option.match(Option.fromNullOr(STRUCTURED.exec(essenceOf(contentTypeOf(message)))), { onNone: () => (Iterable.some(this.#attributes(message.headers), ([name]) => name === 'specversion') ? 'Binary' : 'Unknown'), onSome: ({ groups }) => (groups?.['batched'] === undefined ? 'Structured' : 'Batched') });
     }
 
-    encode(
-        content: Content,
-        format?: EventFormat,
-    ): Result.Result<{ readonly headers: Record.ReadonlyRecord<string, Value | string>; readonly contentType: Option.Option<string>; readonly body: Option.Option<Uint8Array>; readonly key: Option.Option<string> }, CloudEventError> {
-        const carried: CloudEvent | readonly CloudEvent[] = content;
-        const key = Predicate.isIterable(carried) ? Option.none() : this.key(carried);
-        return format === undefined && !Predicate.isIterable(carried)
-            ? Result.map(carried.body(), (body) => {
-                  const contentType = Option.orElse(Option.map(body, Struct.get('contentType')), () => Option.fromUndefinedOr(carried.datacontenttype));
-                  const attributes = { ...Struct.omit(carried.attributes(), ['datacontenttype']), ...(this.contentType === 'Attribute' && Record.getSomes({ datacontenttype: contentType })) };
+    encode(content: Content, format?: EventFormat): Result.Result<{ readonly headers: Record.ReadonlyRecord<string, Value | string>; readonly contentType: Option.Option<string>; readonly body: Option.Option<Uint8Array>; readonly key: Option.Option<string> }, CloudEventError> {
+        const events: CloudEvent | readonly CloudEvent[] = content;
+        const key = Predicate.isIterable(events) ? Option.none() : this.key(events);
+        return format === undefined && !Predicate.isIterable(events)
+            ? Result.map(events.body(), (body) => {
+                  const contentType = Option.orElse(Option.map(body, Struct.get('contentType')), () => Option.fromUndefinedOr(events.datacontenttype));
+                  const attributes = { ...Struct.omit(events.attributes(), ['datacontenttype']), ...(this.contentType === 'Attribute' && Record.getSomes({ datacontenttype: contentType })) };
                   const headers = Record.mapEntries(attributes, (value, name) => [`${this.prefixes[0]}${name}`, this.valueEncoding.encode(value)]);
                   return { headers: { ...headers, ...(this.contentType === 'Header' && Record.getSomes({ 'content-type': contentType })) }, contentType, body: Option.map(body, Struct.get('bytes')), key };
               })
-            : Result.map((format ?? this.formats[0]).encode(carried), ({ contentType, body }) => ({ headers: { ...(this.contentType !== 'Property' && { 'content-type': contentType }) }, contentType: Option.some(contentType), body: Option.some(Predicate.isString(body) ? encoder.encode(body) : body), key }));
+            : Result.map((format ?? this.formats[0]).encode(events), ({ contentType, body }) => ({ headers: { ...(this.contentType !== 'Property' && { 'content-type': contentType }) }, contentType: Option.some(contentType), body: Option.some(Predicate.isString(body) ? encoder.encode(body) : body), key }));
     }
 
     decode(message: Message): Result.Result<readonly CloudEvent[], CloudEventError> {
@@ -116,7 +113,7 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
             const { datacontenttype = contentType } = attributes;
             yield* contentType === undefined || contentType === datacontenttype ? Result.succeed(contentType) : Result.fail(CloudEventError.of({ _tag: 'Malformed' }, `${this.prefixes[0]}datacontenttype`));
             const content = Option.fromNullishOr(body).pipe(Option.filter(({ length }) => length > 0));
-            const data = yield* Result.transposeMapOption(content, (held) => CloudEvent.decodeData(held, Predicate.isString(datacontenttype) ? datacontenttype : undefined));
+            const data = yield* Result.transposeMapOption(content, (payload) => CloudEvent.decodeData(payload, Predicate.isString(datacontenttype) ? datacontenttype : undefined));
             return yield* Result.mapError(CloudEvent.fromAttributes({ ...attributes, datacontenttype }, data), CloudEventError.from({ _tag: 'Malformed' }, CloudEvent.identifier));
         });
     }
