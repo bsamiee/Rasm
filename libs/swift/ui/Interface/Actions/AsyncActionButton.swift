@@ -1,3 +1,4 @@
+internal import Accessibility
 public import Color
 public import ConcurrencyExtras
 public import Foundation
@@ -55,8 +56,10 @@ public struct SurfaceButtonStyle: ButtonStyle {
     @Environment(\.actionExecution) private var actionExecution
     @Environment(\.actionPresentation) private var presentation
     @Environment(\.buttonMetrics) private var metrics
+    @Environment(\.accessibilityShowBorders) private var showsBorders
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.keyboardShortcut) private var shortcut
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.motionPolicy) private var motionPolicy
     @State private var isHovered = false
@@ -97,15 +100,16 @@ public struct SurfaceButtonStyle: ButtonStyle {
             switch (configuration.role, presentation.prominence) {
             case (.some(.destructive), _): .destructive
             case (.some(.confirm), .standard): .prominent
+            case (_, .standard) where shortcut == .defaultAction: .prominent
             default: presentation.prominence
             }
         let resting: SurfaceStyle.Tier? =
             switch (explicitTier ?? presentation.surface, isEnabled, prominence) {
             case (let explicit?, _, _): explicit
-            case (nil, _, .subtle): nil
+            case (nil, _, .subtle): showsBorders ? .control(isInteractive: isEnabled) : nil
             case (nil, false, _): .control(isInteractive: false)
             case (nil, true, .destructive): .accent(theme.colors.destructive)
-            case (nil, true, .prominent): .accent(theme.colors.accent)
+            case (nil, true, .prominent): appearsActive ? .accent(theme.colors.accent) : .control()
             case (nil, true, .standard): .control()
             }
         let wash: SurfaceStyle.Tier? =
@@ -186,7 +190,7 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
         case .idle: (.idle, nil)
         case .running(let progress): (.running(progress: progress.fractionCompleted), progress.statusMessage)
         case .succeeded: (.succeeded, nil)
-        case .failed(let failure): (.failed(failure), nil)
+        case .failed(let failure): (.failed(failure), failure.localizedDescription)
         }
     }
 
@@ -289,6 +293,7 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
 
     @Environment(\.actionTriggerCenter) private var triggerCenter
     @Environment(\.actionPresentation) private var presentation
+    @Environment(\.configuredTheme.spacing) private var spacing
     @Environment(\.isEnabled) private var isEnabled
     @State private var runner = AsyncActionRunner<Failure>()
 
@@ -328,16 +333,27 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
         let value: Text? =
             switch (state.execution, state.statusMessage) {
             case (.idle, _), (.succeeded, _): nil
-            case (.running, let message?): Text(verbatim: message)
-            case (.running(let fraction?), nil): Text(fraction, format: .percent)
+            case (.running, let message?), (.failed, let message?): Text(verbatim: message)
+            case (.running(let fraction?), nil): Text(fraction, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))
             case (.running(nil), nil): Text("In progress", bundle: .module)
-            case (.failed(let failure), _): Text(verbatim: failure.localizedDescription)
+            case (.failed, nil): nil
             }
+        let warns =
+            switch (state.execution, presentation.shape) {
+            case (.failed, .automatic), (.failed, .rounded), (.failed, .capsule): true
+            case (.failed, .circle), (.idle, _), (.running, _), (.succeeded, _): false
+            }
+        let title = HStack(spacing: spacing.xs) {
+            warns ? Image(systemName: "exclamationmark.triangle").accessibilityHidden(true) : nil
+            label
+        }
         let start: @MainActor () -> Bool = { [weak runner, isEnabled, concurrency, action, onFailure] in
             runner?.start(isEnabled: isEnabled, policy: concurrency, action: action) { outcome in
                 switch outcome {
                 case .some(.success), nil: break
-                case .some(.failure(let failure)): onFailure?(failure)
+                case .some(.failure(let failure)):
+                    AccessibilityNotification.Announcement(AttributedString(failure.localizedDescription, attributes: AttributeContainer.accessibilitySpeechAnnouncementPriority(.high))).post()
+                    onFailure?(failure)
                 }
             } ?? false
         }
@@ -346,11 +362,11 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
             _ = start()
         } label: {
             switch (presentation.preservesWidthWhileLoading, showsProgress) {
-            case (true, _): label.opacity(showsProgress ? 0 : 1).overlay { showsProgress ? indicator : nil }
-            case (false, false): label
+            case (true, _): title.opacity(showsProgress ? 0 : 1).overlay { showsProgress ? indicator : nil }
+            case (false, false): title
             case (false, true): indicator
             }
-        }.disabled(!runner.canStart(isEnabled: isEnabled, policy: concurrency)).accessibilityLabel { existing in
+        }.accessibilityAddTraits(progress.running ? .updatesFrequently : []).accessibilityLabel { existing in
             switch state.execution {
             case .running where showsProgress: label
             default: existing
