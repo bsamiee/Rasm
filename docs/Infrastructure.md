@@ -6,12 +6,21 @@ Forge describes the machines and their services. The [cloud program](../infra/cl
 
 First apply runs locally with `nx deploy @rasm/infra`. The command creates or selects `bsamiee/rasm-infra/rasm`. Preview and destroy select existing stacks. Preview with `nx dry-run @rasm/infra`. Both preview and apply refresh provider state.
 
-- Start with the Pulumi organization, GitHub repository, Google project, Cloudflare account, zone and Zero Trust organization, Tailscale account, Doppler projects and each owner's GitHub integration, 1Password vault and cache signing key already in place
-- Sign in with `gcloud auth login --update-adc`. Doppler config `deploy` supplies provider credentials, `PULUMI_ACCESS_TOKEN`, the provider's `DOPPLER_IAC_TOKEN` and `OP_SERVICE_ACCOUNT_TOKEN`. Enter those by hand for the first apply
-- Import existing provider objects under their declared resource names before managing them. Associate each DNS address with its address-based resource name and each owner device with its node ID. The stack owns the entire tailnet DNS configuration, including global and split resolvers
-- After the initial apply, GitHub Actions uses environment `deploy`. The Google trust condition binds the immutable repository ID and the service accounts bind individual environments
+- First applies need the Pulumi organization, GitHub repository, Google project, and Cloudflare account, zone and Zero Trust organization
+- First applies need the Tailscale account, Doppler projects, each owner's GitHub integration, 1Password vault and cache signing key
+- Sign in with `gcloud auth login --update-adc`
+- Doppler config `deploy` supplies provider credentials, `PULUMI_ACCESS_TOKEN`, the provider's `DOPPLER_IAC_TOKEN` and `OP_SERVICE_ACCOUNT_TOKEN`
+- Enter those values by hand for the first apply
+- Import existing provider objects under their declared resource names before managing them
+- Associate each DNS address with its address-based resource name and each owner device with its node ID
+- Tailnet DNS configuration belongs to the stack whole, global and split resolvers included
+- After the initial apply, GitHub Actions uses environment `deploy`
+- Google's trust condition binds the immutable repository ID, and service accounts bind individual environments
 - 1Password holds each secret as item `<NAME>` with field `token`. Applies read every named item in one `op inject` call
 - Applies write those values to Doppler configs and GitHub environment secrets, and Doppler syncs `release` to its GitHub environment
+- Applies write Boat's account state through the Boat CLI: environment `rasm` with each value sandboxes read, the telemetry endpoint and runner access
+- Deploys typed on a machine with sandboxes run in their checkout's sandbox, which receives its caller's `DOPPLER_TOKEN` and `GOOGLE_CREDENTIALS`
+- Forge's `google <account>` wrapper sets `GOOGLE_CREDENTIALS` to that account's sign-in for the command it runs
 - Previews read no item, so a changed value first shows in an apply
 - To rotate a secret, edit its item and deploy. To add one, also add its name to the repository definitions
 - `nx deploy <project>` selects production on the default branch, unpushed commits included, and preview elsewhere
@@ -27,15 +36,18 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 `nx install @rasm/infra` uses Doppler config `dev`. Machines sharing one Docker engine share the Pulumi Cloud stack `local.<engine host>.<local domain>` and its per-app stacks. Supply Pulumi Cloud access in that config or the invoking session. An engine outside Forge's inventory takes a digest of its Docker engine ID in place of the host and keeps its state in `$XDG_STATE_HOME/pulumi`. Local buckets, lifecycle rules, credentials and bindings use the engine and workspace name, and preview retention still applies.
 
 - `nx install` uses the engine of the host Forge's `dockerHost` names, over SSH, or the machine's own. `DOCKER_HOST` overrides both
-- App images build on that engine's own BuildKit, whatever builders the caller's machine lists, and pull base images as the Docker Hub account of `dev`
+- App images build on that engine's own BuildKit, whatever builders a caller's machine lists, and pull base images as `dev`'s Docker Hub account
 - T3 Code tunnels previews from the engine host's loopback
 - Containers use the engine's default log driver
 - Apps state CPU and memory as `limits` and shutdown time as `gracefulShutdownTimeout` in their hosting config
-- Packages declaring a Docker client and .NET projects resolving `Testcontainers` hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
+- Packages declaring a Docker client and .NET projects resolving `Testcontainers` hold `containers` in `metadata.channels`
+- `containers` opens its channel to each suite and benchmark such a project runs
 - Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve
 - Suites pull images with the registry configuration in the folder `DOCKER_CONFIG` names, and without credentials where the host exports none
-- Pulumi places the development CA certificate in 1Password. Forge installs it in the Mac system keychain. Doppler `dev` carries the wildcard leaf and key. Docker uploads both files and the TLS configuration to Traefik
-- Authelia supplies `Remote-User` and `Remote-Email`. Gotenberg answers at `https://gotenberg.rasm.localhost`. Run `nx install <project>` to add an app to the same network
+- Pulumi places the development CA certificate in 1Password, and Forge installs it in the Mac system keychain
+- Doppler `dev` carries the wildcard leaf and key, and Docker uploads both files and the TLS configuration to Traefik
+- Authelia supplies `Remote-User` and `Remote-Email`, and Gotenberg answers at `https://gotenberg.rasm.localhost`
+- Run `nx install <project>` to add an app to the same network
 - `nx codegen @rasm/infra` generates the Doppler and 1Password providers. `nx upgrade @rasm/infra` updates provider and image pins
 
 ## [03]-[HOSTS]
@@ -44,23 +56,36 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 
 Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EXPORTER_OTLP_ENDPOINT` states to its programs. The collector names the host, queues on disk while Derby is out of reach, and stores the metrics a Grafana panel reads. A new metric needs its panel in Forge first. Derby's collector also receives OTLP at public route `otlp` without a credential, from Boat's export of sandbox and account figures and from machines that run no collector.
 
-- `nix run .#install -- <host>` provisions a new identity. Connection errors on existing hosts stop the install. Replacement with `--force-wipe` erases the disk, including Atuin records. No backup is made
+- `nix run .#install -- <host>` provisions a new identity, and connection errors on existing hosts stop the install
+- Replacement with `--force-wipe` erases the disk, Atuin records included, and no backup is made
 - To recover Derby without its builder, check out the Forge revision containing its final SSH identities
 - Run `nix eval --raw .#hydraJobs.x86_64-linux.recovery` there. The last part of the printed path names the recovery archive
 - Fetch it with `gh run download --name <name> --dir <store>`, or join and extract the `<name>.zip.*` files of a Forge release
 - Run `nix run .#install -- --force-wipe --from file:///absolute/path/to/store derby`. The store supplies disko and the system closure
-- Apply the tailnet policy before enrollment. The installer retires the previous node by ID before reboot. The installer empties the one-time enrollment key once the new machine is online
-- `redeploy switch` activates the calling host and managed peers. `redeploy switch <host>` selects one. Compare the path each switch prints with `nix eval --json .#lib.deployment`. Host telemetry records the running revision. An error during cleanup can follow a successful switch
+- Apply the tailnet policy before enrollment
+- Installers retire the previous node by ID before reboot, and empty the one-time enrollment key once the new machine is online
+- `redeploy switch` activates the calling host and managed peers, and `redeploy switch <host>` selects one
+- Compare the path each switch prints with `nix eval --json .#lib.deployment`
+- Host telemetry records the running revision, and an error during cleanup can follow a successful switch
 
 ## [04]-[CACHES]
 
-- Public Nix reads use the Cloudflare domain on the existing `nix-cache` R2 bucket. Only Derby's niks3 service needs the signing key and write credentials. Its local PostgreSQL database tracks references for daily garbage collection with a 30-day retention period
-- Forge enables niks3 automatic upload on NixOS and macOS. CI pushes paths to the public niks3 route with GitHub OIDC tokens through `Mic92/niks3-action`, bound to the repository owner and `main`. Hosts push with the niks3 API token that Pulumi generates in 1Password
-- Nx tasks share one cache on Derby, which stores each file of every result once and removes the results read longest ago when they outgrow the free disk space. Machines reach it at `nx-cache` directly, and GitHub runners at `nx-cache-ci` through Cloudflare, as some runners cannot connect to Derby's provider. Cloudflare refuses entries above 100 MB, which `nx-cache` accepts
+- Public Nix reads use the Cloudflare domain on the existing `nix-cache` R2 bucket
+- Only Derby's niks3 service needs the signing key and write credentials
+- Derby's local PostgreSQL database tracks references for daily garbage collection with a 30-day retention period
+- Forge enables niks3 automatic upload on NixOS and macOS
+- CI pushes paths to the public niks3 route with GitHub OIDC tokens through `Mic92/niks3-action`, bound to the repository owner and `main`
+- Hosts push with the niks3 API token that Pulumi generates in 1Password
+- Nx tasks share one cache on Derby, which stores each file of every result once
+- Derby's Nx cache removes the results read longest ago when they outgrow the free disk space
+- Machines reach that cache at `nx-cache` directly, and GitHub runners at `nx-cache-ci` through Cloudflare, as some cannot connect to Derby's provider
+- Cloudflare refuses entries above 100 MB, which `nx-cache` accepts
 - Reads of the Nx cache take no token. Writes take `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, and Nx uploads nothing without it
-- Compilers, clang-tidy and vcpkg share results at `compiler-cache` on Derby's disk, behind every machine's own disk cache. Reads take no token, writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`, and results leave 14 days after their upload
-- Machines key compiles alike. Rust profiles set `trim-paths = "all"`, each compiling shell names Cargo's home, its Rust toolchain and the checkout root as sccache base directories, and Linux builders name Cargo's home `/usr/local/cargo`
-- A repository shares Rust results with Rasm once its profiles, `rustflags`, Forge pin and Cargo `build-dir` below the checkout root equal Rasm's
+- Compilers, clang-tidy and vcpkg share results at `compiler-cache` on Derby's disk, behind every machine's own disk cache
+- Reads of `compiler-cache` take no token, writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`, and results leave 14 days after upload
+- Machines key compiles alike: Rust profiles set `trim-paths = "all"`, and Linux builders name Cargo's home `/usr/local/cargo`
+- Each compiling shell names Cargo's home, its Rust toolchain and the checkout root as sccache base directories
+- Repositories share Rust results with Rasm once their profiles, `rustflags`, Forge pin and Cargo `build-dir` below the checkout root equal Rasm's
 - Boat sandboxes read these caches without a secret, the base builder included. Members write with the token the Boat environment `rasm` holds
 - Objects from the former writer need separate accounting because they predate the niks3 database. R2 aborts incomplete multipart uploads
 

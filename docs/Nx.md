@@ -110,7 +110,7 @@ Workspace configuration and operations for Nx plugins.
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - `dependsOn` entries naming a `configuration` run their dependency under it, whatever the command names
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
-- `NX_PARALLEL=50%` of the dev shell gives a run half the host's threads as slots. Nx takes 3 where nothing states them
+- `NX_PARALLEL` of the dev shell gives a run every thread of a Linux machine as slots and half a Mac's. Nx takes 3 where nothing states them
 - Tasks hold as many slots as their `weight`, 1 without one, and start while any slot is free
 - `weight` estimates busy threads from CPU time divided by elapsed time. Single-threaded tools use the default
 - Batches hold the slots of members whose dependencies ended, so slots return as members finish. Continuous tasks hold none

@@ -154,7 +154,8 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `build` compiles or bundles outputs, `archive` writes Xcode app archives, and `pack` writes release archives
 - `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
 - `explore` runs generated tests uncached and prints a fresh seed. `--seed=<number>` on `test` or `test-host` replays it on runners taking seeds
-- `configure` writes CMake preset trees and compile databases, `restore` resolves the .NET packages of a solution or project, and `resolve` digests Cargo's units
+- `configure` writes CMake preset trees and compile databases, and `resolve` digests Cargo's units
+- `restore` resolves the .NET packages of a solution or project
 - `codegen` generates declarations, SDKs, bindings, WebAssembly packages, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
 - `upgrade` moves dependency pins and lockfiles forward
@@ -189,9 +190,10 @@ Host prerequisites:
 
 ### [06.1]-[BENCHMARKS]
 
-Benchmarks sit under `tests/benchmarks/<lang>/` and run locally alone, without caching or parallelism.
+Benchmarks sit under `tests/benchmarks/<lang>/` and run alone, without caching or parallelism.
 
 - `nx bench <project>` compares the working tree with the merge base of `HEAD` and `defaultBase` (`--base=<ref>` for another ref)
+- Benchmarks of suites Linux runs go to their worktree's sandbox as any `nx` call does, and Metal and Swift benchmarks run on a Mac
 - Use `docs/benchmarks/gate.md` for comparison regimes, reports, and metric names
 
 ## [07]-[DELIVERY]
@@ -229,5 +231,6 @@ Build and test `refurb-taraz` in a separate uv workspace before consumers pin th
 Pulumi programs in `infra/` declare repository settings, cloud resources, and local containers with untracked generated SDKs, and Forge declares the NixOS hosts:
 - Docker clients connect directly to Docker Engine on Linux. On macOS, `DOCKER_HOST` names the agent host's engine over the tailnet
 - Tests that depend on a Docker client receive `DOCKER_*` and `TESTCONTAINERS_*` through the `containers` channel
+- Use `docs/Compute.md` for where a checkout's commands run, sandboxes, shared stores, and machine capacity
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures
 - Use `docs/Automation.md` for Rasad and Atelier architecture, and `docs/Icons.md` for iconography standards
