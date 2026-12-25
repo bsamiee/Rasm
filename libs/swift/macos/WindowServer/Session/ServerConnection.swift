@@ -234,17 +234,20 @@ public enum SpaceLayout: Equatable, Sendable {
         try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x02, fields)))
     }
 
+    static func windowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) -> CGEvent {
+        switch (CGEventField.windowNumber, CGEventField.compoundSubtype, CGEventType.appKitDefined, CGEvent(source: nil)) {
+        case (let window?, let subtype?, let type?, let event?):
+            let kind = active ? NSEvent.EventSubtype.applicationActivated : .applicationDeactivated
+            let values: [(field: CGEventField, value: Int64)] = [(subtype, Int64(kind.rawValue)), (.eventSourceUnixProcessID, Int64(receiver)), (window, Int64(windowID))]
+            event.type = type
+            values.forEach { entry in event.setIntegerValueField(entry.field, value: entry.value) }
+            return event
+        case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw .absent
+        }
+    }
+
     package func postWindowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) {
-        let record =
-            switch (CGEventField.windowNumber, CGEventField.compoundSubtype, CGEventType.appKitDefined, CGEvent(source: nil)) {
-            case (let window?, let subtype?, let type?, let event?): (window: window, subtype: subtype, type: type, event: event)
-            case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw WindowServerError.absent
-            }
-        let subtype = active ? NSEvent.EventSubtype.applicationActivated : .applicationDeactivated
-        let values: [(field: CGEventField, value: Int64)] = [(record.subtype, Int64(subtype.rawValue)), (.eventSourceUnixProcessID, Int64(receiver)), (record.window, Int64(windowID))]
-        record.event.type = record.type
-        values.forEach { entry in record.event.setIntegerValueField(entry.field, value: entry.value) }
-        try WindowServerError.check(postEventRecord(record.event))
+        try WindowServerError.check(postEventRecord(Self.windowActivation(windowID: windowID, receiver: receiver, active: active)))
     }
 
     package func postEventRecord(_ event: CGEvent) -> CGError {
