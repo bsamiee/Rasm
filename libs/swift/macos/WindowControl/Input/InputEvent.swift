@@ -3,16 +3,10 @@ internal import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import Keyboard
+internal import Pointer
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-enum InputTriggerPhase: Hashable, Sendable {
-    case began
-    case changed
-    case ended
-    case cancelled
-}
 
 enum SwitcherKeyEvent: Hashable, Sendable {
     case begin(hold: SwitcherHold, binding: BindingLink<SystemShortcut>, direction: SwitcherNavigation)
@@ -38,14 +32,14 @@ struct SwitcherHold: Hashable, Sendable {
 
 struct ModifierTriggerEvent: Hashable, Sendable {
     let modifier: Modifier
-    let phase: InputTriggerPhase
+    let phase: GesturePhase
     var isDoubleTap = false
     var cursorLocation = CGPoint.zero
     var activeModifiers: Set<Modifier> = []
 }
 
 struct MouseTriggerEvent: Hashable, Sendable {
-    let phase: InputTriggerPhase
+    let phase: GesturePhase
     let location: CGPoint
     var delta = CGVector.zero
     var modifiers: Set<Modifier> = []
@@ -66,7 +60,7 @@ struct TrackpadGestureEvent: Hashable, Sendable {
 
     let deviceID: UInt64
     let kind: Kind
-    let phase: InputTriggerPhase
+    let phase: GesturePhase
     var velocity = 0.0
     var centroid = CGPoint.zero
     var timestamp = Duration.zero
@@ -83,7 +77,7 @@ struct ZonePreview: Hashable, Sendable {
 struct DragHoverEvent: Hashable, Sendable {
     let windowID: WindowSnapshot.ID?
     let cursor: CGPoint
-    var phase: InputTriggerPhase
+    var phase: GesturePhase
     var velocity = CGVector.zero
     var modifiers: Set<Modifier> = []
     var dragKind = DragKind.move

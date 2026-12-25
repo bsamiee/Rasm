@@ -121,7 +121,7 @@ struct DragMonitor: Sendable {
         var press: Data?
         var targets: (snap: EdgeSnap?, anchor: (displayID: Display.ID, index: Int)?)?
 
-        func advance(to sample: Sample, phase: InputTriggerPhase, policy: DragMonitorPolicy, over desktop: DragEnvironmentSnapshot) -> (next: Self?, hovers: [DragHoverEvent]) {
+        func advance(to sample: Sample, phase: GesturePhase, policy: DragMonitorPolicy, over desktop: DragEnvironmentSnapshot) -> (next: Self?, hovers: [DragHoverEvent]) {
             let outcome = desktop.missionControlActive ? .cancelled : phase
             switch (targets, outcome) {
             case (nil, .changed) where hypot(sample.cursor.x - grip.origin.x, sample.cursor.y - grip.origin.y) >= policy.dragThreshold:
@@ -138,7 +138,7 @@ struct DragMonitor: Sendable {
             }
         }
 
-        private func hover(_ sample: Sample, phase: InputTriggerPhase, policy: DragMonitorPolicy, over surroundings: DragEnvironmentSnapshot) -> (event: DragHoverEvent, next: Self) {
+        private func hover(_ sample: Sample, phase: GesturePhase, policy: DragMonitorPolicy, over surroundings: DragEnvironmentSnapshot) -> (event: DragHoverEvent, next: Self) {
             let cursor = sample.cursor
             let trail = (self.trail + [sample]).filter { earlier in earlier.timestamp + policy.speedWindow >= sample.timestamp }
             let first = trail.first ?? sample
@@ -206,7 +206,7 @@ struct DragMonitor: Sendable {
 
     mutating func advance(_ input: DragInput, policy: DragMonitorPolicy, over desktop: DragEnvironmentSnapshot) -> (events: [DragHoverEvent], swallow: Bool, replay: [Data]) {
         let held = drag?.press
-        let (step, swallow): ((sample: Sample, phase: InputTriggerPhase)?, Bool) =
+        let (step, swallow): ((sample: Sample, phase: GesturePhase)?, Bool) =
             switch input {
             case .tap(let tap): follow(tap, policy: policy, over: desktop)
             case .refresh(let time):
@@ -226,7 +226,7 @@ struct DragMonitor: Sendable {
         return (advanced?.hovers ?? [], swallow, replay)
     }
 
-    private mutating func follow(_ tap: TapEventSample, policy: DragMonitorPolicy, over desktop: DragEnvironmentSnapshot) -> (step: (sample: Sample, phase: InputTriggerPhase)?, swallow: Bool) {
+    private mutating func follow(_ tap: TapEventSample, policy: DragMonitorPolicy, over desktop: DragEnvironmentSnapshot) -> (step: (sample: Sample, phase: GesturePhase)?, swallow: Bool) {
         let change = tap.buttonChange
         let captured = capturesSpanButton(change, policy: policy)
         switch change {
@@ -239,7 +239,7 @@ struct DragMonitor: Sendable {
         default: ()
         }
         let isModifierDrag = drag?.grip.isModifierDrag ?? false
-        let (phase, swallow): (InputTriggerPhase?, Bool) =
+        let (phase, swallow): (GesturePhase?, Bool) =
             switch change {
             case .button(.left, .down): (nil, isModifierDrag)
             case .button(.left, .dragged): (.changed, isModifierDrag)

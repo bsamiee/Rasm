@@ -1,5 +1,6 @@
 internal import CoreGraphics
 internal import CustomDump
+internal import Pointer
 internal import Testing
 
 @testable internal import Trackpad
@@ -17,8 +18,8 @@ private func dockEvent(type: UInt32 = 30, hidType: Int64 = 23, motion: Int64 = 1
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DockSwipeTests {
-    @Test(arguments: [(Int64(1), Int64(1), DockSwipe.Motion.horizontal, DockSwipe.Phase.began), (2, 2, .vertical, .changed), (3, 4, .pinch, .ended), (1, 8, .horizontal, .cancelled)])
-    func readsMotionAndPhaseOfAHardwareSwipe(motion: Int64, phase: Int64, expected: DockSwipe.Motion, edge: DockSwipe.Phase) throws {
+    @Test(arguments: [(Int64(1), Int64(1), DockSwipe.Motion.horizontal, GesturePhase.began), (2, 2, .vertical, .changed), (3, 4, .pinch, .ended), (1, 8, .horizontal, .cancelled)])
+    func readsMotionAndPhaseOfAHardwareSwipe(motion: Int64, phase: Int64, expected: DockSwipe.Motion, edge: GesturePhase) throws {
         expectNoDifference(DockSwipe(try dockEvent(motion: motion, phase: phase), senderID: 7), DockSwipe(senderID: 7, motion: expected, phase: edge))
     }
 

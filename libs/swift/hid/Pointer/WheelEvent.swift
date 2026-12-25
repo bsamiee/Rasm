@@ -17,19 +17,12 @@ internal import MemberwiseInit
     }
 
     @MemberwiseInit(.public) public struct Timing: Equatable, Sendable {
-        public enum Edge: Equatable, Sendable {
-            case began
-            case changed
-            case ended
-            case cancelled
-        }
-
         public enum Stage: Equatable, Sendable {
             case ignored
             case preview
             case impulse
-            case gesture(Edge)
-            case momentum(Edge)
+            case gesture(GesturePhase)
+            case momentum(GesturePhase)
         }
 
         public let direct: NSEvent.Phase
@@ -41,10 +34,8 @@ internal import MemberwiseInit
         public var startsSequence: Bool { stage == .impulse || stage == .gesture(.began) }
 
         public var stage: Stage {
-            let edges: [(phases: NSEvent.Phase, edge: Edge)] = [(.cancelled, .cancelled), (.ended, .ended), (.began, .began), ([.changed, .stationary], .changed)]
-            let edge = edges.first { candidate in !phase.isDisjoint(with: candidate.phases) }?.edge
-            return switch (edge, phase) {
-            case (let edge?, _): isMomentum ? .momentum(edge) : .gesture(edge)
+            switch (GesturePhase(phase), phase) {
+            case (let phase?, _): isMomentum ? .momentum(phase) : .gesture(phase)
             case (nil, []): .impulse
             case (nil, .mayBegin) where !isMomentum: .preview
             case (nil, _): .ignored

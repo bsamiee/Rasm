@@ -5,6 +5,7 @@ internal import Desktop
 internal import Foundation
 internal import IdentifiedCollections
 internal import Keyboard
+internal import Pointer
 internal import PropertyBased
 internal import Tagged
 internal import Testing
@@ -46,15 +47,15 @@ private func window(_ id: Int, step: Int = 0) -> WindowSnapshot {
         id: WindowSnapshot.ID(rawValue: CGWindowID(id)), pid: pid_t(100 + id), bundleID: "com.example.\(id)", frame: CGRect(x: 100 * id + 10 * step, y: 100, width: 600, height: 500), mruRank: id)
 }
 
-private func drag(_ phase: InputTriggerPhase, _ id: Int, at x: Int, kind: DragKind) -> DesktopEvent {
+private func drag(_ phase: GesturePhase, _ id: Int, at x: Int, kind: DragKind) -> DesktopEvent {
     .input(.dragHover(DragHoverEvent(windowID: WindowSnapshot.ID(rawValue: CGWindowID(id)), cursor: CGPoint(x: 100 * id + 20 + x, y: 120), phase: phase, dragKind: kind, isModifierDrag: true)))
 }
 
-private func trigger(_ phase: InputTriggerPhase, at x: Int) -> DesktopEvent {
+private func trigger(_ phase: GesturePhase, at x: Int) -> DesktopEvent {
     .input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: phase, cursorLocation: CGPoint(x: 400 + x, y: 400))))
 }
 
-private func swipe(_ phase: InputTriggerPhase, at x: Int) -> DesktopEvent {
+private func swipe(_ phase: GesturePhase, at x: Int) -> DesktopEvent {
     .input(
         .trackpadGesture(
             TrackpadGestureEvent(
@@ -62,7 +63,7 @@ private func swipe(_ phase: InputTriggerPhase, at x: Int) -> DesktopEvent {
                 session: .init(id: DesktopFixtures.primaryUUID, senderID: 1, startedAt: .zero))))
 }
 
-private let phases: [InputTriggerPhase] = [.began, .changed, .changed, .ended, .cancelled]
+private let phases: [GesturePhase] = [.began, .changed, .changed, .ended, .cancelled]
 private let modes: [LayoutMode] = LayoutMode.allCases
 
 private func event(_ code: Int, _ value: Int) -> DesktopEvent {

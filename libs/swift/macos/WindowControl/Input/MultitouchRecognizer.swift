@@ -7,6 +7,7 @@ internal import Desktop
 internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
+internal import Pointer
 internal import Synchronization
 internal import Trackpad
 internal import WindowServer
@@ -225,7 +226,7 @@ struct MultitouchStateMachine: Sendable {
             return (.tracking(next, gesture: kind ?? gesture), event)
         }
 
-        func terminal(_ phase: InputTriggerPhase, deviceID: UInt64, kind: TrackpadGestureEvent.Kind, timestamp: Duration) -> TrackpadGestureEvent {
+        func terminal(_ phase: GesturePhase, deviceID: UInt64, kind: TrackpadGestureEvent.Kind, timestamp: Duration) -> TrackpadGestureEvent {
             TrackpadGestureEvent(deviceID: deviceID, kind: kind, phase: phase, centroid: last.centroid, timestamp: timestamp, session: session)
         }
     }

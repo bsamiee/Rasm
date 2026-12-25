@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import MacOSSPI
 internal import MemberwiseInit
+public import Pointer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,13 +10,6 @@ internal import MemberwiseInit
         case horizontal = 1
         case vertical = 2
         case pinch = 3
-    }
-
-    public enum Phase: Int64, Equatable, Sendable {
-        case began = 1
-        case changed = 2
-        case ended = 4
-        case cancelled = 8
     }
 
     private enum Field: UInt32 {
@@ -28,16 +22,17 @@ internal import MemberwiseInit
 
     public static let eventType = CGEventType(rawValue: 30)
     private static let hidType: Int64 = 23
+    private static let phases: [Int64: GesturePhase] = [1: .began, 2: .changed, 4: .ended, 8: .cancelled]
 
     public let senderID: UInt64
     public let motion: Motion
-    public let phase: Phase
+    public let phase: GesturePhase
 
     public init?(_ event: CGEvent) { self.init(event, senderID: HIDEventReference.isAvailable() ? copyHIDEvent(of: event)?.senderID : nil) }
 
     init?(_ event: CGEvent, senderID: @autoclosure () -> UInt64?) {
         let isHardwareSwipe = event.type == Self.eventType && Field.hidType.value(in: event) == Self.hidType && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
-        switch (isHardwareSwipe ? senderID() : nil, Field.motion.value(in: event).flatMap(Motion.init(rawValue:)), Field.phase.value(in: event).flatMap(Phase.init(rawValue:))) {
+        switch (isHardwareSwipe ? senderID() : nil, Field.motion.value(in: event).flatMap(Motion.init(rawValue:)), Field.phase.value(in: event).flatMap { phase in Self.phases[phase] }) {
         case (let sender?, let motion?, let phase?) where sender != 0: self.init(senderID: sender, motion: motion, phase: phase)
         default: return nil
         }

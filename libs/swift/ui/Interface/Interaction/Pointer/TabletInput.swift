@@ -3,6 +3,7 @@ public import CoreGraphics
 internal import Desktop
 public import Foundation
 internal import MemberwiseInit
+public import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -98,13 +99,6 @@ public struct TabletProximityTracker: Equatable, Sendable {
 }
 
 public struct TabletSample: Equatable, Sendable {
-    public enum Phase: Equatable, Hashable, Sendable {
-        case began
-        case changed
-        case ended
-        case cancelled
-    }
-
     public let source: TabletPointerSource
     public let tool: TabletProximity.Tool?
     public let location: CGPoint
@@ -210,7 +204,7 @@ public struct TabletSample: Equatable, Sendable {
         }
     }
 
-    public var onSample: (@MainActor (TabletSample.Phase, TabletSample?) -> Void)?
+    public var onSample: (@MainActor (GesturePhase, TabletSample?) -> Void)?
     public var onProximity: (@MainActor (TabletProximity) -> Void)?
     public var onHover: (@MainActor (TabletSample) -> Void)? { didSet { updateTrackingAreas() } }
 
@@ -544,7 +538,7 @@ private struct TabletInputRepresentable: NSViewRepresentable {
     let acceptedDevices: Set<TabletPointingDevice>
     let onProximity: (@MainActor (TabletProximity) -> Void)?
     let onHover: (@MainActor (TabletSample) -> Void)?
-    let onSample: @MainActor (TabletSample.Phase, TabletSample?) -> Void
+    let onSample: @MainActor (GesturePhase, TabletSample?) -> Void
 
     @Environment(\.suppressesPointerHover) private var isSuppressed
 
@@ -589,7 +583,7 @@ extension NSEvent {
 extension View {
     public func onTabletInput(
         isEnabled: Bool = true, acceptedDevices: Set<TabletPointingDevice> = TabletPointingDevice.inkingDevices, onProximity: (@MainActor (TabletProximity) -> Void)? = nil,
-        onHover: (@MainActor (TabletSample) -> Void)? = nil, onSample: @escaping @MainActor (TabletSample.Phase, TabletSample?) -> Void
+        onHover: (@MainActor (TabletSample) -> Void)? = nil, onSample: @escaping @MainActor (GesturePhase, TabletSample?) -> Void
     ) -> some View {
         overlay { TabletInputRepresentable(isEnabled: isEnabled, acceptedDevices: acceptedDevices, onProximity: onProximity, onHover: onHover, onSample: onSample).accessibilityHidden(true) }
     }

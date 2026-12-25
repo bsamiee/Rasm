@@ -3,6 +3,7 @@ internal import CoreGraphics
 internal import Desktop
 internal import Interface
 internal import Keyboard
+internal import Pointer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -10,7 +11,7 @@ extension DesktopState {
 
     // --- [STEERING]
 
-    mutating func steerRadial(_ phase: InputTriggerPhase, at location: CGPoint, movement: CGVector?, modifiers: Set<Modifier>) -> [DesktopEffect] {
+    mutating func steerRadial(_ phase: GesturePhase, at location: CGPoint, movement: CGVector?, modifiers: Set<Modifier>) -> [DesktopEffect] {
         switch phase {
         case .began: beginRadial(at: location)
         case .changed: moveRadial(to: location, by: movement)

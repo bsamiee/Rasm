@@ -491,11 +491,11 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
     }
 
     @Test(arguments: [
-        (WindowRecord?.some(WindowRecord(id: 77, ownerPID: 1, bounds: CGRect(x: 140, y: 120, width: 500, height: 400))), InputTriggerPhase.ended),
+        (WindowRecord?.some(WindowRecord(id: 77, ownerPID: 1, bounds: CGRect(x: 140, y: 120, width: 500, height: 400))), GesturePhase.ended),
         (WindowRecord(id: 77, ownerPID: 1, bounds: CGRect(x: 100, y: 100, width: 500, height: 400)), .cancelled),
         (WindowRecord(id: 77, ownerPID: 1, bounds: CGRect(x: 60, y: 90, width: 500, height: 400)), .cancelled),
         (WindowRecord(id: 77, ownerPID: 2, bounds: CGRect(x: 140, y: 120, width: 500, height: 400)), .cancelled), (nil, .cancelled)
-    ]) func aDragOfTheSystemEndsWhereItsWindowFollowed(window: WindowRecord?, phase: InputTriggerPhase) {
+    ]) func aDragOfTheSystemEndsWhereItsWindowFollowed(window: WindowRecord?, phase: GesturePhase) {
         let ended = DragHoverEvent(windowID: 77, cursor: CGPoint(x: 340, y: 130), phase: .ended, travel: CGVector(dx: 40, dy: 20), pressed: Self.window)
         expectNoDifference(ended.settled(by: window).phase, phase)
     }
@@ -503,7 +503,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
     @Test(arguments: [true, false]) func aDragNearTheTopOfAWindowCountsOnceTheWindowFollows(follows: Bool) {
         var (confirmation, reads) = (DragConfirmation(), 0)
         let (start, moved) = (ContinuousClock.now, WindowRecord(id: 77, ownerPID: 1, bounds: Self.window.bounds.offsetBy(dx: 200, dy: 0)))
-        let steps: [(phase: InputTriggerPhase, milliseconds: Int)] = [(.began, 0), (.changed, 1), (.changed, 10), (.changed, 40), (.changed, 50), (.ended, 60)]
+        let steps: [(phase: GesturePhase, milliseconds: Int)] = [(.began, 0), (.changed, 1), (.changed, 10), (.changed, 40), (.changed, 50), (.ended, 60)]
         let admitted = steps.flatMap { phase, milliseconds in
             let hover = DragHoverEvent(windowID: 77, cursor: CGPoint(x: 500, y: 110), phase: phase, travel: CGVector(dx: 200, dy: 0), pressed: Self.window)
             return confirmation.admit(hover, at: start.advanced(by: .milliseconds(milliseconds)), askingEvery: .milliseconds(33)) {

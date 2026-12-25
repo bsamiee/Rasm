@@ -98,7 +98,7 @@ struct TapEventSample: Sendable {
 
     var synthesizesFunctionModifier: Bool { Key.Special.byCode[keyCode]?.synthesizesFunctionModifier == true }
 
-    func mouseTrigger(_ phase: InputTriggerPhase) -> InputEvent { .mouseTrigger(MouseTriggerEvent(phase: phase, location: location, delta: delta, modifiers: modifiers)) }
+    func mouseTrigger(_ phase: GesturePhase) -> InputEvent { .mouseTrigger(MouseTriggerEvent(phase: phase, location: location, delta: delta, modifiers: modifiers)) }
 }
 
 extension TapEventSample {
@@ -628,7 +628,7 @@ struct TapRouterState: Sendable {
     }
 
     private mutating func trackButton(_ change: MouseButton.Change?, in sample: TapEventSample, unclaimed: TapRouting) -> ([InputEvent], TapRouting, [Data]) {
-        let (next, phase, routing, clicks): (ButtonTrigger?, InputTriggerPhase?, TapRouting, [Data]) =
+        let (next, phase, routing, clicks): (ButtonTrigger?, GesturePhase?, TapRouting, [Data]) =
             switch (button, change, sample.data) {
             case (nil, .button(_, .down), let data?): (.pressed(origin: sample.location, click: data), .began, .swallow, [])
             case (.pressed(let origin, _), .button(_, .dragged), _) where hypot(sample.location.x - origin.x, sample.location.y - origin.y) >= policy.dragThreshold: (.dragging, .changed, .swallow, [])

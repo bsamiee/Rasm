@@ -186,7 +186,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     (library("Keyboard", "libs/swift/hid/Keyboard", ["Containers", "Encoding", "Host", "Algorithms", "AsyncAlgorithms", "CasePaths", "MemberwiseInit"]), ["CasePathsCore"]),
     (library("Pointer", "libs/swift/hid/Pointer", ["MemberwiseInit"]), []),
-    (library("Trackpad", "libs/swift/hid/Trackpad", ["Concurrency", "Encoding", "MacOSSPI", "CasePaths", "MemberwiseInit"]), ["CasePathsCore"]),
+    (library("Trackpad", "libs/swift/hid/Trackpad", ["Concurrency", "Encoding", "MacOSSPI", "Pointer", "CasePaths", "MemberwiseInit"]), ["Pointer", "CasePathsCore"]),
 
     // --- [MACOS]
 
