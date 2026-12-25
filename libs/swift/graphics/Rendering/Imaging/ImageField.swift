@@ -86,8 +86,8 @@ public struct ImageRamp: Sendable {
 }
 
 public struct ImageDistanceProgram: Sendable {
-    private let layout: DistanceFieldHeader
-    private let steps: [ImageRecord]
+    let layout: DistanceFieldHeader
+    let steps: [ImageRecord]
 
     public init(_ instructions: [DistanceFieldInstruction]) throws(RenderingError) {
         let limit = Int(DistanceFieldLimit.stackDepth.rawValue)

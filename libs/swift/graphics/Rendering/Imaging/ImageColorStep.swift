@@ -246,8 +246,10 @@ extension ImageColorStep {
         Self(calling: "pull_illumination", ImageRecord(record, attaching: [(\.color, color)]), alpha: (.premultiplied, .premultiplied))
     }
 
-    public static func pullCoverage(_ record: PullCoverageParameters, color: any MTLTexture) -> Self {
-        Self(calling: "pull_coverage", ImageRecord(record, attaching: [(\.color, color)]), alpha: (.premultiplied, .premultiplied))
+    public static func pullCoverage(_ record: PullCoverageParameters, by shape: ImageDistanceProgram, color: any MTLTexture) -> Self {
+        var program = record
+        program.program = shape.layout
+        return Self(calling: "pull_coverage", ImageRecord(program, attaching: [(\.color, color)], followedBy: shape.steps), alpha: (.premultiplied, .premultiplied))
     }
 
     // --- [OVERLAYS]
