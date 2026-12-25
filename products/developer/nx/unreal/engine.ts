@@ -21,7 +21,7 @@ const decodeBuildVersion = Schema.decodeEffect(UnrealDescriptor.fromJson(Schema.
 class UnrealEngine extends Data.Class<{ readonly project: string; readonly root: string; readonly version: string; readonly identity: string; readonly host: (typeof UnrealEngine.hosts)[keyof typeof UnrealEngine.hosts]; readonly searched: readonly string[] }> {
     get saved() {
         const { root, version, host } = this;
-        return FileSystem.FileSystem.use((fs) => fs.exists(buildFile(root, 'InstalledBuild.txt'))).pipe(Effect.map((installed) => join(...(installed ? [homedir(), host.settings, 'UnrealEngine', version] : [root, 'Engine']), 'Saved')));
+        return FileSystem.FileSystem.use((fs) => fs.exists(buildFile(root, 'InstalledBuild.txt'))).pipe(Effect.map((isInstalled) => join(...(isInstalled ? [homedir(), host.settings, 'UnrealEngine', version] : [root, 'Engine']), 'Saved')));
     }
     get scripts() {
         return buildFile(this.root, 'BatchFiles');
@@ -73,25 +73,25 @@ class UnrealEngine extends Data.Class<{ readonly project: string; readonly root:
         const { located, searched } = yield* Match.value(association).pipe(
             Match.when('', () => {
                 const chain = NxWorkspace.ancestors(project);
-                return Effect.findFirst(chain, (at) => fs.exists(buildFile(at))).pipe(Effect.map((found) => ({ located: found, searched: chain.map((at) => buildFile(at)) })));
+                return Effect.findFirst(chain, (folder) => fs.exists(buildFile(folder))).pipe(Effect.map((engineRoot) => ({ located: engineRoot, searched: chain.map((folder) => buildFile(folder)) })));
             }),
             Match.when(Predicate.or(String.includes('/'), String.includes('\\')), (value) => Effect.succeed({ located: Option.some(resolve(dirname(project), normalizePath(value))), searched: [] })),
             Match.orElse(
                 Effect.fnUntraced(function* (value: string) {
                     const ini = join(homedir(), host.settings, 'UnrealEngine', 'Install.ini');
                     const launcher = join(homedir(), host.settings, 'UnrealEngineLauncher', 'LauncherInstalled.dat');
-                    const [launched, installed] = yield* Effect.all(
+                    const [launcherInstallations, registryInstallations] = yield* Effect.all(
                         [
                             NxWorkspace.decodeFile(Launcher, launcher).pipe(Effect.map(Struct.get('InstallationList')), Effect.orElseSucceed(Array.empty)),
                             fs.readFileString(ini).pipe(Effect.map(UnrealDescriptor.parseIni), Effect.flatMap(decodeRegistry), Effect.map(Struct.get('Installations')), Effect.orElseSucceed(Record.empty<string, string>)),
                         ],
                         { concurrency: 'unbounded' },
                     );
-                    const installations = Record.mapKeys({ ...Record.fromIterableWith(launched, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...installed }, unprefixed);
+                    const installations = Record.mapKeys({ ...Record.fromIterableWith(launcherInstallations, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...registryInstallations }, removePrefix);
                     const release = UnrealEngine.parseVersion(value);
-                    const registered = Array.findFirst([unprefixed(value), ...Option.toArray(release)], (key) => Option.map(Record.get(installations, key), (at) => resolve(at)));
+                    const registration = Array.findFirst([removePrefix(value), ...Option.toArray(release)], (key) => Option.map(Record.get(installations, key), (installation) => resolve(installation)));
                     const fallback = Option.all([Option.fromUndefinedOr(host.installLocation), release]).pipe(Option.map(([folder, v]) => join(folder, `UE_${v}`)));
-                    return { located: Option.orElse(registered, () => fallback), searched: [ini, launcher] };
+                    return { located: Option.orElse(registration, () => fallback), searched: [ini, launcher] };
                 }),
             ),
         );
@@ -118,8 +118,8 @@ class UnrealEngine extends Data.Class<{ readonly project: string; readonly root:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const unprefixed = String.replace(/^UE_/v, '');
-const buildFile = (at: string, file = 'Build.version') => join(at, 'Engine', 'Build', file);
+const removePrefix = String.replace(/^UE_/v, '');
+const buildFile = (engineRoot: string, file = 'Build.version') => join(engineRoot, 'Engine', 'Build', file);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

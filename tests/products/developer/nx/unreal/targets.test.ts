@@ -1,5 +1,5 @@
 import plugin from '@rasm/nx-unreal';
-import { unreal } from '@rasm/nx-unreal/executors/unreal/executor';
+import { unrealExecutor } from '@rasm/nx-unreal/executors/unreal/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
@@ -80,18 +80,18 @@ describe('install', () => {
             .write({ 'Game/Game.uproject': enabling('../Engine', 'Lights'), 'Game/Plugins/Lights/Lights.uplugin': descriptor({ Plugins: [{ Name: 'Shared', Enabled: true }] }), 'Shared/Shared.uplugin': descriptor({ Plugins: [{ Name: 'Core', Enabled: true }] }), 'Core/Core.uplugin': descriptor() })
             .graph(plugin);
 
-        const users = await Promise.all(['Shared', 'Core'].map((project) => workspace.targetOptions(unreal.options, { graph, project, target: 'install' })));
+        const options = await Promise.all(['Shared', 'Core'].map((project) => workspace.targetOptions(unrealExecutor.options, { graph, project, target: 'install' })));
 
-        expect(users.map(({ users: each }) => each)).toStrictEqual([['Game/Game.uproject'], ['Game/Game.uproject']]);
+        expect(options.map(({ enablingProjects }) => enablingProjects)).toStrictEqual([['Game/Game.uproject'], ['Game/Game.uproject']]);
     });
 
     it('installs a plug-in into a project that comes to enable it after an earlier graph', async ({ workspace }) => {
         const previous = await workspace.write({ 'Game/Game.uproject': enabling('../Engine', 'Marker'), 'plugins/Marker/Marker.uplugin': releaseDescriptor }).graph(plugin);
         const graph = await workspace.write({ 'Other/Other.uproject': enabling('../Engine', 'Marker') }).graph(plugin, undefined, previous);
 
-        const { users } = await workspace.targetOptions(unreal.options, { graph, project: 'Marker', target: 'install' });
+        const { enablingProjects } = await workspace.targetOptions(unrealExecutor.options, { graph, project: 'Marker', target: 'install' });
 
-        expect(users).toStrictEqual(['Game/Game.uproject', 'Other/Other.uproject']);
+        expect(enablingProjects).toStrictEqual(['Game/Game.uproject', 'Other/Other.uproject']);
     });
 });
 

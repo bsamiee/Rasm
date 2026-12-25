@@ -21,14 +21,18 @@ const opened = async (text: string) => {
 
 describe('VersionName and Version in the .uplugin', () => {
     it.for([
-        { case: 'a descriptor stating no Version, which counts from 0', text: '{\n    "FileVersion": 3,\n    "VersionName": "0.1.0",\n    "FriendlyName": "Marker"\n}\n', written: '{\n    "FileVersion": 3,\n    "VersionName": "1.1.0",\n    "FriendlyName": "Marker",\n    "Version": 1\n}\n' },
-        { case: 'a descriptor indented by tabs with CRLF line endings', text: '{\r\n\t"FileVersion": 3,\r\n\t"Version": 4,\r\n\t"VersionName": "1.0.0",\r\n\t"FriendlyName": "Marker"\r\n}\r\n', written: '{\r\n\t"FileVersion": 3,\r\n\t"Version": 5,\r\n\t"VersionName": "1.1.0",\r\n\t"FriendlyName": "Marker"\r\n}\r\n' },
-    ])('sets VersionName, counts Version up by one, and keeps every other byte of $case', async ({ text, written }) => {
+        { case: 'a descriptor stating no Version, which counts from 0', text: '{\n    "FileVersion": 3,\n    "VersionName": "0.1.0",\n    "FriendlyName": "Marker"\n}\n', expectedText: '{\n    "FileVersion": 3,\n    "VersionName": "1.1.0",\n    "FriendlyName": "Marker",\n    "Version": 1\n}\n' },
+        {
+            case: 'a descriptor indented by tabs with CRLF line endings',
+            text: '{\r\n\t"FileVersion": 3,\r\n\t"Version": 4,\r\n\t"VersionName": "1.0.0",\r\n\t"FriendlyName": "Marker"\r\n}\r\n',
+            expectedText: '{\r\n\t"FileVersion": 3,\r\n\t"Version": 5,\r\n\t"VersionName": "1.1.0",\r\n\t"FriendlyName": "Marker"\r\n}\r\n',
+        },
+    ])('sets VersionName, counts Version up by one, and keeps every other byte of $case', async ({ text, expectedText }) => {
         const { tree, file, actions } = await opened(text);
 
         await actions.updateProjectVersion(tree, '1.1.0');
 
-        expect([tree.read(file, 'utf-8'), await actions.readCurrentVersionFromSourceManifest(tree)]).toStrictEqual([written, { currentVersion: '1.1.0', manifestPath: file }]);
+        expect([tree.read(file, 'utf-8'), await actions.readCurrentVersionFromSourceManifest(tree)]).toStrictEqual([expectedText, { currentVersion: '1.1.0', manifestPath: file }]);
     });
 
     it.for([
