@@ -14,6 +14,7 @@ public enum FieldChrome: Hashable, CaseIterable, Sendable { case glass, outlined
     public var insetShadow: Elevation.Shadow = .init(radius: 2, yOffset: 1, opacity: 0.2)
     public var codeCellSpacing: CGFloat? = nil
     public var codeCellInset: CGFloat = 4
+    public var recentSearchLimit: Int = 10
 }
 
 public struct FramedTextFieldStyle: TextFieldStyle, Sendable { public func _body(configuration: TextField<Self._Label>) -> some View { configuration.textFieldStyle(.plain).fieldFrame() } }
@@ -93,26 +94,59 @@ private struct FieldFill: ViewModifier {
     private var ring: some View { shape.stroke(.theme(.accent), lineWidth: isFocused ? focusRingWidth : 0).allowsHitTesting(false).accessibilityHidden(true) }
 }
 
-public struct SearchField: View {
+public struct SearchField<Suggestions: View>: View {
     private let prompt: LocalizedStringResource
     @Binding private var text: String
+    private let recents: Binding<RecentSearches>?
     private let clearsOnEscape: Bool
+    private let suggestions: Suggestions?
 
     @Environment(\.theme) private var theme
     @FocusState private var isFocused: Bool
 
-    public init(_ prompt: LocalizedStringResource? = nil, text: Binding<String>, clearsOnEscape: Bool = true) { (self.prompt, _text, self.clearsOnEscape) = (prompt ?? .search, text, clearsOnEscape) }
+    public init(_ prompt: LocalizedStringResource? = nil, text: Binding<String>, recents: Binding<RecentSearches>? = nil, clearsOnEscape: Bool = true, @ViewBuilder suggestions: () -> Suggestions) {
+        (self.prompt, _text, self.recents, self.clearsOnEscape, self.suggestions) = (prompt ?? .search, text, recents, clearsOnEscape, suggestions())
+    }
 
     public var body: some View {
         HStack(spacing: theme.field.spacing ?? theme.spacing.xs) {
-            Image(systemName: "magnifyingglass").imageScale(.small).foregroundStyle(.theme(.secondary)).accessibilityHidden(true)
-            TextField(text: $text, prompt: Text(prompt)) { Text(prompt) }.textFieldStyle(.plain).focused($isFocused).accessibilityAddTraits(.isSearchField).onExitCommand(
-                perform: clearsOnEscape && !text.isEmpty ? { text = "" } : nil)
+            switch recents.flatMap({ recents in recents.wrappedValue.searches.isEmpty ? nil : recents }) {
+            case let recents?:
+                RecentSearchMenu(recents: recents) { search in
+                    text = search
+                    isFocused = true
+                    record()
+                }
+            case nil: Image(systemName: "magnifyingglass").imageScale(.small).foregroundStyle(.theme(.secondary)).accessibilityHidden(true)
+            }
+            switch suggestions {
+            case let suggestions?: field.textInputSuggestions { suggestions }
+            case nil: field
+            }
             FieldClearButton(LocalizedStringResource("Clear search", bundle: .module), isVisible: !text.isEmpty) {
-                text = ""
+                clear()
                 isFocused = true
             }
         }.motionAnimation(.micro, value: text.isEmpty).fieldFrame()
+    }
+
+    private var field: some View {
+        TextField(text: $text, prompt: Text(prompt)) { Text(prompt) }.textFieldStyle(.plain).focused($isFocused).accessibilityAddTraits(.isSearchField).onSubmit(record).onChange(of: isFocused) {
+            _, isFocused in isFocused ? () : record()
+        }.onExitCommand(perform: clearsOnEscape && !text.isEmpty ? clear : nil)
+    }
+
+    private func record() { recents?.wrappedValue.record(text, limit: theme.field.recentSearchLimit) }
+
+    private func clear() {
+        record()
+        text = ""
+    }
+}
+
+extension SearchField where Suggestions == Never {
+    public init(_ prompt: LocalizedStringResource? = nil, text: Binding<String>, recents: Binding<RecentSearches>? = nil, clearsOnEscape: Bool = true) {
+        (self.prompt, _text, self.recents, self.clearsOnEscape, suggestions) = (prompt ?? .search, text, recents, clearsOnEscape, nil)
     }
 }
 

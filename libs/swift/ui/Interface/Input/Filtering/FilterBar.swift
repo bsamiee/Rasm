@@ -20,14 +20,17 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
     private let fields: IdentifiedArrayOf<FilterField<Record, FieldID>>
     private let isSearchable: Bool
     private let prompt: LocalizedStringResource?
+    private let recents: Binding<RecentSearches>?
 
     @Environment(\.theme) private var theme
     @Environment(\.today) private var today
     @Environment(\.locale) private var locale
     @State private var editing: FilterQuery<FieldID>.Criterion.ID?
 
-    public init(query: Binding<FilterQuery<FieldID>>, fields: [FilterField<Record, FieldID>], isSearchable: Bool = true, prompt: LocalizedStringResource? = nil) {
-        (_query, self.isSearchable, self.prompt) = (query, isSearchable, prompt)
+    public init(
+        query: Binding<FilterQuery<FieldID>>, fields: [FilterField<Record, FieldID>], isSearchable: Bool = true, prompt: LocalizedStringResource? = nil, recents: Binding<RecentSearches>? = nil
+    ) {
+        (_query, self.isSearchable, self.prompt, self.recents) = (query, isSearchable, prompt, recents)
         self.fields = IdentifiedArray(fields, uniquingIDsWith: { first, _ in first })
     }
 
@@ -35,7 +38,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
         let spacing = theme.filterBar.spacing ?? theme.spacing.xs
         VStack(alignment: .leading, spacing: spacing) {
             HStack(spacing: spacing) {
-                isSearchable ? SearchField(prompt, text: $query.searchText).environment(\.fieldChrome, .inset) : nil
+                isSearchable ? SearchField(prompt, text: $query.searchText, recents: recents).environment(\.fieldChrome, .inset) : nil
                 fields.isEmpty ? nil : addMenu
                 query.criteria.count > 1
                     ? Picker(selection: $query.conjunction) {
