@@ -141,6 +141,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - `Workspace.it` of `@rasm/testing-nx/workspace` gives each case its own `process.env`, home, temporary folder and Nx root
 - Nx cases marked `concurrent` run side by side and await tools through `workspace.run`, as `execFileSync` stops every case of its file
 - Cases that spy on a global (`console`, `fetch`, `process.platform`) or ask Nx for affected tasks stay sequential, as one process holds that state
+- `workspace.printed` holds what `execute` and `batch` of a case printed, child processes included, and a failing case shows it
 - `shareTools()` as `setup` of an Nx package keeps one NuGet and uv store for a run, and `shareTools.dotnet` adds a compiler server
 - Runs with `shareTools` start as many cases at once as Vitest has workers, across all their files
 - Files read its value by `inject(key)`, typed `Effect.Success<typeof start>` in `ProvidedContext` of `vitest`, and open a database or bucket each
