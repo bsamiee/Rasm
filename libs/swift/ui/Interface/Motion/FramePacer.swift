@@ -36,14 +36,12 @@ struct FramePacerState: Equatable, Sendable {
 
     mutating func recordFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) -> FrameTick? {
         let duration = targetTimestamp - (previousTarget ?? timestamp)
-        switch !isResting && targetTimestamp > timestamp && duration > 0 && (elapsed + duration).isFinite {
-        case true:
-            (elapsed, previousTarget) = (elapsed + duration, targetTimestamp)
-            let requested = frameRateRange.map { range in Double(range.preferred ?? range.maximum) } ?? 0
-            let cadence = requested > 0 ? requested : 1 / (targetTimestamp - timestamp)
-            return FrameTick(timestamp: timestamp, targetTimestamp: targetTimestamp, duration: duration, elapsed: elapsed, targetHz: Int(exactly: cadence.rounded()) ?? .max)
-        case false: return nil
-        }
+        let advanced = elapsed + duration
+        let isDue = !isResting && targetTimestamp > timestamp && duration > 0 && advanced.isFinite
+        (elapsed, previousTarget) = isDue ? (advanced, targetTimestamp) : (elapsed, previousTarget)
+        let requested = frameRateRange.map { range in Double(range.preferred ?? range.maximum) } ?? 0
+        let cadence = requested > 0 ? requested : 1 / (targetTimestamp - timestamp)
+        return isDue ? FrameTick(timestamp: timestamp, targetTimestamp: targetTimestamp, duration: duration, elapsed: elapsed, targetHz: Int(exactly: cadence.rounded()) ?? .max) : nil
     }
 
     mutating func reset() { (elapsed, previousTarget) = (0, nil) }
