@@ -43,6 +43,7 @@
         "@typescript/native": "catalog:",
         "indesign-uxp-types": "catalog:",
         "types-for-adobe": "catalog:",
+        "typescript": "catalog:",
         "vite": "catalog:"
     }
 }
