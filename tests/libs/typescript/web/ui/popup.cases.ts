@@ -39,7 +39,7 @@ const Plan = Html.component({ name: 'Plan', props: Schema.Struct({ ...PopupOptio
                         drawer.portal(h.div)?.children(
                             drawer.backdrop(h.div.style(fullArea)),
                             drawer.viewport(h.div.style(fullArea)).children(
-                                drawer.popup(h.div.style({ position: 'absolute', inset: 'auto 0 0', blockSize: size, background: 'canvas' })).children(drawer.title(h.h2).children(name), h.input.attr('aria-label', `Note on ${name}`), drawer.cue(h.output.attr('aria-label', `Notice of ${name}`)), drawer.close(h.button).children(`Close ${name}`), inner),
+                                drawer.popup(h.div.style({ position: 'absolute', inset: 'auto 0 0', blockSize: size, background: 'canvas' })).children(drawer.title(h.h2).children(name), h.input.attr('aria-label', `Note on ${name}`), drawer.status(h.output.attr('aria-label', `Notice of ${name}`)), drawer.close(h.button).children(`Close ${name}`), inner),
                             ),
                         ),
                     ),

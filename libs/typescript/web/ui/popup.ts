@@ -82,7 +82,7 @@ const component = <Props extends Schema.Struct.Type<typeof fields>, Event extend
                             .on('focusout', ({ within }) => (pendingReason === null || within ? undefined : Dismissed.DismissedConfirmation()))
                             .forward((node) => (node.elementAttrs['aria-modal'] === 'true' || 'data-menu-popup' in node.elementAttrs ? node.onMount(KeyScope({ scope: p.id('keys'), active: isOpen, exclusive: true })) : node)),
                     ),
-                    cue: p.part('output', (b) => b.ref(StatusRef).attr('tabindex', '-1').children(text === undefined ? undefined : new Html.Element<never>('span').key(`${refusals}`).attr('data-presence', 'added').children(text))),
+                    status: p.part('output', (b) => b.ref(StatusRef).attr('tabindex', '-1').children(text === undefined ? undefined : new Html.Element<never>('span').key(`${refusals}`).attr('data-presence', 'added').children(text))),
                 }),
             });
         },

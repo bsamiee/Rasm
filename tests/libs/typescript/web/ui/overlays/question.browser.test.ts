@@ -99,6 +99,27 @@ it.live(
 );
 
 it.live(
+    'says in place that an answer broke, and stays for another one',
+    Effect.fnUntraced(function* () {
+        yield* mountPage();
+        const answer = yield* Effect.forkChild(
+            Question.ask({
+                ...deletion,
+                answers: [
+                    { label: 'Keep', value: 'kept' },
+                    { label: 'Delete', tone: 'danger', effect: Effect.die('The disk is gone') },
+                ],
+            }),
+        );
+        yield* expectVisible('Delete sheet?');
+        yield* click('Delete');
+        yield* Effect.promise(() => expect.element(page.getByRole('alertdialog').getByRole('alert')).toHaveTextContent('That did not work'));
+        yield* click('Keep');
+        assert.strictEqual(yield* Fiber.join(answer), 'kept');
+    }, Effect.provide(services)),
+);
+
+it.live(
     'stays open while an answer does its work, says a refusal in place, and lets the person try again',
     Effect.fnUntraced(function* () {
         yield* mountPage();

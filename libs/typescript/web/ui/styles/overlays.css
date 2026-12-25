@@ -149,7 +149,7 @@
 
         > [part~='overlay-body'] { display: grid; grid-area: 3 / 1 / auto / span 2; grid-template-rows: minmax(0, 1fr); block-size: 100%; min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
 
-        > [part~='cue'] { grid-area: 4 / 1 / auto / span 2; color: var(--color-muted); }
+        > [part~='status'] { grid-area: 4 / 1 / auto / span 2; color: var(--color-muted); }
 
         > [part~='overlay-footer'] { grid-area: 5 / 1 / auto / span 2; }
     }

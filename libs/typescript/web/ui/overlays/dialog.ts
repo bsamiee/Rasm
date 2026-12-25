@@ -39,7 +39,7 @@ interface OverlayDialog<Msg, R = never> extends PopupOptions<Msg, R> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'description' | 'close' | 'cue'>>(
+const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'description' | 'close' | 'status'>>(
     h: Localized<Msg>,
     parts: ContentParts,
     heading: Component.Headless.Parts<typeof HeadingLevel>['heading'],
@@ -48,7 +48,7 @@ const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'descrip
     parts.title(titleHidden ? heading.attr('data-visually-hidden', '') : heading).children(title),
     description === undefined ? undefined : parts.description(h.p).children(description),
     h.div.attr('part', 'overlay-body').children(children(parts)),
-    parts.cue(h.output),
+    parts.status(h.output),
     footer === undefined ? undefined : h.footer.attr('part', 'overlay-footer').children(footer(parts)),
     hasClose
         ? decorate(parts.close(h.button), 'button', { variant: 'ghost', size: 's' })
@@ -67,7 +67,7 @@ const drawDialog = <Msg, R = never>(h: Localized<Msg>, { key, id, trigger, place
                 onEmit: { RequestedOpen: () => onOpen?.(true, 'trigger-press'), RequestedClose: ({ reason }) => onOpen?.(false, reason), Settled: ({ open: isOpen }) => onSettled?.(isOpen) },
                 view: (dialog) => {
                     const surface = decorate(h.div, 'popup', { size, tone, variant, density, scheme }).attrs({ 'data-placement': placement, 'data-narrow': narrow });
-                    return h.div.children(
+                    return h.div.style({ display: 'contents' }).children(
                         trigger === undefined ? undefined : dialog.trigger(trigger),
                         dialog.portal(h.div)?.children(
                             dialog.backdrop(h.div),

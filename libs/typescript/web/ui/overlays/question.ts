@@ -13,11 +13,11 @@ import { OverlayDialog } from '#/overlays/dialog';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texts = translate('en', { pending: 'Wait until this is done' }, { ar: { pending: 'انتظر حتى ينتهي هذا' }, fa: { pending: 'تا پایان کار صبر کنید' } });
+const texts = translate('en', { pending: 'Wait until this is done', failed: 'That did not work' }, { ar: { pending: 'انتظر حتى ينتهي هذا', failed: 'لم ينجح ذلك' }, fa: { pending: 'تا پایان کار صبر کنید', failed: 'انجام نشد' } });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Pressed: { index: Schema.Int }, Submitted: { effect: Schema.Any }, Completed: {}, Failed: { error: Schema.String }, Dismissed: { reason: DialogDismissReason }, Settled: { open: Schema.Boolean } });
+const Message = UiSchema.TaggedEnum({ Pressed: { index: Schema.Int }, Submitted: { effect: Schema.Any }, Completed: {}, Failed: { error: Schema.NullOr(Schema.String) }, Dismissed: { reason: DialogDismissReason }, Settled: { open: Schema.Boolean } });
 
 interface AnswerOption {
     readonly label: string;
@@ -44,7 +44,12 @@ interface QuestionContent extends QuestionText {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const RunAnswer = Command.make('QuestionAnswer', { args: { effect: Schema.Any } }, ({ effect }: { readonly effect: Effect.Effect<void, string> }) => Effect.match(effect, { onSuccess: () => Message.Completed(), onFailure: (error) => Message.Failed({ error }) }));
+const RunAnswer = Command.make('QuestionAnswer', { args: { effect: Schema.Any } }, ({ effect }: { readonly effect: Effect.Effect<void, string> }) =>
+    effect.pipe(
+        Effect.match({ onSuccess: () => Message.Completed(), onFailure: (error) => Message.Failed({ error }) }),
+        Effect.catchDefect((defect) => Effect.as(Effect.logError(defect), Message.Failed({ error: null }))),
+    ),
+);
 
 const QuestionView = Html.component({
     name: 'Question',
@@ -63,7 +68,7 @@ const QuestionView = Html.component({
         },
         Submitted: ($, args) => $.set({ pendingIndex: null, error: null }).run(RunAnswer.make(args)),
         Completed: () => ({ pendingIndex: null, error: null }),
-        Failed: (_, { error }) => ({ pendingIndex: null, error }),
+        Failed: ($, { error }) => ({ pendingIndex: null, error: error ?? texts($.reads.locale).failed }),
         Dismissed: ($, event) => $.set($.model).emit(event),
         Settled: ($, event) => $.set($.model).emit(event),
     },
