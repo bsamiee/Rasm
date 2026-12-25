@@ -24,7 +24,9 @@ const viewing = Effect.fnUntraced(function* ({ client, ...options }: NonNullable
         ...options,
         client: {
             capture: ({ source, mode }) =>
-                Ref.update(requests, Array.append({ source, mode })).pipe(Effect.as({ frames: [Result.succeed(Capture.Image.make({ ...frame, ...(source._tag === 'region' && { frame: source.frame, width: 60, height: 40 }), ...(source._tag === 'windows' && { windows: [...source.numbers] }) }))] })),
+                Ref.update(requests, Array.append({ source, mode })).pipe(
+                    Effect.as({ frames: [Result.succeed(Capture.Image.make({ ...frame, ...(source._tag === 'region' && { frame: source.frame, width: 60, height: 40, windows: [source.window ?? window.number] }), ...(source._tag === 'windows' && { windows: [...source.numbers] }) }))] }),
+                ),
             ...client,
         },
     });
@@ -61,19 +63,23 @@ it.effect('places a pixel of a shown window on the screen, its far corner only w
     }),
 );
 
-it.effect('asks which of several shown windows a pixel counts in, and takes the one named', () =>
+it.effect.each([
+    { shown: 'a second window', second: { of: 8 }, at: [150, 260] },
+    { shown: 'a rectangle of a second window', second: { of: [160, 240, 120, 80], in: 8, space: 'screen' }, at: [210, 300] },
+] as const)('asks whether a pixel counts in the window shown or in $shown, and takes the one named', ({ second, at }) =>
     Effect.gen(function* () {
         const shown = showing(window, { ...window, number: 8, container: 2 });
         const { run, list, target: choose, view } = yield* viewing({ client: { watch: () => Effect.succeed(shown) } });
         yield* list([shown]);
         yield* choose;
-        yield* Effect.forEach([7, 8], (of) => view({ of }));
+        yield* view({ of: 7 });
+        yield* view(second);
         const unnamed = yield* run(target.screenPointOf({ state: shown.state, within: undefined }));
         const refused = yield* unnamed.value([25, 60]).pipe(Effect.fromResult, Effect.flip);
         assertInstanceOf(refused, McpSchema.InvalidParams);
         assert.strictEqual(refused.message, 'in required among images of windows 7 and 8');
         const named = yield* run(target.screenPointOf({ state: shown.state, within: 8 }));
-        assert.deepStrictEqual(named.value([25, 60]), Result.succeed({ at: [150, 320], windows: [8], window: Option.some(8) }));
+        assert.deepStrictEqual(named.value([25, 30]), Result.succeed({ at: [...at], windows: [8], window: Option.some(8) }));
     }),
 );
 

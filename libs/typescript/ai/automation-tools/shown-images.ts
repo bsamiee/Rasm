@@ -3,7 +3,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
 import { Handle } from '@rasm/mcp/handle';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Context, Data, Effect, Equal, HashSet, Match, Number, Option, pipe, Predicate, Record, Result, Struct, Tuple } from 'effect';
+import { Array, Context, Data, Effect, HashSet, Match, Number, Option, pipe, Predicate, Record, Result, Struct, Tuple } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
 import { Url } from 'effect/http';
@@ -60,7 +60,7 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
         const preferring = (images: readonly Image[], test: (image: Image) => boolean) => Array.match(images.filter(test), { onEmpty: () => images, onNonEmpty: (preferred) => preferred });
         const owned = this.images.filter((each) => each.instance === instance && Option.match(window, { onNone: () => true, onSome: (number) => each.windows.includes(number) }));
         const newest = Record.values(Array.groupBy(owned, ({ windows }) => `${Array.headNonEmpty(windows)}`)).map((shown) => Option.getOrElse(Array.findLast(shown, Struct.get('whole')), () => Array.lastNonEmpty(shown)));
-        const latest = preferring(preferring(newest, Struct.get('whole')), ({ windows }) => Option.match(window, { onNone: () => windows.some((number) => visible.has(number)), onSome: Equal.equals(Array.headNonEmpty(windows)) }));
+        const latest = Option.match(window, { onNone: () => preferring(newest, ({ windows }) => windows.some((number) => visible.has(number))), onSome: (named) => preferring(preferring(newest, Struct.get('whole')), ({ windows }) => Array.headNonEmpty(windows) === named) });
         const current = Match.value(space).pipe(
             Match.when('screen', () => Result.succeed(Option.none<Image>())),
             Match.when(Predicate.isString, (id) =>
