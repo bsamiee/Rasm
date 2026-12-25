@@ -58,28 +58,28 @@ public struct ColorEditor: View {
 
 public struct ColorField: View {
     private let title: LocalizedStringResource
-    @Binding private var color: PerceptualColor
+    @Edited private var color: PerceptualColor
     private let options: ColorOptions
-    private let onEditingChanged: (Bool) -> Void
 
     @Environment(\.theme) private var theme
     @State private var origin: PerceptualColor?
 
     public init(_ title: LocalizedStringResource, color: Binding<PerceptualColor>, options: ColorOptions = .init(), onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
-        (self.title, _color, self.options, self.onEditingChanged) = (title, color, options, onEditingChanged)
+        (self.title, _color, self.options) = (title, Edited(color, onEditingChanged: onEditingChanged), options)
     }
 
     public var body: some View {
         LabeledContent {
             HStack(spacing: theme.spacing.xs) {
-                HexField(color: $color, options: options, gamut: options.gamuts.first ?? .displayP3)
+                HexField(color: $color.binding, options: options, gamut: options.gamuts.first ?? .displayP3)
                 Button {
                     origin = color
                 } label: {
                     ColorChip(color: color).frame(width: theme.colorEditor.swatchSize, height: theme.colorEditor.swatchSize)
                 }.buttonStyle(.plain).accessibilityLabel(Text("Edit \(Text(title))", bundle: .module)).popover(isPresented: Binding(get: { origin != nil }, set: { origin = $0 ? origin : nil })) {
-                    ColorPanel(title: Text(title), color: Edited($color, onEditingChanged: onEditingChanged), options: options).padding(theme.spacing.md).onExitCommand {
-                        (color, origin) = (origin ?? color, nil)
+                    ColorPanel(title: Text(title), color: Edited($color), options: options).padding(theme.spacing.md).onExitCommand {
+                        $color.set(origin ?? color)
+                        origin = nil
                     }
                 }
             }
@@ -154,7 +154,7 @@ struct ColorPanel: View {
             options.swatches.isEmpty ? nil : ColorSwatchBar(options.swatches, selection: color) { select($0.color) }
         }.onChange(of: color.oklch.hue, initial: true) { _, hue in retainedHue = hue ?? retainedHue }.dropDestination(for: SwiftUI.Color.self) { colors, _ in receive(colors) }.pasteDestination(
             for: SwiftUI.Color.self, action: receive
-        ).accessibilityElement(children: .contain).accessibilityLabel(title)
+        ).onChange(of: isEnabled) { sampling = nil }.onDisappear { sampling = nil }.accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 
     private func receive(_ colors: [SwiftUI.Color]) { colors.suffix(1).forEach { select(PerceptualColor(resolved: $0.resolvedHDR(in: appearance.environmentValues))) } }

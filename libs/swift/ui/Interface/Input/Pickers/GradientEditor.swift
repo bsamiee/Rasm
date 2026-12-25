@@ -76,9 +76,8 @@ public struct GradientEditor: View {
             case .angular: .angular(center: geometry.center, angleDegrees: geometry.angle)
             case .mesh: ColorMesh(columns: 2, rows: 2) { place in fill.gradient.color(at: place.x) ?? .white }.map(GradientFill.Geometry.mesh)
             }
-        let restored = shapes[kind] ?? standard ?? geometry
         shapes[geometry.kind] = geometry
-        $fill.set(GradientFill(gradient: fill.gradient, geometry: restored))
+        $fill.set(GradientFill(gradient: fill.gradient, geometry: shapes[kind] ?? standard ?? geometry))
     }
 
     // --- [PREVIEW]
