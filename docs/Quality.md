@@ -142,7 +142,7 @@ Each checker reads one kind of input and owns defects visible in it:
 |  [06]   | `knip`                      | Every workspace package            | Unused files, exports, and dependencies, import cycles    |
 |  [07]   | `publint`                   | Packed archive                     | `exports`, `imports`, and entry files a consumer resolves |
 
-- Effect defects belong to `effecttsgo` rows of oxlint, and `@effect/language-service` serves editor inlays alone
+- Effect defects belong to `effecttsgo` rows of oxlint, which read their options from the `@effect/language-service` entry of `.config/typescript/base.json`. The entry's own diagnostics stay off, and editors take inlays from it
 - Third-party plugin rows derive from each plugin's rule list, minus rules needing parser services oxlint lacks
 - Plugin rules receive syntax and scopes without types, so a defect needing types goes to `effecttsgo` or a type-aware native rule
 

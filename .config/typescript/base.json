@@ -26,6 +26,7 @@
                 "inlays": true,
                 "extendedKeyDetection": true,
                 "layerGraphFollowDepth": 2,
+                "pipeableMinArgCount": 3,
                 "noExternal": true,
                 "topLevelNamedReexports": "follow",
                 "allowedUnstableApis": ["effect", "@effect"],
