@@ -73,8 +73,8 @@ const Compositions = <Msg>(
                     return h.div.attr('data-open', choosing ? '' : undefined).children(
                         chosen.size > 0
                             ? list.actions(h.div.attr('data-row', '')).children(
-                                  list.move(h.button.class('icon-button').attr('data-center', ''), 'earlier').children(Icon(h, { key: 'compositions-earlier', props: { icon: ArrowUp } })),
-                                  list.move(h.button.class('icon-button').attr('data-center', ''), 'later').children(Icon(h, { key: 'compositions-later', props: { icon: ArrowDown } })),
+                                  list.move(h.button.class('icon-button').attr('data-center', ''), 'earlier').children(Icon(h, ArrowUp)),
+                                  list.move(h.button.class('icon-button').attr('data-center', ''), 'later').children(Icon(h, ArrowDown)),
                                   list.moveTo(h.select.class('sequence-position').attr('data-field-control', '')).children(list.positions.map((at) => list.position(h.option.key(`${at}`), at))),
                                   Button(h, { onPress: onRemove(removal, remaining(chosen)) })
                                       .class('button', 'button-ghost')
@@ -85,12 +85,8 @@ const Compositions = <Msg>(
                             entry.compositions.map((candidate) =>
                                 list.row({ element: h.div.class('sequence-row'), item: candidate }).children(
                                     list.cell(h.div.class('sequence-cell'), candidate, 0).children(
-                                        list.select(h, {
-                                            item: candidate,
-                                            view: (checkbox) =>
-                                                checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('data-row', '')).children(checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, { key: `composition-select-${candidate.id}`, props: { icon: Check } }))),
-                                        }),
-                                        list.handle({ element: h.button.class('sequence-handle').attr('data-center', ''), item: candidate }).children(Icon(h, { key: `composition-handle-${candidate.id}`, props: { icon: GripVertical } })),
+                                        list.select(h, { item: candidate, view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('data-row', '')).children(checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, Check))) }),
+                                        list.handle({ element: h.button.class('sequence-handle').attr('data-center', ''), item: candidate }).children(Icon(h, GripVertical)),
                                         Button(h, { onPress: onSelect(candidate.id) })
                                             .class('sequence-item', 'caption')
                                             .attr('aria-pressed', `${Option.exists(item, ({ id }) => id === candidate.id)}`)

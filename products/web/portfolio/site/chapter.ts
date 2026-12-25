@@ -90,15 +90,13 @@ const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: Ch
                                                               .attr('aria-label', `${title} composition controls`)
                                                               .children(
                                                                   DialogTrigger(h, { element: toolbar.button({ element: h.button.class('overview-trigger').key('overview'), value: 'overview' }), props: { open: overview === 'open', popupId: overviewId }, onPress: ChapterMessage.PressedOverview() }).children(
-                                                                      Icon(h, { key: 'overview', props: { icon: Grid2x2 } }),
+                                                                      Icon(h, Grid2x2),
                                                                       'Overview',
                                                                   ),
                                                                   Button(h, { element: carousel.previous(toolbar.button({ element: h.button.class('button', 'button-ghost').key('prev'), value: 'prev' })), props: { disabled: carousel.first, focusableWhenDisabled: true } }).children(
-                                                                      Icon(h, { key: 'previous', props: { icon: ArrowLeft, directional: true } }),
+                                                                      Icon(h, ArrowLeft, { directional: true }),
                                                                   ),
-                                                                  Button(h, { element: carousel.next(toolbar.button({ element: h.button.class('button', 'button-ghost').key('next'), value: 'next' })), props: { disabled: carousel.last, focusableWhenDisabled: true } }).children(
-                                                                      Icon(h, { key: 'next', props: { icon: ArrowRight, directional: true } }),
-                                                                  ),
+                                                                  Button(h, { element: carousel.next(toolbar.button({ element: h.button.class('button', 'button-ghost').key('next'), value: 'next' })), props: { disabled: carousel.last, focusableWhenDisabled: true } }).children(Icon(h, ArrowRight, { directional: true })),
                                                               ),
                                                   }),
                                                   overview === 'idle'

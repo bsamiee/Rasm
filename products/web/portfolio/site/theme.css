@@ -40,7 +40,7 @@
 
     :is(h1, h2, h3, h4, p, figcaption), :is(.caption, .site-name, .chapter-meta, .work-index [data-section-nav-link]) { min-inline-size: 0; overflow-wrap: anywhere; }
 
-    .lucide { stroke-width: 1.5; stroke-linecap: butt; stroke-linejoin: miter; }
+    svg[part~='icon'] { stroke-width: 1.5; stroke-linecap: butt; stroke-linejoin: miter; }
 
     summary { align-content: center; min-block-size: var(--target); }
 

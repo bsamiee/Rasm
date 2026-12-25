@@ -54,7 +54,7 @@ const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model:
                     ? h.a
                           .class('quiet-link')
                           .attrs({ href: `${Asset.href(asset)}#page=${model.page}`, rel: 'noreferrer', target: '_blank' })
-                          .children('Original', Icon(h, { key: 'original', props: { icon: ArrowUpRight } }))
+                          .children('Original', Icon(h, ArrowUpRight))
                     : undefined,
             },
         });

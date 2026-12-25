@@ -220,7 +220,7 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                         h.a
                             .class('site-name')
                             .attrs({ 'data-row': '', href: topHref })
-                            .children(portfolio.name ?? Labels.siteName, Icon(h, { key: 'mark', props: { icon: Plus } })),
+                            .children(portfolio.name ?? Labels.siteName, Icon(h, Plus)),
                         model.route._tag === 'Work' &&
                             (
                                 {
@@ -253,16 +253,9 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                     ),
                 SiteRoute.match(model.route, {
                     NotFound: () =>
-                        h.main.class('site-content').children(
-                            workSection.children(
-                                h.h1.class('work-title').attr('id', workTitleId).children('Page not found'),
-                                h.p.class('hint').children('Nothing is published at this address'),
-                                h.a
-                                    .class('plain-link')
-                                    .attr('href', workHref)
-                                    .children('See the work', Icon(h, { key: 'work', props: { icon: ArrowDown } })),
-                            ),
-                        ),
+                        h.main
+                            .class('site-content')
+                            .children(workSection.children(h.h1.class('work-title').attr('id', workTitleId).children('Page not found'), h.p.class('hint').children('Nothing is published at this address'), h.a.class('plain-link').attr('href', workHref).children('See the work', Icon(h, ArrowDown)))),
                     Work: () => [
                         h.div
                             .class('sticky-bar')
@@ -284,23 +277,14 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                             h.main(
                                 active === undefined || portfolio.entries.some(({ id }) => id === active) ? undefined : h.p.class('missing-project', 'caption').attr('data-surface', 'panel').children('This project is not published'),
                                 h.section.class('site-introduction').children(
-                                    h.div.class('introduction-text').children(
-                                        h.h1.class('site-title').children('Selected', h.br, h.span('work', h.span.class('accent').children('.'))),
-                                        h.div.attr('data-stack', '').children(
-                                            portfolio.introduction === undefined ? undefined : h.p.class('lead').children(portfolio.introduction),
-                                            hasEntries
-                                                ? h.a
-                                                      .class('plain-link', 'caption')
-                                                      .attr('href', workHref)
-                                                      .children('View work', Icon(h, { key: 'work', props: { icon: ArrowDown } }))
-                                                : undefined,
+                                    h.div
+                                        .class('introduction-text')
+                                        .children(
+                                            h.h1.class('site-title').children('Selected', h.br, h.span('work', h.span.class('accent').children('.'))),
+                                            h.div.attr('data-stack', '').children(portfolio.introduction === undefined ? undefined : h.p.class('lead').children(portfolio.introduction), hasEntries ? h.a.class('plain-link', 'caption').attr('href', workHref).children('View work', Icon(h, ArrowDown)) : undefined),
                                         ),
-                                    ),
                                     portfolio.hero === undefined
-                                        ? h.div
-                                              .class('hero-placeholder')
-                                              .attrs({ 'data-center': '', 'data-surface': 'panel' })
-                                              .children(h.span.class('eyebrow', 'meta').children('Hero placement'), Icon(h, { key: 'hero', props: { icon: Plus } }))
+                                        ? h.div.class('hero-placeholder').attrs({ 'data-center': '', 'data-surface': 'panel' }).children(h.span.class('eyebrow', 'meta').children('Hero placement'), Icon(h, Plus))
                                         : h.div
                                               .class('hero-media')
                                               .attr('data-center', '')
@@ -341,10 +325,7 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                     portfolio.name === undefined ? undefined : h.span(portfolio.name),
                                     portfolio.email === undefined ? undefined : h.a.class('plain-link').attr('href', `mailto:${portfolio.email}`).children('Contact'),
                                     AppearancePreference(h, { key: 'appearance', slots: { content: LazyAppearanceChoice(h, { key: 'choice' }) } }),
-                                    h.a
-                                        .class('plain-link')
-                                        .attr('href', topHref)
-                                        .children('Back to top', Icon(h, { key: 'top', props: { icon: ArrowUp } })),
+                                    h.a.class('plain-link').attr('href', topHref).children('Back to top', Icon(h, ArrowUp)),
                                 ),
                         ),
                     ],

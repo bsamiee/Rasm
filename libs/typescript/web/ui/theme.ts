@@ -66,19 +66,25 @@ const base = {
         code: { step: -1, font: 'code' },
     },
     parts: {
-        badge: { variant: 'soft', size: 'xs' },
+        affix: { variant: 'inset' },
+        avatar: { shape: ['person', 'entity'] },
+        avatars: { topmost: ['first', 'last'] },
+        badge: { variant: 'soft', size: 'xs', shape: ['dot'] },
         button: { variant: 'outline', shape: ['square'] },
         card: { variant: 'panel', axis: ['block', 'inline'] },
         disclosure: {},
         facts: {},
-        group: { axis: ['block', 'inline'] },
+        group: { joined: ['inline', 'block'] },
+        icon: {},
         inputGroup: { variant: 'inset' },
         item: {},
         page: { fill: ['viewport'] },
         popup: { variant: 'elevated' },
+        prose: {},
         scrim: { side: ['top', 'bottom', 'radial'] },
         scroller: {},
         separator: {},
+        shortcut: {},
         skeleton: {},
         stack: { axis: ['block', 'inline'], align: ['start', 'center', 'end', 'stretch', 'baseline'], justify: ['start', 'center', 'end', 'between'], wrap: ['wrap', 'nowrap'], gap: ['none', '3xs', '2xs', 'xs', 's', 'm', 'l', 'xl', '2xl'] },
         table: { size: 's' },
@@ -93,7 +99,7 @@ const base = {
 
 const channels = { text: 'text', background: 'background', hover: 'background-hover', pressed: 'background-pressed', border: 'border' } as const;
 
-const unpainted = Record.fromEntries([...Record.values(channels), 'border-width', 'shadow', 'backdrop', 'underline'].map((channel) => [`--part-${channel}`, 'initial'] as const));
+const unpainted = Record.fromEntries([...Record.values(channels), 'border-width', 'gap', 'shadow', 'backdrop', 'underline'].map((channel) => [`--part-${channel}`, 'initial'] as const));
 
 const layers = ['reset', 'tokens', 'base', 'vendor', 'effects', 'components', 'states', 'motion', 'app'] as const;
 
@@ -132,6 +138,7 @@ const Rules = Schema.Struct({
     radius: defaulted(Schema.Struct({ control: defaulted(Length, 0.375), popup: defaulted(Length, 0.5), surface: defaulted(Length, 0.75), controlRatio: defaulted(Length, 1 / 3) }), {}),
     elevation: defaulted(Schema.Struct({ levels: defaulted(Schema.NonEmptyArray(Name), ['raised', 'floating', 'overlay', 'modal']), ratio: defaulted(Ratio, 2), strength: defaulted(Positive, 0.0625) }), {}),
     material: Schema.optionalKey(Schema.Struct({ backdrops: Schema.NonEmptyArray(Color.Input), blur: defaulted(Length, 24), saturate: defaulted(Length, 1.75) })),
+    control: defaulted(Schema.Struct({ inset: defaulted(Length, 0.25) }), {}),
     target: defaulted(Schema.Struct({ minimum: defaulted(Length, 1.5), touch: defaulted(Length, 2.75), step: defaulted(Length, 0.25) }), {}),
     borderWidth: defaulted(Length, 1),
     focusRing: defaulted(Positive, 2),
@@ -190,6 +197,8 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
             '--focus-ring': `${this.focusRing}px`,
             '--target-minimum': `${this.target.minimum}rem`,
             '--target-touch': `${this.target.touch}rem`,
+            '--target-area': `${this.target.minimum}rem`,
+            '--control-inset': `${this.control.inset}rem`,
             '--touch-step': '0rem',
             '--measure': `${this.measure}ch`,
         };
@@ -228,7 +237,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     }
 
     #conditions(selector: string): readonly string[] {
-        return [`@media (prefers-contrast: more) { ${rule(selector, { '--border-width': `${this.borderWidth * 2}px`, '--focus-ring': `${this.focusRing * 1.5}px` })} }`, `@media (pointer: coarse) { ${rule(selector, { '--touch-step': `${this.target.step}rem` })} }`];
+        return [`@media (prefers-contrast: more) { ${rule(selector, { '--border-width': `${this.borderWidth * 2}px`, '--focus-ring': `${this.focusRing * 1.5}px` })} }`, `@media (pointer: coarse) { ${rule(selector, { '--touch-step': `${this.target.step}rem`, '--target-area': `${this.target.touch}rem` })} }`];
     }
 
     // --- [TABLES]
@@ -279,7 +288,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                 this.#row('variant', name, {
                     ...unpainted,
                     ...Record.fromEntries(Record.toEntries(channels).flatMap(([field, channel]) => Array.fromNullishOr(paint[field]).map((token) => [`--part-${channel}`, color(token)] as const))),
-                    ...((isGlass || paint.border !== undefined) && { '--part-border-width': edge === undefined ? 'var(--border-width)' : edges[edge] }),
+                    ...((isGlass || paint.border !== undefined) && { '--part-gap': '-1', '--part-border-width': edge === undefined ? 'var(--border-width)' : edges[edge] }),
                     ...(elevation !== undefined && { '--part-shadow': `var(--shadow-${elevation})` }),
                     ...(underline && { '--part-underline': 'underline' }),
                     ...(isGlass && { '--part-background': 'var(--glass-fill, var(--color-elevated))', '--part-border': 'var(--glass-hairline, var(--color-separator-strong))', '--part-backdrop': 'var(--glass-filter, none)' }),

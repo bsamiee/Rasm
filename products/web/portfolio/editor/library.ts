@@ -77,8 +77,8 @@ const Library = <Msg>(
                                         .attrs({ 'data-center': '', 'data-surface': 'panel' })
                                         .children(
                                             Asset.match(asset, {
-                                                pdf: () => Icon(h, { key: `library-${asset.id}`, props: { icon: FileText } }),
-                                                video: () => Icon(h, { key: `library-${asset.id}`, props: { icon: Film } }),
+                                                pdf: () => Icon(h, FileText),
+                                                video: () => Icon(h, Film),
                                                 image: (image) => PlacementFigure(h, { key: `lib-${image.id}`, props: { active: false, placement: Array.headNonEmpty(Placement.fromAsset(image)), presentation: 'thumbnail' } }),
                                             }),
                                         ),

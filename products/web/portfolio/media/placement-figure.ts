@@ -81,7 +81,7 @@ const PlacementFigure = Html.component({ name: 'PlacementFigure', props: Placeme
                         .attrs({ 'aria-label': `Expand ${Placement.title(viewed)}`, 'data-center': '' }),
                     props: { open, popupId },
                     onPress: PlacementFigureMessage.RequestedOpen(),
-                }).children(Icon(h, { key: 'expand', props: { icon: Expand } })),
+                }).children(Icon(h, Expand)),
                 OverlayDialog(h, {
                     key: 'viewer-dialog',
                     props: { open, id: popupId, presentation: 'fullscreen', ...(viewed.kind === 'pdf' ? { title: viewed.asset.name } : { title: Placement.title(viewed), description: 'Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move' }) },

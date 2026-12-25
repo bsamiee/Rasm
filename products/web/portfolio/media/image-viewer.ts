@@ -30,16 +30,13 @@ const ImageViewer = Html.component({ name: 'ImageViewer', props: Schema.Struct({
                                     .children(
                                         Button(h, { element: viewport.zoomOut(h.button.key('zoom-out').class('button', 'button-ghost')) })
                                             .attr('aria-label', viewport.labels.zoomOut)
-                                            .children(Icon(h, { key: 'zoom-out', props: { icon: Minus } })),
+                                            .children(Icon(h, Minus)),
                                         Button(h, { element: viewport.reset(h.button.key('fit').class('button', 'button-ghost')) }).children('Fit'),
                                         Button(h, { element: viewport.zoomIn(h.button.key('zoom-in').class('button', 'button-ghost')) })
                                             .attr('aria-label', viewport.labels.zoomIn)
-                                            .children(Icon(h, { key: 'zoom-in', props: { icon: Plus } })),
+                                            .children(Icon(h, Plus)),
                                     ),
-                                h.a
-                                    .class('quiet-link')
-                                    .attrs({ href: Asset.href(h.props.asset), rel: 'noreferrer', target: '_blank' })
-                                    .children('Original', Icon(h, { key: 'original', props: { icon: ArrowUpRight } })),
+                                h.a.class('quiet-link').attrs({ href: Asset.href(h.props.asset), rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight)),
                             ),
                         viewport.frame(h.div.class('viewer-stage').attr('data-center', '')).children(viewport.surface(h.div).children(h.slots.content)),
                     ),

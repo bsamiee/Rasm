@@ -91,7 +91,7 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
                                                   checkbox
                                                       .root(h.button.class('editor-checkbox').attr('data-row', ''))
                                                       .children(
-                                                          checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, { key: `page-${number}`, props: { icon: Check } })),
+                                                          checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, Check)),
                                                           h.span.class('caption').children(Asset.sheetLabel(placement.page, placement.asset), position === -1 ? undefined : h.span.class('meta', 'meta-line').children(`Order ${position + 1}`)),
                                                       ),
                                           }),

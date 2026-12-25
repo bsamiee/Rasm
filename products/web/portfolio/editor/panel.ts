@@ -551,7 +551,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                                                   `Add to ${title}`,
                                                                                   Button(h, { onPress: EditorMessage.OpenedEntry({ entry: entry.id, composition: null }) })
                                                                                       .class('button', 'button-ghost')
-                                                                                      .children(Icon(h, { key: 'back', props: { icon: ArrowLeft } }), 'Back to entry'),
+                                                                                      .children(Icon(h, ArrowLeft), 'Back to entry'),
                                                                               ),
                                                                               PlaceFile(h, {
                                                                                   key: `place-${entry.id}-${opened.asset ?? 'none'}`,
