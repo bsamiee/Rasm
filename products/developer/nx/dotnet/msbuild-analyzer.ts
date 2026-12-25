@@ -8,6 +8,7 @@ import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { spawn } from '@rasm/process/child/spawn';
+import { ExitError } from '@rasm/process/errors';
 import { Boolean, Cache, Config, Effect, FileSystem, Iterable, Option, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
@@ -53,7 +54,7 @@ const locate = Effect.fnUntraced(function* (workspaceRoot: string) {
         const publish = Effect.gen(function* () {
             const stage = yield* fs.makeTempDirectoryScoped({ directory: store });
             const output = join(stage, 'publish');
-            yield* run([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, ...options], { cwd, env: ENVIRONMENT });
+            yield* run([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, '-consoleLoggerParameters:ErrorsOnly;NoSummary', ...options], { cwd, env: ENVIRONMENT }).pipe(Effect.catchTag('ExitError', (failed) => ExitError.of({ ...failed, stderr: failed.stdout })));
             yield* fs.rename(output, directory);
         });
         yield* Runtime.hold(`${directory}.lock`).pipe(Effect.andThen(Effect.when(publish, absent)), Effect.when(absent));
