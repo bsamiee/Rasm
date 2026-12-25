@@ -39,16 +39,16 @@ const flat = (pixel: d.v2f, moved: d.v2f) => {
     const space = layout.$.domainValues;
     const from = pixel.sub(seat(space.center)).div(shorter()).sub(moved);
     const tilt = d.vec2f(std.radians(space.tilt.x), std.radians(space.tilt.y));
-    const across = d.vec3f(std.cos(tilt.y), 0, -std.sin(tilt.y));
-    const along = d.vec3f(-std.sin(tilt.x) * std.sin(tilt.y), std.cos(tilt.x), -std.sin(tilt.x) * std.cos(tilt.y));
-    const facing = std.cross(across, along);
-    const fall = facing.z - 2 * std.dot(facing.xy, from);
+    const xAxis = d.vec3f(std.cos(tilt.y), 0, -std.sin(tilt.y));
+    const yAxis = d.vec3f(-std.sin(tilt.x) * std.sin(tilt.y), std.cos(tilt.x), -std.sin(tilt.x) * std.cos(tilt.y));
+    const normal = std.cross(xAxis, yAxis);
+    const fall = normal.z - 2 * std.dot(normal.xy, from);
     const ray = d
         .vec3f(from, 0)
-        .mul(facing.z)
-        .add(d.vec3f(0, 0, -std.dot(facing.xy, from)))
+        .mul(normal.z)
+        .add(d.vec3f(0, 0, -std.dot(normal.xy, from)))
         .div(std.max(fall, 1e-4));
-    const level = d.vec2f(std.dot(ray, across), std.dot(ray, along));
+    const level = d.vec2f(std.dot(ray, xAxis), std.dot(ray, yAxis));
     const plane = level.add(space.bend.mul(level.y * level.y));
     const reach = std.log(std.max(std.length(plane), 1e-6));
     const wound = d.vec2f(ShaderInputs.bearing(plane) + space.twist * reach, reach);

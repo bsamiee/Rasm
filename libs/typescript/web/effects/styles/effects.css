@@ -10,9 +10,9 @@
 
 @property --scatter-bearing { inherits: false; initial-value: 0deg; syntax: '<angle>'; }
 
-@property --scatter-across { inherits: false; initial-value: 0; syntax: '<number>'; }
+@property --scatter-translate-x { inherits: false; initial-value: 0; syntax: '<number>'; }
 
-@property --scatter-down { inherits: false; initial-value: 0; syntax: '<number>'; }
+@property --scatter-translate-y { inherits: false; initial-value: 0; syntax: '<number>'; }
 
 @layer effects {
     :where(:has(> [data-effect])) { position: relative; isolation: isolate; }
@@ -80,8 +80,8 @@
         --scatter-far: calc(var(--scatter-radius, 0) + var(--scatter-travel, 0) * var(--scatter-coasted));
         --scatter-bearing: calc((var(--scatter-heading, 0) + var(--scatter-sweep, 0) * var(--scatter-age)) * 1deg);
         --scatter-fall: calc(var(--scatter-gravity, 0) * (var(--scatter-free) * var(--scatter-age) * var(--scatter-age) / 2 + (var(--scatter-age) - var(--scatter-coasted)) / (var(--scatter-drag, 0) + var(--scatter-free))));
-        --scatter-across: calc(var(--pointer-x, 0) * var(--pointer-presence, 1) * var(--scatter-pull, 0) + var(--scatter-far) * cos(var(--scatter-bearing)));
-        --scatter-down: calc(var(--pointer-y, 0) * var(--pointer-presence, 1) * var(--scatter-pull, 0) + var(--scatter-far) * sin(var(--scatter-bearing)) + var(--scatter-fall));
+        --scatter-translate-x: calc(var(--pointer-x, 0) * var(--pointer-presence, 1) * var(--scatter-pull, 0) + var(--scatter-far) * cos(var(--scatter-bearing)));
+        --scatter-translate-y: calc(var(--pointer-y, 0) * var(--pointer-presence, 1) * var(--scatter-pull, 0) + var(--scatter-far) * sin(var(--scatter-bearing)) + var(--scatter-fall));
         --scatter-hopped: calc(var(--scatter-hop, 0) * var(--scatter-past));
         --scatter-column: calc(var(--scatter-x, 0.5) + abs(sign(var(--scatter-hopped))) * (mod(var(--scatter-x, 0.5) + var(--scatter-hopped), 1) - var(--scatter-x, 0.5)));
         --scatter-left: calc(var(--scatter-column) * 100% - var(--scatter-size, 8) * 0.5px);
@@ -96,7 +96,7 @@
         );
         transform: rotateX(calc(var(--scatter-tumble, 0) * var(--scatter-age) * 1deg)) scale(calc((1 - var(--scatter-shrink, 0) * var(--scatter-age)) * (1 + var(--scatter-swell, 0) * sin(180deg * var(--scatter-age)))));
         rotate: calc((var(--scatter-rotation, 0) + var(--scatter-spin, 0) * var(--scatter-age) + var(--scatter-sway, 0) * sin(360deg * var(--scatter-age))) * 1deg);
-        translate: calc(var(--scatter-across) * 1px) calc(-50% + var(--scatter-down) * 1px);
+        translate: calc(var(--scatter-translate-x) * 1px) calc(-50% + var(--scatter-translate-y) * 1px);
 
         &:dir(rtl) { inset-inline: auto var(--scatter-left); }
     }

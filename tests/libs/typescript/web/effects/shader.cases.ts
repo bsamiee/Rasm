@@ -120,7 +120,7 @@ const ShaderCases = Case.make(Backdrop, {
     halfArrived: { props: { pictures: [], look: Shader.make({ program: Waves, ramp: pair, fallback, params: { frequency: 4 }, toneMap: { size: 8, gap: 0.2, front: 0.5, frontScatter: 0.2, frontLight: 0.8 } }) }, layer },
     funnel: { props: { pictures: [], look: Shader.make({ program: Lattice, ramp: clear, fallback, params: { tiles: 0, lines: 0.06, velocity: [0, -0.4] }, domain: { polar: 1, scale: 16, twist: 0.2 } }) }, layer },
     screenOverPicture: { props: { pictures: [scene], look: Shader.make({ program: Picture, fallback, over: [Shader.layer({ program: Lattice, ramp: clear, params: { tiles: 0, lines: 0.04 }, domain: { pitch: 24, scale: 1 } })] }) }, layer },
-    dissolvedHalfway: { props: { pictures: [drawing, scene], look: Shader.make({ program: Dissolve, ramp: [[{ color: 'accent-fill' }]], fallback, params: { progress: 0.5, along: [1, 0], scatter: 0.3 } }) }, layer },
+    dissolvedHalfway: { props: { pictures: [drawing, scene], look: Shader.make({ program: Dissolve, ramp: [[{ color: 'accent-fill' }]], fallback, params: { progress: 0.5, direction: [1, 0], scatter: 0.3 } }) }, layer },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

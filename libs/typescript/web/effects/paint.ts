@@ -35,7 +35,7 @@ const place = ({ x, y }: typeof Point.Type): string => `${Quantity.toPercentage(
 
 const easeStops = (from: Stop, to: Stop, interpolation: string): readonly string[] => {
     const steps = Math.ceil((Math.PI * Math.sqrt(LEVELS)) / 4);
-    return Array.makeBy(steps - 1, (step) => `color-mix(in ${interpolation}, ${Stop.toCss(from)}, ${Stop.toCss(to)} ${100 * Quantity.curves.smooth.at((step + 1) / steps)}%)`);
+    return Array.makeBy(steps - 1, (step) => `color-mix(in ${interpolation}, ${Stop.toCss(from)}, ${Stop.toCss(to)} ${100 * Quantity.curves.smooth.evaluate((step + 1) / steps)}%)`);
 };
 
 const gradient = (kind: 'linear' | 'radial' | 'conic', geometry: string, { stops, tile, repeat = false, eased = false, interpolation = 'oklab' }: Schema.Struct.Type<typeof Stops>): string => {

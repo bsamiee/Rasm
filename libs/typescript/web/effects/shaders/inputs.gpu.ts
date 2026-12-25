@@ -16,10 +16,10 @@ const frame = <const Name extends string>(name: Name) => {
     return tgpu.accessor(d.texture2d(d.f32), () => textureLayout.$[name]);
 };
 
-const drawn = <const Name extends string>(name: Name) => {
+const frameSampler = <const Name extends string>(name: Name) => {
     const image = frame(name);
     return {
-        at: (uv: d.v2f, level: number) => {
+        sampleLevel: (uv: d.v2f, level: number) => {
             'use gpu';
             return std.textureSampleLevel(image.$, layout.$.linear, uv, d.f32(level));
         },
@@ -27,7 +27,7 @@ const drawn = <const Name extends string>(name: Name) => {
             'use gpu';
             return d.vec2f(std.textureDimensions(image.$));
         },
-        smooth: (uv: d.v2f, level: number) => {
+        sampleBicubic: (uv: d.v2f, level: number) => {
             'use gpu';
             const size = d.vec2f(std.textureDimensions(image.$, d.i32(level)));
             const seat = uv.mul(size).sub(0.5);
@@ -58,9 +58,9 @@ const drawn = <const Name extends string>(name: Name) => {
 
 const picture = <const Name extends string>(name: Name) => {
     const image = frame(`${name}Frame`);
-    const placed = `${name}Place` as const;
-    const placeLayout = tgpu.bindGroupLayout(Record.singleton(placed, { uniform: d.vec4f }));
-    const place = tgpu.accessor(d.vec4f, () => placeLayout.$[placed]);
+    const placeName = `${name}Place` as const;
+    const placeLayout = tgpu.bindGroupLayout(Record.singleton(placeName, { uniform: d.vec4f }));
+    const place = tgpu.accessor(d.vec4f, () => placeLayout.$[placeName]);
     return (uv: d.v2f, level: number) => {
         'use gpu';
         const seat = place.$;
@@ -164,11 +164,11 @@ const ShaderInputs = {
         'use gpu';
         return std.textureLoad(layout.$.pressRows, d.vec2i(1, d.i32(index)), 0).x;
     },
-    influence: drawn('influenceFrame'),
-    previous: drawn('previousFrame'),
-    drawing: drawn('drawingFrame'),
+    influence: frameSampler('influenceFrame'),
+    previous: frameSampler('previousFrame'),
+    drawing: frameSampler('drawingFrame'),
     source: picture('source'),
-    passes: [drawn('passFrame0'), drawn('passFrame1'), drawn('passFrame2'), drawn('passFrame3'), drawn('passFrame4'), drawn('passFrame5'), drawn('passFrame6'), drawn('passFrame7')],
+    passes: [frameSampler('passFrame0'), frameSampler('passFrame1'), frameSampler('passFrame2'), frameSampler('passFrame3'), frameSampler('passFrame4'), frameSampler('passFrame5'), frameSampler('passFrame6'), frameSampler('passFrame7')],
     pictures: [picture('picture0'), picture('picture1'), picture('picture2'), picture('picture3')],
 } as const;
 

@@ -5,9 +5,9 @@ import { Number, Schema, Struct } from 'effect';
 const RANGES: Readonly<Record<string, readonly [number, number]>> = { '--pointer-x': [-1, 1], '--pointer-y': [-1, 1] };
 
 const CURVES = {
-    linear: { css: (share: string) => share, at: (share: number) => share },
-    smooth: { css: (share: string) => `((1 - cos(180deg * ${share})) / 2)`, at: (share: number) => (1 - Math.cos(Math.PI * share)) / 2 },
-    bell: { css: (share: string) => `sin(180deg * ${share})`, at: (share: number) => Math.sin(Math.PI * share) },
+    linear: { css: (share: string) => share, evaluate: (share: number) => share },
+    smooth: { css: (share: string) => `((1 - cos(180deg * ${share})) / 2)`, evaluate: (share: number) => (1 - Math.cos(Math.PI * share)) / 2 },
+    bell: { css: (share: string) => `sin(180deg * ${share})`, evaluate: (share: number) => Math.sin(Math.PI * share) },
 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ class Signal extends Schema.Opaque<Signal>()(
     static read(signal: Signal, style: CSSStyleDeclaration): number {
         const { property, start, length, isClamped, shape } = resolveSignal(signal);
         const share = ((globalThis.Number.parseFloat(style.getPropertyValue(property)) || 0) - start) / length;
-        return signal.from + (signal.to - signal.from) * shape.at(isClamped ? Number.clamp(share, { minimum: 0, maximum: 1 }) : share);
+        return signal.from + (signal.to - signal.from) * shape.evaluate(isClamped ? Number.clamp(share, { minimum: 0, maximum: 1 }) : share);
     }
 }
 

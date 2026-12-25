@@ -12,7 +12,7 @@ type Draw<Params extends Values, Result> = (p: d.v2f, params: d.InferGPU<ReturnT
 interface Pass<Params extends Values> {
     readonly draw: Draw<Params, d.v4f>;
     readonly scale?: number;
-    readonly across?: number;
+    readonly resolution?: number;
     readonly steps?: number | 'halving';
     readonly rate?: number;
     readonly initial?: readonly [number, number, number, number];
@@ -31,21 +31,21 @@ interface Setup<Params extends Values, Each extends Values> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const still = (pixel: d.v2f) => {
+const copyPixel = (pixel: d.v2f) => {
     'use gpu';
     return d.vec2f(pixel);
 };
 
-const influenced = (pixel: d.v2f) => {
+const applyInfluence = (pixel: d.v2f) => {
     'use gpu';
-    const influence = ShaderInputs.influence.smooth(ShaderInputs.uv(d.vec2f()), 0);
+    const influence = ShaderInputs.influence.sampleBicubic(ShaderInputs.uv(d.vec2f()), 0);
     const place = Domain.place(pixel, influence.xy);
     ShaderInputs.light.$ = place.z * (1 + influence.z);
     ShaderInputs.lift.$ = place.z * influence.w;
     return place.xy;
 };
 
-const define = <Params extends Values, Each extends Values>({ params, moves = null, settles = 0, domain = {}, record, passes = [], quality = 1 }: Setup<Params, Each>, place: typeof still, colored: boolean) => {
+const define = <Params extends Values, Each extends Values>({ params, moves = null, settles = 0, domain = {}, record, passes = [], quality = 1 }: Setup<Params, Each>, place: typeof copyPixel, colored: boolean) => {
     const struct = Stage.uniforms(params);
     const layout = tgpu.bindGroupLayout({ paramValues: { uniform: struct }, beforeValues: { uniform: struct } });
     const print = (draw: Draw<Params, d.v4f>): string => {
@@ -56,19 +56,28 @@ const define = <Params extends Values, Each extends Values>({ params, moves = nu
         });
         return Stage.fragment(main);
     };
-    return { params, moves, settles, domain: { ...Domain.params, ...domain }, record: { ...record }, quality, colored, passes: passes.map(({ draw, scale = 1, across = 0, steps = 1, rate = 0, initial = [0, 0, 0, 0], hasMipmaps = false }) => ({ fragment: print(draw), scale, across, steps, rate, initial, hasMipmaps })) };
+    return {
+        params,
+        moves,
+        settles,
+        domain: { ...Domain.params, ...domain },
+        record: { ...record },
+        quality,
+        colored,
+        passes: passes.map(({ draw, scale = 1, resolution = 0, steps = 1, rate = 0, initial = [0, 0, 0, 0], hasMipmaps = false }) => ({ fragment: print(draw), scale, resolution, steps, rate, initial, hasMipmaps })),
+    };
 };
 
 const Program = {
-    plain: <const Params extends Values>(params: Params, passes: readonly Pass<Params>[]) => define<Params, Readonly<Record<never, number>>>({ params, passes, moves: [] }, still, true),
+    plain: <const Params extends Values>(params: Params, passes: readonly Pass<Params>[]) => define<Params, Readonly<Record<never, number>>>({ params, passes, moves: [] }, copyPixel, true),
     field: <const Params extends Values, const Each extends Values = Readonly<Record<never, number>>>({
         draw,
         initial = [0, 0],
         rate,
-        across,
+        resolution,
         passes = [],
         ...setup
-    }: Setup<Params, Each> & { readonly draw: Draw<Params, d.v2f>; readonly initial?: readonly [number, number]; readonly rate?: number; readonly across?: number }) =>
+    }: Setup<Params, Each> & { readonly draw: Draw<Params, d.v2f>; readonly initial?: readonly [number, number]; readonly rate?: number; readonly resolution?: number }) =>
         define(
             {
                 ...setup,
@@ -77,7 +86,7 @@ const Program = {
                     {
                         initial: [...initial, 0, 0],
                         ...(rate !== undefined && { rate }),
-                        ...(across !== undefined && { across }),
+                        ...(resolution !== undefined && { resolution }),
                         draw: (p, params, before) => {
                             'use gpu';
                             const value = draw(p, params, before);
@@ -88,7 +97,7 @@ const Program = {
                     },
                 ],
             },
-            influenced,
+            applyInfluence,
             false,
         ),
     color: <const Params extends Values, const Each extends Values = Readonly<Record<never, number>>>({ draw, passes = [], ...setup }: Setup<Params, Each> & { readonly draw: Draw<Params, d.v4f> }) =>
@@ -105,7 +114,7 @@ const Program = {
                     },
                 ],
             },
-            influenced,
+            applyInfluence,
             true,
         ),
 };

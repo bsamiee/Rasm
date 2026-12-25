@@ -17,10 +17,10 @@ const Ridges = Program.field({
             const index = d.f32(ridge);
             const nearness = (index + 1) / params.count;
             const crest = params.horizon - index * params.spacing + params.amplitude * (Random.fractalNoise(d.vec3f((p.x + ShaderInputs.time() * params.drift * (index + 1)) * params.frequency, index * 9.7, 0), params.octaves, 0.5, 2, params.crease) - 0.5);
-            const under = crest - p.y;
-            const inside = std.smoothstep(-edge, edge, under);
-            light = std.mix(light, params.haze * (1 - nearness) + params.rim * std.exp(-std.max(under, 0) / std.max(params.sheen, 1e-4)), inside);
-            tint = std.mix(tint, nearness, inside);
+            const depth = crest - p.y;
+            const coverage = std.smoothstep(-edge, edge, depth);
+            light = std.mix(light, params.haze * (1 - nearness) + params.rim * std.exp(-std.max(depth, 0) / std.max(params.sheen, 1e-4)), coverage);
+            tint = std.mix(tint, nearness, coverage);
         }
         return d.vec2f(light, tint);
     },

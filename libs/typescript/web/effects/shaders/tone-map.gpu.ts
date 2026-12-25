@@ -35,7 +35,7 @@ const PARAMS = {
     gloss: 40,
     front: 1,
     frontFrom: [0.5, 0.5],
-    frontAlong: [0, 0],
+    frontDirection: [0, 0],
     frontWidth: 0.2,
     frontScatter: 0,
     frontTrail: 0,
@@ -107,7 +107,7 @@ const glow = (uv: d.v2f) => {
     let sum = d.vec4f();
     let octaves = d.f32(0);
     for (let level = d.i32(first); level <= d.i32(last); level += 1) {
-        const light = ShaderInputs.drawing.smooth(uv, level);
+        const light = ShaderInputs.drawing.sampleBicubic(uv, level);
         const bright = std.select(light.w, ShaderInputs.luminance(light.rgb), layout.$.layerValues.colored > 0.5);
         const share = std.saturate(1 + d.f32(level) - first);
         sum = sum.add(light.mul((share * std.max(bright - layout.$.toneValues.haloFrom, 0)) / std.max(bright, 1e-4)));
@@ -118,7 +118,7 @@ const glow = (uv: d.v2f) => {
 
 const height = (uv: d.v2f) => {
     'use gpu';
-    const texel = ShaderInputs.drawing.smooth(uv, 0);
+    const texel = ShaderInputs.drawing.sampleBicubic(uv, 0);
     return std.select(texel.x, ShaderInputs.luminance(texel.rgb), layout.$.layerValues.colored > 0.5);
 };
 
@@ -148,7 +148,7 @@ const curve = (tone: d.v3f) => {
     return std.min(toed, d.vec3f(look.knee)).add(excess.div(excess.div(std.max(1 - look.knee, 1e-4)).add(1)));
 };
 
-const screened = (tone: d.v3f, cut: number) => {
+const applyScreen = (tone: d.v3f, cut: number) => {
     'use gpu';
     const look = layout.$.toneValues;
     const steps = look.levels - 1;
@@ -158,7 +158,7 @@ const screened = (tone: d.v3f, cut: number) => {
     return std.min(std.floor(tone.mul(steps)).add(over).div(steps), d.vec3f(1));
 };
 
-const toned = (pixel: d.v2f) => {
+const mapTone = (pixel: d.v2f) => {
     'use gpu';
     const look = layout.$.toneValues;
     const layer = layout.$.layerValues;
@@ -169,10 +169,10 @@ const toned = (pixel: d.v2f) => {
     const site = std.floor(grid);
     const local = std.fract(grid).sub(0.5);
     const texels = ShaderInputs.drawing.size();
-    const fitted = std.length(texels.sub(std.ceil(extent.div(cell)))) < 0.5 && look.angle === 0;
-    const middle = std.select(ShaderInputs.rotate(site.add(0.5).mul(cell), -look.angle).div(extent), site.add(0.5).div(texels), fitted);
+    const isCellAligned = std.length(texels.sub(std.ceil(extent.div(cell)))) < 0.5 && look.angle === 0;
+    const middle = std.select(ShaderInputs.rotate(site.add(0.5).mul(cell), -look.angle).div(extent), site.add(0.5).div(texels), isCellAligned);
     const share = d.vec2f(middle.x, 1 - middle.y);
-    const value = std.select(ShaderInputs.drawing.at(middle, 0), ShaderInputs.drawing.smooth(middle, 0), texels.x < extent.x && cell.x === 1);
+    const value = std.select(ShaderInputs.drawing.sampleLevel(middle, 0), ShaderInputs.drawing.sampleBicubic(middle, 0), texels.x < extent.x && cell.x === 1);
     const colored = layer.colored > 0.5;
     const own = colored && look.gradientMap < 0.5;
 
@@ -191,11 +191,11 @@ const toned = (pixel: d.v2f) => {
         tone = tone.mul(lit.x).add(lit.y * alpha);
     }
     tone = tone.mul(look.gain).add(look.bias);
-    let shown = d.f32(1);
+    let frontCoverage = d.f32(1);
     if (look.front < 1) {
-        const order = Front.order(share, look.frontFrom, look.frontAlong, Random.hash(d.vec3f(site, 7)).x, look.frontScatter);
-        shown = std.mix(1, Front.crossed(order, look.front, look.frontWidth), look.frontHides);
-        tone = tone.mul(shown).add(look.frontLight * Front.crest(order, look.front, look.frontWidth, look.frontTrail) * alpha);
+        const order = Front.order(share, look.frontFrom, look.frontDirection, Random.hash(d.vec3f(site, 7)).x, look.frontScatter);
+        frontCoverage = std.mix(1, Front.coverage(order, look.front, look.frontWidth), look.frontHides);
+        tone = tone.mul(frontCoverage).add(look.frontLight * Front.crest(order, look.front, look.frontWidth, look.frontTrail) * alpha);
     }
     const body = std.select(1, std.max(alpha, 1e-4), own);
     const kneeColor = curve(tone);
@@ -205,7 +205,7 @@ const toned = (pixel: d.v2f) => {
     let level = d.vec3f(grained);
     let inked = d.vec3f(grained);
     if (look.screen > 0.5) {
-        level = screened(grained, threshold(pixel, site, local));
+        level = applyScreen(grained, threshold(pixel, site, local));
         inked = std.mix(level, grained.mul(std.step(d.vec3f(1e-4), level)), look.ink);
     }
     let cover = d.f32(1);
@@ -219,16 +219,16 @@ const toned = (pixel: d.v2f) => {
 
     const row = tint + look.tintShift + std.dot(share.sub(0.5), look.tintAcross);
     const whole = std.select(ShaderInputs.rampColor(std.mix(inked.x, 1, look.swell * std.step(1e-4, level.x)), row).mul(alpha), d.vec4f(std.min(inked, d.vec3f(alpha)), alpha), own);
-    const drawn = whole.mul(cover * look.opacity * std.select(1, shown, own));
-    const covered = drawn.add(ShaderInputs.encoded(ShaderInputs.source(ShaderInputs.uv(d.vec2f()), 0)).mul(layer.over * (1 - drawn.a)));
+    const layerColor = whole.mul(cover * look.opacity * std.select(1, frontCoverage, own));
+    const compositeColor = layerColor.add(ShaderInputs.encoded(ShaderInputs.source(ShaderInputs.uv(d.vec2f()), 0)).mul(layer.over * (1 - layerColor.a)));
     const noise = (Random.hash(d.vec3f(std.floor(pixel), 11)).x - 0.5) * 0.7 * std.step(look.screen, 0.5);
-    return std.select(d.vec4f(std.clamp(covered.rgb.add(noise / 255), d.vec3f(), d.vec3f(covered.a)), covered.a), ShaderInputs.linear(covered), layer.beneath > 0.5);
+    return std.select(d.vec4f(std.clamp(compositeColor.rgb.add(noise / 255), d.vec3f(), d.vec3f(compositeColor.a)), compositeColor.a), ShaderInputs.linear(compositeColor), layer.beneath > 0.5);
 };
 
 const main: TgpuFragmentFn = tgpu.fragmentFn({ in: { pixel: d.builtin.position }, out: d.vec4f })(({ pixel }) => {
     'use gpu';
     ShaderInputs.position.$ = d.vec2f(pixel.xy);
-    return toned(pixel.xy);
+    return mapTone(pixel.xy);
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

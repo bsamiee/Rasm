@@ -8,7 +8,7 @@ import { Program } from '#/shaders/program.gpu';
 
 const Ripples = Program.field({
     params: { position: [0.5, 0.5], radius: 0.04, force: 0, speed: 0.5, damping: 1.2 },
-    across: 128,
+    resolution: 128,
     rate: 120,
     settles: 6,
     initial: [0.5, 0.5],
@@ -16,8 +16,8 @@ const Ripples = Program.field({
         'use gpu';
         const uv = ShaderInputs.uv(d.vec2f());
         const texel = d.vec2f(1).div(ShaderInputs.extent());
-        const still = ShaderInputs.previous.at(uv, 0).xy.mul(2).sub(1);
-        const around = ShaderInputs.previous.at(uv.add(d.vec2f(texel.x, 0)), 0).x + ShaderInputs.previous.at(uv.sub(d.vec2f(texel.x, 0)), 0).x + ShaderInputs.previous.at(uv.add(d.vec2f(0, texel.y)), 0).x + ShaderInputs.previous.at(uv.sub(d.vec2f(0, texel.y)), 0).x;
+        const still = ShaderInputs.previous.sampleLevel(uv, 0).xy.mul(2).sub(1);
+        const around = ShaderInputs.previous.sampleLevel(uv.add(d.vec2f(texel.x, 0)), 0).x + ShaderInputs.previous.sampleLevel(uv.sub(d.vec2f(texel.x, 0)), 0).x + ShaderInputs.previous.sampleLevel(uv.add(d.vec2f(0, texel.y)), 0).x + ShaderInputs.previous.sampleLevel(uv.sub(d.vec2f(0, texel.y)), 0).x;
         const p = ShaderInputs.position.$.div(Domain.shorter());
         const from = Domain.seat(before.position).div(Domain.shorter());
         const to = Domain.seat(params.position).div(Domain.shorter());
