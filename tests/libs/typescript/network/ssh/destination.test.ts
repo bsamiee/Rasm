@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { SshKey } from '@rasm/ssh/key';
@@ -91,7 +91,7 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
         'resolves %s to the host, user, and port the OpenSSH client resolves it to',
         Effect.fnUntraced(function* (target) {
             const ssh = yield* SshClient.make(yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped({ directory: '/tmp' })));
-            const { stdout } = yield* run(['ssh', '-G', target]);
+            const { stdout } = yield* runProcess(['ssh', '-G', target]);
             const resolved = yield* Effect.flatMap(ssh.connect(target), ({ configuration }) => configuration);
             const stated = Array.filter(stdout.split('\n'), (line) => /^(?:hostname|port|user) /v.test(line));
             assert.deepStrictEqual(
@@ -129,7 +129,7 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
                 { name: 'second.hop', host: '203.0.113.9', user: 'skipper', identity: { _tag: 'Agent', socket: '/run/second.sock' }, trust: base.trust },
             ] as const;
             const { connection, resolved } = yield* connected({ route: { _tag: 'Jump', hops } });
-            const read = (name: string) => Effect.map(run(['ssh', ...connection.args, '-G', name]), ({ stdout }) => stdout.split('\n'));
+            const read = (name: string) => Effect.map(runProcess(['ssh', ...connection.args, '-G', name]), ({ stdout }) => stdout.split('\n'));
             const missing = [Array.difference(['hostname 198.51.100.4', 'port 2201', 'user hopper', 'identityfile /keys/first'], yield* read(hops[0].name)), Array.difference(['hostname 203.0.113.9', 'port 22', 'user skipper', 'identityagent /run/second.sock'], yield* read(hops[1].name))];
             assert.deepStrictEqual([resolved['proxyjump'], missing], [['first.hop,second.hop'], [[], []]]);
         }),

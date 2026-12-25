@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
 import process from 'node:process';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Cache, Cause, Context, Duration, Effect, Exit, FileSystem, Layer, Match, Option, Path, Predicate, Record, Redacted, Result, Schema } from 'effect';
 import { Host } from 'effect/net';
 import { ChildProcessSpawner, CommandLine } from 'effect/process';
@@ -66,13 +66,12 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
             );
 
             const candidates = Array.append(
-                (route._tag === 'Direct' ? route.preferred : []).map(({ host, port, timeout }) => ({ within: timeout, args: ['-o', `HostName=${Host.formatHost(host)}`, ...Option.match(port, { onNone: () => [], onSome: (value) => ['-o', `Port=${value}`] }), '-o', `ConnectTimeout=${Duration.toSeconds(timeout)}`] })),
-                { within: Option.getOrUndefined(destination.timeout), args: Array.empty<string>() },
+                (route._tag === 'Direct' ? route.preferred : []).map(({ host, port, timeout }) => ({ timeout, args: ['-o', `HostName=${Host.formatHost(host)}`, ...Option.match(port, { onNone: () => [], onSome: (value) => ['-o', `Port=${value}`] }), '-o', `ConnectTimeout=${Duration.toSeconds(timeout)}`] })),
+                { timeout: Option.getOrUndefined(destination.timeout), args: Array.empty<string>() },
             );
-            const unreachable = SshError.from({ _tag: 'Unreachable' }, name);
-            const establish = Effect.firstSuccessOf(candidates.map(({ within, args }) => run(['ssh', '-F', config, ...args, '--', name, 'exit'], { within, env: { SHELL: undefined }, detached: false }))).pipe(
+            const establish = Effect.firstSuccessOf(candidates.map(({ timeout, args }) => runProcess(['ssh', '-F', config, ...args, '--', name, 'exit'], { timeout, env: { SHELL: undefined }, detached: false }))).pipe(
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Effect.catchTags({ ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr.trim() }, name, exit), TimeoutError: unreachable, PlatformError: unreachable }),
+                Effect.catchTags({ ProcessError: (ended) => SshError.of({ _tag: 'Unreachable', output: ended.stderr.trim() }, name, ended), PlatformError: SshError.from({ _tag: 'Unreachable' }, name) }),
                 Effect.asVoid,
             );
             return new SshConnection({ name, control, args: ['-F', config], shell: destination.shell, refusedEnv: destination.refusedEnv, timeout: Option.getOrElse(destination.timeout, () => Duration.infinity), establish });

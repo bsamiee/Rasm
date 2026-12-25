@@ -1,6 +1,6 @@
 import type { SshReader } from '@peculiar/ssh';
-import { Signal } from '@rasm/process/posix/signal';
-import { Array, type Cause, Deferred, type Duration, Effect, Function, Number, Option, Queue, Ref, Result, Semaphore, Stream, String, SynchronizedRef, TxRef } from 'effect';
+import { Signal } from '@rasm/process/signal';
+import { Array, type Cause, Deferred, type Duration, Effect, Function, Number, Option, Queue, Ref, Result, Schema, Semaphore, Stream, String, SynchronizedRef, TxRef } from 'effect';
 import { type ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { Socket } from 'effect/socket';
 import { SshError } from '#/errors';
@@ -26,6 +26,7 @@ interface Link {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeSignal = Schema.decodeOption(Signal);
 const encode = (type: number, ...body: Fields) => Wire.pack([[{ raw: Uint8Array.of(0, type) }, ...body]]);
 
 const receive = <A, E>(wire: Link['wire'], frame: Uint8Array, handlers: Readonly<Record<number, (reader: SshReader) => Effect.Effect<A, E>>>) =>
@@ -95,7 +96,7 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
         Stream.tap(Stream.fromQueue(output), ({ length }) => Ref.modify(unread, (held) => (held + length < INITIAL_WINDOW_SIZE / 2 ? [0, held + length] : [held + length, 0])).pipe(Effect.flatMap((due) => (due > 0 ? Effect.ignore(emit(encode(MESSAGE.windowAdjust, peer.senderChannel, due))) : Effect.void))));
     const notices: Readonly<Record<string, (reader: SshReader) => Effect.Effect<unknown>>> = {
         'exit-status': (reader) => Deferred.succeed(status, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(reader.readUint32()) }),
-        'exit-signal': (reader) => Deferred.succeed(status, { _tag: 'Signaled', signal: Option.getOrElse(Signal.parse(Array.headNonEmpty(String.split(reader.readString(), '@'))), (): ChildProcess.Signal => 'SIGTERM') }),
+        'exit-signal': (reader) => Deferred.succeed(status, { _tag: 'Signaled', signal: Option.getOrElse(decodeSignal(Array.headNonEmpty(String.split(reader.readString(), '@'))), (): ChildProcess.Signal => 'SIGTERM') }),
     };
     const handlers: Readonly<Record<number, (reader: SshReader) => Effect.Effect<unknown, SshError>>> = {
         [MESSAGE.windowAdjust]: (reader) => {

@@ -7,9 +7,9 @@ import { make } from '@effect/platform-node/NodeSocketServer';
 import { fromReadable } from '@effect/platform-node/NodeStream';
 import { ATTR_NETWORK_TRANSPORT, ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import type { SshReader } from '@peculiar/ssh';
-import { run } from '@rasm/process/child/run';
-import { Signal } from '@rasm/process/posix/signal';
-import { Array, Cause, Context, Data, Deferred, type Duration, Effect, Exit, FileSystem, flow, Layer, Match, Option, PlatformError, Predicate, Record, Redacted, Result, Schema, Scope, Semaphore, Sink, Stream, String } from 'effect';
+import { runProcess } from '@rasm/process/run';
+import { Signal } from '@rasm/process/signal';
+import { Array, Cause, Context, Data, Deferred, type Duration, Effect, Exit, FileSystem, flow, Layer, Match, Option, PlatformError, Predicate, Record, Redacted, Result, Schema, Scope, Semaphore, Sink, Stream } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
@@ -171,10 +171,10 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
     });
 
     readonly configuration = Effect.fromResult(this.#client({ args: ['-G'] })).pipe(
-        Effect.flatMap((command) => run(command)),
-        Effect.map(({ stdout }) =>
+        Effect.flatMap((command) => runProcess(command)),
+        Effect.map(({ lines }) =>
             Record.map(
-                Array.groupBy(String.split(stdout.trimEnd(), '\n'), (line) => line.slice(0, line.indexOf(' '))),
+                Array.groupBy(lines, (line) => line.slice(0, line.indexOf(' '))),
                 Array.map((line) => line.slice(line.indexOf(' ') + 1)),
             ),
         ),
@@ -220,7 +220,7 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
 
             const at = (method: string) => Effect.mapError((error: SshError) => error.toPlatformError({ module: 'ChildProcessSpawner', method }));
             const running = Effect.sync(() => !Deferred.isDoneUnsafe(channel.status));
-            const signal = (name: ChildProcess.Signal) => channel.request('signal', Signal.shortName(name)).pipe(Effect.when(running), Effect.asVoid);
+            const signal = (name: ChildProcess.Signal) => channel.request('signal', encodeSignal(name)).pipe(Effect.when(running), Effect.asVoid);
             const kill = ({ killSignal = 'SIGTERM', forceKillAfter }: ChildProcess.KillOptions = {}) =>
                 signal(killSignal).pipe(Effect.andThen(forceKillAfter === undefined || killSignal === 'SIGKILL' ? Effect.void : channel.status.pipe(Deferred.await, Effect.exit, Effect.timeoutOrElse({ duration: forceKillAfter, orElse: () => signal('SIGKILL') }), Effect.asVoid)));
             yield* Effect.addFinalizer(() => Effect.ignore(kill(ending)));
@@ -275,10 +275,10 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
 
     readonly spawner = ChildProcessSpawner.make((command) => Effect.catchTag(this.session(command), 'SshError', (error) => Effect.fail(error.toPlatformError({ module: 'ChildProcessSpawner', method: 'spawn' }))));
 
-    readonly run = (...input: Parameters<typeof run>) =>
-        run(...input).pipe(
+    readonly run = <E = never, R = never>(...input: Parameters<typeof runProcess<E, R>>) =>
+        runProcess<E, R>(...input).pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, this.spawner),
-            Effect.catchTag('PlatformError', (error) => Effect.fail(Schema.is(SshError)(error.cause) ? error.cause : error)),
+            Effect.mapError((error) => (error instanceof PlatformError.PlatformError && isSshError(error.cause) ? error.cause : error)),
         );
 
     readonly sftp = Effect.withSpan(
@@ -380,6 +380,8 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encoder = new TextEncoder();
+const encodeSignal = Schema.encodeSync(Signal);
+const isSshError = Schema.is(SshError);
 const toBytes = (chunk: Uint8Array | string) => (Predicate.isString(chunk) ? encoder.encode(chunk) : chunk);
 const endpoint = (address: Host.HostPort | NetAddress.UnixPathAddress): Fields => (Host.isHostPort(address) ? [Host.formatHost(address.host), address.port] : [address.path, STREAMLOCAL]);
 const dimensions = ({ cols = 80, rows = 24, widthPx = 0, heightPx = 0 }: TerminalSize) => [cols, rows, widthPx, heightPx];

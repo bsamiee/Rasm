@@ -1,4 +1,5 @@
 import { ReasonError } from '@rasm/errors/reason';
+import { ProcessError } from '@rasm/process/errors';
 import { Cause, PlatformError, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -30,7 +31,7 @@ class SshError extends ReasonError.tagged<SshError>()(
     { severity: { Unreachable: 'Warn', Disconnected: 'Warn', Protocol: 'Warn', Refused: 'Info', Sftp: 'Info' } },
 ) {
     toPlatformError(target: Pick<Parameters<typeof PlatformError.systemError>[0], 'module' | 'method' | 'pathOrDescriptor'>) {
-        const lost = (tag: PlatformError.SystemErrorTag) => (Cause.isTimeoutError(this.cause) ? 'TimedOut' : tag);
+        const lost = (tag: PlatformError.SystemErrorTag) => (Cause.isTimeoutError(this.cause) || (isProcessError(this.cause) && this.cause.reason._tag === 'TimedOut') ? 'TimedOut' : tag);
         const _tag = SshError.fields.reason.match(this.reason, {
             Unreachable: () => lost('Unknown'),
             Disconnected: () => lost('UnexpectedEof'),
@@ -41,6 +42,10 @@ class SshError extends ReasonError.tagged<SshError>()(
         return PlatformError.systemError({ ...target, _tag, description: this.message, cause: this });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isProcessError = Schema.is(ProcessError);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

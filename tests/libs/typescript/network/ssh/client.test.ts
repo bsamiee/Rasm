@@ -1,12 +1,14 @@
 import process from 'node:process';
+import { makeNet } from '@effect/platform-node/NodeSocket';
 import { make } from '@effect/platform-node/NodeSocketServer';
 import { assert } from '@effect/vitest';
 import { SshCertificate } from '@rasm/ssh/certificate';
 import { SshClient } from '@rasm/ssh/client';
 import { SshKey } from '@rasm/ssh/key';
-import { Array, DateTime, Duration, Effect, Exit, Fiber, FileSystem, Option, Path, Predicate, Redacted, Schedule, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, DateTime, Duration, Effect, Exit, Fiber, FileSystem, Option, Path, Predicate, Redacted, Ref, Schedule, Schema, Scope, Stream, Struct } from 'effect';
 import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { Socket } from 'effect/socket';
 import { SecondClientRequest } from '#/second-client';
 import { Sshd } from '#/sshd';
 
@@ -297,6 +299,20 @@ Sshd.describe('SshClient', (it) => {
             const keys = yield* SshKey.scan(sshd.served.dial.host, { port: sshd.served.dial.port, types: ['ed25519'], timeout: handshake });
             const { run } = yield* sshd.client('scanned', { trust: { _tag: 'HostKeys', keys } });
             assert.deepStrictEqual([keys.map(String), yield* run(listener)], [[sshd.trusted], `${sshd.served.inside}\n`]);
+        }),
+    );
+
+    it.effect(
+        'answers the key a host gives for one type where it never answers for another',
+        Effect.fnUntraced(function* () {
+            const [sshd, hangs] = yield* Effect.all([Sshd, Ref.make(true)]);
+            const server = yield* make({ host: '127.0.0.1', port: 0 });
+            const { port } = yield* Effect.fromOption(Option.liftPredicate(server.address, NetAddress.isInetAddress));
+            const carry = (from: Socket.Socket, to: Socket.Socket) => Effect.flatMap(to.writer, (writer) => Stream.runForEach(Socket.toStream(from), writer.write));
+            const answer = (inbound: Socket.Socket) => Effect.flatMap(makeNet(sshd.served.dial), (host) => Effect.raceFirst(carry(inbound, host), carry(host, inbound)));
+            yield* server.run((inbound) => Effect.flatMap(Ref.getAndSet(hangs, false), (first) => (first ? Effect.never : answer(inbound))).pipe(Effect.scoped, Effect.ignore)).pipe(Effect.forkScoped);
+            const keys = yield* SshKey.scan('127.0.0.1', { port, types: ['rsa', 'ed25519'], timeout: '1 second' });
+            assert.deepStrictEqual(keys.map(String), [sshd.trusted]);
         }),
     );
 

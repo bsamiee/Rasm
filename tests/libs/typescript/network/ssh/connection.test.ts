@@ -4,11 +4,11 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { make } from '@effect/platform-node/NodeSocketServer';
 import { fromReadable } from '@effect/platform-node/NodeStream';
 import { assert, it as cases } from '@effect/vitest';
-import { run } from '@rasm/process/child/run';
-import { ExitError } from '@rasm/process/errors';
+import { ProcessError } from '@rasm/process/errors';
+import { runProcess } from '@rasm/process/run';
 import { SshConnection } from '@rasm/ssh/connection';
 import { Forward } from '@rasm/ssh/forward';
-import { Array, Bytes, Cause, Deferred, Effect, Exit, Fiber, FileSystem, Logger, Option, Path, PlatformError, Predicate, Queue, Redacted, Result, Schema, Scope, Sink, Stream, Struct } from 'effect';
+import { Array, Bytes, Cause, Deferred, Effect, Exit, Fiber, FileSystem, Logger, Option, Path, PlatformError, Predicate, Queue, Redacted, Ref, Result, Schema, Scope, Sink, Stream, Struct } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { Socket } from 'effect/socket';
@@ -47,7 +47,18 @@ Sshd.describe('SshConnection', (it) => {
             const sshd = yield* Sshd;
             const client = yield* sshd.client('exits');
             const failed = yield* Effect.flip(client.run(['sh', '-c', `echo printed; echo refused >&2; exit ${status}`]));
-            assert.deepStrictEqual(Option.liftPredicate(failed, Schema.is(ExitError)).pipe(Option.map(Struct.pick(['reason', 'stdout', 'stderr']))), Option.some({ reason: { _tag: 'Exited', code: status }, stdout: 'printed\n', stderr: 'refused\n' } as const));
+            assert.deepStrictEqual(Option.liftPredicate(failed, Schema.is(ProcessError)).pipe(Option.map(Struct.pick(['reason', 'stdout', 'stderr']))), Option.some({ reason: { _tag: 'Exited', code: status }, stdout: 'printed\n', stderr: 'refused\n' } as const));
+        }),
+    );
+
+    it.effect(
+        'hands each line of a command to its caller as it arrives, and at the limit ends the remote process and fails with what it had printed',
+        Effect.fnUntraced(function* () {
+            const [sshd, lines] = yield* Effect.all([Sshd, Ref.make<readonly string[]>([])]);
+            const { connection } = yield* sshd.client('limited');
+            const ended = yield* Effect.flip(connection.run(['sh', '-c', 'echo first; sleep 0.2; echo second >&2; exec sleep 7531'], { timeout: '2 seconds', onLine: (line, from) => Ref.update(lines, Array.append(`${from} ${line}`)) }));
+            const left = yield* connection.run(['pgrep', '-f', 'sleep 7531'], { accepts: (result) => result.exited(0, 1) });
+            assert.deepStrictEqual([Option.liftPredicate(ended, Schema.is(ProcessError)).pipe(Option.map(({ reason, stdout, stderr }) => [reason._tag, stdout, stderr])), yield* Ref.get(lines), left.lines], [Option.some(['TimedOut', 'first\n', 'second\n']), ['stdout first', 'stderr second'], []]);
         }),
     );
 
@@ -160,7 +171,7 @@ Sshd.describe('SshConnection', (it) => {
             const program = Effect.gen(function* () {
                 const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
                 yield* fs.writeFileString(path.join(folder, 'note'), 'kept');
-                return yield* Effect.map(run(['sh', '-c', 'cat note; hostname'], { cwd: folder }), Struct.get('stdout'));
+                return yield* Effect.map(runProcess(['sh', '-c', 'cat note; hostname'], { cwd: folder }), Struct.get('stdout'));
             });
             assert.strictEqual(yield* Effect.provide(program, connection.layer), `kept${sshd.name}\n`);
         }),

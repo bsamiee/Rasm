@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { connect } from 'node:net';
 import { layer } from '@effect/platform-node/NodeServices';
 import { it } from '@effect/vitest';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { SshClient } from '@rasm/ssh/client';
 import type { SshConnection } from '@rasm/ssh/connection';
 import type { Destination } from '@rasm/ssh/destination';
@@ -22,13 +22,15 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         const endpoint = (inside: number) => ({ inside, dial: { host, port: ports[inside] ?? inside } });
         const served = endpoint(22);
         const exec = (...words: readonly [string, ...string[]]) =>
-            Effect.map(run(['ssh', '-F', 'none', '-o', 'BatchMode=yes', '-o', 'HostKeyAlgorithms=ssh-ed25519', '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR', '-i', files.client, '-p', `${served.dial.port}`, `root@${host}`, ...words]), ({ stdout }) => stdout.trim());
+            Effect.map(runProcess(['ssh', '-F', 'none', '-o', 'BatchMode=yes', '-o', 'HostKeyAlgorithms=ssh-ed25519', '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR', '-i', files.client, '-p', `${served.dial.port}`, `root@${host}`, ...words]), ({ stdout }) =>
+                stdout.trim(),
+            );
         const destination = (alias: string, fields: Partial<typeof Destination.Encoded> = {}): typeof Destination.Encoded => ({ name: alias, user: 'root', ...served.dial, identity: { _tag: 'File', paths: [files.client] }, trust: { _tag: 'HostKeys', keys: [trusted] }, persist: 30_000, ...fields });
         const free = yield* Queue.bounded<number>(16);
         yield* Queue.offerAll(free, Array.range(2201, 2216));
         const over =
             (connection: SshConnection) =>
-            (...input: Parameters<SshConnection['run']>) =>
+            (...input: Parameters<typeof connection.run<never, never>>) =>
                 Effect.map(connection.run(...input), Struct.get('stdout'));
         return {
             files,
