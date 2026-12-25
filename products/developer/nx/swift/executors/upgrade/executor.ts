@@ -51,7 +51,7 @@ const upgrade = executor(
     }),
     function* ({ packages, requirements, containers, dryRun }, { root, parallel, nxJsonConfiguration }) {
         const fs = yield* FileSystem.FileSystem;
-        const lookups = Semaphore.makeUnsafe(16);
+        const lookups = Semaphore.makeUnsafe(parallel);
         const scratch = (folder: string) => SwiftPackage.scratch(NxWorkspace.cacheRoot(root, nxJsonConfiguration), folder);
         const uniqueRequirements = Array.dedupeWith(requirements, (left, right) => left.package === right.package && left.url === right.url && SemVer.equals(left.from, right.from));
         const tagCache = yield* Cache.make({
