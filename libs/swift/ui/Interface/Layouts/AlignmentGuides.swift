@@ -2,7 +2,9 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum FirstTextMidlineAlignment: AlignmentID { static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] } }
+private enum FirstTextMidlineAlignment: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { (context.height - context[.lastTextBaseline] + context[.firstTextBaseline]) / 2 }
+}
 
 private struct FirstTextMidlineGuide: ViewModifier {
     @Environment(\.theme.typography) private var typography

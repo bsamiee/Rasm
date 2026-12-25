@@ -48,6 +48,22 @@ struct LayoutsAndFeedbackTests {
         length: CGFloat, pixel: CGFloat, expected: CGFloat
     ) { expectNoDifference(length.rounded(toPixel: pixel), expected) }
 
+    @MainActor @Test func aSymbolStandsBesideTheFirstLineOfWrappedText() {
+        var centers: [Int: CGFloat] = [:]
+        let row = { (lines: Int) in
+            HStack(alignment: .firstTextMidline, spacing: 0) {
+                Color.clear.frame(width: 4, height: 4).onGeometryChange(for: CGFloat.self) {
+                    $0.frame(in: .named("row")).midY
+                } action: {
+                    centers[lines] = $0
+                }
+                Text(verbatim: Array(repeating: "Line", count: lines).joined(separator: "\n"))
+            }.coordinateSpace(.named("row"))
+        }
+        let hosts = [1, 3].map { Offscreen().host(row($0)) }
+        withExtendedLifetime(hosts) { expectNoDifference(centers[3], centers[1]) }
+    }
+
     // --- [FEEDBACK]
 
     @Test(arguments: [(0.79, nil), (0.8, .warning), (0.97, .destructive), (-1, nil), (.nan, nil)] as [(Double, SolvedColorScheme.Role?)]) func aMeterShowsTheHighestThresholdItReached(
