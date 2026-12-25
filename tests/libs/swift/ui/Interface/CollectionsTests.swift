@@ -59,15 +59,17 @@ struct BoardTests {
     }
 
     @Test func offersOnlyStepsThatChangeTheBoard() async {
-        await propertyCheck(input: Gen.int(in: 0...4).array(of: 1...4), Gen.int(in: 0...4).optional(), Gen.int(in: 0...15)) { sizes, capacity, pick in
-            let starts = sizes.reductions(0) { total, size in total + size }
-            let start = try board(zip(sizes, starts).enumerated().map { index, column in ("\(index)", Array(column.1..<column.1 + column.0)) }, capacity: capacity)
-            let ids = start.columns.flatMap { column in column.cards.map(\.id) }
-            let steps = ids.isEmpty ? [] : start.steps(for: ids[pick % ids.count])
-            let outcomes = steps.map { step in cards(start.moving([ids[pick % ids.count]], to: step.destination)) }
-            #expect(!outcomes.contains(nil))
-            #expect(!outcomes.contains(cards(start)))
-        }
+        await propertyCheck(
+            input: Gen.int(in: 0...4).array(of: 1...4), Gen.int(in: 0...4).optional(), Gen.int(in: 0...15),
+            perform: { sizes, capacity, pick in
+                let starts = sizes.reductions(0) { total, size in total + size }
+                let start = try board(zip(sizes, starts).enumerated().map { index, column in ("\(index)", Array(column.1..<column.1 + column.0)) }, capacity: capacity)
+                let ids = start.columns.flatMap { column in column.cards.map(\.id) }
+                let steps = ids.isEmpty ? [] : start.steps(for: ids[pick % ids.count])
+                let outcomes = steps.map { step in cards(start.moving([ids[pick % ids.count]], to: step.destination)) }
+                #expect(!outcomes.contains(nil))
+                #expect(!outcomes.contains(cards(start)))
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test(arguments: [(0, 0, 1), (0, 1, 2), (0, 2, 2), (1, 0, 1), (2, 5, 4)]) func theFocusOfADeletedCardGoesToItsNeighbor(column: Int, row: Int, neighbor: Int) throws {
@@ -147,10 +149,12 @@ struct PageTests {
     }
 
     @Test func aNewSizeKeepsTheFirstItemInView() async {
-        await propertyCheck(input: Gen.int(in: 1...40), Gen.int(in: 1...60), Gen.int(in: 1...60), Gen.int(in: 1...500)) { number, size, resized, items in
-            let page = Page(number: number, size: size).clamped(to: items)
-            #expect(page.resized(to: resized, in: items).range(in: items).contains(page.range(in: items).lowerBound))
-        }
+        await propertyCheck(
+            input: Gen.int(in: 1...40), Gen.int(in: 1...60), Gen.int(in: 1...60), Gen.int(in: 1...500),
+            perform: { number, size, resized, items in
+                let page = Page(number: number, size: size).clamped(to: items)
+                #expect(page.resized(to: resized, in: items).range(in: items).contains(page.range(in: items).lowerBound))
+            }, sourceLocation: #Testing::sourceLocation)
     }
 }
 

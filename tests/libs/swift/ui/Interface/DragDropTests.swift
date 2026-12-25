@@ -39,14 +39,16 @@ struct DragDropTests {
     }
 
     @Test func aMoveKeepsEveryRowAndSetsTheMovedOnesDownTogether() async {
-        await propertyCheck(input: Gen.int(in: 0...12), Gen.int(in: -1...13).set(ofAtMost: 0...5), Gen.int(in: 0...13)) { count, sources, anchor in
-            let ids = Array(0..<count)
-            let rest = ids.filter { !sources.contains($0) }
-            let index = rest.firstIndex(of: anchor) ?? rest.endIndex
-            let isMove = !sources.isEmpty && sources.isSubset(of: ids) && !sources.contains(anchor)
-            let moved = ids.map(Row.init).moving(sources.shuffled(), to: ReorderDifference<Int, String>.Destination(position: anchor < count ? .before(anchor) : .end, collectionID: "rows"))
-            expectNoDifference(moved?.map(\.id), isMove ? Array(rest[..<index]) + sources.sorted() + Array(rest[index...]) : nil)
-        }
+        await propertyCheck(
+            input: Gen.int(in: 0...12), Gen.int(in: -1...13).set(ofAtMost: 0...5), Gen.int(in: 0...13),
+            perform: { count, sources, anchor in
+                let ids = Array(0..<count)
+                let rest = ids.filter { !sources.contains($0) }
+                let index = rest.firstIndex(of: anchor) ?? rest.endIndex
+                let isMove = !sources.isEmpty && sources.isSubset(of: ids) && !sources.contains(anchor)
+                let moved = ids.map(Row.init).moving(sources.shuffled(), to: ReorderDifference<Int, String>.Destination(position: anchor < count ? .before(anchor) : .end, collectionID: "rows"))
+                expectNoDifference(moved?.map(\.id), isMove ? Array(rest[..<index]) + sources.sorted() + Array(rest[index...]) : nil)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test(
