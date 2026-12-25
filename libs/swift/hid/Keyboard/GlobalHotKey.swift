@@ -88,8 +88,10 @@ internal import Synchronization
                 continuation.yield()
             }
         }
-        continuation.onTermination = { _ in withExtendedLifetime(hotKeys) {} }
-        (hotKeys.isEmpty ? continuation : nil)?.finish()
+        switch hotKeys.isEmpty {
+        case true: continuation.finish()
+        case false: continuation.onTermination = { _ in withExtendedLifetime(hotKeys) {} }
+        }
         return arrivals.flatMap { _ in await queue.drain().async }
     }
 
