@@ -8,8 +8,9 @@ public struct ReadableFormMetrics: Equatable, Hashable, Sendable {
     public static let standard = Self()
 
     public var maxWidth: CGFloat
+    public var contentLimit: CGFloat?
 
-    public init(maxWidth: CGFloat = 680) { self.maxWidth = maxWidth.positiveFinite ?? 680 }
+    public init(maxWidth: CGFloat = 680, contentLimit: CGFloat? = 0.5) { (self.maxWidth, self.contentLimit) = (maxWidth.positiveFinite ?? 680, contentLimit) }
 }
 
 public struct CardGroupBoxStyle: GroupBoxStyle {
@@ -34,7 +35,7 @@ public struct ReadableFormStyle: FormStyle {
     public func makeBody(configuration: Configuration) -> some View {
         let resolvedMaxWidth = maxWidth.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? formMetrics.maxWidth
         let (card, padding) = (theme.surfaceShape(.card), theme.spacing.contentPadding)
-        VStack(alignment: .leading, spacing: theme.spacing.section) {
+        let form = VStack(alignment: .leading, spacing: theme.spacing.section) {
             ForEach(sections: configuration.content) { section in
                 VStack(alignment: .leading, spacing: theme.spacing.xs) {
                     section.header.textRole(.headline).foregroundStyle(theme.colors.primary).accessibilityAddTraits(.isHeader)
@@ -43,20 +44,78 @@ public struct ReadableFormStyle: FormStyle {
                 }
             }
         }.frame(maxWidth: resolvedMaxWidth, alignment: .leading).frame(maxWidth: .infinity)
+        switch formMetrics.contentLimit {
+        case let limit?: form.labeledContentStyle(.adaptive(contentLimit: limit))
+        case nil: form
+        }
+    }
+}
+
+private struct LabeledRowLayout: Layout {
+    private struct Part {
+        let view: LayoutSubview
+        let proposal: ProposedViewSize
+        let dimensions: ViewDimensions
+
+        init(_ view: LayoutSubview, width: CGFloat?, height: CGFloat?) {
+            (self.view, proposal) = (view, ProposedViewSize(width: width, height: height))
+            dimensions = view.dimensions(in: proposal)
+        }
+
+        var above: CGFloat { dimensions[VerticalAlignment.firstTextBaseline] }
+        var below: CGFloat { dimensions.height - above }
+    }
+
+    let contentLimit: CGFloat
+    let spacing: CGFloat
+
+    private func parts(in proposal: ProposedViewSize, of subviews: Subviews) -> (label: Part, content: Part) {
+        let available: CGFloat? = proposal.width.flatMap { width in width.isFinite ? max(0, width - spacing) : nil }
+        let limit: CGFloat? = available.map { width in
+            let narrowestLabel = subviews[0].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
+            return min(width * contentLimit, max(0, width - narrowestLabel))
+        }
+        let content = Part(subviews[1], width: limit, height: proposal.height)
+        return (Part(subviews[0], width: available.map { width in max(0, width - content.dimensions.width) }, height: proposal.height), content)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let (label, content) = parts(in: proposal, of: subviews)
+        let ideal = label.dimensions.width + spacing + content.dimensions.width
+        return CGSize(width: proposal.width.flatMap { width in width.isFinite ? width : nil } ?? ideal, height: max(label.above, content.above) + max(label.below, content.below))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let (label, content) = parts(in: proposal, of: subviews)
+        let baseline = bounds.minY + max(label.above, content.above)
+        label.view.place(at: CGPoint(x: bounds.minX, y: baseline - label.above), proposal: label.proposal)
+        content.view.place(at: CGPoint(x: bounds.maxX - content.dimensions.width, y: baseline - content.above), proposal: content.proposal)
     }
 }
 
 public struct AdaptiveLabeledContentStyle: LabeledContentStyle {
+    let contentLimit: CGFloat?
+
     @Environment(\.theme) private var theme
     @Environment(\.prefersStackedText) private var prefersStackedText
 
     public func makeBody(configuration: Configuration) -> some View {
         let stacked = VStackLayout(alignment: .leading, spacing: theme.spacing.xs)
-        let layout = prefersStackedText ? LayoutThatFits(stacked) : LayoutThatFits(in: .horizontal, HStackLayout(alignment: .firstTextBaseline, spacing: theme.spacing.md), stacked)
-
-        layout {
-            configuration.label.foregroundStyle(theme.colors.secondary)
-            configuration.content.foregroundStyle(theme.colors.primary)
+        let label = configuration.label.foregroundStyle(theme.colors.secondary)
+        let content = configuration.content.foregroundStyle(theme.colors.primary)
+        switch contentLimit?.positiveFinite {
+        case let limit?:
+            let layout = prefersStackedText ? AnyLayout(stacked) : AnyLayout(LabeledRowLayout(contentLimit: limit, spacing: theme.spacing.md))
+            layout {
+                VStack(alignment: .leading, spacing: theme.spacing.xxs) { label }
+                HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) { content }
+            }
+        case nil:
+            let layout = prefersStackedText ? LayoutThatFits(stacked) : LayoutThatFits(in: .horizontal, HStackLayout(alignment: .firstTextBaseline, spacing: theme.spacing.md), stacked)
+            layout {
+                label
+                content
+            }
         }
     }
 }
@@ -211,7 +270,11 @@ extension GroupBoxStyle where Self == CardGroupBoxStyle { public static func car
 
 extension FormStyle where Self == ReadableFormStyle { public static func readable(maxWidth: CGFloat? = nil) -> Self { Self(maxWidth: maxWidth) } }
 
-extension LabeledContentStyle where Self == AdaptiveLabeledContentStyle { public static var adaptive: Self { Self() } }
+extension LabeledContentStyle where Self == AdaptiveLabeledContentStyle {
+    public static var adaptive: Self { adaptive() }
+
+    public static func adaptive(contentLimit: CGFloat? = nil) -> Self { Self(contentLimit: contentLimit) }
+}
 
 extension DisclosureGroupStyle where Self == HeaderDisclosureGroupStyle {
     public static var header: Self { Self(edge: .leading, target: .header, hidesIndicator: false) }

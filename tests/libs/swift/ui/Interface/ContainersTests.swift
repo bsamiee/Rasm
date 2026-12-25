@@ -46,6 +46,41 @@ struct ContainersTests {
         #expect(above > 8 && above < 10)
     }
 
+    @MainActor private func frames(ofRow label: some View, control width: CGFloat?, contentLimit: CGFloat?) throws -> (label: CGRect, control: CGRect) {
+        var frames: [String: CGRect] = [:]
+        func measured(_ view: some View, as name: String) -> some View {
+            view.onGeometryChange(for: CGRect.self) { geometry in
+                geometry.frame(in: .named("row"))
+            } action: { frame in
+                frames[name] = frame
+            }
+        }
+        let row = LabeledContent {
+            measured(Color.clear.frame(width: width, height: 16), as: "control")
+        } label: {
+            measured(label, as: "label")
+        }.labeledContentStyle(.adaptive(contentLimit: contentLimit)).frame(width: 300).coordinateSpace(.named("row"))
+        let host = Offscreen().host(row.theme { $0.spacing.md = 12 })
+        return try withExtendedLifetime(host) { try (#require(frames["label"]), #require(frames["control"])) }
+    }
+
+    @MainActor @Test(arguments: [(40, 60, 240, 60), (40, nil, 156, 144), (200, nil, 212, 88)] as [(CGFloat, CGFloat?, CGFloat, CGFloat)]) func aControlEndsAtTheEdgeOfItsRowAndTakesNoMoreThanItsShare(
+        label: CGFloat, control: CGFloat?, x: CGFloat, width: CGFloat
+    ) throws {
+        let row = try frames(ofRow: Color.clear.frame(width: label, height: 16), control: control, contentLimit: 0.5)
+        expectNoDifference([row.label.minX, row.control.minX, row.control.width], [0, x, width])
+    }
+
+    @MainActor @Test func aLongLabelWrapsBesideItsControlAndStacksWithoutALimit() throws {
+        let label = Text(verbatim: "A label that is much too long to stand on one line of a row that is three hundred points wide")
+        let limited = try frames(ofRow: label, control: 60, contentLimit: 0.5)
+        #expect(limited.label.maxX <= 228 && limited.label.height > 24)
+        expectNoDifference(limited.control.minX, 240)
+        let stacked = try frames(ofRow: label, control: 60, contentLimit: nil)
+        expectNoDifference(stacked.control.minX, 0)
+        #expect(stacked.control.minY >= stacked.label.maxY)
+    }
+
     @Test(arguments: [(0, 0...0), (1, 0...0), (3, 0...1), (12, 0...10), (40, 28...38)]) func longPathHidesPagesFromItsMiddleAndNeverItsEnds(count: Int, hidden: ClosedRange<Int>) {
         #expect(BreadcrumbMetrics(maximumCrumbs: 12).hiddenCounts(for: count) == hidden)
     }
