@@ -9,14 +9,15 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./built-app": "./built-app.ts",
         "./playwright/app-test": "./playwright/app-test.ts",
         "./playwright/chrome-extension": "./playwright/chrome-extension.ts",
         "./playwright/config": "./playwright/config.ts",
         "./playwright/layout-shift": "./playwright/layout-shift.ts",
         "./playwright/store-media": "./playwright/store-media.ts",
         "./playwright/test": "./playwright/test.ts",
-        "./provide-scoped": "./provide-scoped.ts",
         "./playwright/wait-for-paint": "./playwright/wait-for-paint.ts",
+        "./provide-scoped": "./provide-scoped.ts",
         "./sample-font": "./sample-font.ts",
         "./ssh/fake-control-master": "./ssh/fake-control-master.ts",
         "./temporary-folder": "./temporary-folder.ts",

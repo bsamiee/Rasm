@@ -11,6 +11,7 @@
         "@playwright/test": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/object-storage": "workspace:*",
+        "@rasm/portfolio": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",

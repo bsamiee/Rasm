@@ -4,8 +4,10 @@ import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import type { Page } from '@playwright/test';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
+import { builtApp } from '@rasm/testing/built-app';
 import { appTest } from '@rasm/testing/playwright/app-test';
 import { startApp } from '@rasm/testing/web/start-app';
+import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Effect, FileSystem, Layer, Schema } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
@@ -69,7 +71,8 @@ const serve = Effect.gen(function* () {
     const [stored, identityEnv] = yield* Effect.all([Effect.promise(() => storage.ready), Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [identities.owner[FORWARDED.email]])]);
     const database = join(state, 'portfolio.sqlite');
     const { client, ...app } = yield* startApp({
-        entry: join(import.meta.dirname, '../../../.artifacts/vite/@rasm/portfolio/node/index.js'),
+        outDir: builtApp(import.meta.resolve('@rasm/portfolio/package.json')).outDir,
+        bundle: App.bundle,
         env: { LOG_LEVEL: 'warning', DB: database, BUCKET: STORAGE.bucket, AWS_ENDPOINT_URL_S3: new URL(CorePaths.R2_S3, stored).href, AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: STORAGE.accessKeyId, AWS_SECRET_ACCESS_KEY: STORAGE.secretAccessKey, ...identityEnv },
     });
     yield* publish(client, content);

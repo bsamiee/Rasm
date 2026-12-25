@@ -1,12 +1,12 @@
-import { join } from 'node:path';
 import { expect, type Frame, type Locator, type Page, type Worker } from '@playwright/test';
+import { builtApp } from '@rasm/testing/built-app';
 import { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { Formatter, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class SwitcherPage {
-    static readonly test = ChromeExtension.test(join(import.meta.dirname, '../../../../../.artifacts/vite/@rasm/varaq')).extend<{ readonly switcher: SwitcherPage }>({ switcher: ({ page, extension }, use) => use(new SwitcherPage(page, extension)) });
+    static readonly test = ChromeExtension.test(builtApp(import.meta.resolve('@rasm/varaq/package.json')).outDir).extend<{ readonly switcher: SwitcherPage }>({ switcher: ({ page, extension }, use) => use(new SwitcherPage(page, extension)) });
 
     readonly page: Page;
     readonly #extension: ChromeExtension;

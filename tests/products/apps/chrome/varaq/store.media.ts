@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { expect, type Frame, type Page } from '@playwright/test';
+import { builtApp } from '@rasm/testing/built-app';
 import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { storeMedia } from '@rasm/testing/playwright/store-media';
 import varaq from '@rasm/varaq/package.json' with { type: 'json' };
@@ -8,6 +9,7 @@ import { Array, Effect } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const FONT = import.meta.resolve('@fontsource-variable/inter');
+const { root, outDir } = builtApp(import.meta.resolve('@rasm/varaq/package.json'));
 
 // --- [SITES]
 
@@ -131,7 +133,7 @@ const showPanel = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-storeMedia({ folder: join(import.meta.dirname, '../../../../../.artifacts/vite/@rasm/varaq'), mark: join(import.meta.dirname, '../../../../../products/apps/chrome/varaq/icons/mark.svg'), color: varaq.config.brand, font: FONT }, [
+storeMedia({ folder: outDir, mark: join(root, 'icons/mark.svg'), color: varaq.config.brand, font: FONT }, [
     { ...stage, name: 'switch', after: showPanel(() => Effect.void) },
     {
         ...stage,

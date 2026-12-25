@@ -222,7 +222,8 @@ it.effect.prop(
 
 [BUILT_APPS]: `@rasm/testing/web/<name>` starts what an app's build wrote, cold as production does:
 - Apps run one list of cases on each built host, as Vitest's own pool loads an app into a Worker already running
-- `startApp({ entry, env })` starts a built Node server on a free port
+- `builtApp(import.meta.resolve('<package>/package.json'))` of `@rasm/testing/built-app` answers the `root` of an app or extension and the `outDir` of its build
+- `startApp({ outDir, bundle: App.bundle, env })` starts a built Node server on a free port
 - `startWorker({ root, state, env })` starts a built Worker in `workerd` over a copy of its output
 - Both answer a `client` for that address and the lines their app wrote (`written`), and a line no case reads fails its case
 - `implicitDependencies` of a suite names its app, so `test` builds that app first

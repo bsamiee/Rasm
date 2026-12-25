@@ -4924,6 +4924,9 @@ importers:
       '@rasm/object-storage':
         specifier: workspace:*
         version: link:../../../libs/typescript/data/object-storage
+      '@rasm/portfolio':
+        specifier: workspace:*
+        version: link:../../../products/web/portfolio
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../support/typescript/testing
