@@ -203,8 +203,8 @@ internal enum SimulationSuite {
 
         registerMetalWorkload("Plasma.encodeField", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
             let surfaces = try sharedSurfaces(resolution)
-            return WorkloadDescriptor(label: "Sim.plasmaField", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                .texture(try Plasma().encodeField(width: resolution.width, height: resolution.height, context: EffectContext(time: Double(frame) * 0.1), into: &graph))
+            return WorkloadDescriptor(label: "Sim.plasmaField", trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                try .texture(Plasma().encodeField(width: resolution.width, height: resolution.height, context: EffectContext(time: Double(frame) * 0.1), into: &graph))
             }
         }
 

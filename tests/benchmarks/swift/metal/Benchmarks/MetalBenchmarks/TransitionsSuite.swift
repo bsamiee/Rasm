@@ -5,11 +5,17 @@ internal import Rendering
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+private struct TransitionRow: Sendable {
+    let name: String
+    var work: [String: String] = [:]
+    let transition: any PairedTransition
+}
+
 private let sweptTaps = [8, 32]
 
 private let tileColumns = [8, 24]
 
-private func transitions(_ resolution: Resolution) -> [(name: String, work: [String: String], transition: any PairedTransition)] {
+private func transitions(_ resolution: Resolution) -> [TransitionRow] {
     let extent = CGSize(width: resolution.width, height: resolution.height)
     let region = { (origin: CGFloat, share: CGFloat) in CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height) }
     let catalog: KeyValuePairs<String, any PairedTransition> = [
@@ -19,13 +25,15 @@ private func transitions(_ resolution: Resolution) -> [(name: String, work: [Str
         "containerMorph": ImageTransition.ContainerMorph(from: region(0.1, 0.4), to: region(0.35, 0.55)), "displaceCrossfade": ImageTransition.DisplaceCrossfade(),
         "pageCurl": ImageTransition.PageCurl(), "panelFold": ImageTransition.PanelFold()
     ]
-    return catalog.map { name, transition in (name: name, work: [String: String](), transition: transition) }
-        + sweptTaps.flatMap { taps in
-            [
-                (name: "crossZoom", work: ["taps": "\(taps)"], transition: ImageTransition.CrossZoom(taps: taps)),
-                (name: "whipPan", work: ["taps": "\(taps)"], transition: ImageTransition.WhipPan(taps: taps))
-            ]
-        } + tileColumns.map { columns in (name: "tileFlip", work: ["columns": "\(columns)"], transition: ImageTransition.TileFlip(columns: columns)) }
+    let plain = catalog.map { name, transition in TransitionRow(name: name, transition: transition) }
+    let swept = sweptTaps.flatMap { (taps: Int) -> [TransitionRow] in
+        let work = ["taps": "\(taps)"]
+        return [
+            TransitionRow(name: "crossZoom", work: work, transition: ImageTransition.CrossZoom(taps: taps)), TransitionRow(name: "whipPan", work: work, transition: ImageTransition.WhipPan(taps: taps))
+        ]
+    }
+    let tiled = tileColumns.map { (columns: Int) -> TransitionRow in TransitionRow(name: "tileFlip", work: ["columns": "\(columns)"], transition: ImageTransition.TileFlip(columns: columns)) }
+    return plain + swept + tiled
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -33,11 +41,12 @@ private func transitions(_ resolution: Resolution) -> [(name: String, work: [Str
 internal enum TransitionsSuite {
     internal static func register() {
         let resolution = Resolution.fullHD
-        transitions(resolution).forEach { name, work, transition in
-            registerMetalWorkload("PairedTransition.encode", tags: work.merging(["transition": name, "resolution": resolution.label]) { _, newest in newest }) { () async throws(RenderingError) in
+        transitions(resolution).forEach { row in
+            registerMetalWorkload("PairedTransition.encode", tags: row.work.merging(["transition": row.name, "resolution": resolution.label]) { _, newest in newest }) {
+                () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                return WorkloadDescriptor(label: "Transition.\(name)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                    try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
+                return WorkloadDescriptor(label: "Transition.\(row.name)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                    try row.transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
                 }
             }
         }
