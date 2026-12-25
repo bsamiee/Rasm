@@ -26,7 +26,7 @@ const Model = Schema.Struct({ phase: Schema.Literals(['rest', 'editing', 'sent']
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
-const focusField = InputField.Focus.make({ within: Root, path: ['value'] });
+const focusField = InputField.Focus.make({ container: Root, path: ['value'] });
 
 const focusOpener = HtmlCommand.Focus.make({ ref: Opener, options: { preventScroll: true } }).pipe(Command.asNoop);
 

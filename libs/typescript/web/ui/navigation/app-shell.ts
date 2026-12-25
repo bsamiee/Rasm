@@ -191,7 +191,7 @@ const Follow = Mount.makeStream('AppShellFollow', { args: { path: Props.fields.p
 
 const forms = Preference.of('AppShell', { schema: Schema.Record(Schema.String, Form), initial: {} });
 
-const formOf = ({ forms: [initial, ...others] }: typeof Sidebar.Type, chosen: typeof Form.Type | undefined) => (chosen !== undefined && [initial, ...others].includes(chosen) ? chosen : initial);
+const formOf = ({ forms: [initial, ...others] }: typeof Sidebar.Type, chosenForm: typeof Form.Type | undefined) => (chosenForm !== undefined && [initial, ...others].includes(chosenForm) ? chosenForm : initial);
 
 const Frame = decorate(
     Html.component({ name: 'AppShell', props: Props, model: Schema.Struct({ overlay: Schema.NullOr(Schema.String), loading: Schema.Boolean }), message: Message, reads: { forms }, restore: false }).make({

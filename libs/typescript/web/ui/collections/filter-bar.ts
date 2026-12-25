@@ -306,7 +306,7 @@ const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Stru
                         const label = describeField(schema, fields, condition.field)?.describe(condition, text, format, timeZone) ?? condition.field;
                         const isPaused = condition.paused === true;
                         const { paused: _, ...active } = condition;
-                        return decorate(h.span.key(`${index}`).attrs({ role: 'group', 'aria-label': label, 'data-paused': isPaused ? '' : undefined }), 'group', { joined: 'inline' }).children(
+                        return decorate(h.span.key(`${index}`).attrs({ role: 'group', 'aria-label': label, 'data-paused': isPaused ? '' : undefined }), 'group', { axis: 'inline' }).children(
                             popover.trigger({ element: decorate(h.button.attr('id', triggerId(index)), 'button', { size: 's' }) }).children(label, isPaused ? h.span.attr('data-visually-hidden', '').children(`, ${text.paused}`) : undefined),
                             Button(h, { element: decorate(h.button.attrs({ part: 'FilterBar-pause', 'aria-label': text.pause({ label }), 'aria-pressed': `${isPaused}` }), 'button', { size: 's', shape: 'square' }), onPress: replace(index, isPaused ? active : { ...condition, paused: true }) }),
                             Button(h, { element: decorate(h.button.attrs({ part: 'FilterBar-remove', 'aria-label': text.remove({ label }) }), 'button', { size: 's', shape: 'square' }), onPress: replace(index) }),

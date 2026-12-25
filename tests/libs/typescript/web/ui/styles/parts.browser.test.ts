@@ -37,7 +37,7 @@ const isHit = (element: Element, x: number, y: number) => {
 it.effect.each(Array.cartesian(Object.entries(members), Array.cartesian(['inline', 'block'] as const, ['ltr', 'rtl'] as const)).map(([[kind, { markup, gap }], [axis, dir]]) => ({ kind, markup, gap, axis, dir })))(
     'rounds the outer corners of $kind alone and leaves one line between two, along $axis in $dir',
     Effect.fnUntraced(function* ({ markup, gap, axis, dir }) {
-        const { findAll } = yield* attachMarkup(`<div dir="${dir}" data-joined="${axis}">${markup}</div>${button()}`);
+        const { findAll } = yield* attachMarkup(`<div dir="${dir}" part="group" data-axis="${axis}">${markup}</div>${button()}`);
         const [first, second, third, single] = findAll('[part~="button"]');
         assert(first !== undefined && second !== undefined && third !== undefined && single !== undefined);
         const [radius = 0] = getCornerRadii(single);
@@ -76,7 +76,7 @@ it.effect.each(Array.cartesian(['xs', 's', 'm', 'l'], ['compact', 'regular', 'co
 it.effect(
     'grows what a finger hits and no box, and stops at a joined neighbor',
     Effect.fnUntraced(function* () {
-        const { main, findAll } = yield* attachMarkup(`<div data-size="s" style="padding: 60px">${button()}<div style="block-size: 60px"></div><div data-joined="inline">${button()}${button()}</div></div>`);
+        const { main, findAll } = yield* attachMarkup(`<div data-size="s" style="padding: 60px">${button()}<div style="block-size: 60px"></div><div part="group" data-axis="inline">${button()}${button()}</div></div>`);
         const [single, left, right] = findAll('button');
         assert(single !== undefined && left !== undefined && right !== undefined);
         const getBoxes = () =>

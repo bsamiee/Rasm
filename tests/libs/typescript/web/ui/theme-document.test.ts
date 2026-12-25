@@ -18,7 +18,7 @@ it('gives a theme what its parents and the site state, field by field, and names
     const themes = ThemeDocument.resolveAll([paper, childTheme, lost, first, second, invalidTheme], { focusRing: 3, measure: 40 });
     const results = Record.fromEntries([...themes].map(([id, theme]) => [id, Result.match(theme, { onSuccess: ({ focusRing, measure, radius: { control, popup } }) => ({ focusRing, measure, control, popup }), onFailure: ({ reason }) => reason._tag })]));
 
-    assert.deepStrictEqual(results, { paper: { focusRing: 3, measure: 60, control: 0.25, popup: 0.25 }, childTheme: { focusRing: 3, measure: 60, control: 0.25, popup: 1 }, lost: 'Missing', first: 'Circular', second: 'Circular', invalidTheme: 'Unreadable' });
+    assert.deepStrictEqual(results, { paper: { focusRing: 3, measure: 60, control: 0.25, popup: 0.25 }, ink: { focusRing: 3, measure: 60, control: 0.25, popup: 1 }, lost: 'Missing', first: 'Circular', second: 'Circular', broken: 'Unreadable' });
 });
 
 it('loses no theme: another under a taken id and one changed elsewhere become copies, and one it cannot read stays as it was', () => {

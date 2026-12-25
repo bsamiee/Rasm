@@ -389,7 +389,7 @@ const SchemaForm = {
                         onFailure: ({ issue }) => {
                             const [first] = issues($.reads.locale)(issue);
                             const next = setModel({ ...from, draft: { ...draft, isSubmitted: true } });
-                            return first === undefined || props.commit === 'field' ? next : next.run(InputField.Focus.make({ within: FormRef, path: first.path }));
+                            return first === undefined || props.commit === 'field' ? next : next.run(InputField.Focus.make({ container: FormRef, path: first.path }));
                         },
                         onSuccess: (value) => {
                             const pending = findChangedNames(value, from.saved);
@@ -418,7 +418,7 @@ const SchemaForm = {
                         const draft = applyEdit(model.draft, edit, mode);
                         const isCommitted = edit._tag !== 'Updated' && edit._tag !== 'Blurred';
                         const next = props.commit === 'field' && isCommitted ? submit(draft, { ...model, formError: null }) : setModel({ ...model, formError: null, draft });
-                        return Option.match(rowPathAfter(draft, edit), { onNone: () => next, onSome: (path) => next.run(InputField.Focus.make({ within: FormRef, path })) });
+                        return Option.match(rowPathAfter(draft, edit), { onNone: () => next, onSome: (path) => next.run(InputField.Focus.make({ container: FormRef, path })) });
                     },
                     Requested: ({ request }) => (request === 'save' ? submit(model.draft, { ...model, formError: null }) : setModel({ ...model, draft: createDraft(model.sent?.value ?? model.saved), formError: null, step: 0, skipped: [] })),
                     Received: ({ value }) => {
@@ -446,10 +446,10 @@ const SchemaForm = {
                         const [first] = by === 1 && !skips ? stepErrors : [];
                         return Match.value(first).pipe(
                             Match.when(Match.undefined, () => (by === 1 && model.step === plan.length - 1 ? submit(draft, { ...model, skipped }) : setModel(next))),
-                            Match.orElse(({ path }) => setModel({ ...model, draft: reveal(model.draft, stepErrors.map(Struct.get('path'))) }).run(InputField.Focus.make({ within: FormRef, path }))),
+                            Match.orElse(({ path }) => setModel({ ...model, draft: reveal(model.draft, stepErrors.map(Struct.get('path'))) }).run(InputField.Focus.make({ container: FormRef, path }))),
                         );
                     },
-                    Focused: ({ path }) => $.run(InputField.Focus.make({ within: FormRef, path })),
+                    Focused: ({ path }) => $.run(InputField.Focus.make({ container: FormRef, path })),
                 });
             },
             subscriptions: ({ props: { id, title = id } }) => [

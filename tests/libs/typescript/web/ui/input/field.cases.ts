@@ -15,7 +15,7 @@ const Scope = Html.ref('Order', 'main');
 
 const Order = Html.component({ name: 'Order', props: Schema.Struct({ dir: Schema.Literals(['ltr', 'rtl']), busy: Schema.Boolean }), model: Schema.Struct({ values: Schema.Record(Schema.String, Schema.String), blurredNames: Schema.Array(Schema.String) }), message: Message }).make({
     init: () => ({ values: {}, blurredNames: [] }),
-    update: { Typed: ($, { name, value }) => $.evolve({ values: { ...$.model.values, [name]: value } }), Blurred: ($, { name }) => $.evolve({ blurredNames: [...$.model.blurredNames, name] }), RequestedFocus: ($, { path }) => $.run(InputField.Focus.make({ within: Scope, path })) },
+    update: { Typed: ($, { name, value }) => $.evolve({ values: { ...$.model.values, [name]: value } }), Blurred: ($, { name }) => $.evolve({ blurredNames: [...$.model.blurredNames, name] }), RequestedFocus: ($, { path }) => $.run(InputField.Focus.make({ container: Scope, path })) },
     view: (h, { values, blurredNames }) => {
         const text = (name: string, options: Partial<Parameters<typeof InputField<typeof Message.Type>>[1]>) => {
             const value = values[name] ?? '';

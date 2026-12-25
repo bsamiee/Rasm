@@ -57,7 +57,7 @@ const Change = Data.taggedEnum<Change>();
 
 const Props = Schema.Struct({ position: Schema.optionalKey(Schema.Struct({ block: Schema.optionalKey(Schema.Literals(['start', 'end'])), inline: Schema.optionalKey(Schema.Literals(['start', 'center', 'end'])) })), limit: Schema.optionalKey(Schema.Int) });
 
-const Message = UiSchema.TaggedEnum({ Dismissed: { key: Schema.Int, dismissal: Dismissal }, Dragged: { key: Schema.Int, event: Drag.Event }, ChangedWindowFocus: { focused: Schema.Boolean }, ChangedVisibility: { visible: Schema.Boolean } });
+const Message = UiSchema.TaggedEnum({ Dismissed: { key: Schema.Int, dismissal: Dismissal }, Dragged: { key: Schema.Int, event: Drag.Event }, ChangedWindowFocus: { isFocused: Schema.Boolean }, ChangedVisibility: { visible: Schema.Boolean } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -243,7 +243,7 @@ const Host = Html.component({
 }).make({
     init: () => ({ draggedKey: null, isWindowFocused: true, isPageVisible: true }),
     update: {
-        ChangedWindowFocus: ($, { focused }) => $.evolve({ isWindowFocused: focused }),
+        ChangedWindowFocus: ($, { isFocused }) => $.evolve({ isWindowFocused: isFocused }),
         ChangedVisibility: ($, { visible }) => $.evolve({ isPageVisible: visible }),
         Dismissed: ($, { key, dismissal }) => $.run(entries.set(Change.Dismissed({ target: { key }, dismissal }))),
         Dragged: ($, { key, event }) =>
@@ -254,7 +254,7 @@ const Host = Html.component({
                 Cancelled: () => $.evolve({ draggedKey: null }),
             }),
     },
-    subscriptions: () => [HtmlSubscription.onWindow('focus', Message.ChangedWindowFocus({ focused: true })), HtmlSubscription.onWindow('blur', ({ within }) => Message.ChangedWindowFocus({ focused: within === true })), HtmlSubscription.onVisibility((visible) => Message.ChangedVisibility({ visible }))],
+    subscriptions: () => [HtmlSubscription.onWindow('focus', Message.ChangedWindowFocus({ isFocused: true })), HtmlSubscription.onWindow('blur', ({ within }) => Message.ChangedWindowFocus({ isFocused: within === true })), HtmlSubscription.onVisibility((visible) => Message.ChangedVisibility({ visible }))],
     view: (h, { draggedKey, isWindowFocused, isPageVisible }) => {
         const { position: { block = 'end', inline = 'end' } = {}, limit = 3 } = h.props;
         const inlineDirection = h.reads.direction?.direction === 'rtl' ? -1 : 1;

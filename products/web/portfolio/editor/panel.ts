@@ -40,7 +40,7 @@ const EntryRowRef = Html.ref('EditorEntryRow', 'button');
 const HeadingRef = Html.ref('EditorHeading', 'h3');
 const EntryRef = Html.ref('EditorEntry', 'div');
 const ComposingRef = Html.ref('EditorComposing', 'div');
-const focusTitle = InputField.Focus.make({ within: EntryRef, path: ['title'] });
+const focusTitle = InputField.Focus.make({ container: EntryRef, path: ['title'] });
 const FormRef = Html.ref('EditorForm', 'form');
 const HeroHeadingRef = Html.ref('EditorHeroHeading', 'h3');
 const FilesRef = Html.ref('EditorFiles', 'div');
@@ -406,7 +406,7 @@ const Panel = Html.component({ name: 'EditorPanel', props: EditorProps, model: E
                 onUndefined: () =>
                     first === 'entries'
                         ? $.evolve({ tab: 'entries' as const, entriesPage: EditorState.EntriesPage.cases.List.make({ lastOpenedId: null }) }).run(focusControl(CreateRef))
-                        : $.evolve({ tab: 'profile' as const }).run(first === 'hero' ? focusControl(HeroHeadingRef) : InputField.Focus.make({ within: FormRef, path })),
+                        : $.evolve({ tab: 'profile' as const }).run(first === 'hero' ? focusControl(HeroHeadingRef) : InputField.Focus.make({ container: FormRef, path })),
             });
         },
     },

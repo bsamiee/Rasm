@@ -112,8 +112,8 @@ const renderField = <Msg, R = never>(
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const InputField = Object.assign(renderField, {
-    Focus: Command.make('InputField.focus', { args: { within: Renderer.Ref, path: Schema.Array(Schema.PropertyKey) } }, ({ within, path }) =>
-        Renderer.Refs.use((refs) => refs.lookup(within)).pipe(
+    Focus: Command.make('InputField.focus', { args: { container: Renderer.Ref, path: Schema.Array(Schema.PropertyKey) } }, ({ container, path }) =>
+        Renderer.Refs.use((refs) => refs.lookup(container)).pipe(
             Effect.map((scope) =>
                 scope.pipe(
                     Option.filter((node): node is Element => Predicate.hasProperty(node, 'querySelector')),

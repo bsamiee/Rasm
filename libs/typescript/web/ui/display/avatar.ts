@@ -12,10 +12,10 @@ const arabicScript = /\p{Script=Arabic}/v;
 
 const texts = translate(
     'en',
-    { online: 'Online', away: 'Away', busy: 'Busy', offline: 'Offline', remaining: (count: number, format: Format) => `${format.number(count)} more`, remainingCount: (count: number, format: Format) => `+${format.number(count, { notation: 'compact' })}` },
+    { online: 'Online', away: 'Away', busy: 'Busy', offline: 'Offline', formatRemaining: (count: number, format: Format) => `${format.number(count)} more`, remainingCount: (count: number, format: Format) => `+${format.number(count, { notation: 'compact' })}` },
     {
-        ar: { online: 'متصل', away: 'بعيد', busy: 'مشغول', offline: 'غير متصل', remaining: (count, format) => `${format.number(count)} آخرون`, remainingCount: (count, format) => `+${format.number(count, { notation: 'compact' })}` },
-        fa: { online: 'برخط', away: 'دور از دسترس', busy: 'مشغول', offline: 'برون‌خط', remaining: (count, format) => `${format.number(count)} نفر دیگر`, remainingCount: (count, format) => `+${format.number(count, { notation: 'compact' })}` },
+        ar: { online: 'متصل', away: 'بعيد', busy: 'مشغول', offline: 'غير متصل', formatRemaining: (count, format) => `${format.number(count)} آخرون`, remainingCount: (count, format) => `+${format.number(count, { notation: 'compact' })}` },
+        fa: { online: 'برخط', away: 'دور از دسترس', busy: 'مشغول', offline: 'برون‌خط', formatRemaining: (count, format) => `${format.number(count)} نفر دیگر`, remainingCount: (count, format) => `+${format.number(count, { notation: 'compact' })}` },
     },
 );
 
@@ -63,12 +63,12 @@ const drawPerson = <Msg>(h: Localized<Msg>, { name, src, seed = name, presence, 
 
 const drawPeople = <Msg>(h: Localized<Msg>, { label, people, total = people.length, topmost = 'first', ...styleOptions }: People & StyleOptions) => {
     const text = texts(h.reads.locale);
-    const remaining = total - people.length;
+    const hiddenCount = total - people.length;
     return decorate(h.ul, 'avatars', { ...styleOptions, topmost })
         .attrs({ role: 'list', 'aria-label': label })
         .children(
             people.map((person, index) => drawPerson(h, person, 'li', false).key(`${index}`)),
-            remaining > 0 ? decorate(h.li.key('remaining'), 'avatar').children(h.span.attrs({ part: 'portrait', role: 'img', 'aria-label': text.remaining(remaining) }).children(h.span.attrs({ part: 'initials', 'aria-hidden': 'true' }).children(text.remainingCount(remaining)))) : undefined,
+            hiddenCount > 0 ? decorate(h.li.key('remaining'), 'avatar').children(h.span.attrs({ part: 'portrait', role: 'img', 'aria-label': text.formatRemaining(hiddenCount) }).children(h.span.attrs({ part: 'initials', 'aria-hidden': 'true' }).children(text.remainingCount(hiddenCount)))) : undefined,
         );
 };
 

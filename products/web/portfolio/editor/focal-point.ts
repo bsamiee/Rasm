@@ -56,7 +56,7 @@ const FocalPoint = Html.component({ name: 'FocalPoint', props: Schema.Struct({ a
                                 slider
                                     .root(h.div.class('slider'))
                                     .children(
-                                        h.span.attr('data-field-label', '').children(`${direction} focal point`),
+                                        h.span.children(`${direction} focal point`),
                                         slider.value(h.output).children(`${h.props[axis]}`),
                                         slider.control(slider.track(h.div.class('slider-track'))).children(slider.thumb({ element: h.div.class('slider-thumb'), input: h.input.attr('aria-label', `${direction} focal point`) })),
                                     ),

@@ -371,11 +371,10 @@ const PdfReader = Object.assign(
                                                               h.span(text.page),
                                                               Input(h, {
                                                                   element: toolbar.input({
-                                                                      element: h.input
+                                                                      element: decorate(h.input, 'inputGroup', { size: 's' })
                                                                           .key('page')
                                                                           .ref(PageRef)
                                                                           .attrs({
-                                                                              'data-field-control': '',
                                                                               role: 'spinbutton',
                                                                               'aria-valuenow': `${current}`,
                                                                               'aria-valuemin': '1',

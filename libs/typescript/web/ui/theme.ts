@@ -74,7 +74,7 @@ const base = {
         card: { variant: 'panel', axis: ['block', 'inline'] },
         disclosure: {},
         facts: {},
-        group: { joined: ['inline', 'block'] },
+        group: { axis: ['inline', 'block'] },
         icon: {},
         inputGroup: { variant: 'inset' },
         item: {},
