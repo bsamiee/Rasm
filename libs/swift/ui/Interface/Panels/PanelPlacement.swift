@@ -70,7 +70,7 @@ public struct NotchGeometry: Equatable, Sendable {
 
     public func collapsedFrame(backingScaleFactor: CGFloat? = nil) -> CGRect {
         let width = hasHardwareNotch ? notchWidth : min(expandedSize.width, max(Self.collapsedFallbackMinimumWidth, expandedSize.width * Self.collapsedFallbackWidthFraction))
-        return frame(width: width, height: max(notchHeight, menuBarHeight), scale: backingScaleFactor ?? self.backingScaleFactor)
+        return frame(width: width, height: max(notchHeight, menuBarHeight).rounded(.up), scale: backingScaleFactor ?? self.backingScaleFactor)
     }
 
     public func expandedFrame(bleed: CGFloat = 0, backingScaleFactor: CGFloat? = nil) -> CGRect {

@@ -91,12 +91,18 @@ private struct SurfacePanelRootView<Content: View>: View {
         let drawsSurface = native == nil && chrome.glassStyle != nil
         let layer = theme.surface[keyPath: chrome.layer]
         let customGlass = allowsGlass ? layer.glass : nil
-        let resolvedRadii = box.effectiveCornerRadii ?? chrome.resolvedCornerRadii(in: theme, direction: direction)
+        let notchRadii = notch.map { RectangleCornerRadii(bottomLeading: $0.bottomCornerRadius, bottomTrailing: $0.bottomCornerRadius) }
+        let resolvedRadii = notchRadii ?? box.effectiveCornerRadii ?? chrome.resolvedCornerRadii(in: theme, direction: direction)
         let containerShape = UnevenRoundedRectangle(cornerRadii: resolvedRadii, style: .continuous)
         let isGlass = allowsGlass && (native != nil || drawsSurface || notch != nil && box.notchKeepsContentVisible)
         let surfaceOutline = chrome.outline(in: direction)
         let heldHeight: CGFloat? = box.profile.sizing == .tallest ? .infinity : nil
-        let rooted = WindowRoot(overlays: overlays) { panelContent(in: direction).environment(\.isOnGlass, isGlass) }.frame(maxHeight: heldHeight, alignment: .top).background {
+        let clip = notch.map { AnyShape($0) } ?? (drawsSurface && customGlass == nil ? AnyShape(surfaceOutline) : AnyShape(Rectangle()))
+        let isPinnable = box.profile.allowsPinning
+        let takesKey = box.profile.allowsKeyWindow && box.profile.takesKeyOnPresentation
+        let rooted = WindowRoot(overlays: overlays) { panelContent.grounded(on: notch.map { _ in AdaptiveColor(theme.surface.notch.compactFill) }).environment(\.isOnGlass, isGlass) }.frame(
+            maxHeight: heldHeight, alignment: .top
+        ).background {
             switch (drawsSurface, customGlass, notch) {
             case (true, let treatment?, _):
                 let glass = treatment.interactive(chrome.isInteractive == true)
@@ -106,40 +112,21 @@ private struct SurfacePanelRootView<Content: View>: View {
             default: EmptyView()
             }
         }
-        return Group {
-            switch (notch, drawsSurface && customGlass == nil) {
-            case (let notch?, _): rooted.clipShape(notch)
-            case (nil, true): rooted.clipShape(surfaceOutline)
-            case (nil, false): rooted
-            }
-        }.modifier(PanelDragModifier(isEnabled: box.profile.allowsPinning, shape: containerShape)).containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(
-            box.profile.motionPolicy
-        ).environment(\.theme, theme).onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(
-            \.windowObserver, windowObserver
-        ).modifier(WindowStateBridge(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, box.profile.allowsPinning ? pin : nil).onChange(of: direction)
-        { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
+        return rooted.clipShape(clip).contentShape(containerShape).gesture(WindowDragGesture(), isEnabled: isPinnable).allowsWindowActivationEvents(isPinnable ? true : nil).containerShape(
+            containerShape
+        ).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).transformEnvironment(\.appearsActive) { isActive in
+            isActive = isActive || !takesKey
+        }.onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(\.windowObserver, windowObserver).modifier(
+            WindowStateBridge(observer: windowObserver)
+        ).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, isPinnable ? pin : nil).onChange(of: direction) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
     }
 
-    @ContentBuilder private func panelContent(in direction: LayoutDirection) -> some View {
-        switch box.notchBehavior {
-        case nil: box.content
-        case let behavior?:
-            let geometry = behavior.geometry
-            NotchCompanionLayerLayout(geometry: geometry, notchOffset: box.notchOffset, spacing: box.panelTheme.spacing.sm, direction: direction) { box.content }.environment(behavior)
-                .accessibilityHidden(!box.notchKeepsContentVisible)
+    private var panelContent: some View {
+        let notch = box.notchBehavior.map { behavior in
+            NotchCompanionLayerLayout(geometry: behavior.geometry, notchOffset: box.notchOffset, flare: box.notchOutline?.flare ?? 0, spacing: box.panelTheme.spacing.sm)
         }
-    }
-}
-
-private struct PanelDragModifier<Region: Shape>: ViewModifier {
-    let isEnabled: Bool
-    let shape: Region
-
-    @ContentBuilder func body(content: Content) -> some View {
-        switch isEnabled {
-        case true: content.contentShape(shape).gesture(WindowDragGesture()).allowsWindowActivationEvents()
-        case false: content
-        }
+        let layout = notch.map { AnyLayout($0) } ?? AnyLayout(VStackLayout())
+        return layout { box.content }.environment(box.notchBehavior).accessibilityHidden(notch != nil && !box.notchKeepsContentVisible)
     }
 }
 
@@ -1003,7 +990,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                     var outline = NotchIslandShape(
                         topCornerRadius: geometry.hasHardwareNotch ? notch.concaveTopCornerRadius : notch.convexTopCornerRadius, bottomCornerRadius: notch.bottomCornerRadius)
                     outline.viewport = CGRect(x: region.minX - envelope.minX, y: envelope.maxY - region.maxY, width: region.width, height: region.height)
-                    owner.contentBox.notchOutline = interactive ? outline : nil
+                    owner.contentBox.notchOutline = outline
                     owner.applyFrame(envelope, to: window)
                 default: break
                 }
