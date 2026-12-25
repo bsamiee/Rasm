@@ -60,7 +60,7 @@ export default defineConfig({
                     ...['node:timers', 'node:timers/promises'].map((name) => ({ name, message: 'Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`' })),
                 ],
                 patterns: [
-                    ...Object.entries<Record<string, readonly string[]>>({
+                    ...Object.entries<Record<string, readonly (string | { readonly name: string; readonly allowImportNames: string[] })[]>>({
                         effect: {
                             BigDecimal: ['big.js', 'bignumber.js', 'decimal.js'],
                             ByteSize: ['bytes', 'pretty-bytes'],
@@ -74,16 +74,16 @@ export default defineConfig({
                             JsonPointer: ['json-pointer', 'jsonpointer'],
                             Rational: ['fraction.js'],
                             SemVer: ['semver', 'verkit'],
-                            TextDiff: ['diff'],
+                            TextDiff: [{ name: 'diff', allowImportNames: ['parsePatch', 'StructuredPatch', 'StructuredPatchHunk'] }],
                         },
-                        'effect/crypto': { Digest: ['@noble/hashes'], SecureRandom: ['nanoid', 'ulid', 'uuid'] },
+                        'effect/crypto': { Digest: ['@noble/hashes/legacy.js', '@noble/hashes/sha2.js'], Kdf: ['@noble/hashes/argon2.js', '@noble/hashes/hkdf.js', '@noble/hashes/pbkdf2.js'], Mac: ['@noble/hashes/hmac.js'], SecureRandom: ['nanoid', 'ulid', 'uuid'] },
                         'effect/encoding': { Csv: ['csv-parse', 'csv-stringify', 'papaparse'], Ini: ['ini'], Json5: ['json5'], Sse: ['eventsource-parser'], Tar: ['tar', 'tar-stream'], Toml: ['smol-toml'], Xml: ['fast-xml-builder', 'fast-xml-parser'], Zip: ['adm-zip', 'archiver', 'fflate', 'jszip'] },
                         'effect/jose': { Jwt: ['jose'] },
                         'effect/net': { IpNetwork: ['netmask'] },
                         'effect/persistence': { UserDirectories: ['env-paths'] },
                         'effect/process': { CommandLine: ['shell-quote'] },
                         '@effect': { 'chat-discord': ['discord.js'], 'chat-slack': ['@slack/bolt', '@slack/web-api'], 'chat-teams': ['botbuilder'], 'chat-telegram': ['grammy', 'telegraf'], 'chat-whatsapp': ['whatsapp-web.js'] },
-                    }).flatMap(([entry, modules]) => Object.entries(modules).map(([module, names]) => ({ regex: `^(?:${names.map(RegExp.escape).join('|')})(?:/|$)`, message: replacedBy(module, entry) }))),
+                    }).flatMap(([entry, modules]) => Object.entries(modules).flatMap(([module, rows]) => rows.map((row) => (typeof row === 'string' ? { name: row } : row)).map(({ name, ...allowed }) => ({ regex: `^${RegExp.escape(name)}(?:/|$)`, ...allowed, message: replacedBy(module, entry) })))),
                     {
                         regex: '(?:^|[/-])react(?:-[a-z-]+)?(?:/|$)',
                         message: 'Build web interfaces on `effect/ui`, with components of `@rasm/web-ui`, motion, drag and zoom of `@rasm/web-motion`, and input of `@rasm/web-interaction`. Icons of `lucide` go through `Icon`, and views that load or fail through `Component.lazy`',
