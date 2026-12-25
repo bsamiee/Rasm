@@ -280,4 +280,22 @@
 
         [part~='Collection-checkbox']::after { forced-color-adjust: none; border-color: HighlightText; }
     }
+
+    /* --- [FILTERS] */
+
+    [part~='FilterBar'] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; > [part~='inputGroup'] { inline-size: auto; } }
+
+    [part~='FilterBar'] > [data-paused] > button:first-child { text-decoration-line: line-through; }
+
+    [part~='FilterBar-pause']::before { content: '\23F8\FE0E' / ''; }
+
+    [part~='FilterBar-pause'][aria-pressed='true']::before { content: '\25B6\FE0E' / ''; }
+
+    [part~='FilterBar-remove']::before { content: '\2715' / ''; }
+
+    [part~='FilterBar-form'] { display: grid; gap: var(--space-s); inline-size: min(20rem, 100vi - 2 * var(--space-m)); padding: var(--space-s); }
+
+    [part~='FilterBar-field'] { display: grid; gap: var(--space-3xs); }
+
+    [part~='FilterBar-options'] { display: grid; gap: var(--space-3xs); max-block-size: 40dvb; overflow: auto; overscroll-behavior: contain; > label { display: flex; gap: var(--space-2xs); align-items: center; min-block-size: var(--target-minimum); } }
 }

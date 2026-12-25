@@ -125,6 +125,7 @@
         "./styles/ui.css": "./styles/ui.css",
         "./theme": "./theme.ts",
         "./vite.node": "./vite.node.ts",
+        "./collections/filter-bar": "./collections/filter-bar.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
