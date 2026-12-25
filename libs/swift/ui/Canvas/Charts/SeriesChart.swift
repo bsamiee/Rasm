@@ -331,7 +331,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
 
     private func navigate(_ press: KeyPress) -> KeyPress.Result {
         let keys = model.navigationPositions
-        switch press.modifiers {
+        switch press.heldModifiers {
         case [] where isEnabled && !keys.isEmpty:
             switch press.key {
             case .escape: select(nil)

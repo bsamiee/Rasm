@@ -265,7 +265,7 @@ public struct ActivityHeatmap: View {
             ) { (showsLegend ? colors : nil).map(legend(colors:)) }.focusable(isEnabled).onKeyPress(
                 keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
             ) { press in
-                switch press.modifiers {
+                switch press.heldModifiers {
                 case [] where isEnabled:
                     let forward = (press.key == .rightArrow) == (layoutDirection == .leftToRight)
                     switch press.key {

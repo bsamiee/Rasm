@@ -178,7 +178,7 @@ public struct Histogram: View {
             }.accessibilityChartDescriptor(accessibility).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).chartPlotHover(showsHover).focusable(isEnabled).onKeyPress(
                 keys: [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
             ) { press in
-                switch press.modifiers {
+                switch press.heldModifiers {
                 case [] where isEnabled:
                     let destination: ClosedRange<Double>? =
                         switch press.key {
