@@ -23,12 +23,11 @@ public struct SearchError: CustomNSError, Equatable, LocalizedError, Representat
     public let subject: String
     public let query: String?
     public let candidates: [String]
-    public let nearestLimit: Int
-    public let candidateLimit: Int
+    public var nearestLimit = 8
+    public var candidateLimit = 100
 
-    public init(subject: String, reason: Reason = .missing, query: String? = nil, candidates: [String] = [], nearestLimit: Int = 8, candidateLimit: Int = 100) {
+    public init(subject: String, reason: Reason = .missing, query: String? = nil, candidates: [String] = []) {
         (self.subject, self.reason, self.query, self.candidates) = (subject, reason, query, candidates)
-        (self.nearestLimit, self.candidateLimit) = (max(0, nearestLimit), max(0, candidateLimit))
     }
 
     public static var errorDomain: String { "SearchError" }
@@ -36,7 +35,10 @@ public struct SearchError: CustomNSError, Equatable, LocalizedError, Representat
     public var errorDescription: String? {
         let locale = Locale(identifier: "en")
         let refusal = "\(reason == .missing ? "No" : "Multiple") \(subject)"
-        func listed(_ names: [String], limit: Int) -> String { (names.prefix(limit) + (names.count > limit ? ["\(names.count - limit) more"] : [])).formatted(.list(type: .and).locale(locale)) }
+        func listed(_ names: [String], limit: Int) -> String {
+            let shown = names.prefix(max(0, limit))
+            return (shown + (names.count > shown.count ? ["\(names.count - shown.count) more"] : [])).formatted(.list(type: .and).locale(locale))
+        }
         switch query?.trimmingCharacters(in: .whitespacesAndNewlines) {
         case nil, "": return candidates.isEmpty ? refusal : "\(refusal), candidates: \(listed(candidates, limit: candidateLimit))"
         case let text?:
@@ -45,7 +47,7 @@ public struct SearchError: CustomNSError, Equatable, LocalizedError, Representat
             return switch (nearest.count, candidates.count) {
             case (_, 0): "\(refusal) matching \(text)"
             case (1..., _): "\(refusal) matching \(text), nearest: \(listed(nearest, limit: nearestLimit))"
-            case (_, ...nearestLimit): "\(refusal) matching \(text), candidates: \(listed(candidates, limit: candidateLimit))"
+            case (_, let count) where count <= nearestLimit: "\(refusal) matching \(text), candidates: \(listed(candidates, limit: candidateLimit))"
             case (_, let count): "\(refusal) matching \(text), none of \(count) candidates is near"
             }
         }

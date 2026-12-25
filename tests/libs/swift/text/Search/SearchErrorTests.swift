@@ -39,4 +39,12 @@ struct SearchErrorTests {
     @Test(arguments: missDescriptionCases) func describesTheMissFromItsQueryAndCandidates(reason: SearchError.Reason, query: String?, candidates: [String], expected: String) {
         expectNoDifference(SearchError(subject: "window", reason: reason, query: query, candidates: candidates).errorDescription, expected)
     }
+
+    @Test func listsAsManyCandidatesAsItsHolderAllows() {
+        var refusal = SearchError(subject: "window", candidates: ["a", "b", "c"])
+        refusal.candidateLimit = 2
+        expectNoDifference(refusal.errorDescription, "No window, candidates: a, b, and 1 more")
+        refusal.candidateLimit = -1
+        expectNoDifference(refusal.errorDescription, "No window, candidates: 3 more")
+    }
 }
