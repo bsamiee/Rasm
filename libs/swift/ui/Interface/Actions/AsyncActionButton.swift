@@ -23,9 +23,16 @@ public enum ControlShape: Hashable, CaseIterable, Sendable {
 }
 
 @MemberwiseInit(.public) public struct ControlFeedback: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Shake: Hashable, Sendable {
+        public var amplitude: CGFloat = 6
+        public var cycles: Int = 3
+        public var duration: TimeInterval = 0.32
+    }
+
     public var hovered: SurfaceStyle.Tier? = .wash(.hover)
     public var pressed: SurfaceStyle.Tier? = .wash(.pressed)
     public var release: Motion.Timing = .micro
+    public var failure: Shake? = Shake()
 }
 
 @MemberwiseInit(.public) public struct ActionPresentation: Equatable, Hashable, Sendable {
@@ -288,6 +295,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
                     }
                 } == true
         }
+        let shake = presentation.feedback.failure ?? .init(amplitude: 0, cycles: 0)
         run.attach(owner, action: start)
         return Button(role: role) {
             switch isStoppable {
@@ -302,9 +310,9 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             case true: label
             case false: existing
             }
-        }.onHover { isInside in isHovered = isInside }.accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(\.actionExecution, execution).environment(
-            \.actionStatusMessage, run.statusMessage
-        ).task(id: run.isRunning) {
+        }.shake(shake.amplitude, cycles: shake.cycles, duration: shake.duration, trigger: run.failures).onHover { isInside in isHovered = isInside }.accessibilityValue(
+            value ?? Text(verbatim: ""), isEnabled: value != nil
+        ).environment(\.actionExecution, execution).environment(\.actionStatusMessage, run.statusMessage).task(id: run.isRunning) {
             let look = presentation.indicator ?? .init()
             let now = ContinuousClock.now
             let due = run.isRunning ? now + look.delay : indicatedSince.map { since in since + look.minimumDuration } ?? now
