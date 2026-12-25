@@ -8,23 +8,134 @@ import "pkl:platform"
 display_skip_reasons = List()
 fail_fast = false
 recheck_after_fix = true
+env { ["BOATPARTY"] = "1" }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 // --- [STEPS]
 
-local configured: Mapping<String, Step> = new {
-  local bash = "bash -o errexit -o pipefail -c"
-  local cFamily = "c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp"
+local bash = "bash -o errexit -o pipefail -c"
 
-  local function reads(run: String): CommandSpec = new CommandSpec {
-    command = run
-    effect = "read"
+local function reads(run: String): CommandSpec = new CommandSpec {
+  command = run
+  effect = "read"
+}
+
+local function writes(run: String): CommandSpec = new CommandSpec {
+  command = run
+  effect = "write"
+}
+
+local installed = "exec_ok('test -d node_modules')"
+
+// --- [DEPENDENCY_FOLDERS]
+
+local dependent: Mapping<String, Step> = new {
+  // --- [WEB]
+
+  ["oxfmt"] = (Builtins.oxfmt) {
+    glob =
+      "**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,mdx,vue,json,jsonc,json5,markdown,htm,scss,less,graphql,gql,handlebars,hbs}"
+    exclude = List("**/package-lock.json", "**/vcpkg.json")
+    depends = List("ast-grep", "oxlint", "stylelint")
+    check_diff = null
   }
 
-  local function writes(run: String): CommandSpec = new CommandSpec {
-    command = run
-    effect = "write"
+  ["oxlint"] = (Builtins.ox_lint) {
+    local lint = "oxlint --config oxlint.config.ts --format stylish --no-error-on-unmatched-pattern"
+    check = reads("\(lint) {{files}}")
+    fix = writes("\(lint) --fix {{files}}")
+    diagnostic_format = "stylish"
+  }
+
+  ["stylelint"] = (Builtins.stylelint) {
+    env { ["NODE_OPTIONS"] = "--throw-deprecation" }
+    check = reads("stylelint --config .config/stylelint.config.ts {{files}}")
+    fix = writes("stylelint --config .config/stylelint.config.ts --fix {{files}}")
+  }
+
+  // --- [PYTHON]
+
+  local scripts = new Step {
+    glob = List("**/*.py", "**/*.py.lock")
+    shell = bash
+  }
+
+  local selectScripts =
+    #"""
+    shopt -s lastpipe array_expand_once
+    paths=({{files}})
+    declare -A modules
+    for path in "${paths[@]%.lock}"; do modules[$path]=1; done
+    { rg --files-with-matches --null '^# /// script$' -- "${!modules[@]}" || [[ $? == 1 ]]; } | mapfile -t -d '' scripts
+    """#
+
+  local function perEnvironment(checker: String, options: String): CommandSpec =
+    writes(
+      #"""
+      \#(selectScripts)
+      status=0
+      for script in "${scripts[@]}"; do
+        unset 'modules[$script]'
+        \#(checker) "$script" \#(options) --python-executable "$(uv python find --script "$script")" || status=1
+      done
+      unset script
+      [[ "{{workspace}}" != . || -z ${modules[*]} ]] || \#(checker) "${!modules[@]}" \#(options) --python-executable "$(uv python find)" || status=1
+      exit "$status"
+      """#,
+    )
+
+  ["uv-lock-scripts"] = (scripts) {
+    check =
+      writes(
+        #"""
+        \#(selectScripts)
+        [[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}" | xargs -0 -n 1 -P 0 uv sync --locked --quiet --no-config --script
+        """#,
+      )
+  }
+
+  ["mypy"] = (scripts) {
+    workspace_indicator = "pyproject.toml"
+    depends = "uv-lock-scripts"
+    check = perEnvironment("mypy", #"--cache-dir "${CACHE_DIR:?}/mypy/${script:-modules}""#)
+    diagnostic_format = Builtins.mypy.diagnostic_format
+  }
+
+  ["refurb"] = (scripts) {
+    workspace_indicator = "pyproject.toml"
+    depends = "uv-lock-scripts"
+    check = perEnvironment("refurb", "-- -n0 --cache-dir /dev/null")
+  }
+
+  ["ty-scripts"] = (scripts) {
+    env { ["UV_FROZEN"] = "1" }
+    check =
+      writes(
+        #"""
+        \#(selectScripts)
+        [[ -z ${scripts[*]} ]] || yq -p toml -o tsv '[.tool.uv.environments[] | capture("sys_platform\\s*==\\s*[\\x27\"](?P<os>[^\\x27\"]+)[\\x27\"]").os] | unique | .[]' pyproject.toml |
+          xargs -I '{}' ty check --python-platform '{}' "${scripts[@]}"
+        """#,
+      )
+    diagnostic_format = Builtins.ty.diagnostic_format
+  }
+
+  ["vulture"] = new Step {
+    glob = "**/*.py"
+    workspace_indicator = "pyproject.toml"
+    check = reads(#"[ "{{workspace}}" != . ] || vulture {{files}}"#)
+    diagnostic_format = "gcc"
+  }
+}
+
+// --- [CONFIGURED]
+
+local configured: Mapping<String, Step> = new {
+  local cFamily = "c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp"
+
+  for (name, step in dependent) {
+    [name] = (step) { step_condition = installed }
   }
 
   // --- [FILES]
@@ -68,14 +179,6 @@ local configured: Mapping<String, Step> = new {
   ["nix-fmt"] = Builtins.nix_fmt
 
   ["pkl-format"] = Builtins.pkl_format
-
-  ["oxfmt"] = (Builtins.oxfmt) {
-    glob =
-      "**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,mdx,vue,json,jsonc,json5,markdown,htm,scss,less,graphql,gql,handlebars,hbs}"
-    exclude = List("**/package-lock.json", "**/vcpkg.json")
-    depends = List("ast-grep", "oxlint", "stylelint")
-    check_diff = null
-  }
 
   ["tombi"] = (Builtins.tombi) {
     check =
@@ -146,84 +249,12 @@ local configured: Mapping<String, Step> = new {
 
   // --- [PYTHON]
 
-  local scripts = new Step {
-    glob = List("**/*.py", "**/*.py.lock")
-    shell = bash
-  }
-
-  local selectScripts =
-    #"""
-    shopt -s lastpipe array_expand_once
-    paths=({{files}})
-    declare -A modules
-    for path in "${paths[@]%.lock}"; do modules[$path]=1; done
-    { rg --files-with-matches --null '^# /// script$' -- "${!modules[@]}" || [[ $? == 1 ]]; } | mapfile -t -d '' scripts
-    """#
-
-  local function perEnvironment(checker: String, options: String): CommandSpec =
-    writes(
-      #"""
-      \#(selectScripts)
-      status=0
-      for script in "${scripts[@]}"; do
-        unset 'modules[$script]'
-        \#(checker) "$script" \#(options) --python-executable "$(uv python find --script "$script")" || status=1
-      done
-      unset script
-      [[ "{{workspace}}" != . || -z ${modules[*]} ]] || \#(checker) "${!modules[@]}" \#(options) --python-executable "$(uv python find)" || status=1
-      exit "$status"
-      """#,
-    )
-
   ["ruff"] = (Builtins.ruff) {
     apply_check_diff = false
   }
 
   ["ruff-format"] = (Builtins.ruff_format) {
     depends = "ruff"
-  }
-
-  ["uv-lock-scripts"] = (scripts) {
-    check =
-      writes(
-        #"""
-        \#(selectScripts)
-        [[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}" | xargs -0 -n 1 -P 0 uv sync --locked --quiet --no-config --script
-        """#,
-      )
-  }
-
-  ["mypy"] = (scripts) {
-    workspace_indicator = "pyproject.toml"
-    depends = "uv-lock-scripts"
-    check = perEnvironment("mypy", #"--cache-dir "${CACHE_DIR:?}/mypy/${script:-modules}""#)
-    diagnostic_format = Builtins.mypy.diagnostic_format
-  }
-
-  ["refurb"] = (scripts) {
-    workspace_indicator = "pyproject.toml"
-    depends = "uv-lock-scripts"
-    check = perEnvironment("refurb", "-- -n0 --cache-dir /dev/null")
-  }
-
-  ["ty-scripts"] = (scripts) {
-    env { ["UV_FROZEN"] = "1" }
-    check =
-      writes(
-        #"""
-        \#(selectScripts)
-        [[ -z ${scripts[*]} ]] || yq -p toml -o tsv '[.tool.uv.environments[] | capture("sys_platform\\s*==\\s*[\\x27\"](?P<os>[^\\x27\"]+)[\\x27\"]").os] | unique | .[]' pyproject.toml |
-          xargs -I '{}' ty check --python-platform '{}' "${scripts[@]}"
-        """#,
-      )
-    diagnostic_format = Builtins.ty.diagnostic_format
-  }
-
-  ["vulture"] = new Step {
-    glob = "**/*.py"
-    workspace_indicator = "pyproject.toml"
-    check = reads(#"[ "{{workspace}}" != . ] || vulture {{files}}"#)
-    diagnostic_format = "gcc"
   }
 
   // --- [DOTNET]
@@ -333,19 +364,18 @@ local configured: Mapping<String, Step> = new {
     }
   }
 
-  // --- [WEB]
+  // --- [DEPENDENCY_FOLDERS]
 
-  ["oxlint"] = (Builtins.ox_lint) {
-    local lint = "oxlint --config oxlint.config.ts --format stylish --no-error-on-unmatched-pattern"
-    check = reads("\(lint) {{files}}")
-    fix = writes("\(lint) --fix {{files}}")
-    diagnostic_format = "stylish"
-  }
-
-  ["stylelint"] = (Builtins.stylelint) {
-    env { ["NODE_OPTIONS"] = "--throw-deprecation" }
-    check = reads("stylelint --config .config/stylelint.config.ts {{files}}")
-    fix = writes("stylelint --config .config/stylelint.config.ts --fix {{files}}")
+  ["dependencies"] = new Step {
+    glob =
+      dependent
+        .toMap()
+        .values
+        .flatMap((step) -> if (step.glob is List) step.glob else List(step.glob))
+        .distinct
+    step_condition = "!\(installed)"
+    exclusive = true
+    check = writes("boatparty run hk check {{files}}")
   }
 }
 

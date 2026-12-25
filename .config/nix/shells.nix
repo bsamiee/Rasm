@@ -456,13 +456,14 @@
         programs = [
           "nx"
           "npx"
-          "oxlint"
           "tsc"
           "vitest"
           "pytest"
-          pkgs.local.ty
-          pkgs.local.hk
           pkgs.local.docker-client
+        ]
+        ++ lib.optionals isLinux [
+          "oxlint"
+          pkgs.local.ty
         ];
         definition = {
           project.name = "rasm";
