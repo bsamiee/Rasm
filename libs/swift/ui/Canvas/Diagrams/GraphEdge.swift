@@ -15,10 +15,11 @@ public enum GraphEdgeStyle: Equatable, Hashable, Sendable {
     case obstacleAware(cornerRadius: CGFloat? = nil, clearance: CGFloat? = nil, smooth: Bool = false)
 }
 
-public enum GraphRouteFailure: Equatable, Hashable, Sendable {
+public enum GraphRouteFailure: Error, Equatable, Hashable, Sendable {
     case invalidEndpoints
     case endpointObstructed(isSource: Bool)
     case noFeasiblePath
+    case stepLimitReached
 
     public var label: LocalizedStringResource {
         switch self {
@@ -26,6 +27,7 @@ public enum GraphRouteFailure: Equatable, Hashable, Sendable {
         case .endpointObstructed(true): .init("Source port obstructed", bundle: .module)
         case .endpointObstructed(false): .init("Destination port obstructed", bundle: .module)
         case .noFeasiblePath: .init("No unobstructed route available", bundle: .module)
+        case .stepLimitReached: .init("Too many obstacles between the ports", bundle: .module)
         }
     }
 }
@@ -518,12 +520,11 @@ public enum GraphEdgeRouter: Sendable {
         case (_, true, _): return .noRoute(.endpointObstructed(isSource: true))
         case (_, _, true): return .noRoute(.endpointObstructed(isSource: false))
         case (true, false, false):
-            let paths = Array(
-                sequence(state: legs.makeIterator()) { iterator in
-                    iterator.next().flatMap { start, end in shortestOrthogonalLeg(from: start, to: end, obstacles: inflated, searchMargin: request.edgeStyle.routingMargin, bendPenalty: clearance * 2)
-                    }
-                })
-            return (paths.count == legs.count ? paths : nil).map { completed in
+            do throws(GraphRouteFailure) {
+                let completed = try legs.map { leg throws(GraphRouteFailure) in
+                    try shortestOrthogonalLeg(
+                        from: leg.0, to: leg.1, obstacles: inflated, searchMargin: request.edgeStyle.routingMargin, bendPenalty: clearance * 2, steps: max(1, request.edgeStyle.maximumRouteSteps / legs.count))
+                }
                 let waypoints = collapseCollinear([request.start] + completed.joined() + [request.end], preserving: Set(request.relays + [exit, entry]))
                 let styled = buildRoute(waypoints: waypoints, request: request, cornerRadius: cornerRadius, curvature: 0, smooth: smooth)
                 let candidate =
@@ -536,7 +537,7 @@ public enum GraphEdgeRouter: Sendable {
                         let closeCost = prior.cost <= candidate.cost + request.edgeStyle.hysteresisMargin
                         return sameAttachment && sameShape && closeCost && !intersects(prior.path, obstacles: obstacles, clearance: clearanceBand) ? prior : nil
                     } ?? candidate)
-            } ?? .noRoute(.noFeasiblePath)
+            } catch { return .noRoute(error) }
         }
     }
 
@@ -546,7 +547,9 @@ public enum GraphEdgeRouter: Sendable {
         return obstacles.contains { obstacle in obstacle.intersects(overlap) && region.intersects(Path(obstacle).cgPath) }
     }
 
-    private static func shortestOrthogonalLeg(from start: CGPoint, to end: CGPoint, obstacles: [CGRect], searchMargin: CGFloat, bendPenalty: CGFloat) -> [CGPoint]? {
+    private static func shortestOrthogonalLeg(from start: CGPoint, to end: CGPoint, obstacles: [CGRect], searchMargin: CGFloat, bendPenalty: CGFloat, steps: Int) throws(GraphRouteFailure)
+        -> [CGPoint]
+    {
         let search = GraphRouteRequest.bounds(of: [start, end]).insetBy(dx: -searchMargin, dy: -searchMargin)
         let nearby = obstacles.filter { $0.intersects(search) }
         func coordinates(_ a: CGFloat, _ b: CGFloat, _ lower: KeyPath<CGRect, CGFloat>, _ upper: KeyPath<CGRect, CGFloat>) -> [CGFloat] {
@@ -558,21 +561,25 @@ public enum GraphEdgeRouter: Sendable {
         let ys = coordinates(start.y, end.y, \.minY, \.maxY)
         let source = (xs.partitioningIndex { $0 >= start.x }, ys.partitioningIndex { $0 >= start.y })
         let target = (xs.partitioningIndex { $0 >= end.x }, ys.partitioningIndex { $0 >= end.y })
-        return xs.indices.contains(source.0) && ys.indices.contains(source.1) && xs.indices.contains(target.0) && ys.indices.contains(target.1)
-            ? runOrthogonalSearch(xs: xs, ys: ys, start: source, goal: target, obstacles: nearby, bendPenalty: bendPenalty) : nil
+        switch xs.indices.contains(source.0) && ys.indices.contains(source.1) && xs.indices.contains(target.0) && ys.indices.contains(target.1) {
+        case true: return try runOrthogonalSearch(xs: xs, ys: ys, start: source, goal: target, obstacles: nearby, bendPenalty: bendPenalty, steps: steps).get()
+        case false: throw .noFeasiblePath
+        }
     }
 
-    private static func runOrthogonalSearch(xs: [CGFloat], ys: [CGFloat], start: (Int, Int), goal: (Int, Int), obstacles: [CGRect], bendPenalty: CGFloat) -> [CGPoint]? {
+    private static func runOrthogonalSearch(xs: [CGFloat], ys: [CGFloat], start: (Int, Int), goal: (Int, Int), obstacles: [CGRect], bendPenalty: CGFloat, steps: Int) -> Result<
+        [CGPoint], GraphRouteFailure
+    > {
         let origin = GridState(ix: start.0, iy: start.1, direction: .unspecified)
         let first = FrontierNode(state: origin, gCost: 0, fCost: manhattan(xs[start.0], ys[start.1], xs[goal.0], ys[goal.1]), bends: 0)
         let seed = (open: Heap([first]), best: [origin: CGFloat.zero], parent: [GridState: GridState]())
-        return sequence(state: seed) { search -> [CGPoint]? in
+        return sequence(state: seed) { search -> Result<[CGPoint], GraphRouteFailure>? in
             switch Task.isCancelled ? nil : search.open.popMin() {
-            case nil: return nil
-            case let current? where current.gCost != search.best[current.state]: return []
+            case nil: return .failure(.noFeasiblePath)
+            case let current? where current.gCost != search.best[current.state]: return .success([])
             case let current? where current.state.ix == goal.0 && current.state.iy == goal.1:
                 let parents = search.parent
-                return sequence(first: current.state) { parents[$0] }.reversed().map { CGPoint(x: xs[$0.ix], y: ys[$0.iy]) }
+                return .success(sequence(first: current.state) { parents[$0] }.reversed().map { CGPoint(x: xs[$0.ix], y: ys[$0.iy]) })
             case let current?:
                 let point = CGPoint(x: xs[current.state.ix], y: ys[current.state.iy])
                 let neighbors: [(Int, Int, AxisDirection)] = [
@@ -592,9 +599,9 @@ public enum GraphEdgeRouter: Sendable {
                         search.open.insert(FrontierNode(state: node, gCost: cost, fCost: estimate, bends: current.bends + (bend ? 1 : 0)))
                     }
                 }
-                return []
+                return .success([])
             }
-        }.first { !$0.isEmpty }
+        }.prefix(steps).first { $0 != .success([]) } ?? .failure(.stepLimitReached)
     }
 
     private static func manhattan(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat) -> CGFloat { abs(x2 - x1) + abs(y2 - y1) }

@@ -101,6 +101,9 @@
     "Source port obstructed": {
       "comment": "Accessibility value for a graph edge whose first port is covered by another node."
     },
+    "Too many obstacles between the ports": {
+      "comment": "Accessibility value for a graph edge whose route search stopped at its limit."
+    },
     "Value": {
       "comment": "Axis label for histogram sample values."
     },

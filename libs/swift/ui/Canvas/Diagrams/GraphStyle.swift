@@ -58,11 +58,12 @@ public struct GraphStyle: Equatable, Hashable, Sendable {
         public var obstacleClearance: CGFloat
         public var hysteresisMargin: CGFloat
         public var routingMargin: CGFloat
+        public var maximumRouteSteps: Int
 
         public init(
             curvature: CGFloat = 0.45, minimumCurvature: CGFloat = 0.05, orthogonalCornerRadius: CGFloat = 8, lineWidth: CGFloat = 1.5, minimumLineWidth: CGFloat = 0.5,
             selectedLineWidthMinimum: CGFloat? = nil, selectedLineWidthIncrement: CGFloat = 0.5, minimumHitWidth: CGFloat = 12, hitWidthMultiplier: CGFloat = 4, selectedDashPattern: [CGFloat]? = nil,
-            obstacleClearance: CGFloat = 16, hysteresisMargin: CGFloat = 12, routingMargin: CGFloat = 120
+            obstacleClearance: CGFloat = 16, hysteresisMargin: CGFloat = 12, routingMargin: CGFloat = 120, maximumRouteSteps: Int = 100_000
         ) {
             self.minimumCurvature = minimumCurvature.isFinite && minimumCurvature > 0 ? minimumCurvature : 0.05
             self.curvature = curvature.isFinite ? max(self.minimumCurvature, curvature) : max(self.minimumCurvature, 0.45)
@@ -80,6 +81,7 @@ public struct GraphStyle: Equatable, Hashable, Sendable {
             self.obstacleClearance = obstacleClearance.isFinite && obstacleClearance >= 0 ? obstacleClearance : 16
             self.hysteresisMargin = hysteresisMargin.isFinite && hysteresisMargin >= 0 ? hysteresisMargin : 12
             self.routingMargin = routingMargin.isFinite && routingMargin >= 0 ? routingMargin : 120
+            self.maximumRouteSteps = max(1, maximumRouteSteps)
         }
 
         func selectedDash(at width: CGFloat) -> [CGFloat] { selectedDashPattern ?? [width * 2, width * 2.5] }
