@@ -62,18 +62,5 @@
         > input { inline-size: auto; padding-block: var(--space-3xs); padding-inline: var(--space-2xs); text-align: center; }
     }
 
-    [part~='PdfReader-find'] {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-3xs) var(--space-2xs);
-        align-items: end;
-        align-self: center;
-        max-inline-size: min(100%, var(--measure));
-
-        > [part~='PdfReader-query'] { flex: 1; }
-
-        > button { display: inline-flex; align-items: center; padding: var(--space-2xs); color: inherit; background: transparent; border: 1px solid var(--color-neutral-border); border-radius: var(--radius-control); }
-    }
-
-    [part~='PdfReader-matches'] { flex-basis: 100%; color: var(--color-muted); }
+    [part~='PdfReader-find'] { align-self: center; inline-size: min(100%, var(--measure)); }
 }

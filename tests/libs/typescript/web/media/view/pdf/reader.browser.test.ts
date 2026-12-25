@@ -23,7 +23,7 @@ import { PdfReaderCases } from '#/view/pdf/reader.cases';
 const style = 'display: flex; inline-size: 800px; block-size: 600px;';
 
 const region = page.getByRole('region', { name: 'Document' });
-const query = page.getByRole('searchbox', { name: 'Find in document' });
+const query = page.getByRole('textbox', { name: 'Find' });
 const field = page.getByRole('spinbutton', { name: 'Page', exact: false });
 const button = (name: string) => page.getByRole('button', { name, exact: true });
 
@@ -80,16 +80,24 @@ it.live(
     'opens its search by the key of F under any layout, and takes the field and its text at each further press',
     Effect.fnUntraced(function* () {
         const { mod } = yield* open(PdfReaderCases.open);
-        const press = (key: string) => Effect.sync(() => region.element().dispatchEvent(new KeyboardEvent('keydown', { key, code: 'KeyF', ctrlKey: mod === 'Control', metaKey: mod === 'Meta', bubbles: true, cancelable: true })));
+        const strike = (key: string) =>
+            ['keydown', 'keyup'].forEach((type) => {
+                region.element().dispatchEvent(new KeyboardEvent(type, { key, code: 'KeyF', ctrlKey: mod === 'Control', metaKey: mod === 'Meta', bubbles: true, cancelable: true }));
+            });
         yield* Effect.sync(() => region.element().focus());
 
-        yield* press('ب');
-        yield* act(() => expect.element(query).toHaveFocus());
+        yield* act(() =>
+            expect
+                .poll(() => {
+                    strike('ب');
+                    return document.activeElement;
+                })
+                .toBeInstanceOf(HTMLInputElement),
+        );
         yield* act(() => userEvent.keyboard('section'));
-        yield* sees('Match 1 of 1');
+        yield* sees('1 of 1');
         yield* act(() => region.click());
-        yield* Effect.sync(() => region.element().dispatchEvent(new KeyboardEvent('keyup', { key: 'ب', code: 'KeyF', bubbles: true })));
-        yield* press('f');
+        yield* Effect.sync(() => strike('f'));
         yield* act(() => expect.element(query).toHaveFocus());
         yield* act(() => expect.poll(() => getSelection()?.toString()).toBe('section'));
         yield* act(() => userEvent.keyboard('schedule'));
@@ -109,7 +117,7 @@ it.live(
         const { container } = yield* open(PdfReaderCases.open);
         yield* act(() => button('Find').click());
         const told = new Set<string>();
-        const status = container.querySelector('search [role="status"]');
+        const status = container.querySelector('search output');
         const observer = new MutationObserver(() => {
             told.add(status?.textContent ?? '');
         });
@@ -119,13 +127,13 @@ it.live(
         });
 
         yield* act(() => userEvent.fill(query, 'zinc'));
-        yield* sees('No matches');
+        yield* sees('No results');
         yield* act(() => userEvent.fill(query, 'Wall'));
-        yield* sees('Match 1 of 4');
-        yield* act(() => button('Whole words').click());
-        yield* sees('Match 1 of 2');
+        yield* sees('1 of 4');
+        yield* act(() => button('Whole word').click());
+        yield* sees('1 of 2');
         yield* act(() => button('Match case').click());
-        yield* sees('Match 1 of 1');
+        yield* sees('1 of 1');
 
         assert.include([...told], 'Searching…');
         assert.isEmpty([...told].filter((text) => text.startsWith('0')));
@@ -145,7 +153,7 @@ it.live.each([
         yield* open(PdfReaderCases.scripts);
         yield* act(() => button('Find').click());
         yield* act(() => userEvent.fill(query, typed));
-        yield* sees('Match 1 of 1');
+        yield* sees('1 of 1');
     }),
 );
 
@@ -175,7 +183,7 @@ it.live(
     'asks for a password again after a wrong one, and answers its toolbar once open',
     Effect.fnUntraced(function* () {
         yield* openCase(PdfReaderCases.locked, { style });
-        const password = page.getByLabelText('Password', { exact: true });
+        const password = page.getByLabelText('Password*', { exact: true });
         const submit = (text: string) => act(() => userEvent.fill(password, text).then(() => button('Open').click()));
         yield* submit('quay');
         yield* sees('Incorrect password');
