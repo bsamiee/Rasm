@@ -46,6 +46,7 @@
         "./view/model-viewer.css": "./view/model-viewer.css",
         "./view/picture": "./view/picture.ts",
         "./view/picture.css": "./view/picture.css",
+        "./view/playback": "./view/playback.ts",
         "./view/video-player": "./view/video-player.ts",
         "./view/video-player.css": "./view/video-player.css",
         "./package.json": "./package.json"

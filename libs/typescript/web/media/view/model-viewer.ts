@@ -1,3 +1,4 @@
+import { MotionPolicy } from '@rasm/web-motion/policy';
 import { Messages } from '@rasm/web-ui/messages';
 import { Cause, Effect, Function, Option, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
@@ -37,22 +38,22 @@ const Viewing = Mount.makeStream('ModelViewing', {}, (node: HTMLElement) =>
 
 const ModelViewer = Html.component({
     name: 'ModelViewer',
-    props: Schema.Struct({ model: MediaAsset.cases.model, src: Schema.String, poster: Schema.optionalKey(Picture.Still), alt: Schema.NonEmptyString, ar: Schema.Boolean }),
+    props: Schema.Struct({ model: Schema.Struct(Struct.pick(MediaAsset.cases.model.fields, ['color', 'placeholder'])), src: Schema.String, poster: Schema.optionalKey(Picture.Still), alt: Schema.NonEmptyString, ar: Schema.Boolean }),
     model: Schema.Struct({ ...Load.fields, revealed: Schema.Option(Schema.Finite), reduced: Schema.Boolean }),
     message: Message,
-    reads: { locale: { provider: Messages.Locale, optional: true } },
+    reads: { locale: { provider: Messages.Locale, optional: true }, motion: { provider: MotionPolicy, optional: true } },
 }).make({
     init: () => ({ ...Load.initial, revealed: Option.none(), reduced: true }),
     onPropsChange: Load.reload(Struct.get('src')),
     update: ($, message) => Message.matchOrElse(message, { Revealed: ({ width }) => $.evolve({ revealed: Option.some(width) }), PreferredMotion: ({ reduced }) => $.evolve({ reduced }) }, (loading) => $.evolve(Load.next($.model, loading))),
-    subscriptions: () => [HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => Message.PreferredMotion({ reduced }))],
+    subscriptions: ({ model }) => [Load.reconnected(model), HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => Message.PreferredMotion({ reduced }))],
     view: (h, state) => {
         const { model, src, poster, alt, ar } = h.props;
         return state.status === 'failed'
-            ? Load.failure(h, { kind: 'model', href: src, extent: undefined, locale: h.reads.locale })
+            ? Load.failure(h, { kind: 'model', name: alt, href: src, extent: undefined, locale: h.reads.locale })
             : ModelViewerElement(h)
                   .key(`${state.attempt}`)
-                  .attrs({ src, alt, 'camera-controls': '', 'touch-action': 'pan-y', ar: ar ? '' : undefined, 'auto-rotate': state.reduced ? undefined : '', 'data-model-viewer': '' })
+                  .attrs({ src, alt, 'camera-controls': '', 'touch-action': 'pan-y', ar: ar ? '' : undefined, 'auto-rotate': state.reduced || (h.reads.motion ?? 'system') !== 'system' ? undefined : '', 'data-model-viewer': '' })
                   .on('error', Message.FailedLoad())
                   .onMount(Viewing())
                   .style({ '--media-color': model.color, '--media-placeholder': model.placeholder === undefined ? undefined : `url("${model.placeholder.dataUrl()}")` })
