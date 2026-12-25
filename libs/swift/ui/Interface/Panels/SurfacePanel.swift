@@ -19,9 +19,9 @@ public import SwiftUI
             _ = application.activate(from: .current)
         },
         present: { panel, profile in
-            switch profile {
-            case let profile where profile.allowsKeyWindow && profile.takesKeyOnPresentation: panel?.makeKeyAndOrderFront(nil)
-            default: panel?.orderFrontRegardless()
+            switch profile.keyFocus {
+            case .whenShown: panel?.makeKeyAndOrderFront(nil)
+            case .whenNeeded, .never: panel?.orderFrontRegardless()
             }
         }, dismiss: { panel in panel?.orderOut(nil) })
 
@@ -94,7 +94,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         let heldHeight: CGFloat? = box.profile.sizing == .tallest ? .infinity : nil
         let clip = drawsSurface && customGlass == nil ? AnyShape(surfaceOutline) : AnyShape(Rectangle())
         let isPinnable = box.profile.allowsPinning
-        let takesKey = box.profile.allowsKeyWindow && box.profile.takesKeyOnPresentation
+        let takesKey = box.profile.keyFocus == .whenShown
         let rooted = WindowRoot(overlays: overlays) { panelContent.environment(\.isOnGlass, isGlass) }.frame(maxHeight: heldHeight, alignment: .top).background {
             switch (drawsSurface, customGlass) {
             case (true, let treatment?):
@@ -479,13 +479,13 @@ private struct EditingRegionReader: ViewModifier {
     private func present(_ panel: SurfacePanelWindow?, explicitKeyboardRequest: Bool = false) {
         panel.map { window in
             configure(window)
-            (profile.allowsKeyWindow && profile.installsEditMenu ? NSApplication.shared : nil)?.installEditMenu()
+            (profile.keyFocus != .never && profile.installsEditMenu ? NSApplication.shared : nil)?.installEditMenu()
             spaceBinder(window)
             contentBox.notchBehavior?.startMonitoring(pointer: .owner)
         }
 
         switch panel == nil ? nil : focusOwner ?? NSApp?.keyWindow {
-        case let owner? where profile.allowsKeyWindow && pendingFocusRestore == nil && owner !== panel && owner.isKeyWindow:
+        case let owner? where profile.keyFocus != .never && pendingFocusRestore == nil && owner !== panel && owner.isKeyWindow:
             pendingFocusRestore = FocusTarget(window: owner, responder: FocusRestoreStack.unwrapResponder(owner.firstResponder))
         default: break
         }
@@ -498,7 +498,7 @@ private struct EditingRegionReader: ViewModifier {
         panel.map { transitionAnimator.stage($0, for: transition) }
 
         var presentationProfile = activeProfile
-        presentationProfile.takesKeyOnPresentation = profile.takesKeyOnPresentation || explicitKeyboardRequest
+        presentationProfile.keyFocus = profile.keyFocus == .whenNeeded && explicitKeyboardRequest ? .whenShown : profile.keyFocus
         presenter.present(panel, presentationProfile)
         panel?.refreshShadow()
         switch phase {
@@ -696,8 +696,8 @@ private struct EditingRegionReader: ViewModifier {
         }
         panel.level = profile.level
         panel.collectionBehavior = profile.collectionPolicy
-        panel.allowsKeyFocus = profile.allowsKeyWindow
-        panel.becomesKeyOnlyIfNeeded = !profile.takesKeyOnPresentation
+        panel.allowsKeyFocus = profile.keyFocus != .never
+        panel.becomesKeyOnlyIfNeeded = profile.keyFocus != .whenShown
         panel.allowsMainFocus = profile.allowsMainWindow
         panel.ignoresMouseEvents = ignoresPointerInput
         panel.hidesOnDeactivate = profile.hidesOnDeactivate
@@ -732,7 +732,7 @@ private struct EditingRegionReader: ViewModifier {
         panelWindow.map { window in
             tearDownMonitorsAndObservers()
             configure(window)
-            switch (window.isKeyWindow, profile.allowsKeyWindow) {
+            switch (window.isKeyWindow, profile.keyFocus != .never) {
             case (true, false):
                 notchKeyboardPin.take()?.invalidate()
                 yieldKeyboard(of: window)

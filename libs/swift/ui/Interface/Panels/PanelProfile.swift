@@ -90,6 +90,12 @@ public enum PanelSizing: Equatable, Sendable {
     public var dismissOnEscape: Bool = true
 }
 
+public enum KeyFocus: Hashable, Sendable {
+    case never
+    case whenNeeded
+    case whenShown
+}
+
 @MemberwiseInit(.public, optionalsDefaultNil: true) public struct PanelProfile: Equatable, Sendable {
     public static let popover = Self()
     public static let menuBar = Self(allowsPinning: true)
@@ -98,20 +104,18 @@ public enum PanelSizing: Equatable, Sendable {
         allowsInactiveToolTips: false, prefersMouseMovedEvents: false)
     public static let barExtension = Self(chrome: .init(glassStyle: .clear, cornerPolicy: .themed(.panel), isInteractive: nil), dismissal: .init(dismissOnResignKey: false))
     public static let hud = Self(
-        level: .statusBar, collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, usesFirstMouse: false,
+        level: .statusBar, collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], keyFocus: .never, usesFirstMouse: false,
         ignoresMouseEvents: true, allowsInactiveToolTips: false, prefersMouseMovedEvents: false, chrome: .init(glassStyle: .clear, cornerPolicy: .capsule(maximumRadius: nil)), dismissal: .manual)
-    public static let tooltip = Self(
-        allowsKeyWindow: false, usesFirstMouse: false, ignoresMouseEvents: true, prefersMouseMovedEvents: false, chrome: .init(cornerPolicy: .themed(.card)), dismissal: .manual)
+    public static let tooltip = Self(keyFocus: .never, usesFirstMouse: false, ignoresMouseEvents: true, prefersMouseMovedEvents: false, chrome: .init(cornerPolicy: .themed(.card)), dismissal: .manual)
     public static let notch = Self(
-        collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], takesKeyOnPresentation: false, constrainToVisibleFrame: false,
+        collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], keyFocus: .whenNeeded, constrainToVisibleFrame: false,
         chrome: .init(glassStyle: nil, hasShadow: false))
 
     public var level: NSWindow.Level = .popUpMenu
     public var collectionPolicy: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .transient, .ignoresCycle]
     public var isNonactivating: Bool = true
     public var activatesApplication: Bool = false
-    public var allowsKeyWindow: Bool = true
-    public var takesKeyOnPresentation: Bool = true
+    public var keyFocus: KeyFocus = .whenShown
     public var installsEditMenu: Bool = true
     public var allowsMainWindow: Bool = false
     public var usesFirstMouse: Bool = true
@@ -133,8 +137,8 @@ public enum PanelSizing: Equatable, Sendable {
 
     public static func hudOverlay(level: NSWindow.Level = .floating, glassStyle: NSGlassEffectView.Style? = nil, cornerPolicy: CornerRadii.Style? = nil, interactive: Bool = false) -> Self {
         Self(
-            level: level, collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, takesKeyOnPresentation: false,
-            usesFirstMouse: interactive, ignoresMouseEvents: !interactive, allowsInactiveToolTips: false, constrainToVisibleFrame: false, prefersMouseMovedEvents: interactive,
+            level: level, collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], keyFocus: .never, usesFirstMouse: interactive,
+            ignoresMouseEvents: !interactive, allowsInactiveToolTips: false, constrainToVisibleFrame: false, prefersMouseMovedEvents: interactive,
             chrome: PanelChromeConfiguration(glassStyle: glassStyle, cornerPolicy: cornerPolicy ?? .fixed(0), hasShadow: false), dismissal: .manual)
     }
 

@@ -49,8 +49,7 @@ internal import Tagged
     ) {
         self.send = send
         var profile = PanelProfile.hudOverlay(interactive: true)
-        profile.allowsKeyWindow = true
-        profile.takesKeyOnPresentation = false
+        profile.keyFocus = .whenNeeded
         profile.collectionPolicy = profile.collectionPolicy.subtracting(.ignoresCycle).union(.participatesInCycle)
         panel = SurfacePanel(profile: profile, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter)
     }

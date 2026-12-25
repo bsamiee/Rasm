@@ -418,7 +418,7 @@ extension PanelProfile {
         var profile = self
         let acceptsInput = overlay.interaction.acceptsInput
         profile.ignoresMouseEvents = ignoresMouseEvents || !acceptsInput
-        (profile.allowsKeyWindow, profile.allowsMainWindow, profile.activatesApplication) = (allowsKeyWindow && acceptsInput, allowsMainWindow && acceptsInput, activatesApplication && acceptsInput)
+        (profile.keyFocus, profile.allowsMainWindow, profile.activatesApplication) = (acceptsInput ? keyFocus : .never, allowsMainWindow && acceptsInput, activatesApplication && acceptsInput)
         profile.dismissal = overlay.allowsInteractiveDismissal ? dismissal : .manual
         return profile
     }

@@ -89,7 +89,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     }
     private lazy var notchToast: SurfacePanel<FlashToast> = {
         var profile = PanelProfile.notch
-        profile.allowsKeyWindow = false
+        profile.keyFocus = .never
         profile.ignoresMouseEvents = true
         profile.prefersMouseMovedEvents = false
         profile.dismissal = .manual
