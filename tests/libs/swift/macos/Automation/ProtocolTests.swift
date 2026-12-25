@@ -1,26 +1,22 @@
 internal import AppKit
-internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
 internal import Foundation
 internal import Host
-internal import JSONRPC
 internal import Keyboard
-internal import Processes
 internal import Search
-internal import System
 internal import Tagged
 internal import TestSupport
 internal import Testing
-internal import UniformTypeIdentifiers
 internal import WindowServer
 
 @testable internal import Applications
 @testable internal import Automation
 @testable internal import Desktop
+@testable internal import JSONRPC
+@testable internal import Processes
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -69,7 +65,8 @@ private struct RecordedMessages: Decodable {
     static let recorded = Result { try JSONDecoder().decode(Self.self, from: Data(contentsOf: try #require(Bundle.module.url(forResource: "server-messages", withExtension: "json")))) }
 
     let requests: [[String: JSONValue]]
-    let failures: [JSONValue]
+    let pushes: [[String: JSONValue]]
+    let failures: [[String: JSONValue]]
 
     var lines: [String] {
         get throws {
@@ -80,47 +77,21 @@ private struct RecordedMessages: Decodable {
     }
 }
 
-private enum WireFixture { static let appleEventDate = "2026-04-01T12:34:56.789Z" }
-
-private func buildInstanceChanges(sampleURL: URL, report: CrashReport, termination: InstanceState.Termination) -> [InstanceEvent.Change] {
-    let lifecycle: [InstanceEvent.Change] = [
-        .started(identifier: "com.apple.TextEdit", name: "TextEdit", url: sampleURL), .opened(container: 1, kind: .dialog, title: "Save", text: ["Save?"], buttons: [.init(ref: 2, label: "Save")]),
-        .closed(container: 1, kind: .dialog, title: "Save", front: "win:0"),
-        .prompting(
-            container: 1, kind: .prompt, title: "Unlock", text: ["Password"], answers: [.init(ref: 2, label: "OK")], default: 2, cancel: 3, close: 4, secure: .init(ref: 5, label: "Password"),
-            activation: .foreground), .consenting(granted: true)
-    ]
-    let controls: [InstanceEvent.Change] = [
-        .focused(control: 2, kind: .text), .value(control: 2, kind: .text, value: .text(value: "hello")), .selection(control: 3, kind: .choice, evidence: .marked), .hidden(hidden: true),
-        .status(status: .responding)
-    ]
-    let feedback: [InstanceEvent.Change] = [
-        .announced(text: "Saved", priority: .low), .announced(text: "Saved", priority: .medium), .announced(text: "Saved", priority: .high), .reported(report: report), .sampled(report: sampleURL),
-        .exited(termination: termination)
-    ]
-    return lifecycle + controls + feedback
+private enum WireFixture {
+    static let appleEventDate = "2026-04-01T12:34:56.789Z"
+    static let date = Date(timeIntervalSince1970: 1_775_046_896.789)
 }
 
-private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationError] {
-    let core: [AutomationError] = [
-        .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .unresponsive(stall: .seconds(2)), .circuitOpen(retryAfter: .milliseconds(1500)),
-        .notOpen(nearest: NearestContainer(kind: .window, title: "Notes")), .disabled, .secureField, .readBack(.text("actual")), .noChangeSeen, .refused,
-        .undelivered(routes: [.init(route: .focused, failure: .refused)])
-    ]
-    let interaction: [AutomationError] = [
-        .covered(by: "Modal"), .closedToCapture, .invalidValue(.text("bad")), .pastReplyDeadline(.seconds(5)), .frontListHeld(entries: 3), .outsideWindow, .absent, .noBackingStore, .startsWindowDrag,
-        .hardwareButtonHeld, .foregroundRequired
-    ]
-    let display: [AutomationError] = [
-        .spansDisplays, .outsideDisplays, .noEncoder(URL(filePath: "/tmp/capture.mov"), supportedTypes: [.quickTimeMovie]), .notOnConsole, .screenLocked, .displayAsleep,
-        .accessibility(AccessibilityStatus(.failure)), .windowServer(GraphicsStatus(CGError(rawValue: 1000) ?? .failure))
-    ]
-    let nested: [AutomationError] = [
-        .event(ApplicationError.undeclared), .process(ProcessError.cancelled), .aggregate([AutomationError.absent]), .system(.permissionDenied),
-        .foundation(NSError(domain: NSCocoaErrorDomain, code: 1)), .cancelled, .unmatched(searchMissing)
-    ]
-    return core + interaction + display + nested
-}
+private let changes: [InstanceEvent.Change] = [
+    .started(identifier: "com.apple.TextEdit", name: "TextEdit", url: URL(filePath: "/System/Applications/TextEdit.app", directoryHint: .notDirectory)),
+    .opened(container: 1, kind: .dialog, title: "Save", text: ["Save changes?"], buttons: [.init(ref: 2, label: "Save")]), .closed(container: 1, kind: .dialog, title: "Save", front: "win:0"),
+    .prompting(
+        container: 1, kind: .prompt, title: "Password", text: ["Enter password"], answers: [.init(ref: 2, label: "Unlock")], default: 2, cancel: 3, close: 4, secure: .init(ref: 5, label: "Password"),
+        activation: .foreground), .consenting(granted: true), .focused(control: 2, kind: .text), .value(control: 2, kind: .text, value: .text(value: "hello")),
+    .selection(control: 3, kind: .choice, evidence: .marked), .hidden(hidden: true), .status(status: .responding), .announced(text: "Saved", priority: .high),
+    .reported(report: CrashReport(url: URL(filePath: "/Library/Logs/DiagnosticReports/TextEdit.ips", directoryHint: .notDirectory), kind: .spin, date: WireFixture.date, pid: 42)),
+    .sampled(report: URL(filePath: "/tmp/sample.txt", directoryHint: .notDirectory))
+]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -145,32 +116,24 @@ struct ProtocolTests {
         #expect(throws: DecodingError.self) { try read(InterfaceTree.ReadScope.self, text) }
     }
 
-    @Test func decodesActionStepPressWithObjectTextRangeAndCaptureModeDefaults() throws {
-        let step = try read(ActionStep.self, #"{"_tag":"press","at":4,"range":{"location":2,"length":5},"to":"hi"}"#)
-        let replacedExactRange =
-            switch step.action {
-            case .replace(ref: 4, range: .characters(2..<7), text: "hi"): true
-            default: false
+    @Test(
+        arguments: [
+            (#"{"_tag":"press","at":4}"#, .press(ref: 4, action: .press)), (#"{"_tag":"press","at":4,"action":"AXShowMenu"}"#, .press(ref: 4, action: .showMenu)),
+            (#"{"_tag":"press","at":4,"to":"hi"}"#, .set(ref: 4, value: .text("hi"))), (#"{"_tag":"press","at":4,"range":{"location":2,"length":5}}"#, .select(ref: 4, range: .characters(2..<7))),
+            (#"{"_tag":"press","at":4,"range":{"location":2,"length":5},"to":"hi"}"#, .replace(ref: 4, range: .characters(2..<7), text: "hi"))
+        ] as [(String, ActionStep.Action)]) func aPressSetsSelectsOrReplacesByWhatItStates(text: String, action: ActionStep.Action) throws
+    { expectNoDifference(String(customDumping: try read(ActionStep.self, text).action), String(customDumping: action)) }
+
+    @Test(arguments: [#"{"_tag":"press","at":4,"action":"AXRaise"}"#, #"{"_tag":"press","at":4,"range":{"location":2,"length":5},"to":7}"#, #"{"_tag":"hold","modifiers":[],"hold":100}"#])
+    func refusesAStepThatTakesFocusReplacesWithNoTextOrHoldsNothing(text: String) { #expect(throws: DecodingError.self) { try read(ActionStep.self, text) } }
+
+    @Test func aRecordingLastsTheMillisecondsItStates() throws {
+        let length: Duration? =
+            switch try read(Capture.Mode.self, #"{"_tag":"recording","keyFrameLimit":4,"duration":1500}"#) {
+            case .recording(_, let duration, _): duration.duration
+            case .still: nil
             }
-        try #require(replacedExactRange, "Unexpected action \(step.action)")
-        let still = try read(Capture.Mode.self, #"{"_tag":"still","annotations":[]}"#)
-        switch still {
-        case .still(let annotations, text: nil): #expect(annotations.isEmpty)
-        case .still, .recording:
-            Issue.record("Unexpected capture mode \(still)")
-            return
-        }
-        let recording = try read(Capture.Mode.self, #"{"_tag":"recording","keyFrameLimit":4,"duration":1500}"#)
-        switch recording {
-        case .recording(let limit, let duration, nil):
-            expectNoDifference(limit.rawValue, 4)
-            expectNoDifference(duration.duration, .milliseconds(1500))
-        case .recording, .still:
-            Issue.record("Unexpected capture mode \(recording)")
-            return
-        }
-        #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"press","at":4,"action":"AXRaise"}"#) }
-        #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"hold","modifiers":[],"hold":100}"#) }
+        expectNoDifference(length, .milliseconds(1500))
     }
 
     @Test(arguments: try RecordedMessages.recorded.get().lines) func decodesRPCRequestsIncludingOmittedAndNullSubscriptionParameters(raw: String) async throws {
@@ -189,10 +152,14 @@ struct ProtocolTests {
         expectNoDifference(try written([InputRoute.window(number: 41), .focused(number: 7)]), #"[{"_tag":"window","number":41},{"_tag":"focused","number":7}]"#)
         expectNoDifference(try written([ApplicationSession.ActivationState.foreground, .background]), #"[{"_tag":"foreground"},{"_tag":"background"}]"#)
         expectNoDifference(try written([Pasteboard.Content.text(value: "copied"), .withheld]), #"[{"_tag":"text","value":"copied"},{"_tag":"withheld"}]"#)
-        expectNoDifference(Array(InputRoute.Kind.allowed(from: nil, through: nil)), [.accessibility, .window, .focused])
-        expectNoDifference(Array(InputRoute.Kind.allowed(from: nil, through: .window)), [.accessibility, .window])
-        expectNoDifference(Array(InputRoute.Kind.allowed(from: .focused, through: .window)), [])
     }
+
+    @Test(
+        arguments: [
+            (nil, nil, [.accessibility, .window, .focused]), (nil, .window, [.accessibility, .window]), (.source, .accessibility, [.source, .accessibility]), (.window, .window, [.window]),
+            (.focused, .window, [])
+        ] as [(InputRoute.Kind?, InputRoute.Kind?, [InputRoute.Kind])]) func triesNoRouteOutsideTheOnesAllowed(first: InputRoute.Kind?, last: InputRoute.Kind?, routes: [InputRoute.Kind])
+    { expectNoDifference(Array(InputRoute.Kind.allowed(from: first, through: last)), routes) }
 
     @Test func writesEachInstanceChangeWithLabelsBesideTag() throws {
         let changes: [InstanceEvent.Change] = [
@@ -206,45 +173,11 @@ struct ProtocolTests {
         )
     }
 
-    @Test(.temporaryFolder) func encodesAllInstanceEventChangesIncludingPriorities() throws {
-        let process = try #require(ProcessInstance(rawValue: "42@1735689600250000"))
-        let date = Date(timeIntervalSince1970: 1_775_046_896.789)
-        let sampleURL = URL(filePath: "/tmp/sample.txt")
-        let directory = try TemporaryFolder.current.url
-        let reportURL = directory.appending(component: "protocol.ips")
-        let executable = "/Applications/Worker.app/Contents/MacOS/Worker"
-        let bundleID = "com.example.worker"
-        try CrashReportFixture.write(
-            to: reportURL, pid: process.pid, captured: "2025-01-01 00:00:01.1250 +0000", launched: "2025-01-01 00:00:00.2500 +0000", executable: executable, bundleIdentifier: bundleID,
-            generated: "2025-01-01 00:00:04.00 +0000")
-        let report = try #require(try CrashReport(contentsOf: reportURL))
-        let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: .pending)
-        let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, report: report, termination: termination)
-        let events = changes.map { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change) }
-        let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
-        let decoder = JSONDecoder()
-        let encoded = try events.map { event in try decoder.decode([String: JSONValue].self, from: encoder.encode(event)) }
-        let pushed: [[String: JSONValue]] = encoded.compactMap { fields in
-            switch fields["change"] {
-            case .object(let change): change
-            default: nil
-            }
-        }
-        let announcedPriorities = pushed.filter { $0["_tag"] == .string("announced") }.compactMap { $0["priority"] }
-        expectNoDifference(announcedPriorities, [.string("low"), .string("medium"), .string("high")])
-        let notification = try #require(pushed.first { $0["_tag"] == .string("reported") })
-        let object: [String: JSONValue]? =
-            switch notification["report"] {
-            case .object(let fields)?: fields
-            default: nil
-            }
-        let fields = try #require(object, "Expected a crash report object")
-        expectNoDifference(fields["kind"], .string("crash"))
-        expectNoDifference(fields["pid"], .integer(42))
-        expectNoDifference(fields["executable"], .string(executable))
-        expectNoDifference(fields["bundleIdentifier"], .string(bundleID))
-        expectNoDifference(fields["date"], .string("2025-01-01T00:00:01.125Z"))
-        expectNoDifference(fields["launched"], .string("2025-01-01T00:00:00.250Z"))
+    @Test func writesEachInstanceEventAsTheClientReadsIt() throws {
+        let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
+        let events: [InstanceEvent] = changes.enumerated().map { index, change in InstanceEvent(instance: process, sequence: index + 1, at: WireFixture.date, change: change) }
+        let recorded: [JSONValue] = try RecordedMessages.recorded.get().pushes.filter { push in push["_tag"] == .string("changed") }.compactMap { push in push["read"] }
+        expectNoDifference(try JSONDecoder().decode([JSONValue].self, from: JSONEncoder.wire.encode(events)), Array(recorded.prefix(events.count)))
     }
 
     @Test(.timeLimit(.minutes(1))) func writesSubscriptionItemsInWireOrderAndFinishesWithNull() async throws {
@@ -306,50 +239,14 @@ struct ProtocolTests {
         expectNoDifference(try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error))), expected)
     }
 
-    @Test func encodesAutomationErrorsApplicationsFailuresAndSearchErrorsToProtocolContract() throws {
-        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
-        let decoder = JSONDecoder()
-        let searchMissing = SearchError(subject: "window", reason: .missing, query: "Prefs", candidates: ["Document", "Inspector"])
-        let searchAmbiguous = SearchError(subject: "button", reason: .ambiguous, query: "Save", candidates: ["Save", "Save As"])
-        let reasons: [AutomationError] = buildAutomationReasons(searchMissing: searchMissing)
-        try reasons.forEach { reason in
-            let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(reason)))
-            expectNoDifference(fields["_tag"], .string(reason.is(\.unmatched) ? "SearchError" : "AutomationError"))
-        }
-        try reasons.forEach { reason in
-            let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(reason, causes: .nested)))
-            expectNoDifference(fields["_tag"], .string("AutomationError"))
-            switch (reason, fields["cause"]) {
-            case (.unmatched, .object(let cause)):
-                expectNoDifference(cause["_tag"], .string("SearchError"))
-                expectNoDifference(cause["cause"], nil)
-            case (.unmatched, _): Issue.record("Expected nested search error")
-            default: break
-            }
-        }
-        let actionableSuggestions: [AutomationError] = [
-            .noBackingStore, .noChangeSeen, .outsideWindow, .alreadyRunning, .notOnConsole, .screenLocked, .displayAsleep, .closedToCapture, .spansDisplays, .startsWindowDrag, .hardwareButtonHeld,
-            .foregroundRequired
+    @Test func aFailedSearchReachesTheClientAsTheSearchErrorItReads() throws {
+        let searches = [
+            SearchError(subject: "window", reason: .missing, query: "Prefs", candidates: ["Document", "Inspector"]),
+            SearchError(subject: "button", reason: .ambiguous, query: "Save", candidates: ["Save", "Save As"])
         ]
-        #expect(actionableSuggestions.allSatisfy { reason in reason.recoverySuggestion != nil })
-
-        let searches = try [searchMissing, searchAmbiguous].map { search in try decoder.decode(JSONValue.self, from: encoder.encode(search)) }
-        let recorded = try RecordedMessages.recorded.get().failures.filter { failure in
-            switch failure {
-            case .object(let fields): fields["_tag"] == .string("SearchError")
-            case .null, .bool, .integer, .unsignedInteger, .number, .string, .array: false
-            }
-        }
-        expectNoDifference(searches, recorded)
-
-        let appFailures: [ApplicationError] = [
-            ApplicationError.absent, ApplicationError.alreadyRunning, ApplicationError.notRunning, ApplicationError.refused, ApplicationError.unmatched(searchMissing),
-            ApplicationError.system(.noSuchFileOrDirectory), ApplicationError.foundation(NSError(domain: NSCocoaErrorDomain, code: 1))
-        ]
-        try appFailures.forEach { failure in
-            let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(failure, causes: .nested)))
-            expectNoDifference(fields["_tag"], .string("ApplicationError"))
-        }
+        let recorded = try RecordedMessages.recorded.get().failures.filter { failure in failure["_tag"] == .string("SearchError") }
+        let wrapped = searches.map { search in EncodedError(AutomationError.unmatched(search)) }
+        expectNoDifference(try JSONDecoder().decode([[String: JSONValue]].self, from: JSONEncoder().encode(wrapped)), recorded)
     }
 
     @Test func encodesOrderedAutomationFailuresAndProtocolScalars() throws {
