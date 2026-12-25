@@ -38,11 +38,17 @@ const expectClosed = () => Effect.promise(() => expect.element(palette).not.toBe
 
 const scanPalette = () => Effect.promise(() => scanAccessibility(palette.element())).pipe(Effect.map((found) => found.filter(({ outcome, reasons }) => outcome === 'violations' || !reasons.every((reason) => UNDECIDABLE_REASONS.has(reason)))));
 
-const openDrawing = Effect.fnUntraced(function* (state: (typeof PaletteCases)[keyof typeof PaletteCases]) {
+const forgetRecentCommands = Effect.sync(() => {
+    document.cookie = 'RecentCommands=; path=/; max-age=0';
+});
+
+const reopenDrawing = Effect.fnUntraced(function* (state: (typeof PaletteCases)[keyof typeof PaletteCases]) {
     const drawing = yield* openCase(state);
     yield* Effect.promise(() => vi.waitUntil(() => getHotkeyManager().getRegistrationCount() >= REGISTERED_HOTKEYS));
     return { ...drawing, openPalette: Effect.andThen(drawing.chord('k'), drawing.focused(field)) };
 });
+
+const openDrawing = (state: Parameters<typeof reopenDrawing>[0]) => Effect.andThen(forgetRecentCommands, reopenDrawing(state));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -61,6 +67,24 @@ it.live(
         yield* focused(title);
         yield* openPalette;
         assert.strictEqual(getLabels()[0], 'Save drawing');
+    }),
+);
+
+it.live(
+    'puts what was run last on top, also after the page is loaded again',
+    Effect.fnUntraced(function* () {
+        yield* Effect.scoped(
+            Effect.gen(function* () {
+                const { keys, openPalette, reads } = yield* openDrawing(PaletteCases.page);
+                yield* openPalette;
+                yield* keys('1:100{Enter}');
+                yield* reads('Log', '1:100');
+            }),
+        );
+        const { openPalette } = yield* reopenDrawing(PaletteCases.page);
+        yield* openPalette;
+        yield* expectHighlighted('1:100');
+        yield* forgetRecentCommands;
     }),
 );
 

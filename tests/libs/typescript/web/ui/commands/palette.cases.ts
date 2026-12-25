@@ -1,8 +1,8 @@
 import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { CommandPalette } from '@rasm/web-ui/commands/palette';
 import { CommandRegistry } from '@rasm/web-ui/commands/registry';
-import { Array, Schema } from 'effect';
-import { AsyncResult } from 'effect/reactivity';
+import { Array, Record, Schema } from 'effect';
+import { AsyncResult, AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Dialog } from 'effect/ui/kit';
@@ -120,7 +120,10 @@ const Drawing = Html.component({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const PaletteCases = Case.make(Drawing, { page: { props: {} }, busy: { props: { busy: true } }, loading: { props: { loading: true } }, failed: { props: { failed: true } }, many: { props: { many: true } }, preview: { props: { preview: true } }, inline: { props: { inline: true } } });
+const PaletteCases = Case.make(
+    Drawing,
+    Record.map({ page: {}, busy: { busy: true }, loading: { loading: true }, failed: { failed: true }, many: { many: true }, preview: { preview: true }, inline: { inline: true } }, (props) => ({ props, layer: AtomRegistry.layer })),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
