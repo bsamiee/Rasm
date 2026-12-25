@@ -119,3 +119,17 @@ it('loads the config again only after an edit to a file it loads, reading the ne
     expect([counted, loads()]).toStrictEqual([1, 2]);
     expect([first, reused, reloaded].map(({ nodes }) => nodes['web']?.data.targets?.['build']?.outputs)).toStrictEqual([['{workspaceRoot}/apps/web/dist'], ['{workspaceRoot}/apps/web/dist'], ['{workspaceRoot}/apps/web/out']]);
 });
+
+it('loads a config again whose first load met a module another load still evaluated', async ({ workspace }) => {
+    const graph = await workspace
+        .write({
+            'apps/web/package.json': '{ "name": "web", "type": "module" }',
+            'apps/web/index.html': '<!doctype html>\n',
+            'apps/web/shared.mjs': 'export {};\n',
+            'apps/web/vite.config.ts':
+                "globalThis.viteLoads = (globalThis.viteLoads ?? 0) + 1;\nif (globalThis.viteLoads === 1) {\n    throw Object.assign(new Error(`Cannot require() ES Module ${import.meta.dirname}/shared.mjs because it is not yet fully loaded.`), { code: 'ERR_REQUIRE_ESM_RACE_CONDITION' });\n}\n\nexport default { build: { outDir: 'out' } };\n",
+        })
+        .graph(plugin);
+
+    expect(graph.nodes['web']?.data.targets?.['build']?.outputs).toStrictEqual(['{workspaceRoot}/apps/web/out']);
+});

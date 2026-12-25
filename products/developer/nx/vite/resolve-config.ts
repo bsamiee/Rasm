@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
+import { retryOnRequireEsmRace } from '@nx/devkit/internal';
 import { Array, Cause, Effect, MutableRef, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
@@ -49,9 +50,11 @@ const resolveViteConfig = Effect.fnUntraced(function* ({ entry, environment, out
         const inline = { configFile: entry, configLoader: 'native', logLevel: 'silent', plugins: [capture], ...(outDir !== undefined && { build: { outDir } }) } satisfies InlineConfig;
         return Effect.tryPromise({
             try: () =>
-                vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
-                    plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
-                }),
+                retryOnRequireEsmRace(() =>
+                    vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
+                        plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
+                    }),
+                ),
             catch: errorFor(`vite.resolveConfig(${command}) failed`),
         });
     };
