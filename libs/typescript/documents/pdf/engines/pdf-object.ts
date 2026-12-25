@@ -24,11 +24,9 @@ const pairs = (container: PDFObject): readonly (readonly [string | number, PDFOb
 
 const present = (value: PDFObject): Option.Option<PDFObject> => Option.liftPredicate(value, (held) => !held.isNull());
 
-const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.empty()): readonly (readonly [number, PDFObject])[] => {
+const tree = (node: PDFObject, leaves: 'Names' | 'Nums', seen: HashSet.HashSet<number> = HashSet.empty()): readonly (readonly [PDFObject, PDFObject])[] => {
     const visited = node.isIndirect() ? HashSet.add(seen, node.asIndirect()) : seen;
-    return node.isDictionary()
-        ? [...Array.chunksOf(elements(node.get('Nums')), 2).flatMap(([key, value]) => (key.isInteger() && value !== undefined ? [[key.asNumber(), value] as const] : [])), ...elements(node.get('Kids')).flatMap((kid) => (!kid.isIndirect() || !HashSet.has(visited, kid.asIndirect()) ? numberTree(kid, visited) : []))]
-        : [];
+    return node.isDictionary() ? [...Array.chunksOf(elements(node.get(leaves)), 2).flatMap(([key, value]) => (value === undefined ? [] : [[key, value] as const])), ...elements(node.get('Kids')).flatMap((kid) => (!kid.isIndirect() || !HashSet.has(visited, kid.asIndirect()) ? tree(kid, leaves, visited) : []))] : [];
 };
 
 const operand = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 5 });
@@ -78,7 +76,8 @@ const PdfObject = {
                 return made;
             }),
         ),
-    numberTree,
+    numberTree: (node: PDFObject): readonly (readonly [number, PDFObject])[] => tree(node, 'Nums').flatMap(([key, value]) => (key.isInteger() ? [[key.asNumber(), value] as const] : [])),
+    nameTree: (node: PDFObject): readonly (readonly [PDFObject, PDFObject])[] => tree(node, 'Names').filter(([key]) => key.isString()),
     put: (target: PDFObject, values: Record.ReadonlyRecord<string, unknown>): void =>
         Record.toEntries(values).forEach(([key, value]) => {
             target.put(key, value);

@@ -346,6 +346,16 @@ describe('document signatures', () => {
     );
 
     it.effect(
+        'leaves a signature behind when a page moves to another file, and keeps its field to sign again',
+        Effect.fnUntraced(function* () {
+            const { chained } = yield* signers;
+            const signed = yield* Signature.sign(yield* samplePdf({}), { signer: chained, fieldName: 'Approval' });
+            const assembled = yield* Document.assemble([{ document: signed }]);
+            assert.deepStrictEqual([yield* Signature.list(assembled), (yield* qpdf(assembled))('trailer', '/Root', '/AcroForm', '/SigFlags')], [[Signature.cases.Unsigned.make({ field: 'Approval' })], undefined]);
+        }),
+    );
+
+    it.effect(
         'calls an anchor that holds no certificate malformed',
         Effect.fnUntraced(function* () {
             const { reason, subject } = yield* Signature.verify(yield* samplePdf({}), { anchors: [new Uint8Array([0, 1])] }).pipe(Effect.flip);
