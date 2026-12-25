@@ -166,16 +166,11 @@ struct RichTextCommandBar: View {
     }
 }
 
-public struct RichTextFormatting: AttributedTextFormattingDefinition {
-    public struct Emphasis: AttributedTextValueConstraint {
+public struct RichTextFormatting: AttributedTextFormattingDefinition, Sendable {
+    public struct Emphasis<Scope: AttributeScope, AttributeKey: AttributedStringKey>: AttributedTextValueConstraint where AttributeKey.Value == InlinePresentationIntent {
         let allowed: InlinePresentationIntent
 
-        public func constrain(
-            _ container: inout AttributedTextFormatting.AttributeContainerProxy<AttributeScopes.SwiftUIAttributes, AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute>
-        ) {
-            let key = AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute.self
-            container[key] = container[key]?.intersection(allowed)
-        }
+        public func constrain(_ container: inout Attributes) { container[AttributeKey.self] = container[AttributeKey.self]?.intersection(allowed) }
     }
 
     private let commands: Set<RichTextCommand>
@@ -197,7 +192,7 @@ public struct RichTextFormatting: AttributedTextFormattingDefinition {
         AttributedTextFormatting.ValueConstraint(for: \.font, values: [nil], default: nil)
         AttributedTextFormatting.ValueConstraint(for: \.underlineStyle, values: commands.contains(.underline) ? [nil, .single] : [nil], default: nil)
         AttributedTextFormatting.ValueConstraint(for: \.strikethroughStyle, values: commands.contains(.strikethrough) ? [nil, .single] : [nil], default: nil)
-        Emphasis(allowed: emphasis)
+        Emphasis<AttributeScopes.SwiftUIAttributes, AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute>(allowed: emphasis)
     }
 }
 

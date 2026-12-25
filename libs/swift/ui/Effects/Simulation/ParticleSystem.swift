@@ -441,7 +441,8 @@ extension ParticleSystem {
     private func appearance(primaries: Int, in context: EffectContext) -> (flights: [ParticleFlightRecord], stops: [SIMD4<Float>], ramps: [SIMD2<UInt32>]) {
         let palettes = ([colors] + stages.compactMap(\.colors)).map { mode in mode.colors(in: context) }
         let starts = palettes.map(\.count).reductions(0, +)
-        let owned = stages.map { stage in stage.colors == nil ? 0 : 1 }.reductions(0, +).dropFirst()
+        let palettesPerStage: [Int] = stages.map { stage in stage.colors == nil ? 0 : 1 }
+        let owned = palettesPerStage.reductions(0) { total, count in total + count }.dropFirst()
         let groups = [1] + stages.map(\.count)
         let firsts = groups.map { count in count * primaries }.reductions(0, +)
         let chosen: [Int] = [0] + zip(stages, owned).map { stage, index in stage.colors == nil ? 0 : index }

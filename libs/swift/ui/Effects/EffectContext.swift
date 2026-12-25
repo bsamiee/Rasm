@@ -3,6 +3,7 @@ public import CoreGraphics
 public import Interface
 @unsafe @preconcurrency internal import Metal
 public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

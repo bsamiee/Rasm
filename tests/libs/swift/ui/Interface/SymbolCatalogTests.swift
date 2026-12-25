@@ -1,6 +1,7 @@
 internal import CustomDump
 internal import Foundation
 internal import IdentifiedCollections
+internal import OrderedCollections
 internal import Search
 internal import Testing
 

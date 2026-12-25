@@ -345,7 +345,7 @@ public enum ImageTransition: Equatable, Sendable {
                     feather: positive(feather), power: min(max(1, power), 16), inverted: inverted ? 1 : 0), reach: SIMD2(repeating: Double(positive(cell))), grid: order.sampled)
         case .fluidDust(let edge, let drift, let frequency, let seed, let noise, let feather):
             Resolved(
-                FluidDust(flow: flow(toward: edge.opposite), drift: positive(drift), noise: transitionProgress(noise), feather: positive(feather), frequency: positive(frequency), seed: seed),
+                EffectsLayout::FluidDust(flow: flow(toward: edge.opposite), drift: positive(drift), noise: transitionProgress(noise), feather: positive(feather), frequency: positive(frequency), seed: seed),
                 reach: SIMD2(repeating: Double(positive(drift)) * p))
         case .linearCrossfade(let weight): Resolved(LinearCrossfade(highlightWeight: positive(weight)))
         case .mapWipe(let map, let softness, let edge, let inverted):
@@ -523,7 +523,7 @@ extension Pixelate: TransitionRecord { fileprivate static var name: String { "pi
 extension RadialSweep: TransitionRecord { fileprivate static var name: String { "radial_sweep" } }
 extension WindDissolve: TransitionRecord { fileprivate static var name: String { "wind_dissolve" } }
 extension GeometricGrid: TransitionRecord { fileprivate static var name: String { "geometric_grid" } }
-extension FluidDust: TransitionRecord { fileprivate static var name: String { "fluid_dust" } }
+extension EffectsLayout::FluidDust: TransitionRecord { fileprivate static var name: String { "fluid_dust" } }
 extension LinearCrossfade: TransitionRecord { fileprivate static var name: String { "linear_crossfade" } }
 extension MapWipe: TransitionRecord { fileprivate static var name: String { "map_wipe" } }
 extension ContainerMorph: TransitionRecord { fileprivate static var name: String { "container_morph" } }

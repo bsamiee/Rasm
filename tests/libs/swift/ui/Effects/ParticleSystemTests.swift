@@ -1,4 +1,5 @@
 internal import CustomDump
+internal import Interface
 internal import SwiftUI
 internal import Testing
 

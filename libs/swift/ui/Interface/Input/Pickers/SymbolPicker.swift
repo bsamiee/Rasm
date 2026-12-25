@@ -57,7 +57,7 @@ public struct SymbolPicker<Cell: View>: View {
             case nil: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.accessibilityElement(children: .contain).accessibilityLabel(Text(title)).task(id: locale) { await load() }.task(id: request) {
-            let found = await search(request, in: try? catalog?.get(), with: index)
+            let found = await (try? catalog?.get())?.search(request.query, in: request.category, with: index, offers: offers) ?? []
             shown = Task.isCancelled ? shown : found
         }
     }
@@ -73,22 +73,24 @@ public struct SymbolPicker<Cell: View>: View {
     }
 
     private func read(_ catalog: SymbolCatalog, spokenNames: Bool) async {
-        let next = await names(of: catalog, spoken: spokenNames, in: locale)
+        let next = await catalog.names(in: locale, spoken: spokenNames)
         (index, request.indexes) = Task.isCancelled ? (index, request.indexes) : (next, request.indexes + 1)
-    }
-
-    @concurrent private nonisolated func names(of catalog: SymbolCatalog, spoken: Bool, in locale: Locale) async -> SearchIndex<SymbolCatalog.Symbol> {
-        catalog.index(in: locale, readsSpokenNames: spoken)
-    }
-
-    @concurrent private nonisolated func search(_ request: Request, in catalog: SymbolCatalog?, with index: SearchIndex<SymbolCatalog.Symbol>?) async -> [SymbolCatalog.Symbol] {
-        let isIncluded = { (symbol: SymbolCatalog.Symbol) in offers(symbol) && (request.category.map(symbol.categories.contains) ?? true) }
-        return request.query.trimmingCharacters(in: .whitespaces).isEmpty ? catalog?.symbols.filter(isIncluded) ?? [] : index?.ranked(request.query, where: isIncluded) ?? []
     }
 }
 
 extension SymbolPicker where Cell == Artwork {
     public init(_ title: LocalizedStringResource, selection: Binding<String?>, offers: @escaping @Sendable (SymbolCatalog.Symbol) -> Bool = { symbol in symbol.restriction == nil }) {
         self.init(title, selection: selection, offers: offers) { symbol in Artwork.symbol(SystemSymbol(symbol.id)) }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SymbolCatalog {
+    @concurrent fileprivate func names(in locale: Locale, spoken: Bool) async -> SearchIndex<Symbol> { index(in: locale, readsSpokenNames: spoken) }
+
+    @concurrent fileprivate func search(_ query: String, in category: Category.ID?, with index: SearchIndex<Symbol>?, offers: @escaping @Sendable (Symbol) -> Bool) async -> [Symbol] {
+        let isIncluded = { (symbol: Symbol) in offers(symbol) && (category.map(symbol.categories.contains) ?? true) }
+        return query.trimmingCharacters(in: .whitespaces).isEmpty ? symbols.filter(isIncluded) : index?.ranked(query, where: isIncluded) ?? []
     }
 }

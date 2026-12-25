@@ -6,6 +6,7 @@ internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import SwiftUI
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------

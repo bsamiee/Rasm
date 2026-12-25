@@ -28,7 +28,7 @@ internal enum FinishFunction: String, EffectFunction {
     }
 }
 
-public enum SurfaceFinishEffect {
+public enum SurfaceFinishEffect: Sendable {
     public enum Position: Equatable, Sendable {
         case fixed(UnitPoint)
         case pointer(resting: UnitPoint = .center)

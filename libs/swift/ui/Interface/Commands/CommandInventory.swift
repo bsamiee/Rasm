@@ -198,10 +198,11 @@ struct CommandInventory: Sendable {
         let index = IdentifiedArray(stating, uniquingIDsWith: { _, latest in latest })
         self.commands = index
 
-        let stated = index.enumerated().flatMap { ordinal, command in
-            command.presentation.shortcuts.enumerated().map { position, shortcut in (shortcut: shortcut.chord, id: command.id, rank: (min(position, 1), ordinal)) }
-        }.sorted { left, right in left.rank < right.rank }
-        let grouped = OrderedDictionary(grouping: stated, by: \.shortcut)
+        let stated = index.enumerated().flatMap { (ordinal: Int, command: Command) -> [(shortcut: CommandShortcut, id: CommandID, rank: (Int, Int))] in
+            command.presentation.shortcuts.enumerated().map { (position: Int, shortcut: CommandShortcut) in (shortcut: shortcut.chord, id: command.id, rank: (min(position, 1), ordinal)) }
+        }
+        let ranked = stated.sorted { left, right in left.rank < right.rank }
+        let grouped = OrderedDictionary(grouping: ranked, by: \.shortcut)
         bindings = Dictionary(uniqueKeysWithValues: grouped.compactMap { shortcut, entries in entries.first.map { first in (shortcut, (id: first.id, rank: first.rank)) } })
         collisions = grouped.flatMap { shortcut, entries in
             let ids = Array(entries.lazy.map(\.id).uniqued())

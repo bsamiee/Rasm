@@ -1,3 +1,4 @@
+internal import Encoding
 public import Foundation
 public import IdentifiedCollections
 public import Search
@@ -101,10 +102,9 @@ public struct SymbolCatalog: Sendable {
             lists.subjects.compactMap { (subject: Lists.Subject) -> Category? in
                 members[subject.key].map { group in Category(id: subject.key, icon: SystemSymbol(subject.icon), symbols: group.map(\.symbol)) }
             }, uniquingIDsWith: { first, _ in first })
-        releases = IdentifiedArray(
-            lists.availability.releases.map { release in Release(id: release.key, platforms: release.value) }.sorted { first, second in
-                first.id.compare(second.id, options: .numeric) == .orderedAscending
-            }, uniquingIDsWith: { first, _ in first })
+        let released: [Release] = lists.availability.releases.map { release in Release(id: release.key, platforms: release.value) }
+        let ordered = released.sorted { (first: Release, second: Release) -> Bool in first.id.compare(second.id, options: .numeric) == .orderedAscending }
+        releases = IdentifiedArray(ordered, uniquingIDsWith: { first, _ in first })
         current = lists.aliases.mapValues { name in bases[name] ?? name }.merging(bases) { alias, _ in alias }
     }
 

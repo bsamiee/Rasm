@@ -1,5 +1,5 @@
 internal import Algorithms
-public import CoreGraphics
+internal import CoreGraphics
 internal import Interface
 public import SwiftUI
 

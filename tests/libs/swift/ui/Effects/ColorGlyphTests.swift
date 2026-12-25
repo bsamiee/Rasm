@@ -35,8 +35,8 @@ struct ColorGlyphTests {
         #expect(largest < 2)
     }
 
-    @Test(arguments: [CGColorSpace.genericCMYK, CGColorSpace.extendedLinearGray]) func aColorGlyphRefusesASpaceWithoutRedGreenAndBlue(_ name: CFString) throws {
-        let space = try #require(CGColorSpace(name: name))
+    @Test(arguments: [CGColorSpace.genericCMYK as String, CGColorSpace.extendedLinearGray as String]) func aColorGlyphRefusesASpaceWithoutRedGreenAndBlue(_ name: String) throws {
+        let space = try #require(CGColorSpace(name: name as CFString))
         #expect(throws: RenderingError.self) { try GlyphVisualization.instances(in: [], source: "", color: .one, rasterColorSpace: space) }
     }
 }
