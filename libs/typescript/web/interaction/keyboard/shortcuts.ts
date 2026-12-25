@@ -19,6 +19,7 @@ interface Options {
     readonly target?: Document | HTMLElement;
     readonly whileModal?: boolean;
     readonly accepts?: (id: string) => boolean;
+    readonly act?: (id: string) => void;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -103,7 +104,12 @@ const bindHeldKeys = (rows: HeldKeys, options: Options, emit: (change: { readonl
 const listen = <const Rows extends Keys>(keys: Rows, options: Options = {}, changes: Stream.Stream<Keys> = Stream.empty): Effect.Effect<Stream.Stream<{ readonly id: keyof Rows & string; readonly repeat: boolean }>, never, Scope.Scope> =>
     SynchronousStream.listen<{ readonly id: string; readonly repeat: boolean }>((emit) =>
         Effect.acquireRelease(
-            Effect.sync(() => bindKeys(keys, options, (id, { repeat }) => emit({ id, repeat }))),
+            Effect.sync(() =>
+                bindKeys(keys, options, (id, { repeat }) => {
+                    options.act?.(id);
+                    emit({ id, repeat });
+                }),
+            ),
             ({ close }) => Effect.sync(close),
         ).pipe(Effect.flatMap(({ update }) => Effect.forkScoped(Stream.runForEach(changes, (nextKeys) => Effect.sync(() => update(nextKeys)))))),
     );

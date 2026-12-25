@@ -3,8 +3,8 @@ import { isForeground } from '@rasm/web-interaction/focus/is-foreground';
 import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { Array, Effect, Function, MutableRef, Number, Option, Predicate, Queue, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
-import { Command, Mount, UiSchema } from 'effect/ui';
-import { Html, HtmlCommand } from 'effect/ui/html';
+import { Mount, UiSchema } from 'effect/ui';
+import { Html } from 'effect/ui/html';
 import { Button, Input } from 'effect/ui/kit';
 import { CaseSensitive, ChevronDown, ChevronRight, ChevronUp, Languages, Regex, Repeat, TextSelect, WholeWord, X } from 'lucide';
 import { Icon } from '#/display/icon';
@@ -177,31 +177,25 @@ const MatchHighlight = Mount.makeStream('FindBar.Highlight', { args: { query: Fi
 
 // --- [COMPONENT] -----------------------------------------------------------------------
 
-const PatternInput = Html.ref('FindBarPattern', 'input');
-
 const Direction = Schema.Literals([1, -1]);
 
 const Events = UiSchema.TaggedEnum({ Updated: { query: FindQuery }, Stepped: { direction: Direction }, Replaced: { text: Schema.String, count: Schema.Natural, selection: Schema.Array(FindQuery.Span) }, Closed: {} });
 
-const Message = UiSchema.TaggedEnum({
-    ChangedText: { field: Schema.Literals(['pattern', 'replacement']), value: Schema.String },
-    ToggledOption: { option: FindQuery.Option },
-    Stepped: { direction: Direction },
-    RequestedReplace: { scope: Schema.Literals(['active', 'all']) },
-    ToggledReplace: {},
-    Closed: {},
-    RequestedFocus: {},
-});
+const Message = UiSchema.TaggedEnum({ ChangedText: { field: Schema.Literals(['pattern', 'replacement']), value: Schema.String }, ToggledOption: { option: FindQuery.Option }, Stepped: { direction: Direction }, RequestedReplace: { scope: Schema.Literals(['active', 'all']) }, ToggledReplace: {}, Closed: {} });
 
 const shortcuts = { next: { hotkey: 'Mod+G', options: { requireReset: false } }, previous: { hotkey: 'Mod+Shift+G', options: { requireReset: false } }, find: { hotkey: 'Mod+F' } } as const;
 
 const FindShortcuts = Mount.makeStream('FindBar.Shortcuts', {}, (node: HTMLElement) => {
     const scope = KeyScope.of(node);
     const scopedShortcuts = Record.map(shortcuts, (shortcut) => ({ ...shortcut, scope }));
-    return Stream.map(Shortcuts.stream(scopedShortcuts, { accepts: () => isForeground(node) }), ({ id }) => ({ next: Message.Stepped({ direction: 1 }), previous: Message.Stepped({ direction: -1 }), find: Message.RequestedFocus() })[id]);
+    const selectPattern = () => {
+        const field = node.querySelector('input');
+        field?.focus();
+        field?.select();
+    };
+    selectPattern();
+    return Shortcuts.stream(scopedShortcuts, { accepts: () => isForeground(node), act: (id) => (id === 'find' ? selectPattern() : undefined) }).pipe(Stream.filterMap(({ id }) => (id === 'find' ? Result.failVoid : Result.succeed(Message.Stepped({ direction: id === 'next' ? 1 : -1 })))));
 });
-
-const focusCommands = [Command.asNoop(HtmlCommand.Focus.make({ ref: PatternInput })), Command.asNoop(HtmlCommand.Select.make({ ref: PatternInput }))] as const;
 
 const Bar = Html.component({
     name: 'FindBar',
@@ -212,7 +206,7 @@ const Bar = Html.component({
     reads: Localized.reads,
     restore: false,
 }).make({
-    init: ($) => $.set({ isReplaceOpen: true }).run(...focusCommands),
+    init: () => ({ isReplaceOpen: true }),
     update: ($, message) => {
         const { query, source, selection } = $.props;
         const emitQuery = (next: FindQuery) => $.emit(Events.Updated({ query: next }));
@@ -223,7 +217,6 @@ const Bar = Html.component({
             RequestedReplace: ({ scope }) => Option.match(Predicate.isString(source) ? query.replace(source, scope, selection) : Option.none(), { onNone: () => $.model, onSome: ({ query: next, ...edit }) => $.emit(Events.Replaced(edit), Events.Updated({ query: next })) }),
             ToggledReplace: () => $.evolve({ isReplaceOpen: !$.model.isReplaceOpen }),
             Closed: () => $.emit(Events.Closed()),
-            RequestedFocus: () => $.run(...focusCommands),
         });
     },
     view: (h, { isReplaceOpen }) => {
@@ -246,9 +239,7 @@ const Bar = Html.component({
         const textField = (name: 'pattern' | 'replacement', fieldLabel: string, keyMessages: (isShiftPressed: boolean) => Record.ReadonlyRecord<string, typeof Message.Type | undefined>) =>
             InputField(h, { key: name, label: fieldLabel, labelHidden: true, labelElement: 'label', hasFrame: true, filled: query[name] !== '', errors: name === 'pattern' ? Array.fromOption(Result.getFailure(result)) : [] }, ({ control }) => {
                 const input = control(h.input).attrs({ type: 'text', enterkeyhint: name === 'pattern' ? 'search' : undefined, placeholder: fieldLabel, autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', dir: query[name] === '' ? undefined : 'auto' });
-                return Input(h, { element: name === 'pattern' ? input.ref(PatternInput) : input, props: { value: query[name] }, onUpdate: ({ value }) => Message.ChangedText({ field: name, value }) }).on('keydown', ({ key, shift, composing }) => (composing ? undefined : keyMessages(shift)[key]), {
-                    preventDefault: true,
-                });
+                return Input(h, { element: input, props: { value: query[name] }, onUpdate: ({ value }) => Message.ChangedText({ field: name, value }) }).on('keydown', ({ key, shift, composing }) => (composing ? undefined : keyMessages(shift)[key]), { preventDefault: true });
             });
         const closeMessage = isClosable ? Message.Closed() : undefined;
         const escapeMessage = query.pattern === '' ? closeMessage : Message.ChangedText({ field: 'pattern', value: '' });
