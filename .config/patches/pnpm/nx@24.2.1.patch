@@ -80,6 +80,34 @@ index 15455ee257050640231bc58e8cab4c1a20ee4ec5..982c7cfcbf99f8aaaa8bfeebca87ab33
              const matches = (0, find_matching_projects_1.findMatchingProjects)(scopePatterns, projectGraph.nodes);
              // Detect ambiguity, but only within the active release group's
              // projects. A scope that resolves ambiguously against projects
+diff --git a/dist/src/command-line/yargs-utils/shared-options.js b/dist/src/command-line/yargs-utils/shared-options.js
+index 4221a3a696c76683e58336b2c176f3ecf2d83b4d..bd7ac70f6809ce2a68f1599e5d971a49e48b2a1d 100644
+--- a/dist/src/command-line/yargs-utils/shared-options.js
++++ b/dist/src/command-line/yargs-utils/shared-options.js
+@@ -189,6 +189,11 @@ function withBatch(yargs) {
+ function withAffectedOptions(yargs) {
+     return withExcludeOption(yargs)
+         .parserConfiguration(exports.defaultYargsParserConfiguration)
++        .option('shard', {
++        describe: 'Run one part of the selected tasks with their dependencies, as <index>/<count>.',
++        type: 'string',
++        requiresArg: true,
++    })
+         .option('files', {
+         describe: 'Change the way Nx is calculating the affected command by providing directly changed files, list of files delimited by commas or spaces.',
+         type: 'string',
+@@ -263,6 +268,11 @@ function withExplainOption(yargs) {
+ function withRunManyOptions(yargs) {
+     return withRunOptions(yargs)
+         .parserConfiguration(exports.defaultYargsParserConfiguration)
++        .option('shard', {
++        describe: 'Run one part of the selected tasks with their dependencies, as <index>/<count>.',
++        type: 'string',
++        requiresArg: true,
++    })
+         .option('projects', {
+         type: 'string',
+         alias: 'p',
 diff --git a/dist/src/config/workspace-json-project-json.d.ts b/dist/src/config/workspace-json-project-json.d.ts
 index f43bb7057bdef500ca35802c0af7f9776b42aab7..7b6bb5f4dba3b648e791aaacc6c1849c1cdbba34 100644
 --- a/dist/src/config/workspace-json-project-json.d.ts
@@ -182,7 +210,7 @@ diff --git a/dist/src/project-graph/affected/affected-tasks.js b/dist/src/projec
 index 252e504df972f7f9c3753cfe3ef93ec43b0c108f..af89f1c41e08e3258ea8a6435109a5cd38ff8a87 100644
 --- a/dist/src/project-graph/affected/affected-tasks.js
 +++ b/dist/src/project-graph/affected/affected-tasks.js
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,7 @@ exports.selectsAffectedTasks = selectsAffectedTasks;
  exports.taskGranularityRequirement = taskGranularityRequirement;
  exports.computeAffectedTasks = computeAffectedTasks;
  exports.selectAffectedTasks = selectAffectedTasks;
@@ -190,7 +218,7 @@ index 252e504df972f7f9c3753cfe3ef93ec43b0c108f..af89f1c41e08e3258ea8a6435109a5cd
  const native_1 = require("../../native");
  const overrides_1 = require("../../ultracache/overrides");
  const native_task_hasher_impl_1 = require("../../hasher/native-task-hasher-impl");
-@@ -206,7 +207,9 @@
+@@ -206,7 +207,9 @@ async function matchAffectedTasks(projectGraph, nxJson, planningContext, request
          explain: request.explain ?? false,
          changedFileStatuses: request.changedFileStatuses,
      };
@@ -322,10 +350,38 @@ index 0fdcecb343af0c779a9752480ee7bae3e38787bb..b059a88227eb905b30d82bd1f58980a2
      'startTime',
      'endTime',
 diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-command.js
-index d6bdc6fb08afc5af31eeaacde60aecd59d720e9c..ed6ff7b9df08314a03dbab3732c93c1fc0dc2986 100644
+index d6bdc6fb08afc5af31eeaacde60aecd59d720e9c..0f851f259e962dc4bcc0c2f625d5d0f8eddd99b0 100644
 --- a/dist/src/tasks-runner/run-command.js
 +++ b/dist/src/tasks-runner/run-command.js
-@@ -542,7 +542,7 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
+@@ -417,7 +417,26 @@ function runValidations(projectGraph, taskGraph, nxArgs) {
+     }
+     return taskGraph;
+ }
+-async function runCommand(taskSelection, currentProjectGraph, { nxJson }, nxArgs, overrides, initiatingProject, extraTargetDependencies, extraOptions) {
++function selectShard(taskSelection, shard) {
++    const [index, count] = (shard ?? '1/1').split('/').map(Number);
++    const { taskGraph } = taskSelection;
++    const initiatingTaskIds = [...taskSelection.initiatingTaskIds]
++        .sort()
++        .filter((_, at, all) => Math.floor((at * count) / all.length) === index - 1);
++    const taskIds = new Set();
++    const reach = (id) => {
++        if (taskIds.has(id) || !taskGraph.tasks[id])
++            return;
++        taskIds.add(id);
++        [...taskGraph.dependencies[id], ...taskGraph.continuousDependencies[id]].forEach((edge) => reach(edge.id));
++    };
++    initiatingTaskIds.forEach(reach);
++    return count === 1
++        ? taskSelection
++        : { ...taskSelection, initiatingTaskIds, taskIds: [...taskIds], taskGraph: (0, utils_1.pruneToSelectedTasks)(taskGraph, taskIds), planningContext: undefined };
++}
++async function runCommand(selected, currentProjectGraph, { nxJson }, nxArgs, overrides, initiatingProject, extraTargetDependencies, extraOptions) {
++    const taskSelection = selectShard(selected, nxArgs.shard);
+     const status = await (0, handle_errors_1.handleErrors)(process.env.NX_VERBOSE_LOGGING === 'true', async () => {
+         const id = (0, native_1.hashArray)([...process.argv, Date.now().toString()]);
+         await (0, tasks_execution_hooks_1.runPreTasksExecution)({
+@@ -542,7 +561,7 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
      const failedSyncGeneratorsFixMessageLines = (0, sync_generators_1.getFailedSyncGeneratorsFixMessageLines)(results, nxArgs.verbose ?? false);
      const outOfSyncTitle = 'The workspace is out of sync';
      const resultBodyLines = (0, sync_generators_1.getSyncGeneratorSuccessResultsMessageLines)(results);
@@ -334,7 +390,7 @@ index d6bdc6fb08afc5af31eeaacde60aecd59d720e9c..ed6ff7b9df08314a03dbab3732c93c1f
          // If the user is running a non-TTY environment we
          // throw an error to stop the execution of the tasks.
          if (areAllResultsFailures) {
-@@ -722,6 +722,8 @@ async function confirmRunningTasksWithSyncFailures() {
+@@ -722,6 +741,8 @@ async function confirmRunningTasksWithSyncFailures() {
                  { value: 'no', label: `No, don't run the tasks` },
              ],
              onCancel: () => process.exit(1),
