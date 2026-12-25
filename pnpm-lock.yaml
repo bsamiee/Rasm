@@ -1100,7 +1100,7 @@ packageExtensionsChecksum: sha256-mi0LeC3KjgPoAeID6THo/lyPMX/y0cRtDbKvxu/Dvi8=
 patchedDependencies:
   '@effect/platform-node-shared@4.2.2': 5d4395adcc0a314f2433581de566752eefdf202c9a9ca7a2ea0675e97cf8c2db
   '@effect/tsgo@0.80.0': e3130edcb44d274ca29dcc3e77380399ad01ed483e77fa7209864aedfc1007d8
-  '@google/model-viewer@4.4.0': 2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae
+  '@google/model-viewer@4.4.0': 55e2aaf4fab0816cf96b9a6bc8313c323d7fb912245bd60419ff659c64ccbc3e
   '@grpc/proto-loader@0.8.1': 23d0a999c659608088cb342a741625aaf8ddbb6cf6e4c6e0475f2ce733f4757c
   '@libpdf/core@0.5.4': e95a65c57e13050d91b92427b9aa046d71673b5b5504584ca18799b59b3e371c
   '@projectwallace/stylelint-plugin@1.1.1': 124def8d931bb38774d77496c7aa9e4f3b52643384bc13f5b8dd504abe35e90e
@@ -3082,7 +3082,7 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
       '@google/model-viewer':
         specifier: 'catalog:'
-        version: 4.4.0(patch_hash=2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae)(three@0.188.0)
+        version: 4.4.0(patch_hash=55e2aaf4fab0816cf96b9a6bc8313c323d7fb912245bd60419ff659c64ccbc3e)(three@0.188.0)
       '@jsquash/avif':
         specifier: 'catalog:'
         version: 2.1.1
@@ -18741,7 +18741,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@google/model-viewer@4.4.0(patch_hash=2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae)(three@0.188.0)':
+  '@google/model-viewer@4.4.0(patch_hash=55e2aaf4fab0816cf96b9a6bc8313c323d7fb912245bd60419ff659c64ccbc3e)(three@0.188.0)':
     dependencies:
       '@monogrid/gainmap-js': 3.7.4(three@0.188.0)
       lit: 3.3.3

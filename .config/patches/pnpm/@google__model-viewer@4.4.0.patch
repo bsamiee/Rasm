@@ -1,7 +1,49 @@
+diff --git a/lib/features/loading.js b/lib/features/loading.js
+index 4b5e632..2a68615 100644
+--- a/lib/features/loading.js
++++ b/lib/features/loading.js
+@@ -25,8 +25,6 @@ import { $loader, CachingGLTFLoader } from '../three-components/CachingGLTFLoade
+ import { Renderer } from '../three-components/Renderer.js';
+ import { throttle } from '../utilities.js';
+ export const PROGRESS_BAR_UPDATE_THRESHOLD = 100;
+-const DEFAULT_DRACO_DECODER_LOCATION = 'https://www.gstatic.com/draco/versioned/decoders/1.5.6/';
+-const DEFAULT_KTX2_TRANSCODER_LOCATION = 'https://www.gstatic.com/basis-universal/versioned/2021-04-15-ba1c3e4/';
+ const DEFAULT_LOTTIE_LOADER_LOCATION = 'https://cdn.jsdelivr.net/npm/three@0.149.0/examples/jsm/loaders/LottieLoader.js';
+ const RevealStrategy = {
+     AUTO: 'auto',
+@@ -242,12 +240,13 @@ export const LoadingMixin = (ModelViewerElement) => {
+                 this.dispatchEvent(new CustomEvent('progress', { detail: { totalProgress: progress, reason } }));
+             };
+             const ModelViewerElement = self.ModelViewerElement || {};
+-            const dracoDecoderLocation = ModelViewerElement.dracoDecoderLocation ||
+-                DEFAULT_DRACO_DECODER_LOCATION;
+-            CachingGLTFLoader.setDRACODecoderLocation(dracoDecoderLocation);
+-            const ktx2TranscoderLocation = ModelViewerElement.ktx2TranscoderLocation ||
+-                DEFAULT_KTX2_TRANSCODER_LOCATION;
+-            CachingGLTFLoader.setKTX2TranscoderLocation(ktx2TranscoderLocation);
++            // Without a location, Three.js loads the decoders it ships.
++            if (ModelViewerElement.dracoDecoderLocation) {
++                CachingGLTFLoader.setDRACODecoderLocation(ModelViewerElement.dracoDecoderLocation);
++            }
++            if (ModelViewerElement.ktx2TranscoderLocation) {
++                CachingGLTFLoader.setKTX2TranscoderLocation(ModelViewerElement.ktx2TranscoderLocation);
++            }
+             if (ModelViewerElement.meshoptDecoderLocation) {
+                 CachingGLTFLoader.setMeshoptDecoderLocation(ModelViewerElement.meshoptDecoderLocation);
+             }
 diff --git a/lib/three-components/CachingGLTFLoader.js b/lib/three-components/CachingGLTFLoader.js
-index 5175f165b719831f1397485adef271e070fa1c42..127adcc6e50d9e1653ada2ead361ebc5c62c8b39 100644
+index 5175f16..6c17639 100644
 --- a/lib/three-components/CachingGLTFLoader.js
 +++ b/lib/three-components/CachingGLTFLoader.js
+@@ -51,7 +51,7 @@ const dracoLoader = new DRACOLoader();
+ let ktx2TranscoderLocation;
+ export const ktx2Loader = new KTX2Loader();
+ let meshoptDecoderLocation;
+-let meshoptDecoder;
++let meshoptDecoder = MeshoptDecoder.ready.then(() => MeshoptDecoder);
+ export const $loader = Symbol('loader');
+ export const $evictionPolicy = Symbol('evictionPolicy');
+ const $GLTFInstance = Symbol('GLTFInstance');
 @@ -105,9 +105,10 @@ export class CachingGLTFLoader extends EventDispatcher {
          const gltfLoads = cache.get(url);
          preloaded.delete(url);
