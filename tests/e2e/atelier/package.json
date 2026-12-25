@@ -1,0 +1,18 @@
+{
+    "name": "@rasm/e2e-atelier",
+    "private": true,
+    "description": "Case sets of each Adobe double run inside the installed application through Atelier",
+    "os": [
+        "darwin"
+    ],
+    "type": "module",
+    "devDependencies": {
+        "@rasm/test-aftereffects": "workspace:*",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "host": "adobe"
+        }
+    }
+}

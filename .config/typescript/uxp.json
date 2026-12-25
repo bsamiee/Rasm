@@ -15,6 +15,7 @@
         "../../libs/typescript/network/rpc",
         "../../libs/typescript/observability",
         "../../products/apps/adobe",
+        "../../tests/e2e/atelier",
         "../../tests/libs/typescript/adobe/applications",
         "../../tests/libs/typescript/adobe/platform/uxp"
     ],

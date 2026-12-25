@@ -16,6 +16,6 @@
         "../../**/*.media.ts",
         "../../**/*.spec.ts"
     ],
-    "exclude": ["../../**/dist"],
+    "exclude": ["../../tests/e2e/atelier", "../../**/dist"],
     "references": [{ "path": "./browser.json" }, { "path": "./extension.json" }, { "path": "./node.json" }, { "path": "./universal.json" }]
 }

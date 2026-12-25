@@ -6,6 +6,10 @@
     "imports": {
         "#/*": "./*.ts"
     },
+    "exports": {
+        "./conformance": "./conformance.ts",
+        "./package.json": "./package.json"
+    },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
         "@effect/vitest": "catalog:",
