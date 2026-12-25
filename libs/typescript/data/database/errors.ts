@@ -3,7 +3,13 @@ import { Array, Effect, ErrorReporter, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Finding = Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), option: Schema.Literals(['tables', 'retired', 'fields', 'defaults', 'generated', 'indexes', 'references', 'fulltext', 'tenant', 'mergeTree', 'retype']), detail: Schema.String });
+const Finding = Schema.Struct({
+    table: Schema.String,
+    columns: Schema.NonEmptyArray(Schema.String),
+    option: Schema.Literals(['tables', 'retired', 'fields', 'defaults', 'generated', 'indexes', 'references', 'fulltext', 'tenant', 'mergeTree', 'retype']),
+    target: Schema.optionalKey(Schema.String),
+    detail: Schema.String,
+});
 const isFinding = Schema.is(Finding);
 
 class DatabaseError extends ReasonError.tagged<DatabaseError>()(

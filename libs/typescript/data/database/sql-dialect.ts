@@ -12,7 +12,13 @@ import type { TableDefinition } from '#/schema/table-definition';
 type Rows = Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError>;
 interface Plan extends Record.ReadonlyRecord<'preamble' | 'statements' | 'concurrent', readonly Statement.Statement<object>[]> {
     readonly runConcurrent: Effect.Effect<void, SqlError.SqlError>;
-    readonly undeclared: { readonly tables: readonly string[]; readonly columns: readonly { readonly table: string; readonly column: string }[]; readonly indexes: readonly string[]; readonly references: readonly { readonly table: string; readonly columns: readonly string[]; readonly target: string }[] };
+    readonly undeclared: {
+        readonly tables: readonly string[];
+        readonly columns: readonly { readonly table: string; readonly column: string }[];
+        readonly indexes: readonly string[];
+        readonly policies: readonly { readonly table: string; readonly name: string }[];
+        readonly references: readonly { readonly table: string; readonly columns: readonly string[]; readonly target: string }[];
+    };
 }
 interface TableContext {
     readonly sql: SqlClient.SqlClient;

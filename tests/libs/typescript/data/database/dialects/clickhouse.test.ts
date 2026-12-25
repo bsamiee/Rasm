@@ -190,7 +190,7 @@ const surviving = Effect.fnUntraced(function* (ages: readonly number[]) {
 
 layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (shared) =>
     shared.layer(database, { buildPerTest: true })('in a fresh database', (it) => {
-        reconciliationCases(it, clickhouse);
+        reconciliationCases.register(it, clickhouse);
 
         it.effect(
             'stores each schema kind in the ClickHouse type that holds every value of it, collections included',
@@ -278,7 +278,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                 const sql = yield* SqlClient.SqlClient;
                 yield* Effect.forEach(releasedStatements, (statement) => clickhouse.command(sql.unsafe(statement)), { discard: true });
                 const { statements, undeclared } = yield* Database.make({ tables: [released] }).plan();
-                assert.deepStrictEqual({ statements, undeclared }, { statements: [], undeclared: { tables: [], columns: [], indexes: [], references: [] } });
+                assert.deepStrictEqual({ statements, undeclared }, { statements: [], undeclared: { tables: [], columns: [], indexes: [], policies: [], references: [] } });
             }),
         );
 

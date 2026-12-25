@@ -10,6 +10,7 @@
         "../../products/web/*/server",
         "../../tests/libs/typescript/data/database/cloudflare.config.ts",
         "../../tests/libs/typescript/data/database/durable-object.worker.ts",
+        "../../tests/libs/typescript/data/database/reconciliation-cases.ts",
         "../../tests/libs/typescript/data/database/relational-cases.ts",
         "../../tests/libs/typescript/data/object-storage/cloudflare.config.ts",
         "../../tests/libs/typescript/data/object-storage/storage-cases.ts",

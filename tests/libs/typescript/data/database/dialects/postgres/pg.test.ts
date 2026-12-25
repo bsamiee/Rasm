@@ -5,8 +5,9 @@ import { Pg } from '@rasm/database/dialects/postgres/pg';
 import { Table } from '@rasm/database/schema/table';
 import manifest from '@rasm/testing/package.json' with { type: 'json' };
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { Array, Cause, Context, Deferred, Effect, Fiber, Layer, Number, Predicate, Redacted, Ref, Schedule, Schema, Struct } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, Fiber, Function, Layer, Number, Predicate, Redacted, Ref, Schedule, Schema, Struct } from 'effect';
 import { SqlClient, SqlError, type Statement } from 'effect/sql';
+import { reconciliationCases } from '#/reconciliation-cases';
 import { relationalCases } from '#/relational-cases';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -82,6 +83,8 @@ const writtenChecks = [
 layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (shared) =>
     shared.layer(freshDatabase, { buildPerTest: true })('in a fresh database', (it) => {
         relationalCases.register(it, { fault, unique: '23505', reference: '23503', isolated: 4 });
+
+        it.effect.prop('keeps each value under its column and settles in one reconcile through any releases', reconciliationCases.releases.drawn, reconciliationCases.releases.run(Function.identity), { arbitrary: { runs: 24, concurrency: 4 } });
 
         it.effect.each(builds)(
             '$label once across concurrent reconciles, outside the transaction and with no deadlock',

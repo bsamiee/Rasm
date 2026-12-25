@@ -10,7 +10,7 @@ import { SqlClient, SqlResolver, Statement } from 'effect/sql';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const volume = 501;
-const newest = 2;
+const rowsPerTenant = 2;
 const int64 = { minimum: -(2n ** 63n), maximum: 2n ** 63n - 1n };
 const ids = ['01900000-0000-7000-8000-000000000000', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-000000000002', '01900000-0000-7000-8000-000000000003'] as const;
 const marks = { open: '[', close: ']' };
@@ -125,12 +125,17 @@ const run = Step.match({
     Rest: ({ where, order, offset }) => Stream.runCollect(members.stream(selection(where), { order, offset })),
 });
 
-const named = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
+const selectIds = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
+const countStatements = Effect.fnUntraced(function* <A, E, R>(operation: Effect.Effect<A, E, R>) {
+    const sent = yield* Ref.make(0);
+    const rows = yield* Effect.provideService(operation, Statement.CurrentTransformer, (statement) => Effect.as(Ref.update(sent, Number.increment), statement));
+    return { rows, statements: yield* Ref.get(sent) };
+});
 const pending = (database: Database) => Effect.map(database.plan(), Struct.pick(['statements', 'concurrent']));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const featured = Array.make(parents, children, accounts, events, notes, fragments, values);
+const everyFeature = Array.make(parents, children, accounts, events, notes, fragments, values);
 const written = Array.make({ id: 1, title: 'Concrete shell', body: 'Thin vaults' }, { id: 2, title: 'Timber frame', body: 'Glulam beams' }, { id: 3, title: 'Café crème', body: 'Voûte mince' });
 const searches = [
     { table: notes, text: 'vaults', titles: ['Concrete shell'] },
@@ -154,12 +159,26 @@ const account = (id: string, email: string, deletedAt: DateTime.Utc | null) => (
 const relationalCases = {
     register(it: Vitest.MethodsNonLive<SqlDialect<'writes' | 'search'> | SqlClient.SqlClient>, dialect: { readonly fault: (error: unknown) => unknown; readonly unique: unknown; readonly reference: unknown; readonly isolated: number }) {
         it.effect(
-            'writes and selects more rows than a statement takes parameters',
+            'writes, reads and deletes any number of rows in the statements one row takes',
             Effect.fnUntraced(function* () {
                 const batch = Array.makeBy(volume, (index) => event(`e${index}`, index % 3, index));
+                const cost = (rows: Array.NonEmptyReadonlyArray<typeof events.schema.Type>) => {
+                    const id = Array.map(rows, Struct.get('id'));
+                    return Effect.all({
+                        inserted: countStatements(events.insert(rows)),
+                        upserted: countStatements(events.upsert(rows)),
+                        ensured: countStatements(events.ensure(rows)),
+                        selected: countStatements(events.select({ id }, { order: ['at'] })),
+                        found: countStatements(Effect.forEach(rows, (row) => events.get({ id: row.id }), { concurrency: 'unbounded' })),
+                        deleted: countStatements(events.delete({ id })),
+                    });
+                };
                 yield* Database.make({ tables: [events] }).reconcile();
-                assert.sameDeepMembers([...(yield* events.insert(batch))], batch);
-                assert.deepStrictEqual(yield* events.select({ id: Array.map(batch, Struct.get('id')) }, { order: ['at'] }), batch);
+                const one = yield* cost([batch[0]]);
+                const { inserted, selected, ...rest } = yield* cost(batch);
+                assert.deepStrictEqual(Record.map({ inserted, selected, ...rest }, Struct.get('statements')), { ...Record.map(one, Struct.get('statements')), inserted: 1, selected: 1, found: 1, deleted: 1 });
+                assert.sameDeepMembers([...inserted.rows], batch);
+                assert.deepStrictEqual(selected.rows, batch);
             }),
         );
         it.effect(
@@ -167,11 +186,7 @@ const relationalCases = {
             Effect.fnUntraced(function* () {
                 const decoded = yield* Ref.make(0);
                 const counted = Schema.String.pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transformEffect({ decode: (text) => Effect.as(Ref.update(decoded, Number.increment), text), encode: Effect.succeed })));
-                const sent = Effect.fnUntraced(function* (database: Database) {
-                    const statements = yield* Ref.make(0);
-                    yield* Effect.provideService(database.plan(), Statement.CurrentTransformer, (statement) => Effect.as(Ref.update(statements, Number.increment), statement));
-                    return yield* Ref.get(statements);
-                });
+                const sent = (database: Database) => Effect.map(countStatements(database.plan()), Struct.get('statements'));
                 const sheets = Array.makeBy(12, (index) => Table.make(`sheets_${index}`, { id: Schema.Int, code: counted }));
                 yield* Database.make({ tables: sheets }).reconcile();
                 assert.strictEqual(yield* sent(Database.make({ tables: sheets })), yield* sent(Database.make({ tables: [Array.headNonEmpty(sheets)] })));
@@ -237,9 +252,9 @@ const relationalCases = {
         it.effect(
             'plans nothing after reconciling references, partial, covering, and case-insensitive indexes, computed columns, and text search',
             Effect.fnUntraced(function* () {
-                const database = Database.make({ tables: featured });
+                const database = Database.make({ tables: everyFeature });
                 yield* database.reconcile();
-                assert.deepStrictEqual({ pending: yield* pending(database), undeclared: yield* database.reconcile() }, { pending: { statements: [], concurrent: [] }, undeclared: { tables: [], columns: [], indexes: [], references: [] } });
+                assert.deepStrictEqual({ pending: yield* pending(database), undeclared: yield* database.reconcile() }, { pending: { statements: [], concurrent: [] }, undeclared: { tables: [], columns: [], indexes: [], policies: [], references: [] } });
             }),
         );
         it.effect(
@@ -309,7 +324,7 @@ const relationalCases = {
             { arbitrary: { runs: 12, concurrency: dialect.isolated } },
         );
         it.effect(
-            'returns each offered row it inserted or changed with whether it was inserted, keeps named fields on update, and leaves equal rows unreturned',
+            'returns each offered row it inserted or changed with whether it was inserted, keeps selectIds fields on update, and leaves equal rows unreturned',
             Effect.fnUntraced(function* () {
                 const stays = event('a', 0, 1);
                 const changes = event('b', 0, 2);
@@ -370,22 +385,22 @@ const relationalCases = {
             }),
         );
         it.effect(
-            'selects by one, listed, excluded, and null values, ordered, limited, and newest per group',
+            'selects by one, listed, excluded, and null values, ordered, limited, and rowsPerTenant per group',
             Effect.fnUntraced(function* () {
                 yield* Database.make({ tables: [events] }).reconcile();
                 yield* events.insert([event('a', 0, 1), event('b', 0, 2), event('c', 0, 3), event('d', 1, 4), { ...event('e', 1, 5), kind: 'buy', note: 'kept' }, event('f', 2, 6), { ...event('g', 2, 7), kind: 'buy', note: 'other' }]);
                 assert.deepStrictEqual(
                     yield* Effect.all({
-                        one: named(events.select({ tenant: 2, at: DateTime.add(epoch, { seconds: 6 }) })),
-                        listed: named(events.select({ tenant: [0, 2], kind: 'view' })),
-                        excluded: named(events.select({ tenant: { not: 0 } })),
-                        excludedList: named(events.select({ tenant: { not: [0, 1] } })),
-                        absent: named(events.select({ note: null }, { limit: newest })),
-                        present: named(events.select({ note: { not: null } })),
-                        either: named(events.select({ note: [null, 'kept'], tenant: [1] })),
-                        neither: named(events.select({ note: { not: [null, 'kept'] } })),
-                        descending: named(events.select({ tenant: [0] }, { order: [{ descending: 'at' }] })),
-                        newest: named(events.select({ tenant: [0, 1, 2] }, { order: [{ descending: 'at' }], limit: newest, per: 'tenant' })),
+                        one: selectIds(events.select({ tenant: 2, at: DateTime.add(epoch, { seconds: 6 }) })),
+                        listed: selectIds(events.select({ tenant: [0, 2], kind: 'view' })),
+                        excluded: selectIds(events.select({ tenant: { not: 0 } })),
+                        excludedList: selectIds(events.select({ tenant: { not: [0, 1] } })),
+                        absent: selectIds(events.select({ note: null }, { limit: rowsPerTenant })),
+                        present: selectIds(events.select({ note: { not: null } })),
+                        either: selectIds(events.select({ note: [null, 'kept'], tenant: [1] })),
+                        neither: selectIds(events.select({ note: { not: [null, 'kept'] } })),
+                        descending: selectIds(events.select({ tenant: [0] }, { order: [{ descending: 'at' }] })),
+                        newest: selectIds(events.select({ tenant: [0, 1, 2] }, { order: [{ descending: 'at' }], limit: rowsPerTenant, per: 'tenant' })),
                     }),
                     { one: ['f'], listed: ['a', 'b', 'c', 'f'], excluded: ['d', 'e', 'f', 'g'], excludedList: ['f', 'g'], absent: ['a', 'b'], present: ['e', 'g'], either: ['d', 'e'], neither: ['g'], descending: ['c', 'b', 'a'], newest: ['c', 'b', 'e', 'd', 'g', 'f'] },
                 );
@@ -436,11 +451,11 @@ const relationalCases = {
                 assert.deepStrictEqual(
                     {
                         emptyRange: emptyRange._tag,
-                        gt: yield* named(events.select({ at: { gt: DateTime.add(epoch, { seconds: 3 }) } }, { order: ['id'] })),
-                        between: yield* named(events.select({ at: { between: [DateTime.add(epoch, { seconds: 2 }), DateTime.add(epoch, { seconds: 4 })] } }, { order: ['id'] })),
-                        bounded: yield* named(events.select({ tenant: { gte: 1, lt: 2 } }, { order: ['id'] })),
-                        paged: yield* named(events.select({}, { order: ['id'], limit: 2, offset: 1 })),
-                        skipped: yield* named(events.select({}, { order: ['id'], offset: 3 })),
+                        gt: yield* selectIds(events.select({ at: { gt: DateTime.add(epoch, { seconds: 3 }) } }, { order: ['id'] })),
+                        between: yield* selectIds(events.select({ at: { between: [DateTime.add(epoch, { seconds: 2 }), DateTime.add(epoch, { seconds: 4 })] } }, { order: ['id'] })),
+                        bounded: yield* selectIds(events.select({ tenant: { gte: 1, lt: 2 } }, { order: ['id'] })),
+                        paged: yield* selectIds(events.select({}, { order: ['id'], limit: 2, offset: 1 })),
+                        skipped: yield* selectIds(events.select({}, { order: ['id'], offset: 3 })),
                         streamed: (yield* Stream.runCollect(events.stream({}, { order: ['id'], limit: 3 }))).map(Struct.get('id')),
                     },
                     { emptyRange: 'SchemaError', gt: ['d', 'e'], between: ['b', 'c', 'd'], bounded: ['c', 'd'], paged: ['b', 'c'], skipped: ['d', 'e'], streamed: ['a', 'b', 'c'] },
@@ -484,12 +499,27 @@ const relationalCases = {
             }),
         );
         it.effect(
+            'retypes a key with the column that references it, and keeps the reference',
+            Effect.fnUntraced(function* () {
+                const sql = yield* SqlClient.SqlClient;
+                const owners = (key: typeof Schema.Int | typeof Schema.String) => Table.make('owners', { id: key }, { retype: ['id'] });
+                const owned = (key: typeof Schema.Int | typeof Schema.String) => Table.make('owned', { id: Schema.Int, ownerId: key }, { retype: ['ownerId'], references: [{ columns: ['ownerId'], table: owners(key) }] });
+                yield* Database.make({ tables: [owned(Schema.Int), owners(Schema.Int)] }).reconcile();
+                yield* sql`INSERT INTO owners (id) VALUES (7)`;
+                yield* sql`INSERT INTO owned (id, owner_id) VALUES (1, 7)`;
+                const retyped = Database.make({ tables: [owned(Schema.String), owners(Schema.String)] });
+                yield* retyped.reconcile();
+                const orphan = yield* Effect.flip(sql`INSERT INTO owned (id, owner_id) VALUES (2, 'none')`);
+                assert.deepStrictEqual({ fault: dialect.fault(orphan), stored: yield* owned(Schema.String).select(), pending: yield* pending(retyped) }, { fault: dialect.reference, stored: [{ id: 1, ownerId: '7' }], pending: { statements: [], concurrent: [] } });
+            }),
+        );
+        it.effect(
             'refuses retiring a table an undeclared table still references',
             Effect.fnUntraced(function* () {
                 yield* Database.make({ tables: [parents, children] }).reconcile();
                 const refused = yield* Effect.flip(Database.make({ tables: [events], retired: ['parents'] }).reconcile());
                 assertInstanceOf(refused, DatabaseError);
-                assert.deepStrictEqual(refused.reason.findings.map(Struct.omit(['detail'])), [{ table: 'children', columns: ['parent_id'], option: 'references' }]);
+                assert.deepStrictEqual(refused.reason.findings.map(Struct.omit(['detail'])), [{ table: 'children', columns: ['parent_id'], option: 'references', target: 'parents' }]);
             }),
         );
         it.effect(

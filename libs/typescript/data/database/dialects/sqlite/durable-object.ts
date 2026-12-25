@@ -4,7 +4,11 @@ import { SqlDialect } from '#/sql-dialect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const SqliteDurableObject = SqlDialect.driver(SqliteClient.SqliteClient, SqliteClient.make, (client) => sqliteDialect(client, { reserved: ['_cf_*'], streaming: true }));
+const SqliteDurableObject = SqlDialect.driver(
+    SqliteClient.SqliteClient,
+    (config: SqliteClient.SqliteClientConfig & { readonly storage: NonNullable<SqliteClient.SqliteClientConfig['storage']> }) => SqliteClient.make(config),
+    (client) => sqliteDialect(client, { reserved: ['_cf_*'], streaming: true }),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
