@@ -1,8 +1,8 @@
 import '#/editor/panel.css';
 import { Session } from '@rasm/web-hosting/auth/session';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { LocaleProvider } from '@rasm/web-ui/localization';
 import { InputField } from '@rasm/web-ui/input/field';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Overlay } from '@rasm/web-ui/overlay';
 import { OverlayDrawer } from '@rasm/web-ui/overlays/drawer';
 import { Question } from '@rasm/web-ui/overlays/question';
@@ -401,7 +401,9 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                         uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: found.id }),
                     }).run(composition ? focusControl(ComposingRef) : fallback),
                 onUndefined: () =>
-                    first === 'entries' ? $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef)) : $.evolve({ tab: 'profile' as const }).run(first === 'hero' ? focusControl(HeroHeadingRef) : InputField.Focus.make({ within: FormRef, path })),
+                    first === 'entries'
+                        ? $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef))
+                        : $.evolve({ tab: 'profile' as const }).run(first === 'hero' ? focusControl(HeroHeadingRef) : InputField.Focus.make({ within: FormRef, path })),
             });
         },
     },
@@ -430,7 +432,6 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                 onReorder: (entries) => EditorMessage.ReorderedEntries({ entries }),
                 onRemove: (prompt, keys) => EditorMessage.Confirming({ prompt, action: ConfirmedAction.RemovedEntries({ keys }) }),
             }),
-            draft.portfolio.entries.length === 0 ? h.p.class('panel-empty', 'hint').children('Create a project or study to add files') : undefined,
         ];
         return OverlayDrawer(h, {
             key: 'editor-dialog',

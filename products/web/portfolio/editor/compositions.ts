@@ -1,12 +1,10 @@
 import { ActionMenu } from '@rasm/web-ui/actions/menu';
-import { Reorderable } from '@rasm/web-ui/collection/reorderable';
-import { Icon } from '@rasm/web-ui/display/icon';
+import { Collection } from '@rasm/web-ui/collection';
 import { InputChoice } from '@rasm/web-ui/input/choice';
 import type { Localized } from '@rasm/web-ui/localization';
-import { Array, Option, Schema, Struct } from 'effect';
+import { Array, Option, Schema } from 'effect';
 import type { Renderer } from 'effect/ui';
 import { Button } from 'effect/ui/kit';
-import { ArrowDown, ArrowUp, Check, GripVertical } from 'lucide';
 import { PlacementFields } from '#/editor/placement-fields';
 import { CompositionGrid } from '#/media/composition-grid';
 import type { Asset } from '#/model/asset';
@@ -20,7 +18,7 @@ const removeConfirmation = Labels.confirm('Remove composition');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const CompositionList = Reorderable.of({ item: Schema.toType(Portfolio.Composition), key: Struct.get('id'), label: Portfolio.Composition.label });
+const CompositionList = Collection.of(Schema.Struct({ id: Schema.String, title: Schema.String }), { key: 'id', title: 'title', toRecord: (composition: (typeof Portfolio.Composition)['Type']) => ({ id: composition.id, title: Portfolio.Composition.label(composition) }) });
 
 const Compositions = <Msg>(
     h: Localized<Msg>,
@@ -44,7 +42,7 @@ const Compositions = <Msg>(
     const { assets, entry, selected, choosing, editorRef, onToggleChoosing, onSelect, onUpload, onPlace, onUnpair, onUpdateCompositions, onRemove, onUseHero, onUseCover } = options;
     const item = Array.findFirst(entry.compositions, (candidate) => selected !== null && candidate.id === selected).pipe(Option.orElse(() => Array.head(entry.compositions)));
     const replaceItem = (targetId: (typeof Portfolio.Composition)['Type']['id'], value: (typeof Portfolio.Composition)['Type']) => onUpdateCompositions(entry.compositions.map((candidate) => (candidate.id === targetId ? value : candidate)));
-    const remaining = (removed: ReadonlySet<(typeof Portfolio.Composition)['Type']['id']>) => entry.compositions.filter((candidate) => !removed.has(candidate.id));
+    const remaining = (removed: ReadonlySet<string>) => entry.compositions.filter((candidate) => !removed.has(candidate.id));
     return [
         h.div.attr('data-row', '').children(
             h.h3.class('sequence-heading', 'heading').children('Sequence ', h.span.class('hint').children(Labels.format.count(entry.compositions.length, { one: 'composition', other: 'compositions' }))),
@@ -56,42 +54,29 @@ const Compositions = <Msg>(
                 .children(choosing ? 'Close' : 'Choose'),
         ),
         h.div.class('sequence-layout').children(
-            CompositionList(h, {
-                key: `compositions-${entry.id}`,
-                props: { items: entry.compositions, role: 'list', label: `${Portfolio.Entry.label(entry)} compositions` },
-                onEmit: { Reordered: ({ items }) => onUpdateCompositions(items), Toggled: () => undefined },
-                view: (list) => {
-                    const chosen = new Set(list.selected.map(Struct.get('id')));
-                    const removal = Labels.confirm(`Remove ${Labels.format.count(chosen.size, { one: 'selected composition', other: 'selected compositions' })}`);
-                    return h.div.attr('data-open', choosing ? '' : undefined).children(
-                        chosen.size > 0
-                            ? list.actions(h.div.attr('data-row', '')).children(
-                                  list.move(h.button.class('icon-button').attr('data-center', ''), 'earlier').children(Icon(h, ArrowUp)),
-                                  list.move(h.button.class('icon-button').attr('data-center', ''), 'later').children(Icon(h, ArrowDown)),
-                                  list.moveTo(h.select.class('sequence-position').attr('data-field-control', '')).children(list.positions.map((at) => list.position(h.option.key(`${at}`), at))),
-                                  Button(h, { onPress: onRemove(removal, remaining(chosen)) })
-                                      .class('button', 'button-ghost')
-                                      .children(removal.title),
-                              )
-                            : undefined,
-                        list.list(h.div.class('editor-sequence')).children(
-                            entry.compositions.map((candidate) =>
-                                list.row({ element: h.div.class('sequence-row'), item: candidate }).children(
-                                    list.cell(h.div.class('sequence-cell'), candidate, 0).children(
-                                        list.select(h, { item: candidate, view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('data-row', '')).children(checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, Check))) }),
-                                        list.handle({ element: h.button.class('sequence-handle').attr('data-center', ''), item: candidate }).children(Icon(h, GripVertical)),
-                                        Button(h, { onPress: onSelect(candidate.id) })
-                                            .class('sequence-item', 'caption')
-                                            .attr('aria-pressed', `${Option.exists(item, ({ id }) => id === candidate.id)}`)
-                                            .children(candidate.items.every((placement) => placement.kind === 'image') ? h.div.attr('inert', '').children(CompositionGrid(h, { active: false, composition: candidate, presentation: 'thumbnail' })) : undefined, Portfolio.Composition.label(candidate)),
-                                    ),
-                                ),
-                            ),
-                        ),
-                        list.status(h.div),
-                    );
-                },
-            }),
+            h.div
+                .class('editor-sequence')
+                .attr('data-open', choosing ? '' : undefined)
+                .children(
+                    CompositionList(h, {
+                        key: `compositions-${entry.id}`,
+                        label: `${Portfolio.Entry.label(entry)} compositions`,
+                        items: entry.compositions,
+                        onMove: ({ items }) => onUpdateCompositions(items),
+                        actions: (_, { ids }) => {
+                            const removal = Labels.confirm(`Remove ${Labels.format.count(ids.size, { one: 'selected composition', other: 'selected compositions' })}`);
+                            return Button(h, { onPress: onRemove(removal, remaining(ids)) })
+                                .class('button', 'button-ghost')
+                                .children(removal.title);
+                        },
+                        item: (candidate) =>
+                            Button(h, { onPress: onSelect(candidate.id) })
+                                .class('sequence-item', 'caption')
+                                .attr('aria-pressed', `${Option.exists(item, ({ id }) => id === candidate.id)}`)
+                                .children(candidate.items.every((placement) => placement.kind === 'image') ? h.div.attr('inert', '').children(CompositionGrid(h, { active: false, composition: candidate, presentation: 'thumbnail' })) : undefined, Portfolio.Composition.label(candidate)),
+                        empty: { label: 'Add files to start a sequence' },
+                    }),
+                ),
             Option.match(item, {
                 onNone: () => undefined,
                 onSome: (current) => {
@@ -136,7 +121,11 @@ const Compositions = <Msg>(
                                                   key: `pair-${current.id}`,
                                                   label: 'Pair with',
                                                   trigger: h.button.class('button', 'button-outline').children('Pair with'),
-                                                  actions: pairs.map((pair) => ({ id: pair.id, label: Placement.title(pair.items[0]), message: onUpdateCompositions(entry.compositions.flatMap((candidate) => (candidate.id === pair.id ? [] : [candidate.id === current.id ? { ...candidate, items: [first, pair.items[0]] as const } : candidate]))) })),
+                                                  actions: pairs.map((pair) => ({
+                                                      id: pair.id,
+                                                      label: Placement.title(pair.items[0]),
+                                                      message: onUpdateCompositions(entry.compositions.flatMap((candidate) => (candidate.id === pair.id ? [] : [candidate.id === current.id ? { ...candidate, items: [first, pair.items[0]] as const } : candidate]))),
+                                                  })),
                                               }),
                                       })
                                     : [

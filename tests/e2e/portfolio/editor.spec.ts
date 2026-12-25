@@ -21,7 +21,7 @@ const decodeAsset = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }
 const decodeUpload = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, renditions: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Finite })) }));
 
 const editing = (owner: Page) => owner.getByRole('dialog', { name: /Portfolio editor/v });
-const entries = (owner: Page) => editing(owner).getByRole('list', { name: 'Projects and studies' });
+const entries = (owner: Page) => editing(owner).getByRole('grid', { name: 'Projects and studies' });
 const chapters = (page: Page) => page.getByRole('heading', { level: 3 });
 
 const edit = async (owner: Page, viewport: { readonly width: number; readonly height: number } = DESKTOP) => {
@@ -145,7 +145,7 @@ it('keeps the sequence beside the composition it edits on a wide page, and behin
     await entries(owner)
         .getByRole('button', { name: /^Harbour Library/v })
         .click();
-    const sequence = editing(owner).getByRole('list', { name: 'Harbour Library compositions' });
+    const sequence = editing(owner).getByRole('grid', { name: 'Harbour Library compositions' });
     const choose = editing(owner).getByRole('button', { name: 'Choose composition' });
     const caption = editing(owner).getByRole('textbox', { name: 'Caption' });
     await expect(sequence).toBeVisible();
@@ -157,6 +157,33 @@ it('keeps the sequence beside the composition it edits on a wide page, and behin
     await expect(sequence).toBeHidden();
     await choose.click();
     await expect(sequence).toBeVisible();
+});
+
+it('sorts entries by hand and by key, and publishes them in that order', ENGINES, async ({ page, owner }) => {
+    await edit(owner);
+    const order = () =>
+        entries(owner)
+            .locator('.entry-open')
+            .evaluateAll((rows) => rows.map((row) => row.firstChild?.textContent ?? ''));
+    await expect.poll(order).toStrictEqual(['Harbour Library', 'Timber Joints', 'Quay Pavilion', 'Tide Archive']);
+    await entries(owner).getByRole('button', { name: 'Move Tide Archive' }).hover();
+    await owner.mouse.down();
+    const { x = 0, y = 0 } = (await entries(owner).getByRole('button', { name: 'Move Harbour Library' }).boundingBox()) ?? {};
+    await owner.mouse.move(x + 8, y + 8, { steps: 6 });
+    await owner.mouse.up();
+
+    await expect.poll(order).toStrictEqual(['Tide Archive', 'Harbour Library', 'Timber Joints', 'Quay Pavilion']);
+
+    await entries(owner).getByRole('button', { name: 'Move Timber Joints' }).press('Enter');
+    await owner.keyboard.press('ArrowDown');
+    await owner.keyboard.press('Enter');
+
+    await expect.poll(order).toStrictEqual(['Tide Archive', 'Harbour Library', 'Quay Pavilion', 'Timber Joints']);
+
+    await editing(owner).getByRole('button', { name: 'Publish', exact: true }).click();
+    await expect(editing(owner).getByText('Draft saved and published')).toBeVisible();
+    await page.goto('/');
+    await expect(chapters(page)).toHaveText(['Tide Archive', 'Harbour Library', 'Quay Pavilion', 'Timber Joints']);
 });
 
 it('turns from the entries to the profile, each focal point thumb standing at its value along its track', ENGINES, async ({ owner }) => {
@@ -184,7 +211,14 @@ it('moves the focal point to the place pressed on the photograph, and back when 
     await editing(owner).getByRole('tab', { name: 'Profile and hero' }).click();
     const photograph = editing(owner).getByRole('img', { name: 'reading-room.png' });
     await photograph.scrollIntoViewIfNeeded();
-    const values = () => Promise.all(['Horizontal', 'Vertical'].map((direction) => editing(owner).getByRole('slider', { name: `${direction} focal point` }).inputValue()));
+    const values = () =>
+        Promise.all(
+            ['Horizontal', 'Vertical'].map((direction) =>
+                editing(owner)
+                    .getByRole('slider', { name: `${direction} focal point` })
+                    .inputValue(),
+            ),
+        );
     const { left, top, width, height } = await photograph.evaluate((element) => element.getBoundingClientRect());
     const at = (across: number, down: number) => [Math.round(left + width * across), Math.round(top + height * down)] as const;
 
@@ -274,7 +308,7 @@ it('lists the library, the hero and each entry as destinations over the editor, 
 it('asks before it removes an entry with Keep focused and Save out of reach, then publishes the page without it', ENGINES, async ({ page, owner }) => {
     await edit(owner);
     await entries(owner)
-        .getByRole('listitem')
+        .getByRole('row')
         .filter({ has: owner.getByRole('button', { name: /^Harbour Library/v }) })
         .getByRole('button', { name: 'Remove entry' })
         .click();
