@@ -13,14 +13,14 @@ public enum AdjustmentPointer: Hashable, Sendable {
 }
 
 public enum AdjustmentFeedback: Hashable, CaseIterable, Sendable {
-    case none
+    case off
     case ends
     case stops
 
     func mark(at value: Double, on scale: NumericScale) -> Double? {
         let isEnd = [scale.range.lowerBound, scale.range.upperBound, scale.neutral].contains(value)
         return switch self {
-        case .none: nil
+        case .off: nil
         case .ends: isEnd ? value : nil
         case .stops: isEnd || scale.step != nil && scale.nearestStop(to: value) == value ? value : nil
         }
@@ -185,7 +185,8 @@ struct AdjustmentTrack: Equatable {
             }
         let hasOneAxis = Set(parts.map(\.axis)).count == 1
         let targets = parts.indices.filter { index in (part ?? index) == index && (axis.map { hasOneAxis || parts[index].axis == $0 } ?? parts[index].scale.isBounded) }
-        return targets.isEmpty ? nil : targets.reduce(into: values) { $0[$1] = parts[$1].admitted.advance($0[$1], by: isReversed && axis == parts[$1].axis ? -steps : steps) }
+        return targets.isEmpty
+            ? nil : targets.reduce(into: values) { values, index in values[index] = parts[index].admitted.advance(values[index], by: isReversed && axis == parts[index].axis ? -steps : steps) }
     }
 
     private var isReversed: Bool {

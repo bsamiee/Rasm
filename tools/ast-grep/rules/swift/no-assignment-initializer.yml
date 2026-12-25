@@ -12,12 +12,14 @@ utils:
     assigned: { kind: property_declaration, not: { any: [{ has: { field: value, pattern: $_ } }, { has: { kind: computed_property } }, { has: { kind: modifiers, has: { kind: property_modifier, regex: '^(static|class)$' } } }] } }
     hidden: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(private|fileprivate)\b' } } }
     attributed: { has: { kind: modifiers, has: { kind: attribute } } }
+    wrapped: { kind: property_declaration, has: { kind: modifiers, has: { kind: attribute, not: { regex: '^@Init\b' } } } }
 rule:
     kind: init_declaration
     all:
         - has: { field: body, has: { kind: statements, not: { has: { pattern: $_, not: { matches: copy } } } } }
         - has: { kind: parameter, nthChild: { position: 2, ofRule: { kind: parameter } } }
         - has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(public|package)$', pattern: $LEVEL } }
+        - not: { inside: { kind: class_body, has: { matches: wrapped } } }
         - inside: { kind: class_body, inside: { kind: class_declaration, has: { field: declaration_kind, regex: '^struct$' } }, not: { has: { matches: assigned, any: [{ matches: hidden }, { matches: attributed }, { not: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(public|package)$' } } } }] } } }
     not:
         any:

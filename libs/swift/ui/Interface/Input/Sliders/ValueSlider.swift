@@ -168,10 +168,10 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
         } onEditingChanged: { began in
             began ? $values.begin() : $values.end()
             withAnimation(theme.motion.animation(.micro, policy: motionPolicy)) { thumb = nil }
-        }.labelsHidden().onGeometryChange(for: CGFloat.self) {
-            $0.size.width
-        } action: {
-            width = $0
+        }.labelsHidden().onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.width
+        } action: { measured in
+            width = measured
         }.modifier(AdjustingByKey(session: $values, parts: parts, pointer: .position())).accessibilityValue(part.describe(values.x, locale)).accessibilityAdjustableAction { direction in
             $values.set(SIMD2(part.admitted.advance(values.x, by: direction == .increment ? 1 : -1), 0))
         }

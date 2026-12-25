@@ -1,5 +1,6 @@
 id: no-assignment-initializer
 valid:
+    - 'public struct Timing { @Seconds public var duration = Duration.seconds(1); @Seconds public var interval: Duration? = nil; public init(duration: Duration, interval: Duration? = nil) { self.duration = duration; self.interval = interval } }'
     - 'public struct Span { public let start: Int; public let end: Int; public init(start: Int, end: Int) { self.start = start; self.end = max(start, end) } }'
     - 'public struct Card<Content: View> { public let title: String; public let content: () -> Content; public init(title: String, @ViewBuilder content: @escaping () -> Content) { self.title = title; self.content = content } }'
     - 'public struct Handle: ~Copyable { public let raw: Raw; public let name: String; public init(raw: consuming Raw, name: String) { self.raw = raw; self.name = name } }'

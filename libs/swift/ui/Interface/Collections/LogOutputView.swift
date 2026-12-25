@@ -36,7 +36,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                     .textSelection(.enabled).font(theme.typography.code).padding(theme.spacing.sm).frame(maxWidth: .infinity, alignment: .leading)
             }.overlay {
                 output.matchCount == 0
-                    ? Text(output.count == 0 ? LocalizedStringResource("Waiting for output…", bundle: .module) : LocalizedStringResource("No matches", bundle: .module)).foregroundStyle(
+                    ? Text(output.isEmpty ? LocalizedStringResource("Waiting for output…", bundle: .module) : LocalizedStringResource("No matches", bundle: .module)).foregroundStyle(
                         theme.colors.secondary) : nil
             }.scrollEdgeEffectStyle(.soft, for: edges).concentricScrollIndicators(edges: edges).scrollBounceBehavior(.basedOnSize, axes: axes).scrollPosition($position).defaultScrollAnchor(
                 .bottom, for: .initialOffset
@@ -80,7 +80,8 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
 
     private func controls(_ time: Date.FormatStyle) -> some View {
         HStack(spacing: theme.spacing.sm) {
-            isSearching ? SearchField(text: Binding(get: { output.query }, set: search), clearsOnEscape: false).focused($isQueryFocused).onExitCommand(perform: closeSearch).onFieldKey([.return]) { _ in
+            isSearching
+                ? SearchField(text: Binding(get: { output.query }, set: search), clearsOnEscape: false).focused($isQueryFocused).onExitCommand(perform: closeSearch).onFieldKey([.return]) { _ in
                     pasteboard?.share(output.query)
                     return true
                 } : nil
@@ -98,7 +99,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(transcript, forType: .string)
                     }
-                }.disabled(output.count == 0).help(Text("Copy All", bundle: .module))
+                }.disabled(output.isEmpty).help(Text("Copy All", bundle: .module))
             }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
     }

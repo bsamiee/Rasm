@@ -115,7 +115,13 @@ internal import UserNotifications
             session.isPresented = true
         }
         switch (response.action, account) {
-        case (.chosen, let id?): do throws(AccountError) { try await store.switchAccount(to: id) } catch { error.isCancellation ? () : open() }
+        case (.chosen, let id?):
+            do throws(AccountError) { try await store.switchAccount(to: id) } catch {
+                switch error.isCancellation {
+                case true: ()
+                case false: open()
+                }
+            }
         case (.opened, _): open()
         case (.chosen, nil), (.answered, _), (.dismissed, _): ()
         }

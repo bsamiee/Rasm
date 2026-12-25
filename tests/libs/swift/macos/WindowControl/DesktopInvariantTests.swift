@@ -76,24 +76,24 @@ private func event(_ code: Int, _ value: Int) -> DesktopEvent {
     case 3:
         .execute(command: .workspace(action: .moveWindow(workspace: LogicalWorkspaceKey(surface: surface, slot: .init(rawValue: value % 3 + 1)))), target: .window(id: .init(rawValue: CGWindowID(id))))
     case 4: .execute(command: .switcherOpen(slot: value % 3 + 1))
-    case 5: .switcherInteraction(session: UInt64(value % 4), action: value % 2 == 0 ? .cancel : .commit)
+    case 5: .switcherInteraction(session: UInt64(value % 4), action: value.isMultiple(of: 2) ? .cancel : .commit)
     case 6, 7: trigger(phases[value % 5], at: value % 80)
-    case 8, 9: drag(phases[value % 5], id, at: value % 90, kind: value % 3 == 0 ? .resize(edges: [.right]) : .move)
+    case 8, 9: drag(phases[value % 5], id, at: value % 90, kind: value.isMultiple(of: 3) ? .resize(edges: [.right]) : .move)
     case 10: .execute(command: .editZones)
     case 11: .interactionCancelled
     case 12: .execute(command: .workspace(action: .editCapture(name: "Desk", id: .init(DesktopFixtures.primaryUUID))))
     case 13: .shutdown
     case 14: swipe(phases[value % 5], at: value)
-    case 15, 16: .windowServer(.missionControlChanged(active: value % 2 == 0))
+    case 15, 16: .windowServer(.missionControlChanged(active: value.isMultiple(of: 2)))
     case 17: .windowObserved(window(id, step: value % 20))
-    case 18: .windowObserved(window(id).with { window in window.isMinimized = value % 3 == 0 })
+    case 18: .windowObserved(window(id).with { window in window.isMinimized = value.isMultiple(of: 3) })
     case 19: .windowServer(.window(CGWindowID(id), .destroyed))
     case 20: .focusObserved(.init(rawValue: CGWindowID(id)))
-    case 21: .execute(command: value % 2 == 0 ? .stash(edge: .left) : .unstash(edge: .left))
+    case 21: .execute(command: value.isMultiple(of: 2) ? .stash(edge: .left) : .unstash(edge: .left))
     case 22: .windowServer(.application(pid_t(100 + id), isResponsive: value % 2 != 0))
     case 23: .windowServer(.activeSpaceChanged)
     case 24: .execute(command: .tileFocus(direction: DisplayDirection.allCases[value % 4]))
-    default: .windowServer(.secureInputChanged(enabled: value % 2 == 0))
+    default: .windowServer(.secureInputChanged(enabled: value.isMultiple(of: 2)))
     }
 }
 

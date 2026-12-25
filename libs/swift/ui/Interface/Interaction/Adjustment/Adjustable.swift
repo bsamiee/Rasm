@@ -56,10 +56,10 @@ struct Adjusting: ViewModifier {
             case .steps(_, movesScale: false): (Drag.Configuration().minimumDistance, resizing)
             case .steps(_, movesScale: true): (Drag.Configuration().minimumDistance, hand == nil ? .grabIdle : .grabActive)
             }
-        content.contentShape(.interaction, .rect).onGeometryChange(for: CGSize.self) {
-            $0.size
-        } action: {
-            size = $0
+        content.contentShape(.interaction, .rect).onGeometryChange(for: CGSize.self) { geometry in
+            geometry.size
+        } action: { measured in
+            size = measured
         }.pointerStyle(isEnabled ? style : nil).pointerDrag(
             Drag.Configuration(minimumDistance: distance, axisLock: lock), shouldBegin: { !needsThumb || adjustment.thumb(near: $0, values: session.value) != nil }, onTransition: drag
         ).onRoutedWheel(scroll).sensoryFeedback(trigger: touch) { old, new in motionPolicy.permitsCrossfade && new.isFelt(after: old) ? .alignment : nil }.task(id: isCoasting) {
@@ -241,12 +241,12 @@ extension Binding where Value: FixedWidthInteger { public var real: Binding<Doub
 
 extension View {
     public func adjustable(
-        _ value: Binding<Double>, _ values: AdjustableAxis, along axis: Axis = .horizontal, pointer: AdjustmentPointer = .steps(), feedback: AdjustmentFeedback = .none,
+        _ value: Binding<Double>, _ values: AdjustableAxis, along axis: Axis = .horizontal, pointer: AdjustmentPointer = .steps(), feedback: AdjustmentFeedback = .off,
         onEditingChanged: @escaping (Bool) -> Void = { _ in }
     ) -> some View { modifier(AdjustableModifier(value: Edited(value.paired, onEditingChanged: onEditingChanged), parts: [values.along(axis)], pointer: pointer, feedback: feedback)) }
 
     public func adjustable(
-        _ point: Binding<SIMD2<Double>>, x: AdjustableAxis, y: AdjustableAxis, pointer: AdjustmentPointer = .steps(), feedback: AdjustmentFeedback = .none,
+        _ point: Binding<SIMD2<Double>>, x: AdjustableAxis, y: AdjustableAxis, pointer: AdjustmentPointer = .steps(), feedback: AdjustmentFeedback = .off,
         onEditingChanged: @escaping (Bool) -> Void = { _ in }
     ) -> some View { modifier(AdjustableModifier(value: Edited(point, onEditingChanged: onEditingChanged), parts: [x, y.along(.vertical)], pointer: pointer, feedback: feedback)) }
 }

@@ -150,9 +150,9 @@ extension NavigationStackModel { func pages(above page: NavigationPage) -> [Navi
         case (true, nil): .failure(.checkpointNotFound)
         case (true, let target?):
             {
-                let unwinds = self.unwinds(to: target.page)
-                let isLocked = !ignoringLocks && unwinds.contains { stack, page in stack.pages(above: page).contains { $0.isHeld } }
-                return isLocked ? .failure(.locked) : .success((unwinds, target.deliver))
+                let pages = unwinds(to: target.page)
+                let isLocked = !ignoringLocks && pages.contains { stack, page in stack.pages(above: page).contains { $0.isHeld } }
+                return isLocked ? .failure(.locked) : .success((pages, target.deliver))
             }()
         }
     }

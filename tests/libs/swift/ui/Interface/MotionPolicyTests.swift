@@ -77,7 +77,7 @@ struct MotionPolicyTests {
         expectNoDifference(channel.current.location(resting: .topLeading), .topLeading)
     }
 
-    @Test(arguments: [(CGPoint(x: 0, y: 0), 1, 1, -1), (CGPoint(x: 1, y: 0.5), 1, 0, 1), (CGPoint(x: 0.75, y: 0.5), 0.5, 0, 0.5)] as [(CGPoint, Double, CGFloat, CGFloat)])
+    @Test(arguments: [(.zero, 1, 1, -1), (CGPoint(x: 1, y: 0.5), 1, 0, 1), (CGPoint(x: 0.75, y: 0.5), 0.5, 0, 0.5)] as [(CGPoint, Double, CGFloat, CGFloat)])
     func aSurfaceLeansTowardThePointerAndNeverPastItsAngle(location: CGPoint, share: Double, x: CGFloat, y: CGFloat) {
         let lean = SurfaceInteraction(phase: .hovered, normalizedLocation: location).lean()
         expectNoDifference(lean.share, share)

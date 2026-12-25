@@ -19,7 +19,7 @@ internal import SwiftUI
 
 @MemberwiseInit(.public) public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
     public enum Labels: String, CaseIterable, Codable, Sendable {
-        case none
+        case hidden
         case symbols
         case symbolsAndTitle
     }
@@ -110,7 +110,7 @@ internal import SwiftUI
             appeared = time
             let current = label.flatMap { label in label.selection == selection && label.slot == state.currentSlot ? label : nil } ?? describe(selection, in: state.currentSlot)
             label = current
-            let slots = configuration.labels == .none ? [:] : commands.filter { slot, _ in slot < state.slotCount }.mapValues { command in RadialIcon(command) }
+            let slots = configuration.labels == .hidden ? [:] : commands.filter { slot, _ in slot < state.slotCount }.mapValues { command in RadialIcon(command) }
             model.menu = RadialMenuOverlayView(
                 state: state, metrics: metrics, selected: selection != nil, title: current.title, icon: current.icon, slots: slots, configuration: configuration, appeared: time, accent: accent,
                 actionDiameter: metrics.commitRadius * 2, onTap: canAdvance ? onTap : nil)

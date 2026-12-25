@@ -24,7 +24,7 @@ public enum EditCommit: Hashable, CaseIterable, Sendable {
 
     var value: Value { commit == .atEnd ? proposed : source.wrappedValue }
 
-    private var isUndisturbed: Bool { source.wrappedValue == accepted || source.wrappedValue != source.wrappedValue && accepted != accepted }
+    private var isUndisturbed: Bool { source.wrappedValue == accepted || [source.wrappedValue, accepted].allSatisfy { value in ![value].contains(value) } }
 
     mutating func write(_ value: Value) {
         let isMine = isUndisturbed

@@ -139,7 +139,7 @@ struct ColorPanel: View {
             plane
             AdjustableTrack(axis: .angle(Text("Hue", bundle: .module)), session: hue) { Capsule().fill(LinearGradient(colors: hues, startPoint: .leading, endPoint: .trailing)) }
             options.supportsOpacity
-                ? AdjustableTrack(axis: .unit(Text("Opacity", bundle: .module)), session: $color.map({ SIMD2($0.alpha, 0) }, { $1.withAlpha($0.x) })) {
+                ? AdjustableTrack(axis: .unit(Text("Opacity", bundle: .module)), session: $color.map({ color in SIMD2(color.alpha, 0) }, { position, color in color.withAlpha(position.x) })) {
                     ColorCheckerboard().overlay(LinearGradient(colors: [0, 1].map { color.withAlpha($0).swiftUIColor }, startPoint: .leading, endPoint: .trailing)).clipShape(Capsule())
                 } : nil
             HStack(spacing: theme.spacing.xs) {
