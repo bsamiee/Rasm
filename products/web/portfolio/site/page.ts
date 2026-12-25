@@ -1,4 +1,5 @@
 import { Session } from '@rasm/web-hosting/auth/session';
+import { Appearance } from '@rasm/web-ui/appearance';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { SkipLink } from '@rasm/web-ui/navigation/skip-link';
@@ -141,7 +142,7 @@ const LazyAppearanceChoice = Component.lazy('AppearanceChoice', () => import('#/
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, message: SiteMessage }).make({
+const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, message: SiteMessage, reads: { preference: Appearance.atom } }).make({
     init: ($) => $.set({ route: $.props.route, selections: select({}, $.props.route), revised: null, preview: null, editorLoaded: false }).run(Arrive.make({ route: $.props.route })),
     head: ({ model, props }) => describe(activeDocument(model, props).portfolio, model.route, props.origin),
     subscriptions: ({ model }) => [Router.subscription(SiteRoute, model.route, (route, { hash }) => SiteMessage.Navigated({ route, hash }))],
@@ -316,7 +317,7 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                 .children(
                                     portfolio.name === undefined ? undefined : h.span(portfolio.name),
                                     portfolio.email === undefined ? undefined : h.a.class('plain-link').attr('href', `mailto:${portfolio.email}`).children('Contact'),
-                                    LazyAppearanceChoice(h, { key: 'appearance' }),
+                                    Appearance.Root(h, { key: 'appearance', props: { preference: h.reads.preference }, slots: { content: LazyAppearanceChoice(h, { key: 'choice' }) } }),
                                     h.a
                                         .class('plain-link')
                                         .attr('href', topHref)
