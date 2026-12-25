@@ -59,6 +59,19 @@ struct SolvedColorSchemeTests {
         expectNoDifference(scheme.configuration.seeds[canvas: canvas.kept], seeds[canvas: canvas.kept])
     }
 
+    @Test(arguments: [SolvedColorScheme.Seeds(), .colorBlindSafe], Contrast.Preference.allCases) func statusColorsStayApartForEveryDichromacy(
+        seeds: SolvedColorScheme.Seeds, contrast: Contrast.Preference
+    ) throws {
+        let scheme = try SolvedColorScheme(.init(seeds: seeds, contrast: contrast))
+        let roles: [SolvedColorScheme.Role] = [.success, .warning, .destructive, .info]
+        let confused = [scheme.light, scheme.dark].flatMap { appearance in
+            roles.indices.flatMap { index in
+                roles[(index + 1)...].filter { other in appearance[roles[index]].isConfusable(with: appearance[other], minimumDistance: 0.0399) }.map { other in "\(roles[index]) \(other)" }
+            }
+        }
+        expectNoDifference(confused, [])
+    }
+
     @Test(arguments: [Gamut.displayP3, .rec2020]) func seedsOnTheGamutBoundaryStayInsideAndReadable(gamut: Gamut) throws {
         let (red, green) = (PerceptualColor(oklch: gamut.cusp(hue: 29.2)), PerceptualColor(oklch: gamut.cusp(hue: 142.5)))
         let scheme = try SolvedColorScheme(.init(seeds: .init(accent: red, success: green, destructive: red), variant: .vibrant, gamut: gamut), adjusting: [.dark])

@@ -81,6 +81,11 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         public var destructive: PerceptualColor = PerceptualColor(oklch: .init(lightness: 0.58, chroma: 0.20, hue: 25))
         public var info: PerceptualColor = PerceptualColor(oklch: .init(lightness: 0.60, chroma: 0.16, hue: 245))
 
+        public static let colorBlindSafe: Self = {
+            func color(_ red: Double, _ green: Double, _ blue: Double) -> PerceptualColor { PerceptualColor(gamut: .sRGB, encoded: SIMD3(red, green, blue) / 255) }
+            return Self(accent: color(0, 114, 178), success: color(0, 158, 115), warning: color(230, 159, 0), destructive: color(213, 94, 0), info: color(86, 180, 233))
+        }()
+
         public subscript(canvas mode: Mode) -> PerceptualColor {
             get {
                 switch mode {
@@ -131,6 +136,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         public var promotion: [Contrast] = [.large, .text, .body]
         public var inks: [Role: Role] = [.highlight: .accent, .selected: .accent, .destructiveSurface: .destructive]
         public var chartContrast: [Contrast] = [.ui, .large, .text, .body]
+        public var statusSeparation: Double = 2
         public var chartSeparation: Double = 2
         public var chartCandidateLimit: Int = 64
         public var chartHueTurn: Double = 180 * (3 - 5.0.squareRoot())
@@ -222,13 +228,10 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         let derivations = Derivation.modes(of: configuration)
         let (light, dark) = (derivations.light.solved(), derivations.dark.solved())
         let floor = configuration.policy.chartSeparation * configuration.distinction
-        func isDistinct(_ color: PerceptualColor, among accepted: [PerceptualColor]) -> Bool {
-            accepted.allSatisfy { other in other.deltaE(to: color) >= floor && !other.isConfusable(with: color, minimumDistance: floor) }
-        }
         let search = sequence(first: (accepted: [(index: Int, light: PerceptualColor, dark: PerceptualColor)](), misses: 0, index: 0)) { state in
             let isSearching = state.index < configuration.policy.chartCandidateLimit && state.misses < configuration.chartContrast.count
             return (isSearching ? (light.candidate(state.index), dark.candidate(state.index)) : nil).map { bright, dim in
-                bright.isMet && dim.isMet && isDistinct(bright.color, among: state.accepted.map(\.light)) && isDistinct(dim.color, among: state.accepted.map(\.dark))
+                bright.isMet && dim.isMet && isToldApart(bright.color, from: state.accepted.map(\.light), by: floor) && isToldApart(dim.color, from: state.accepted.map(\.dark), by: floor)
                     ? (state.accepted + [(state.index, bright.color, dim.color)], 0, state.index + 1) : (state.accepted, state.misses + 1, state.index + 1)
             }
         }
@@ -465,11 +468,12 @@ private struct Derivation {
         let behind = layered(surfaces).map(\.color)
         let evaluation = Contrast.Evaluation(backdrops: behind, view: viewing.corresponding)
         let limit = viewing.correlates(of: extreme).lightness
+        let statusGap = configuration.policy.statusSeparation * configuration.distinction
 
         func readable(_ color: PerceptualColor, _ minimum: Contrast) -> PerceptualColor {
             color.withContrast(minimum, against: behind, in: gamut, toward: direction, view: viewing.corresponding).color
         }
-        func ink(_ role: SolvedColorScheme.Role, from seed: PerceptualColor) -> PerceptualColor {
+        func ink(_ role: SolvedColorScheme.Role, from seed: PerceptualColor, apartFrom others: [PerceptualColor] = []) -> PerceptualColor {
             let target = reference.correlates(of: seed)
             func curve(_ lightness: Double) -> PerceptualColor {
                 func color(_ colorfulness: Double) -> PerceptualColor { viewing.color(.lightness(lightness), .colorfulness(colorfulness), .angle(target.hue)) }
@@ -478,8 +482,8 @@ private struct Derivation {
             let level = minimum(role)
             return configuration.variant == .monochrome
                 ? readable(seed.withAlpha(1), level)
-                : firstAccepted(from: target.lightness, to: limit, along: curve) { color in evaluation.margin(of: color, level) >= 1 }
-                    ?? evaluation.solve(level, from: target.lightness, toward: [limit], along: curve).color
+                : firstAccepted(from: target.lightness, to: limit, along: curve) { color in evaluation.margin(of: color, level) >= 1 && isToldApart(color, from: others, by: statusGap) }
+                    ?? (others.isEmpty ? evaluation.solve(level, from: target.lightness, toward: [limit], along: curve).color : ink(role, from: seed))
         }
         func fill(_ role: SolvedColorScheme.Role, rest: PerceptualColor) -> [(SolvedColorScheme.Role, PerceptualColor)] {
             let level = minimum(role)
@@ -499,16 +503,18 @@ private struct Derivation {
         let scrimDistance = viewing.distance(from: canvas, to: threshold)
         let scrim = firstAccepted(from: 0, to: 1, along: black.withAlpha) { veil in viewing.distance(from: veil.composited(over: canvas), to: veil.composited(over: foreground)) <= scrimDistance }
         let edge = ink(.borderAccent, from: seeds.accent)
+        let destructive = ink(.destructive, from: seeds.destructive)
+        let success = ink(.success, from: seeds.success, apartFrom: [destructive])
+        let warning = ink(.warning, from: seeds.warning, apartFrom: [destructive, success])
+        let info = ink(.info, from: seeds.info, apartFrom: [destructive, success, warning])
         let inks: [(SolvedColorScheme.Role, PerceptualColor)] = [
-            (.secondary, readable(foreground.mixed(with: muted), minimum(.secondary))), (.muted, muted), (.success, ink(.success, from: seeds.success)), (.warning, ink(.warning, from: seeds.warning)),
-            (.info, ink(.info, from: seeds.info)), (.disabled, minimum(.disabled) == minimum(.controlBorder) ? threshold : readable(canvas, minimum(.disabled))), (.controlBorder, threshold),
+            (.secondary, readable(foreground.mixed(with: muted), minimum(.secondary))), (.muted, muted), (.success, success), (.warning, warning), (.info, info),
+            (.disabled, minimum(.disabled) == minimum(.controlBorder) ? threshold : readable(canvas, minimum(.disabled))), (.controlBorder, threshold),
             (.borderFocused, minimum(.borderFocused) == minimum(.borderAccent) ? edge : ink(.borderFocused, from: seeds.accent)), (.borderAccent, edge),
             (.borderDestructive, ink(.borderDestructive, from: seeds.destructive)), (.scrim, scrim ?? black), (.shadow, wash(.shadow, over: arrangedColors))
         ]
         let borders = configuration.policy.borderStrength.map { role, strength in (role, farthest.mixed(with: threshold, ratio: strength).gamutMapped(to: gamut)) }
-        let states =
-            fill(.primaryForeground, rest: foreground) + fill(.accentForeground, rest: ink(.accent, from: seeds.accent))
-            + fill(.destructiveForeground, rest: ink(.destructive, from: seeds.destructive))
+        let states = fill(.primaryForeground, rest: foreground) + fill(.accentForeground, rest: ink(.accent, from: seeds.accent)) + fill(.destructiveForeground, rest: destructive)
 
         let ladder = configuration.chartContrast
         func turned(_ degrees: Double) -> PerceptualColor { seeds.accent.adjusted(in: gamut) { color in color.hue = color.hue.map { hue in hue + degrees } } }
@@ -530,6 +536,10 @@ private struct Derivation {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func isDistinct(_ distance: Double, by minimum: Double) -> Bool { distance + 1e-9 >= minimum }
+
+private func isToldApart(_ color: PerceptualColor, from others: [PerceptualColor], by gap: Double) -> Bool {
+    others.allSatisfy { other in other.deltaE(to: color) >= gap && !other.isConfusable(with: color, minimumDistance: gap) }
+}
 
 private func layered(_ colors: [SolvedColorScheme.Role: PerceptualColor]) -> [(roles: [SolvedColorScheme.Role], color: PerceptualColor)] {
     grounds.flatMap { ground in
