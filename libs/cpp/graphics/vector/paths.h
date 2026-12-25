@@ -256,7 +256,13 @@ static inline auto outline_tile(const vector_placement& placement, const uint2 t
 }
 
 static inline auto winding_filled(const int winding, const vector_fill_rule rule) -> bool { return rule == vector_fill_rule_even_odd ? (winding & 1) != 0 : winding != 0; }
-#else
+#endif
+
+#ifndef __METAL_VERSION__
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 // --- [CURVES]
 
@@ -307,8 +313,7 @@ static inline vector_tile_range vector_tiles_shared(const vector_tile_range one,
 
 static inline simd_float3x3 vector_shape_matrix(const vector_view view, const vector_shape shape) {
     const metal_packed_float3x3 scene = view.transform;
-    return simd_mul(
-        simd_matrix(simd_make_float3(scene.c0.x, scene.c0.y, scene.c0.z), simd_make_float3(scene.c1.x, scene.c1.y, scene.c1.z), simd_make_float3(scene.c2.x, scene.c2.y, scene.c2.z)),
+    return simd_mul(simd_matrix(simd_make_float3(scene.c0.x, scene.c0.y, scene.c0.z), simd_make_float3(scene.c1.x, scene.c1.y, scene.c1.z), simd_make_float3(scene.c2.x, scene.c2.y, scene.c2.z)),
         simd_matrix(simd_make_float3(shape.transform.rows[0], 0.0F), simd_make_float3(shape.transform.rows[1], 0.0F), simd_make_float3(shape.transform.rows[2], 1.0F)));
 }
 
@@ -343,7 +348,9 @@ static inline uint32_t vector_dash_slices(const vector_view view, const vector_s
     const uint32_t doubled = (entries & 1U) + 1U;
     const simd_float4 counts = simd_float(simd_make_uint4(doubled, entries * doubled, vector_curve_dash_limit, vector_slice_dashes));
     float period = 0.0F;
-    for (uint32_t index = 0U; index < entries; ++index) { period += dashes[stroke.first_dash + index] > 0.0F ? counts.x * dashes[stroke.first_dash + index] : 0.0F; }
+    for (uint32_t index = 0U; index < entries; ++index) {
+        period += dashes[stroke.first_dash + index] > 0.0F ? counts.x * dashes[stroke.first_dash + index] : 0.0F;
+    }
     const float unit = stroke.space == vector_width_space_path ? 1.0F : __builtin_sqrtf(__builtin_fabsf(simd_determinant(vector_shape_matrix(view, shape))));
     const float cycles = period > 0.0F ? (unit * shape.longest_curve + 2.0F * vector_stroke_reach(stroke)) / period + 4.0F : 0.0F;
     const float drawn = cycles * 0.5F * counts.y;
@@ -358,8 +365,13 @@ static inline bool vector_drawable(const vector_view view, const vector_storage 
 
 MEANING("Places the shape after the ones before it, whose storage is given, and returns the storage up to and with it. Hosts fold it over all shapes from an empty storage")
 
-static inline vector_storage vector_arranged(
-    const vector_view view, const vector_shape* const shapes, const vector_stroke* const strokes, const float* const dashes, vector_placement* const placements, const vector_storage before, const uint32_t index) {
+static inline vector_storage vector_arranged(const vector_view view,
+    const vector_shape* const shapes,
+    const vector_stroke* const strokes,
+    const float* const dashes,
+    vector_placement* const placements,
+    const vector_storage before,
+    const uint32_t index) {
     const vector_shape shape = shapes[index];
     const vector_tile_range outline = vector_outline_tiles(view, shape, strokes);
     const vector_tile_range topped = shape.over != vector_none ? vector_tiles_joined(outline, vector_outline_tiles(view, shapes[shape.over], strokes)) : outline;
@@ -414,8 +426,21 @@ static inline vector_resolve_kind vector_resolve_kind_of(const vector_storage st
     return meshes || storage.mask_depth > shallow ? vector_resolve_kind_nested : storage.mask_depth > 0U ? vector_resolve_kind_masked : vector_resolve_kind_plain;
 }
 
-static inline uint32_t vector_resolve_layers(const vector_resolve_kind kind) { return kind == vector_resolve_kind_plain ? 32U : kind == vector_resolve_kind_masked ? 8U : 1U; }
+static inline uint32_t vector_resolve_layers(const vector_resolve_kind kind) {
+    switch (kind) {
+    case vector_resolve_kind_plain:
+        return 32U;
+    case vector_resolve_kind_masked:
+        return 8U;
+    case vector_resolve_kind_nested:
+        return 1U;
+    }
+}
 
 #pragma clang unsafe_buffer_usage end
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

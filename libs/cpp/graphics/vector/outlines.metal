@@ -145,7 +145,9 @@ struct Arc_sink {
     const vector_contour contour = contours[index];
     const uint rounds = (contour.curve_count + simd_lanes - 1U) / simd_lanes;
     const Steps<vector_contour_limit / simd_lanes> steps(rounds);
-    const auto extended_at = [&](const uint at) { return uint(static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(at < contour.curve_count && cubic_curve(curves[contour.first_curve + at]).extended()))); };
+    const auto extended_at = [&](const uint at) {
+        return uint(static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(at < contour.curve_count && cubic_curve(curves[contour.first_curve + at]).extended())));
+    };
     const Walk whole = fold(steps, Walk{0.0F, vector_none, vector_none}, [&](const uint round, const Walk held) {
         const uint base = contour.first_curve + round * simd_lanes;
         const uint at = round * simd_lanes + lane;

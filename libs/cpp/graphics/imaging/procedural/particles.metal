@@ -261,39 +261,38 @@ inline auto mote_twinkle(const float4 levels, const float elapsed) -> float {
     const float heat = metal::mix(mote.draw.x, 1.0F - mote.age, particles.cooling);
     const float opacity_gain = mote.share * coat * (particles.incandescence > 0.0F ? metal::mix(spread_squared, spread, 0.72F) : spread_squared);
     const float char_blend = particles.covering != 0U && particles.incandescence > 0.0F ? metal::smoothstep(1.25F, 2.8F, optical) : 0.0F;
-    return
-        [emitted, flux, area, path, pixel, extent, reach, twinkles, table, &particles, optical, opacity_gain, char_blend, heat, tint, luminous](const float delay) __attribute__((always_inline)) {
-            const float2 path_at = path.at(delay);
-            const float2 site(path_at.x, metal::min(path_at.y, path.reflected_y(path_at.y)));
-            const float2 at = pixel - site;
-            const auto painted = [&] {
-                const float2 oblique = (2.0F * site / extent - 1.0F) * (particles.cat_eye * optical);
-                const auto opening = [&](const float radius, const float softness) {
-                    const float3 front = mote_covered(particles, radius, softness, at, area);
-                    return particles.cat_eye > 0.0F && metal::any(front > 0.0F) ? metal::min(front, mote_covered(particles, radius, softness, at - oblique, area)) : front;
-                };
-                const float3 covered = opening(optical, particles.softness);
-                const float opacity = metal::saturate(iris_channels(covered).a * opacity_gain);
-                const auto lit = [&] {
-                    const float3 rim = particles.rim > 0.0F && metal::any(covered > 0.0F) ? metal::max(covered - opening(optical * 0.78F, metal::max(particles.softness, 0.34F)), 0.0F) : float3(0.0F);
-                    const float twinkle = 1.0F - particles.twinkle * metal::saturate(mote_twinkle(twinkles, safe_div(-delay, particles.shutter)));
-                    const float3 energy = covered + particles.rim * rim;
-                    const auto hot = [&] {
-                        const float trail = metal::saturate(safe_div(-delay, particles.shutter));
-                        const float glow = metal::saturate(heat * (1.0F - 0.55F * trail * particles.fade));
-                        const float3 color = ramp_sample(table, tint, particles.glow_count, 0.0F, glow).rgb;
-                        const float radial = metal::length(at) / metal::max(optical, 0.5F);
-                        const float core = metal::mix(1.0F, 1.0F - metal::smoothstep(0.52F, 0.98F, radial), char_blend);
-                        const float edge = 1.0F - metal::smoothstep(1.55F, halo_extent, radial);
-                        const float halo = metal::fast::exp(-1.75F * radial * radial) * edge * edge;
-                        return energy * (flux * core) * metal::mix(float3(1.0F), color, particles.incandescence) + color * (0.22F * halo * particles.incandescence * particles.radiance);
-                    };
-                    return emitted * twinkle * (particles.incandescence > 0.0F ? hot() : energy * flux);
-                };
-                return float4(luminous ? lit() : float3(0.0F), opacity);
+    return [emitted, flux, area, path, pixel, extent, reach, twinkles, table, &particles, optical, opacity_gain, char_blend, heat, tint, luminous](const float delay) __attribute__((always_inline)) {
+        const float2 path_at = path.at(delay);
+        const float2 site(path_at.x, metal::min(path_at.y, path.reflected_y(path_at.y)));
+        const float2 at = pixel - site;
+        const auto painted = [&] {
+            const float2 oblique = (2.0F * site / extent - 1.0F) * (particles.cat_eye * optical);
+            const auto opening = [&](const float radius, const float softness) {
+                const float3 front = mote_covered(particles, radius, softness, at, area);
+                return particles.cat_eye > 0.0F && metal::any(front > 0.0F) ? metal::min(front, mote_covered(particles, radius, softness, at - oblique, area)) : front;
             };
-            return optical > 0.0F && metal::all(metal::abs(at) < reach) ? painted() : float4(0.0F);
+            const float3 covered = opening(optical, particles.softness);
+            const float opacity = metal::saturate(iris_channels(covered).a * opacity_gain);
+            const auto lit = [&] {
+                const float3 rim = particles.rim > 0.0F && metal::any(covered > 0.0F) ? metal::max(covered - opening(optical * 0.78F, metal::max(particles.softness, 0.34F)), 0.0F) : float3(0.0F);
+                const float twinkle = 1.0F - particles.twinkle * metal::saturate(mote_twinkle(twinkles, safe_div(-delay, particles.shutter)));
+                const float3 energy = covered + particles.rim * rim;
+                const auto hot = [&] {
+                    const float trail = metal::saturate(safe_div(-delay, particles.shutter));
+                    const float glow = metal::saturate(heat * (1.0F - 0.55F * trail * particles.fade));
+                    const float3 color = ramp_sample(table, tint, particles.glow_count, 0.0F, glow).rgb;
+                    const float radial = metal::length(at) / metal::max(optical, 0.5F);
+                    const float core = metal::mix(1.0F, 1.0F - metal::smoothstep(0.52F, 0.98F, radial), char_blend);
+                    const float edge = 1.0F - metal::smoothstep(1.55F, halo_extent, radial);
+                    const float halo = metal::fast::exp(-1.75F * radial * radial) * edge * edge;
+                    return energy * (flux * core) * metal::mix(float3(1.0F), color, particles.incandescence) + color * (0.22F * halo * particles.incandescence * particles.radiance);
+                };
+                return emitted * twinkle * (particles.incandescence > 0.0F ? hot() : energy * flux);
+            };
+            return float4(luminous ? lit() : float3(0.0F), opacity);
         };
+        return optical > 0.0F && metal::all(metal::abs(at) < reach) ? painted() : float4(0.0F);
+    };
 }
 
 struct Mote_exposure {
@@ -305,9 +304,9 @@ struct Mote_exposure {
 
     static auto of(constant Particle_layer& particles, const Mote_path path, const float2 reach, const uint nodes, const uint order) -> Mote_exposure {
         const uint arcs = particles.shutter > 0.0F ? (path.gravity != 0.0F ? 2U : 1U) * (metal::isfinite(path.reflector) ? 2U : 1U) : 1U;
-        const bool still = particles.shutter <= 0.0F
-                           || (metal::all(path.velocity == 0.0F) && path.gravity == 0.0F && particles.twinkle == 0.0F
-                               && (particles.covering == 0U || particles.incandescence <= 0.0F || particles.fade == 0.0F));
+        const bool still =
+            particles.shutter <= 0.0F
+            || (metal::all(path.velocity == 0.0F) && path.gravity == 0.0F && particles.twinkle == 0.0F && (particles.covering == 0U || particles.incandescence <= 0.0F || particles.fade == 0.0F));
         const bool single = still || (order + 1U) * arcs * nodes > particle_most_samples;
         return {path, reach, single ? 1U : nodes, arcs, single};
     }
@@ -416,10 +415,10 @@ inline auto mote_over(const float4 held, const float3 coat, const float4 light) 
         };
         return held.mask != 0U ? visited() : held;
     };
-    const uint found = fold(Steps<uint(particle_most_candidates) + uint(particle_most_candidates) / particle_least_lanes>(),
-        Mote_scan{float4(0.0F), 0U, 0U, 0U, count > 0U},
-        scanned,
-        [](const Mote_scan held) { return held.remaining || held.mask != 0U; }).found;
+    const uint found =
+        fold(Steps<uint(particle_most_candidates) + uint(particle_most_candidates) / particle_least_lanes>(), Mote_scan{float4(0.0F), 0U, 0U, 0U, count > 0U}, scanned, [](const Mote_scan held) {
+            return held.remaining || held.mask != 0U;
+        }).found;
     const uint hidden = metal::subsat(found, uint(particle_most_overlaps));
     const uint nodes = metal::min(rule.get_width(), uint(particle_most_nodes));
 

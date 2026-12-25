@@ -153,7 +153,7 @@ public struct ImageWarp: Sendable {
         try RenderingError.require(samples.allSatisfy { sample in 1...WarpParameters.mapLimit ~= sample.maps.count && (0..<4).allSatisfy { sample.gains[$0].isFinite } }, .parameters)
         let steady = try samples.map { sample throws(RenderingError) in try Self.steady(sample.maps, keeping: 0, frame: target) }
         let weight = samples.reduce(SIMD4<Float>.zero) { sum, sample in sum + sample.gains }
-        let groups = Array(samples.indices).chunked { samples[$0].isGrouped && samples[$1].isGrouped }.flatMap { run in Array(run).chunks(ofCount: WarpParameters.groupSamples) }
+        let groups = Array(samples.indices).chunked { one, next in samples[one].isGrouped && samples[next].isGrouped }.flatMap { run in Array(run).chunks(ofCount: WarpParameters.groupSamples) }
         let sums = try groups.dropLast().map { _ throws(RenderingError) in try ImageGPU.surface(target) }
         let drawn = try groups.enumerated().map { index, group throws(RenderingError) in
             let encoded = group.map { ImageRecord(WarpSampleParameters(gains: samples[$0].gains), followedBy: steady[$0].records) }

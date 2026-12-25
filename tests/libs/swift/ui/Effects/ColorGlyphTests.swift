@@ -33,9 +33,7 @@ struct ColorGlyphTests {
             let (least, most) = (around.reduce(codes[index], pointwiseMin), around.reduce(codes[index], pointwiseMax))
             return least.w == .max && (most &- least).max() <= 2
         }
-        let errors = codes.indices.filter(isEven).flatMap { index -> [Float] in
-            (0..<3).map { channel in abs(code(Float(glyph.pixels[index][channel])) - Float(codes[index][channel])) }
-        }
+        let errors = codes.indices.filter(isEven).flatMap { index -> [Float] in (0..<3).map { channel in abs(code(Float(glyph.pixels[index][channel])) - Float(codes[index][channel])) } }
         let largest = try #require(errors.max(), "No area of the emoji is even")
         #expect(largest < 2)
     }

@@ -59,7 +59,7 @@ auto made(auto create) -> Made* {
 struct Bench {
     id<MTLDevice> device{MTLCreateSystemDefaultDevice()};
     std::unique_ptr<material_library, std::constant_wrapper<material_library_destroy>> library{made<material_library>([&](auto value, auto error) {
-        const auto path = (test::metal::companion_library().parent_path() / "rasm-material-shaders.metallib").string();
+        const auto path = std::string{MATERIAL_SHADERS};
         const material_shaders shaders{.path = path.c_str(), .bytes = nullptr, .size = 0U, .listing = nullptr, .listing_size = 0U};
         return material_library_open(material_interface_digest(), (__bridge void*)device, &shaders, 1U, nullptr, value, error);
     })};

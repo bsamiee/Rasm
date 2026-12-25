@@ -215,8 +215,9 @@ auto hull(std::span<const vector_curve> curves) -> simd_float4 {
 
 auto longest(std::span<const vector_curve> curves) -> float {
     return std::ranges::fold_left(curves, 0.0F, [](float most, const vector_curve& curve) static {
-        return std::max(most, simd_distance(simd_float2(curve.start), simd_float2(curve.start_control)) + simd_distance(simd_float2(curve.start_control), simd_float2(curve.end_control))
-                                  + simd_distance(simd_float2(curve.end_control), simd_float2(curve.end)));
+        return std::max(most,
+            simd_distance(simd_float2(curve.start), simd_float2(curve.start_control)) + simd_distance(simd_float2(curve.start_control), simd_float2(curve.end_control))
+                + simd_distance(simd_float2(curve.end_control), simd_float2(curve.end)));
     });
 }
 
@@ -370,7 +371,9 @@ auto traced(vector_picture& picture, const vector_viewport& viewport) -> std::ex
         const std::array counting{none, none, placed, tiles, nothing, arcs, totals};
         const std::array ranking{none, none, placed, tiles, totals, dense};
         const std::array views{Argument{.slot = slot_view, .value = bytes(view)}};
-        const auto viewed_with = [&](std::span<const id<MTLBuffer>> buffers) { return std::array{bindings(buffers), views | std::ranges::to<std::vector>()} | std::views::join | std::ranges::to<std::vector>(); };
+        const auto viewed_with = [&](std::span<const id<MTLBuffer>> buffers) {
+            return std::array{bindings(buffers), views | std::ranges::to<std::vector>()} | std::views::join | std::ranges::to<std::vector>();
+        };
         const auto run = [&] {
             Schedule schedule{*library.machine, library.queue, library.pace};
             auto traced_arguments = viewed_with(tracing);
@@ -446,9 +449,11 @@ auto recorded(vector_library& library, std::span<const Pass> passes, id<MTLComma
                 [encoder setComputePipelineState:pipeline->state];
                 [encoder setBytes:&origin length:sizeof origin atIndex:grid_origin_slot];
                 std::ranges::for_each(pass.arguments, [&](const Argument& argument) {
-                    std::visit(Overloaded{[&](const Range& range) { [encoder setBuffer:range.buffer offset:range.offset atIndex:argument.slot]; },
+                    std::visit(Overloaded{
+                                   [&](const Range& range) { [encoder setBuffer:range.buffer offset:range.offset atIndex:argument.slot]; },
                                    [&](const std::vector<std::byte>& value) { [encoder setBytes:value.data() length:value.size() atIndex:argument.slot]; },
-                                   [&](id<MTLAccelerationStructure> structure) { [encoder setAccelerationStructure:structure atBufferIndex:argument.slot]; }},
+                                   [&](id<MTLAccelerationStructure> structure) { [encoder setAccelerationStructure:structure atBufferIndex:argument.slot]; }
+                               },
                         argument.value);
                 });
                 [encoder dispatchThreads:pass.grid threadsPerThreadgroup:stated.width > 0U ? stated : MTLSizeMake(pipeline->state.threadExecutionWidth, 1U, 1U)];
@@ -950,16 +955,21 @@ auto vector_distance_draw(vector_picture* picture, const vector_viewport* viewpo
                 const std::array passes{
                     summing(0U),
                     summing(1U),
-                    Pass{.kernel = {.name = "vector_exposures"},
+                    Pass{
+                        .kernel = {.name = "vector_exposures"},
                         .grid = MTLSizeMake(outlines.view.segment_capacity, 1U, 1U),
-                        .arguments = requested(std::array{view, shapes, placements, tiles, segments, none, exposures})},
-                    Pass{.kernel = {.name = "vector_distance"},
+                        .arguments = requested(std::array{view, shapes, placements, tiles, segments, none, exposures})
+                    },
+                    Pass{
+                        .kernel = {.name = "vector_distance"},
                         .grid = grid,
                         .textures = {texture},
-                        .arguments = requested(std::array{view, shapes, placements, tiles, segments, none, exposures, occupied, held->bound[slot_areas]})},
+                        .arguments = requested(std::array{view, shapes, placements, tiles, segments, none, exposures, occupied, held->bound[slot_areas]})
+                    },
                 };
-                return each(passes | std::views::filter([](const Pass& pass) static { return pass.grid.width > 0U && pass.grid.height > 0U; }), [&](const Pass& pass) { return schedule.run(pass); })
-                    .and_then([&] { return schedule.finish(); });
+                return each(passes | std::views::filter([](const Pass& pass) static { return pass.grid.width > 0U && pass.grid.height > 0U; }), [&](const Pass& pass) {
+                    return schedule.run(pass);
+                }).and_then([&] { return schedule.finish(); });
             };
             return storing.outcome.and_then(run);
         };

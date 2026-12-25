@@ -5,7 +5,15 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_cell_corners = 32, material_cell_units = 16, material_unit_divisions = 32, material_ashlar_divisions = 4, material_unit_window = 16, material_unit_visits = 64, material_unit_contenders = 16 };
+enum {
+    material_cell_corners = 32,
+    material_cell_units = 16,
+    material_unit_divisions = 32,
+    material_ashlar_divisions = 4,
+    material_unit_window = 16,
+    material_unit_visits = 64,
+    material_unit_contenders = 16
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -526,10 +534,8 @@ struct Unit_layout {
         const float2 low = part.corner(0U) + moved;
         const float2 high = part.corner(1U) + moved;
         const auto spanned = [&] {
-            return Place::boxed(name,
-                kind,
-                float2(departed(float2(low.x, center.y)).x, departed(float2(center.x, low.y)).y),
-                float2(departed(float2(high.x, center.y)).x, departed(float2(center.x, high.y)).y));
+            return Place::boxed(
+                name, kind, float2(departed(float2(low.x, center.y)).x, departed(float2(center.x, low.y)).y), float2(departed(float2(high.x, center.y)).x, departed(float2(center.x, high.y)).y));
         };
         return part.count == 2U ? spanned() : Place{name, kind, center, part.half_extent, safe_normalize(high - low), part.count, part.first, moved};
     }
@@ -572,7 +578,8 @@ struct Unit_layout {
                 const Block part = halved(whole, path);
                 return part.whole ? held.met(beside(0.5F * (part.box.xy + part.box.zw), 0.5F * (part.box.zw - part.box.xy)), index * leaves + path) : held;
             };
-            return near(0.5F * (whole.box.xy + whole.box.zw), 0.5F * (whole.box.zw - whole.box.xy)) ? fold(Steps<leaves>(1U << Steps<material_ashlar_divisions>(units.divisions).count), before, leaf) : before;
+            return near(0.5F * (whole.box.xy + whole.box.zw), 0.5F * (whole.box.zw - whole.box.xy)) ? fold(Steps<leaves>(1U << Steps<material_ashlar_divisions>(units.divisions).count), before, leaf)
+                                                                                                    : before;
         });
     }
 
@@ -607,7 +614,9 @@ struct Unit_layout {
             const float2 spoke = place - center(line, nearest_column(line));
             const float distance = metal::max(metal::length(spoke), FLT_MIN);
             const float2 outward = sign * spoke / distance;
-            return Unit_side{0.0F, Dual<2>(sign * (distance - radius) + 0.5F * metal::length(outward * units.joint), float2(metal::dot(outward, at.dx.xy), metal::dot(outward, at.dy.xy))), outward, false, 0U};
+            return Unit_side{
+                0.0F, Dual<2>(sign * (distance - radius) + 0.5F * metal::length(outward * units.joint), float2(metal::dot(outward, at.dx.xy), metal::dot(outward, at.dy.xy))), outward, false, 0U
+            };
         };
         const auto outer = [](const Unit_side one, const Unit_side other) { return one.line.value > other.line.value ? one : other; };
         const int line = fan.lines.first + int(visit / 4U);
@@ -626,7 +635,8 @@ struct Unit_layout {
         const metal::float2x2 sides(heading(0.0F), heading(1.0F));
         const float2 middle = heading(0.5F);
         const float2 rings = ring * (float(level) + float2(0.0F, 1.0F));
-        return {int4(named, level, 5 + (index + count) % count),
+        return {
+            int4(named, level, 5 + (index + count) % count),
             0U,
             tip + middle * (ring * (float(level) + 0.5F)),
             ring,
@@ -635,7 +645,8 @@ struct Unit_layout {
             0U,
             float2(0.0F),
             {{float3(tip + sides[0] * rings.y, bulge), float3(tip + sides[1] * rings.y, 0.0F), float3(tip + sides[1] * rings.x, -bulge), float3(tip + sides[0] * rings.x, 0.0F)}},
-            outer(rimmed(line, 1.0F), outer(rimmed(line + 1, -1.0F), rimmed(line + 2, -1.0F)))};
+            outer(rimmed(line, 1.0F), outer(rimmed(line + 1, -1.0F), rimmed(line + 2, -1.0F)))
+        };
     }
 
     auto setts() const -> Ranking<material_unit_contenders> {
@@ -719,8 +730,15 @@ inline auto material_units::laid(const Surface_state held) const -> Laid_unit {
     const Dual<2> loss = breaking ? edge.breaks.lost(outline, unit.toward, unit.stock, unit.key) : Dual<2>();
     const float worn = loss.value > 0.0F ? coverage(-loss).value : 0.0F;
     return {
-        held.with<&Surface_state::stock, &Surface_state::period, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap, &Surface_state::gap_depth, &Surface_state::element, &Surface_state::part, &Surface_state::wear>(
-                unit.stock, float2(0.0F), outline, bed, gap, depth, unit.key, unit.part, worn)
+        held.with<&Surface_state::stock,
+                &Surface_state::period,
+                &Surface_state::edge,
+                &Surface_state::bed,
+                &Surface_state::gap,
+                &Surface_state::gap_depth,
+                &Surface_state::element,
+                &Surface_state::part,
+                &Surface_state::wear>(unit.stock, float2(0.0F), outline, bed, gap, depth, unit.key, unit.part, worn)
             .raised(unit.face + edge.fall(outline, depth) - loss),
         unit.local,
         unit.half_extent

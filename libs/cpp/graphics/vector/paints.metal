@@ -38,8 +38,8 @@
         constexpr uint children = vector_hull_children;
         const device packed_float4* const held = own + levels.starts[below];
         each(Steps<vector_patch_limit / children>(levels.counts[below + 1U]), [&](const uint node) {
-            own[levels.starts[below + 1U] + node] = packed_float4(
-                fold(Steps<children>(levels.counts[below] - children * node), float4(float2(INFINITY), float2(-INFINITY)), [&](const uint child, const float4 box) {
+            own[levels.starts[below + 1U] + node] =
+                packed_float4(fold(Steps<children>(levels.counts[below] - children * node), float4(float2(INFINITY), float2(-INFINITY)), [&](const uint child, const float4 box) {
                     const float4 part(held[children * node + child]);
                     return float4(metal::min(box.xy, part.xy), metal::max(box.zw, part.zw));
                 }));

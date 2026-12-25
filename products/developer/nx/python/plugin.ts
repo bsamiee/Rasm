@@ -578,7 +578,12 @@ const plugin = Plugin({
                     sharedEnvs: [...checkTasks, ...suites].flatMap(Struct.get('sharedEnvs')),
                     checks: checkTargets.length > 0,
                     clean,
-                    project: { name: projectName, ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }), ...(dependencyProjects.length + packed.length > 0 && { implicitDependencies: [...dependencyProjects, ...packed] }), targets: [...checkTargets, ...upgrade, ...build, ...install, ...publish, ...test, ...bench] },
+                    project: {
+                        name: projectName,
+                        ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }),
+                        ...(dependencyProjects.length + packed.length > 0 && { implicitDependencies: [...dependencyProjects, ...packed] }),
+                        targets: [...checkTargets, ...upgrade, ...build, ...install, ...publish, ...test, ...bench],
+                    },
                 };
             });
             const ownerDependencies = definitions.flatMap(Struct.get('ownerChecks')).map((target) => ({ projects: [NxWorkspace.projectSelector(root)], target }));

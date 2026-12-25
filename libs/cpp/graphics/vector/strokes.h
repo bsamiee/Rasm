@@ -538,8 +538,15 @@ struct Outline_source {
 };
 
 template <typename Emit>
-static inline auto stroke_outline(
-    const Outline_source source, const vector_stroke stroke, const uint index, const uint slice, const uint shape, const Projection projection, const Region region, const float tolerance, const Emit emit) -> void {
+static inline auto stroke_outline(const Outline_source source,
+    const vector_stroke stroke,
+    const uint index,
+    const uint slice,
+    const uint shape,
+    const Projection projection,
+    const Region region,
+    const float tolerance,
+    const Emit emit) -> void {
     const vector_station station = source.stations[index];
     const vector_contour contour = source.contours[station.contour];
     const bool on_path = stroke.space == vector_width_space_path;

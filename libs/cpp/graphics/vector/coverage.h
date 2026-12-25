@@ -244,7 +244,7 @@ struct Shape_outlines {
     auto exact_area(const vector_tile tile, const vector_fill_rule rule, const uint2 pixel) const -> float {
         const float2 origin = float2(pixel);
         const Pixel_winding held = winding<Most>(tile, origin);
-        return rule == vector_fill_rule_disjoint || held.divided_once()    ? held.area(rule)
+        return rule == vector_fill_rule_disjoint || held.divided_once()   ? held.area(rule)
                : held.unsettled < uint(Winding_counts<shallowest>::limit) ? overlapped<Most, shallowest>(tile, held, rule, origin)
                                                                           : overlapped<Most, deepest>(tile, held, rule, origin);
     }
@@ -277,8 +277,8 @@ struct Shape_outlines {
         const uint first = round * uint(vector_dense_segments);
         const auto gathered = [&] {
             const float before = round == 0U ? float(tile.backdrop) : areas[stored(tile.dense, pixel)];
-            const float mean = over_segments<vector_dense_segments>(
-                tile, before, [&](const vector_segment segment, const float sum) { return sum + Pixel_segment(segment, float2(pixel)).area(); }, first);
+            const float mean =
+                over_segments<vector_dense_segments>(tile, before, [&](const vector_segment segment, const float sum) { return sum + Pixel_segment(segment, float2(pixel)).area(); }, first);
             return first + uint(vector_dense_segments) < tile.count ? mean : Pixel_winding{mean, 0U, 0U, 0U, float2(0.0F), float2(0.0F)}.area(rule);
         };
         return tile.count <= crowded ? exact_area<crowded>(tile, rule, pixel) : gathered();

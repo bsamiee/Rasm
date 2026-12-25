@@ -58,7 +58,7 @@ TEST_CASE("Site means average the fine image over each Voronoi cell and read the
         settings.cells.voronoi = {.feature = metal_voronoi_feature_code_f1, .exponent = 2.0F, .randomness = 0.0F, .smoothness = 0.0F};
         const auto actual = image.pass("mosaic_site_means", {source, ramp}, {image.uniform(settings)});
         const auto expected = [](NSUInteger position) static {
-            constexpr int origin = -6;
+            constexpr int origin = -5;
             const int cell = static_cast<int>(position) + origin;
             const float uv = ((static_cast<float>(cell) + 0.5F) * pitch / reference) + 0.5F;
             return std::max(uv * fine - 0.5F, 0.0F) / fine;

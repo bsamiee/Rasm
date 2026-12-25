@@ -202,9 +202,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         await #expect(throws: RenderingError.functionNotFound(["missing"])) { try await library.machineLearningPipeline(functionName: "missing") }
     }
 
-    @Test func anArchiveHoldsThePipelinesThatWereMade() async {
-        await #expect(processExitsWith: .success) { try await withoutShaderValidation(expectArchiveHoldsWhatWasMade) }
-    }
+    @Test func anArchiveHoldsThePipelinesThatWereMade() async { await #expect(processExitsWith: .success) { try await withoutShaderValidation(expectArchiveHoldsWhatWasMade) } }
 
     @Test(.temporaryFolder) func drawsWhenItsPipelineArchiveCannotBeRead() async throws {
         let folder = try TemporaryFolder.current.url
@@ -215,9 +213,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         #expect(!FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
     }
 
-    @Test func eachRunAddsItsPipelinesToTheArchivesOfTheRunsBefore() async {
-        await #expect(processExitsWith: .success) { try await withoutShaderValidation(expectArchiveOfEachRun) }
-    }
+    @Test func eachRunAddsItsPipelinesToTheArchivesOfTheRunsBefore() async { await #expect(processExitsWith: .success) { try await withoutShaderValidation(expectArchiveOfEachRun) } }
 
     @Test(.gpu("ray tracing", isMet: { $0.supportsRaytracing })) func buildsAndRefitsAStructureInOneSubmissionAndCompactsIt() async throws {
         let device = try GPU.current.device

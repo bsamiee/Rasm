@@ -8,18 +8,25 @@ namespace {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <uint Most>
-using Coordinate_maps = Map_records<Most,
-    Map_parameters,
-    Planar_map_parameters,
-    Reprojection_map_parameters,
-    Displacement_map_parameters,
-    Polar_map_parameters,
-    Map_parameters,
-    St_map_map_parameters,
-    Offsets_map_parameters,
-    Gradient_map_parameters,
-    Grid_map_parameters,
-    Posed_map_parameters>;
+struct Coordinate_maps {
+    static constexpr constant uint most = Most;
+
+    template <typename Visit>
+    static auto with(const device uchar* const record, const Visit visit) {
+        return Map_records<Most,
+            Map_parameters,
+            Planar_map_parameters,
+            Reprojection_map_parameters,
+            Displacement_map_parameters,
+            Polar_map_parameters,
+            Map_parameters,
+            St_map_map_parameters,
+            Offsets_map_parameters,
+            Gradient_map_parameters,
+            Grid_map_parameters,
+            Posed_map_parameters>::with(record, visit);
+    }
+};
 
 struct Picture {
     metal::texture2d<float, metal::access::sample> texture;
@@ -68,15 +75,11 @@ template <uint Most, uint Maps, uint Axis>
     output.write((metal::is_null_texture(before) ? float4(0.0F) : before.read(position)) + safe_div(gathered.light, float4(record.weight)), position);
 }
 
-template [[host_name("warped")]] [[kernel]] void warped<1U, uint(warp_map_limit), uint(warp_axis_limit)>(metal::texture2d<float, metal::access::write>,
-    metal::texture2d<float, metal::access::sample>,
-    metal::texture2d<float, metal::access::read>,
-    const device uchar*);
+template [[host_name("warped")]] [[kernel]] void warped<1U, uint(warp_map_limit), uint(warp_axis_limit)>(
+    metal::texture2d<float, metal::access::write>, metal::texture2d<float, metal::access::sample>, metal::texture2d<float, metal::access::read>, const device uchar*);
 
-template [[host_name("warped_group")]] [[kernel]] void warped<uint(warp_group_samples), uint(warp_group_maps), uint(warp_group_axis)>(metal::texture2d<float, metal::access::write>,
-    metal::texture2d<float, metal::access::sample>,
-    metal::texture2d<float, metal::access::read>,
-    const device uchar*);
+template [[host_name("warped_group")]] [[kernel]] void warped<uint(warp_group_samples), uint(warp_group_maps), uint(warp_group_axis)>(
+    metal::texture2d<float, metal::access::write>, metal::texture2d<float, metal::access::sample>, metal::texture2d<float, metal::access::read>, const device uchar*);
 
 [[kernel]] void st_map(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const buffer [[buffer(0)]]) {
     const St_map_parameters record = *reinterpret_cast<const device St_map_parameters*>(buffer);

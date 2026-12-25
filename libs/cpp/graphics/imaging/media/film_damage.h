@@ -477,8 +477,8 @@ struct Film_strip {
         constexpr uint groups = sides * uint(film_damage_limit_populations);
         const auto opened = [&](const uint order) { return population(marks[order / sides], order); };
         metal::array<ushort, film_damage_limit_overlap> reached;
-        const uint found = fold_groups(Steps<groups*(candidates + 1U)>(), sides * Steps<film_damage_limit_populations>(film.populations).count, 0U, opened,
-            [&](const Film_population held, const uint step, const uint count) {
+        const uint found = fold_groups(
+            Steps<groups*(candidates + 1U)>(), sides * Steps<film_damage_limit_populations>(film.populations).count, 0U, opened, [&](const Film_population held, const uint step, const uint count) {
                 const bool kept = count < uint(film_damage_limit_overlap) && held.reached(step);
                 kept ? void(reached[count] = ushort(held.order * candidates + step)) : void();
                 return count + uint(kept);

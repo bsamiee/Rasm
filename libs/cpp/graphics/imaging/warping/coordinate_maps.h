@@ -411,26 +411,23 @@ static inline auto shaded(const Dispersed_map record, const Picture picture, con
     return gradient_light(record.gradient, picture, map, at, still, share, [&](const auto seen) { return dispersed_along(seen, at.xy, fringe, 1.0F); });
 }
 
-template <uint Reads>
-using Reads_of = metal::integral_constant<uint, Reads>;
-
 template <uint, typename Record, typename Draw>
 [[gnu::always_inline]] static inline auto with_reads(const Record record, const Draw draw) -> float4 {
-    return draw(record, Reads_of<1U>{});
+    return draw(record, metal::integral_constant<uint, 1U>{});
 }
 
 template <uint, typename Draw>
 [[gnu::always_inline]] static inline auto with_reads(const Polar_map_parameters record, const Draw draw) -> float4 {
-    return draw(record, Reads_of<2U>{});
+    return draw(record, metal::integral_constant<uint, 2U>{});
 }
 
 template <uint Most, typename Draw>
 [[gnu::always_inline]] static inline auto with_reads(const Gradient_map_parameters record, const Draw draw) -> float4 {
     constexpr uint dispersed = 2U * uint(metal_spectral_most_wavelengths) + 1U;
     if constexpr (Most >= dispersed) {
-        return record.dispersion != 0.0F ? draw(Dispersed_map{record}, Reads_of<dispersed>{}) : draw(record, Reads_of<3U>{});
+        return record.dispersion != 0.0F ? draw(Dispersed_map{record}, metal::integral_constant<uint, dispersed>{}) : draw(record, metal::integral_constant<uint, 3U>{});
     } else {
-        return draw(record, Reads_of<3U>{});
+        return draw(record, metal::integral_constant<uint, 3U>{});
     }
 }
 

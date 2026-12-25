@@ -53,7 +53,7 @@ auto toned(const Image& image, id<MTLTexture> source, Local_tone tone) -> std::v
     return image.pass(
         {.entry = "local_tone",
             .buffers = {{.buffer = settings}},
-            .textures = {{.index = 1, .texture = source}, {.index = 2, .texture = fields}, {.index = 3, .texture = change}, {.index = 4, .texture = fields}, {.index = 5, .texture = source}}},
+            .textures = {{.index = 1, .texture = source}, {.index = 2, .texture = fields}, {.index = 3, .texture = change}, {.index = 4, .texture = fields}, {.index = 5, .texture = source}, {.index = 6, .texture = nil}}},
         {measure, collapse});
 }
 

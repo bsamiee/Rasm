@@ -75,9 +75,7 @@ const plugin = Plugin({
             });
         const empty = libraries.filter(({ units }) => units.length === 0).map(({ name }) => `${name}: applies MetalShaderPlugin and holds no shader to check`);
         const unownedShaders = [...new Set(shaderGlobs.flat()).difference(new Set(libraries.flatMap(Struct.get('units'))))];
-        const groups = [...libraries, { name: undefined, root: undefined, units: unownedShaders, includes, pkgConfig: [], manifests: [], headers: [...options.headers, ...unownedShaders.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', HEADERS))] }].filter(
-            ({ units }) => units.length > 0,
-        );
+        const groups = [...libraries, { name: undefined, root: undefined, units: unownedShaders, includes, pkgConfig: [], manifests: [], headers: [...options.headers, ...unownedShaders.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', HEADERS))] }].filter(({ units }) => units.length > 0);
         const redirected = INCLUDE_ENVIRONMENT.some((name) => Option.isSome(context.env(name)));
         const checkout = realpathSync(workspaceRoot);
         return (configFile: string) => {

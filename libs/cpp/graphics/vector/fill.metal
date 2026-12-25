@@ -205,7 +205,7 @@ auto vector_layers(constant vector_view& view,
     const uint2 pixel = tile * view.tile_size + uint2(position.x % view.tile_size, position.x / view.tile_size);
     const Shape_outlines outlines{view, shapes, placements, tiles, segments, areas};
     const auto drawn = [&] { areas[outlines.stored(tiles[own.tile].dense, pixel)] = outlines.dense_area(own, pixel, round); };
-    round * uint(vector_dense_segments) < tiles[own.tile].count ? drawn() : void();
+    round* uint(vector_dense_segments) < tiles[own.tile].count ? drawn() : void();
 }
 
 template <vector_resolve_kind Kind, uint Layers, uint Masks>
@@ -243,22 +243,22 @@ template <vector_resolve_kind Kind, uint Layers, uint Masks>
     request.last != 0U && metal::all(pixel < uint2(output.get_width(), output.get_height())) ? output.write(color, pixel) : void();
 }
 
-#define INSTANTIATE_RESOLVE(name, kind, layers, masks)                                                                                                                                               \
-    template [[host_name(name)]] [[kernel]] void vector_resolve<kind, layers, masks>(metal::texture2d<float, metal::access::write>,                                                                  \
-        constant vector_view&,                                                                                                                                                                       \
-        const device vector_shape*,                                                                                                                                                                  \
-        const device vector_placement*,                                                                                                                                                              \
-        const device vector_tile*,                                                                                                                                                                   \
-        const device vector_segment*,                                                                                                                                                                \
-        const device vector_tile_bin*,                                                                                                                                                               \
-        const device vector_tile_reference*,                                                                                                                                                         \
-        const device vector_paint*,                                                                                                                                                                  \
-        const device vector_ramp_stop*,                                                                                                                                                              \
-        const device vector_mesh_point*,                                                                                                                                                             \
-        const device packed_float4*,                                                                                                                                                                 \
-        const device float*,                                                                                                                                                                         \
-        device float4*,                                                                                                                                                                              \
-        constant vector_resolve_request&,                                                                                                                                                            \
+#define INSTANTIATE_RESOLVE(name, kind, layers, masks) \
+    template [[host_name(name)]] [[kernel]] void vector_resolve<kind, layers, masks>(metal::texture2d<float, metal::access::write>, \
+        constant vector_view&, \
+        const device vector_shape*, \
+        const device vector_placement*, \
+        const device vector_tile*, \
+        const device vector_segment*, \
+        const device vector_tile_bin*, \
+        const device vector_tile_reference*, \
+        const device vector_paint*, \
+        const device vector_ramp_stop*, \
+        const device vector_mesh_point*, \
+        const device packed_float4*, \
+        const device float*, \
+        device float4*, \
+        constant vector_resolve_request&, \
         uint2)
 
 INSTANTIATE_RESOLVE("vector_resolve_plain", vector_resolve_kind_plain, 32U, 0U);

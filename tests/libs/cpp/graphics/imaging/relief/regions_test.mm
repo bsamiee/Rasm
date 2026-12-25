@@ -200,7 +200,10 @@ auto labeled(const Image& image, const Field& field, const Ruled& ruled, std::si
         step("region_places", entries, {}, buffers),
         step("region_measures", rows, textures, buffers),
         step("region_shapes", entries, {}, buffers),
-        step("region_frames", image.extent, {{.index = 0U, .texture = charts}, {.index = 1U, .texture = locals}, {.index = 2U, .texture = labels}, {.index = 3U, .texture = passes.target()}}, framing)
+        step("region_frames",
+            image.extent,
+            {{.index = 0U, .texture = charts}, {.index = 1U, .texture = locals}, {.index = 2U, .texture = labels}, {.index = 3U, .texture = passes.target()}, {.index = 4U, .texture = nil}},
+            framing)
     });
     auto numbers = image.read<std::uint32_t>(charts, steps);
     return {
