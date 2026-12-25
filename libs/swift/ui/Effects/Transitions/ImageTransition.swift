@@ -167,7 +167,7 @@ public enum ImageTransition: Equatable, Sendable {
     case liquidWipe(
         edge: SwiftUI.Edge = .leading, amplitude: CGFloat = 0.06, refraction: CGFloat = 8, feather: WipeWidth = .fraction(0.04), meniscus: WipeWidth = .fraction(1.0 / 24.0), frequency: CGFloat = 6,
         seed: UInt32 = 71)
-    case genie(targetX: CGFloat = 0.5, pinch: CGFloat = 0.92, lift: CGFloat = 0.85)
+    case genie(toward: SwiftUI.Edge = .bottom, at: CGFloat = 0.5, pinch: CGFloat = 0.92, lift: CGFloat = 0.85)
     case crosswarp(edge: SwiftUI.Edge = .leading, compression: CGFloat = 0.35, curvature: CGFloat = 0.15, feather: WipeWidth = .fraction(0.09))
     case swirl(radius: CGFloat = 0.75, angle: Angle = .radians(8), center: UnitPoint = .center, falloff: Float = 2)
     case pixelate(maxBlockSize: CGFloat = 42)
@@ -270,9 +270,9 @@ public enum ImageTransition: Equatable, Sendable {
     }
 
     private func resolve(at progress: CGFloat, size: CGSize, share: Share = .whole, context: EffectContext, budget: EffectBudget, sampled: Bool = false) -> Resolved {
-        func flow(from edge: SwiftUI.Edge) -> SIMD2<Float> {
-            let inward = edge.opposite.physical(in: context.isRTL ? .rightToLeft : .leftToRight).outwardNormal
-            return SIMD2(Float(inward.dx), Float(inward.dy))
+        func flow(toward edge: SwiftUI.Edge) -> SIMD2<Float> {
+            let outward = edge.physical(in: context.isRTL ? .rightToLeft : .leftToRight).outwardNormal
+            return SIMD2(Float(outward.dx), Float(outward.dy))
         }
         func length(along flow: SIMD2<Float>) -> CGFloat { flow.y == 0 ? size.width : size.height }
         func positive(_ value: CGFloat) -> Float { Float(value).isFinite ? max(0, Float(value)) : 0 }
@@ -285,7 +285,7 @@ public enum ImageTransition: Equatable, Sendable {
         return switch self {
         case .liquidWipe(let edge, let amplitude, let refraction, let feather, let meniscus, let frequency, let seed):
             {
-                let flow = flow(from: edge)
+                let flow = flow(toward: edge.opposite)
                 let length = length(along: flow)
                 let band = meniscus.fraction(of: length)
                 let reach = band > 0 ? positive(refraction) : 0
@@ -294,11 +294,14 @@ public enum ImageTransition: Equatable, Sendable {
                     flow: flow, amplitude: min(positive(amplitude), (1 + 2 * feather) / .pi), reach: reach, feather: feather, band: band, frequency: positive(frequency), seed: seed)
                 return Resolved(record, reach: SIMD2(Double(abs(flow.x) * reach), Double(abs(flow.y) * reach)))
             }()
-        case .genie(let target, let pinch, let lift):
-            Resolved(GenieWarp(target: transitionProgress(target), pinch: min(transitionProgress(pinch), Float(1).nextDown), lift: min(transitionProgress(lift), Float(1).nextDown)), reach: extent)
+        case .genie(let edge, let place, let pinch, let lift):
+            Resolved(
+                GenieWarp(
+                    flow: flow(toward: edge), target: transitionProgress(place), pinch: min(transitionProgress(pinch), Float(1).nextDown), lift: min(transitionProgress(lift), Float(1).nextDown)),
+                reach: extent)
         case .crosswarp(let edge, let compression, let curvature, let feather):
             {
-                let flow = flow(from: edge)
+                let flow = flow(toward: edge.opposite)
                 let length = length(along: flow)
                 let record = Crosswarp(
                     flow: flow, compression: min(transitionProgress(compression), Float(1).nextDown), curvature: positive(curvature), feather: feather.fraction(of: length),
@@ -325,7 +328,7 @@ public enum ImageTransition: Equatable, Sendable {
             }()
         case .windDissolve(let edge, let distance, let grain, let feather, let seed, let noise):
             {
-                let flow = flow(from: edge)
+                let flow = flow(toward: edge.opposite)
                 let turned = flow.y == 0 ? SIMD2(positive(grain.width), positive(grain.height)) : SIMD2(positive(grain.height), positive(grain.width))
                 let record = WindDissolve(
                     flow: flow, grain: simd_clamp(turned, SIMD2(repeating: Float(context.pixelLength)), SIMD2<Float>(extent)), reach: positive(distance), noise: transitionProgress(noise),
@@ -339,7 +342,7 @@ public enum ImageTransition: Equatable, Sendable {
                     feather: positive(feather)), reach: SIMD2(repeating: Double(positive(cell))), grid: order.grid)
         case .fluidDust(let edge, let drift, let frequency, let seed, let noise, let feather):
             Resolved(
-                FluidDust(flow: flow(from: edge), drift: positive(drift), noise: transitionProgress(noise), feather: positive(feather), frequency: positive(frequency), seed: seed),
+                FluidDust(flow: flow(toward: edge.opposite), drift: positive(drift), noise: transitionProgress(noise), feather: positive(feather), frequency: positive(frequency), seed: seed),
                 reach: SIMD2(repeating: Double(positive(drift)) * p))
         case .linearCrossfade(let weight): Resolved(LinearCrossfade(highlightWeight: positive(weight)))
         case .mapWipe(let map, let softness, let edge, let inverted):

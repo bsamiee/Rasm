@@ -86,6 +86,7 @@ typedef struct shader_whip_pan {
 } shader_whip_pan;
 
 typedef struct shader_genie_warp {
+    simd_float2 flow;
     float target;
     float pinch;
     float lift;
@@ -128,7 +129,7 @@ static_assert(sizeof(shader_displace_crossfade) == 24U && alignof(shader_displac
 static_assert(sizeof(shader_transition_shutter) == 24U && alignof(shader_transition_shutter) == 8U);
 static_assert(sizeof(shader_cross_zoom) == 40U && alignof(shader_cross_zoom) == 8U);
 static_assert(sizeof(shader_whip_pan) == 32U && alignof(shader_whip_pan) == 8U);
-static_assert(sizeof(shader_genie_warp) == 12U && alignof(shader_genie_warp) == 4U);
+static_assert(sizeof(shader_genie_warp) == 24U && alignof(shader_genie_warp) == 8U);
 static_assert(sizeof(shader_swirl) == 24U && alignof(shader_swirl) == 8U);
 static_assert(sizeof(shader_pixelate) == 4U && alignof(shader_pixelate) == 4U);
 static_assert(sizeof(shader_bokeh_dissolve) == 44U && alignof(shader_bokeh_dissolve) == 4U);

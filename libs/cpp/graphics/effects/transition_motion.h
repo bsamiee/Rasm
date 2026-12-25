@@ -109,11 +109,14 @@ static inline auto paired(const shader_genie_warp warp, const Pair_location at, 
         const float share = p * metal::smoothstep(0.0F, 1.0F, curve);
         return {metal::mix(0.5F, warp.target, share), 1.0F - warp.pinch * share};
     };
-    const Funnel_sample source = funnel_source(at.uv, float2(lift, 1.0F), 0.5F, profile);
-    const float2 inset = metal::min(source.point, 1.0F - source.point) * source.scale * at.extent;
+    const float2 across = metal::abs(warp.flow.yx);
+    const float2 extent(metal::dot(at.extent, across), metal::dot(at.extent, metal::abs(warp.flow)));
+    const Funnel_sample source = funnel_source(float2(metal::dot(at.uv, across), 0.5F + metal::dot(at.uv - 0.5F, warp.flow)), float2(lift, 1.0F), 0.5F, profile);
+    const float2 inset = metal::min(source.point, 1.0F - source.point) * source.scale * extent;
+    const float2 uv = 0.5F + across * (source.point.x - 0.5F) + warp.flow * (source.point.y - 0.5F);
     const float edge = metal::min(inset.x, inset.y);
     const float outside = 1.0F - metal::smoothstep(-1.0F, 1.5F, edge);
-    return pair_mix(sources, metal::saturate(source.point), at.uv, metal::max(outside, metal::smoothstep(warp.lift, 1.0F, p)));
+    return pair_mix(sources, metal::saturate(uv), at.uv, metal::max(outside, metal::smoothstep(warp.lift, 1.0F, p)));
 }
 
 template <typename Sources>
