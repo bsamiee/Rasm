@@ -1,5 +1,4 @@
 #![cfg_attr(feature = "command", feature(trait_alias))]
-#![cfg_attr(all(feature = "command", windows), feature(windows_process_exit_code_from))]
 #![cfg_attr(any(feature = "command", feature = "process"), feature(error_reporter, try_blocks_heterogeneous))]
 #![cfg_attr(feature = "console", feature(deref_patterns, type_changing_struct_update))]
 #![cfg_attr(any(feature = "tui", feature = "process"), feature(integer_casts))]
