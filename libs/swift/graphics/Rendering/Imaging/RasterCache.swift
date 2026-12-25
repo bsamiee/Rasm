@@ -424,33 +424,25 @@ public final class RasterCache: Sendable {
         var lastElapsed: Duration
     }
 
-    private struct InFlightPrepare: Sendable {
+    private struct Preparation: Hashable, Sendable {
+        let key: RasterCacheKey
         let id: UUID
-        var pinned: Bool
-        var publishes: Bool = true
-        let task: Task<Result<any MTLTexture, RenderingError>, Never>
     }
 
-    private enum Preparation: Sendable {
-        case cached(any MTLTexture)
-        case pending(Task<Result<any MTLTexture, RenderingError>, Never>)
+    private struct Waiter: Sendable {
+        let preparation: Preparation
+        let pinned: Bool
+        let publishes: Bool
     }
 
     private struct CacheState {
         var currentFrame: UInt64 = 0
         var entries: [CacheTier: BoundedCache<RasterCacheKey, CacheEntry>]
-        var inFlightPrepares: [RasterCacheKey: InFlightPrepare] = [:]
+        var waiters: [UUID: Waiter] = [:]
 
         var count: Int { entries.values.reduce(0) { count, tier in count + tier.count } }
 
         mutating func removeEntries(where predicate: (RasterCacheKey, CacheEntry) -> Bool) { CacheTier.allCases.forEach { entries[$0]?.removeAll(where: predicate) } }
-
-        mutating func discardPublications(where predicate: (RasterCacheKey, InFlightPrepare) -> Bool) {
-            inFlightPrepares.keys.filter { key in inFlightPrepares[key].map { predicate(key, $0) } == true }.forEach { key in
-                inFlightPrepares[key]?.pinned = false
-                inFlightPrepares[key]?.publishes = false
-            }
-        }
 
         mutating func touch(_ key: RasterCacheKey, at now: Duration, pinning: Bool = false) -> (any MTLTexture)? {
             entries[key.tier]?.peek(key).map { existing in
@@ -474,6 +466,7 @@ public final class RasterCache: Sendable {
     private let editBakeDimensionLimit: Int
     private let elapsed: @Sendable () -> Duration
     private let state: Mutex<CacheState>
+    private let preparations = SharedTasks<Preparation, any MTLTexture, RenderingError>()
     private let pressure = PressureSubscription()
 
     public init<C: Clock<Duration>>(configuration: Configuration = .standard, clock: C = ContinuousClock()) {
@@ -505,61 +498,37 @@ public final class RasterCache: Sendable {
 
     public func prepare(_ key: RasterCacheKey, pinned: Bool = false, commit: @escaping @Sendable () async throws(RenderingError) -> any MTLTexture) async throws(RenderingError) -> any MTLTexture {
         try RenderingError.checkCancellation()
-        let now = elapsed()
-        let preparation: Preparation = state.withLock { held in
-            switch held.touch(key, at: now, pinning: pinned) {
-            case let existing?: return .cached(existing)
-            case nil:
-                switch held.inFlightPrepares[key] {
-                case var existing?:
-                    existing.pinned = existing.pinned || pinned
-                    existing.publishes = true
-                    held.inFlightPrepares[key] = existing
-                    return .pending(existing.task)
-                case nil:
-                    let id = UUID()
-                    let task = Task {
-                        let outcome = await Result { () async throws(RenderingError) in
-                            let texture = try await commit()
-                            try Self.validate(texture, for: key)
-                            return texture
-                        }
-                        return finishPrepare(outcome, key: key, id: id)
-                    }
-                    held.inFlightPrepares[key] = InFlightPrepare(id: id, pinned: pinned, task: task)
-                    return .pending(task)
-                }
-            }
+        let (now, waiter) = (elapsed(), UUID())
+        let (cached, preparation) = state.withLock { held in
+            let cached = held.touch(key, at: now, pinning: pinned)
+            let preparation = held.waiters.values.lazy.map(\.preparation).first { $0.key == key } ?? Preparation(key: key, id: waiter)
+            held.waiters[waiter] = cached == nil ? Waiter(preparation: preparation, pinned: pinned, publishes: true) : nil
+            return (cached, preparation)
         }
-        switch preparation {
-        case .cached(let texture): return texture
-        case .pending(let task):
-            let outcome = await task.value
-            try RenderingError.checkCancellation()
-            return try outcome.get()
+        defer { state.withLock { held in held.waiters[waiter] = nil } }
+        return switch cached {
+        case let cached?: cached
+        case nil:
+            try await preparations.value(for: preparation) { [self] () async throws(RenderingError) in
+                let texture = try await commit()
+                try Self.validate(texture, for: key)
+                return publish(texture, from: preparation)
+            }
         }
     }
 
-    private func finishPrepare(_ outcome: Result<any MTLTexture, RenderingError>, key: RasterCacheKey, id: UUID) -> Result<any MTLTexture, RenderingError> {
+    private func publish(_ texture: any MTLTexture, from preparation: Preparation) -> any MTLTexture {
         let now = elapsed()
-        let cached: (any MTLTexture)? = state.withLock { held in
-            switch held.inFlightPrepares[key] {
-            case let pending? where pending.id == id:
-                held.inFlightPrepares[key] = nil
-                switch outcome {
-                case .success(let texture) where pending.publishes:
-                    switch held.touch(key, at: now, pinning: pending.pinned) {
-                    case let existing?: return existing
-                    case nil:
-                        held.insert(texture, for: key, pinned: pending.pinned, at: now)
-                        return texture
-                    }
-                default: return nil
-                }
-            default: return nil
+        return state.withLock { held in
+            let publishing = held.waiters.values.filter { waiter in waiter.publishes && waiter.preparation == preparation }
+            let pinned = publishing.contains(where: \.pinned)
+            switch publishing.isEmpty ? texture : held.touch(preparation.key, at: now, pinning: pinned) {
+            case let existing?: return existing
+            case nil:
+                held.insert(texture, for: preparation.key, pinned: pinned, at: now)
+                return texture
             }
         }
-        return cached.map(Result.success) ?? outcome
     }
 
     public func buildLanczosPyramid(from revision: RasterRevision, levels: Int, using queue: ImagingQueue) async throws(RenderingError) -> [any MTLTexture] {
@@ -640,7 +609,7 @@ public final class RasterCache: Sendable {
         state.withLock { held in
             let matches: (RasterCacheKey) -> Bool = { key in key.revision == revision.id && (tier == nil || key.tier == tier) }
             held.removeEntries { key, _ in matches(key) }
-            held.inFlightPrepares = held.inFlightPrepares.filter { key, _ in !matches(key) }
+            held.waiters = held.waiters.filter { _, waiter in !matches(waiter.preparation.key) }
         }
     }
 
@@ -656,7 +625,9 @@ public final class RasterCache: Sendable {
         state.withLock { held in
             let initialCount = held.count
             held.removeEntries { key, entry in !Self.shouldRetain(tier: key.tier, pinned: entry.pinned, under: level) }
-            held.discardPublications { key, entry in !Self.shouldRetain(tier: key.tier, pinned: entry.pinned, under: level) }
+            held.waiters = held.waiters.mapValues { waiter in
+                Waiter(preparation: waiter.preparation, pinned: waiter.pinned, publishes: waiter.publishes && Self.shouldRetain(tier: waiter.preparation.key.tier, pinned: waiter.pinned, under: level))
+            }
             return initialCount - held.count
         }
     }
