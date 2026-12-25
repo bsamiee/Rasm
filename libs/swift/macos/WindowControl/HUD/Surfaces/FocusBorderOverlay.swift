@@ -14,7 +14,7 @@ internal import os
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     @MemberwiseInit(.public) public struct DashPattern: Codable, Equatable, Sendable {
         public var periodInStrokeWidths: Float = 6
         public var duty: Float = 0.6
@@ -26,22 +26,22 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         }
     }
 
-    public var style: FocusBorderStyle
-    public var alignment: FocusBorderAlignment
-    public var thickness: CGFloat
-    public var glowRadius: CGFloat?
-    public var cornerRadii: BezelRadii?
-    public var primaryColor: PerceptualColor?
-    public var secondaryColor: PerceptualColor?
-    public var glowColor: PerceptualColor?
+    public var style: FocusBorderStyle = .solid
+    public var alignment: FocusBorderAlignment = .outside
+    public var thickness: CGFloat = 1
+    public var glowRadius: CGFloat? = nil
+    public var cornerRadii: BezelRadii? = nil
+    public var primaryColor: PerceptualColor? = nil
+    public var secondaryColor: PerceptualColor? = nil
+    public var glowColor: PerceptualColor? = nil
     public var hdrBoost: Float = 0.15
     public var sheenWidth: Float = 0.2
     public var animationSpeed: Float = 1
-    public var cyclesPerSecond: Float?
+    public var cyclesPerSecond: Float? = nil
     public var framesPerSecond: Float = 30
-    public var phaseInTurns: Float?
-    public var colorRamp: ColorGradient?
-    public var dashPattern: DashPattern?
+    public var phaseInTurns: Float? = nil
+    public var colorRamp: ColorGradient? = nil
+    public var dashPattern: DashPattern? = nil
     public var haloThicknessMultiplier: CGFloat = 3
     public var haloExtentMultiplier: CGFloat = 3
     public var softRimThicknessMultiplier: CGFloat = 0.5
@@ -53,17 +53,9 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     public var railOffset: Float = 0
     public var railSpan: Float = 0
 
-    public var fadeDuration: CFTimeInterval
+    public var fadeDuration: CFTimeInterval = 0.14
     public var prefersLayer = true
     public var ignoresScreenCapture = true
-
-    public init(style: FocusBorderStyle = .solid, alignment: FocusBorderAlignment = .outside, thickness: CGFloat = 1, glowRadius: CGFloat? = nil, fadeDuration: CFTimeInterval = 0.14) {
-        self.style = style
-        self.alignment = alignment
-        self.thickness = thickness
-        self.glowRadius = glowRadius
-        self.fadeDuration = fadeDuration
-    }
 
     var outset: CGFloat {
         switch alignment {
