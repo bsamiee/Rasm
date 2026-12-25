@@ -1,0 +1,42 @@
+id: no-gpu-wait-without-deadline
+snapshots:
+  "func read() throws { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() }":
+    labels:
+    - source: "try context.startTask(toRender: image, to: destination).waitUntilCompleted()"
+      style: primary
+      start: 25
+      end: 101
+    - source: "try context.startTask(toRender: image, to: destination).waitUntilCompleted"
+      style: secondary
+      start: 25
+      end: 99
+  "func read() { DispatchQueue.global().async { command.waitUntilCompleted() } }":
+    labels:
+    - source: command.waitUntilCompleted()
+      style: primary
+      start: 45
+      end: 73
+    - source: command.waitUntilCompleted
+      style: secondary
+      start: 45
+      end: 71
+  "func read() { _ = event.wait(untilSignaledValue: 3, timeoutMS: .max) }":
+    labels:
+    - source: "event.wait(untilSignaledValue: 3, timeoutMS: .max)"
+      style: primary
+      start: 18
+      end: 68
+    - source: event.wait
+      style: secondary
+      start: 18
+      end: 28
+  "func read() { command.waitUntilCompleted() }":
+    labels:
+    - source: command.waitUntilCompleted()
+      style: primary
+      start: 14
+      end: 42
+    - source: command.waitUntilCompleted
+      style: secondary
+      start: 14
+      end: 40
