@@ -16,10 +16,23 @@ const place = (x: number, y: number) => {
     return [width * x, height * y] as const;
 };
 
+const openReady = (state: Parameters<typeof openCase>[0]) =>
+    openCase(state, { style: 'inline-size: 320px; margin: 40px' }).pipe(
+        Effect.tap(() =>
+            Effect.promise(() =>
+                expect
+                    .poll(() => {
+                        const element = document.querySelector('[part~="InputXyPad-control"]');
+                        return element instanceof HTMLElement ? element.style.touchAction : '';
+                    })
+                    .not.toBe(''),
+            ),
+        ),
+    );
+
 const focus = (locator: Locator) =>
     Effect.sync(() => {
-        const element = locator.element();
-        element instanceof HTMLElement ? element.focus() : undefined;
+        HTMLElement.prototype.focus.call(locator.element());
     });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -27,7 +40,7 @@ const focus = (locator: Locator) =>
 it.live.each([{ direction: 'ltr' }, { direction: 'rtl' }])(
     'puts the point where it was pressed, from the top left of a picture, in $direction',
     Effect.fnUntraced(function* ({ direction }) {
-        const { container, point, reads, within } = yield* openCase(XyPadCases.point, { style: 'inline-size: 320px' });
+        const { container, point, reads, within } = yield* openReady(XyPadCases.point);
         container.dir = direction;
         const at = within(body());
         yield* point({ ...at(...place(0.2, 0.7)), keys: '[MouseLeft>]' });
@@ -40,7 +53,7 @@ it.live.each([{ direction: 'ltr' }, { direction: 'rtl' }])(
 it.live(
     'moves the point along both axes by the arrow keys of either',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(XyPadCases.point, { style: 'inline-size: 320px' });
+        const { keys, reads } = yield* openReady(XyPadCases.point);
         yield* focus(page.getByRole('slider', { name: 'Across' }));
         yield* keys('{ArrowRight}');
         yield* reads('Saves', '55, 25');
@@ -58,7 +71,7 @@ it.live.each([
 ] as const)(
     'crops by $grip',
     Effect.fnUntraced(function* ({ start, end, region }) {
-        const { point, reads, within } = yield* openCase(XyPadCases.crop, { style: 'inline-size: 320px' });
+        const { point, reads, within } = yield* openReady(XyPadCases.crop);
         const at = within(body());
         yield* point({ ...at(...place(start.x, start.y)), keys: '[MouseLeft>]' }, at(...place(end.x, end.y)));
         yield* reads('Value', region);
@@ -70,7 +83,7 @@ it.live.each([
 it.live.each(['point', 'crop'] as const)(
     'names each axis of a %s for a screen reader',
     Effect.fnUntraced(function* (state) {
-        const { container } = yield* openCase(XyPadCases[state], { style: 'inline-size: 320px' });
+        const { container } = yield* openReady(XyPadCases[state]);
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
     }),

@@ -132,6 +132,8 @@
         "./theme": "./theme.ts",
         "./vite.node": "./vite.node.ts",
         "./collections/filter-bar": "./collections/filter-bar.ts",
+        "./input/color": "./input/color.ts",
+        "./input/gradient": "./input/gradient.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

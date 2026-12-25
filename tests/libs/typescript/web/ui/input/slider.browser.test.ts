@@ -9,19 +9,30 @@ import { SliderCases } from '#/input/slider.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const control = page.elementLocator;
-
-const body = () => control(document.querySelector<HTMLElement>('[part~="InputSlider-control"]') ?? document.body);
+const body = () => page.elementLocator(document.querySelector<HTMLElement>('[part~="InputSlider-control"]') ?? document.body);
 
 const along = (share: number) => {
     const { width, height } = body().element().getBoundingClientRect();
     return [width * share, height / 2] as const;
 };
 
+const openReady = (state: Parameters<typeof openCase>[0]) =>
+    openCase(state, { style: 'inline-size: 320px; margin: 40px' }).pipe(
+        Effect.tap(() =>
+            Effect.promise(() =>
+                expect
+                    .poll(() => {
+                        const element = document.querySelector('[part~="InputSlider-control"]');
+                        return element instanceof HTMLElement ? element.style.touchAction : '';
+                    })
+                    .not.toBe(''),
+            ),
+        ),
+    );
+
 const focus = (locator: Locator) =>
     Effect.sync(() => {
-        const element = locator.element();
-        element instanceof HTMLElement ? element.focus() : undefined;
+        HTMLElement.prototype.focus.call(locator.element());
     });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -34,7 +45,7 @@ it.live.each([
 ] as const)(
     'shows each step of a drag on $state and saves it once at the end',
     Effect.fnUntraced(function* ({ state, steps: [press, first, second], shown, saved }) {
-        const { point, reads, within } = yield* openCase(SliderCases[state], { style: 'inline-size: 320px' });
+        const { point, reads, within } = yield* openReady(SliderCases[state]);
         const at = within(body());
         yield* point({ ...at(...along(press)), keys: '[MouseLeft>]' }, at(...along(first)));
         yield* reads('Value', shown[0]);
@@ -50,7 +61,7 @@ it.live.each([
 it.live(
     'moves the thumb under a hand whose owner saves at the end alone',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* openCase(SliderCases.savesAlone, { style: 'inline-size: 320px' });
+        const { point, within } = yield* openReady(SliderCases.savesAlone);
         const at = within(body());
         yield* point({ ...at(...along(0.4)), keys: '[MouseLeft>]' }, at(...along(0.8)));
         yield* Effect.promise(() => expect.element(page.getByRole('slider', { name: 'Volume' })).toHaveValue('80'));
@@ -61,7 +72,7 @@ it.live(
 it.live(
     'gives back the value a drag began from on Escape, and saves nothing',
     Effect.fnUntraced(function* () {
-        const { keys, point, reads, within } = yield* openCase(SliderCases.track, { style: 'inline-size: 320px' });
+        const { keys, point, reads, within } = yield* openReady(SliderCases.track);
         const at = within(body());
         yield* point({ ...at(...along(0.4)), keys: '[MouseLeft>]' }, at(...along(0.8)));
         yield* reads('Value', '80');
@@ -75,7 +86,7 @@ it.live(
 it.live(
     'keeps the value when the thumb is only pressed, off its middle',
     Effect.fnUntraced(function* () {
-        const { focused, point, reads, within } = yield* openCase(SliderCases.track, { style: 'inline-size: 320px' });
+        const { focused, point, reads, within } = yield* openReady(SliderCases.track);
         const [x, y] = along(0.4);
         yield* point({ ...within(body())(x + 5, y), keys: '[MouseLeft]' });
         yield* focused(page.getByRole('slider', { name: 'Volume' }));
@@ -96,7 +107,7 @@ it.live.each([
 ] as const)(
     'steps $state to $value by $key and saves when the key is let go',
     Effect.fnUntraced(function* ({ state, key, value }) {
-        const { keys, reads } = yield* openCase(SliderCases[state], { style: 'inline-size: 320px' });
+        const { keys, reads } = yield* openReady(SliderCases[state]);
         yield* focus(page.getByRole('slider', { name: 'Volume' }));
         yield* keys(`{${key}>}`);
         yield* reads('Value', value);
@@ -109,7 +120,7 @@ it.live.each([
 it.live(
     'holds two thumbs apart by the steps asked for, whichever is pulled through the other',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(SliderCases.spread, { style: 'inline-size: 320px' });
+        const { point, reads, within } = yield* openReady(SliderCases.spread);
         const at = within(body());
         yield* point({ ...at(...along(0.2)), keys: '[MouseLeft>]' }, at(...along(0.5)), at(...along(0.9)));
         yield* reads('Value', '50 to 60');
@@ -123,7 +134,7 @@ it.live(
 it.live(
     'fills the star under the pointer from its first half on',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(SliderCases.stars, { style: 'inline-size: 320px' });
+        const { point, reads, within } = yield* openReady(SliderCases.stars);
         const at = within(body());
         yield* point({ ...at(...along(0.62)), keys: '[MouseLeft]' });
         yield* reads('Saves', '3.5');
@@ -135,7 +146,7 @@ it.live(
 it.live(
     'turns the ruler with the hand',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(SliderCases.ruler, { style: 'inline-size: 320px' });
+        const { point, reads, within } = yield* openReady(SliderCases.ruler);
         const at = within(body());
         const [x, y] = along(0.5);
         yield* point({ ...at(x, y), keys: '[MouseLeft>]' }, at(x - 60, y), { keys: '[/MouseLeft]' });
@@ -146,7 +157,7 @@ it.live(
 it.live(
     'takes no press and no key while it is off',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(SliderCases.disabled, { style: 'inline-size: 320px' });
+        const { point, reads, within } = yield* openCase(SliderCases.disabled, { style: 'inline-size: 320px; margin: 40px' });
         yield* point({ ...within(body())(...along(0.8)), keys: '[MouseLeft]' });
         yield* Effect.promise(() => expect.element(page.getByRole('slider', { name: 'Volume' })).toBeDisabled());
         yield* reads('Value', '40');
@@ -156,7 +167,7 @@ it.live(
 it.live.each(['track', 'persian', 'upright', 'spread', 'empty', 'ruler', 'stars'] as const)(
     'names %s and its value for a screen reader',
     Effect.fnUntraced(function* (state) {
-        const { container } = yield* openCase(SliderCases[state], { style: 'inline-size: 320px' });
+        const { container } = yield* openReady(SliderCases[state]);
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
     }),
