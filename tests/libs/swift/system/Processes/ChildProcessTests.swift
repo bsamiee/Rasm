@@ -68,7 +68,7 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
         let (started, start) = AsyncStream<Void>.makeStream()
         let child = Task {
             await Result { () async throws(ProcessError) in
-                try await shell("echo ready; exec sleep 600").lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.reduce(into: ()) { _, _ in start.yield() } }
+                try await shell("echo ready; exec sleep 60").lines { lines async throws(ProcessError) in try await ProcessError.catching { try await lines.reduce(into: ()) { _, _ in start.yield() } }
                 }
             }
         }
@@ -89,7 +89,7 @@ private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = 
             pid.withLock { held in held = stated }
         }
         let failure = try await #require(throws: ProcessError.self) {
-            try await shell("echo $$ >&\(writeEnd.rawValue); exec sleep 600", inheriting: [writeEnd]).output(within: .seconds(1), clock: clock)
+            try await shell("echo $$ >&\(writeEnd.rawValue); exec sleep 60", inheriting: [writeEnd]).output(within: .seconds(1), clock: clock)
         }
         #expect(failure[case: \.timedOut] == .seconds(1))
         let ended = try #require(pid.withLock { held in held })

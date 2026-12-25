@@ -28,6 +28,21 @@ private func bindLoopback(_ socket: Int32) throws(Errno) -> in_port_t {
     return unsafe withLoopback { address, length in unsafe getsockname(socket, address, length) }.port
 }
 
+private struct HeldChild: ~Copyable {
+    let process: ProcessInstance
+    private let gate: OwnedFileDescriptor
+
+    init() throws {
+        let path = try TemporaryFolder.current.path.appending("gate")
+        _ = try fileCall { unsafe path.withPlatformString { path in unsafe mkfifo(path, S_IRUSR | S_IWUSR) } }
+        let held = OwnedFileDescriptor(try FileDescriptor.open(path, .readWrite, options: .closeOnExec))
+        process = try ProcessInstance.spawn(executable: "/bin/sh", arguments: ["-c", #"read -r _ < "$0"; exit 3"#, path.string])
+        gate = held
+    }
+
+    func release() throws { _ = try gate.descriptor.writeAll("\n".utf8) }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct ProcessInstanceTests {
@@ -67,24 +82,26 @@ private func bindLoopback(_ socket: Int32) throws(Errno) -> in_port_t {
     // --- [EXIT]
 
     @Test func waitsForTheStatusAChildEndsWith() async throws {
-        let gate = try TemporaryFolder.current.url.appending(component: "gate")
-        let child = try ProcessInstance.spawn(executable: "/bin/sh", arguments: ["-c", #"until [ -e "$0" ]; do sleep 0.01; done; exit 3"#, gate.path(percentEncoded: false)])
+        let held = try HeldChild()
+        let child = held.process
         let exit = Task.immediate { await Result(catching: child.waitForExit) }
         #expect(!child.hasExited)
-        try Data().write(to: gate)
+        try held.release()
         let ended = await exit.value
         expectNoDifference(ended, .success(.exited(.exited(3), detail: [])))
         #expect(child.hasExited)
     }
 
     @Test func waitsForTheSignalThatEndsAChildUntilItIsCancelled() async throws {
-        let child = try ProcessInstance.spawn(executable: "/bin/sleep", arguments: ["600"])
+        let held = try HeldChild()
+        let child = held.process
         let (cancelled, exit) = (Task.immediate { await Result(catching: child.waitForExit) }, Task.immediate { await Result(catching: child.waitForExit) })
         cancelled.cancel()
         let abandoned = await cancelled.value
         expectNoDifference(abandoned, .failure(.canceled))
         try child.signal(SIGKILL)
         let ended = await exit.value
+        withExtendedLifetime(held) {}
         expectNoDifference(ended, .success(.exited(.signaled(SIGKILL), detail: [])))
     }
 
