@@ -233,6 +233,7 @@ extension CaptureService {
             return switch captured {
             case .success(let frame) where request.accepts(frame.image, bounds: frame.bounds, children: frame.children): .captured(frame.image)
             case .failure(.privacy): .noPermission
+            case .failure(let error) where error.isCircuitOpen: .noFrame
             case .failure where !CGPreflightScreenCaptureAccess(): .noPermission
             case .success, .failure: .noFrame
             }

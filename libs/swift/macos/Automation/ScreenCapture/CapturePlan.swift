@@ -35,14 +35,12 @@ struct CapturePlan: Sendable {
     let backingStoreWindow: CGWindowID?
 
     static func shareable(onScreenWindowsOnly: Bool = true) async throws(AutomationError) -> SCShareableContent {
-        try AutomationError.checkCancellation()
-        let content = await Result { () async throws(AutomationError) in
-            do { return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: onScreenWindowsOnly) } catch {
-                throw Permission.screenCapture.missing.map(AutomationError.init) ?? .foundation(error as NSError)
+        do throws(WindowServerError) { return try await CaptureTurns.shared.shareableContent(excludingDesktopWindows: true, onScreenWindowsOnly: onScreenWindowsOnly) } catch {
+            switch error {
+            case .foundation: throw Permission.screenCapture.missing.map { missing in AutomationError(missing) } ?? AutomationError(error)
+            default: throw AutomationError(error)
             }
         }
-        try AutomationError.checkCancellation()
-        return try content.get()
     }
 
     func capture(longestSide: Capture.LongestSide?) async throws(AutomationError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {

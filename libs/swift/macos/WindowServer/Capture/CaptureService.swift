@@ -52,25 +52,17 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
 @dynamicMemberLookup struct Shot: Sendable {
     let options: CaptureOptions
     let includeChildWindows: Bool
+    let turns: CaptureTurns
     var catalog: Result<SCShareableContent, WindowServerError>?
     var family: [WindowRecord] = []
 
     subscript<Value>(dynamicMember path: KeyPath<CaptureOptions, Value>) -> Value { options[keyPath: path] }
 
-    static func shareable() async throws(WindowServerError) -> SCShareableContent {
-        try await WindowServerError.catching {
-            try Task.checkCancellation()
-            let content = await Result { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
-            try Task.checkCancellation()
-            return try content.get()
-        }
-    }
-
     func capture(windows ids: [CGWindowID], area: CGRect?) async throws(WindowServerError) -> (image: CGImage, bounds: CGRect) {
         let content =
             switch catalog {
             case let catalog?: try catalog.get()
-            case nil: try await Self.shareable()
+            case nil: try await turns.shareableContent()
             }
         let owners = Dictionary(family.map { row in (row.id, row.ownerPID) }, uniquingKeysWith: { first, _ in first })
         let wanted = Set(ids)
@@ -172,12 +164,11 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
         configuration.dynamicRange = self.dynamicRange
         configuration.width = width
         configuration.height = height
-        let output = try await WindowServerError.catching {
-            try Task.checkCancellation()
-            let output = await Result { try await acquire(configuration) }
-            try Task.checkCancellation()
-            return try output.get()
+        let acquired = await Result { () async throws(WindowServerError) -> SCScreenshotOutput in
+            try await turns.take { () async throws(WindowServerError) -> SCScreenshotOutput in try await WindowServerError.catching { try await acquire(configuration) } }
         }
+        try WindowServerError.checkCancellation()
+        let output = try acquired.get()
         let selected =
             switch self.dynamicRange {
             case .sdr: output.sdrImage
@@ -296,6 +287,7 @@ package struct WindowCaptureSource: Sendable {
     public var marksTransient: Bool = true
     public var rejectsTransparentBackingStore: Bool = true
     public var backingStoreOptions: BackingStoreOptions = [.bestResolution, .ignoreGlobalClipShape]
+    public var turns: CaptureTurns = .shared
     @Init(.ignore) package var source: WindowCaptureSource = .live
 
     private var imaging: ImagingQueue { get throws(WindowServerError) { try WindowServerError.catching { try (imagingQueue.map(Result.success) ?? Self.sharedQueue).get() } } }
@@ -312,7 +304,7 @@ package struct WindowCaptureSource: Sendable {
         let screen =
             switch method {
             case .backingStore: Optional<Result<SCShareableContent, WindowServerError>>.none
-            case .automatic, .screenCaptureKit: await Result(catching: Shot.shareable)
+            case .automatic, .screenCaptureKit: await Result { () async throws(WindowServerError) in try await turns.shareableContent() }
             }
         return Catalog(windows: windows, screen: screen)
     }
@@ -342,7 +334,7 @@ package struct WindowCaptureSource: Sendable {
         let viewport = region.map { region in bounds.isEmpty ? region : region.intersection(bounds) } ?? bounds
         try WindowServerError.check(region.map(\.isFiniteNonEmpty) != false && (region == nil || viewport.isFiniteNonEmpty) ? .success : .illegalArgument)
         let children = family.dropFirst().map(\.id)
-        let shot = Shot(options: options, includeChildWindows: includesChildWindows && children.isEmpty, catalog: catalog?.screen, family: family)
+        let shot = Shot(options: options, includeChildWindows: includesChildWindows && children.isEmpty, turns: turns, catalog: catalog?.screen, family: family)
         let captured: (image: CGImage, bounds: CGRect, children: [CGWindowID]) =
             switch method {
             case .backingStore: try await backingStore([windowID] + children, family: family, bounds: bounds, viewport: viewport, shot: shot)
@@ -372,18 +364,20 @@ package struct WindowCaptureSource: Sendable {
         default: throw .refused
         }
         try WindowServerError.check(viewport.isFiniteNonEmpty ? .success : .illegalArgument)
-        let shots = try connection.withCaptureConnection { (query: Int32) throws(WindowServerError) -> [(id: CGWindowID, image: CGImage)] in
-            let knownOwners = Dictionary(family.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
-            let observed = knownOwners.isEmpty ? [] : connection.transport.windows(query, ids, []) ?? []
-            let actualOwners = Dictionary(observed.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
-            let confirmed = ids.filter { id in knownOwners[id].map { actualOwners[id] == $0 } ?? true }
-            switch confirmed.first {
-            case let root? where root == ids.first: ()
-            case .some, nil: throw .absent
+        let shots = try await turns.take { () async throws(WindowServerError) -> [(id: CGWindowID, image: CGImage)] in
+            try connection.withCaptureConnection { (query: Int32) throws(WindowServerError) -> [(id: CGWindowID, image: CGImage)] in
+                let knownOwners = Dictionary(family.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
+                let observed = knownOwners.isEmpty ? [] : connection.transport.windows(query, ids, []) ?? []
+                let actualOwners = Dictionary(observed.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
+                let confirmed = ids.filter { id in knownOwners[id].map { actualOwners[id] == $0 } ?? true }
+                switch confirmed.first {
+                case let root? where root == ids.first: ()
+                case .some, nil: throw .absent
+                }
+                let batch = source.backingStore(confirmed, backingStoreOptions, query)
+                return batch.count == confirmed.count
+                    ? zip(confirmed, batch).map { id, image in (id, image) } : confirmed.flatMap { id in source.backingStore([id], backingStoreOptions, query).prefix(1).map { image in (id, image) } }
             }
-            let batch = source.backingStore(confirmed, backingStoreOptions, query)
-            return batch.count == confirmed.count
-                ? zip(confirmed, batch).map { id, image in (id, image) } : confirmed.flatMap { id in source.backingStore([id], backingStoreOptions, query).prefix(1).map { image in (id, image) } }
         }
         let root =
             switch shots.first {
@@ -419,29 +413,31 @@ package struct WindowCaptureSource: Sendable {
     @concurrent public func capture(
         _ regions: [(filter: SCContentFilter, frame: CGRect)], in frame: CGRect, options: CaptureOptions = CaptureOptions(), fallbackDisplays: [SCDisplay] = []
     ) async throws(WindowServerError) -> CGImage {
-        let shot = Shot(options: options, includeChildWindows: false)
+        let shot = Shot(options: options, includeChildWindows: false, turns: turns)
         return marking(try await shot.capture(regions, in: frame, fallbackDisplays: fallbackDisplays))
     }
 
-    @concurrent public static func captureScreen(_ frame: CGRect, options: CaptureOptions = CaptureOptions(ignoresShadows: false)) async throws(WindowServerError) -> CGImage {
+    @concurrent public static func captureScreen(
+        _ frame: CGRect, options: CaptureOptions = CaptureOptions(ignoresShadows: false), turns: CaptureTurns = .shared
+    ) async throws(WindowServerError) -> CGImage {
         try WindowServerError.check(frame.isFiniteNonEmpty ? .success : .illegalArgument)
-        let image = try await Shot(options: options, includeChildWindows: true).capture(screen: frame)
+        let image = try await Shot(options: options, includeChildWindows: true, turns: turns).capture(screen: frame)
         WindowCaptureSource.live.markTransient(image)
         return image
     }
 
     public static func stream<Value: Sendable>(
-        _ windowID: CGWindowID, configuration: SCStreamConfiguration? = nil, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil,
+        _ windowID: CGWindowID, configuration: SCStreamConfiguration? = nil, turns: CaptureTurns = .shared, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil,
         prepare: (SCStream) throws(any Error) -> Void = { _ in }, consume: (ThrowingStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
-        switch try await Shot.shareable().windows.first(where: { window in window.windowID == windowID }) {
-        case let window?: try await stream(SCContentFilter(desktopIndependentWindow: window), configuration: configuration, sound: sound, prepare: prepare, consume: consume)
+        switch try await turns.shareableContent().windows.first(where: { window in window.windowID == windowID }) {
+        case let window?: try await stream(SCContentFilter(desktopIndependentWindow: window), configuration: configuration, turns: turns, sound: sound, prepare: prepare, consume: consume)
         case nil: throw .absent
         }
     }
 
     public static func stream<Value: Sendable>(
-        _ filter: SCContentFilter, configuration configured: SCStreamConfiguration? = nil, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil,
+        _ filter: SCContentFilter, configuration configured: SCStreamConfiguration? = nil, turns: CaptureTurns = .shared, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil,
         prepare: (SCStream) throws(any Error) -> Void = { _ in }, consume: (ThrowingStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
         let scope: StreamedWindowFrame.Scope =
@@ -463,13 +459,13 @@ package struct WindowCaptureSource: Sendable {
         let receiving = DispatchQueue(label: "SCStream", qos: .userInteractive)
         let attachments = types.map { type in Result { try stream.addStreamOutput(output, type: type, sampleHandlerQueue: receiving) }.map { type } }
         let result = await Result { () async throws(WindowServerError) -> Value in
-            try await WindowServerError.catching {
+            try WindowServerError.catching {
                 try attachments.forEach { attachment in _ = try attachment.get() }
                 try prepare(stream)
-                try Task.checkCancellation()
-                try await stream.startCapture()
-                try Task.checkCancellation()
             }
+            try WindowServerError.checkCancellation()
+            try await turns.take { () async throws(WindowServerError) in try await WindowServerError.catching { try await stream.startCapture() } }
+            try WindowServerError.checkCancellation()
             let value = try await consume(output.frames)
             try WindowServerError.checkCancellation()
             return value
@@ -535,6 +531,8 @@ package struct WindowCaptureSource: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WindowServerError {
+    package var isCircuitOpen: Bool { errors.contains { failure in failure.is(\.circuitOpen) } }
+
     package var canRetryBackingStore: Bool {
         switch self {
         case .noBackingStore: true
