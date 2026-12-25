@@ -2,6 +2,7 @@ internal import Algorithms
 internal import Encoding
 public import Foundation
 internal import OrderedCollections
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -125,7 +126,7 @@ extension WorkbenchTabGroup: Codable where Document: Codable {
 public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable & Sendable>: Equatable, Sendable {
     public enum Destination: Sendable {
         case group(Pane, before: UUID? = nil)
-        case split(Pane, beside: Pane, placement: SplitPlacement)
+        case split(Pane, beside: Pane, placement: Edge)
     }
 
     public struct ClosedTab: Equatable, Sendable {
@@ -199,7 +200,7 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
 
     public func stepping(_ direction: NavigationDirection, in pane: Pane) -> Self? { groups[pane]?.stepping(direction).map { updating($0, in: pane, activating: true) } }
 
-    public func moving(_ tab: UUID, to destination: Destination, allowsSplit: (Pane, SplitPlacement) -> Bool = { _, _ in true }) -> Self {
+    public func moving(_ tab: UUID, to destination: Destination, allowsSplit: (Pane, Edge) -> Bool = { _, _ in true }) -> Self {
         switch (owner(of: tab), destination) {
         case (let source?, .group(let pane, let anchor)):
             let target = groups[pane]
@@ -248,7 +249,7 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
 
     func owner(of tab: UUID) -> Pane? { groups.first { _, group in group[tab] != nil }?.key }
 
-    private func activated(_ pane: Pane, allows: (Pane, SplitPlacement) -> Bool = { _, _ in true }) -> WorkbenchLayout<Pane> {
+    private func activated(_ pane: Pane, allows: (Pane, Edge) -> Bool = { _, _ in true }) -> WorkbenchLayout<Pane> {
         window.replacingTree(window.tree.revealing(pane, beside: window.activePane, allows: allows), activating: pane)
     }
 

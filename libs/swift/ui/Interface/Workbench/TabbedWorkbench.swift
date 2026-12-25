@@ -203,7 +203,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     private let title: (Pane) -> LocalizedStringResource
     private let newPane: (@MainActor () -> Pane)?
     private let content: @MainActor (WorkbenchTab<Document>) -> Content
-    private var permitsSplit: @MainActor (Pane, SplitPlacement) -> Bool = { _, _ in true }
+    private var permitsSplit: @MainActor (Pane, Edge) -> Bool = { _, _ in true }
     private var openTab: (@MainActor (Pane) -> Void)?
 
     @Environment(OverlayController.self) private var overlays: OverlayController?
@@ -231,7 +231,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         self.content = content
     }
 
-    public func allowsSplit(_ policy: @escaping @MainActor (Pane, SplitPlacement) -> Bool) -> Self {
+    public func allowsSplit(_ policy: @escaping @MainActor (Pane, Edge) -> Bool) -> Self {
         var workbench = self
         workbench.permitsSplit = policy
         return workbench
@@ -281,10 +281,10 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).modifier(
                 WorkbenchZoneDrop(
-                    isEnabled: isDraggingTab, validate: { tab, zone in layout.owner(of: tab) != nil && zone.placement.map { newPane != nil && permitsSplit(pane, $0) } ?? true },
-                    perform: { tab, zone in
+                    isEnabled: isDraggingTab, validate: { tab, edge in layout.owner(of: tab) != nil && edge.map { newPane != nil && permitsSplit(pane, $0) } ?? true },
+                    perform: { tab, edge in
                         isDraggingTab = false
-                        switch (zone.placement, newPane) {
+                        switch (edge, newPane) {
                         case (let placement?, let newPane?): move(tab, to: .split(newPane(), beside: pane, placement: placement))
                         case (.some, nil), (nil, _): move(tab, to: .group(pane))
                         }
@@ -407,7 +407,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let others = group.closable(besides: tab.id)
         let following = group.closable(besides: tab.id, following: true)
         let panes = layout.window.tree.leaves.filter { $0 != pane }
-        let placements = newPane == nil ? [] : SplitPlacement.allCases.filter { permitsSplit(pane, $0) }
+        let placements = newPane == nil ? [] : Edge.allCases.filter { permitsSplit(pane, $0) }
         pinned ? nil : Button(LocalizedStringResource("Close Tab", bundle: .module)) { Task { await close(tab.id) } }
         others.isEmpty ? nil : Button(LocalizedStringResource("Close Other Tabs", bundle: .module)) { Task { await close(others[...]) } }
         following.isEmpty ? nil : Button(LocalizedStringResource("Close Tabs to the Right", bundle: .module)) { Task { await close(following[...]) } }
@@ -420,7 +420,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             ? nil
             : Menu(LocalizedStringResource("Move Tab", bundle: .module)) {
                 ForEach(panes, id: \.self) { target in Button(title(target)) { move(tab.id, to: .group(target)) } }
-                newPane.map { newPane in ForEach(placements, id: \.self) { placement in Button(placement.title) { move(tab.id, to: .split(newPane(), beside: pane, placement: placement)) } } }
+                newPane.map { newPane in ForEach(placements, id: \.self) { placement in Button(placement.titles.split) { move(tab.id, to: .split(newPane(), beside: pane, placement: placement)) } } }
             }
     }
 
@@ -448,9 +448,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     private func commands(in pane: Pane, group: WorkbenchTabGroup<Document>, panel: PanelDescriptor?) -> [Command] {
         let ids = group.tabs.map(\.id)
         let others = group.selected.map { group.closable(besides: $0.id) } ?? []
-        let opens = openTab.map { open in
-            [Command("interface.workbench.tabs.new", LocalizedStringResource("New Tab", bundle: .module), systemImage: "plus", shortcuts: [.key("t")]) { open(pane) }]
-        }
+        let opens = openTab.map { open in [Command("interface.workbench.tabs.new", LocalizedStringResource("New Tab", bundle: .module), systemImage: "plus", shortcuts: [.key("t")]) { open(pane) }] }
         let tabs: [Command] = [
             Command(
                 "interface.workbench.tabs.close", LocalizedStringResource("Close Tab", bundle: .module), systemImage: "xmark", shortcuts: [.key("w")],
@@ -593,14 +591,3 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
-
-extension SplitPlacement {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .leading: LocalizedStringResource("Split Leading", bundle: .module)
-        case .trailing: LocalizedStringResource("Split Trailing", bundle: .module)
-        case .top: LocalizedStringResource("Split Above", bundle: .module)
-        case .bottom: LocalizedStringResource("Split Below", bundle: .module)
-        }
-    }
-}

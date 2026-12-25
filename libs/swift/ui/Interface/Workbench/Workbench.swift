@@ -56,12 +56,14 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
         self.tabLabelSpacing = tabLabelSpacing.flatMap(\.nonnegativeFinite)
         self.tabCornerRadius = tabCornerRadius.flatMap(\.nonnegativeFinite)
         self.tabCloseVisibility = tabCloseVisibility
-        self.dropZoneEdgeFraction = SplitDropZone.clampedEdgeFraction(dropZoneEdgeFraction)
+        self.dropZoneEdgeFraction = dropZoneEdgeFraction
         self.dropPreviewOpacity = dropPreviewOpacity.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
         self.dividerHitHalo = dividerHitHalo.nonnegativeFinite ?? 3
         self.dividerAccessibilityStep = dividerAccessibilityStep.isFinite ? min(max(dividerAccessibilityStep, 0.01), 0.5) : 0.05
         self.splitResizeDuration = splitResizeDuration.flatMap(\.nonnegativeFinite)
     }
+
+    var dropBand: CGFloat { dropZoneEdgeFraction.isFinite ? min(max(dropZoneEdgeFraction, 0.05), 0.45) : 0.25 }
 }
 
 @MainActor final class WorkbenchWindow<Pane: Hashable> {
@@ -101,7 +103,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     @Binding private var layout: WorkbenchLayout<Pane>
     private let panes: [Pane]
     private let content: @MainActor (Pane) -> Content
-    private var canSplit: @MainActor (Pane, SplitPlacement) -> Bool = { _, _ in true }
+    private var canSplit: @MainActor (Pane, Edge) -> Bool = { _, _ in true }
     private var standard: (tree: SplitTree<Pane>, visibilityID: (Pane) -> CommandID?)?
     private var steps: (undo: (@MainActor () -> Void)?, redo: (@MainActor () -> Void)?)?
 
@@ -141,7 +143,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         return workbench
     }
 
-    public func allowsSplit(_ policy: @escaping @MainActor (Pane, SplitPlacement) -> Bool) -> Self {
+    public func allowsSplit(_ policy: @escaping @MainActor (Pane, Edge) -> Bool) -> Self {
         var workbench = self
         workbench.canSplit = policy
         return workbench
@@ -283,17 +285,17 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                 dragSource = (id, pane)
                 return SplitDropPayload(id: id)
             }, isDragging: Binding(get: { isDragging }, set: { dragSource = $0 ? dragSource : nil }),
-            acceptsDrop: { id, zone in dragSource.map { source in source.id == id && canMove(source.pane, onto: pane, zone: zone) } ?? false },
-            onDrop: { id, zone in
+            acceptsDrop: { id, edge in dragSource.map { source in source.id == id && canMove(source.pane, onto: pane, edge: edge) } ?? false },
+            onDrop: { id, edge in
                 switch dragSource {
                 case let source? where source.id == id:
                     dragSource = nil
-                    move(source.pane, onto: pane, zone: zone)
+                    move(source.pane, onto: pane, edge: edge)
                 default: break
                 }
             },
             destinations: tree.leaves.filter { $0 != pane }.compactMap { id in entries[id].map { child in (id: id, title: child.containerValues.workbenchPanel?.title ?? "\(String(describing: id))") }
-            }, canMove: { target, zone in canMove(pane, onto: target, zone: zone) }, move: { target, zone in move(pane, onto: target, zone: zone) })
+            }, canMove: { target, edge in canMove(pane, onto: target, edge: edge) }, move: { target, edge in move(pane, onto: target, edge: edge) })
     }
 
     // --- [LAYOUT]
@@ -311,14 +313,14 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         }
     }
 
-    private func canMove(_ pane: Pane, onto target: Pane, zone: SplitDropZone) -> Bool {
-        pane != target && layout.tree.contains(pane) && layout.tree.contains(target) && (zone.placement.map { canSplit(target, $0) } ?? true)
+    private func canMove(_ pane: Pane, onto target: Pane, edge: Edge?) -> Bool {
+        pane != target && layout.tree.contains(pane) && layout.tree.contains(target) && (edge.map { canSplit(target, $0) } ?? true)
     }
 
-    private func move(_ pane: Pane, onto target: Pane, zone: SplitDropZone) {
+    private func move(_ pane: Pane, onto target: Pane, edge: Edge?) {
         let current = layout.tree
         let next: SplitTree<Pane>? =
-            switch (canMove(pane, onto: target, zone: zone), zone.placement) {
+            switch (canMove(pane, onto: target, edge: edge), edge) {
             case (true, let placement?): current.removing(pane).inserting(pane, relativeTo: target, placement: placement)
             case (true, nil): current.swapping(pane, with: target)
             case (false, _): nil
@@ -352,11 +354,11 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
     let onMoveFocus: @MainActor (MoveCommandDirection) -> Void
     let drag: @MainActor () -> SplitDropPayload
     let isDragging: Binding<Bool>
-    let acceptsDrop: @MainActor (UUID, SplitDropZone) -> Bool
-    let onDrop: @MainActor (UUID, SplitDropZone) -> Void
+    let acceptsDrop: @MainActor (UUID, Edge?) -> Bool
+    let onDrop: @MainActor (UUID, Edge?) -> Void
     let destinations: [(id: Pane, title: LocalizedStringResource)]
-    let canMove: @MainActor (Pane, SplitDropZone) -> Bool
-    let move: @MainActor (Pane, SplitDropZone) -> Void
+    let canMove: @MainActor (Pane, Edge?) -> Bool
+    let move: @MainActor (Pane, Edge?) -> Void
 
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.theme) private var theme
@@ -393,7 +395,11 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
                 ? nil
                 : Menu(LocalizedStringResource("Move Panel", bundle: .module)) {
                     ForEach(destinations, id: \.id) { target in
-                        Menu(target.title) { ForEach(SplitDropZone.allCases.filter { canMove(target.id, $0) }, id: \.self) { zone in Button(zone.menuTitle) { move(target.id, zone) } } }
+                        Menu(target.title) {
+                            ForEach((Edge.allCases.map(Optional.some) + [nil]).filter { canMove(target.id, $0) }, id: \.self) { edge in
+                                Button(edge?.titles.place ?? LocalizedStringResource("Swap", bundle: .module)) { move(target.id, edge) }
+                            }
+                        }
                     }
                 }
         }

@@ -9,27 +9,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SplitPlacement: Hashable, Codable, CaseIterable, Sendable {
-    case leading
-    case trailing
-    case top
-    case bottom
-
-    public var axis: LayoutAxis {
-        switch self {
-        case .leading, .trailing: .horizontal
-        case .top, .bottom: .vertical
-        }
-    }
-
-    fileprivate var placesTargetFirst: Bool {
-        switch self {
-        case .trailing, .bottom: true
-        case .leading, .top: false
-        }
-    }
-}
-
 public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
     public enum Branch: Hashable, Codable, Sendable {
         case first
@@ -173,9 +152,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     // --- [EDITS]
 
-    public func inserting(
-        _ newPane: PaneID, relativeTo target: PaneID, placement: SplitPlacement, ratio: Double = 0.5, splitID: UUID = UUID(), allows: (PaneID, SplitPlacement) -> Bool = { _, _ in true }
-    ) -> Self {
+    public func inserting(_ newPane: PaneID, relativeTo target: PaneID, placement: Edge, ratio: Double = 0.5, splitID: UUID = UUID(), allows: (PaneID, Edge) -> Bool = { _, _ in true }) -> Self {
         let availableSplitID = !root.nodes().contains { node in node.split?.id == splitID }
         return switch (root, contains(newPane), availableSplitID && contains(target) && allows(target, placement)) {
         case (.empty, _, _): Self(pane: newPane)
@@ -185,8 +162,14 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
                 admitted: root.fold(
                     empty: .empty,
                     leaf: { pane in
-                        let pair: (Node, Node) = placement.placesTargetFirst ? (.leaf(pane), .leaf(newPane)) : (.leaf(newPane), .leaf(pane))
-                        return pane == target ? .split(Split(axis: placement.axis, first: pair.0, second: pair.1, ratio: ratio, id: splitID)) : .leaf(pane)
+                        let (axis, first, second): (LayoutAxis, PaneID, PaneID) =
+                            switch placement {
+                            case .leading: (.horizontal, newPane, pane)
+                            case .trailing: (.horizontal, pane, newPane)
+                            case .top: (.vertical, newPane, pane)
+                            case .bottom: (.vertical, pane, newPane)
+                            }
+                        return pane == target ? .split(Split(axis: axis, first: .leaf(first), second: .leaf(second), ratio: ratio, id: splitID)) : .leaf(pane)
                     }, split: { split, first, second in split.joining(first, second) }), zoomedPane: nil)
         }
     }
@@ -263,13 +246,13 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         return Self(admitted: equalized.node, zoomedPane: zoomedPane)
     }
 
-    func insertion(beside target: PaneID?, allows: (PaneID, SplitPlacement) -> Bool) -> (PaneID, SplitPlacement)? {
+    func insertion(beside target: PaneID?, allows: (PaneID, Edge) -> Bool) -> (PaneID, Edge)? {
         let anchors = ((target.flatMap { contains($0) ? [$0] : nil } ?? []) + leaves).uniqued()
-        let placements = [SplitPlacement.trailing] + SplitPlacement.allCases.filter { $0 != .trailing }
+        let placements = [Edge.trailing] + Edge.allCases.filter { $0 != .trailing }
         return product(anchors, placements).first { anchor, placement in allows(anchor, placement) }
     }
 
-    func revealing(_ pane: PaneID, beside target: PaneID? = nil, allows: (PaneID, SplitPlacement) -> Bool = { _, _ in true }) -> Self {
+    func revealing(_ pane: PaneID, beside target: PaneID? = nil, allows: (PaneID, Edge) -> Bool = { _, _ in true }) -> Self {
         let visible = root.fold(
             empty: (Node.empty, false), leaf: { leaf in (.leaf(leaf), leaf == pane) },
             split: { split, first, second in

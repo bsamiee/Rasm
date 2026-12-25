@@ -9,13 +9,13 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WorkbenchTests {
-    @Test func dropZoneResolvesFiveRegionsDeterministically() {
+    @Test func aDropGoesToTheNearestEdgeAndToNoneInTheMiddle() {
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 400)
-        #expect(SplitDropZone.resolve(point: CGPoint(x: 20, y: 200), in: bounds) == .leading)
-        #expect(SplitDropZone.resolve(point: CGPoint(x: 380, y: 200), in: bounds) == .trailing)
-        #expect(SplitDropZone.resolve(point: CGPoint(x: 200, y: 20), in: bounds) == .top)
-        #expect(SplitDropZone.resolve(point: CGPoint(x: 200, y: 380), in: bounds) == .bottom)
-        #expect(SplitDropZone.resolve(point: CGPoint(x: 200, y: 200), in: bounds) == .center)
+        #expect(Edge.nearest(to: CGPoint(x: 20, y: 200), in: bounds) == .leading)
+        #expect(Edge.nearest(to: CGPoint(x: 380, y: 200), in: bounds) == .trailing)
+        #expect(Edge.nearest(to: CGPoint(x: 200, y: 20), in: bounds) == .top)
+        #expect(Edge.nearest(to: CGPoint(x: 200, y: 380), in: bounds) == .bottom)
+        #expect(Edge.nearest(to: CGPoint(x: 200, y: 200), in: bounds) == nil)
     }
 
     private static let tree = SplitTree(pane: "alpha").inserting("beta", relativeTo: "alpha", placement: .trailing, ratio: 0.75)
