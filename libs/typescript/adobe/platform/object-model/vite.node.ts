@@ -34,7 +34,9 @@ const typeScriptDeclarations = (packages: Record.ReadonlyRecord<string, readonly
         writeBundle({ dir }) {
             const target = dir ?? this.environment.config.root;
             return Effect.all([compiler(), FileSystem.FileSystem]).pipe(
-                Effect.flatMap(([root, fs]) => fs.copyFile(join(root, 'tsc.original'), join(target, 'tsc'))),
+                Effect.flatMap(([root, fs]) =>
+                    Effect.all([fs.copyFile(join(root, 'tsc.original'), join(target, 'tsc')), fs.makeDirectory(join(target, 'typescript'), { recursive: true }).pipe(Effect.andThen(fs.copyFile(join(root, 'lib.d.ts'), join(target, 'typescript', 'lib.d.ts'))))], { concurrency: 'unbounded', discard: true }),
+                ),
                 Effect.provide(layer),
                 Effect.runPromise,
             );
