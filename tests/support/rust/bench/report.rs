@@ -61,10 +61,7 @@ pub fn counters(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError>
             let mut counters = crate::perf::Counters::open()?;
             sampled(cases, crate::perf::METRICS, 10, |id, held| counters.measure(id, || held.call()))
         }
-        _ => {
-            drop(cases);
-            Err(Fault::CounterUnsupported.into())
-        }
+        _ => sampled(cases, [], 10, |_, _| Err(Fault::CounterUnsupported.into())),
     }
 }
 

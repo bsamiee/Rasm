@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use core::panic::Location;
 use core::time::Duration;
 use std::collections::BTreeSet;

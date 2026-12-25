@@ -92,7 +92,7 @@ impl Group {
                 Ok(Self { inner: OwnedGroup { child, leader, group: Pid::from_raw(group), parent: Some(parent) } })
             }}
             windows => {{
-                let _: Duration = grace;
+                _ = grace;
                 CommandWrap::from(command).wrap(KillOnDrop).wrap(JobObject).spawn().map(|inner| Self { inner })
             }}
         }
@@ -116,7 +116,7 @@ impl Group {
                 },
             windows =>
                 try bikeshed io::Result<_> {
-                    let _: NonZero<usize> = buffer;
+                    _ = buffer;
                     command.stdin(Stdio::piped()).stdout(Stdio::piped());
                     let mut child = Self::spawn(command, grace)?;
                     let (reader, writer) = child.stdout().take().zip(child.stdin().take()).ok_or(io::ErrorKind::BrokenPipe)?;

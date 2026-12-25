@@ -77,7 +77,9 @@ impl Signal {
     pub const fn status(self) -> i32 {
         cfg_select! {
             unix => 128 + self.kind().as_raw_value(),
-            windows => STATUS_CONTROL_C_EXIT.0,
+            windows => match self {
+                Self::Interrupt | Self::Break | Self::Close | Self::Logoff | Self::Shutdown => STATUS_CONTROL_C_EXIT.0,
+            },
         }
     }
 

@@ -96,7 +96,7 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
             shell(command, deadline, grace).await
         }}
         windows => {{
-            let _: (&Path, &Path, Duration) = (directory, home, grace);
+            _ = (directory, home, grace);
             let read = crate::worker::blocking(|| {
                 let (mut token, mut block) = (HANDLE::default(), ptr::null_mut());
                 unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &raw mut token) }?;

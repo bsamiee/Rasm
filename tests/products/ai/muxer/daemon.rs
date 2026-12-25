@@ -114,16 +114,10 @@ impl Daemon {
                 drained.transpose()?;
                 Ok(status)
             });
-            let shutdown = shutdown.map_err(TestError::from).and_then(|status| {
-                cfg_select! {
-                    unix => status.success().then_some(()).ok_or(TestError::Exited(status)),
-                    windows => {
-                        let _ = status;
-                        Ok(())
-                    }
-                }
-            });
-            [outcome.unwrap_or_else(|panicked| panic::resume_unwind(panicked)), shutdown].into_iter().collect::<Validated<Vec<_>, _>>().ok().map(drop).map_err(TestError::from)
+            let shutdown = shutdown.map_err(TestError::from);
+            #[cfg(unix)]
+            let shutdown = shutdown.and_then(|status| status.success().then_some(status).ok_or(TestError::Exited(status)));
+            [outcome.unwrap_or_else(|panicked| panic::resume_unwind(panicked)), shutdown.map(drop)].into_iter().collect::<Validated<Vec<_>, _>>().ok().map(drop).map_err(TestError::from)
         })
         .await
     }

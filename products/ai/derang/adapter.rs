@@ -140,7 +140,7 @@ impl Environment {
 
     async fn program(&self, name: &'static str) -> Result<Utf8PathBuf, DerangError> {
         let path = cfg_select! {
-            windows => self.variables.iter().find_map(|(key, value)| key.eq_ignore_ascii_case(OsStr::new("PATH")).then_some(value)),
+            windows => self.variables.iter().find_map(|(key, value)| key.eq_ignore_ascii_case("PATH").then_some(value)),
             _ => self.variables.get(OsStr::new("PATH")),
         };
         let (search, folder) = (path.cloned(), self.folder.clone());

@@ -15,7 +15,6 @@ use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 #[cfg(windows)]
 use std::sync::Arc;
 
-#[cfg(unix)]
 use futures::future::OptionFuture;
 #[cfg(unix)]
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -84,22 +83,20 @@ impl Drop for Waiting {
 pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
     cfg_select! {
         windows => {{
-            match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) } {
-                Err(error) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => Ok(()),
+            let waiting = match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) } {
+                Err(error) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => Ok(None),
                 Err(error) => Err(error.into()),
                 Ok(handle) => {
                     let process = unsafe { OwnedHandle::from_raw_handle(handle.0) };
                     match unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) } {
-                        WAIT_OBJECT_0 => Ok(()),
-                        WAIT_TIMEOUT => {
-                            let wait = Waiting::register(process)?;
-                            wait.held.1.notified().await;
-                            Ok(())
-                        }
+                        WAIT_OBJECT_0 => Ok(None),
+                        WAIT_TIMEOUT => Waiting::register(process).map(Some),
                         _ => Err(io::Error::last_os_error()),
                     }
                 }
-            }
+            }?;
+            OptionFuture::from(waiting.as_ref().map(|wait| wait.held.1.notified())).await;
+            Ok(())
         }}
         _ => {{
             #[cfg(target_vendor = "apple")]
