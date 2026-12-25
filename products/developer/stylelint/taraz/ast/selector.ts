@@ -132,6 +132,11 @@ class Selector extends NodeText<Rule> {
         return common([...compound.map((part) => Selector.#types(part, scope)), isSubject && Selector.isPseudo(':is', ':not', ':where')(outer) ? Selector.elements(outer, scope) : undefined]);
     }
 
+    static holds(selector: string, element: string): boolean {
+        const isListed = ({ nodes }: selectorParser.Root | selectorParser.Pseudo): boolean => nodes.some(({ nodes: [only, ...rest] }) => rest.length === 0 && ((Selector.isPseudo(element)(only) && only.length === 0) || (Selector.isPseudo(':is', ':where')(only) && isListed(only))));
+        return isListed(parser.astSync(selector));
+    }
+
     // --- [CONTEXT]
 
     get refines(): boolean {

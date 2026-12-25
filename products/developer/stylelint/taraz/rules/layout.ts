@@ -128,7 +128,10 @@ const layout = [
                 directed.flatMap((rule) => {
                     const scope = Nodes.guards(rule).filter(Predicate.not(Nodes.isAt('layer')));
                     const declarations = Nodes.declarations(rule).filter((decl) => TRANSLATIONS.includes(Nodes.property(decl)) || Nodes.isCustom(decl));
-                    return directedFamilies(rule).flatMap((family) => declarations.map((decl) => ({ family, decl, property: Nodes.property(decl), scope })));
+                    return directedFamilies(rule).flatMap((family) => {
+                        const isInherited = Selector.holds(family, ':root') || (sheet.isShadow && Selector.holds(family, ':host'));
+                        return declarations.map((decl) => ({ family, isInherited, decl, property: Nodes.property(decl), scope }));
+                    });
                 }),
                 ({ property }) => property,
             );
@@ -144,7 +147,7 @@ const layout = [
                     const isDirected = (name: string): boolean => {
                         const own = Nodes.winner(declarations.filter((entry) => Nodes.property(entry) === name));
                         const isNumeric = own !== undefined && ['number', 'length-percentage'].some((type) => Value.matches(lexer, type, Value.of(own).nodes));
-                        return overrides.get(name)?.some((entry) => inScope(entry) && (entry.family === canonical ? outranks(entry.decl, own) : !isNumeric && (entry.family === ':root' || (sheet.isShadow && entry.family === ':host')))) === true;
+                        return overrides.get(name)?.some((entry) => inScope(entry) && (entry.family === canonical ? outranks(entry.decl, own) : !isNumeric && entry.isInherited)) === true;
                     };
                     return (isPlaced || isInset ? (translated.get(rule) ?? []) : [])
                         .filter((decl) => overrides.get(Nodes.property(decl))?.some((entry) => entry.decl.root() === sheet.root && entry.family === canonical && outranks(entry.decl, decl) && inScope(entry)) !== true)
