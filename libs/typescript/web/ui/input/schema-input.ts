@@ -96,7 +96,7 @@ const SchemaInput = <Msg>(h: Localized<Msg>, field: SchemaInput<Msg>): View.Inpu
             const current = Option.getOrNull(toInstant(value));
             const zone = timeZone ?? (current !== null && DateTime.isZoned(current) ? current.zone : DateTime.zoneMakeLocal());
             const convert = (send: typeof onCommit) => send && ((instant: DateTime.Utc) => send(parser.parseInstant(instant, zone)));
-            return InputDate(h, { ...frame, timeZone: zone, precision, timeZone, value: current, minimum: Option.getOrUndefined(toInstant(limits.minimum?.value)), maximum: Option.getOrUndefined(toInstant(limits.maximum?.value)), onUpdate: convert(onUpdate), onCommit: convert(onCommit) });
+            return InputDate(h, { ...frame, timeZone: zone, precision, value: current, minimum: Option.getOrUndefined(toInstant(limits.minimum?.value)), maximum: Option.getOrUndefined(toInstant(limits.maximum?.value)), onUpdate: convert(onUpdate), onCommit: convert(onCommit) });
         }),
         Match.tag('Flag', () => InputCheckbox(h, { ...frame, value: Predicate.isBoolean(value) ? value : null, onUpdate, onCommit })),
         Match.tag('File', () => drawFiles([value], false, ([file]) => file)),
