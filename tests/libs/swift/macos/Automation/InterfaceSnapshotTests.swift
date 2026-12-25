@@ -92,6 +92,27 @@ struct InterfaceSnapshotTests {
         expectNoDifference(control?.label, Control.Label(text: "Password", source: nil))
     }
 
+    @Test func namesTheAnsweringButtonsOfAFilePanelAndKeepsTheAccountOutOfItsLocators() throws {
+        let panel = AccessibilityElement(
+            id: 1,
+            values: [
+                .role: .text(value: NSAccessibility.Role.window.rawValue), .modal: .bool(value: true), .title: .text(value: "Open for Jane Doe"),
+                .children: .list(values: [.element(id: 2), .element(id: 3), .element(id: 4)])
+            ], actions: [], window: 100, descriptions: [:], settable: nil, rows: nil)
+        let buttons = [("NewFolder", "New Folder"), ("CancelButton", "Cancel"), ("OKButton", "Open")].enumerated().map { offset, button in
+            AccessibilityElement(
+                id: AccessibilityElement.ID(rawValue: offset + 2),
+                values: [.role: .text(value: NSAccessibility.Role.button.rawValue), .parent: .element(id: 1), .identifier: .text(value: button.0), .title: .text(value: button.1)], actions: [.press],
+                window: 100, descriptions: [:], settable: nil, rows: nil)
+        }
+        let snapshot = AccessibilitySnapshot(elements: [panel] + buttons, roots: [panel.id], windows: [], documents: [], regular: true, focused: nil, truncated: [], bars: [:])
+        let tree = InterfaceTree(snapshot, sequence: 0, account: [("Jane Doe", URL(filePath: "/Users/jane", directoryHint: .isDirectory))], ref: LocatorTable().intern)
+        let container = try #require(tree.containers.first)
+        let label = { (ref: Int?) in container.controls.first { control in control.ref == ref }?.label?.text }
+        expectNoDifference([label(container.default), label(container.cancel)], ["Open", "Cancel"])
+        #expect(try !container.locator.text().contains("jane"))
+    }
+
     @Test func omitsDefaultWireFieldsAndProjectsModalSheetUnderParentWindow() throws {
         let window = AccessibilityElement(
             id: 1, values: [.role: .text(value: NSAccessibility.Role.window.rawValue), .identifier: .text(value: "main"), .children: .list(values: [.element(id: 2)])], actions: [], window: 100,

@@ -16,6 +16,28 @@ public struct Locator: Codable, Hashable, Sendable {
         case occurrence(Int)
     }
 
+    struct PrivateNames: Sendable {
+        static var account: [(name: String, owner: URL)] {
+            let home = URL.homeDirectory
+            return [home.lastPathComponent, NSUserName(), NSFullUserName()].map { name in (name, home) }
+        }
+
+        private let names: [(words: [Substring], owner: URL)]
+
+        init(_ names: [(name: String, owner: URL)]) {
+            self.names = names.map { name, owner in (name.comparableWords, owner) }.filter { name in !name.words.isEmpty }.sorted { first, second in first.words.count > second.words.count }
+        }
+
+        init(documents: some Sequence<URL>, account: [(name: String, owner: URL)]) {
+            self.init(documents.filter(\.isFileURL).map { url in (url.deletingPathExtension().lastPathComponent, url) } + account)
+        }
+
+        func owner(in text: String) -> URL? {
+            let shown = text.comparableWords
+            return names.first { name in shown.contains(name.words) }?.owner
+        }
+    }
+
     struct Step: Codable, Hashable, Sendable {
         @CasePathable enum Key: Codable, Hashable, Sendable {
             case attribute(name: String)
@@ -28,9 +50,9 @@ public struct Locator: Codable, Hashable, Sendable {
 
             static func document(at url: URL) -> Self { .document(type: (UTType(filenameExtension: url.pathExtension, conformingTo: .item) ?? .item).identifier, url: url) }
 
-            static func label(folding text: String, withholding withheld: (String) -> URL? = { _ in nil }) -> Self? {
-                let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).filter { character in !character.isWhitespace }
-                return withheld(text).map(document(at:)) ?? (folded.isEmpty ? nil : Self.label(value: folded))
+            static func label(folding text: String, withholding names: PrivateNames = PrivateNames([])) -> Self? {
+                let folded = text.comparable.filter { character in !character.isWhitespace }
+                return names.owner(in: text).map(document(at:)) ?? (folded.isEmpty ? nil : Self.label(value: folded))
             }
         }
 
@@ -134,4 +156,12 @@ public struct Locator: Codable, Hashable, Sendable {
     func text() throws(AutomationError) -> String { try AutomationError.catching { try json } }
 
     public func encode(to encoder: any Encoder) throws(any Error) { try json.encode(to: encoder) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension String {
+    fileprivate var comparable: String { folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
+
+    fileprivate var comparableWords: [Substring] { comparable.split { character in !character.isLetter && !character.isNumber } }
 }

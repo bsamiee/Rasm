@@ -85,6 +85,8 @@ public struct InterfaceTree: Encodable, Sendable {
         }
     }
 
+    private static let filePanelButtons: [NSAccessibility.Attribute: String] = [.defaultButton: "OKButton", .cancelButton: "CancelButton"]
+
     private enum CodingKeys: CodingKey {
         case sequence
         case elements
@@ -109,7 +111,10 @@ public struct InterfaceTree: Encodable, Sendable {
 }
 
 extension InterfaceTree {
-    init(_ snapshot: AccessibilitySnapshot, sequence: Int, locale: Locale = .autoupdatingCurrent, pointer: Pointer? = nil, windowFrameTolerance: CGFloat = 2, ref intern: (Locator) -> Int) {
+    init(
+        _ snapshot: AccessibilitySnapshot, sequence: Int, locale: Locale = .autoupdatingCurrent, account: [(name: String, owner: URL)] = Locator.PrivateNames.account, pointer: Pointer? = nil,
+        windowFrameTolerance: CGFloat = 2, ref intern: (Locator) -> Int
+    ) {
         let read: [AccessibilityElement.ID: AccessibilityElement] = Dictionary(snapshot.elements.map { element in (element.id, element) }) { first, _ in first }
         let (_, hosts, uncovered) = snapshot.coverage(within: windowFrameTolerance)
         let slot = { (window: CGWindowID, offset: Int) in AccessibilityElement.ID(rawValue: ~((Int(window) << (Int.bitWidth - CGWindowID.bitWidth - 1)) + offset)) }
@@ -143,16 +148,7 @@ extension InterfaceTree {
             regions.flatMap { region in region.members.compactMap { member in member.line.map { line in (member.element.id, line) } } }
         ) { first, _ in first }
         let named = { (element: AccessibilityElement) in element.label(recognized: recognized[element.id]) }
-        let places: [(words: [Substring], url: URL)] = OrderedSet(snapshot.documents + snapshot.elements.compactMap { element in element.text(.document).flatMap(URL.init(string:)) }).flatMap { url in
-            let path = url.path(percentEncoded: false)
-            return [url.lastPathComponent, url.deletingPathExtension().lastPathComponent, path, (path as NSString).abbreviatingWithTildeInPath].map { name in
-                (words: name.split(whereSeparator: \.isWhitespace), url: url)
-            }
-        }.filter { place in !place.words.isEmpty }
-        let withheld = { (text: String) -> URL? in
-            let shown = text.split(whereSeparator: \.isWhitespace)
-            return places.first { place in shown.windows(ofCount: place.words.count).contains { window in window.elementsEqual(place.words) } }?.url
-        }
+        let names = Locator.PrivateNames(documents: OrderedSet(snapshot.documents + snapshot.elements.compactMap { element in element.text(.document).flatMap(URL.init(string:)) }), account: account)
         let traversed: [(id: AccessibilityElement.ID, via: AccessibilityElement.ID?)] = Swift.sequence(
             state: (pending: starts.reversed().map { root in (id: root, via: AccessibilityElement.ID?.none) }, seen: Set<AccessibilityElement.ID>())
         ) { state -> (id: AccessibilityElement.ID, via: AccessibilityElement.ID?)?? in
@@ -189,7 +185,7 @@ extension InterfaceTree {
                 let (unanchored, anchored) = siblings.partitioned { element in snapshot.anchors[element.id] != nil }
                 let reserved = Set(anchored.compactMap { element in snapshot.anchors[element.id]?.locator.steps.last })
                 let identities: [(role: NSAccessibility.Role, keys: [Locator.Step.Key])] = unanchored.map { (element: AccessibilityElement) in
-                    element.identify(by: named(element), reached: snapshot.bars[element.id], withholding: withheld)
+                    element.identify(by: named(element), reached: snapshot.bars[element.id], withholding: names)
                 }
                 return zip(unanchored.map(\.id), Locator.Step.distinguish(identities, reserved: reserved))
             })
@@ -284,7 +280,7 @@ extension InterfaceTree {
                 zip(group, keyed).map { entry, step in
                     let section = step.flatMap { step in counts[step, default: 0] > 1 ? sections[entry.element.id] : nil }
                     return entry.element.identify(
-                        by: section.flatMap { section in entry.label.map { label in Control.Label(text: "\(section) \(label.text)", source: label.source) } } ?? entry.label, withholding: withheld)
+                        by: section.flatMap { section in entry.label.map { label in Control.Label(text: "\(section) \(label.text)", source: label.source) } } ?? entry.label, withholding: names)
                 })
             return zip(group, distinct.map(container.appending)).map { entry, locator in (owner: owner, entry: entry, locator: locator, ref: intern(locator)) }
         }
@@ -307,7 +303,7 @@ extension InterfaceTree {
                 }
             let children = element.elementChildren.compactMap { child in held[child] }
             let opened = children.firstIndex { child in child.role == .menu }.map { (index: Int) -> (ref: Int, element: AccessibilityElement.ID) in
-                let identities = children.map { child in child.identify(by: named(child), withholding: withheld) }
+                let identities = children.map { child in child.identify(by: named(child), withholding: names) }
                 return (ref: intern(locator.appending(Locator.Step.distinguish(identities)[index])), element: children[index].id)
             }
             let offered: [AccessibilityElement] =
@@ -323,7 +319,7 @@ extension InterfaceTree {
             let listed = offered.map { option in (element: option, text: option.optionText(recognized: recognized[option.id])) }
             let optionRefs = Locator.Step.distinguish(
                 listed.map { option in
-                    (role: option.element.role ?? .unknown, keys: option.text.flatMap { text in Locator.Step.Key.label(folding: text, withholding: withheld) }.map { key in [key] } ?? [])
+                    (role: option.element.role ?? .unknown, keys: option.text.flatMap { text in Locator.Step.Key.label(folding: text, withholding: names) }.map { key in [key] } ?? [])
                 }
             ).map { step in intern(locator.appending(step)) }
             let options = zip(listed, optionRefs).compactMap { option, ref in option.text.map { text in Control.Option(label: text, ref: ref, help: option.element.text(.help)) } }
@@ -415,7 +411,11 @@ extension InterfaceTree {
             let window = snapshot.window(of: element, within: windowFrameTolerance) ?? owning
             let row: InstanceState.Window? = window.flatMap { number in rows[number] }
             let modal: Bool = element.flag(.modal) == true || kind == .sheet
-            let button = { (attribute: NSAccessibility.Attribute) -> Int? in element.values[attribute]?.element.flatMap { id in refs[id] } }
+            let button = { (attribute: NSAccessibility.Attribute) -> Int? in
+                (element.values[attribute]?.element ?? Self.filePanelButtons[attribute].flatMap { identifier in inner.first { member in member.text(.identifier) == identifier }?.id }).flatMap { id in
+                    refs[id]
+                }
+            }
             let buttons: [Int] = [NSAccessibility.Attribute.closeButton, .minimizeButton, .zoomButton, .fullScreenButton].compactMap(button)
             return Container(
                 ref: ref, locator: locator, kind: kind,
