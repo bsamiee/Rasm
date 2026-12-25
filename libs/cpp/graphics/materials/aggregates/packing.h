@@ -134,6 +134,7 @@ constexpr constant float particle_blocking = 0.98F;
 constexpr constant float particle_parting = 3.0F;
 constexpr constant float particle_coating = 6.0F;
 constexpr constant float particle_displaced = 1.2F;
+constexpr constant float particle_squeezed = 2.0F;
 constexpr constant float particle_least = 0.01F;
 constexpr constant float particle_slenderest = 0.2F;
 constexpr constant float particle_thinnest = 0.05F;
@@ -330,7 +331,7 @@ static inline auto particle_loads(const material_packing stock) -> float4 {
             const float filled = metal::min(wanted + parted * load * load, particle_crowding);
             return metal::min(safe_div(-metal::log(1.0F - filled * filled), filled), fullest);
         });
-        const float blocked = metal::exp((shell * metal::dot(coarser, across) + particle_displaced * metal::dot(held.displaced, float4(1.0F))) / open);
+        const float blocked = metal::exp(metal::min((shell * metal::dot(coarser, across) + particle_displaced * metal::dot(held.displaced, float4(1.0F))) / open, particle_squeezed));
         return Filled{held.loads + own * crowded * blocked, held.displaced + own * shares[index] * (blocked - 1.0F)};
     }).loads;
 }
@@ -607,7 +608,7 @@ inline auto material_packing::operator()(const Surface_location at, const materi
         const float rounding = 4.0F * seating(body);
         const Dual<3> wall = max(body.film - obstacle(touch), bounds - rounding);
         const Dual<3> meeting = max(1.0F - abs(bounds - wall) * (1.0F / rounding), 0.0F);
-        const Dual<2> edge = along(max(bounds, wall) + meeting * meeting * (0.25F * rounding), cut) + crack;
+        const Dual<2> edge = along(max(bounds, wall) + squared(meeting) * (0.25F * rounding), cut) + crack;
         const float bottom = metal::max(column.depth, metal::dot(cut.point - body.center, normal) + body.height);
         const float floor = lost ? metal::clamp(column.crossing(body, bottom), column.depth, bottom) : seen.first.top;
         const auto surface = [&]() -> Dual<2> {
@@ -620,7 +621,7 @@ inline auto material_packing::operator()(const Surface_location at, const materi
         const Dual<2> top = floor > 0.0F ? surface() : Dual<2>();
         const float fillet = fillets[body.grade];
         const Dual<2> climb = saturate(1.0F - max(edge, 0.0F) * safe_div(1.0F, fillet));
-        const Dual<2> climbed = fillet > 0.0F ? min(climb * climb * (fillet * (1.0F - seen.first.loosened)) - depth, max(-depth, 0.0F)) : -depth;
+        const Dual<2> climbed = fillet > 0.0F ? min(squared(climb) * (fillet * (1.0F - seen.first.loosened)) - depth, max(-depth, 0.0F)) : -depth;
         const Dual<2> groove = crack > 0.0F ? max(min(edge, crack - edge), 0.0F) * 2.0F : Dual<2>();
         const Dual<2> share = coverage(edge) * resolved[body.grade];
         const float3 apart = (unit_draws(pcg(uint3(body.key, 2U, 0U))) - 0.5F) * (body.radius * float(1U << 10U));

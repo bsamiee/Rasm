@@ -30,8 +30,9 @@ typedef struct ROLE(substance, 0.5F) material_asphalt {
 
 inline auto material_asphalt::operator()(const Surface_state held) const -> Surface_state {
     const auto paved = [&](const Surface_state ground) {
-        const Surface_state bound = ground >> mastic;
-        const Surface_state laid = bound >> stones;
+        const Dual<2> rough = mastic.grained(ground.stock);
+        const Surface_state bound = mastic.formed(ground, rough);
+        const Surface_state laid = stones.settled(bound, level_recess(stones.exposure.recess), rough * (mastic.relief * (1.0F - mastic.moisture)));
         const float4 draw = unit_draws(pcg(uint4(laid.element, seed, 1U, 0U)));
         const float traffic = wear * uneven(ground.stock.point, track, brownian, tracking, ground.stock.footprint(), branch(seed, 2U));
         const float amplitude = stones.face.amplitude;

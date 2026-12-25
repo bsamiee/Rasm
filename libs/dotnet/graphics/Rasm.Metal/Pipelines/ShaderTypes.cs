@@ -98,9 +98,10 @@ public static partial class ShaderTypes {
                 double.IsFinite(time) && float.IsNormal(scaleX) && float.IsNormal(scaleY)
                 && float.IsFinite(source.DriftX) && float.IsFinite(source.DriftY) && float.IsFinite(source.Evolution)
                 && float.IsFinite(driftX) && float.IsFinite(driftY) && float.IsFinite(evolution)
+                && source.Stages is >= 0 and <= (int)metal_noise_limit.stages
                 && (fourthCoordinate is 0f || (basis.dimensions == NoiseDimensions.Four.Key && float.IsFinite(fourthCoordinate))),
                 ImagingReason.Range, (time, scaleX, scaleY, source.DriftX, source.DriftY, source.Evolution, fourthCoordinate))
-            .Map(_ => basis with { scale_x = scaleX, scale_y = scaleY, drift_x = driftX, drift_y = driftY, evolution = evolution });
+            .Map(_ => basis with { scale_x = scaleX, scale_y = scaleY, drift_x = driftX, drift_y = driftY, evolution = evolution, stages = (uint)source.Stages });
 
         static float Turns(float rate, double elapsed, double period) {
             double travel = rate * elapsed;
@@ -151,6 +152,13 @@ public static partial class ShaderTypes {
                     type = wave.Noise.WaveType.Code,
                     profile = wave.Noise.Profile.Code, phase = (float)wave.Noise.Phase.Radians, detail_scale = wave.Noise.DetailScale,
                 },
+            },
+            NoiseBasis.Shard shard => new metal_noise_source_parameters {
+                basis = metal_noise_basis_code.shard,
+                octaves = shard.Noise.Octaves.Parameters(),
+                distortion = shard.Noise.Distortion,
+                dimensions = shard.Noise.Dimensions.Key,
+                shard = new() { sharpness = shard.Noise.Sharpness, count = (uint)shard.Noise.Count },
             },
             NoiseBasis.White white => new metal_noise_source_parameters { basis = metal_noise_basis_code.white, dimensions = white.Dimensions.Key },
         }) with { scale_x = 1f, scale_y = 1f };

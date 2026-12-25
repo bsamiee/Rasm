@@ -149,7 +149,7 @@ struct Cloth_sample {
             1.0F,
             metal::sqrt(metal::sqrt(metal::saturate(total))),
             safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total)),
-            mean.ior,
+            cover > 0.0F ? mean.ior : beneath.ior,
             metal::saturate(cover),
             float(mean.passing > 0.0F),
             float4(body, mean.passing));

@@ -2,12 +2,56 @@
     "material_litter": {
         "autumn_leaves": {
             "kinds": [
-                {"body": {"color": [0.66, 0.42, 0.018], "roughness": 0.55, "ior": 1.45}, "share": 1.0},
-                {"body": {"color": [0.24, 0.33, 0.022], "roughness": 0.5, "ior": 1.45}, "share": 1.0},
-                {"body": {"color": [0.36, 0.15, 0.014], "roughness": 0.65, "ior": 1.45}, "share": 1.0},
-                {"body": {"color": [0.1, 0.045, 0.018], "roughness": 0.75, "ior": 1.45}, "share": 1.0}
+                {
+                    "body": {
+                        "color": [
+                            0.66,
+                            0.42,
+                            0.018
+                        ],
+                        "roughness": 0.55,
+                        "ior": 1.45
+                    },
+                    "share": 0.58
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.24,
+                            0.33,
+                            0.022
+                        ],
+                        "roughness": 0.5,
+                        "ior": 1.45
+                    },
+                    "share": 0.2
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.36,
+                            0.15,
+                            0.014
+                        ],
+                        "roughness": 0.65,
+                        "ior": 1.45
+                    },
+                    "share": 0.15
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.1,
+                            0.045,
+                            0.018
+                        ],
+                        "roughness": 0.75,
+                        "ior": 1.45
+                    },
+                    "share": 0.07
+                }
             ],
-            "share": 4.5,
+            "share": 5.5,
             "length": 0.075,
             "least": 0.45,
             "width": 0.6,
@@ -30,9 +74,42 @@
         },
         "dry_leaves": {
             "kinds": [
-                {"body": {"color": [0.3, 0.15, 0.075], "roughness": 0.75, "ior": 1.45}, "share": 0.14},
-                {"body": {"color": [0.42, 0.28, 0.17], "roughness": 0.78, "ior": 1.45}, "share": 0.14},
-                {"body": {"color": [0.13, 0.06, 0.03], "roughness": 0.8, "ior": 1.45}, "share": 0.14}
+                {
+                    "body": {
+                        "color": [
+                            0.3,
+                            0.15,
+                            0.075
+                        ],
+                        "roughness": 0.75,
+                        "ior": 1.45
+                    },
+                    "share": 0.5
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.42,
+                            0.28,
+                            0.17
+                        ],
+                        "roughness": 0.78,
+                        "ior": 1.45
+                    },
+                    "share": 0.35
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.13,
+                            0.06,
+                            0.03
+                        ],
+                        "roughness": 0.8,
+                        "ior": 1.45
+                    },
+                    "share": 0.15
+                }
             ],
             "share": 0.14,
             "length": 0.05,
@@ -59,9 +136,42 @@
         },
         "seedlings": {
             "kinds": [
-                {"body": {"color": [0.15, 0.3, 0.025], "roughness": 0.45, "ior": 1.45}, "share": 0.4},
-                {"body": {"color": [0.055, 0.16, 0.03], "roughness": 0.45, "ior": 1.45}, "share": 0.4},
-                {"body": {"color": [0.4, 0.4, 0.06], "roughness": 0.55, "ior": 1.45}, "share": 0.4}
+                {
+                    "body": {
+                        "color": [
+                            0.15,
+                            0.3,
+                            0.025
+                        ],
+                        "roughness": 0.45,
+                        "ior": 1.45
+                    },
+                    "share": 0.6
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.055,
+                            0.16,
+                            0.03
+                        ],
+                        "roughness": 0.45,
+                        "ior": 1.45
+                    },
+                    "share": 0.3
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.4,
+                            0.4,
+                            0.06
+                        ],
+                        "roughness": 0.55,
+                        "ior": 1.45
+                    },
+                    "share": 0.1
+                }
             ],
             "share": 0.4,
             "length": 0.012,
@@ -88,9 +198,42 @@
         },
         "twigs": {
             "kinds": [
-                {"body": {"color": [0.3, 0.215, 0.14], "roughness": 0.85, "ior": 1.5}, "share": 0.05},
-                {"body": {"color": [0.15, 0.1, 0.07], "roughness": 0.9, "ior": 1.5}, "share": 0.05},
-                {"body": {"color": [0.42, 0.36, 0.28], "roughness": 0.85, "ior": 1.5}, "share": 0.05}
+                {
+                    "body": {
+                        "color": [
+                            0.3,
+                            0.215,
+                            0.14
+                        ],
+                        "roughness": 0.85,
+                        "ior": 1.5
+                    },
+                    "share": 0.5
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.15,
+                            0.1,
+                            0.07
+                        ],
+                        "roughness": 0.9,
+                        "ior": 1.5
+                    },
+                    "share": 0.35
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.42,
+                            0.36,
+                            0.28
+                        ],
+                        "roughness": 0.85,
+                        "ior": 1.5
+                    },
+                    "share": 0.15
+                }
             ],
             "share": 0.05,
             "length": 0.22,
@@ -112,9 +255,42 @@
         },
         "needles": {
             "kinds": [
-                {"body": {"color": [0.27, 0.135, 0.055], "roughness": 0.6, "ior": 1.45}, "share": 0.6},
-                {"body": {"color": [0.42, 0.29, 0.15], "roughness": 0.65, "ior": 1.45}, "share": 0.25},
-                {"body": {"color": [0.11, 0.05, 0.025], "roughness": 0.7, "ior": 1.45}, "share": 0.15}
+                {
+                    "body": {
+                        "color": [
+                            0.27,
+                            0.135,
+                            0.055
+                        ],
+                        "roughness": 0.6,
+                        "ior": 1.45
+                    },
+                    "share": 0.6
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.42,
+                            0.29,
+                            0.15
+                        ],
+                        "roughness": 0.65,
+                        "ior": 1.45
+                    },
+                    "share": 0.25
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.11,
+                            0.05,
+                            0.025
+                        ],
+                        "roughness": 0.7,
+                        "ior": 1.45
+                    },
+                    "share": 0.15
+                }
             ],
             "share": 0.45,
             "length": 0.06,
@@ -136,8 +312,30 @@
         },
         "straw": {
             "kinds": [
-                {"body": {"color": [0.5, 0.36, 0.17], "roughness": 0.6, "ior": 1.45}, "share": 0.2},
-                {"body": {"color": [0.26, 0.16, 0.075], "roughness": 0.7, "ior": 1.45}, "share": 0.2}
+                {
+                    "body": {
+                        "color": [
+                            0.5,
+                            0.36,
+                            0.17
+                        ],
+                        "roughness": 0.6,
+                        "ior": 1.45
+                    },
+                    "share": 0.65
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.26,
+                            0.16,
+                            0.075
+                        ],
+                        "roughness": 0.7,
+                        "ior": 1.45
+                    },
+                    "share": 0.35
+                }
             ],
             "share": 0.2,
             "length": 0.09,
@@ -161,14 +359,47 @@
         },
         "grass": {
             "kinds": [
-                {"body": {"color": [0.11, 0.2, 0.028], "roughness": 0.45, "ior": 1.45}, "share": 1.0},
-                {"body": {"color": [0.055, 0.12, 0.022], "roughness": 0.45, "ior": 1.45}, "share": 1.0},
-                {"body": {"color": [0.3, 0.29, 0.07], "roughness": 0.55, "ior": 1.45}, "share": 1.0}
+                {
+                    "body": {
+                        "color": [
+                            0.11,
+                            0.2,
+                            0.028
+                        ],
+                        "roughness": 0.45,
+                        "ior": 1.45
+                    },
+                    "share": 0.55
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.055,
+                            0.12,
+                            0.022
+                        ],
+                        "roughness": 0.45,
+                        "ior": 1.45
+                    },
+                    "share": 0.3
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.3,
+                            0.29,
+                            0.07
+                        ],
+                        "roughness": 0.55,
+                        "ior": 1.45
+                    },
+                    "share": 0.15
+                }
             ],
-            "share": 3.0,
+            "share": 7.0,
             "length": 0.04,
             "least": 0.4,
-            "width": 0.08,
+            "width": 0.1,
             "widest": 0.25,
             "slimness": 0.45,
             "bow": 0.7,
@@ -178,7 +409,7 @@
             "draping": 0.3,
             "blades": 16,
             "disorder": 3.1416,
-            "clumping": 0.8,
+            "clumping": 0.0,
             "clump": 0.12,
             "variety": 0.25,
             "turning": 0.25,
@@ -189,11 +420,44 @@
         },
         "moss_shoots": {
             "kinds": [
-                {"body": {"color": [0.11, 0.18, 0.02], "roughness": 0.7, "ior": 1.45}, "share": 0.55},
-                {"body": {"color": [0.045, 0.085, 0.012], "roughness": 0.75, "ior": 1.45}, "share": 0.3},
-                {"body": {"color": [0.24, 0.25, 0.04], "roughness": 0.75, "ior": 1.45}, "share": 0.15}
+                {
+                    "body": {
+                        "color": [
+                            0.11,
+                            0.18,
+                            0.02
+                        ],
+                        "roughness": 0.7,
+                        "ior": 1.45
+                    },
+                    "share": 0.55
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.045,
+                            0.085,
+                            0.012
+                        ],
+                        "roughness": 0.75,
+                        "ior": 1.45
+                    },
+                    "share": 0.3
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.24,
+                            0.25,
+                            0.04
+                        ],
+                        "roughness": 0.75,
+                        "ior": 1.45
+                    },
+                    "share": 0.15
+                }
             ],
-            "share": 3.0,
+            "share": 4.0,
             "length": 0.0045,
             "least": 0.5,
             "width": 0.2,
@@ -215,10 +479,32 @@
         },
         "reindeer_lichen": {
             "kinds": [
-                {"body": {"color": [0.36, 0.38, 0.29], "roughness": 0.9, "ior": 1.45}, "share": 1.0},
-                {"body": {"color": [0.24, 0.255, 0.18], "roughness": 0.92, "ior": 1.45}, "share": 1.0}
+                {
+                    "body": {
+                        "color": [
+                            0.36,
+                            0.38,
+                            0.29
+                        ],
+                        "roughness": 0.9,
+                        "ior": 1.45
+                    },
+                    "share": 0.7
+                },
+                {
+                    "body": {
+                        "color": [
+                            0.24,
+                            0.255,
+                            0.18
+                        ],
+                        "roughness": 0.92,
+                        "ior": 1.45
+                    },
+                    "share": 0.3
+                }
             ],
-            "share": 3.0,
+            "share": 4.0,
             "length": 0.011,
             "least": 0.4,
             "width": 0.09,
@@ -237,6 +523,13 @@
             "turning": 0.15,
             "mottle": 0.004,
             "seed": 9
+        },
+        "sparse_grass": {
+            "base": "grass",
+            "share": 1.2,
+            "clumping": 1.4,
+            "clump": 0.25,
+            "seed": 10
         }
     }
 }

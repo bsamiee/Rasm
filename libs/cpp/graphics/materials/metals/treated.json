@@ -49,7 +49,7 @@
                 "haze_spread": 0.3,
                 "ior": 1.55
             },
-            "strokes": {"stipple": [0.004, 0.004], "relief": 4e-06, "smoothness": 0.8, "seed": 84},
+            "strokes": {"stipple": [0.004, 0.004], "relief": 4e-06, "persistence": 0.574, "seed": 84},
             "seed": 84
         },
         "ground_enamel": {
@@ -260,6 +260,7 @@
     },
     "material_glow": {
         "forging": {"temperature": 1330.0, "ambient": 700.0, "origin": 0.12, "reach": 0.18, "chill": 170.0, "unevenness": 0.05, "patch": 0.05, "seed": 91},
+        "pouring": {"temperature": 1830.0, "ambient": 1200.0, "chill": 380.0, "unevenness": 0.04, "patch": 0.03, "seed": 93},
         "cherry": {"temperature": 1050.0, "ambient": 293.0, "origin": 0.1, "reach": 0.25, "chill": 60.0, "unevenness": 0.04, "patch": 0.08, "seed": 92}
     },
     "material_treated_metal": {

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../../shading/substances.h"
 #include "../stage.h"
 #include "../../shading/primitives.h"
 
@@ -49,7 +48,7 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
     const auto seated = [&](const Seated before, const Strewn<2> bead) {
         const bool torn = bead.draw.y < lost;
         const Dual<2> distance = length(bead.local);
-        const Dual<2> ball = sqrt(max(1.0F - distance * distance, 0.0F));
+        const Dual<2> ball = sqrt(max(1.0F - squared(distance), 0.0F));
         const Dual<2> cover = coverage((distance - metal::sqrt(torn ? hole : disc)) * bead.radius);
         const Dual<2> rise = (torn ? -ball - draft : ball - draft) * cover * bead.radius;
         return Seated{metal::abs(rise.value) > metal::abs(before.rise.value) ? rise : before.rise, metal::max(before.cover, torn ? 0.0F : cover.value), before.seen};

@@ -7,8 +7,6 @@
 #include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../weathering/fronts.h"
-#include "finishes.h"
-#include "treated.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

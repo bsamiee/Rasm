@@ -110,10 +110,10 @@ typedef struct Lens_ghosts {
 
 static_assert(sizeof(Anchor_parameters) == 180U && alignof(Anchor_parameters) == 4U);
 static_assert(sizeof(Flare_ramp) == 12U && sizeof(Flare_spectra) == 60U && alignof(Flare_spectra) == 4U);
-static_assert(sizeof(Flare_layer) == 656U && alignof(Flare_layer) == 8U);
+static_assert(sizeof(Flare_layer) == 680U && alignof(Flare_layer) == 8U);
 static_assert(sizeof(Flare_occlusion) == 184U && sizeof(Ray_occlusion) == 180U && sizeof(Ray_march) == 216U && sizeof(Lens_ghosts) == 964U);
 static_assert(__builtin_offsetof(Anchor_parameters, target) == 152U && __builtin_offsetof(Anchor_parameters, projected) == 176U);
-static_assert(__builtin_offsetof(Flare_layer, lens) == 8U && __builtin_offsetof(Flare_layer, spectra) == 488U && __builtin_offsetof(Flare_layer, hotspot_gain) == 548U);
+static_assert(__builtin_offsetof(Flare_layer, lens) == 8U && __builtin_offsetof(Flare_layer, spectra) == 512U && __builtin_offsetof(Flare_layer, hotspot_gain) == 572U);
 static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof(Ray_march, gain) == 200U && __builtin_offsetof(Ray_march, density) == 212U);
 
 // --- [LENSES]

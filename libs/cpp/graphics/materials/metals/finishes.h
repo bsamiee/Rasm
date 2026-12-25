@@ -74,6 +74,9 @@ typedef struct ROLE(finish, 0.1F) material_finish {
     float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe between the roughness and 1");
     float etch PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grain relief the finish leaves open, 0 smearing the grains under");
     uint32_t seed MEANING("Draw of the workpiece");
+#ifdef __METAL_VERSION__
+    auto swell(const struct Surface_location at) const -> Dual<2>;
+#endif
     STAGE
 } material_finish;
 
@@ -243,13 +246,17 @@ static inline auto abraded(const material_abrasion abrasion, const Tool_path pat
     });
 }
 
+inline auto material_finish::swell(const Surface_location at) const -> Dual<2> {
+    const Strand_guide straight = straight_guide(at, lay.angle);
+    return fold(Steps<material_undulation_count>(), Dual<2>(0.0F), [&](const uint index, const Dual<2> sum) { return sum + undulating(straight, undulations[index], branch(seed, 1U + index)); });
+}
+
 inline auto material_finish::operator()(const Surface_state held) const -> Surface_state {
     constexpr float patch_stretch = 3.0F;
     const Surface_location at = held.stock;
     const Strand_guide straight = straight_guide(at, lay.angle);
     const Tool_path path = tool_path(lay, at, branch(seed, 0U));
-    const Dual<2> waves = fold(Steps<material_undulation_count>(), path.level, [&](const uint index, const Dual<2> sum) { return sum + undulating(straight, undulations[index], branch(seed, 1U + index)); });
-    const Tooled_relief dents = fold(Steps<material_blow_causes>(), Tooled_relief{waves, float3(0.0F)}, [&](const uint index, const Tooled_relief sum) { return sum + struck(blows[index], at, branch(seed, 8U + index)); });
+    const Tooled_relief dents = fold(Steps<material_blow_causes>(), Tooled_relief{path.level + swell(at), float3(0.0F)}, [&](const uint index, const Tooled_relief sum) { return sum + struck(blows[index], at, branch(seed, 8U + index)); });
     const Tooled_relief relief = (cut.feed > 0.0F ? dents + cut_by(cut, path.guide, path.key) : dents) + abraded(abrasion, path);
 
     auto surface = held.surface;

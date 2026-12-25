@@ -16,6 +16,8 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
     material_exposure exposure MEANING("How far the floor is ground and what falls out");
     material_packing air MEANING("Bubbles the grout missed");
     material_constituent binder MEANING("Cement or resin around the chips");
+    packed_float3 alternate COLOR("Color of the binder in every other kind of panel its pattern holds, linear Rec.709");
+    float alternation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the binder of those panels departs toward that color, 0 where all are poured alike");
     float mottling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of the binder's tone") USUAL(0.0F, 0.2F);
     float mottle PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between darker and lighter binder");
     float wear PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth the binder is worn below the chips") USUAL(0.0F, 0.0001F);
@@ -44,10 +46,11 @@ inline auto material_terrazzo::operator()(const Surface_state held) const -> Sur
         const float3 across = metal::cross(at.dx, at.dy);
         const float3 outward = (metal::cross(at.dy, across) * ground.edge.slope.x + metal::cross(across, at.dx) * ground.edge.slope.y) / metal::length_squared(across);
         const auto wall = [&](const float3) { return Dual<3>(-ground.edge.value, -outward); };
-        const float cloud = mottling > 0.0F ? ruggedness(at, mottle, persistence, chips.packing.seed).value : 0.0F;
+        const Dual<2> cloud = mottling * mottle > 0.0F ? ruggedness(at, mottle, persistence, chips.packing.seed) : Dual<2>();
+        const float3 poured_color = metal::mix(float3(binder.color), float3(alternate), alternation * float(ground.part % 2U));
         const Packed pin = air.pores(at);
         const float open = pin.taken();
-        const auto mixed = retoned(surfaced(binder), lognormal(mottling, cloud));
+        const auto mixed = retoned(recolored(surfaced(binder), poured_color), uneven(cloud)(mottling));
         const auto paste = with<&metal_surface_properties::roughness>(mixed, metal::mix(mixed.roughness, 1.0F, open));
         const Surface_state cast = ground.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(polished(paste), 0U, open).raised(pin.relief);
         return chips(cast, at, exposure, level_recess(exposure.recess + wear), wall, polished);

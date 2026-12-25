@@ -75,6 +75,7 @@ module ImagingLayout {
     header "media/panels.h"
     header "media/tubes.h"
     header "media/emulsions.h"
+    header "media/film_burn.h"
     header "media/film_damage.h"
     header "media/film_stocks.h"
     header "media/glitch.h"

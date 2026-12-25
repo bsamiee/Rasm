@@ -17,7 +17,7 @@
                 "grading": {"contrast": 0.4, "coherence": 0.3},
                 "matrix": {"base": "calcite", "color": [0.85, 0.848, 0.835]},
                 "impurity": {"base": "clouded_calcite", "color": [0.2, 0.21, 0.23]},
-                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.03, "polish": 0.05},
+                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1},
                 "share": 0.07,
                 "clouding": 0.6,
                 "cloud": 0.25,
@@ -46,10 +46,11 @@
             ],
             "veins": [
                 {
+                    "name": "smoke",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.2, 0.21, 0.23]},
-                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.21, 0.23]},
+                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.21, 0.23], "roughness": 0.14},
                             "alteration": [0.5, 0.525, 0.575],
                             "alteration_strength": 0.6,
                             "opacity": 0.2,
@@ -84,10 +85,11 @@
                     "carried": 1
                 },
                 {
+                    "name": "threads",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.3, 0.31, 0.34]},
-                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.21, 0.23]},
+                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.21, 0.23], "roughness": 0.14},
                             "alteration": [0.55, 0.575, 0.62],
                             "alteration_strength": 0.65,
                             "opacity": 0.55,
@@ -124,10 +126,11 @@
                     "carried": 1
                 },
                 {
+                    "name": "late_threads",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.42, 0.43, 0.45]},
-                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.21, 0.23]},
+                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.21, 0.23], "roughness": 0.14},
                             "alteration": [0.75, 0.76, 0.79],
                             "alteration_strength": 0.5,
                             "opacity": 0.5,
@@ -159,6 +162,7 @@
                     }
                 },
                 {
+                    "name": "healed",
                     "fractures": {
                         "filling": {
                             "body": {"color": [0.8, 0.8, 0.78], "free_path": [0.00046, 0.00038, 0.00033], "scattering": 1.0, "roughness": 0.14, "ior": 1.6},
@@ -204,7 +208,7 @@
                 "grading": {"contrast": 0.4, "coherence": 0.3},
                 "matrix": {"base": "calcite", "color": [0.93, 0.935, 0.93]},
                 "impurity": {"base": "clouded_calcite", "color": [0.4, 0.44, 0.46]},
-                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.03, "polish": 0.05},
+                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1},
                 "share": 0.018,
                 "clouding": 1.1,
                 "cloud": 0.8,
@@ -233,10 +237,11 @@
             ],
             "veins": [
                 {
+                    "name": "strokes",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.45, 0.5, 0.52]},
-                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.24, 0.25]},
+                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.24, 0.25], "roughness": 0.14},
                             "alteration": [0.85, 0.88, 0.9],
                             "alteration_strength": 0.6,
                             "opacity": 0.5,
@@ -273,10 +278,11 @@
                     "carried": 1
                 },
                 {
+                    "name": "hooks",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.42, 0.48, 0.5]},
-                            "margin": {"base": "clouded_calcite", "color": [0.16, 0.2, 0.21]},
+                            "margin": {"base": "clouded_calcite", "color": [0.16, 0.2, 0.21], "roughness": 0.14},
                             "opacity": 0.6,
                             "band": 0.001,
                             "banding": 0.4,
@@ -307,11 +313,12 @@
                     "carried": 1
                 },
                 {
+                    "name": "river",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.27, 0.33, 0.35]},
                             "core": {"base": "clouded_calcite", "color": [0.42, 0.49, 0.5]},
-                            "margin": {"base": "dense", "color": [0.03, 0.045, 0.05]},
+                            "margin": {"base": "dense", "color": [0.03, 0.045, 0.05], "roughness": 0.14},
                             "alteration": [0.8, 0.84, 0.86],
                             "alteration_strength": 0.6,
                             "opacity": 0.95,
@@ -350,9 +357,10 @@
                         "taper": 0.5,
                         "seed": 9
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.08}
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14}
                 },
                 {
+                    "name": "healed",
                     "fractures": {
                         "filling": {
                             "body": {"color": [0.8, 0.8, 0.78], "free_path": [0.00046, 0.00038, 0.00033], "scattering": 1.0, "roughness": 0.14, "ior": 1.6},
@@ -398,7 +406,7 @@
                 "grading": {"contrast": 0.7, "coherence": 0.3},
                 "matrix": {"base": "calcite", "color": [0.86, 0.855, 0.81]},
                 "impurity": {"base": "clouded_calcite", "color": [0.62, 0.5, 0.31]},
-                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.03, "polish": 0.05},
+                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1},
                 "share": 0.13,
                 "clouding": 1.0,
                 "cloud": 0.5,
@@ -428,11 +436,12 @@
             ],
             "veins": [
                 {
+                    "name": "sheets",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.55, 0.45, 0.3]},
                             "core": {"base": "clouded_calcite", "color": [0.76, 0.66, 0.47]},
-                            "margin": {"base": "dense", "color": [0.09, 0.065, 0.045]},
+                            "margin": {"base": "dense", "color": [0.09, 0.065, 0.045], "roughness": 0.14},
                             "alteration": [0.9, 0.85, 0.76],
                             "alteration_strength": 0.5,
                             "opacity": 0.92,
@@ -472,15 +481,16 @@
                         "taper": 0.5,
                         "seed": 5
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.08},
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14},
                     "carried": 1
                 },
                 {
+                    "name": "gray_sheets",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.46, 0.47, 0.42]},
                             "core": {"base": "clouded_calcite", "color": [0.62, 0.62, 0.57]},
-                            "margin": {"base": "dense", "color": [0.07, 0.06, 0.05]},
+                            "margin": {"base": "dense", "color": [0.07, 0.06, 0.05], "roughness": 0.14},
                             "opacity": 0.75,
                             "core_share": 0.4,
                             "band": 0.002,
@@ -519,6 +529,7 @@
                     "carried": 1
                 },
                 {
+                    "name": "healed",
                     "fractures": {
                         "filling": {
                             "body": {"color": [0.8, 0.8, 0.78], "free_path": [0.00046, 0.00038, 0.00033], "scattering": 1.0, "roughness": 0.14, "ior": 1.6},
@@ -564,7 +575,7 @@
                 "grading": {"contrast": 0.4, "coherence": 0.3},
                 "matrix": {"base": "calcite", "color": [0.84, 0.835, 0.83]},
                 "impurity": {"base": "clouded_calcite", "color": [0.6, 0.45, 0.47]},
-                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.03, "polish": 0.05},
+                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1},
                 "share": 0.025,
                 "clouding": 0.8,
                 "cloud": 0.6,
@@ -599,7 +610,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.42, 0.13, 0.17]},
                             "core": {"base": "clouded_calcite", "color": [0.78, 0.58, 0.6]},
-                            "margin": {"base": "dense", "color": [0.13, 0.02, 0.035]},
+                            "margin": {"base": "dense", "color": [0.13, 0.02, 0.035], "roughness": 0.14},
                             "alteration": [0.85, 0.55, 0.58],
                             "alteration_strength": 0.6,
                             "opacity": 0.85,
@@ -643,7 +654,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.4, 0.385, 0.4]},
                             "core": {"base": "clouded_calcite", "color": [0.6, 0.59, 0.6]},
-                            "margin": {"base": "dense", "color": [0.035, 0.02, 0.025]},
+                            "margin": {"base": "dense", "color": [0.035, 0.02, 0.025], "roughness": 0.14},
                             "alteration": [0.82, 0.72, 0.75],
                             "alteration_strength": 0.5,
                             "opacity": 0.95,
@@ -683,7 +694,7 @@
                         "taper": 0.5,
                         "seed": 5
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.08},
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14},
                     "carried": 1
                 }
             ],
@@ -706,7 +717,7 @@
                 "grading": {"contrast": 0.3, "coherence": 0.3},
                 "matrix": {"base": "calcite", "color": [0.87, 0.86, 0.81]},
                 "impurity": {"base": "clouded_calcite", "color": [0.55, 0.5, 0.4]},
-                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.03, "polish": 0.05},
+                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1},
                 "share": 0.02,
                 "clouding": 0.6,
                 "cloud": 0.4,
@@ -722,7 +733,7 @@
                     "fractures": {
                         "filling": {
                             "body": {"base": "dense", "color": [0.09, 0.1, 0.105]},
-                            "margin": {"base": "dense", "color": [0.06, 0.065, 0.07]},
+                            "margin": {"base": "dense", "color": [0.06, 0.065, 0.07], "roughness": 0.14},
                             "opacity": 0.92,
                             "band": 0.002,
                             "banding": 0.5,
@@ -759,7 +770,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.36, 0.36, 0.3]},
                             "core": {"base": "clouded_calcite", "color": [0.6, 0.58, 0.5]},
-                            "margin": {"base": "dense", "color": [0.06, 0.065, 0.07]},
+                            "margin": {"base": "dense", "color": [0.06, 0.065, 0.07], "roughness": 0.14},
                             "opacity": 0.9,
                             "core_share": 0.4,
                             "band": 0.003,
@@ -794,7 +805,7 @@
                         "taper": 0.5,
                         "seed": 5
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.08},
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14},
                     "carried": 1
                 }
             ],
@@ -817,7 +828,7 @@
                 "grading": {"contrast": 1.1, "coherence": 0.3},
                 "matrix": {"base": "clouded_calcite", "color": [0.27, 0.275, 0.295]},
                 "impurity": {"base": "dense", "color": [0.04, 0.041, 0.045]},
-                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.03, "polish": 0.05},
+                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1},
                 "share": 0.55,
                 "clouding": 1.1,
                 "cloud": 0.6,
@@ -828,11 +839,12 @@
             },
             "veins": [
                 {
+                    "name": "pale_sheets",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.42, 0.43, 0.46]},
                             "core": {"base": "clouded_calcite", "color": [0.55, 0.56, 0.59]},
-                            "margin": {"base": "dense", "color": [0.05, 0.05, 0.055]},
+                            "margin": {"base": "dense", "color": [0.05, 0.05, 0.055], "roughness": 0.14},
                             "opacity": 0.8,
                             "core_share": 0.5,
                             "band": 0.004,
@@ -867,15 +879,16 @@
                         "taper": 0.5,
                         "seed": 6
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.08},
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14},
                     "carried": 1
                 },
                 {
+                    "name": "dark_sheets",
                     "fractures": {
                         "filling": {
                             "body": {"base": "dense", "color": [0.035, 0.036, 0.04]},
                             "core": {"base": "dense", "color": [0.07, 0.071, 0.077]},
-                            "margin": {"base": "dense", "color": [0.02, 0.02, 0.023]},
+                            "margin": {"base": "dense", "color": [0.02, 0.02, 0.023], "roughness": 0.14},
                             "opacity": 0.9,
                             "core_share": 0.4,
                             "band": 0.003,
@@ -913,10 +926,11 @@
                     "carried": 1
                 },
                 {
+                    "name": "rising_hairlines",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.5, 0.51, 0.53]},
-                            "margin": {"base": "clouded_calcite", "color": [0.3, 0.3, 0.32]},
+                            "margin": {"base": "clouded_calcite", "color": [0.3, 0.3, 0.32], "roughness": 0.14},
                             "opacity": 0.75,
                             "batter": 0.6,
                             "bead": 0.012,
@@ -946,10 +960,11 @@
                     }
                 },
                 {
+                    "name": "steep_hairlines",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.55, 0.56, 0.58]},
-                            "margin": {"base": "clouded_calcite", "color": [0.3, 0.3, 0.32]},
+                            "margin": {"base": "clouded_calcite", "color": [0.3, 0.3, 0.32], "roughness": 0.14},
                             "opacity": 0.75,
                             "batter": 0.6,
                             "bead": 0.012,
@@ -992,7 +1007,7 @@
                 "grading": {"contrast": 0.6, "coherence": 0.3},
                 "matrix": {"base": "calcite", "color": [0.86, 0.82, 0.78]},
                 "impurity": {"base": "clouded_calcite", "color": [0.78, 0.48, 0.22]},
-                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.03, "polish": 0.05},
+                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1},
                 "share": 0.5,
                 "clouding": 1.4,
                 "cloud": 0.12,
@@ -1003,6 +1018,7 @@
             },
             "flecks": [
                 {
+                    "name": "specks",
                     "body": {"base": "dense", "color": [0.05, 0.04, 0.06]},
                     "share": 0.004,
                     "size": 0.004,
@@ -1020,10 +1036,11 @@
             ],
             "veins": [
                 {
+                    "name": "pale_creases",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.88, 0.85, 0.82]},
-                            "margin": {"base": "clouded_calcite", "color": [0.7, 0.6, 0.52]},
+                            "margin": {"base": "clouded_calcite", "color": [0.7, 0.6, 0.52], "roughness": 0.14},
                             "opacity": 0.7,
                             "batter": 1.0,
                             "feathering": 0.6,
@@ -1052,10 +1069,11 @@
                     }
                 },
                 {
+                    "name": "dark_seams",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.13, 0.1, 0.14]},
-                            "margin": {"base": "dense", "color": [0.045, 0.035, 0.055]},
+                            "margin": {"base": "dense", "color": [0.045, 0.035, 0.055], "roughness": 0.14},
                             "alteration": [0.52, 0.42, 0.52],
                             "alteration_strength": 0.65,
                             "opacity": 0.85,
@@ -1091,10 +1109,11 @@
                     }
                 },
                 {
+                    "name": "violet_hairlines",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.35, 0.2, 0.28]},
-                            "margin": {"base": "dense", "color": [0.1, 0.06, 0.1]},
+                            "margin": {"base": "dense", "color": [0.1, 0.06, 0.1], "roughness": 0.14},
                             "opacity": 0.7,
                             "batter": 0.9,
                             "bead": 0.01,
@@ -1143,7 +1162,7 @@
                 "grading": {"contrast": 0.6, "coherence": 0.3},
                 "matrix": {"base": "calcite", "color": [0.52, 0.52, 0.44]},
                 "impurity": {"base": "clouded_calcite", "color": [0.14, 0.145, 0.125]},
-                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.03, "polish": 0.05},
+                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1},
                 "share": 0.22,
                 "clouding": 0.9,
                 "cloud": 0.12,
@@ -1155,10 +1174,11 @@
             },
             "veins": [
                 {
+                    "name": "lamellae",
                     "fractures": {
                         "filling": {
                             "body": {"base": "dense", "color": [0.06, 0.063, 0.055]},
-                            "margin": {"base": "dense", "color": [0.04, 0.042, 0.037]},
+                            "margin": {"base": "dense", "color": [0.04, 0.042, 0.037], "roughness": 0.14},
                             "alteration": [0.62, 0.63, 0.6],
                             "alteration_strength": 0.5,
                             "opacity": 0.92,
@@ -1208,7 +1228,7 @@
                 "grading": {"contrast": 0.5, "coherence": 0.3},
                 "matrix": {"base": "clouded_calcite", "color": [0.52, 0.525, 0.6]},
                 "impurity": {"base": "clouded_calcite", "color": [0.22, 0.22, 0.255]},
-                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.03, "polish": 0.05},
+                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1},
                 "share": 0.22,
                 "clouding": 1.0,
                 "cloud": 0.18,
@@ -1218,10 +1238,11 @@
             },
             "veins": [
                 {
+                    "name": "clouds",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.23, 0.23, 0.265]},
-                            "margin": {"base": "clouded_calcite", "color": [0.16, 0.16, 0.185]},
+                            "margin": {"base": "clouded_calcite", "color": [0.16, 0.16, 0.185], "roughness": 0.14},
                             "alteration": [0.72, 0.72, 0.75],
                             "alteration_strength": 0.6,
                             "opacity": 0.75,
@@ -1269,7 +1290,7 @@
                 "grading": {"contrast": 0.4, "coherence": 0.3},
                 "matrix": {"base": "calcite", "color": [0.93, 0.925, 0.91]},
                 "impurity": {"base": "clouded_calcite", "color": [0.6, 0.52, 0.45]},
-                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.03, "polish": 0.05},
+                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1},
                 "share": 0.012,
                 "clouding": 1.2,
                 "cloud": 0.3,
@@ -1279,10 +1300,11 @@
             },
             "veins": [
                 {
+                    "name": "gray_hairlines",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.55, 0.54, 0.52]},
-                            "margin": {"base": "clouded_calcite", "color": [0.4, 0.38, 0.36]},
+                            "margin": {"base": "clouded_calcite", "color": [0.4, 0.38, 0.36], "roughness": 0.14},
                             "opacity": 0.35,
                             "batter": 1.0,
                             "bead": 0.012,
@@ -1309,10 +1331,11 @@
                     }
                 },
                 {
+                    "name": "rust_hairlines",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.36, 0.26, 0.18]},
-                            "margin": {"base": "clouded_calcite", "color": [0.25, 0.16, 0.1]},
+                            "margin": {"base": "clouded_calcite", "color": [0.25, 0.16, 0.1], "roughness": 0.14},
                             "alteration": [0.9, 0.84, 0.78],
                             "alteration_strength": 0.5,
                             "opacity": 0.6,
@@ -1351,7 +1374,7 @@
             "ground": {
                 "matrix": {"color": [0.92, 0.925, 0.925], "free_path": [0.0012, 0.0011, 0.001], "scattering": 1.0, "ior": 1.6},
                 "impurity": {"color": [0.6, 0.63, 0.65], "free_path": [0.0003, 0.0003, 0.0003], "scattering": 1.0, "roughness": 0.03, "ior": 1.6},
-                "grain": {"size": 0.0028, "elongation": 1.0, "shade": 0.09, "polish": 0.08},
+                "grain": {"size": 0.0028, "elongation": 1.0, "shade": 0.09, "polish": 0.1},
                 "share": 0.015,
                 "clouding": 0.8,
                 "cloud": 0.3,
@@ -1378,7 +1401,7 @@
                 "grading": {"contrast": 0.7, "coherence": 0.3},
                 "matrix": {"base": "calcite", "color": [0.84, 0.835, 0.815]},
                 "impurity": {"base": "clouded_calcite", "color": [0.5, 0.46, 0.43]},
-                "grain": {"size": 0.0009, "elongation": 1.0, "shade": 0.04, "polish": 0.05},
+                "grain": {"size": 0.0009, "elongation": 1.0, "shade": 0.04, "polish": 0.1},
                 "share": 0.09,
                 "clouding": 1.2,
                 "cloud": 0.7,
@@ -1389,10 +1412,11 @@
             },
             "veins": [
                 {
+                    "name": "strokes",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.52, 0.46, 0.44]},
-                            "margin": {"base": "clouded_calcite", "color": [0.3, 0.25, 0.24]},
+                            "margin": {"base": "clouded_calcite", "color": [0.3, 0.25, 0.24], "roughness": 0.14},
                             "alteration": [0.78, 0.73, 0.7],
                             "alteration_strength": 0.6,
                             "opacity": 0.55,
@@ -1448,7 +1472,7 @@
                 "grading": {"contrast": 0.5, "coherence": 0.3},
                 "matrix": {"color": [0.66, 0.57, 0.47], "free_path": [0.0024, 0.0018, 0.0011], "scattering": 1.0, "roughness": 0.02, "ior": 1.6},
                 "impurity": {"color": [0.55, 0.35, 0.15], "free_path": [0.001, 0.0006, 0.0003], "scattering": 1.0, "roughness": 0.03, "ior": 1.6},
-                "grain": {"size": 0.0006, "elongation": 1.0, "shade": 0.02, "polish": 0.03},
+                "grain": {"size": 0.0006, "elongation": 1.0, "shade": 0.02, "polish": 0.1},
                 "share": 0.2,
                 "clouding": 1.1,
                 "cloud": 0.6,
@@ -1460,11 +1484,12 @@
             },
             "veins": [
                 {
+                    "name": "rust_threads",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.42, 0.23, 0.07]},
                             "core": {"base": "clouded_calcite", "color": [0.6, 0.42, 0.2]},
-                            "margin": {"base": "dense", "color": [0.2, 0.1, 0.03]},
+                            "margin": {"base": "dense", "color": [0.2, 0.1, 0.03], "roughness": 0.14},
                             "opacity": 0.7,
                             "core_share": 0.35,
                             "band": 0.002,
@@ -1499,11 +1524,12 @@
                     "carried": 1
                 },
                 {
+                    "name": "gold_seams",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.4, 0.22, 0.065]},
                             "core": {"base": "clouded_calcite", "color": [0.62, 0.44, 0.2]},
-                            "margin": {"base": "dense", "color": [0.16, 0.08, 0.025]},
+                            "margin": {"base": "dense", "color": [0.16, 0.08, 0.025], "roughness": 0.14},
                             "alteration": [0.85, 0.7, 0.5],
                             "alteration_strength": 0.6,
                             "opacity": 0.95,
@@ -1542,15 +1568,16 @@
                         "taper": 0.5,
                         "seed": 5
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.14, "polish": 0.1},
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.14, "polish": 0.14},
                     "carried": 1
                 },
                 {
+                    "name": "banded_sheets",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.24, 0.2, 0.16]},
                             "core": {"base": "calcite", "color": [0.8, 0.78, 0.74]},
-                            "margin": {"base": "dense", "color": [0.1, 0.08, 0.06]},
+                            "margin": {"base": "dense", "color": [0.1, 0.08, 0.06], "roughness": 0.14},
                             "alteration": [0.95, 0.95, 0.95],
                             "alteration_strength": 0.5,
                             "opacity": 1.0,
@@ -1603,7 +1630,7 @@
                 "grading": {"contrast": 0.2, "coherence": 0.3},
                 "matrix": {"base": "dense", "color": [0.016, 0.016, 0.017]},
                 "impurity": {"base": "dense", "color": [0.09, 0.09, 0.092]},
-                "grain": {"size": 0.0012, "elongation": 1.0, "shade": 0.15, "polish": 0.05},
+                "grain": {"size": 0.0012, "elongation": 1.0, "shade": 0.15, "polish": 0.1},
                 "share": 0.24,
                 "clouding": 1.2,
                 "cloud": 0.08,
@@ -1650,7 +1677,7 @@
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.3, 0.3, 0.305]},
-                            "margin": {"base": "dense", "color": [0.06, 0.06, 0.06]},
+                            "margin": {"base": "dense", "color": [0.06, 0.06, 0.06], "roughness": 0.14},
                             "opacity": 0.85,
                             "batter": 0.6,
                             "bead": 0.02,
@@ -1684,7 +1711,7 @@
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.4, 0.4, 0.405]},
-                            "margin": {"base": "dense", "color": [0.06, 0.06, 0.06]},
+                            "margin": {"base": "dense", "color": [0.06, 0.06, 0.06], "roughness": 0.14},
                             "opacity": 0.9,
                             "batter": 0.6,
                             "bead": 0.02,
@@ -1719,7 +1746,7 @@
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.4, 0.165, 0.05]},
-                            "margin": {"base": "clouded_calcite", "color": [0.4, 0.165, 0.05]},
+                            "margin": {"base": "clouded_calcite", "color": [0.4, 0.165, 0.05], "roughness": 0.14},
                             "opacity": 0.8,
                             "batter": 0.6,
                             "bead": 0.01,
@@ -1754,7 +1781,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.55, 0.55, 0.55]},
                             "core": {"base": "calcite", "color": [0.8, 0.8, 0.79]},
-                            "margin": {"base": "clouded_calcite", "color": [0.3, 0.3, 0.3]},
+                            "margin": {"base": "clouded_calcite", "color": [0.3, 0.3, 0.3], "roughness": 0.14},
                             "opacity": 1.0,
                             "core_share": 0.75,
                             "band": 0.002,
@@ -1784,7 +1811,7 @@
                         "taper": 0.5,
                         "seed": 45
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.08}
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14}
                 }
             ],
             "finish": {"roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002}
@@ -1800,7 +1827,7 @@
                 "grading": {"contrast": 0.2, "coherence": 0.3},
                 "matrix": {"base": "dense", "color": [0.027, 0.027, 0.033]},
                 "impurity": {"base": "dense", "color": [0.06, 0.052, 0.05]},
-                "grain": {"size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.05},
+                "grain": {"size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.1},
                 "share": 0.2,
                 "clouding": 0.9,
                 "cloud": 0.15,
@@ -1814,7 +1841,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.2, 0.085, 0.035]},
                             "core": {"base": "clouded_calcite", "color": [0.4, 0.165, 0.05]},
-                            "margin": {"base": "dense", "color": [0.05, 0.022, 0.012]},
+                            "margin": {"base": "dense", "color": [0.05, 0.022, 0.012], "roughness": 0.14},
                             "opacity": 0.75,
                             "core_share": 0.45,
                             "band": 0.004,
@@ -1855,7 +1882,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.4, 0.165, 0.05]},
                             "core": {"base": "clouded_calcite", "color": [0.7, 0.42, 0.18]},
-                            "margin": {"base": "dense", "color": [0.05, 0.022, 0.012]},
+                            "margin": {"base": "dense", "color": [0.05, 0.022, 0.012], "roughness": 0.14},
                             "opacity": 1.0,
                             "core_share": 0.4,
                             "band": 0.001,
@@ -1893,7 +1920,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.4, 0.165, 0.05]},
                             "core": {"base": "clouded_calcite", "color": [0.7, 0.42, 0.18]},
-                            "margin": {"base": "dense", "color": [0.05, 0.022, 0.012]},
+                            "margin": {"base": "dense", "color": [0.05, 0.022, 0.012], "roughness": 0.14},
                             "opacity": 1.0,
                             "core_share": 0.4,
                             "band": 0.001,
@@ -1931,7 +1958,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.4, 0.165, 0.05]},
                             "core": {"base": "clouded_calcite", "color": [0.7, 0.42, 0.18]},
-                            "margin": {"base": "dense", "color": [0.05, 0.022, 0.012]},
+                            "margin": {"base": "dense", "color": [0.05, 0.022, 0.012], "roughness": 0.14},
                             "opacity": 1.0,
                             "core_share": 0.4,
                             "band": 0.001,
@@ -1972,7 +1999,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.4, 0.165, 0.05]},
                             "core": {"base": "clouded_calcite", "color": [0.74, 0.48, 0.24]},
-                            "margin": {"base": "dense", "color": [0.05, 0.022, 0.012]},
+                            "margin": {"base": "dense", "color": [0.05, 0.022, 0.012], "roughness": 0.14},
                             "opacity": 1.0,
                             "core_share": 0.45,
                             "band": 0.0018,
@@ -2008,7 +2035,7 @@
                         "branch_length": 0.4,
                         "seed": 31
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.08}
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14}
                 }
             ],
             "finish": {"roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002}
@@ -2030,7 +2057,7 @@
                 "grading": {"contrast": 0.6, "coherence": 0.3},
                 "matrix": {"base": "dense", "color": [0.004, 0.006, 0.008]},
                 "impurity": {"base": "dense", "color": [0.045, 0.04, 0.036]},
-                "grain": {"size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.05},
+                "grain": {"size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.1},
                 "share": 0.2,
                 "clouding": 0.8,
                 "cloud": 0.08,
@@ -2045,7 +2072,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.48, 0.24, 0.075]},
                             "core": {"base": "calcite", "color": [0.42, 0.38, 0.34]},
-                            "margin": {"base": "clouded_calcite", "color": [0.42, 0.25, 0.08]},
+                            "margin": {"base": "clouded_calcite", "color": [0.42, 0.25, 0.08], "roughness": 0.14},
                             "opacity": 1.0,
                             "core_share": 0.55,
                             "band": 0.004,
@@ -2079,7 +2106,7 @@
                         "taper": 0.5,
                         "seed": 5
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.08},
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14},
                     "carried": 1
                 },
                 {
@@ -2087,7 +2114,7 @@
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.07, 0.07, 0.07]},
-                            "margin": {"base": "dense", "color": [0.03, 0.03, 0.03]},
+                            "margin": {"base": "dense", "color": [0.03, 0.03, 0.03], "roughness": 0.14},
                             "opacity": 0.7,
                             "batter": 0.8
                         },
@@ -2119,7 +2146,7 @@
                     "fractures": {
                         "filling": {
                             "body": {"base": "calcite", "color": [0.5, 0.5, 0.48]},
-                            "margin": {"base": "dense", "color": [0.15, 0.15, 0.15]},
+                            "margin": {"base": "dense", "color": [0.15, 0.15, 0.15], "roughness": 0.14},
                             "opacity": 0.95,
                             "batter": 0.4,
                             "feathering": 0.3,
@@ -2164,7 +2191,7 @@
                 "grading": {"contrast": 0.6, "coherence": 0.3},
                 "matrix": {"base": "dense", "color": [0.0025, 0.0025, 0.0025]},
                 "impurity": {"base": "dense", "color": [0.06, 0.062, 0.055]},
-                "grain": {"size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.05},
+                "grain": {"size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.1},
                 "share": 0.2,
                 "clouding": 1.5,
                 "cloud": 0.14,
@@ -2173,11 +2200,12 @@
             },
             "veins": [
                 {
+                    "name": "smoke",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.1, 0.1, 0.088]},
                             "core": {"base": "clouded_calcite", "color": [0.2, 0.2, 0.18]},
-                            "margin": {"base": "dense", "color": [0.03, 0.03, 0.027]},
+                            "margin": {"base": "dense", "color": [0.03, 0.03, 0.027], "roughness": 0.14},
                             "opacity": 0.75,
                             "core_share": 0.45,
                             "band": 0.002,
@@ -2223,7 +2251,7 @@
                 "grading": {"contrast": 0.4, "coherence": 0.3},
                 "matrix": {"base": "dense", "color": [0.02, 0.021, 0.02]},
                 "impurity": {"base": "dense", "color": [0.12, 0.125, 0.12]},
-                "grain": {"size": 0.0008, "elongation": 1.0, "shade": 0.1, "polish": 0.05},
+                "grain": {"size": 0.0008, "elongation": 1.0, "shade": 0.1, "polish": 0.1},
                 "share": 0.2,
                 "clouding": 1.2,
                 "cloud": 0.06,
@@ -2232,10 +2260,11 @@
             },
             "veins": [
                 {
+                    "name": "web",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.2, 0.215, 0.2]},
-                            "margin": {"base": "dense", "color": [0.07, 0.075, 0.07]},
+                            "margin": {"base": "dense", "color": [0.07, 0.075, 0.07], "roughness": 0.14},
                             "opacity": 0.7,
                             "batter": 0.8,
                             "bead": 0.008,
@@ -2262,11 +2291,12 @@
                     }
                 },
                 {
+                    "name": "main",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.3, 0.37, 0.34]},
                             "core": {"base": "clouded_calcite", "color": [0.5, 0.6, 0.56]},
-                            "margin": {"base": "dense", "color": [0.08, 0.095, 0.088]},
+                            "margin": {"base": "dense", "color": [0.08, 0.095, 0.088], "roughness": 0.14},
                             "opacity": 0.95,
                             "core_share": 0.5,
                             "band": 0.001,
@@ -2305,7 +2335,7 @@
             "ground": {
                 "matrix": {"color": [0.68, 0.58, 0.445], "free_path": [0.0003, 0.00024, 0.00017], "scattering": 1.0, "roughness": 0.03, "ior": 1.58},
                 "impurity": {"color": [0.5, 0.39, 0.265], "free_path": [0.00015, 0.00012, 8e-05], "scattering": 1.0, "roughness": 0.04, "ior": 1.58},
-                "grain": {"size": 0.0003, "elongation": 1.0, "shade": 0.04, "polish": 0.03},
+                "grain": {"size": 0.0003, "elongation": 1.0, "shade": 0.04, "polish": 0.1},
                 "share": 0.2,
                 "clouding": 0.9,
                 "cloud": 0.12,
@@ -2316,6 +2346,7 @@
             },
             "flecks": [
                 {
+                    "name": "shells",
                     "body": {"color": [0.76, 0.68, 0.55], "free_path": [0.0004, 0.00032, 0.00025], "scattering": 1.0, "roughness": 0.03, "ior": 1.6},
                     "share": 0.09,
                     "size": 0.012,
@@ -2333,6 +2364,7 @@
             ],
             "veins": [
                 {
+                    "name": "rust_hairlines",
                     "fractures": {
                         "filling": {
                             "body": {"color": [0.46, 0.31, 0.17], "free_path": [0.0001, 7e-05, 4e-05], "scattering": 1.0, "roughness": 0.06, "ior": 1.58},
@@ -2363,6 +2395,7 @@
                     }
                 },
                 {
+                    "name": "white",
                     "fractures": {
                         "filling": {"body": {"base": "calcite", "color": [0.8, 0.75, 0.66]}, "opacity": 0.9, "batter": 0.4},
                         "walls": {"amplitude": 0.012, "reach": 0.2, "hurst": 0.8, "ductility": 0.3},
@@ -2401,7 +2434,7 @@
                 "grading": {"contrast": 0.2, "coherence": 0.3},
                 "matrix": {"base": "dense", "color": [0.028, 0.017, 0.0095]},
                 "impurity": {"base": "dense", "color": [0.12, 0.076, 0.042]},
-                "grain": {"size": 0.001, "elongation": 1.0, "shade": 0.12, "polish": 0.05},
+                "grain": {"size": 0.001, "elongation": 1.0, "shade": 0.12, "polish": 0.1},
                 "share": 0.24,
                 "clouding": 1.1,
                 "cloud": 0.35,
@@ -2434,7 +2467,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.36, 0.26, 0.14]},
                             "core": {"base": "clouded_calcite", "color": [0.55, 0.45, 0.32]},
-                            "margin": {"base": "dense", "color": [0.11, 0.065, 0.03]},
+                            "margin": {"base": "dense", "color": [0.11, 0.065, 0.03], "roughness": 0.14},
                             "opacity": 0.95,
                             "core_share": 0.4,
                             "band": 0.002,
@@ -2469,7 +2502,7 @@
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.27, 0.23, 0.18]},
-                            "margin": {"base": "dense", "color": [0.09, 0.055, 0.03]},
+                            "margin": {"base": "dense", "color": [0.09, 0.055, 0.03], "roughness": 0.14},
                             "opacity": 0.85,
                             "batter": 0.6,
                             "bead": 0.02,
@@ -2503,7 +2536,7 @@
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.32, 0.27, 0.21]},
-                            "margin": {"base": "dense", "color": [0.09, 0.055, 0.03]},
+                            "margin": {"base": "dense", "color": [0.09, 0.055, 0.03], "roughness": 0.14},
                             "opacity": 0.9,
                             "batter": 0.6,
                             "bead": 0.02,
@@ -2539,7 +2572,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.42, 0.31, 0.18]},
                             "core": {"base": "calcite", "color": [0.62, 0.54, 0.43]},
-                            "margin": {"base": "dense", "color": [0.14, 0.08, 0.04]},
+                            "margin": {"base": "dense", "color": [0.14, 0.08, 0.04], "roughness": 0.14},
                             "opacity": 0.95,
                             "core_share": 0.5,
                             "band": 0.002,
@@ -2574,7 +2607,7 @@
                         "branch_length": 0.4,
                         "seed": 43
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.08}
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14}
                 }
             ],
             "finish": {"roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002}
@@ -2590,7 +2623,7 @@
                 "grading": {"contrast": 0.3, "coherence": 0.3},
                 "matrix": {"base": "dense", "color": [0.02, 0.0165, 0.015]},
                 "impurity": {"base": "dense", "color": [0.075, 0.062, 0.055]},
-                "grain": {"size": 0.001, "elongation": 1.0, "shade": 0.1, "polish": 0.05},
+                "grain": {"size": 0.001, "elongation": 1.0, "shade": 0.1, "polish": 0.1},
                 "share": 0.24,
                 "clouding": 1.1,
                 "cloud": 0.3,
@@ -2600,10 +2633,11 @@
             },
             "veins": [
                 {
+                    "name": "web",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.13, 0.115, 0.105]},
-                            "margin": {"base": "dense", "color": [0.05, 0.042, 0.038]},
+                            "margin": {"base": "dense", "color": [0.05, 0.042, 0.038], "roughness": 0.14},
                             "opacity": 0.75,
                             "batter": 0.8,
                             "bead": 0.01,
@@ -2630,11 +2664,12 @@
                     }
                 },
                 {
+                    "name": "crushed_belts",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.36, 0.35, 0.35]},
                             "core": {"base": "calcite", "color": [0.62, 0.61, 0.6]},
-                            "margin": {"base": "dense", "color": [0.1, 0.09, 0.088]},
+                            "margin": {"base": "dense", "color": [0.1, 0.09, 0.088], "roughness": 0.14},
                             "opacity": 0.95,
                             "core_share": 0.6,
                             "band": 0.0015,
@@ -2667,10 +2702,11 @@
                     }
                 },
                 {
+                    "name": "white_cracks",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.38, 0.37, 0.37]},
-                            "margin": {"base": "dense", "color": [0.1, 0.09, 0.085]},
+                            "margin": {"base": "dense", "color": [0.1, 0.09, 0.085], "roughness": 0.14},
                             "opacity": 0.9,
                             "batter": 0.5,
                             "bead": 0.02,
@@ -2701,11 +2737,12 @@
                     }
                 },
                 {
+                    "name": "gold",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.27, 0.15, 0.095]},
                             "core": {"base": "clouded_calcite", "color": [0.46, 0.3, 0.21]},
-                            "margin": {"base": "dense", "color": [0.09, 0.05, 0.035]},
+                            "margin": {"base": "dense", "color": [0.09, 0.05, 0.035], "roughness": 0.14},
                             "opacity": 0.95,
                             "core_share": 0.4,
                             "band": 0.0015,
@@ -2753,7 +2790,7 @@
                 "grading": {"contrast": 0.3, "coherence": 0.3},
                 "matrix": {"color": [0.02, 0.06, 0.032], "free_path": [0.0001, 0.0002, 0.0001], "scattering": 0.4, "ior": 1.56},
                 "impurity": {"base": "dense", "color": [0.007, 0.021, 0.012]},
-                "grain": {"size": 0.0009, "elongation": 1.0, "shade": 0.05, "polish": 0.05},
+                "grain": {"size": 0.0009, "elongation": 1.0, "shade": 0.05, "polish": 0.1},
                 "share": 0.35,
                 "clouding": 0.9,
                 "cloud": 0.2,
@@ -2763,11 +2800,11 @@
             },
             "veins": [
                 {
-                    "name": "cracks",
+                    "name": "creases",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.075, 0.15, 0.065]},
-                            "margin": {"base": "clouded_calcite", "color": [0.27, 0.38, 0.18]},
+                            "margin": {"base": "clouded_calcite", "color": [0.27, 0.38, 0.18], "roughness": 0.14},
                             "opacity": 0.75,
                             "band": 0.002,
                             "banding": 0.4,
@@ -2802,12 +2839,12 @@
                     }
                 },
                 {
-                    "name": "rungs",
+                    "name": "shallow_seams",
                     "fractures": {
                         "filling": {
                             "body": {"base": "dense", "color": [0.009, 0.0085, 0.005]},
                             "core": {"base": "dense", "color": [0.03, 0.018, 0.008]},
-                            "margin": {"base": "dense", "color": [0.005, 0.007, 0.004]},
+                            "margin": {"base": "dense", "color": [0.005, 0.007, 0.004], "roughness": 0.14},
                             "alteration": [0.32, 0.33, 0.27],
                             "alteration_strength": 0.8,
                             "opacity": 0.95,
@@ -2847,12 +2884,12 @@
                     }
                 },
                 {
-                    "name": "main",
+                    "name": "falling_seams",
                     "fractures": {
                         "filling": {
                             "body": {"base": "dense", "color": [0.009, 0.0085, 0.005]},
                             "core": {"base": "dense", "color": [0.1, 0.06, 0.025]},
-                            "margin": {"base": "dense", "color": [0.005, 0.007, 0.004]},
+                            "margin": {"base": "dense", "color": [0.005, 0.007, 0.004], "roughness": 0.14},
                             "alteration": [0.32, 0.33, 0.27],
                             "alteration_strength": 0.8,
                             "opacity": 0.95,
@@ -2892,12 +2929,12 @@
                     }
                 },
                 {
-                    "name": "light",
+                    "name": "rising_seams",
                     "fractures": {
                         "filling": {
                             "body": {"base": "dense", "color": [0.009, 0.0085, 0.005]},
                             "core": {"base": "clouded_calcite", "color": [0.3, 0.22, 0.1]},
-                            "margin": {"base": "dense", "color": [0.005, 0.007, 0.004]},
+                            "margin": {"base": "dense", "color": [0.005, 0.007, 0.004], "roughness": 0.14},
                             "alteration": [0.32, 0.33, 0.27],
                             "alteration_strength": 0.8,
                             "opacity": 0.95,
@@ -2950,7 +2987,7 @@
                 "grading": {"contrast": 0.3, "coherence": 0.3},
                 "matrix": {"base": "dense", "color": [0.004, 0.0195, 0.044]},
                 "impurity": {"base": "dense", "color": [0.03, 0.03, 0.042]},
-                "grain": {"size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.05},
+                "grain": {"size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.1},
                 "share": 0.25,
                 "clouding": 1.0,
                 "cloud": 0.3,
@@ -2960,11 +2997,12 @@
             },
             "veins": [
                 {
+                    "name": "copper_hairlines",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.2, 0.09, 0.05]},
                             "core": {"base": "clouded_calcite", "color": [0.4, 0.2, 0.1]},
-                            "margin": {"base": "dense", "color": [0.035, 0.02, 0.02]},
+                            "margin": {"base": "dense", "color": [0.035, 0.02, 0.02], "roughness": 0.14},
                             "opacity": 0.85,
                             "core_share": 0.4,
                             "batter": 0.6,
@@ -2995,11 +3033,12 @@
                     }
                 },
                 {
+                    "name": "copper_net",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.27, 0.125, 0.06]},
                             "core": {"base": "clouded_calcite", "color": [0.66, 0.4, 0.23]},
-                            "margin": {"base": "dense", "color": [0.05, 0.024, 0.016]},
+                            "margin": {"base": "dense", "color": [0.05, 0.024, 0.016], "roughness": 0.14},
                             "opacity": 1.0,
                             "core_share": 0.45,
                             "band": 0.001,
@@ -3031,7 +3070,7 @@
                         "taper": 0.5,
                         "seed": 5
                     },
-                    "grain": {"size": 0.0015, "elongation": 1.0, "shade": 0.15, "polish": 0.08}
+                    "grain": {"size": 0.0015, "elongation": 1.0, "shade": 0.15, "polish": 0.14}
                 }
             ],
             "finish": {"roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002}
@@ -3047,7 +3086,7 @@
                 "grading": {"contrast": 1.0, "coherence": 0.3},
                 "matrix": {"base": "dense", "color": [0.17, 0.19, 0.15]},
                 "impurity": {"base": "dense", "color": [0.05, 0.066, 0.048]},
-                "grain": {"size": 0.0009, "elongation": 2.0, "shade": 0.1, "polish": 0.05},
+                "grain": {"size": 0.0009, "elongation": 2.0, "shade": 0.1, "polish": 0.1},
                 "share": 0.4,
                 "clouding": 0.7,
                 "cloud": 0.08,
@@ -3057,10 +3096,11 @@
             },
             "veins": [
                 {
+                    "name": "pale_hairlines",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.27, 0.31, 0.25]},
-                            "margin": {"base": "dense", "color": [0.07, 0.09, 0.07]},
+                            "margin": {"base": "dense", "color": [0.07, 0.09, 0.07], "roughness": 0.14},
                             "opacity": 0.6,
                             "batter": 0.8,
                             "feathering": 0.6,
@@ -3093,11 +3133,12 @@
                     }
                 },
                 {
+                    "name": "gray_sheets",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.2, 0.2, 0.235]},
                             "core": {"base": "clouded_calcite", "color": [0.34, 0.34, 0.38]},
-                            "margin": {"base": "dense", "color": [0.06, 0.065, 0.07]},
+                            "margin": {"base": "dense", "color": [0.06, 0.065, 0.07], "roughness": 0.14},
                             "opacity": 0.9,
                             "core_share": 0.5,
                             "band": 0.003,
@@ -3134,11 +3175,12 @@
                     }
                 },
                 {
+                    "name": "white",
                     "fractures": {
                         "filling": {
                             "body": {"base": "calcite", "color": [0.46, 0.52, 0.45]},
                             "core": {"base": "calcite", "color": [0.7, 0.74, 0.69]},
-                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.24, 0.19]},
+                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.24, 0.19], "roughness": 0.14},
                             "opacity": 1.0,
                             "core_share": 0.5,
                             "batter": 0.4,
@@ -3182,7 +3224,7 @@
                 "grading": {"contrast": 0.7, "coherence": 0.3},
                 "matrix": {"base": "clouded_calcite", "color": [0.4, 0.27, 0.14]},
                 "impurity": {"base": "dense", "color": [0.085, 0.06, 0.027]},
-                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.04, "polish": 0.04},
+                "grain": {"size": 0.0007, "elongation": 1.0, "shade": 0.04, "polish": 0.1},
                 "share": 0.4,
                 "clouding": 1.3,
                 "cloud": 0.2,
@@ -3192,10 +3234,11 @@
             },
             "veins": [
                 {
+                    "name": "creases",
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.48, 0.35, 0.2]},
-                            "margin": {"base": "dense", "color": [0.2, 0.12, 0.05]},
+                            "margin": {"base": "dense", "color": [0.2, 0.12, 0.05], "roughness": 0.14},
                             "opacity": 0.65,
                             "batter": 1.0,
                             "asymmetry": 1.0,
@@ -3223,11 +3266,12 @@
                     }
                 },
                 {
+                    "name": "cracks",
                     "fractures": {
                         "filling": {
                             "body": {"base": "dense", "color": [0.13, 0.07, 0.024]},
                             "core": {"base": "dense", "color": [0.05, 0.028, 0.012]},
-                            "margin": {"base": "dense", "color": [0.16, 0.09, 0.035]},
+                            "margin": {"base": "dense", "color": [0.16, 0.09, 0.035], "roughness": 0.14},
                             "alteration": [0.72, 0.62, 0.5],
                             "alteration_strength": 0.6,
                             "opacity": 0.9,
@@ -3276,7 +3320,7 @@
                 "grading": {"contrast": 0.3, "coherence": 0.3},
                 "matrix": {"base": "dense", "color": [0.021, 0.0075, 0.0085]},
                 "impurity": {"base": "dense", "color": [0.1, 0.045, 0.03]},
-                "grain": {"size": 0.001, "elongation": 1.0, "shade": 0.15, "polish": 0.05},
+                "grain": {"size": 0.001, "elongation": 1.0, "shade": 0.15, "polish": 0.1},
                 "share": 0.12,
                 "clouding": 0.6,
                 "cloud": 0.6,
@@ -3291,7 +3335,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.13, 0.075, 0.065]},
                             "core": {"base": "clouded_calcite", "color": [0.3, 0.22, 0.19]},
-                            "margin": {"base": "dense", "color": [0.02, 0.011, 0.01]},
+                            "margin": {"base": "dense", "color": [0.02, 0.011, 0.01], "roughness": 0.14},
                             "opacity": 0.9,
                             "core_share": 0.3,
                             "band": 0.002,
@@ -3327,7 +3371,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.12, 0.065, 0.058]},
                             "core": {"base": "clouded_calcite", "color": [0.27, 0.19, 0.17]},
-                            "margin": {"base": "dense", "color": [0.02, 0.011, 0.01]},
+                            "margin": {"base": "dense", "color": [0.02, 0.011, 0.01], "roughness": 0.14},
                             "opacity": 0.95,
                             "core_share": 0.35,
                             "band": 0.003,
@@ -3367,7 +3411,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.5, 0.46, 0.42]},
                             "core": {"base": "calcite", "color": [0.72, 0.72, 0.68]},
-                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.12, 0.11]},
+                            "margin": {"base": "clouded_calcite", "color": [0.2, 0.12, 0.11], "roughness": 0.14},
                             "opacity": 0.95,
                             "core_share": 0.45,
                             "batter": 0.4,
@@ -3402,7 +3446,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.55, 0.52, 0.46]},
                             "core": {"base": "calcite", "color": [0.78, 0.79, 0.75]},
-                            "margin": {"base": "clouded_calcite", "color": [0.25, 0.2, 0.17]},
+                            "margin": {"base": "clouded_calcite", "color": [0.25, 0.2, 0.17], "roughness": 0.14},
                             "opacity": 1.0,
                             "core_share": 0.5,
                             "band": 0.002,
@@ -3436,7 +3480,7 @@
                         "branch_length": 0.4,
                         "seed": 27
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.08}
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14}
                 },
                 {
                     "name": "green_belts",
@@ -3444,7 +3488,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.14, 0.17, 0.145]},
                             "core": {"base": "clouded_calcite", "color": [0.27, 0.3, 0.26]},
-                            "margin": {"base": "dense", "color": [0.025, 0.045, 0.045]},
+                            "margin": {"base": "dense", "color": [0.025, 0.045, 0.045], "roughness": 0.14},
                             "opacity": 0.9,
                             "core_share": 0.35,
                             "band": 0.0025,
@@ -3494,7 +3538,7 @@
                 "grading": {"contrast": 0.4, "coherence": 0.3},
                 "matrix": {"base": "calcite", "color": [0.6, 0.52, 0.41]},
                 "impurity": {"base": "clouded_calcite", "color": [0.33, 0.21, 0.16]},
-                "grain": {"size": 0.0008, "elongation": 1.0, "shade": 0.06, "polish": 0.05},
+                "grain": {"size": 0.0008, "elongation": 1.0, "shade": 0.06, "polish": 0.1},
                 "share": 0.12,
                 "clouding": 0.6,
                 "cloud": 0.12,
@@ -3526,7 +3570,7 @@
                     "fractures": {
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.26, 0.16, 0.1]},
-                            "margin": {"base": "dense", "color": [0.15, 0.09, 0.06]},
+                            "margin": {"base": "dense", "color": [0.15, 0.09, 0.06], "roughness": 0.14},
                             "opacity": 0.7,
                             "batter": 0.8,
                             "bead": 0.02,
@@ -3561,7 +3605,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.15, 0.065, 0.068]},
                             "core": {"base": "clouded_calcite", "color": [0.25, 0.135, 0.125]},
-                            "margin": {"base": "dense", "color": [0.08, 0.032, 0.036]},
+                            "margin": {"base": "dense", "color": [0.08, 0.032, 0.036], "roughness": 0.14},
                             "alteration": [0.72, 0.6, 0.52],
                             "alteration_strength": 0.6,
                             "opacity": 0.97,
@@ -3605,7 +3649,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.15, 0.065, 0.068]},
                             "core": {"base": "clouded_calcite", "color": [0.25, 0.135, 0.125]},
-                            "margin": {"base": "dense", "color": [0.08, 0.032, 0.036]},
+                            "margin": {"base": "dense", "color": [0.08, 0.032, 0.036], "roughness": 0.14},
                             "alteration": [0.72, 0.6, 0.52],
                             "alteration_strength": 0.6,
                             "opacity": 0.97,
@@ -3649,7 +3693,7 @@
                         "filling": {
                             "body": {"base": "clouded_calcite", "color": [0.15, 0.065, 0.068]},
                             "core": {"base": "clouded_calcite", "color": [0.25, 0.135, 0.125]},
-                            "margin": {"base": "dense", "color": [0.08, 0.032, 0.036]},
+                            "margin": {"base": "dense", "color": [0.08, 0.032, 0.036], "roughness": 0.14},
                             "alteration": [0.72, 0.6, 0.52],
                             "alteration_strength": 0.6,
                             "opacity": 0.97,
@@ -3686,7 +3730,7 @@
                         "taper": 0.5,
                         "seed": 5
                     },
-                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.08}
+                    "grain": {"size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14}
                 }
             ],
             "finish": {"roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002}

@@ -2,7 +2,7 @@
     "material_coating": {
         "lacquer": {
             "film": {"thickness": 5e-05, "leveling": 0.004, "cling": 0.6, "roughness": 0.04, "ior": 1.5},
-            "strokes": {"stipple": [0.006, 0.006], "relief": 1.5e-06, "smoothness": 0.8, "seed": 16},
+            "strokes": {"stipple": [0.006, 0.006], "relief": 1.5e-06, "persistence": 0.574, "seed": 16},
             "seed": 16
         },
         "varnish": {
@@ -297,7 +297,7 @@
                     "roughness": 0.3,
                     "ior": 1.5
                 },
-                "strokes": {"stipple": [0.0032, 0.0032], "relief": 1.2e-05, "smoothness": 0.8, "peaking": -0.4, "seed": 41},
+                "strokes": {"stipple": [0.0032, 0.0032], "relief": 1.2e-05, "persistence": 0.574, "peaking": -0.4, "seed": 41},
                 "seed": 41
             }
         },
@@ -314,7 +314,7 @@
                     "roughness": 0.45,
                     "ior": 1.5
                 },
-                "strokes": {"stipple": [0.0009, 0.0009], "relief": 4e-05, "smoothness": 0.8, "peaking": 0.8, "seed": 42},
+                "strokes": {"stipple": [0.0009, 0.0009], "relief": 4e-05, "persistence": 0.574, "peaking": 0.8, "seed": 42},
                 "seed": 42
             }
         },
@@ -343,7 +343,7 @@
                     "roughness": 0.04,
                     "ior": 1.5
                 },
-                "strokes": {"stipple": [0.006, 0.006], "relief": 1.5e-06, "smoothness": 0.8, "seed": 16},
+                "strokes": {"stipple": [0.006, 0.006], "relief": 1.5e-06, "persistence": 0.574, "seed": 16},
                 "seed": 44
             }
         },
@@ -527,7 +527,7 @@
                         "seed": 55
                     },
                     "dose": 0.9,
-                    "breakage": 1.0,
+                    "breakage": 0.35,
                     "scatter": 0.01,
                     "crazing": 0.03
                 },

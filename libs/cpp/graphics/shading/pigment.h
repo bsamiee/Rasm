@@ -152,9 +152,10 @@ static inline auto scattering_ratio(const float grain, const float before, const
 }
 
 static inline auto wetted(const metal_surface_properties surface, const float open, const float moisture, const float liquid) -> metal_surface_properties {
+    constexpr float clearest = 1.0F / 256.0F;
     const float filled = open * metal::saturate(moisture);
     const float bridged = metal::smoothstep(1.0F - open, 1.0F, moisture);
-    const float remaining = metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled);
+    const float remaining = metal::max(metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled), clearest);
     const auto soaked = [&](const float4 dry) { return float4(deep_reflectance(absorption_ratio(dry.rgb), float3(remaining)), dry.a); };
     return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::coat, &metal_surface_properties::coat_ior, &metal_surface_properties::coat_roughness>(
         surface, soaked(surface.base), soaked(surface.subsurface), float4(surface.subsurface_radius.xyz / remaining, surface.subsurface_radius.w), surface.diffuse_roughness * (1.0F - filled),

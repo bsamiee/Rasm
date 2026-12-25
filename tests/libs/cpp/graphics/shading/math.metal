@@ -87,7 +87,7 @@ typedef struct shading_lens_input {
 
 static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input) == 4);
 static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
-static_assert(sizeof(shading_noise_input) == 128 && alignof(shading_noise_input) == 4);
+static_assert(sizeof(shading_noise_input) == 152 && alignof(shading_noise_input) == 4);
 static_assert(sizeof(shading_segment_input) == 16 && sizeof(shading_slab_input) == 12);
 static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) == 4);
 

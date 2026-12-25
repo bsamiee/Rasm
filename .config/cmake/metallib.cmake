@@ -110,7 +110,7 @@ function(target_metallib target)
 
     set(published "")
     foreach(unit IN LISTS units)
-        file(STRINGS "${unit}" stages REGEX "^MATERIAL_(STAGE|JOIN)\\(" LIMIT_COUNT 1)
+        file(STRINGS "${unit}" stages REGEX "^MATERIAL_(FIELD_STAGE|STAGE|JOIN)\\(" LIMIT_COUNT 1)
         if(stages)
             list(APPEND published "${unit}")
         endif()

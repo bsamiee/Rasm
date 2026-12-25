@@ -40,6 +40,9 @@ typedef struct ROLE(finish, 0.5F) material_firing {
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of heat and of a licked border each halving keeps") USUAL(0.4F, 0.7F);
     float rim PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Heat added at an arris") USUAL(-0.3F, 0.3F);
     float margin PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Distance the heat of an arris reaches in") USUAL(0.002F, 0.02F);
+    float stacked PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of units another one lay across in the kiln") USUAL(0.0F, 0.2F);
+    float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the band it covered") USUAL(0.05F, 0.12F);
+    float shelter PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Heat that band missed") USUAL(0.2F, 0.8F);
     uint32_t seed MEANING("Draw of the kiln");
     STAGE
 } material_firing;
@@ -76,7 +79,7 @@ inline auto material_forming::operator()(const Surface_state held) const -> Surf
         return swept([width = gape](const float at) { return metal::min(farthest_deviation * (metal::abs(at) - 0.5F * width), 0.0F); }, distance);
     };
     const bool broke = dried.x < cracked;
-    const Strand_sample tooled = (marks.density > 0.0F ? drawn(marks, marks.seed) : empty_strands()) + (creases.density > 0.0F ? drawn(creases, creases.seed) : empty_strands());
+    const Strand_sample tooled = (marks.density * marks.length > 0.0F ? drawn(marks, marks.seed) : empty_strands()) + (creases.density * creases.length > 0.0F ? drawn(creases, creases.seed) : empty_strands());
     const Dual<2> skin = undulation(held.stock, reach, branch(seed, 1U)) * swell + tooled.height * formed + (broke ? split() : Dual<2>());
     const Surface_state shaped = held.with<&Surface_state::surface>(roughened(held.surface, tooled.spread * formed, held.stock)).raised(skin);
     const float patch = formed * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 5U)), 0.0F, 2.0F).value;
@@ -92,7 +95,11 @@ inline auto material_firing::operator()(const Surface_state held) const -> Surfa
     const float across = drift * ruggedness(held.stock, reach, raggedness, branch(seed, 1U)).value;
     const auto licked = [&] { return flash * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 2U)), 0.5F * front / reach - kiln.y, front / reach).value; };
     const auto scorched = [&] { return rim * metal::exp(metal::min(held.edge.value, 0.0F) / margin + undulation(held.stock, farthest_deviation * margin, branch(seed, 3U)).value); };
-    const float skinned = (draw.w < flashed ? licked() : 0.0F) + (rim != 0.0F && held.edge.value > -2.0F * farthest_deviation * margin ? scorched() : 0.0F);
+    const auto covered = [&] {
+        const Dual<2> along = plane_axis(held.stock, float2(1.0F, 0.0F));
+        return shelter * coverage(abs(along - 2.0F * band * metal::rint(along.value / (2.0F * band))) - 0.5F * band, front).value;
+    };
+    const float skinned = (draw.w < flashed ? licked() : 0.0F) + (rim != 0.0F && held.edge.value > -2.0F * farthest_deviation * margin ? scorched() : 0.0F) - (band > 0.0F && unit_draws(int4(int(held.element), 2, 0, 0), seed).x < stacked ? covered() : 0.0F);
     const float hotter = metal::clamp(heat + between + across + skinned * (1.0F - held.wear), -1.0F, 1.0F);
     const float3 cool = metal::log(metal::max(float3(soft), FLT_MIN));
     const float3 hot = metal::log(metal::max(float3(hard), FLT_MIN));

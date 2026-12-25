@@ -2,7 +2,6 @@
 
 #include "granular.h"
 #include "../../shading/parameter.h"
-#include "../aggregates/packing.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
 
@@ -25,7 +24,7 @@ typedef struct ROLE(substance, 1.0F) material_soil {
 inline auto material_soil::operator()(const Surface_state held) const -> Surface_state {
     const material_fractures plates = shrinkage;
     const material_fractures skin = crazing;
-    const auto formed = [&](const Surface_state ground) { return ground >> bed >> stones >> crust; };
+    const auto formed = [&](const Surface_state ground) { return stones.over(ground, bed) >> crust; };
     const auto crazed = [&](const Surface_state ground) { return skin.aperture > 0.0F ? fractured(skin, ground, formed) : formed(ground); };
     const auto dried = [&] {
         return fractured(plates, held, [&](const Surface_state plate) {

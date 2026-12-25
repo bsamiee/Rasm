@@ -99,8 +99,8 @@ struct Seen {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto lanes = std::uint32_t{sizeof(simd_float4) / sizeof(float)};
-constexpr auto shaded_rows = std::uint32_t{offsetof(material_texel, pores) / sizeof(simd_float4)};
-constexpr auto seen_rows = std::uint32_t{offsetof(material_texel, convexity) / sizeof(simd_float4)};
+constexpr auto traced_rows = ((1U << (material_property_pores / lanes)) - 1U) | (1U << (material_property_glint_density / lanes));
+constexpr auto looked_rows = traced_rows | (1U << (material_property_sky / lanes));
 constexpr auto coat_row = std::uint32_t{material_property_coat_height / lanes};
 constexpr auto traced_side = 8UZ;
 constexpr auto rays_at_surface = 3U;
@@ -237,7 +237,7 @@ auto baked(material_program& program, const material_bake& bake) -> Outcome<> {
     return status == material_status_done ? Outcome<>{} : refusal();
 }
 
-auto formed(material_program& program, const material_maps& maps, scheduling_pace pace, std::uint32_t row_count = shaded_rows) -> Outcome<Formed> {
+auto formed(material_program& program, const material_maps& maps, scheduling_pace pace, std::uint32_t wanted = traced_rows) -> Outcome<Formed> {
     auto& library = library_of(program);
     const auto texel = std::max(maps.extent.x, maps.extent.y) / static_cast<float>(maps.texels);
     const auto width = whole(maps.extent.x / texel);
@@ -246,10 +246,11 @@ auto formed(material_program& program, const material_maps& maps, scheduling_pac
     const auto stacked = [&](std::uint32_t rows) { return texture(library.device(), {.format = MTLPixelFormatRGBA32Float, .extent = grid, .slices = rows}); };
     const auto compacted = [&](id<MTLTexture> every, id<MTLBuffer> found) {
         const auto& survey = *static_cast<const material_survey*>(found.contents);
+        const auto varying = survey.varying & wanted;
         Schedule schedule{*library.machine, library.queue, pace};
         const auto kept = [&](id<MTLTexture> rows) {
-            const auto copy = [=, varying = survey.varying](id<MTL4ComputeCommandEncoder> encoder) {
-                std::ranges::for_each(std::views::indices(row_count) | std::views::filter([&](std::uint32_t row) { return holds(varying, row); }), [&](std::uint32_t row) {
+            const auto copy = [=](id<MTL4ComputeCommandEncoder> encoder) {
+                std::ranges::for_each(std::views::indices(std::uint32_t{material_texel_rows}) | std::views::filter([&](std::uint32_t row) { return holds(varying, row); }), [&](std::uint32_t row) {
                     [encoder copyFromTexture:every
                                  sourceSlice:row
                                  sourceLevel:0U
@@ -263,19 +264,19 @@ auto formed(material_program& program, const material_maps& maps, scheduling_pac
             const packed_float2 extent{texel * static_cast<float>(width), texel * static_cast<float>(height)};
             return schedule.run(Command{.touched = {{.resource = every, .written = false}, {.resource = rows, .written = true}}, .encode = copy})
                 .and_then([&] { return schedule.finish(); })
-                .transform([&] { return Formed{.maps = {.uniform_texel = survey.texel, .rows = (__bridge void*)rows, .row_mask = survey.varying, .extent = extent}, .rows = rows}; });
+                .transform([&] { return Formed{.maps = {.uniform_texel = survey.texel, .rows = (__bridge void*)rows, .row_mask = varying, .extent = extent}, .rows = rows}; });
         };
         return schedule.run(Pass{.kernel = {.name = "material_rows_compared"}, .grid = grid, .textures = {every}, .arguments = {{.slot = 0U, .value = Range{.buffer = found}}, {.slot = 1U, .value = bytes(0U)}}})
             .and_then([&] { return schedule.finish(); })
-            .and_then([&] { return stacked(static_cast<std::uint32_t>(std::max(std::popcount(survey.varying), 1))); })
+            .and_then([&] { return stacked(static_cast<std::uint32_t>(std::max(std::popcount(varying), 1))); })
             .and_then(kept);
     };
     const auto refused = texel > 0.0F && std::isfinite(texel) ? Outcome<>{} : failure(Cause::invalid, "maps of a program state their extent in meters and the texels along it");
-    return refused.and_then([&] { return stacked(row_count); }).and_then([&](id<MTLTexture> every) {
+    return refused.and_then([&] { return stacked(material_texel_rows); }).and_then([&](id<MTLTexture> every) {
         const material_domain domain{
             .placement = {.origin = {.x = maps.corner.x, .y = maps.corner.y, .z = 0.0F}, .texel = texel}, .width = width, .height = height, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp
         };
-        return baked(program, {.domain = domain, .rows = (__bridge void*)every, .row_mask = (1U << row_count) - 1U, .pace = pace})
+        return baked(program, {.domain = domain, .rows = (__bridge void*)every, .row_mask = (1U << material_texel_rows) - 1U, .pace = pace})
             .and_then([&] { return buffer(library.device(), bytes(material_survey{})); })
             .and_then([&](id<MTLBuffer> found) { return compacted(every, found); });
     });
@@ -503,7 +504,7 @@ auto looked(material_library& library, const material_studio& studio, const mate
                 .reached = reached});
         }).and_then([&] { return schedule.finish(); });
     };
-    return (maps.program != nullptr ? formed(*maps.program, maps, pace, seen_rows) : Outcome<Formed>{Formed{.maps = maps, .rows = borrowed(maps.rows)}}).and_then(drawn);
+    return (maps.program != nullptr ? formed(*maps.program, maps, pace, looked_rows) : Outcome<Formed>{Formed{.maps = maps, .rows = borrowed(maps.rows)}}).and_then(drawn);
 }
 
 // --- [SCREEN]

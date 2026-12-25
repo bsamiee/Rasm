@@ -131,7 +131,7 @@
                 "panels": {
                     "cell": "running",
                     "tolerance": {"thickness": 0.0011, "wander": 0.0002, "reach": 0.05, "span": 1.0},
-                    "edge": "square",
+                    "edge": {"base": "square", "breaks": {"share": 0.16, "size": 0.018, "slope": 0.35, "jag": 0.35, "raggedness": 0.62, "halvings": 3}},
                     "size": [3.5974998, 0.1975],
                     "joint": [0.0025, 0.0025],
                     "depth": 0.0006,
@@ -142,7 +142,7 @@
                 "joint": "fin",
                 "fin": {"color": [0.17, 0.16, 0.145], "roughness": 0.95, "ior": 1.52},
                 "fin_share": 0.6,
-                "grain": 0.00022,
+                "grain": 0.0004,
                 "ring": 0.006,
                 "knot_spacing": 1.6,
                 "knot": 0.022,
@@ -153,7 +153,19 @@
                 "leakage": 0.012,
                 "leak": -0.16
             },
-            "dressing": {"air": {"base": "air", "volume": 0.004, "seed": 8}}
+            "dressing": {
+                "aggregate": "concrete",
+                "exposure": {"recess": 0.0008, "fillet": 0.0002},
+                "air": {"base": "air", "volume": 0.007, "seed": 8},
+                "depth": 0.003,
+                "relief": 0.003,
+                "pitch": 0.025,
+                "persistence": 0.6,
+                "share": 0.05,
+                "patch": 0.12,
+                "roughness": 0.8,
+                "seed": 25
+            }
         },
         "trowelled": {
             "paste": {

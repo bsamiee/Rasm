@@ -222,7 +222,7 @@ static inline auto swing(const material_mottling mottling, const Strata_point at
     const Steps<material_mottling_octaves> steps(mottling.octaves);
     const auto patches = [&] {
         const float3 lengths = mottling.wavelength * float3(mottling.elongation.x, 1.0F, mottling.elongation.y);
-        return fbm(field, {float(steps.count) - 1.0F, mottling.roughness, lacunarity}).scaled(1.0F / lengths)(at.place()) * octave_weight(steps, mottling.roughness);
+        return fbm(field, {.detail = float(steps.count) - 1.0F, .roughness = mottling.roughness, .lacunarity = lacunarity}).scaled(1.0F / lengths)(at.place()) * octave_weight(steps, mottling.roughness);
     };
     return steps.count > 0U && mottling.wavelength > 0.0F ? patches() : Dual<3>(0.0F);
 }
@@ -250,7 +250,7 @@ static inline auto ringed(const Rock_texture rock, const material_rings rings, c
     constexpr float lacunarity = 2.0F;
     const Steps<material_mottling_octaves> steps(rings.octaves);
     const auto stained = [&] {
-        const Dual<3> wave = fbm(field, {float(steps.count) - 1.0F, rings.roughness, lacunarity}).scaled(float3(1.0F / rings.wavelength))(at.place()) * octave_weight(steps, rings.roughness);
+        const Dual<3> wave = fbm(field, {.detail = float(steps.count) - 1.0F, .roughness = rings.roughness, .lacunarity = lacunarity}).scaled(float3(1.0F / rings.wavelength))(at.place()) * octave_weight(steps, rings.roughness);
         const Dual<3> soaked = abs(wave) * (rings.wavelength / (math_tau * noise_deviation * rings.spacing));
         const Dual<3> order = rings.growth > 0.0F ? log(soaked * rings.growth + 1.0F) * (1.0F / metal::log(1.0F + rings.growth)) : soaked;
         const float width = metal::max(at.blur(order), metal::sqrt(FLT_EPSILON));

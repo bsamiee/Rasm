@@ -1,10 +1,10 @@
 {
     "material_matter": {
         "brochantite": {
-            "fresh": {"color": [0.32, 0.42, 0.38], "roughness": 0.68},
-            "aged": {"color": [0.17, 0.245, 0.21], "roughness": 0.6},
-            "dried": {"color": [0.45, 0.47, 0.4], "roughness": 0.85},
-            "sealed": {"color": [0.13, 0.2, 0.21], "roughness": 0.5},
+            "fresh": {"color": [0.3, 0.41, 0.37], "roughness": 0.66},
+            "aged": {"color": [0.165, 0.235, 0.212], "roughness": 0.6},
+            "dried": {"color": [0.31, 0.345, 0.31], "roughness": 0.7},
+            "sealed": {"color": [0.125, 0.185, 0.195], "roughness": 0.55},
             "turning": 20.0,
             "drying": 90.0,
             "sealing": 110.0,
@@ -74,16 +74,7 @@
                 "fuzz": 0.6
             },
             "fronts": {
-                "preference": {
-                    "facing": [0.0, -1.5, 0.5],
-                    "seam": 2.0,
-                    "pit": 1.5,
-                    "shade": 1.5,
-                    "moisture": 2.0,
-                    "reach": 0.01,
-                    "clustering": 1.0,
-                    "cluster": 0.4
-                },
+                "preference": {"facing": [0.0, -1.5, 0.5], "seam": 2.0, "pit": 1.5, "shade": 1.5, "moisture": 2.0, "reach": 0.01, "clustering": 1.0, "cluster": 0.4},
                 "sites": {"spacing": 0.08, "delay": 30.0, "speed": 0.008, "speed_spread": 1.0, "raggedness": 0.35, "generations": 4},
                 "seed": 1
             },

@@ -7,11 +7,11 @@ namespace Rasm.Metal.Simulation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct FluidSource(fluid_source Record, Option<IMTLTexture> Field = default) {
-    internal fluid_source Bound => Record with { shape = Record.shape with { field = Field.Shaped(Record.shape.field) } };
+    internal fluid_source Bound => Record with { shape = Record.shape with { @field = Field.Shaped(Record.shape.@field) } };
 }
 
 public readonly record struct FluidObstacle(fluid_obstacle Record, Option<IMTLTexture> Field = default) {
-    internal fluid_obstacle Bound => Record with { shape = Record.shape with { field = Field.Shaped(Record.shape.field) } };
+    internal fluid_obstacle Bound => Record with { shape = Record.shape with { @field = Field.Shaped(Record.shape.@field) } };
 }
 
 public sealed record FluidScene(fluid_parameters Fluid, simulation_air Air) {

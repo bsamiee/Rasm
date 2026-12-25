@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../shading/primitives.h"
+#include "../stage.h"
 #include "figure.h"
 #include "yarn.h"
 

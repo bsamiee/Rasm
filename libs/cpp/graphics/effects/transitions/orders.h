@@ -59,7 +59,7 @@ struct Even_noise {
         const float persistence = 0.5F * (1.0F - smoothness);
         const float octaves = metal::max(-metal::log2(2.0F * grain * step), 0.0F);
         const float deviation = octave_deviation * metal::sqrt((1.0F - persistence) / (1.0F + persistence));
-        return normal_survival(fbm(point * grain, {octaves, persistence, 2.0F}, field, grain * step) / deviation);
+        return normal_survival(fbm(point * grain, {.detail = octaves, .roughness = persistence, .lacunarity = 2.0F}, field, grain * step) / deviation);
     }
 };
 

@@ -93,7 +93,8 @@ auto listed(NSDictionary<NSString*, id>* stage) -> std::unique_ptr<Listed> {
             .color = whole(parameter, @"color"),
         });
     });
-    each_item(stage, @"parts", [&](NSDictionary<NSString*, id>* member) { made->members.push_back({.path = kept(member, @"path"), .part = kept(member, @"part"), .offset = whole(member, @"offset")}); });
+    each_item(
+        stage, @"parts", [&](NSDictionary<NSString*, id>* member) { made->members.push_back({.path = kept(member, @"path"), .part = kept(member, @"part"), .offset = whole(member, @"offset")}); });
     each_item(stage, @"presets", [&](NSDictionary<NSString*, id>* preset) {
         auto& record = made->records.emplace_back(made->size);
         auto& entries = made->entries.emplace_back();
@@ -118,7 +119,9 @@ auto Listed::preset(std::string_view wanted) const -> const material_preset* _Nu
 }
 
 auto named(const material_entry* _Nullable entries, std::size_t count) -> std::map<std::string, std::string> {
-    return viewed(entries, count) | std::views::transform([](const material_entry& entry) static { return std::pair{std::string{entry.place}, std::string{entry.name}}; }) | std::ranges::to<std::map<std::string, std::string>>();
+    return viewed(entries, count)
+           | std::views::transform([](const material_entry& entry) static { return std::pair{std::string{entry.place}, std::string{entry.name}}; })
+           | std::ranges::to<std::map<std::string, std::string>>();
 }
 
 auto kept(const material_node& node) -> Node {
@@ -159,7 +162,8 @@ auto broken(const Listed& stage, std::span<const std::byte> record, std::span<co
             const auto end = other.offset + other.lanes * scalar_size(other.scalar);
             const auto drives = [&](const material_varying& control) { return control.offset < end && other.offset < control.offset + control.lanes * sizeof(float); };
             return !std::string_view{other.path}.starts_with(part)
-                   || (std::ranges::none_of(varying, drives) && std::ranges::all_of(record.subspan(other.offset, other.lanes * scalar_size(other.scalar)), [](std::byte held) static { return held == std::byte{}; }));
+                   || (std::ranges::none_of(varying, drives)
+                       && std::ranges::all_of(record.subspan(other.offset, other.lanes * scalar_size(other.scalar)), [](std::byte held) static { return held == std::byte{}; }));
         };
         return !part.empty() && std::ranges::all_of(stage.parameters, empty);
     };
@@ -243,7 +247,7 @@ auto material_library::open(const material_shaders& source) -> Outcome<> {
         NSArray<NSDictionary<NSString*, id>*>* const rows = document[@"stages"];
         NSDictionary<NSString*, NSDictionary<NSString*, NSNumber*>*>* const enumerations = document[@"interface"][@"cases"];
         NSString* const layout = [NSString stringWithFormat:@"layout_%@", document[@"digest"]];
-        channels.empty() ? each_item(document, @"channels", channelled) : void();
+        each_item(channels.empty() ? document : @{}, @"channels", channelled);
         each_item(document, @"parts", [&](NSDictionary<NSString*, id>* part) { components.push_back(listed(part)); });
         [enumerations enumerateKeysAndObjectsUsingBlock:[&](NSString* name, NSDictionary<NSString*, NSNumber*>* values, BOOL*) {
             [values enumerateKeysAndObjectsUsingBlock:[&](NSString* choice, NSNumber* value, BOOL*) {

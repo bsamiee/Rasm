@@ -15,7 +15,6 @@ import numpy
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 BUILT = ROOT / ".artifacts/plates"
-ROWS = 25
 
 
 class Step(ctypes.Structure):
@@ -26,7 +25,7 @@ def rows_of(library: ctypes.CDLL, chain: str, extent: float, side: int, origin: 
     pairs = [part.split("/") for part in chain.split("+")]
     address = lambda name: ctypes.addressof(ctypes.c_char.in_dll(library, name))
     steps = (Step * len(pairs))(*(Step(ctypes.cast(getattr(library, f"formed_{stage}"), ctypes.c_void_p).value, address(record)) for (stage, _), record in zip(pairs, records or [f"{stage}_{preset}" for stage, preset in pairs], strict=True)))
-    held = numpy.empty((ROWS, side, side, 4), numpy.float32)
+    held = numpy.empty((ctypes.c_uint.in_dll(library, "plate_texel_rows").value, side, side, 4), numpy.float32)
     corner = (ctypes.c_float * 2)(*origin)
     size = ctypes.c_uint.in_dll(library, "plate_state_size").value
 
@@ -41,7 +40,7 @@ def rows_of(library: ctypes.CDLL, chain: str, extent: float, side: int, origin: 
 
 
 def faults(channels: list[dict], rows: numpy.ndarray) -> Iterator[str]:
-    flat = rows.transpose(0, 3, 1, 2).reshape(ROWS * 4, -1)
+    flat = rows.transpose(0, 3, 1, 2).reshape(4 * len(rows), -1)
     for channel in channels:
         if channel["derived"]:
             continue
@@ -74,7 +73,7 @@ def main(jobs: Path) -> None:
     channels = json.loads((BUILT / "channels.json").read_text())["channels"]
     ready, refused = [], []
     for subject in json.loads(jobs.read_text()):
-        name, chain, extent, close, side = subject["name"], subject["chain"], subject["size"], subject["close"], subject.get("side", 1024 if subject.get("planes") else 768)
+        name, chain, extent, close, side = subject["name"], subject["chain"], subject["size"], subject["close"], subject.get("side", 1024)
         try:
             planes = {view: rows_of(library, chain, width, side, origin, subject.get("records")) for view, width, origin in (("whole", extent, (0.0, 0.0)), ("close", close, (0.31 * extent, 0.37 * extent)))}
         except (AttributeError, ValueError) as error:
@@ -91,7 +90,8 @@ def main(jobs: Path) -> None:
         for view, rows in planes.items():
             numpy.save(work / f"{name}-{view}.npy", rows)
         if subject.get("planes"):
-            numpy.savez_compressed(work / f"{name}.npz", **{f"{view}_{key}": value for view, rows in planes.items() for key, value in measured(rows).items()}, whole_m=extent, close_m=close)
+            numpy.savez_compressed(work / f"{name}-planes.npz", **{f"{view}_{key}": value for view, rows in planes.items() for key, value in measured(rows).items()}, whole_m=extent, close_m=close)
+            print(f"DRAWN {name}-planes", flush=True)
         ready.append(subject)
     jobs.write_text(json.dumps(ready))
     status = subprocess.run([os.environ["BLENDER_BIN"], "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(HERE / "scene.py"), "--", str(jobs)], check=False).returncode if ready else 0

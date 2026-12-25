@@ -1,21 +1,5 @@
 {
-    "material_fibers": {
-        "bamboo": {
-            "bundle": 0.0004,
-            "length": 0.05,
-            "persistence": 0.6,
-            "contrast": 0.05,
-            "swelling": 8e-06,
-            "roughness": 0.38,
-            "diffuse_roughness": 0.35,
-            "slope": 0.2,
-            "luster": 0.4,
-            "variety": 0.1,
-            "clouding": 0.05,
-            "cloud": 0.03,
-            "cloud_length": 6.0
-        }
-    },
+    "material_fibers": { "bamboo": { "bundle": 0.0004, "length": 0.05, "persistence": 0.6, "contrast": 0.05, "swelling": 8e-6, "roughness": 0.38, "diffuse_roughness": 0.35, "slope": 0.2, "luster": 0.4, "variety": 0.1, "clouding": 0.05, "cloud": 0.03, "cloud_length": 6.0 } },
     "material_culm": {
         "moso": {
             "source": "Phyllostachys edulis, bleached. Strands crowd toward the skin",
@@ -143,27 +127,9 @@
             "seed": 6
         }
     },
-    "material_poles": {
-        "green": {"radius": 0.026, "spread": 0.06, "heading": 1.5708, "bow": 0.04, "bow_length": 1.7, "seed": 1},
-        "fence": {"radius": 0.019, "spread": 0.25, "gap": 0.0005, "heading": 1.5708, "bow": 0.1, "bow_length": 1.3, "seed": 2}
-    },
+    "material_poles": { "green": { "radius": 0.026, "spread": 0.06, "heading": 1.5708, "bow": 0.04, "bow_length": 1.7, "seed": 1 }, "fence": { "radius": 0.019, "spread": 0.25, "gap": 0.0005, "heading": 1.5708, "bow": 0.1, "bow_length": 1.3, "seed": 2 } },
     "material_sawing": {
-        "strip": {
-            "source": "Strip split from the wall of a stalk of 100 mm",
-            "distance": 0.045,
-            "stem_scatter": 5.0,
-            "pith_scatter": 0.006,
-            "turn_scatter": 6.2832,
-            "seed": 5
-        },
-        "strip_edge": {
-            "source": "Edge of such a strip",
-            "distance": 0.045,
-            "angle": 1.5708,
-            "stem_scatter": 5.0,
-            "pith_scatter": 0.004,
-            "turn_scatter": 6.2832,
-            "seed": 5
-        }
+        "strip": { "source": "Strip split from the wall of a stalk of 100 mm", "distance": 0.045, "stem_scatter": 5.0, "pith_scatter": 0.006, "turn_scatter": 6.2832, "seed": 5 },
+        "strip_edge": { "source": "Edge of such a strip", "distance": 0.045, "angle": 1.5708, "stem_scatter": 5.0, "pith_scatter": 0.004, "turn_scatter": 6.2832, "seed": 5 }
     }
 }

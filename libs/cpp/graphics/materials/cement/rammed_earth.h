@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../../shading/parameter.h"
-#include "../aggregates/packing.h"
 #include "../ground/granular.h"
 #include "../stage.h"
 #include "concrete.h"

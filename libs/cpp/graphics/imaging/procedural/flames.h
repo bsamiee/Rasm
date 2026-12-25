@@ -35,6 +35,7 @@ typedef struct Flame {
     float soot PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Optical depth of a radius filled with soot") USUAL(0.5F, 5.0F);
     float cooling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Heat the gas loses on its way to the tip");
     uint32_t slices PARAMETER(parameter_unit_one, 1, flame_limit_slices, "Slices through the depth, which the sheet crosses in between") USUAL(4, 8);
+    uint32_t reserved;
 } Flame;
 
 typedef struct Embers {
@@ -53,7 +54,7 @@ typedef struct Embers {
 } Embers;
 
 static_assert(sizeof(Flame_limit) == 4U && alignof(Flame_limit) == 4U);
-static_assert(sizeof(Flame) == 112U && alignof(Flame) == 8U && __builtin_offsetof(Flame, width) == 44U && __builtin_offsetof(Flame, octaves) == 76U);
+static_assert(sizeof(Flame) == 128U && alignof(Flame) == 8U && __builtin_offsetof(Flame, width) == 44U && __builtin_offsetof(Flame, octaves) == 76U);
 static_assert(sizeof(Embers) == 392U && alignof(Embers) == 8U && __builtin_offsetof(Embers, frame) == 312U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -526,11 +526,14 @@ static inline auto rays_cut(const material_rays set, const Grain_point at, const
         const float seen = noise_visibility(0.5F * crowded);
         const Opening mean{metal::min(2.0F / 3.0F * set.width * bounded_moment(2.0F * set.spread) / set.pitch, 1.0F), 0.0F};
         const float doublings = metal::log2(metal::max(radius / pitch, 1.0F));
+        constexpr float2 shift(0.0F, 0.5F);
+        const float2 bands = metal::floor(doublings + shift);
+        const float2 births = bands - shift + 0.5F;
+        const float2 counts = metal::rint(math_tau * metal::exp2(births));
+        const float2 kept = metal::abs(2.0F * (doublings - births));
         const auto near = [&] { return fold(Steps<8U>(), Opening{}, [&](const uint index, const Opening held) {
-            const float shift = 0.5F * float(index & 1U);
-            const float band = metal::floor(doublings + shift);
-            const float born = band - shift + 0.5F;
-            const float count = metal::rint(math_tau * metal::exp2(born));
+            const uint lane = index & 1U;
+            const float count = counts[lane];
             const Dual<2> column = around * count;
             const float arc = math_tau * radius / count;
             const float width = metal::max(metal::length(column.slope) * arc, FLT_EPSILON * pitch);
@@ -538,7 +541,7 @@ static inline auto rays_cut(const material_rays set, const Grain_point at, const
             const float wrapped = place - count * metal::floor(place / count);
             const float level = at.along.value / (tallest * set.height) + golden * wrapped;
             const float row = metal::floor(level - 0.5F) + float(index >> 2U);
-            const float4 draw = unit_draws(int4(int(wrapped), int(2.0F * band) + int(index & 1U), int(row), 0), field);
+            const float4 draw = unit_draws(int4(int(wrapped), int(2.0F * bands[lane]) + int(lane), int(row), 0), field);
             const float size = metal::exp2(set.spread * triangular_quantile(draw.z));
             const float rise = (level - row - 0.25F - 0.5F * draw.y) * 2.0F * tallest / size;
             const float reach = 0.5F * set.width * size * metal::max(1.0F - rise * rise, 0.0F);
@@ -546,7 +549,7 @@ static inline auto rays_cut(const material_rays set, const Grain_point at, const
             const float2 ends = metal::clamp(edges, -reach, reach);
             const float share = (ends.y - ends.x) / width;
             const float2 walls = metal::max(reach - metal::abs(edges), 0.0F);
-            return share > 0.0F && draw.w > metal::abs(2.0F * (doublings - born)) ? held + Opening{share, Dual<2>(0.5F * share * reach, column.slope * (arc * (walls.y - walls.x) / width))} : held;
+            return share > 0.0F && draw.w > kept[lane] ? held + Opening{share, Dual<2>(0.5F * share * reach, column.slope * (arc * (walls.y - walls.x) / width))} : held;
         }); };
         return seen > 0.0F ? near() * seen + mean * (1.0F - seen) : mean;
     };
@@ -645,7 +648,7 @@ inline auto material_log::grown(const Surface_state held) const -> Grown {
     const float ripe = coverage(straight.growth - (stem.radius - wood.living) + cloud * wood.ring, wood.ring).value;
     const float taken = metal::saturate(ripe * wood.extractive_share * year.grade.y * metal::exp(board.y) * metal::mix(1.0F, year.late.value / metal::max(year.share, FLT_EPSILON), wood.affinity))
                         * (1.0F - point.resin);
-    const float3 clear = metal::mix(wood.tissue(ripe) * wood.thickening(gravity), absorption_ratio(float3(stem.branches.color)), point.resin) * (1.0F + point.bark);
+    const float3 clear = metal::mix(wood.tissue(ripe), absorption_ratio(float3(stem.branches.color)), point.resin) * wood.thickening(gravity) * (1.0F + point.bark);
     const float shade = metal::exp(board.x + cloud + fibers.contrast * strand.bundle.value);
     const float3 tint = metal::mix(deep_reflectance(clear * shade, float3(1.0F)), deep_reflectance(absorption_ratio(float3(wood.extractive)) * shade, float3(1.0F)), taken);
 

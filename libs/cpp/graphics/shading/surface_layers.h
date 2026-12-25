@@ -16,6 +16,7 @@ namespace shading {
 constexpr constant uint wavelength_lanes = sizeof(float4) / sizeof(float);
 constexpr constant float strongest_reflectance = 1.0F - 0x1p-12F;
 constexpr constant float least_bend = 0x1p-14F;
+constexpr constant float unbounded_depth = 1.0E+6F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,6 +32,7 @@ struct Passage {
     float variance = 0.0F;
     bool within = false;
     bool walked = false;
+    Glints glints = {};
     metal_spectral_quadrature spectrum = wavelength_bundle();
 };
 
@@ -259,6 +261,7 @@ struct Base_lobes {
     metal::float3x3 frame;
     float3 view;
     float retroreflection;
+    Glints glints;
     float3 body;
     float3 repeated;
     Sheet strayed;
@@ -285,7 +288,7 @@ struct Base_lobes {
     auto mirrored(const float3 light, const float radius) const -> Scattered {
         const auto lobe = [&](const float3 seen) { return substance.facets.mirrored(seen, light, radius, [&](const float cosine) { return substance.reflectance(cosine); }); };
         const Scattered seen = mixed(retroreflection, [&] { return lobe(view); }, [&] { return lobe(returning()); });
-        return {seen.value, rec709_luma(outgoing.mirrored) * seen.density};
+        return {glints(substance.facets.core, safe_normalize(view + light), radius) * seen.value, rec709_luma(outgoing.mirrored) * seen.density};
     }
 
     auto refracted(const float3 light) const -> Scattered {
@@ -318,14 +321,19 @@ struct Base_lobes {
 
     template <typename Surroundings>
     auto lit(const Surroundings around) const -> float3 {
+        const auto sparkle = [&](const float3 toward, const float radius) { return glints(substance.facets.core, safe_normalize(view + toward * frame), radius); };
         const auto arriving = [&](const Hazy_facets facets, const float3 toward) {
-            return facets.over([&](const Microfacets lobe) { return around.reflected(Mirror_lobe::about(frame * toward, metal::copysign(1.0F, toward.z) * normal(), lobe.alpha())); });
+            return facets.over([&](const Microfacets lobe) { return around.reflected(Mirror_lobe::about(frame * toward, metal::copysign(1.0F, toward.z) * normal(), lobe.alpha()), sparkle); });
         };
         const auto mirror = [&] { return mixed(retroreflection, [&] { return arriving(substance.facets, returning()); }, [&] { return arriving(substance.facets, view); }); };
         const auto beyond = [&] {
-            const float bend = 0.5F * (1.0F - 1.0F / substance.index);
-            const float3 bent = metal::refract(-view, float3(0.0F, 0.0F, 1.0F), 1.0F / substance.index);
-            return mixed(substance.walled, [&] { return arriving(substance.facets.scaled(bend * bend), bent); }, [&] { return arriving(substance.wall_facets(), -view); });
+            const auto bent = [&](const float index) {
+                const float bend = 0.5F * (1.0F - 1.0F / index);
+                return arriving(substance.facets.scaled(bend * bend), metal::refract(-view, float3(0.0F, 0.0F, 1.0F), 1.0F / index));
+            };
+            const bool dispersed = metal::any(substance.indices != substance.index);
+            const auto split = [&](const uint lane, const float3 sum) { return sum + bent(substance.indices[lane]) * (dispersed ? substance.interface.light.colors[int(lane)] : float3(1.0F)); };
+            return mixed(substance.walled, [&] { return fold(Steps<wavelength_lanes>(dispersed ? wavelength_lanes : 1U), float3(0.0F), split); }, [&] { return arriving(substance.wall_facets(), -view); });
         };
         const float3 spread = outgoing.upward * around.irradiance(normal()) + (metal::any(outgoing.downward > 0.0F) ? outgoing.downward * around.irradiance(-normal()) : float3(0.0F));
         return M_1_PI_F * spread + outgoing.mirrored * mirror() + (metal::any(outgoing.passed > 0.0F) ? outgoing.passed * beyond() : float3(0.0F));
@@ -369,7 +377,8 @@ struct Base {
         const float solid = (1.0F - thin) * fleshy();
         const float clouded = (1.0F - thin) * surface.transmission.a;
         const bool within = passage.within && surface.transmission.a > 0.0F;
-        const float thickness = surface.thickness * float(!passage.walked && !within);
+        const bool deep = surface.thickness <= 0.0F && surface.transmission_depth > 0.0F && clouded > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
+        const float thickness = (deep ? unbounded_depth : surface.thickness) * float(!passage.walked && !within);
         const float walled = metal::max(thin, float(thickness > 0.0F));
         const bool dispersed = surface.dispersion * surface.transmission.a * (1.0F - walled) > 0.0F;
         const Interface interface = Interface::of(surface, passage, within, dispersed);
@@ -382,7 +391,7 @@ struct Base {
         return {
             .tint = surface.specular.rgb,
             .buried = body.reflected * float(passage.walked),
-            .depth = metal::mix(glass().extinction * thickness, tint_depth(), metal::max(thin, float(surface.transmission_depth <= 0.0F))),
+            .depth = metal::mix(glass().extinction * thickness, tint_depth() * metal::mix(0.5F, 1.0F, walled), metal::max(thin, float(surface.transmission_depth <= 0.0F))),
             .indices = metal::select(indices, 1.0F / indices, bool4(within)),
             .conductor = conductor,
             .conductor_index = surface.film_weight * surface.film_thickness * surface.conductor.a > 0.0F ? conductor.refractive_index(interface.light.at) : Phasor(1.0F),
@@ -415,6 +424,7 @@ struct Base {
             .frame = frame,
             .view = view,
             .retroreflection = surface.retroreflection,
+            .glints = passage.glints,
             .body = crossing / held.interface.entered(around),
             .repeated = held.repeated() * (at.lost / around.lost),
             .strayed = held.clear() > 0.0F ? held.strayed(at, view.z) : Sheet{},
@@ -444,14 +454,16 @@ struct Covered_surroundings {
     float index;
     float3 outward;
 
-    auto reflected(const Mirror_lobe lobe) const -> float3 {
+    template <typename Sparkle>
+    auto reflected(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+        const auto within = [&](const float3 direction, const float radius) { return sparkle(refracted(direction, top.frame[2], index), radius / index); };
         const float slope = metal::dot(lobe.axis, top.frame[2]);
         const auto leaving = [&] {
             const float cosine = refraction_cosine(slope, 1.0F / index);
             const float freed = 1.0F - top.lobe.trapped(lobe.alpha(), cosine);
-            return freed * top.passed(index, cosine) * around.reflected(lobe.refracted(refracted(lobe.axis, top.frame[2], 1.0F / index), index));
+            return freed * top.passed(index, cosine) * around.reflected(lobe.refracted(refracted(lobe.axis, top.frame[2], 1.0F / index), index), within);
         };
-        return slope > 0.0F ? leaving() : around.reflected(lobe);
+        return slope > 0.0F ? leaving() : around.reflected(lobe, sparkle);
     }
 
     auto irradiance(const float3 normal) const -> float3 { return metal::select(float3(1.0F), outward, bool3(metal::dot(normal, top.frame[2]) > 0.0F)) * around.irradiance(normal); }
@@ -510,7 +522,7 @@ struct Over_lobes {
             const float3 spread = own.upward * around.irradiance(top.frame[2]) + (metal::any(own.downward > 0.0F) ? own.downward * around.irradiance(-top.frame[2]) : float3(0.0F));
             const float3 passed = M_1_PI_F * spread + through * below[0].lit(Covered_surroundings<Lobe, Surroundings>{around, top, trap.index, outward});
             if constexpr (Lobe::mirrors == 1U) {
-                return passed + own.mirrored * around.reflected(Mirror_lobe::about(metal::reflect(-view, top.frame[2]), top.frame[2], top.lobe.facets.alpha()));
+                return passed + own.mirrored * around.reflected(Mirror_lobe::about(metal::reflect(-view, top.frame[2]), top.frame[2], top.lobe.facets.alpha()), Glints{});
             } else {
                 return passed;
             }

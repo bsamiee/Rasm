@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../../shading/primitives.h"
-#include "../coatings/dye.h"
 #include "../stage.h"
 #include "../structure/strands.h"
 
@@ -46,7 +45,7 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
     const auto rolled = [&](const Pills over, const Strewn<2> pill) -> Pills {
         const float2 center(pill.local[0].value, pill.local[1].value);
         const float lump = 1.0F + raggedness * (gradient_noise(branch(seed, 3U))(center + 9.0F * pill.draw.xy).value - 0.5F);
-        const Dual<2> inside = 1.0F - (pill.local[0] * pill.local[0] + pill.local[1] * pill.local[1]) * (1.0F / (lump * lump));
+        const Dual<2> inside = 1.0F - (squared(pill.local[0]) + squared(pill.local[1])) * (1.0F / (lump * lump));
         const auto ball = [&] { return max(over.rise, sqrt(inside) * (1.0F + wound * height) * (2.0F * height * pill.radius)); };
         const float cover = coverage(-inside).value;
         return {inside.value > 0.0F ? ball() : over.rise, metal::max(over.cover, cover), cover > over.cover ? noise.value : over.tone};

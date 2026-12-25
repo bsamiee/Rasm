@@ -182,6 +182,7 @@ class MaterialBake(GivenPlanes, ReliefPasses, total=False):
     - `origin`, `turn`: Place in the material, the turn a quaternion x, y, z, w
     - `across`, `down`: What lies past the left and right and past the top and bottom edges
     - `overlap`, `feather`: Where a tile may be cut for stages that do not repeat, and the blend along that cut
+    - `padding`: Texels every plane but coverage carries the edge of a chart past `positions`
     - `formed`: Material whose relief is measured and eroded, by default the one below all wear. A design states its own
     - `channels`: Properties to return beside the coverage, by default all a texel stores
     - `pace`: Seconds per command, share of the GPU and patience
@@ -194,6 +195,7 @@ class MaterialBake(GivenPlanes, ReliefPasses, total=False):
     down: str
     overlap: float
     feather: float
+    padding: int
     formed: Material
     channels: Iterable[str]
     pace: Mapping[str, float]
@@ -354,6 +356,7 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
                         "down": found(wraps, options.get("down", edge), "listing"),
                         "overlap": options.get("overlap", span / 8.0),
                         "feather": options.get("feather", 0.0),
+                        "padding": options.get("padding", 0),
                     },
                     "environment": {
                         "given": {name: plane for name, plane in options.items() if name in GivenPlanes.__annotations__},

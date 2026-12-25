@@ -37,8 +37,8 @@ typedef struct Cloud_layer {
     float bank MEANING("Height at which the cloud has thinned to nothing, 0 to leave it whole");
 } Cloud_layer;
 
-static_assert(sizeof(Cloud_layer) == 368U && alignof(Cloud_layer) == 8U);
-static_assert(__builtin_offsetof(Cloud_layer, noise) == 32U && __builtin_offsetof(Cloud_layer, frame) == 240U && __builtin_offsetof(Cloud_layer, bend_reach) == 300U);
+static_assert(sizeof(Cloud_layer) == 416U && alignof(Cloud_layer) == 8U);
+static_assert(__builtin_offsetof(Cloud_layer, noise) == 32U && __builtin_offsetof(Cloud_layer, frame) == 288U && __builtin_offsetof(Cloud_layer, bend_reach) == 348U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

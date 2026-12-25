@@ -5,7 +5,6 @@
 #include "films.h"
 #include "../../shading/primitives.h"
 #include "../../shading/spectra.h"
-#include "../../shading/substances.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
 #include "../structure/strands.h"

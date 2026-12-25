@@ -26,17 +26,23 @@ public sealed partial class Octaves {
     public float Detail { get; }
     public float Roughness { get; }
     public float Lacunarity { get; }
+    public float Damping { get; }
+    public float Advection { get; }
+    public Angle Turn { get; }
+
+    public static Octaves Create(float detail, float roughness, float lacunarity) => Create(detail, roughness, lacunarity, 0f, 0f, Angle.Zero);
 
     internal int Count => Roughness is 0f ? 1 : (int)float.Ceiling(Detail) + 1;
 
     internal Seq<(double Weight, double Amplitude)> Spectrum
         => toSeq(Range(0, Count)).Map(octave => (double.Min(1d, Detail - octave + 1d), double.Pow(Roughness, octave)));
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity)
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity, ref float damping, ref float advection, ref Angle turn)
         => validationError = detail is >= 0f and <= 15f && roughness is >= 0f and <= 1f && lacunarity is > 0f and <= 1000f
+            && damping is >= 0f and <= 100f && advection is >= -10f and <= 10f && double.Abs(turn.Radians.ToDouble()) <= double.Tau
             && (roughness is 0f || float.IsFinite(float.Pow(lacunarity, float.Ceiling(detail))))
             ? null
-            : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity));
+            : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity, damping, advection, turn));
 }
 
 [SmartEnum<int>]
@@ -147,7 +153,7 @@ public sealed partial class PerlinNoise {
     public float Gain { get; }
 
     public Fin<PerlinNoise> WithRoughness(float roughness)
-        => Octaves.TryCreate(Octaves.Detail, roughness, Octaves.Lacunarity, out Octaves? octaves, out Fault<ImagingReason>? error)
+        => Octaves.TryCreate(Octaves.Detail, roughness, Octaves.Lacunarity, Octaves.Damping, Octaves.Advection, Octaves.Turn, out Octaves? octaves, out Fault<ImagingReason>? error)
             && TryCreate(Dimensions, octaves, Distortion, Fractal, Offset, Gain, out PerlinNoise? changed, out error) ? changed : error;
 
     static partial void ValidateFactoryArguments(
@@ -191,12 +197,29 @@ public sealed partial class WaveNoise {
             : Fault.Of(ImagingReason.Range, (distortion, phase, detailScale));
 }
 
+[ComplexValueObject]
+[ValidationError<Fault<ImagingReason>>]
+public sealed partial class ShardNoise {
+    public NoiseDimensions Dimensions { get; }
+    public Octaves Octaves { get; }
+    public float Distortion { get; }
+    public float Sharpness { get; }
+    public int Count { get; }
+
+    static partial void ValidateFactoryArguments(
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref float sharpness, ref int count)
+        => validationError = float.IsFinite(distortion) && sharpness is >= SHARPLOW and <= SHARPHIGH && count is >= 1 and <= (int)metal_noise_limit.shards
+            ? null
+            : Fault.Of(ImagingReason.Range, (dimensions, octaves, distortion, sharpness, count));
+}
+
 [JsonDerivedType(typeof(Perlin), nameof(Perlin))]
 [JsonDerivedType(typeof(Voronoi), nameof(Voronoi))]
 [JsonDerivedType(typeof(Gabor), nameof(Gabor))]
 [JsonDerivedType(typeof(Magic), nameof(Magic))]
 [JsonDerivedType(typeof(Wave), nameof(Wave))]
 [JsonDerivedType(typeof(White), nameof(White))]
+[JsonDerivedType(typeof(Shard), nameof(Shard))]
 public closed record NoiseBasis {
     public sealed record Perlin(PerlinNoise Noise) : NoiseBasis {
         public static Perlin Default { get; } = Fbm(Octaves.Create(2f, 0.5f, 2f)).ThrowIfFail();
@@ -222,6 +245,8 @@ public closed record NoiseBasis {
     public sealed record White(NoiseDimensions Dimensions) : NoiseBasis {
         public static White Default { get; } = new(NoiseDimensions.Three);
     }
+
+    public sealed record Shard(ShardNoise Noise) : NoiseBasis;
 }
 
 public sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, float Tunnel, float Spin) {
@@ -272,10 +297,12 @@ public sealed record EmberStyle {
 public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, ShortSideLength ScaleY, float DriftX, float DriftY, float Evolution) {
     public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
 
+    [Description("Times the distortion of the basis bends itself")] public int Stages { get; init; }
+
     internal bool Animated => this is not { DriftX: 0f, DriftY: 0f, Evolution: 0f };
 
     internal Fin<NoiseSource> Validated()
-        => Fault.Unless(float.IsNormal(ScaleX) && float.IsNormal(ScaleY) && TensorPrimitives.IsFiniteAll([DriftX, DriftY, Evolution]), ImagingReason.Range, this).Map(_ => this);
+        => Fault.Unless(float.IsNormal(ScaleX) && float.IsNormal(ScaleY) && TensorPrimitives.IsFiniteAll([DriftX, DriftY, Evolution]) && Stages is >= 0 and <= (int)metal_noise_limit.stages, ImagingReason.Range, this).Map(_ => this);
 
     public Fin<NoiseSource> Rescaled(ShortSideLength width)
         => from current in Validated()

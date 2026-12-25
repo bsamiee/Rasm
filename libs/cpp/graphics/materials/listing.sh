@@ -14,11 +14,15 @@ filter=(jq -L "${folder}")
 
 # --- [DECLARATIONS] ---------------------------------------------------------------------
 
-realpath -- "$@" | sed 's/.*/#include "&"/' >"${work}/stages.h"
+{
+    realpath -- "$@"
+    echo graphics/shading/substances.h
+} | sed 's/.*/#include "&"/' >"${work}/stages.h"
 "${compiler[@]}" -nostdlibinc -fsyntax-only -Xclang -ast-dump=json "${work}/stages.h" >"${work}/declarations.json"
 "${compiler[@]}" -nostdlibinc -MM -MT stages "${work}/stages.h" >"${work}/headers"
-mapfile -t folders < <(tr -s '\\ ' '\n' <"${work}/headers" | sed -n 's|/[^/]*\.h$||p' | xargs realpath | sort -u)
-mapfile -t documents < <(find "${folders[@]}" -maxdepth 1 -name '*.json' | sort)
+tr -s '\\ ' '\n' <"${work}/headers" | sed -n 's|/[^/]*\.h$||p' | xargs realpath | sort -u >"${work}/folders"
+xargs -I{} find {} -maxdepth 1 -name '*.json' <"${work}/folders" >"${work}/documents"
+mapfile -t documents <"${work}/documents"
 jq -c 'del(."$schema")' "${documents[@]:-/dev/null}" >"${work}/documents.json"
 digest=$(cat -- "${INTERFACE_DIGEST:-/dev/null}")
 listing=$(cat -- "${LISTING_DIGEST:-/dev/null}")
@@ -34,7 +38,7 @@ case ${output} in
     *.schema.json) "${filter[@]}" --slurpfile documents "${work}/documents.json" -f "${folder}/schema.jq" "${work}/declarations.json" >"${output}" ;;
     *.h)
         facts
-        cp -- "${work}/presets.h" "${output}"
+        cat -- "${work}/presets.h" >"${output}"
         ;;
     *)
         facts
@@ -43,7 +47,7 @@ case ${output} in
         "${work}/listing" | jq -f "${folder}/measured.jq" "${work}/facts.json" /dev/stdin >"${work}/listing.json"
         case ${output} in
             *.swift) "${filter[@]}" -r -f "${folder}/swift.jq" "${work}/listing.json" >"${output}" ;;
-            *) cp -- "${work}/listing.json" "${output}" ;;
+            *) cat -- "${work}/listing.json" >"${output}" ;;
         esac
         ;;
 esac

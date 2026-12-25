@@ -5,7 +5,7 @@ def ours: with_entries(select(.key | startswith("material_")));
 (records | ours) as $records
 | (enumerations | ours) as $enumerations
 | ([declared("EnumDecl")[] | select(any(.inner[]?; .kind == "FlagEnumAttr")) | .name]) as $flags
-| (presets | map(select(.name | startswith("material_")))) as $presets
+| (presets | map(select((.name | startswith("material_")) and (.type | contains("[") | not)))) as $presets
 | "---",
 "Name: MaterialsLayout",
 "",

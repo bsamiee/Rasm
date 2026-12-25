@@ -68,11 +68,11 @@
             "spending": 0.15,
             "stipple": [0.005, 0.01],
             "relief": 0.0003,
-            "smoothness": 0.8,
+            "persistence": 0.574,
             "peaking": 0.3,
             "seed": 2
         },
-        "spray": {"stipple": [0.0025, 0.0025], "relief": 4e-05, "smoothness": 0.8, "peaking": 0.4, "seed": 3},
+        "spray": {"stipple": [0.0025, 0.0025], "relief": 4e-05, "persistence": 0.574, "peaking": 0.4, "seed": 3},
         "trowel": {
             "marks": "trowel_edge",
             "pass": [0.3, 0.3],

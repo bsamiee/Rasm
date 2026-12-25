@@ -32,6 +32,11 @@ internal static class ProceduralKernels {
             Reprojection projected => Reprojections.Encode(projected, generated.Extent),
             Finishing finishing => EffectKernels.Encode(finishing, generated.Extent),
             Drafting drawing => EffectKernels.Encode(drawing),
+            ProceduralField.AirTable table => Atmospheres.Encode(table),
+            ProceduralField.ClearSky sky => Atmospheres.Encode(sky, generated.Extent),
+            ProceduralField.CloudDeck clouds => Atmospheres.Encode(clouds, generated.Extent),
+            ProceduralField.AirLayer air => Atmospheres.Encode(air, generated.Extent),
+            ProceduralField.Slice slice => Atmospheres.Encode(slice, generated.Extent),
             Shading shade => EffectKernels.Encode(shade, generated.Extent),
             Matching match => ColorMatching.Encode(match, generated.Extent),
             Printing print => Impressions.Encode(print, generated.Extent),
@@ -350,7 +355,7 @@ internal static class ProceduralKernels {
         return (mosaic.Sites switch {
             NoiseBasis.Voronoi { Noise: { Smoothness: 0f, Octaves.Detail: 0f } sites }
                 when mosaic.Pitch >= 1f && sites.Dimensions == NoiseDimensions.Two && sites.Feature == VoronoiFeature.F1 => SiteMeans(sites),
-            NoiseBasis.Perlin or NoiseBasis.Voronoi or NoiseBasis.Gabor or NoiseBasis.Magic or NoiseBasis.Wave or NoiseBasis.White =>
+            NoiseBasis.Perlin or NoiseBasis.Voronoi or NoiseBasis.Gabor or NoiseBasis.Magic or NoiseBasis.Wave or NoiseBasis.White or NoiseBasis.Shard =>
                 ProceduralField.CellMeans.Fit(mosaic.Input, extent, mosaic.Pitch, mosaic.Pitch).Map(static mean => (Mean: (PixelPass)mean, Search: 1L)),
         }).Map<Work>(averages => Dispatch(parameters, [mosaic.Input, averages.Mean, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)], averages.Search));
 

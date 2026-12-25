@@ -186,11 +186,9 @@ auto fields_of(const Listed& listed) -> std::vector<Field> {
         auto& field = found != made.end() ? found->second : made.emplace_back(offset, Field{.key = key, .many = path.ends_with(']')}).second;
         add(field);
     };
-    const auto own = [](std::string_view path) static { return !path.contains('.'); };
-    std::ranges::for_each(
-        listed.parameters, [&](const material_parameter& control) { own(control.path) ? keep(control.path, control.offset, [&](Field& field) { field.controls.push_back(&control); }) : void(); });
-    std::ranges::for_each(
-        listed.members, [&](const material_member& member) { own(member.path) ? keep(member.path, member.offset, [&](Field& field) { field.members.push_back(&member); }) : void(); });
+    const auto own = std::views::filter([](const auto& held) static { return !std::string_view{held.path}.contains('.'); });
+    std::ranges::for_each(listed.parameters | own, [&](const material_parameter& control) { keep(control.path, control.offset, [&](Field& field) { field.controls.push_back(&control); }); });
+    std::ranges::for_each(listed.members | own, [&](const material_member& member) { keep(member.path, member.offset, [&](Field& field) { field.members.push_back(&member); }); });
     std::ranges::stable_sort(made, {}, &std::pair<std::uint32_t, Field>::first);
     return made | std::views::transform(&std::pair<std::uint32_t, Field>::second) | std::ranges::to<std::vector>();
 }
@@ -266,7 +264,7 @@ struct Reader {
             std::ranges::copy(
                 graphics::materials::viewed(static_cast<const std::byte*>(preset->record), part.size).subspan(spot.offset - offset, spot.size), std::span{stage.record}.subspan(spot.offset).begin());
             stage.names.merge(rebased(names, spot.path, spot.path));
-            own ? void(stage.bases.emplace(spot.path, name)) : void();
+            stage.bases.merge(own ? std::map<std::string, std::string>{{spot.path, name}} : std::map<std::string, std::string>{});
             return {};
         };
         return around.empty() ? refused(place, "stands on no preset to return to") : returned();
@@ -454,12 +452,12 @@ struct Reader {
         std::ranges::copy(std::span{from.record}.subspan(source.offset, source.size), std::span{stage.record}.subspan(into.offset).begin());
         stage.names.merge(rebased(from.names, source.path, into.path));
         stage.bases.merge(rebased(from.bases, source.path, into.path));
-        const auto own = from.bases.find(source.path);
-        own != from.bases.end() ? void(stage.bases.emplace(into.path, own->second)) : void();
-        std::ranges::for_each(from.varied, [&](Varied held) {
-            const bool moved = held.control.offset >= source.offset && held.control.offset < source.offset + source.size;
+        const auto own = std::views::filter([&](const auto& row) { return row.first == source.path; });
+        const auto held_there = std::views::filter([&](const Varied& held) { return held.control.offset >= source.offset && held.control.offset < source.offset + source.size; });
+        std::ranges::for_each(from.bases | own, [&](const auto& row) { stage.bases.emplace(into.path, row.second); });
+        std::ranges::for_each(from.varied | held_there, [&](Varied held) {
             held.control.offset += static_cast<std::uint32_t>(into.offset - source.offset);
-            moved ? stage.varied.push_back(held) : void();
+            stage.varied.push_back(std::move(held));
         });
     }
 
@@ -488,11 +486,11 @@ struct Reader {
                 auto* const stated = as<NSString>(entry[@"name"]);
                 const auto name = text_of(stated);
                 const auto at = stated != nil ? joined(place, name) : std::format("{}[{}]", place, index);
-                const auto same = std::ranges::find_if(spots, [&](const Spot& spot) { return !name.empty() && called(before.names, spot) == name; });
+                const auto same = std::views::filter([&](const Spot& spot) { return !name.empty() && called(before.names, spot) == name; });
                 const bool twice = !name.empty() && std::ranges::any_of(spots, [&](const Spot& spot) { return called(stage.names, spot) == name; });
                 const auto build = [&] {
-                    same != spots.end() ? carry(before, *same, spots[index]) : void();
-                    name.empty() ? void() : void(stage.names.insert_or_assign(spots[index].path, name));
+                    std::ranges::for_each(spots | same | std::views::take(1), [&](const Spot& spot) { carry(before, spot, spots[index]); });
+                    stage.names.merge(name.empty() ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{spots[index].path, name}});
                     return state(part, spots[index], at, without(entry, entry_keys));
                 };
                 return entry == nil ? refused(at, std::format("is {}, no entry with a name", shown(list[index]))) : twice ? refused(at, "stands there twice") : build();
@@ -626,12 +624,13 @@ struct Chain {
                                                                    return static_cast<std::uint32_t>(stages.size());
                                                                });
         };
-        return node == nil         ? refused(place, "is no stage")
-               : known == nullptr  ? refused(joined(place, "stage"), std::format("is {}, in no opened listing", node[@"stage"] != nil ? shown(node[@"stage"]) : "missing"), Cause::missing)
-               : named(name) != 0U ? refused(joined(place, "name"), std::format("is {}, which an earlier stage has", quoted(name)))
-                                   : surface(node[@"on"], before, joined(place, "on")).and_then([&](std::uint32_t start) {
-                                         return surface(node[@"with"], 0U, joined(place, "with")).and_then([&](std::uint32_t second) -> std::expected<std::uint32_t, Refusal> { return made(start, second); });
-                                     });
+        return node == nil        ? refused(place, "is no stage")
+               : known == nullptr ? refused(joined(place, "stage"), std::format("is {}, in no opened listing", node[@"stage"] != nil ? shown(node[@"stage"]) : "missing"), Cause::missing)
+               : named(name) != 0U
+                   ? refused(joined(place, "name"), std::format("is {}, which an earlier stage has", quoted(name)))
+                   : surface(node[@"on"], before, joined(place, "on")).and_then([&](std::uint32_t start) {
+                         return surface(node[@"with"], 0U, joined(place, "with")).and_then([&](std::uint32_t second) -> std::expected<std::uint32_t, Refusal> { return made(start, second); });
+                     });
     }
 
     auto chained(NSArray* list, std::uint32_t start, const std::string& place) -> std::expected<std::uint32_t, Refusal> {
@@ -655,6 +654,8 @@ auto block(char open, const std::vector<std::string>& items, char close, std::si
 
 auto stated(const std::string& key, const std::string& value) -> std::string { return std::format("{}: {}", quoted(key), value); }
 
+auto given(bool held, const std::string& key, std::invocable auto value) -> std::vector<std::string> { return held ? std::vector{stated(key, value())} : std::vector<std::string>{}; }
+
 struct Writer {
     const material_library& library;
     const Stage& stage;
@@ -666,7 +667,7 @@ struct Writer {
         const auto property = std::ranges::find(library.channels, held.property, &material_channel::property);
         const auto* const lane = std::ranges::find(shared_lanes, held.lane, &std::pair<const char*, std::uint32_t>::second);
         std::vector<std::string> rows{stated("kind", quoted(kind != kinds.end() ? kind->first : std::string{}))};
-        const auto add = [&](bool given, const char* key, const auto& value) { given ? rows.push_back(stated(key, std::invoke(value))) : void(); };
+        const auto add = [&](bool stands, const char* key, const auto& value) { rows.append_range(given(stands, key, value)); };
         const auto real = [&](const char* key, float value) { add(std::is_neq(value <=> 0.0F), key, [&] { return written(value); }); };
         const auto whole = [&](const char* key, std::uint32_t value) { add(value != 0U, key, [&] { return std::to_string(value); }); };
         add(held.kind == material_field_kind_image, "image", [&] { return quoted(varied.path); });
@@ -683,9 +684,11 @@ struct Writer {
         real("most", held.most);
         add(held.curve.count > 1U, "curve", [&] {
             return block('[',
-                std::span{held.curve.knots}.first(held.curve.count) | std::views::transform([](const material_knot& knot) static { return std::format("[{}, {}]", written(knot.share), written(knot.taken)); })
-                    | std::ranges::to<std::vector>(),
-                ']', indent + step);
+                std::span{held.curve.knots}.first(held.curve.count) | std::views::transform([](const material_knot& knot) static {
+                    return std::format("[{}, {}]", written(knot.share), written(knot.taken));
+                }) | std::ranges::to<std::vector>(),
+                ']',
+                indent + step);
         });
         return block('{', rows, '}', indent);
     }
@@ -785,7 +788,7 @@ struct Arrangement {
         const auto rest = std::views::indices(stages.size()) | std::views::reverse;
         std::ignore = std::ranges::fold_left(rest, surface, [&](std::uint32_t held, std::size_t) {
             const bool open = held != 0U && !placed[held - 1U];
-            open ? found.push_back(held) : void();
+            found.append_range(std::views::repeat(held, open ? 1 : 0));
             return open ? stages[held - 1U].before : 0U;
         });
         return found | std::views::reverse | std::ranges::to<std::vector>();
@@ -814,10 +817,10 @@ struct Arrangement {
                 const auto& listed = *library.listing(stage.stage);
                 const auto short_name = stage.stage.starts_with("material_") ? stage.stage.substr(std::string_view{"material_"}.size()) : stage.stage;
                 std::vector<std::string> rows{stated("stage", quoted(short_name))};
-                stage.name.empty() ? void() : rows.push_back(stated("name", quoted(stage.name)));
-                held.on.empty() ? void() : rows.push_back(stated("on", quoted(held.on)));
-                held.shared.empty() ? void() : rows.push_back(stated("with", quoted(held.shared)));
-                held.with.empty() ? void() : rows.push_back(stated("with", text(held.with, indent + step)));
+                rows.append_range(given(!stage.name.empty(), "name", [&] { return quoted(stage.name); }));
+                rows.append_range(given(!held.on.empty(), "on", [&] { return quoted(held.on); }));
+                rows.append_range(given(!held.shared.empty(), "with", [&] { return quoted(held.shared); }));
+                rows.append_range(given(!held.with.empty(), "with", [&] { return text(held.with, indent + step); }));
                 rows.append_range(Writer{.library = library, .stage = stage}.rows(listed, 0U, {}, indent + step));
                 return block('{', rows, '}', indent + step);
             }) | std::ranges::to<std::vector>(),
@@ -835,7 +838,7 @@ auto arranged(const material_library& library, std::vector<Stage> stages, std::s
         const auto first = arrangement.chain({spine.begin(), turn + 1}, 0U, "formed");
         const auto after = arrangement.chain({turn + 1, spine.end()}, *turn, "weathered");
         std::vector<std::string> rows{stated("formed", arrangement.text(first, step))};
-        after.empty() ? void() : rows.push_back(stated("weathered", arrangement.text(after, step)));
+        rows.append_range(given(!after.empty(), "weathered", [&] { return arrangement.text(after, step); }));
         auto text = block('{', rows, '}', 0U) + "\n";
         return std::make_unique<material_design>(library, std::move(stages), formed, std::move(text));
     };
@@ -872,14 +875,9 @@ auto designed(const material_library& library, id value, std::span<const Stage> 
 }
 
 auto tokens(std::string_view place) -> std::vector<std::string> {
-    std::vector<std::string> found{};
-    std::ranges::for_each(place, [&, fresh = true](char letter) mutable {
-        fresh || letter == '[' ? void(found.emplace_back()) : void();
-        fresh = letter == '.';
-        fresh ? void() : found.back().push_back(letter);
-    });
-    std::erase(found, std::string{});
-    return found;
+    return place | std::views::chunk_by([](char before, char after) static { return before != '.' && after != '.' && after != '['; })
+           | std::views::transform([](const auto& part) static { return part | std::ranges::to<std::string>(); }) | std::views::filter([](const std::string& part) static { return part != "."; })
+           | std::ranges::to<std::vector>();
 }
 
 auto index_of(const std::string& token) -> std::size_t {
@@ -1004,10 +1002,10 @@ auto kept(material_design* _Nullable* _Nonnull into) {
 material_design::material_design(const material_library& held, std::vector<Stage> made, std::size_t relieved, std::string written)
     : library{held}, stages{std::move(made)}, formed{relieved}, text{std::move(written)}, surfaces{noded(stages), formed} {
     std::ranges::for_each(std::views::indices(stages.size()), [&](std::size_t node) {
-        std::ranges::for_each(std::views::indices(stages[node].varied.size()), [&](std::size_t varying) {
-            const auto& varied = stages[node].varied[varying];
-            varied.control.field.kind == material_field_kind_image ? images.push_back({.path = varied.path.c_str(), .node = node, .varying = varying}) : void();
-        });
+        const auto& varied = stages[node].varied;
+        const auto pictured = std::views::filter([&](std::size_t varying) { return varied[varying].control.field.kind == material_field_kind_image; });
+        std::ranges::for_each(
+            std::views::indices(varied.size()) | pictured, [&](std::size_t varying) { images.push_back({.path = varied[varying].path.c_str(), .node = node, .varying = varying}); });
     });
 }
 
@@ -1055,7 +1053,7 @@ auto material_design_image_set(material_design* design, size_t image, void* _Nul
         design->stages[held.node].varied[held.varying].image = graphics::materials::borrowed(texture);
         design->surfaces.nodes[held.node].varying[held.varying].field.image = texture;
     };
-    image < design->images.size() ? set(design->images[image]) : void();
+    std::ranges::for_each(design->images | std::views::drop(static_cast<std::ptrdiff_t>(std::min(image, design->images.size()))) | std::views::take(1), set);
 }
 
 auto material_design_destroy(material_design* _Nullable design) noexcept -> void { delete design; }

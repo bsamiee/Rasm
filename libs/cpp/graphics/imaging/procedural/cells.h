@@ -42,10 +42,10 @@ typedef struct Glyph_tiles {
 } Glyph_tiles;
 
 static_assert(sizeof(Mosaic_finish) == 16U && alignof(Mosaic_finish) == 4U);
-static_assert(sizeof(Mosaic_sites) == 136U && alignof(Mosaic_sites) == 4U);
+static_assert(sizeof(Mosaic_sites) == 160U && alignof(Mosaic_sites) == 4U);
 static_assert(sizeof(Glyph_alignment) == 16U && alignof(Glyph_alignment) == 4U);
 static_assert(sizeof(Glyph_tiles) == 48U && alignof(Glyph_tiles) == 8U);
-static_assert(__builtin_offsetof(Mosaic_sites, seed) == 108U && __builtin_offsetof(Glyph_tiles, seed) == 28U);
+static_assert(__builtin_offsetof(Mosaic_sites, seed) == 132U && __builtin_offsetof(Glyph_tiles, seed) == 28U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

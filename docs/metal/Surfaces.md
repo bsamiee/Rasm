@@ -124,5 +124,6 @@ Evaluate a scale while the pixel resolves it, and hand its energy to the next st
 - Give each stage one record. Give spread its own field beside each mean, as a population is the variety a caller tunes
 - Accept a scalar or a spatial field for each control, so a caller paints exposure, age or density
 - Derive counts, search radii, filter widths and bounds from authored values
+- State presets in a JSON document beside the header of their record, each holding a `base` and what departs from it, and let the listing check limits
 - Name a material for its substance and a preset for its variety: `marble` with the values of Calacatta, Nero Marquina or Verde Alpi
 - Keep defaults where a caller constructs the record, never inside the evaluation

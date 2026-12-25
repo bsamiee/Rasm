@@ -121,6 +121,8 @@ static inline auto texel_of(const Surface_state held, const float coverage) -> m
     const auto around = held.surroundings;
     const float3 slope = metric_slope(held.site, held.height);
     const float3 coat_slope = metric_slope(held.site, held.coat);
+    const float3 spread(held.surface.subsurface_radius.rgb);
+    const float reach = held.surface.subsurface.a > 0.0F ? metal::max3(spread.x, spread.y, spread.z) : 0.0F;
     return {
         .surface = held.surface,
         .height = held.height.value,
@@ -148,6 +150,9 @@ static inline auto texel_of(const Surface_state held, const float coverage) -> m
         .runoff = around.runoff,
         .washed = around.washed,
         .part = float(held.part),
+        .glint_density = held.glint_density,
+        .glint_roughness = held.glint_roughness,
+        .spread_slope = reach > 0.0F ? held.shape(reach).slope : slope.xy,
     };
 }
 

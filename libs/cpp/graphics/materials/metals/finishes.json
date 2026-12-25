@@ -308,6 +308,7 @@
             "haze_spread": 0.3,
             "seed": 21
         },
+        "guilloche": {"cut": {"feed": 0.0007, "nose": 0.00004, "flank": 0.45, "burr": 0.000004, "burr_width": 0.00005}, "lay": {"waver": {"amplitude": 0.0045, "wavelength": 0.0105, "stretch": 1.0}}, "roughness": 0.07, "mottle_size": 0.02, "haze": 0.05, "haze_spread": 0.3, "seed": 28},
         "turned": {
             "cut": {"feed": 0.0002, "nose": 0.0008, "flank": 0.6, "runout": 1e-06, "chatter": 6e-07, "chatter_wavelength": 0.004, "chatter_shift": 0.3},
             "lay": {"waver": {"amplitude": 6e-06, "wavelength": 0.003, "stretch": 1.0}, "center": [0.05, 0.05], "spot": 100.0},

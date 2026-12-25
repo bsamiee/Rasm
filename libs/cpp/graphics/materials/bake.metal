@@ -51,7 +51,7 @@ auto sampled_field(const device material_field& field, const Surface_state held,
 }
 
 auto noise_field(const device material_field& field, const Surface_state held) -> Dual<2> {
-    const auto noise = fbm(field.seed, {float(field.octaves) - 1.0F, 0.5F, 2.0F}).shifted(-float3(field.offset)).scaled(float3(1.0F / field.scale));
+    const auto noise = fbm(field.seed, {.detail = float(field.octaves) - 1.0F, .roughness = 0.5F, .lacunarity = 2.0F}).shifted(-float3(field.offset)).scaled(float3(1.0F / field.scale));
     return along(noise(placed(held.site)), held.site);
 }
 

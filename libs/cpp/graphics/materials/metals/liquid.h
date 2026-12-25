@@ -84,7 +84,7 @@ inline auto material_molten::operator()(const Surface_state held) const -> Surfa
     const auto metal_skin = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(dielectric_surface(), float4(float3(conductor), 1.0F), edge, roughness);
     const Dual<2> covered = coverage(shore);
     const Surface_state poured = held.replaced(metal_skin, covered, held.constituent + 1U);
-    return poured.raised(bead * depth + bead * bead * running - held.height * covered).with<&Surface_state::edge>(rimmed ? max(-abs(shore), held.edge) : held.edge);
+    return poured.raised(bead * depth + squared(bead) * running - held.height * covered).with<&Surface_state::edge>(rimmed ? max(-abs(shore), held.edge) : held.edge);
 }
 
 #endif

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../../shading/substances.h"
 #include "../structure/crystals.h"
 #include "../weathering/growth.h"
 #include "../weathering/handling.h"
@@ -26,6 +25,7 @@ typedef struct ROLE(wear, 0.2F) material_tarnish {
     float spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the thickness between patches, in halvings and doublings") USUAL(0.0F, 0.8F);
     float size PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance between patches") USUAL(0.03F, 0.5F);
     float rubbed PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth over which the film halves toward the crests hands and cloths reach, 0 wearing it evenly") USUAL(0.0F, 0.001F);
+    float dulling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness that polish, oil and oxide add in the hollows hands and cloths do not reach") USUAL(0.0F, 0.3F);
     uint32_t seed MEANING("Draw of the patches");
     STAGE
 } material_tarnish;
@@ -73,7 +73,8 @@ inline auto material_tarnish::operator()(const Surface_state held) const -> Surf
         constexpr float roughest = 0.5F;
         const float sheltered = rubbed > 0.0F ? metal::clamp(-held.height.value / rubbed, -1.0F, 1.0F) : 0.0F;
         const float film = thickness * uneven(held.stock.point, size, roughest, M_LN2_F * spread, held.stock.footprint(), seed) * metal::exp2(sheltered);
-        const metal_surface_properties surface = laid(held.surface, matter, {film, 0.0F, {}, 0.0F});
+        const metal_surface_properties oxidized = laid(held.surface, matter, {film, 0.0F, {}, 0.0F});
+        const auto surface = with<&metal_surface_properties::roughness>(oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F));
         return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
     };
     return thickness > 0.0F ? filmed() : held;
@@ -88,7 +89,9 @@ inline auto material_metal::operator()(const Surface_state held) const -> Surfac
     material_grains bared = alloy.grains;
     bared.slope *= finish.etch;
     const Surface_state made = held >> alloy >> finish >> bared;
-    const Surface_state aired = made >> marks >> alloy.tarnish;
+    const Surface_state marked = made >> marks;
+    const Dual<2> relief = marked.height - held.height - finish.swell(held.stock);
+    const Surface_state aired = (marked.with<&Surface_state::height>(relief) >> alloy.tarnish).with<&Surface_state::height>(marked.height);
     return prints.share > 0.0F ? aired >> prints : aired;
 }
 

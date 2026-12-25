@@ -118,7 +118,7 @@ struct Coat {
             const metal::float2x2 brushed = rotation(record.angle);
             const float2 pitch = float2(record.pitch);
             const float footprint = metal::max(pitch.x, pitch.y) * at.pixel / side;
-            const float grooves = record.brush > 0.0F ? record.brush * fbm(pitch * (local * brushed), {1.0F, 0.5F, 2.0F}, record.seed, footprint) : 0.0F;
+            const float grooves = record.brush > 0.0F ? record.brush * fbm(pitch * (local * brushed), {.detail = 1.0F, .roughness = 0.5F, .lacunarity = 2.0F}, record.seed, footprint) : 0.0F;
             const float3 normal = safe_normalize(float3(record.relief * grooves * brushed[0] - record.dome * local, 1.0F));
             const float3 tint = at.light(0U);
             const auto polished = with<&metal_surface_properties::conductor, &metal_surface_properties::anisotropy>(

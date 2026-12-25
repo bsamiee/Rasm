@@ -23,7 +23,7 @@ using namespace shading;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint shaded_rows = __builtin_offsetof(material_texel, pores) / sizeof(float4);
-constexpr constant uint seen_rows = __builtin_offsetof(material_texel, convexity) / sizeof(float4);
+constexpr constant uint glint_row = material_property_glint_density / 4U;
 constexpr constant uint opacity_row = material_property_opacity / 4U;
 constexpr constant uint opacity_lane = material_property_opacity % 4U;
 constexpr constant uint certain_bounces = 3U;
@@ -197,6 +197,10 @@ struct Camera_ray {
         const float3 aside = screen.x * float3(camera.across) + screen.y * float3(camera.up);
         return {float3(camera.eye) + (1.0F - camera.perspective) * aside, safe_normalize(float3(camera.forward) + camera.perspective * aside)};
     }
+
+    static auto footprint(const material_camera camera, const metal_grid_origin size, const float distance, const float cosine) -> float {
+        return 2.0F * metal::length(float3(camera.across)) / float(size.x) * metal::mix(1.0F, distance, camera.perspective) * metal::rsqrt(metal::max(metal::abs(cosine), Mirror_lobe::narrowest));
+    }
 };
 
 // --- [PATHS]
@@ -369,7 +373,12 @@ struct Scene {
     auto shaded(const material_path path, const Ray_hit hit, const Draws draws, const Record record) const -> material_path {
         const bool emerging = holds(path, material_path_state_buried);
         const Shading_point met = surface(hit, path, float(!emerging) * -float3(path.direction));
-        const Shading_point at = emerging ? with<&Shading_point::texel>(met, with<&Lit_texel::surface, &Lit_texel::variance>(met.texel, matte(), 0.0F)) : met;
+        const auto flashing = [&] {
+            const float4 facets = row_at(parts[hit.geometry_id], met.patch.place, glint_row);
+            const float footprint = Camera_ray::footprint(view->shot.camera, view->size, hit.distance, metal::dot(met.texel.outward, float3(path.direction)));
+            return with<&Shading_point::texel>(met, with<&Lit_texel::glints>(met.texel, Glints{met.patch.place, footprint, facets.x, facets.y}));
+        };
+        const Shading_point at = emerging ? with<&Shading_point::texel>(met, with<&Lit_texel::surface, &Lit_texel::variance>(met.texel, matte(), 0.0F)) : path.bounce == 0U ? flashing() : met;
         path.bounce == 0U ? record(at) : void();
         const uint first = 3U * path.bounce + 1U;
         const metal::float3x4 random(draws(first), draws(first + 1U), draws(first + 2U));
@@ -532,12 +541,12 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     const float3 point = ray.origin + reach * ray.direction;
     const float2 place = float2(point.x, -point.y) + 0.5F * extent;
     const auto lit = [&] {
-        const material_texel texel = texel_at(part, place, metal::make_integer_sequence<uint, seen_rows>{});
+        const material_texel texel = texel_at(part, place, metal::make_integer_sequence<uint, material_texel_rows>{});
         const Tangent_plane level{.across = {1.0F, 0.0F, 0.0F}, .down = {0.0F, -1.0F, 0.0F}, .outward = {0.0F, 0.0F, 1.0F}};
         const uint before = view.round * material_look_lamps;
         const Surroundings<material_look_lamps> around{opens ? Environment{view.environment} : Environment{with<&metal_environment::gain>(view.environment, float3(0.0F))}, {lights + before, metal::subsat(view.light_count, before)}, point};
         const material_texel seen = opens ? texel : with<&material_texel::surface>(texel, with<&metal_surface_properties::emission>(texel.surface, float4(0.0F)));
-        return texel.surface.opacity * float4(Lit_texel::facing(seen, level, -ray.direction).lit(around, -ray.direction, view.shot.exterior_ior, view.shot.white_luminance), float(opens));
+        return texel.surface.opacity * float4(Lit_texel::facing(seen, level, -ray.direction, place, Camera_ray::footprint(view.shot.camera, view.size, reach, ray.direction.z)).lit(around, -ray.direction, view.shot.exterior_ior, view.shot.white_luminance), float(opens));
     };
     const float4 found = reach > 0.0F && metal::all(place >= 0.0F && place <= extent) ? lit() : float4(0.0F);
     picture.write(opens ? found : picture.read(pixel) + found, pixel);

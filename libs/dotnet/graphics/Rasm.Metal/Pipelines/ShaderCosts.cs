@@ -19,8 +19,11 @@ internal static class ShaderCosts {
                 metal_noise_basis_code.gabor => GaborImpulses * Powered(3, source.dimensions),
                 metal_noise_basis_code.magic => 1L + source.magic.depth,
                 metal_noise_basis_code.white => Powered(3, int.Min(source.dimensions, 2)),
-                _ => (source.octaves.Folds + (source.distortion is 0f ? 0L : source.dimensions)) * Powered(2, source.dimensions),
+                metal_noise_basis_code.shard => (source.shard.count * source.octaves.Folds * Powered(3, source.dimensions)) + source.Bends,
+                _ => (source.octaves.Folds * Powered(2, source.dimensions)) + source.Bends,
             };
+
+        private long Bends => source.distortion is 0f ? 0L : long.Max(source.stages, 1L) * source.dimensions * Powered(2, source.dimensions);
 
         private long Searches
             => (source.voronoi.feature, source.voronoi.smoothness) switch {

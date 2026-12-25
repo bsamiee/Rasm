@@ -47,10 +47,10 @@ typedef struct Starfield_layer {
     uint32_t reserved;
 } Starfield_layer;
 
-static_assert(sizeof(Fog_layer) == 384U && alignof(Fog_layer) == 8U);
+static_assert(sizeof(Fog_layer) == 408U && alignof(Fog_layer) == 8U);
 static_assert(__builtin_offsetof(Fog_layer, density) == 0U && __builtin_offsetof(Fog_layer, view) == 16U);
-static_assert(__builtin_offsetof(Fog_layer, variation) == 344U && __builtin_offsetof(Fog_layer, falloff) == 348U);
-static_assert(sizeof(Starfield_layer) == 1080U && alignof(Starfield_layer) == 8U);
+static_assert(__builtin_offsetof(Fog_layer, variation) == 368U && __builtin_offsetof(Fog_layer, falloff) == 372U);
+static_assert(sizeof(Starfield_layer) == 1128U && alignof(Starfield_layer) == 8U);
 
 #ifdef __METAL_VERSION__
 #include "../../shading/scatter.h"

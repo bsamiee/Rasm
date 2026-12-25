@@ -133,8 +133,7 @@ static inline auto line_noise(const Dual<2> place, const uint field) -> Dual<2> 
 
 static inline auto patched(const Unevenness field, const float share, const float contrast) -> float {
     const auto bordered = [&] {
-        constexpr float softest = 0.2F;
-        const float blend = softest * (1.0F - contrast) * (1.0F - contrast);
+        const float blend = (1.0F - contrast) * (1.0F - contrast);
         return normal_survival(-(normal_quantile(share) * metal::sqrt(1.0F + blend) + field.standard) * metal::rsqrt(blend + 1.0F - field.seen + FLT_EPSILON));
     };
     return share > 0.0F && share < 1.0F ? bordered() : share;

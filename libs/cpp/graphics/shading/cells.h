@@ -18,6 +18,8 @@ struct Minkowski_norm {
 
     auto quadratic() const -> bool { return exponent == 2.0F; }
 
+    auto roundness() const -> float { return 1.0F; }
+
     auto limits(const int rank) const -> float2 { return float2(1.0F, metal::max(metal::powr(float(rank), 1.0F / exponent - 0.5F), 1.0F)); }
 
     template <int L, typename Number, typename Read>
@@ -43,19 +45,56 @@ struct Minkowski_norm {
 };
 
 struct Polygon_norm {
+    static constexpr constant uint most = 16U;
     float sides;
     float heading;
 
+    auto count() const -> Steps<most> { return Steps<most>(sides); }
+
+    auto normal(const uint side) const -> float2 { return bearing(heading + math_tau * float(side) / sides); }
+
+    auto crossing(const float2 own, const float2 other) const -> float2 {
+        struct Contact {
+            float2 point;
+            bool open;
+        };
+
+        return fold(count(), float2(INFINITY), [&](const uint side, const float2 nearest) {
+            const float level = metal::dot(normal(side), own);
+            const auto facing = [&](const uint against) { return float3(normal(against) - normal(side), metal::dot(normal(against), other) - level); };
+            const Contact met = fold(count(), Contact{float2(0.0F), true}, [&](const uint against, const Contact held) {
+                const float3 face = facing(against);
+                const float width = metal::length_squared(face.xy);
+                const auto slid = [&] {
+                    const float2 foot = face.xy * (face.z / width);
+                    const float2 along = float2(-face.y, face.x);
+                    const float2 range = fold(Steps<most>(against), float2(-INFINITY, INFINITY), [&](const uint before, const float2 left) {
+                        const float3 limit = facing(before);
+                        const float rate = metal::dot(limit.xy, along);
+                        const float missing = limit.z - metal::dot(limit.xy, foot);
+                        const float place = missing / rate;
+                        return metal::abs(rate) > FLT_EPSILON ? (rate > 0.0F ? float2(metal::max(left.x, place), left.y) : float2(left.x, metal::min(left.y, place))) : missing > FLT_EPSILON ? float2(INFINITY, -INFINITY) : left;
+                    });
+                    return Contact{foot + metal::clamp(0.0F, range.x, range.y) * along, range.x <= range.y};
+                };
+                const bool kept = !held.open || metal::dot(face.xy, held.point) >= face.z;
+                return kept ? held : width > FLT_EPSILON ? slid() : Contact{held.point, false};
+            });
+            return met.open && metal::length_squared(met.point) < metal::length_squared(nearest) ? met.point : nearest;
+        });
+    }
+
     auto quadratic() const -> bool { return false; }
+
+    auto roundness() const -> float { return metal::sqrt(metal::sqrt(M_PI_F / volume(2))); }
 
     auto limits(const int) const -> float2 { return float2(metal::cospi(1.0F / sides), 1.0F); }
 
     template <int L, typename Number, typename Read>
     auto measure(const Read read, const uint4) const -> Number {
-        constexpr uint most = 16U;
         const auto side = [&](const uint index) {
-            const float2 normal = bearing(heading + math_tau * float(index) / sides);
-            return read(0) * normal.x + read(1) * normal.y;
+            const float2 outward = normal(index);
+            return read(0) * outward.x + read(1) * outward.y;
         };
         return fold(Steps<most>(sides - 1.0F), side(0U), [&](const uint index, const Number peak) { return max(peak, side(index + 1U)); });
     }
@@ -70,6 +109,8 @@ struct Elongated_norm {
     Heading heading;
 
     auto quadratic() const -> bool { return false; }
+
+    auto roundness() const -> float { return 1.0F; }
 
     auto limits(const int) const -> float2 { return metal::sqrt(float2(metal::min(aspect, 1.0F / aspect), metal::max(aspect, 1.0F / aspect))); }
 
@@ -243,9 +284,13 @@ struct Cellular {
     auto wall(const Cell_site<L> beyond, const float nearest) const -> Dual<L> {
         const metal::vec<float, L> toward = beyond.from - first.from;
         const float apart = metal::length(toward);
+        constexpr float tolerance = 0x1p-8F;
+        const auto met_at = [&](const metal::vec<float, L> point) {
+            const float gap = metal::length(point);
+            return Dual<L>{gap, gap > tolerance * tolerance ? -point / gap : -toward / apart};
+        };
         const auto traced = [&] {
             constexpr uint steps = 6U;
-            constexpr float tolerance = 0x1p-8F;
 
             struct Contact {
                 metal::vec<float, L> point;
@@ -268,11 +313,18 @@ struct Cellular {
                 const Dual<L> gap = gap_at(point);
                 return metal::abs(gap.value) < tolerance && metal::length_squared(point) < metal::length_squared(held.point) ? Contact{point, gap, held.stride} : Contact{held.point, held.gap, 0.5F * held.stride};
             });
-            const metal::vec<float, L> normal = safe_normalize(met.gap.slope);
-            return Dual<L>{metal::length(met.point), metal::any(normal != 0.0F) ? normal : -toward / apart};
+            return met_at(met.point);
+        };
+        const auto cornered = [&] {
+            if constexpr (metal::is_same_v<Norm, Polygon_norm>) {
+                const float2 point = cells.norm.crossing(first.from.xy, beyond.from.xy);
+                return met_at(lanes_of<L, float>([&](const int axis) { return axis < 2 ? point[axis] : 0.0F; }));
+            } else {
+                return traced();
+            }
         };
         const float lead = beyond.order - first.order;
-        return cells.norm.quadratic() ? Dual<L>{0.5F * lead / apart, -toward / apart} : lead < 2.0F * cells.norm.limits(Rank).y * nearest ? traced() : Dual<L>{INFINITY};
+        return cells.norm.quadratic() ? Dual<L>{0.5F * lead / apart, -toward / apart} : lead < 2.0F * cells.norm.limits(Rank).y * nearest ? cornered() : Dual<L>{INFINITY};
     }
 
     auto nearest_wall() const -> Wall {
@@ -292,7 +344,7 @@ struct Cellular {
     }
 
     auto border() const -> Dual<N> {
-        constexpr float mean = 0.5F / float(Rank + 1);
+        const float mean = 0.5F * cells.norm.roundness() / float(Rank + 1);
         const float2 sampled = border_samples[Rank - 1];
         return at.resolved({mean, mean * mean * float(Rank) / float(Rank + 2), sampled.x, sampled.y}, [&] { return lifted(max(nearest_wall().gap, 0.0F)); });
     }

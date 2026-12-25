@@ -1,10 +1,8 @@
 #pragma once
 
-#include "../../shading/substances.h"
 #include "films.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
-#include "strokes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,21 +40,28 @@ typedef struct ROLE(finish, 0.3F) material_paint {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_flakes::operator()(const Surface_state held) const -> Surface_state {
+    struct Flake {
+        float share;
+        float2 slope;
+        float shell;
+        float hidden_slope;
+        float density;
+    };
+
     const float pixel = metal::max(metal::length(held.site.dx), metal::length(held.site.dy));
-    const auto scattered = [&] {
-        const float count = metal::max(pixel * pixel / (size * size), 1.0F);
-        const float pitch = metal::max(size, pixel);
-        const auto nearest = Cells<>{{}, 1.0F, 0.0F}(placed(held.site.point.xy / pitch).branched(seed)).first;
-        const float4 draw = unit_draws(nearest.cell, branch(seed, 1U));
+    const auto alone = [&] {
+        const auto nearest = Cells<>{{}, 1.0F, 0.0F}(placed(held.site.point.xy / size).branched(seed)).first;
         const float4 lean = normal_quantile(unit_draws(nearest.cell, branch(seed, 2U)));
-        const float deviation = metal::sqrt(cover * (1.0F - cover) / count);
-        const float share = count > 1.0F ? metal::saturate(cover + deviation * lean.z) : float(draw.x < cover);
-        const float2 slope = tilt * metal::rsqrt(count) * lean.xy;
+        return Flake{float(unit_draws(nearest.cell, branch(seed, 1U)).x < cover), tilt * lean.xy, metal::max(1.0F + shell_spread * lean.w, 0.0F), 0.0F, 0.0F};
+    };
+    const auto scattered = [&] {
+        const Flake seen = pixel > size ? Flake{cover, float2(0.0F), 1.0F, tilt * tilt, cover / (size * size)} : alone();
         const auto flake = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::conductor_weight, &metal_surface_properties::roughness, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
-            held.surface, float4(color, 1.0F), edge, 1.0F, roughness, float(shell > 0.0F), shell * metal::max(1.0F + shell_spread * metal::rsqrt(count) * lean.w, 0.0F), metal::select(held.surface.film_ior, shell_ior, shell > 0.0F));
-        const float shown = share * opacity;
-        const Dual<2> facing = held.height + Dual<2>(0.0F, shown * float2(metal::dot(held.site.dx.xy, slope), metal::dot(held.site.dy.xy, slope)), metal::float2x2(0.0F), 0.0F, shown * tilt * tilt * (1.0F - 1.0F / count) * (metal::length_squared(held.site.dx) + metal::length_squared(held.site.dy)));
-        return held.replaced(flake, shown, held.constituent + 1U).with<&Surface_state::height>(facing);
+            held.surface, float4(color, 1.0F), edge, 1.0F, roughness, float(shell > 0.0F), shell * seen.shell, metal::select(held.surface.film_ior, shell_ior, shell > 0.0F));
+        const float shown = seen.share * opacity;
+        const Dual<2> facing(0.0F, shown * float2(metal::dot(held.site.dx.xy, seen.slope), metal::dot(held.site.dy.xy, seen.slope)), metal::float2x2(0.0F), 0.0F, shown * seen.hidden_slope * (metal::length_squared(held.site.dx) + metal::length_squared(held.site.dy)));
+        return held.replaced(flake, shown, held.constituent + 1U)
+            .with<&Surface_state::height, &Surface_state::glint_density, &Surface_state::glint_roughness>(held.height + facing, metal::mix(held.glint_density, seen.density, seen.share), roughness);
     };
     return cover > 0.0F ? scattered() : held;
 }

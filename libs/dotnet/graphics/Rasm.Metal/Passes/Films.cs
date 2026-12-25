@@ -94,7 +94,7 @@ internal static class Films {
             => Seq<Func<MPSImage, MPSImage, IO<Unit>>>((light, dyes) => Developed(light, dyes, stage))
                 + (grain == Vector3.Zero ? [] : Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, grained) => Grained(dyes, grained, grain, stage)))
                 + wear.ToSeq().Map<Func<MPSImage, MPSImage, IO<Unit>>>(held => (dyes, worn) => IO.lift(Worn(held)).Bind(units => Run(
-                    Marked(Damage(held, Film.Frame, Film.Extent, Film.Origin, stage), held, Film.Frame, stage).Called("film_damage", units), worn, dyes)));
+                    Marked(Damage(held, Film.Frame, Film.Extent, Film.Origin, stage), held, Film.Frame, stage).Called(PixelKernel.DefaultEntry<Film_damage>(), units), worn, dyes)));
 
         private IO<Unit> Developed(MPSImage light, MPSImage dyes, film_stage_code stage)
             => (from soft in Plane(light.FeatureChannelFormat)

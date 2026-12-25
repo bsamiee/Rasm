@@ -87,6 +87,8 @@ struct Surface_state {
     float oxide;
     float deposit;
     float wear;
+    float glint_density;
+    float glint_roughness;
     uint element;
     uint part;
     uint constituent;

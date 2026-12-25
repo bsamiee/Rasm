@@ -350,7 +350,12 @@ struct Light {
         return share > 0.0F ? share * emitted(face, float2(0.0F), 1.0F) : float3(0.0F);
     }
 
-    auto reflected(const float3 point, const Mirror_lobe lobe) const -> float3 { return gathered(point, lobe.to_cosine()); }
+    template <typename Sparkle>
+    auto reflected(const float3 point, const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+        const Face face = seen_from(point);
+        const float distance = metal::length(face.middle);
+        return sparkle(face.middle / distance, metal::sqrt(metal::length(face.normal())) / distance) * gathered(point, lobe.to_cosine());
+    }
 
     auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * gathered(point, metal::transpose(basis(normal))); }
 };
@@ -410,8 +415,9 @@ struct Lamps {
 
     // --- [GATHERED]
 
-    auto reflected(const float3 point, const Mirror_lobe lobe) const -> float3 {
-        return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) { return sum + Light{held[lamp]}.reflected(point, lobe); });
+    template <typename Sparkle>
+    auto reflected(const float3 point, const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+        return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) { return sum + Light{held[lamp]}.reflected(point, lobe, sparkle); });
     }
 
     auto irradiance(const float3 point, const float3 normal) const -> float3 {

@@ -3,7 +3,6 @@
 #include "../aggregates/matrix.h"
 #include "../structure/fractures.h"
 #include "../weathering/growth.h"
-#include "log.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/layering.h"
@@ -48,6 +47,8 @@ typedef struct ROLE(substance, 1.0F) material_bark {
 } material_bark;
 
 #ifdef __METAL_VERSION__
+
+#include "log.h"
 
 struct Bark_scale {
     Dual<2> depth;

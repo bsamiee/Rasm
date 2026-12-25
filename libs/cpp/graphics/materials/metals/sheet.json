@@ -206,6 +206,7 @@
             "traffic": 0.6,
             "sides": 4
         },
+        "engraved_lozenges": {"section": {"base": "lug", "corners": [{"place": -0.55, "height": -0.55}, {}], "count": 2}, "gauge": 0.0003, "pitch": [0.006, 0.0052], "extent": [0.0056, 0.0011], "taper": 1.0, "stagger": 0.5, "turn": 0.785398, "alternate": [1.570796, 1.570796]},
         "teardrop": {
             "section": "lug",
             "gauge": 0.0024,

@@ -163,7 +163,7 @@ static inline auto unfolded(const material_fold wave, const Strata_point held, c
             const auto cusped = [&] { return (noise_deviation * metal::sqrt(M_2_PI_F) - at.magnitude(level)) * metal::copysign(metal::rsqrt(1.0F - M_2_PI_F), cuspation); };
             return cuspation != 0.0F ? mix(level, cusped(), metal::abs(cuspation)) : level;
         });
-        const Octaves<> octaves{.spectrum = {.detail = float(steps.count) - 1.0F, .roughness = wave.roughness, .lacunarity = lacunarity}, .turn = math_golden_angle};
+        const Octaves<> octaves{.spectrum = {.detail = float(steps.count) - 1.0F, .roughness = wave.roughness, .lacunarity = lacunarity, .turn = math_golden_angle}};
         const Dual<3> swell = crests.octaves(octaves)(place) * (wave.amplitude * octave_weight(steps, wave.roughness));
         const auto zoned = [&] {
             const float still = noise_deviation * normal_quantile(wave.calm);

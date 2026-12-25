@@ -3,7 +3,6 @@
 #include "../aggregates/matrix.h"
 #include "../coatings/strokes.h"
 #include "../stage.h"
-#include "../structure/strands.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

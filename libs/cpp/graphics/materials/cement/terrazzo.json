@@ -22,7 +22,7 @@
         "standard": {
             "layout": {"base": "grid", "size": [0.497, 0.497], "joint": [0.003, 0.003]},
             "chips": {
-                "packing": {"grading": "terrazzo_standard", "shape": "crushed", "volume": 0.68, "film": 0.00015, "patch": 0.12, "segregation": 0.15, "seed": 3},
+                "packing": {"grading": "terrazzo_standard", "shape": {"base": "crushed", "facets": 0.36, "breakage": 0.88}, "volume": 0.68, "film": 0.00015, "patch": 0.12, "segregation": 0.15, "seed": 3},
                 "parts": [
                     {"name": "verona", "kind": "verona", "share": 0.5, "fining": -0.05},
                     {"name": "botticino", "kind": "botticino", "share": 0.25, "fining": 0.1},
@@ -44,7 +44,7 @@
         "venetian": {
             "layout": {"base": "grid", "size": [0.5985, 0.5985], "joint": [0.0015, 0.0015]},
             "chips": {
-                "packing": {"grading": "terrazzo_venetian", "shape": "crushed", "volume": 0.74, "film": 0.0003, "patch": 0.2, "segregation": 0.1, "seed": 7},
+                "packing": {"grading": "terrazzo_venetian", "shape": {"base": "crushed", "facets": 0.36, "breakage": 0.88}, "volume": 0.74, "film": 0.0003, "patch": 0.2, "segregation": 0.1, "seed": 7},
                 "parts": [
                     {"name": "botticino", "kind": "botticino", "share": 0.62},
                     {"name": "breccia", "kind": "breccia", "share": 0.18},
@@ -65,7 +65,7 @@
         },
         "bianco_nero": {
             "chips": {
-                "packing": {"grading": "terrazzo_venetian", "shape": "crushed", "volume": 0.33, "film": 0.0002, "patch": 0.2, "segregation": 0.2, "seed": 3},
+                "packing": {"grading": "terrazzo_venetian", "shape": {"base": "crushed", "facets": 0.36, "breakage": 0.88}, "volume": 0.33, "film": 0.0002, "patch": 0.2, "segregation": 0.2, "seed": 3},
                 "parts": [
                     {"name": "basalt", "kind": "basalt", "share": 1.0, "fining": -2.0},
                     {"name": "breccia", "kind": "breccia", "share": 0.02, "fining": 2.0}
@@ -93,7 +93,7 @@
                 "seed": 9
             },
             "chips": {
-                "packing": {"grading": "terrazzo_standard", "shape": "crushed", "volume": 0.6, "film": 0.0002, "seed": 13},
+                "packing": {"grading": "terrazzo_standard", "shape": {"base": "crushed", "facets": 0.36, "breakage": 0.88}, "volume": 0.6, "film": 0.0002, "seed": 13},
                 "parts": [
                     {"name": "botticino", "kind": "botticino", "share": 0.4, "fining": 0.3},
                     {"name": "verona", "kind": "verona", "share": 0.2},
@@ -120,7 +120,7 @@
                         "sieves": [{"opening": 0.036, "passing": 1.0}, {"opening": 0.022, "passing": 0.42}, {"opening": 0.0095}, {"opening": 0.004}],
                         "finest": 0.002
                     },
-                    "shape": "crushed",
+                    "shape": {"base": "crushed", "facets": 0.36, "breakage": 0.88},
                     "volume": 0.17,
                     "film": 0.0005,
                     "patch": 0.3,

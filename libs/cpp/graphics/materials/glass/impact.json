@@ -1,0 +1,7 @@
+{
+    "material_impact": {
+        "stone": {"center": [0.15, 0.15], "hole": 0.004, "reach": 0.16, "spokes": 26, "unevenness": 0.8, "straying": 0.18, "first": 0.009, "growth": 1.55, "rings": 0.75, "opening": 0.00025, "glint": 0.7, "crushed": 0.002, "tilt": 0.012, "seed": 1},
+        "bullet": {"center": [0.15, 0.15], "hole": 0.006, "reach": 0.09, "spokes": 48, "unevenness": 0.85, "straying": 0.12, "first": 0.009, "growth": 1.35, "rings": 0.9, "opening": 0.0002, "glint": 0.8, "crushed": 0.007, "tilt": 0.02, "seed": 2},
+        "laminated": {"center": [0.15, 0.15], "reach": 0.3, "spokes": 34, "unevenness": 0.8, "straying": 0.2, "first": 0.006, "growth": 1.4, "rings": 0.95, "opening": 0.0003, "glint": 0.8, "crushed": 0.004, "tilt": 0.008, "seed": 3}
+    }
+}

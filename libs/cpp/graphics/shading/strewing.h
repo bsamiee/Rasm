@@ -74,7 +74,9 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
     const bool spaced = law.spacing > 0.0F;
     const Distribution sizes = law.sizes();
     const auto [area, volume] = sizes.mean([](const float size) { return size * size * float2(1.0F, size); });
-    const float filled = ball * (L > 2 ? volume : area) / metal::powr(cell_width, float(L));
+    constexpr float cell_volume = L > 2 ? cell_width * cell_width * cell_width : cell_width * cell_width;
+    const float filled = ball * (L > 2 ? volume : area) / cell_volume;
+    const float2 steps = metal::log2(float2(law.ratio, law.falloff));
     const float widest = 0.5F * volume / area;
     const float whole = law.falloff == 1.0F ? float(levels.count) : (1.0F - metal::powr(law.falloff, float(levels.count))) / (1.0F - law.falloff);
     const float pixel = at.footprint();
@@ -99,9 +101,10 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
 
     const float margin = M_SQRT1_2_F * pixel;
     const auto opened = [&](const uint level) {
-        const float size = law.size * metal::powr(law.ratio, float(level));
+        const float2 shrunk = level > 0U ? metal::exp2(float(level) * steps) : float2(1.0F);
+        const float size = law.size * shrunk.x;
         const float side = cell_width * size;
-        const float share = (spaced ? filled * metal::powr(side / law.spacing, float(L)) : law.share / whole) * metal::powr(law.falloff, float(level));
+        const float share = (spaced ? filled * unrolled<0, L>(1.0F, [&](const int, const float held) { return held * side / law.spacing; }) : law.share / whole) * shrunk.y;
         const Strewn_level sieve{share, size, noise_visibility(pixel / size), widest * size, spread};
         const float count = share / filled;
         const uint members = Steps<most_members>(metal::ceil(count)).count;
@@ -112,9 +115,10 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
     };
     const auto visited = [&](const Opened open, const uint index, const Laid laid) {
         const auto placed = [&] {
-            const auto corner = open.window[index / open.members];
+            const uint place = index / open.members;
+            const auto corner = open.window[place];
             const auto cell = open.lattice.neighbor(corner);
-            const uint4 words = hashed(int4(cell[0], cell[1], L > 2 ? cell[L - 1] : 0, int(index % open.members)), open.stream);
+            const uint4 words = hashed(int4(cell[0], cell[1], L > 2 ? cell[L - 1] : 0, int(index - place * open.members)), open.stream);
             const float4 own = unit_draws(pcg(words));
             const auto reached = [&] {
                 const float4 draw = unit_draws(words);

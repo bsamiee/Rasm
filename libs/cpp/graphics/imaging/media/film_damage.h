@@ -86,23 +86,8 @@ typedef struct Film_gate {
     metal_seed_parameters seed;
 } Film_gate;
 
-typedef struct Film_burn {
-    Film_format format;
-    metal_grid_origin origin MEANING("Pixel of the frame at the first pixel of the picture");
-    packed_float2 frame PARAMETER(parameter_unit_micrometer, 1000.0F, 3.0E+5F, "Width and height of the frame on the film");
-    packed_float2 center PARAMETER(parameter_unit_micrometer, -1.0E+5F, 1.0E+5F, "Hottest place of the lamp from the middle of the frame");
-    float heat PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Heat at that place against the heat that melts the base, growing while the frame stands still") USUAL(0.0F, 10.0F);
-    float beam PARAMETER(parameter_unit_micrometer, 100.0F, 1.0E+5F, "Deviation of the lamp's spot on the film") USUAL(2.0E+3F, 1.0E+4F);
-    float unevenness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Deviation of the heat from place to place") USUAL(0.0F, 0.4F);
-    float tongues PARAMETER(parameter_unit_micrometer, 10.0F, 1.0E+5F, "Distance between tongues of the front");
-    float rim PARAMETER(parameter_unit_micrometer, 0.0F, 5000.0F, "Width of the charred rim");
-    float scorch PARAMETER(parameter_unit_micrometer, 1.0F, 2.0E+4F, "Reach of the browning around the hole");
-    float bubbles PARAMETER(parameter_unit_micrometer, 1.0F, 5000.0F, "Median diameter of the bubbles the emulsion boils into");
-    metal_seed_parameters seed;
-} Film_burn;
-
 static_assert(sizeof(Film_marks) == 96U && alignof(Film_marks) == 4U);
-static_assert(sizeof(Film_damage) == 80U && sizeof(Picture_damage) == 84U && sizeof(Flicker_stops) == 32U && sizeof(Flicker_gain) == 8U && sizeof(Film_gate) == 80U && sizeof(Film_burn) == 72U);
+static_assert(sizeof(Film_damage) == 80U && sizeof(Picture_damage) == 84U && sizeof(Flicker_stops) == 44U && sizeof(Flicker_gain) == 8U && sizeof(Film_gate) == 80U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -118,8 +103,6 @@ PRESET Film_marks film_marks_water = {.shape = film_mark_code_water, .density = 
 PRESET Film_marks film_marks_tear = {.shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.8E+4F, .width = 420.0F, .taper = 1.0F, .roughness = 0.12F, .angle = 1.4F, .depth = 1.0E+4F, .shadow = 0.5F};
 PRESET Film_marks film_marks_splice = {.shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.0E+5F, .width = 900.0F, .angle = 1.5708F, .opacity = 0.25F};
 PRESET Film_marks film_marks_tape = {.shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.0E+5F, .width = 7000.0F, .angle = 1.5708F, .opacity = 0.08F};
-
-PRESET Film_burn film_burn_stuck_frame = {.heat = 1.5F, .beam = 3000.0F, .unevenness = 0.22F, .tongues = 2400.0F, .rim = 60.0F, .scorch = 1100.0F, .bubbles = 260.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -347,41 +330,6 @@ static inline auto damaged(const float4 color, const uint2 at, const Picture_dam
     const float4 dyes(metal::max(-metal::log10(metal::max(unpremultiply_translucent(color).rgb, FLT_MIN)), 0.0F), 0.0F);
     const float4 left = damaged(dyes, at, picture.damage, marks, Film_curve{film_stock(picture.stock, nullptr), {}}.depths());
     return float4(color.a * metal::exp10(-left.rgb - left.a), color.a);
-}
-
-static inline auto burned(const float4 color, const uint2 at, const Film_burn burn) -> float4 {
-    constexpr float3 lost(0.75F, 0.35F, 0.1F);
-    constexpr float3 browned(0.1F, 0.4F, 0.95F);
-    constexpr float charred = 2.6F;
-    constexpr float walls = 0.55F;
-    constexpr float packing = 1.3F;
-    const uint field = seeded(burn.seed);
-    const float pixel = burn.format.pixel;
-    const float2 point = shading::sample_position(at + uint2(burn.origin.x, burn.origin.y)) * pixel - 0.5F * float2(burn.frame) - float2(burn.center);
-    const float apart = metal::length(point);
-    const auto drawn = [&](const float finer, const uint stream) { return gradient_noise(finer * point / burn.tongues, branch(field, stream)); };
-    const float uneven = burn.unevenness * (drawn(1.0F, 0U) + 0.5F * drawn(2.3F, 1U) + 0.25F * drawn(6.0F, 2U));
-    const float past = metal::log(metal::max(burn.heat, FLT_MIN)) + uneven - 0.5F * apart * apart / (burn.beam * burn.beam);
-    const float ahead = -past * burn.beam * burn.beam / metal::max(apart, 0.6F * burn.beam);
-    const float outside = metal::max(ahead, 0.0F);
-    const float scorched = metal::exp(-outside / burn.scorch);
-    const float pitch = packing * burn.bubbles;
-    const int2 cell = int2(metal::floor(point / pitch));
-    const float2 boiled = fold(Steps<9U>(), float2(0.0F), [&](const uint index, const float2 held) {
-        const int2 near = cell + int2(uint2(index % 3U, index / 3U)) - 1;
-        const float4 draw = unit_draws(int4(near, 0, 3), field);
-        const float grown = metal::saturate(2.2F * (scorched - 0.25F) - draw.w);
-        const float radius = metal::max(0.5F * burn.bubbles * metal::exp(0.5F * metal::min(normal_quantile(draw.z), 1.4F)) * grown, FLT_MIN);
-        const float squared = metal::length_squared(point - (float2(near) + draw.xy) * pitch) / (radius * radius);
-        const float seen = float(squared < 1.0F) * metal::saturate(0.5F * radius / pixel);
-        const float2 bubble(metal::powr(squared, 4.0F), 1.0F - squared);
-        return metal::max(held, seen * bubble);
-    });
-    const float3 dyes = metal::max(-metal::log10(metal::max(unpremultiply_translucent(color).rgb, FLT_MIN)), 0.0F);
-    const float3 stained = dyes * (1.0F - scorched * lost) * (1.0F - 0.7F * boiled.y) + scorched * scorched * browned * (1.0F - 0.6F * boiled.y);
-    const float char_density = charred * metal::exp(-outside / metal::max(burn.rim, pixel)) * float(burn.rim > 0.0F) + walls * boiled.x;
-    const float3 left = metal::exp10(-(stained + char_density));
-    return float4(color.a * metal::mix(left, float3(1.0F), field_coverage(-ahead, pixel)), color.a);
 }
 
 static inline auto flicker_stops(const Flicker_stops lamp) -> float {

@@ -41,6 +41,8 @@ static inline auto blended(const Surface_state first, const Surface_state second
         &Surface_state::oxide,
         &Surface_state::deposit,
         &Surface_state::wear,
+        &Surface_state::glint_density,
+        &Surface_state::glint_roughness,
         &Surface_state::element,
         &Surface_state::part,
         &Surface_state::constituent>(phase_mixed(first.surface, second.surface, share.value),
@@ -55,6 +57,8 @@ static inline auto blended(const Surface_state first, const Surface_state second
         mean(first.oxide, second.oxide),
         mean(first.deposit, second.deposit),
         mean(first.wear, second.wear),
+        mean(first.glint_density, second.glint_density),
+        seen.glint_roughness,
         seen.element,
         seen.part,
         seen.constituent);

@@ -117,7 +117,7 @@ struct Torn_film {
 
 static inline auto softened(const Dual<2> a, const Dual<2> b, const float radius) -> Dual<2> {
     const Dual<2> gap = a - b;
-    return (a + b + sqrt(gap * gap + radius * radius)) * 0.5F;
+    return (a + b + sqrt(squared(gap) + radius * radius)) * 0.5F;
 }
 
 static inline auto widened(const Surface_state held, const float scale) -> Surface_state {
@@ -171,9 +171,9 @@ inline auto material_runs::operator()(const Surface_location at, const uint seed
             const Dual<2> drop = exp(min(travel - extent, 0.0F) * (0.5F / (width * size)));
             const Dual<2> radius = mix(trail, 1.0F, drop) * (0.5F * width * size);
             const Dual<2> from = side - (float(column) + metal::mix(margin, 1.0F - margin, draw.w)) * cell.y;
-            const Dual<2> inside = max(1.0F - (from * from + beyond * beyond) / (radius * radius), 0.0F);
+            const Dual<2> inside = max(1.0F - (squared(from) + squared(beyond)) / squared(radius), 0.0F);
             const Dual<2> fed = saturate(travel * (1.0F / metal::max(0.5F * extent, width)));
-            return max(held, inside * inside * fed * mix(trail, 1.0F, drop) * (rise * size));
+            return max(held, squared(inside) * fed * mix(trail, 1.0F, drop) * (rise * size));
         };
         return draw.x < share ? ran() : held;
     });
@@ -182,7 +182,7 @@ inline auto material_runs::operator()(const Surface_location at, const uint seed
 // --- [LAYER]
 
 static inline auto mixture(const material_film film) -> Pigment {
-    return fold(Steps<uint(material_film_colorants)>(), Pigment{}, [&](const uint index, const Pigment held) { return held + Pigment::from(film.colorants[index], film.ior); });
+    return fold(Steps<uint(material_film_colorants)>(), Pigment{}, [&](const uint index, const Pigment held) { return film.colorants[index].share > 0.0F ? held + Pigment::from(film.colorants[index], film.ior) : held; });
 }
 
 static inline auto filmed(const material_film film, const Pigment layer, const Surface_state bare, const float thickness, const float clear, const float chalked, const float3 spread) -> metal_surface_properties {
@@ -207,9 +207,9 @@ inline auto material_blisters::operator()(const Surface_location at, const uint 
     const float ragged = unit_fields(at, radius, brownian, branch(seed, 1U))[0].value / farthest_deviation;
     const auto lifted = [&](const Rim held, const Strewn<2> place) {
         const Dual<2> distance = length(place.local);
-        const Dual<2> dome = max(1.0F - distance * distance, 0.0F);
+        const Dual<2> dome = max(1.0F - squared(distance), 0.0F);
         const Dual<2> open = (distance - mouth * (0.5F + 0.5F * place.draw.y) * (1.0F + ragged)) * place.radius;
-        return Rim{place.draw.z < burst ? min(held.inside, open) : held.inside, max(held.lift, dome * dome * (rise * place.radius / radius))};
+        return Rim{place.draw.z < burst ? min(held.inside, open) : held.inside, max(held.lift, squared(dome) * (rise * place.radius / radius))};
     };
     return strewn<2>(Strewing{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Rim{}, lifted, [](const Rim before, const Rim found, const Strewn_level level) {
         return Rim{min(before.inside, found.inside), before.lift + found.lift * level.seen};
@@ -246,7 +246,7 @@ static inline auto torn(const thread material_coating& coat, const Surface_state
 
 static inline auto drawn_back(const Dual<2> inside, const float radius) -> Dual<2> {
     const Dual<2> depth = 1.0F - saturate(inside * (1.0F / radius));
-    return sqrt(max(1.0F - depth * depth, 0.0F));
+    return sqrt(max(1.0F - squared(depth), 0.0F));
 }
 
 static inline auto uncovered(const Dual<2> inside) -> Dual<2> { return inside.value == INFINITY ? Dual<2>(1.0F) : inside.value == -INFINITY ? Dual<2>() : coverage(-inside); }
@@ -296,7 +296,8 @@ inline auto material_coating::over(const Surface_state bare, const Dual<2> level
     };
     const auto face = kept.value > 0.0F ? coated() : floor_surface;
     const bool seamed = cracks.divisions > 0U && metal::isfinite(tear.crack.edge.value) && tear.rim.inside.value > 0.0F;
-    return bare.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::constituent>(seamed ? stained(face) : face, substance, top, bare.constituent + uint(kept.value > 0.5F));
+    return bare.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::glint_density, &Surface_state::constituent>(
+        seamed ? stained(face) : face, substance, top, bare.glint_density * (1.0F - opaque), bare.constituent + uint(kept.value > 0.5F));
 }
 
 template <typename Ground>

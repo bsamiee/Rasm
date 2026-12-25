@@ -1,15 +1,11 @@
 #pragma once
 
-#include "../../shading/hash.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
-#include "../aggregates/packing.h"
-#include "../cement/terrazzo.h"
+#include "../cement/terrazzo.h" // IWYU pragma: keep
 #include "../stage.h"
 #include "../structure/strands.h"
 #include "log.h"
-#include "surfaces.h"
-#include "../structure/layering.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,7 +13,7 @@ typedef struct ROLE(substance, 0.5F) material_strand_board {
     material_strands chips MEANING("Flakes pressed over one another, their length along the grain");
     material_log wood MEANING("Tree they were cut from");
     float slicing PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Farthest a flake's face turns from the bark toward the rays");
-    float distance PARAMETER(parameter_unit_meter, 0.0F, 3.0F, "Distance from the pith the flakes come from") USUAL(0.03F, 0.3F);
+    float distance PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Mean distance from the pith, far beside a flake's width where its years lie flat") USUAL(1.0F, 100.0F);
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of absorption between flakes") USUAL(0.1F, 0.5F);
     packed_float3 resin COLOR("Color of the glue and dust between the flakes, linear Rec.709");
     float resin_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that glue") USUAL(0.4F, 0.9F);

@@ -23,6 +23,7 @@ typedef struct material_tufts {
     float bow PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How far a strand curls sideways, in strands") USUAL(0.0F, 1.0F);
     float trodden PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Length a strand beyond the cover of the pile keeps") USUAL(0.1F, 0.6F);
     float splay PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width a cut strand gains toward its tip") USUAL(0.0F, 1.0F);
+    float compression PARAMETER(parameter_unit_one, 0.0F, 0.99F, "Thickness a strand loses to its width under feet and press") USUAL(0.0F, 0.6F);
 } material_tufts;
 
 typedef struct material_wales {
@@ -88,7 +89,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const float narrow = metal::min(pitch.x, pitch.y);
     const float2 members = metal::max(metal::round(nap.clump / pitch), 1.0F);
     const float2 together = metal::sqrt(float2(tufts.gathering, 1.0F - tufts.gathering)) * nap.disorder;
-    const float thickest = 0.5F * yarn.diameter * (1.0F + tufts.splay);
+    const float thickest = 0.5F * yarn.diameter * (1.0F + tufts.splay) * metal::rsqrt(1.0F - tufts.compression);
     const float wandering = (tufts.bow + 0.5F * tufts.looped * tufts.reach) * narrow;
     const auto spread = [&](const float2 draws) { return triangular * float2(triangular_quantile(draws.x), triangular_quantile(draws.y)); };
     const auto ground = [&](const float share) {
@@ -127,7 +128,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
                             stand * metal::mix(u * (2.0F - u), arch, tufts.looped),
                             0.5F * yarn.diameter * (1.0F + tufts.splay * u * (1.0F - tufts.looped)));
                     };
-                    const Yarn_path path = yarn_highest<6U>(curve, point, float2(0.0F, 1.0F), length, 1.0F, key.x);
+                    const Yarn_path path = yarn_highest<6U>(curve, point, float2(0.0F, 1.0F), length, 1.0F - tufts.compression, key.x);
                     const float level = path.top();
                     return level > held_strand.level ? Pile_strand{path, level, lie.leaned(tilt - lie.lean).tone, clumped.z} : held_strand;
                 };
@@ -141,7 +142,8 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         });
         const auto lit = [&] {
             const float depth = 1.0F - nap.hollow * metal::saturate(1.0F - top.level / metal::max(nap.length * sheared(point), FLT_MIN));
-            const float3 dyed = unit_draws(uint2(top.clump)).x < heather_share ? float3(heather) : float3(yarn.color);
+            const float2 lot = unit_draws(uint2(top.clump));
+            const float3 dyed = (lot.x < heather_share ? float3(heather) : float3(yarn.color)) * metal::exp(yarn.shade * normal_quantile(lot.y));
             const Yarn_section section = yarn_section(yarn, top.path, pixel);
             return yarn_shaded(yarn, section, dyed * (top.tone * depth), pixel) * section.cover + ground(1.0F - section.cover);
         };

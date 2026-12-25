@@ -1,8 +1,6 @@
 #pragma once
 
-#include "../../shading/parameter.h"
 #include "../stage.h"
-#include "../structure/relief.h"
 #include "../structure/solids.h"
 #include "../weathering/frost.h"
 

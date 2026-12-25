@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 #include "geometry.h"
+#include "hash.h"
 #include "numerics/rational.h"
 #include "optics.h"
 
@@ -17,16 +18,16 @@ constexpr constant float steepest_moment = 1.0F - 0x1p-12F;
 constexpr constant float2 turned_spread(1.014F, -0.887F);
 constexpr constant float double_crossing = 0.73F;
 constexpr constant float coat_blur = 0.132F;
-constexpr constant float2 lobe_lean(0.0664F, 0.3546F);
-constexpr constant float lobe_broadening = 0.0657F;
-constexpr constant float lobe_stretch = 0.4604F;
-constexpr constant float2 lobe_grazing(1.7193F, -0.266F);
+constexpr constant float2 lobe_lean(0.0899F, 0.2407F);
+constexpr constant float lobe_broadening = 0.1098F;
+constexpr constant float2 lobe_stretch(2.7416F, -2.0112F);
+constexpr constant float2 lobe_grazing(0.6777F, 1.9613F);
 constexpr constant Rational<3U, 5U> shadowed_share{
     {{4.5163F, {1, 4, 0}}, {2.8178F, {2, 3, 0}}, {0.7979F, {1, 2, 0}}}, {{1.0F, {3, 0, 0}}, {4.7381F, {1, 4, 0}}, {4.631F, {1, 2, 0}}, {-0.9495F, {0, 4, 0}}, {2.288F, {0, 3, 0}}}
 };
 constexpr constant Rational<1U, 3U> mean_shadowed_share{{{3.2119F, {0, 2, 0}}}, {{1.0F, {0, 0, 0}}, {2.2715F, {0, 1, 0}}, {2.1445F, {0, 2, 0}}}};
-constexpr constant Rational<4U, 3U> facet_cosine{
-    {{1.0F, {2, 0, 0}}, {50.9463F, {0, 3, 0}}, {25.9803F, {1, 2, 0}}, {1.5055F, {0, 2, 0}}}, {{1.0F, {1, 0, 0}}, {73.7449F, {0, 3, 0}}, {33.7832F, {0, 2, 0}}}
+constexpr constant Rational<4U, 4U> facet_cosine{
+    {{1.0F, {2, 0, 0}}, {3.7373F, {0, 2, 0}}, {1.319F, {1, 2, 0}}, {1.4569F, {1, 1, 0}}}, {{1.0F, {1, 0, 0}}, {6.2883F, {0, 2, 0}}, {-0.7086F, {0, 3, 0}}, {1.6963F, {0, 1, 0}}}
 };
 constexpr constant Rational<2U, 2U> mean_facet_cosine{{{0.4858F, {0, 0, 0}}, {1.3405F, {0, 1, 0}}}, {{1.0F, {0, 0, 0}}, {1.5847F, {0, 1, 0}}}};
 constexpr constant Rational<5U, 5U> strayed_entering{
@@ -81,7 +82,7 @@ struct Mirror_lobe {
         const float slope = metal::max(2.0F * alpha / (1.0F + squared), narrowest);
         const float broad = metal::fma(lobe_broadening, squared, 1.0F);
         const float3 axis = safe_normalize(metal::mix(mirrored, normal, squared / (squared + lobe_lean.x + lobe_lean.y * cosine)));
-        return {axis, normal, slope * (broad + lobe_stretch * alpha * (1.0F - cosine)) / metal::max(metal::dot(axis, normal), narrowest), slope * broad * metal::mix(alpha * (lobe_grazing.x + lobe_grazing.y * alpha), 1.0F, cosine)};
+        return {axis, normal, slope * (broad + (lobe_stretch.x + lobe_stretch.y * alpha) * alpha * (1.0F - cosine)) / metal::max(metal::dot(axis, normal), narrowest), slope * broad * metal::mix(alpha * (lobe_grazing.x + lobe_grazing.y * alpha), 1.0F, cosine)};
     }
 
     auto rise() const -> float { return metal::max(metal::dot(axis, normal), narrowest); }
@@ -216,6 +217,48 @@ struct Microfacets {
         const float denominator = metal::fma(index, leaving, entering);
         const float density = distribution(half_vector) * masking(view) * index * index * metal::abs(entering * leaving) / (view.z * denominator * denominator);
         return entering > 0.0F && leaving < 0.0F ? density * float2(masking(light), 1.0F) : float2(0.0F);
+    }
+};
+
+struct Glints {
+    float2 place = float2(0.0F);
+    float footprint = 0.0F;
+    float density = 0.0F;
+    float roughness = 0.0F;
+
+    static constexpr constant float finest = 0x1p-10F;
+
+    auto operator()(const float3, const float) const -> float { return 1.0F; }
+
+    auto operator()(const Microfacets facets, const float3 half_vector, const float radius) const -> float {
+        const auto flashing = [&] {
+            const float grain = metal::max3(2.0F * roughness * roughness, radius, finest);
+            const float cosine = half_vector.z;
+            const float chance = metal::min(facets.distribution(half_vector) * cosine * cosine * (cosine * cosine) * grain * grain, 1.0F);
+            const float2 slope = half_vector.xy / (cosine * grain);
+            const float2 corner = metal::floor(slope);
+            const auto seen = [&](const float octave) {
+                const float width = metal::exp2(octave);
+                const float held = density * width * width;
+                const float expected = held * chance;
+                const float half_filled = metal::tanh(0.5F * expected);
+                const float met = 2.0F * half_filled / (1.0F + half_filled);
+                const float more = metal::max(held - 1.0F, 0.0F) * chance;
+                const uint2 cell = as_type<uint2>(int2(metal::floor(place / width)));
+                const auto counted = [&](const uint index, const float sum) {
+                    const float2 side = corner + float2(index & 1U, index >> 1U);
+                    const float2 near = 1.0F - metal::abs(slope - side);
+                    const float4 draw = unit_draws(pcg(uint4(cell, as_type<uint2>(int2(side)) ^ as_type<uint>(octave))));
+                    const float facets_met = draw.x < met ? metal::max(1.0F + more + normal_quantile(draw.y) * metal::sqrt(more * (1.0F - chance)), 0.0F) : 0.0F;
+                    return sum + near.x * near.y * facets_met;
+                };
+                return safe_div(fold(Steps<4U>(), 0.0F, counted), met * (1.0F + more), 1.0F);
+            };
+            const float octave = metal::log2(footprint);
+            const float below = metal::floor(octave);
+            return metal::mix(seen(below), seen(below + 1.0F), octave - below);
+        };
+        return metal::min(density, footprint) > 0.0F && half_vector.z > finest ? flashing() : 1.0F;
     }
 };
 

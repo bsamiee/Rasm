@@ -1,183 +1,55 @@
 {
     "material_weave": {
-        "hessian": {
-            "warp": {"yarn": "jute", "pitch": 0.00156, "crimp": 0.5, "compression": 0.2},
-            "weft": {"yarn": "jute", "pitch": 0.00143, "crimp": 0.5, "compression": 0.2},
-            "ground": {"crossings": [9], "ends": 2, "picks": 2},
-            "hairs": "jute",
-            "distortion": 0.0002,
-            "distortion_reach": 0.02,
-            "seed": 1
-        },
-        "linen": {
-            "warp": {"yarn": "linen", "pitch": 0.00055, "crimp": 0.5, "compression": 0.3},
-            "weft": {"yarn": "linen", "pitch": 0.00073, "crimp": 0.5, "compression": 0.3},
-            "ground": {"crossings": [9], "ends": 2, "picks": 2},
-            "hairs": "cotton",
-            "distortion": 0.00012,
-            "distortion_reach": 0.02,
-            "seed": 1
-        },
+        "hessian": { "warp": { "yarn": "jute", "pitch": 0.00156, "crimp": 0.5, "compression": 0.5 }, "weft": { "yarn": "jute", "pitch": 0.00143, "crimp": 0.5, "compression": 0.5 }, "ground": { "crossings": [9], "ends": 2, "picks": 2 }, "hairs": "jute", "distortion": 0.0002, "distortion_reach": 0.02, "seed": 1 },
+        "linen": { "warp": { "yarn": "linen", "pitch": 0.00055, "crimp": 0.5, "compression": 0.3 }, "weft": { "yarn": "linen", "pitch": 0.00073, "crimp": 0.5, "compression": 0.3 }, "ground": { "crossings": [9], "ends": 2, "picks": 2 }, "hairs": "cotton", "distortion": 0.00012, "distortion_reach": 0.02, "seed": 1 },
         "canvas": {
             "warp": {
-                "yarn": {
-                    "fiber": "cotton",
-                    "color": [0.56, 0.5, 0.4],
-                    "diameter": 0.00035,
-                    "plies": 2,
-                    "ply_press": 0.35,
-                    "ply_twist": -380.0,
-                    "twist": 560.0,
-                    "unevenness": 0.1,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "looseness": 0.22,
-                    "shade": 0.05,
-                    "wander": 0.06
-                },
+                "yarn": { "fiber": "cotton", "color": [0.56, 0.5, 0.4], "diameter": 0.00035, "plies": 2, "ply_press": 0.35, "ply_twist": -380.0, "twist": 560.0, "unevenness": 0.1, "reach": 0.012, "drift": 5.3, "looseness": 0.22, "shade": 0.05, "wander": 0.06 },
                 "pitch": 0.000435,
                 "crimp": 0.5,
                 "compression": 0.3
             },
             "weft": {
-                "yarn": {
-                    "fiber": "cotton",
-                    "color": [0.56, 0.5, 0.4],
-                    "diameter": 0.00041,
-                    "plies": 3,
-                    "ply_press": 0.35,
-                    "ply_twist": -380.0,
-                    "twist": 560.0,
-                    "unevenness": 0.1,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "looseness": 0.22,
-                    "shade": 0.05,
-                    "wander": 0.06
-                },
+                "yarn": { "fiber": "cotton", "color": [0.56, 0.5, 0.4], "diameter": 0.00041, "plies": 3, "ply_press": 0.35, "ply_twist": -380.0, "twist": 560.0, "unevenness": 0.1, "reach": 0.012, "drift": 5.3, "looseness": 0.22, "shade": 0.05, "wander": 0.06 },
                 "pitch": 0.000556,
                 "crimp": 0.5,
                 "compression": 0.3
             },
-            "ground": {"crossings": [9], "ends": 2, "picks": 2},
+            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
             "hairs": "cotton",
             "distortion": 0.0001,
             "distortion_reach": 0.02,
             "seed": 1
         },
         "poplin": {
-            "warp": {
-                "yarn": {
-                    "fiber": "cotton",
-                    "color": [0.8, 0.82, 0.85],
-                    "diameter": 0.00013,
-                    "twist": 1100.0,
-                    "unevenness": 0.07,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "looseness": 0.12,
-                    "shade": 0.02,
-                    "wander": 0.06
-                },
-                "pitch": 0.00018,
-                "crimp": 0.77,
-                "compression": 0.3
-            },
-            "weft": {
-                "yarn": {
-                    "fiber": "cotton",
-                    "color": [0.8, 0.82, 0.85],
-                    "diameter": 0.00013,
-                    "twist": 1100.0,
-                    "unevenness": 0.07,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "looseness": 0.12,
-                    "shade": 0.02,
-                    "wander": 0.06
-                },
-                "pitch": 0.00023,
-                "crimp": 0.23,
-                "compression": 0.3
-            },
-            "ground": {"crossings": [9], "ends": 2, "picks": 2},
+            "warp": { "yarn": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 }, "pitch": 0.00018, "crimp": 0.77, "compression": 0.3 },
+            "weft": { "yarn": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 }, "pitch": 0.00023, "crimp": 0.23, "compression": 0.3 },
+            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
             "seed": 1
         },
         "gingham": {
             "warp": {
-                "yarn": {
-                    "fiber": "cotton",
-                    "color": [0.8, 0.82, 0.85],
-                    "diameter": 0.00013,
-                    "twist": 1100.0,
-                    "unevenness": 0.07,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "looseness": 0.12,
-                    "shade": 0.02,
-                    "wander": 0.06
-                },
-                "sett": {"dyes": [0, 1], "counts": [28, 28], "runs": 2},
+                "yarn": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 },
+                "sett": { "dyes": [0, 1], "counts": [28, 28], "runs": 2 },
                 "pitch": 0.00018,
                 "crimp": 0.77,
                 "compression": 0.3
             },
             "weft": {
-                "yarn": {
-                    "fiber": "cotton",
-                    "color": [0.8, 0.82, 0.85],
-                    "diameter": 0.00013,
-                    "twist": 1100.0,
-                    "unevenness": 0.07,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "looseness": 0.12,
-                    "shade": 0.02,
-                    "wander": 0.06
-                },
-                "sett": {"dyes": [0, 1], "counts": [22, 22], "runs": 2},
+                "yarn": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 },
+                "sett": { "dyes": [0, 1], "counts": [22, 22], "runs": 2 },
                 "pitch": 0.00023,
                 "crimp": 0.23,
                 "compression": 0.3
             },
-            "ground": {"crossings": [9], "ends": 2, "picks": 2},
+            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
             "dyes": [0.012, 0.085, 0.042],
             "seed": 1
         },
         "organza": {
-            "warp": {
-                "yarn": {
-                    "fiber": "polyester",
-                    "color": [0.85, 0.82, 0.76],
-                    "diameter": 7e-05,
-                    "twist": 900.0,
-                    "unevenness": 0.04,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "shade": 0.03,
-                    "wander": 0.06
-                },
-                "pitch": 0.00025,
-                "crimp": 0.5,
-                "compression": 0.1
-            },
-            "weft": {
-                "yarn": {
-                    "fiber": "polyester",
-                    "color": [0.85, 0.82, 0.76],
-                    "diameter": 7e-05,
-                    "twist": 900.0,
-                    "unevenness": 0.04,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "shade": 0.03,
-                    "wander": 0.06
-                },
-                "pitch": 0.00028,
-                "crimp": 0.5,
-                "compression": 0.1
-            },
-            "ground": {"crossings": [9], "ends": 2, "picks": 2},
+            "warp": { "yarn": { "fiber": "polyester", "color": [0.85, 0.82, 0.76], "diameter": 7e-5, "twist": 900.0, "unevenness": 0.04, "reach": 0.012, "drift": 5.3, "shade": 0.03, "wander": 0.06 }, "pitch": 0.00025, "crimp": 0.5, "compression": 0.1 },
+            "weft": { "yarn": { "fiber": "polyester", "color": [0.85, 0.82, 0.76], "diameter": 7e-5, "twist": 900.0, "unevenness": 0.04, "reach": 0.012, "drift": 5.3, "shade": 0.03, "wander": 0.06 }, "pitch": 0.00028, "crimp": 0.5, "compression": 0.1 },
+            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
             "distortion": 0.0001,
             "distortion_reach": 0.02,
             "seed": 1
@@ -186,12 +58,12 @@
             "warp": {
                 "yarn": {
                     "fiber": "cotton",
-                    "color": [0.019, 0.027, 0.047],
-                    "blend": [0.045, 0.062, 0.1],
-                    "blend_share": 0.1,
+                    "color": [0.012, 0.017, 0.031],
+                    "blend": [0.03, 0.042, 0.072],
+                    "blend_share": 0.12,
                     "core": [0.34, 0.36, 0.37],
                     "core_share": 0.03,
-                    "diameter": 0.00041,
+                    "diameter": 0.0004,
                     "twist": 477.0,
                     "unevenness": 0.13,
                     "reach": 0.018,
@@ -205,90 +77,47 @@
                 },
                 "pitch": 0.000368,
                 "crimp": 0.8,
-                "compression": 0.5,
-                "squeeze": 0.05,
-                "bloom": 0.6
+                "compression": 0.45,
+                "squeeze": 0.2,
+                "bloom": 0.2
             },
             "weft": {
-                "yarn": {
-                    "fiber": "cotton",
-                    "color": [0.3, 0.3, 0.285],
-                    "diameter": 0.00038,
-                    "twist": 433.0,
-                    "unevenness": 0.18,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "looseness": 0.3,
-                    "shade": 0.12,
-                    "wander": 0.12
-                },
+                "yarn": { "fiber": "cotton", "color": [0.075, 0.08, 0.09], "diameter": 0.00033, "twist": 433.0, "unevenness": 0.18, "reach": 0.006, "drift": 5.3, "looseness": 0.3, "shade": 0.4, "wander": 0.12, "blend": [0.46, 0.46, 0.44], "blend_share": 0.16 },
                 "pitch": 0.000508,
                 "crimp": 0.2,
                 "compression": 0.35,
                 "squeeze": 0.1
             },
-            "ground": {"crossings": [48615], "ends": 4, "picks": 4},
-            "hairs": "cotton",
+            "ground": { "crossings": [48615], "ends": 4, "picks": 4 },
+            "hairs": { "base": "cotton", "strands": { "length": 0.001, "width": 1.4e-5, "depth": 7e-6, "density": 0.006 }, "color": [0.3, 0.32, 0.36], "paling": 0.12, "lift": 0.0001, "fuzz": 0.05, "lie": 0.6 },
             "rise": 0.04,
             "distortion": 0.0001,
             "distortion_reach": 0.02,
             "seed": 1
         },
-        "denim_back": {"base": "denim", "reverse": 1},
-        "denim_washed": {"base": "denim", "warp": {"yarn": {"core_share": 0.5}}},
+        "denim_back": { "base": "denim", "reverse": 1 },
+        "denim_washed": { "base": "denim", "warp": { "yarn": { "core_share": 0.5 } } },
         "herringbone": {
             "warp": {
-                "yarn": {
-                    "fiber": "wool",
-                    "color": [0.15, 0.155, 0.165],
-                    "blend": [0.33, 0.31, 0.28],
-                    "blend_share": 0.3,
-                    "diameter": 0.00066,
-                    "plies": 2,
-                    "ply_press": 0.35,
-                    "ply_twist": -140.0,
-                    "twist": 210.0,
-                    "unevenness": 0.12,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "looseness": 0.65,
-                    "shade": 0.05,
-                    "wander": 0.06
-                },
+                "yarn": { "fiber": "wool", "color": [0.15, 0.155, 0.165], "blend": [0.33, 0.31, 0.28], "blend_share": 0.3, "diameter": 0.00068, "plies": 2, "ply_press": 0.35, "ply_twist": -140.0, "twist": 210.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "looseness": 0.65, "shade": 0.05, "wander": 0.06 },
                 "pitch": 0.00076,
                 "crimp": 0.5,
-                "compression": 0.35
+                "compression": 0.5
             },
             "weft": {
-                "yarn": {
-                    "fiber": "wool",
-                    "color": [0.32, 0.275, 0.215],
-                    "blend": [0.16, 0.18, 0.2],
-                    "blend_share": 0.25,
-                    "diameter": 0.00066,
-                    "plies": 2,
-                    "ply_press": 0.35,
-                    "ply_twist": -140.0,
-                    "twist": 210.0,
-                    "unevenness": 0.12,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "looseness": 0.65,
-                    "shade": 0.05,
-                    "wander": 0.06
-                },
+                "yarn": { "fiber": "wool", "color": [0.37, 0.32, 0.25], "blend": [0.16, 0.18, 0.2], "blend_share": 0.25, "diameter": 0.00068, "plies": 2, "ply_press": 0.35, "ply_twist": -140.0, "twist": 210.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "looseness": 0.65, "shade": 0.05, "wander": 0.06 },
                 "pitch": 0.0008,
                 "crimp": 0.5,
-                "compression": 0.35
+                "compression": 0.5
             },
-            "ground": {"crossings": [1724695347, 1020028518, 2576980275], "ends": 24, "picks": 4},
+            "ground": { "crossings": [1724695347, 1020028518, 2576980275], "ends": 24, "picks": 4 },
             "hairs": "wool",
             "seed": 1
         },
         "houndstooth": {
-            "warp": {"yarn": "tweed", "sett": {"dyes": [1, 2], "counts": [4, 4], "runs": 2}, "pitch": 0.00105, "crimp": 0.5, "compression": 0.35},
-            "weft": {"yarn": "tweed", "sett": {"dyes": [1, 2], "counts": [4, 4], "runs": 2}, "pitch": 0.00105, "crimp": 0.5, "compression": 0.35},
-            "ground": {"crossings": [40035], "ends": 4, "picks": 4},
+            "warp": { "yarn": "tweed", "sett": { "dyes": [1, 2], "counts": [4, 4], "runs": 2 }, "pitch": 0.00105, "crimp": 0.5, "compression": 0.35 },
+            "weft": { "yarn": "tweed", "sett": { "dyes": [1, 2], "counts": [4, 4], "runs": 2 }, "pitch": 0.00105, "crimp": 0.5, "compression": 0.35 },
+            "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
             "hairs": "wool",
             "dyes": [0.62, 0.59, 0.52, 0.018, 0.016, 0.017],
             "distortion": 0.0003,
@@ -344,172 +173,66 @@
                 "crimp": 0.5,
                 "compression": 0.3
             },
-            "ground": {"crossings": [9], "ends": 2, "picks": 2},
+            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
             "hairs": "wool",
             "distortion": 0.0002,
             "distortion_reach": 0.02,
             "seed": 1
         },
         "royal_stewart": {
-            "warp": {
-                "yarn": "worsted",
-                "sett": {"dyes": [1, 2, 3, 5, 3, 6, 3, 4, 1, 3, 1, 6], "counts": [36, 4, 6, 2, 2, 2, 2, 8, 4, 2, 2, 2], "runs": 12, "mirrored": 1},
-                "pitch": 0.00045,
-                "crimp": 0.5,
-                "compression": 0.38
-            },
-            "weft": {
-                "yarn": "worsted",
-                "sett": {"dyes": [1, 2, 3, 5, 3, 6, 3, 4, 1, 3, 1, 6], "counts": [36, 4, 6, 2, 2, 2, 2, 8, 4, 2, 2, 2], "runs": 12, "mirrored": 1},
-                "pitch": 0.00045,
-                "crimp": 0.5,
-                "compression": 0.38
-            },
-            "ground": {"crossings": [40035], "ends": 4, "picks": 4},
+            "warp": { "yarn": "worsted", "sett": { "dyes": [1, 2, 3, 5, 3, 6, 3, 4, 1, 3, 1, 6], "counts": [36, 4, 6, 2, 2, 2, 2, 8, 4, 2, 2, 2], "runs": 12, "mirrored": 1 }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
+            "weft": { "yarn": "worsted", "sett": { "dyes": [1, 2, 3, 5, 3, 6, 3, 4, 1, 3, 1, 6], "counts": [36, 4, 6, 2, 2, 2, 2, 8, 4, 2, 2, 2], "runs": 12, "mirrored": 1 }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
+            "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
             "hairs": "wool",
             "dyes": [0.3, 0.012, 0.015, 0.01, 0.016, 0.075, 0.012, 0.011, 0.012, 0.01, 0.075, 0.028, 0.62, 0.4, 0.03, 0.62, 0.6, 0.55],
             "seed": 1
         },
         "black_watch": {
-            "warp": {
-                "yarn": "worsted",
-                "sett": {"dyes": [1, 2, 1, 2, 1, 2, 3, 2, 3, 2, 1, 2, 1], "counts": [24, 4, 4, 4, 4, 20, 24, 6, 24, 20, 22, 4, 4], "runs": 13, "mirrored": 1},
-                "pitch": 0.00045,
-                "crimp": 0.5,
-                "compression": 0.38
-            },
-            "weft": {
-                "yarn": "worsted",
-                "sett": {"dyes": [1, 2, 1, 2, 1, 2, 3, 2, 3, 2, 1, 2, 1], "counts": [24, 4, 4, 4, 4, 20, 24, 6, 24, 20, 22, 4, 4], "runs": 13, "mirrored": 1},
-                "pitch": 0.00045,
-                "crimp": 0.5,
-                "compression": 0.38
-            },
-            "ground": {"crossings": [40035], "ends": 4, "picks": 4},
+            "warp": { "yarn": "worsted", "sett": { "dyes": [1, 2, 1, 2, 1, 2, 3, 2, 3, 2, 1, 2, 1], "counts": [24, 4, 4, 4, 4, 20, 24, 6, 24, 20, 22, 4, 4], "runs": 13, "mirrored": 1 }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
+            "weft": { "yarn": "worsted", "sett": { "dyes": [1, 2, 1, 2, 1, 2, 3, 2, 3, 2, 1, 2, 1], "counts": [24, 4, 4, 4, 4, 20, 24, 6, 24, 20, 22, 4, 4], "runs": 13, "mirrored": 1 }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
+            "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
             "hairs": "wool",
             "dyes": [0.008, 0.018, 0.055, 0.01, 0.009, 0.01, 0.008, 0.05, 0.026],
             "seed": 1
         },
         "satin": {
-            "warp": {
-                "yarn": {
-                    "fiber": "silk",
-                    "color": [0.55, 0.42, 0.3],
-                    "diameter": 8e-05,
-                    "twist": 40.0,
-                    "unevenness": 0.05,
-                    "reach": 0.03,
-                    "drift": 5.3,
-                    "shade": 0.03,
-                    "wander": 0.03
-                },
-                "pitch": 7.4e-05,
-                "crimp": 0.2,
-                "compression": 0.5,
-                "bloom": 0.2
-            },
-            "weft": {
-                "yarn": {
-                    "fiber": "silk",
-                    "color": [0.55, 0.42, 0.3],
-                    "diameter": 0.00021,
-                    "twist": 40.0,
-                    "unevenness": 0.05,
-                    "reach": 0.03,
-                    "drift": 5.3,
-                    "shade": 0.03,
-                    "wander": 0.03
-                },
-                "pitch": 0.000222,
-                "crimp": 0.8,
-                "compression": 0.4
-            },
-            "ground": {"crossings": [4257216510, 3757801455], "ends": 8, "picks": 8},
+            "warp": { "yarn": { "fiber": "silk", "color": [0.55, 0.42, 0.3], "diameter": 8e-5, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 }, "pitch": 7.4e-5, "crimp": 0.2, "compression": 0.5, "bloom": 0.2 },
+            "weft": { "yarn": { "fiber": "silk", "color": [0.55, 0.42, 0.3], "diameter": 0.00021, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 }, "pitch": 0.000222, "crimp": 0.8, "compression": 0.4 },
+            "ground": { "crossings": [4257216510, 3757801455], "ends": 8, "picks": 8 },
             "seed": 1
         },
         "damask": {
-            "warp": {
-                "yarn": {
-                    "fiber": "silk",
-                    "color": [0.34, 0.005, 0.02],
-                    "diameter": 0.00012,
-                    "twist": 40.0,
-                    "unevenness": 0.05,
-                    "reach": 0.03,
-                    "drift": 5.3,
-                    "shade": 0.03,
-                    "wander": 0.03
-                },
-                "pitch": 0.000128,
-                "crimp": 0.25,
-                "compression": 0.5,
-                "bloom": 0.2
-            },
-            "weft": {
-                "yarn": {
-                    "fiber": "silk",
-                    "color": [0.34, 0.005, 0.02],
-                    "diameter": 0.00022,
-                    "twist": 40.0,
-                    "unevenness": 0.05,
-                    "reach": 0.03,
-                    "drift": 5.3,
-                    "shade": 0.03,
-                    "wander": 0.03
-                },
-                "pitch": 0.000279,
-                "crimp": 0.75,
-                "compression": 0.4,
-                "bloom": 0.2
-            },
-            "ground": {"crossings": [4257216510, 3757801455], "ends": 8, "picks": 8},
-            "pattern": {"crossings": [37750785, 537165840], "ends": 8, "picks": 8},
+            "warp": { "yarn": { "fiber": "silk", "color": [0.34, 0.005, 0.02], "diameter": 0.00012, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 }, "pitch": 0.000128, "crimp": 0.25, "compression": 0.5, "bloom": 0.2 },
+            "weft": { "yarn": { "fiber": "silk", "color": [0.34, 0.005, 0.02], "diameter": 0.00022, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 }, "pitch": 0.000279, "crimp": 0.75, "compression": 0.4, "bloom": 0.2 },
+            "ground": { "crossings": [4257216510, 3757801455], "ends": 8, "picks": 8 },
+            "pattern": { "crossings": [37750785, 537165840], "ends": 8, "picks": 8 },
             "figure": {
-                "rows": [3758100464, 1879052272, 1006635000, 234881532, 125829631, 29361151, 14681087, 7341055, 3670527, 1835239, 917511, 983043, 458752, 491520, 1073971200, 3758342144, 4026777600, 4026646528, 4175552512, 4226867200, 4293455872, 4292636672, 4290525184, 4286323712, 4277669376, 502793984, 66061184, 3824943584, 3825139824, 3657400380, 3120545806, 2046787591],
+                "rows": [
+                    3758100464, 1879052272, 1006635000, 234881532, 125829631, 29361151, 14681087, 7341055, 3670527, 1835239, 917511, 983043, 458752, 491520, 1073971200, 3758342144, 4026777600, 4026646528, 4175552512, 4226867200, 4293455872, 4292636672, 4290525184, 4286323712, 4277669376, 502793984, 66061184,
+                    3824943584, 3825139824, 3657400380, 3120545806, 2046787591
+                ],
                 "extent": [0.045, 0.06]
             },
             "rise": 0.06,
             "seed": 1
         },
         "brocade": {
-            "warp": {
-                "yarn": {
-                    "fiber": "silk",
-                    "color": [0.02, 0.045, 0.1],
-                    "diameter": 0.00012,
-                    "twist": 40.0,
-                    "unevenness": 0.05,
-                    "reach": 0.03,
-                    "drift": 5.3,
-                    "shade": 0.03,
-                    "wander": 0.03
-                },
-                "pitch": 0.000167,
-                "crimp": 0.3,
-                "compression": 0.4
-            },
+            "warp": { "yarn": { "fiber": "silk", "color": [0.02, 0.045, 0.1], "diameter": 0.00012, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 }, "pitch": 0.000167, "crimp": 0.3, "compression": 0.4 },
             "weft": {
-                "yarn": {
-                    "fiber": "silk",
-                    "color": [0.02, 0.045, 0.1],
-                    "diameter": 0.00015,
-                    "twist": 40.0,
-                    "unevenness": 0.05,
-                    "reach": 0.03,
-                    "drift": 5.3,
-                    "shade": 0.03,
-                    "wander": 0.03
-                },
-                "sett": {"dyes": [0, 1], "counts": [1, 1], "runs": 2},
+                "yarn": { "fiber": "silk", "color": [0.02, 0.045, 0.1], "diameter": 0.00015, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 },
+                "sett": { "dyes": [0, 1], "counts": [1, 1], "runs": 2 },
                 "pitch": 0.00014,
                 "crimp": 0.7,
                 "compression": 0.45,
                 "bloom": 0.4
             },
-            "ground": {"crossings": [4155178581, 4255825749, 2141908821, 3752524629], "ends": 8, "picks": 16},
-            "pattern": {"crossings": [145359189, 44712021, 2158628949, 548013141], "ends": 8, "picks": 16},
+            "ground": { "crossings": [4155178581, 4255825749, 2141908821, 3752524629], "ends": 8, "picks": 16 },
+            "pattern": { "crossings": [145359189, 44712021, 2158628949, 548013141], "ends": 8, "picks": 16 },
             "figure": {
-                "rows": [3758100464, 1879052272, 1006635000, 234881532, 125829631, 29361151, 14681087, 7341055, 3670527, 1835239, 917511, 983043, 458752, 491520, 1073971200, 3758342144, 4026777600, 4026646528, 4175552512, 4226867200, 4293455872, 4292636672, 4290525184, 4286323712, 4277669376, 502793984, 66061184, 3824943584, 3825139824, 3657400380, 3120545806, 2046787591],
+                "rows": [
+                    3758100464, 1879052272, 1006635000, 234881532, 125829631, 29361151, 14681087, 7341055, 3670527, 1835239, 917511, 983043, 458752, 491520, 1073971200, 3758342144, 4026777600, 4026646528, 4175552512, 4226867200, 4293455872, 4292636672, 4290525184, 4286323712, 4277669376, 502793984, 66061184,
+                    3824943584, 3825139824, 3657400380, 3120545806, 2046787591
+                ],
                 "extent": [0.05, 0.066]
             },
             "dyes": [0.62, 0.4, 0.1],
@@ -517,48 +240,21 @@
             "seed": 1
         },
         "waffle": {
-            "warp": {"yarn": "cable_cotton", "pitch": 0.0006, "crimp": 0.5, "compression": 0.3},
-            "weft": {"yarn": "cable_cotton", "pitch": 0.0006, "crimp": 0.5, "compression": 0.3},
-            "ground": {"crossings": [3761243168, 2058311625, 100911605], "ends": 10, "picks": 10},
+            "warp": { "yarn": "cable_cotton", "pitch": 0.0006, "crimp": 0.5, "compression": 0.3 },
+            "weft": { "yarn": "cable_cotton", "pitch": 0.0006, "crimp": 0.5, "compression": 0.3 },
+            "ground": { "crossings": [3761243168, 2058311625, 100911605], "ends": 10, "picks": 10 },
             "hairs": "cotton",
             "rise": 0.3,
             "seed": 1
         },
         "basket": {
-            "warp": {
-                "yarn": {
-                    "fiber": "polyester",
-                    "color": [0.6, 0.55, 0.48],
-                    "diameter": 0.0002,
-                    "twist": 40.0,
-                    "unevenness": 0.12,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "shade": 0.08,
-                    "wander": 0.2
-                },
-                "pitch": 0.00021,
-                "crimp": 0.5,
-                "compression": 0.3
-            },
-            "weft": {
-                "yarn": {
-                    "fiber": "polyester",
-                    "color": [0.1, 0.1, 0.105],
-                    "diameter": 0.0002,
-                    "twist": 40.0,
-                    "unevenness": 0.12,
-                    "reach": 0.012,
-                    "drift": 5.3,
-                    "shade": 0.08,
-                    "wander": 0.2
-                },
-                "pitch": 0.00021,
-                "crimp": 0.5,
-                "compression": 0.3
-            },
+            "warp": { "yarn": { "fiber": "polyester", "color": [0.6, 0.55, 0.48], "diameter": 0.0002, "twist": 40.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "shade": 0.08, "wander": 0.2 }, "pitch": 0.00021, "crimp": 0.5, "compression": 0.3 },
+            "weft": { "yarn": { "fiber": "polyester", "color": [0.1, 0.1, 0.105], "diameter": 0.0002, "twist": 40.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "shade": 0.08, "wander": 0.2 }, "pitch": 0.00021, "crimp": 0.5, "compression": 0.3 },
             "ground": {
-                "crossings": [3221258239, 4026540031, 4227860479, 4278190591, 4290773119, 4293918751, 4294705159, 2147418113, 536854528, 134213632, 33553408, 8388352, 2097088, 524272, 4294836224, 1073709056, 268427264, 67106816, 16776704, 4194176, 1048544, 262136, 2147549182, 3758112767, 4160753663, 4261413887, 4286578943, 4292870207, 15],
+                "crossings": [
+                    3221258239, 4026540031, 4227860479, 4278190591, 4290773119, 4293918751, 4294705159, 2147418113, 536854528, 134213632, 33553408, 8388352, 2097088, 524272, 4294836224, 1073709056, 268427264, 67106816, 16776704, 4194176, 1048544, 262136, 2147549182, 3758112767, 4160753663, 4261413887, 4286578943,
+                    4292870207, 15
+                ],
                 "ends": 30,
                 "picks": 30
             },
@@ -570,18 +266,7 @@
             "source": "Round willow rods over stakes",
             "warp": {
                 "yarn": {
-                    "fiber": {
-                        "diameter": 0.00025,
-                        "roughness": 0.35,
-                        "ior": 1.53,
-                        "disorder": 0.02,
-                        "mottle": 0.08,
-                        "relief": 0.04,
-                        "clumping": 0.6,
-                        "tuft": 2.0,
-                        "run": 300.0,
-                        "roundness": 0.35
-                    },
+                    "fiber": { "diameter": 0.00025, "roughness": 0.35, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.04, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
                     "color": [0.4, 0.23, 0.1],
                     "diameter": 0.006,
                     "unevenness": 0.05,
@@ -595,18 +280,7 @@
             },
             "weft": {
                 "yarn": {
-                    "fiber": {
-                        "diameter": 0.00025,
-                        "roughness": 0.35,
-                        "ior": 1.53,
-                        "disorder": 0.02,
-                        "mottle": 0.08,
-                        "relief": 0.04,
-                        "clumping": 0.6,
-                        "tuft": 2.0,
-                        "run": 300.0,
-                        "roundness": 0.35
-                    },
+                    "fiber": { "diameter": 0.00025, "roughness": 0.35, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.04, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
                     "color": [0.46, 0.27, 0.12],
                     "diameter": 0.0042,
                     "unevenness": 0.08,
@@ -619,7 +293,7 @@
                 "crimp": 0.92,
                 "compression": 0.05
             },
-            "ground": {"crossings": [9], "ends": 2, "picks": 2},
+            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
             "distortion": 0.0006,
             "distortion_reach": 0.08,
             "seed": 1
@@ -628,18 +302,7 @@
             "source": "Flat strips of peel in a twill of two over two",
             "warp": {
                 "yarn": {
-                    "fiber": {
-                        "diameter": 0.00025,
-                        "roughness": 0.35,
-                        "ior": 1.53,
-                        "disorder": 0.02,
-                        "mottle": 0.08,
-                        "relief": 0.04,
-                        "clumping": 0.6,
-                        "tuft": 2.0,
-                        "run": 300.0,
-                        "roundness": 0.35
-                    },
+                    "fiber": { "diameter": 0.00025, "roughness": 0.35, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.04, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
                     "color": [0.6, 0.42, 0.21],
                     "diameter": 0.0022,
                     "unevenness": 0.03,
@@ -654,18 +317,7 @@
             },
             "weft": {
                 "yarn": {
-                    "fiber": {
-                        "diameter": 0.00025,
-                        "roughness": 0.35,
-                        "ior": 1.53,
-                        "disorder": 0.02,
-                        "mottle": 0.08,
-                        "relief": 0.04,
-                        "clumping": 0.6,
-                        "tuft": 2.0,
-                        "run": 300.0,
-                        "roundness": 0.35
-                    },
+                    "fiber": { "diameter": 0.00025, "roughness": 0.35, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.04, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
                     "color": [0.6, 0.42, 0.21],
                     "diameter": 0.0022,
                     "unevenness": 0.03,
@@ -678,7 +330,7 @@
                 "crimp": 0.5,
                 "compression": 0.85
             },
-            "ground": {"crossings": [40035], "ends": 4, "picks": 4},
+            "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
             "seed": 2
         }
     }

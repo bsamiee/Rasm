@@ -26,9 +26,9 @@
     },
     "material_tarnish": {
         "fresh": {"matter": "cuprite", "thickness": 1.2e-09, "spread": 0.24, "size": 0.12, "rubbed": 0.0008, "seed": 1},
-        "handled": {"matter": "cuprite", "thickness": 2.2e-08, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 2},
+        "handled": {"dulling": 0.2, "matter": "cuprite", "thickness": 2.2e-08, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 2},
         "brass": {"matter": "brass_oxide", "thickness": 1.6e-09, "spread": 0.24, "size": 0.12, "rubbed": 0.0008, "seed": 3},
-        "aged_brass": {"matter": "brass_oxide", "thickness": 2.6e-08, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 4},
+        "aged_brass": {"dulling": 0.22, "matter": "brass_oxide", "thickness": 2.6e-08, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 4},
         "anodic_blue": {
             "matter": {
                 "fresh": {"color": [0.8, 0.8, 0.8], "roughness": 0.3},
@@ -41,7 +41,7 @@
             "size": 0.08,
             "seed": 6
         },
-        "silver": {"matter": "acanthite", "thickness": 1.4e-08, "spread": 0.7, "size": 0.07, "rubbed": 0.00015, "seed": 5},
+        "silver": {"dulling": 0.22, "matter": "acanthite", "thickness": 1.4e-08, "spread": 0.7, "size": 0.07, "rubbed": 0.00015, "seed": 5},
         "blued": {
             "matter": {
                 "fresh": {"color": [0.07, 0.07, 0.075], "roughness": 0.4},
@@ -130,6 +130,7 @@
         "satin_bronze": {"alloy": "bronze", "finish": "satin", "marks": "ticks", "prints": "carried"},
         "cast_bronze": {"alloy": "bronze", "finish": "cast"},
         "hairline_steel": {"alloy": "stainless_steel", "finish": "hairline", "marks": "ticks", "prints": "carried"},
+        "engraved_silver": {"alloy": "aged_silver", "finish": "guilloche"},
         "satin_steel": {"alloy": "stainless_steel", "finish": "satin", "marks": "ticks", "prints": "carried"},
         "angel_hair_steel": {"alloy": "stainless_steel", "finish": "angel_hair", "marks": "ticks", "prints": "carried"},
         "bead_blasted_steel": {"alloy": "stainless_steel", "finish": "bead_blasted", "marks": "ticks", "prints": "carried"},

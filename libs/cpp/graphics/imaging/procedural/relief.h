@@ -30,5 +30,5 @@ typedef struct Surface_raindrops_parameters {
     float length;
 } Surface_raindrops_parameters;
 
-static_assert(sizeof(Glass_texture) == 56U && alignof(Glass_texture) == 4U);
+static_assert(sizeof(Glass_texture) == 68U && alignof(Glass_texture) == 4U);
 static_assert(sizeof(Surface_raindrops_parameters) == 328U && alignof(Surface_raindrops_parameters) == 8U);

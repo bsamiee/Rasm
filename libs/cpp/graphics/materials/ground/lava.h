@@ -20,6 +20,7 @@ typedef struct ROLE(substance, 1.0F) material_lava {
     float lobe PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of one flow, across which its folds bow") USUAL(0.2F, 2.0F);
     float core PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature of the lava at the bottom of a crack, light showing from 800") USUAL(293.0F, 1450.0F);
     float skin PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature of the skin far from a crack") USUAL(293.0F, 700.0F);
+    float stretching PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the core's heat that shows between the ropes, where the skin tore thin") USUAL(0.0F, 1.0F);
     float cooling PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from a crack over which the skin loses two thirds of that difference") USUAL(0.001F, 0.03F);
     uint32_t seed MEANING("Draw of the flow");
     STAGE
@@ -30,7 +31,7 @@ typedef struct ROLE(substance, 1.0F) material_lava {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_lava::operator()(const Surface_state held) const -> Surface_state {
-    const auto frozen = [&](const Surface_state ground) {
+    const auto flowed = [&](const Surface_state ground) -> Surface_state {
         const Surface_location at = ground.stock;
         const float2 heading = bearing(folds.wind);
         const auto carried = [&] {
@@ -39,19 +40,27 @@ inline auto material_lava::operator()(const Surface_state held) const -> Surface
         };
         const auto roped = [&] {
             const Dual<2> crest = folds(drag * lobe > 0.0F ? carried() : at);
-            return crest * (2.0F - crest) * safe_div(folds.wavelength, folds.index);
+            return 1.0F - squared(1.0F - crest);
         };
-        const Dual<2> ropes = folds.wavelength > 0.0F ? roped() : Dual<2>();
+        const Dual<2> rope = folds.wavelength > 0.0F ? roped() : Dual<2>();
         const Dual<2> swells = swell.amplitude > 0.0F ? along(broken_face(swell, at, branch(seed, 2U)), at) : Dual<2>();
-        return ground.raised(swells + ropes) >> crust;
+        const auto torn = [&] {
+            const Dual<2> skinned = ruggedness(at, metal::max(folds.wavelength, crust.pitch), brownian, branch(seed, 3U));
+            constexpr float gradual = 3.0F;
+            return exceeding(skinned - rope * 2.0F, 1.0F - 3.0F * stretching, gradual).value;
+        };
+        const float bared = stretching > 0.0F ? torn() : 0.0F;
+        const Surface_state cooled = ground.raised(swells + rope * safe_div(folds.wavelength, folds.index)) >> crust;
+        const float warm = metal::mix(skin, core, bared);
+        return cooled >> material_glow{.temperature = warm, .ambient = warm};
     };
     const auto split = [&] {
         const Fractured found = fractures(cracks, held.stock);
         const float away = found.presence > 0.0F ? metal::max(found.edge.value, 0.0F) : INFINITY;
         const float hot = metal::mix(skin, core, metal::exp(-safe_div(away, cooling, INFINITY)) * metal::saturate(found.presence));
-        return fractured(cracks, held, frozen) >> material_glow{.temperature = hot, .ambient = hot};
+        return fractured(cracks, held, flowed) >> material_glow{.temperature = hot, .ambient = hot};
     };
-    return cracks.aperture > 0.0F ? split() : frozen(held) >> material_glow{.temperature = skin, .ambient = skin};
+    return cracks.aperture > 0.0F ? split() : flowed(held);
 }
 
 #endif

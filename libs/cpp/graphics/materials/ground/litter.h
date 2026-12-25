@@ -2,7 +2,6 @@
 
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
-#include "../aggregates/matrix.h"
 #include "../aggregates/packing.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
@@ -114,11 +113,13 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
         return far < pixel ? outlined() : Litter_piece{};
     };
 
+    const auto gathered = [&](const float2 place) { return clumping / noise_deviation * (gradient_noise(float3(place / clump, 0.0F), branch(seed, 2U)) + 0.5F * gradient_noise(float3(3.0F * place / clump, 1.0F), branch(seed, 3U))); };
+
     const auto grown = [&](const Litter_heap heap, const Strewn<2> plant) {
         const uint4 words = pcg(plant.words + 1U);
         const float4 draw = unit_draws(words);
         const float2 center = at.point.xy - plant.local.value() * plant.radius;
-        const bool standing = clumping == 0.0F || normal_quantile(draw.x) < clumping / noise_deviation * (gradient_noise(float3(center / clump, 0.0F), branch(seed, 2U)) + 0.5F * gradient_noise(float3(3.0F * center / clump, 1.0F), branch(seed, 3U)));
+        const bool standing = clumping == 0.0F || normal_quantile(draw.x) < gathered(center);
         const auto loose = [&] { return heap.with(piece(rotation(-direction - disorder * (2.0F * draw.y - 1.0F)) * plant.local * plant.radius + float2(plant.radius, 0.0F), 2.0F * plant.radius, words.w)); };
         const auto rooted = [&] {
             const auto local = rotation(-direction) * plant.local;
@@ -152,7 +153,7 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
         const float crowd = safe_div(share, portion) * (clumping > 0.0F ? 2.0F : 1.0F);
         const Strewing law{.share = crowd, .size = size, .least = sprung ? 1.0F : least, .ratio = 1.0F, .levels = Steps<4U>(metal::ceil(crowd / fullest)).count, .stray = 0.5F * bow};
         const Litter_heap heap = strewn<2>(law, at, seed, Litter_heap{}, grown, [](const Litter_heap so, const Litter_heap drawn, const Strewn_level) { return so.with(drawn.under).with(drawn.top); });
-        const float seen = noise_visibility(safe_div(pixel, length * metal::sqrt(width)));
+        const float seen = noise_visibility(0.5F * safe_div(pixel, length * width));
 
         const auto covered = [&](const Surface_state ground, const Litter_piece laid) {
             const auto painted = [&] {
@@ -173,7 +174,7 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
                 float weight;
             };
 
-            const float hiding = (1.0F - metal::exp(-share)) * (1.0F - seen);
+            const float hiding = (1.0F - metal::exp(-share * (clumping > 0.0F ? 2.0F * normal_survival(-gathered(at.point.xy)) : 1.0F))) * (1.0F - seen);
             const Sum all = fold(Steps<material_litter_kinds>(), Sum{float3(0.0F), 0.0F, 0.0F}, [&](const uint index, const Sum so) {
                 const material_constituent body = kinds[index].body;
                 return Sum{so.color + float3(body.color) * kinds[index].share, so.roughness + body.roughness * kinds[index].share, so.weight + kinds[index].share};

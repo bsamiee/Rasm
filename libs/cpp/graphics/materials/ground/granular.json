@@ -18,9 +18,31 @@
     },
     "material_bed": {
         "rippled_sand": {
-            "body": {"color": [0.285, 0.212, 0.155], "roughness": 0.92, "ior": 1.5},
-            "swell": {"amplitude": 0.006, "reach": 0.9, "hurst": 0.8, "ductility": 1.0},
-            "ripples": {"wavelength": 0.09, "index": 18.0, "repose": 0.576, "wind": 1.5708, "run": 6.0, "spread": 0.3, "sorting": 0.14, "seed": 7},
+            "body": {
+                "color": [
+                    0.285,
+                    0.212,
+                    0.155
+                ],
+                "roughness": 0.92,
+                "ior": 1.5
+            },
+            "swell": {
+                "amplitude": 0.006,
+                "reach": 0.9,
+                "hurst": 0.8,
+                "ductility": 1.0
+            },
+            "ripples": {
+                "wavelength": 0.09,
+                "index": 14.0,
+                "repose": 0.3,
+                "wind": 1.5708,
+                "run": 6.0,
+                "spread": 0.3,
+                "sorting": 0.3,
+                "seed": 7
+            },
             "grain": 0.0009,
             "relief": 8e-05,
             "persistence": 0.6,
@@ -32,16 +54,82 @@
         }
     },
     "material_stones": {
-        "sand": {"aggregate": "sand", "exposure": {"recess": 0.0005}, "roughness": 0.55}
+        "sand": {
+            "aggregate": "sand",
+            "exposure": {
+                "recess": 0.0005
+            },
+            "roughness": 0.72
+        }
     },
     "material_rind": {
-        "silt": {"tint": [1.2, 1.22, 1.24], "share": 0.6, "thickness": 0.0007, "reach": 0.11, "raggedness": 0.7, "seed": 6}
+        "silt": {
+            "tint": [
+                1.2,
+                1.22,
+                1.24
+            ],
+            "share": 0.6,
+            "thickness": 0.0007,
+            "reach": 0.11,
+            "raggedness": 0.7,
+            "seed": 6
+        },
+        "bitumen": {
+            "tint": [
+                0.22,
+                0.215,
+                0.23
+            ],
+            "share": 0.45,
+            "thickness": 0.001,
+            "reach": 0.45,
+            "raggedness": 0.55,
+            "seed": 31
+        },
+        "spalled": {
+            "tint": [
+                0.86,
+                0.82,
+                0.76
+            ],
+            "share": 0.55,
+            "thickness": 0.006,
+            "reach": 0.4,
+            "raggedness": 0.5,
+            "seed": 37
+        },
+        "patina": {
+            "tint": [
+                1.35,
+                1.65,
+                2.0
+            ],
+            "share": 0.38,
+            "thickness": 0.0004,
+            "reach": 0.3,
+            "raggedness": 0.62,
+            "seed": 38
+        }
     },
     "material_granular": {
         "river_pebbles": {
             "bed": {
-                "body": {"color": [0.24, 0.185, 0.125], "roughness": 0.92, "ior": 1.5},
-                "swell": {"amplitude": 0.012, "reach": 0.6, "hurst": 0.7, "ductility": 1.0},
+                "body": {
+                    "color": [
+                        0.24,
+                        0.185,
+                        0.125
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.012,
+                    "reach": 0.6,
+                    "hurst": 0.7,
+                    "ductility": 1.0
+                },
                 "grain": 0.003,
                 "relief": 0.0005,
                 "persistence": 0.6,
@@ -56,10 +144,22 @@
                     "packing": {
                         "grading": {
                             "sieves": [
-                                {"opening": 0.14, "passing": 1.0},
-                                {"opening": 0.075, "passing": 0.78},
-                                {"opening": 0.038, "passing": 0.42},
-                                {"opening": 0.018, "passing": 0.16}
+                                {
+                                    "opening": 0.14,
+                                    "passing": 1.0
+                                },
+                                {
+                                    "opening": 0.075,
+                                    "passing": 0.78
+                                },
+                                {
+                                    "opening": 0.038,
+                                    "passing": 0.42
+                                },
+                                {
+                                    "opening": 0.018,
+                                    "passing": 0.16
+                                }
                             ],
                             "finest": 0.008
                         },
@@ -72,23 +172,66 @@
                         "seed": 2
                     },
                     "parts": [
-                        {"name": "limestone", "kind": "limestone", "share": 0.18, "fining": -0.1},
-                        {"name": "sandstone", "kind": "sandstone", "share": 0.36, "fining": 0.1},
-                        {"name": "granite", "kind": "granite", "share": 0.12},
-                        {"name": "verona", "kind": "verona", "share": 0.16, "fining": 0.1},
-                        {"name": "basalt", "kind": "basalt", "share": 0.18}
+                        {
+                            "name": "limestone",
+                            "kind": "limestone",
+                            "share": 0.18,
+                            "fining": -0.1
+                        },
+                        {
+                            "name": "sandstone",
+                            "kind": "sandstone",
+                            "share": 0.36,
+                            "fining": 0.1
+                        },
+                        {
+                            "name": "granite",
+                            "kind": "granite",
+                            "share": 0.12
+                        },
+                        {
+                            "name": "verona",
+                            "kind": "verona",
+                            "share": 0.16,
+                            "fining": 0.1
+                        },
+                        {
+                            "name": "basalt",
+                            "kind": "basalt",
+                            "share": 0.18
+                        }
                     ]
                 },
-                "exposure": {"recess": 0.055},
-                "face": {"amplitude": 0.0006, "reach": 0.02, "hurst": 0.7, "ductility": 0.7},
+                "exposure": {
+                    "recess": 0.034
+                },
+                "face": {
+                    "amplitude": 0.0006,
+                    "reach": 0.02,
+                    "hurst": 0.7,
+                    "ductility": 0.7
+                },
                 "roughness": 0.62,
                 "dusting": 0.08
             }
         },
         "crushed_stone": {
             "bed": {
-                "body": {"color": [0.17, 0.145, 0.125], "roughness": 0.92, "ior": 1.5},
-                "swell": {"amplitude": 0.006, "reach": 0.35, "hurst": 0.6, "ductility": 0.8},
+                "body": {
+                    "color": [
+                        0.17,
+                        0.145,
+                        0.125
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.006,
+                    "reach": 0.35,
+                    "hurst": 0.6,
+                    "ductility": 0.8
+                },
                 "grain": 0.002,
                 "relief": 0.0004,
                 "persistence": 0.6,
@@ -101,37 +244,89 @@
                     "packing": {
                         "grading": {
                             "sieves": [
-                                {"opening": 0.016, "passing": 1.0},
-                                {"opening": 0.0125, "passing": 0.72},
-                                {"opening": 0.008, "passing": 0.14},
-                                {"opening": 0.004, "passing": 0.03}
+                                {
+                                    "opening": 0.016,
+                                    "passing": 1.0
+                                },
+                                {
+                                    "opening": 0.0125,
+                                    "passing": 0.72
+                                },
+                                {
+                                    "opening": 0.008,
+                                    "passing": 0.14
+                                },
+                                {
+                                    "opening": 0.004,
+                                    "passing": 0.03
+                                }
                             ],
                             "finest": 0.002
                         },
                         "shape": "crushed",
-                        "volume": 0.6,
+                        "volume": 0.7,
                         "film": 0.0001,
                         "alignment": 0.2,
                         "seed": 4
                     },
                     "parts": [
-                        {"name": "granite", "kind": "granite", "share": 0.58},
-                        {"name": "sandstone", "kind": "sandstone", "share": 0.08},
-                        {"name": "limestone", "kind": "limestone", "share": 0.03},
-                        {"name": "basalt", "kind": "basalt", "share": 0.29},
-                        {"name": "ironstone", "kind": "ironstone", "share": 0.02}
+                        {
+                            "name": "granite",
+                            "kind": "granite",
+                            "share": 0.58
+                        },
+                        {
+                            "name": "sandstone",
+                            "kind": "sandstone",
+                            "share": 0.08
+                        },
+                        {
+                            "name": "limestone",
+                            "kind": "limestone",
+                            "share": 0.03
+                        },
+                        {
+                            "name": "basalt",
+                            "kind": "basalt",
+                            "share": 0.29
+                        },
+                        {
+                            "name": "ironstone",
+                            "kind": "ironstone",
+                            "share": 0.02
+                        }
                     ]
                 },
-                "exposure": {"recess": 0.016},
-                "face": {"amplitude": 0.0004, "reach": 0.006, "hurst": 0.8, "ductility": 0.15},
+                "exposure": {
+                    "recess": 0.008
+                },
+                "face": {
+                    "amplitude": 0.0004,
+                    "reach": 0.006,
+                    "hurst": 0.8,
+                    "ductility": 0.15
+                },
                 "roughness": 0.78,
                 "dusting": 0.15
             }
         },
         "scree": {
             "bed": {
-                "body": {"color": [0.31, 0.15, 0.08], "roughness": 0.92, "ior": 1.5},
-                "swell": {"amplitude": 0.02, "reach": 0.7, "hurst": 0.7, "ductility": 0.9},
+                "body": {
+                    "color": [
+                        0.31,
+                        0.15,
+                        0.08
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.02,
+                    "reach": 0.7,
+                    "hurst": 0.7,
+                    "ductility": 0.9
+                },
                 "grain": 0.006,
                 "relief": 0.0012,
                 "persistence": 0.62,
@@ -146,10 +341,22 @@
                     "packing": {
                         "grading": {
                             "sieves": [
-                                {"opening": 0.1, "passing": 1.0},
-                                {"opening": 0.045, "passing": 0.75},
-                                {"opening": 0.02, "passing": 0.4},
-                                {"opening": 0.009, "passing": 0.15}
+                                {
+                                    "opening": 0.1,
+                                    "passing": 1.0
+                                },
+                                {
+                                    "opening": 0.045,
+                                    "passing": 0.75
+                                },
+                                {
+                                    "opening": 0.02,
+                                    "passing": 0.4
+                                },
+                                {
+                                    "opening": 0.009,
+                                    "passing": 0.15
+                                }
                             ],
                             "finest": 0.004
                         },
@@ -164,8 +371,24 @@
                     "parts": [
                         {
                             "kind": {
-                                "body": {"color": [0.55, 0.47, 0.38], "roughness": 0.85, "ior": 1.55},
-                                "figure": {"color": [0.4, 0.31, 0.22], "roughness": 0.85, "ior": 1.55},
+                                "body": {
+                                    "color": [
+                                        0.55,
+                                        0.47,
+                                        0.38
+                                    ],
+                                    "roughness": 0.85,
+                                    "ior": 1.55
+                                },
+                                "figure": {
+                                    "color": [
+                                        0.4,
+                                        0.31,
+                                        0.22
+                                    ],
+                                    "roughness": 0.85,
+                                    "ior": 1.55
+                                },
                                 "variety": 0.14,
                                 "clouding": 0.3,
                                 "veining": 0.03,
@@ -174,19 +397,43 @@
                             },
                             "share": 0.8
                         },
-                        {"kind": "limestone", "share": 0.2}
+                        {
+                            "kind": "limestone",
+                            "share": 0.2
+                        }
                     ]
                 },
-                "exposure": {"recess": 0.022, "fillet": 0.0015},
-                "face": {"amplitude": 0.002, "reach": 0.03, "hurst": 0.75, "ductility": 0.35},
+                "exposure": {
+                    "recess": 0.022,
+                    "fillet": 0.0015
+                },
+                "face": {
+                    "amplitude": 0.002,
+                    "reach": 0.03,
+                    "hurst": 0.75,
+                    "ductility": 0.35
+                },
                 "roughness": 0.88,
                 "dusting": 0.12
             }
         },
         "wood_chips": {
             "bed": {
-                "body": {"color": [0.075, 0.045, 0.026], "roughness": 0.95, "ior": 1.5},
-                "swell": {"amplitude": 0.012, "reach": 0.4, "hurst": 0.7, "ductility": 1.0},
+                "body": {
+                    "color": [
+                        0.075,
+                        0.045,
+                        0.026
+                    ],
+                    "roughness": 0.95,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.012,
+                    "reach": 0.4,
+                    "hurst": 0.7,
+                    "ductility": 1.0
+                },
                 "grain": 0.005,
                 "relief": 0.001,
                 "persistence": 0.6,
@@ -201,10 +448,22 @@
                     "packing": {
                         "grading": {
                             "sieves": [
-                                {"opening": 0.03, "passing": 1.0},
-                                {"opening": 0.018, "passing": 0.6},
-                                {"opening": 0.01, "passing": 0.28},
-                                {"opening": 0.005, "passing": 0.1}
+                                {
+                                    "opening": 0.03,
+                                    "passing": 1.0
+                                },
+                                {
+                                    "opening": 0.018,
+                                    "passing": 0.6
+                                },
+                                {
+                                    "opening": 0.01,
+                                    "passing": 0.28
+                                },
+                                {
+                                    "opening": 0.005,
+                                    "passing": 0.1
+                                }
                             ],
                             "finest": 0.0025
                         },
@@ -227,8 +486,24 @@
                     "parts": [
                         {
                             "kind": {
-                                "body": {"color": [0.33, 0.19, 0.1], "roughness": 0.85, "ior": 1.53},
-                                "figure": {"color": [0.2, 0.1, 0.05], "roughness": 0.88, "ior": 1.53},
+                                "body": {
+                                    "color": [
+                                        0.33,
+                                        0.19,
+                                        0.1
+                                    ],
+                                    "roughness": 0.85,
+                                    "ior": 1.53
+                                },
+                                "figure": {
+                                    "color": [
+                                        0.2,
+                                        0.1,
+                                        0.05
+                                    ],
+                                    "roughness": 0.88,
+                                    "ior": 1.53
+                                },
                                 "variety": 0.35,
                                 "clouding": 0.35,
                                 "veining": 0.12,
@@ -239,8 +514,24 @@
                         },
                         {
                             "kind": {
-                                "body": {"color": [0.07, 0.042, 0.028], "roughness": 0.95, "ior": 1.53},
-                                "figure": {"color": [0.13, 0.085, 0.058], "roughness": 0.95, "ior": 1.53},
+                                "body": {
+                                    "color": [
+                                        0.07,
+                                        0.042,
+                                        0.028
+                                    ],
+                                    "roughness": 0.95,
+                                    "ior": 1.53
+                                },
+                                "figure": {
+                                    "color": [
+                                        0.13,
+                                        0.085,
+                                        0.058
+                                    ],
+                                    "roughness": 0.95,
+                                    "ior": 1.53
+                                },
                                 "variety": 0.3,
                                 "clouding": 0.4,
                                 "veining": 0.08,
@@ -251,18 +542,50 @@
                         }
                     ]
                 },
-                "exposure": {"recess": 0.02},
-                "face": {"amplitude": 0.0005, "reach": 0.006, "hurst": 0.7, "ductility": 0.3},
+                "exposure": {
+                    "recess": 0.02
+                },
+                "face": {
+                    "amplitude": 0.0005,
+                    "reach": 0.006,
+                    "hurst": 0.7,
+                    "ductility": 0.3
+                },
                 "roughness": 0.88,
                 "dusting": 0.05
             }
         },
-        "rippled_sand": {"bed": "rippled_sand", "stones": "sand"},
+        "rippled_sand": {
+            "bed": "rippled_sand",
+            "stones": "sand"
+        },
         "trodden_sand": {
             "bed": {
-                "body": {"color": [0.32, 0.205, 0.115], "roughness": 0.92, "ior": 1.5},
-                "swell": {"amplitude": 0.012, "reach": 0.5, "hurst": 0.8, "ductility": 1.0},
-                "ripples": {"wavelength": 0.075, "index": 22.0, "repose": 0.576, "wind": 1.2, "run": 5.0, "spread": 0.34, "sorting": 0.06, "seed": 9},
+                "body": {
+                    "color": [
+                        0.32,
+                        0.205,
+                        0.115
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.012,
+                    "reach": 0.5,
+                    "hurst": 0.8,
+                    "ductility": 1.0
+                },
+                "ripples": {
+                    "wavelength": 0.075,
+                    "index": 22.0,
+                    "repose": 0.576,
+                    "wind": 1.2,
+                    "run": 5.0,
+                    "spread": 0.34,
+                    "sorting": 0.06,
+                    "seed": 9
+                },
                 "treads": {
                     "width": 0.1,
                     "size": 0.29,
@@ -286,6 +609,694 @@
                 "seed": 11
             },
             "stones": "sand"
+        },
+        "compacted_gravel": {
+            "bed": {
+                "body": {
+                    "color": [
+                        0.2,
+                        0.165,
+                        0.13
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.004,
+                    "reach": 0.6,
+                    "hurst": 0.7,
+                    "ductility": 1.0
+                },
+                "grain": 0.003,
+                "relief": 0.0004,
+                "persistence": 0.55,
+                "speckle": 0.12,
+                "mottle": 0.08,
+                "patch": 0.4,
+                "porosity": 0.8,
+                "seed": 41
+            },
+            "stones": {
+                "aggregate": {
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                {
+                                    "opening": 0.02,
+                                    "passing": 1
+                                },
+                                {
+                                    "opening": 0.011,
+                                    "passing": 0.75
+                                },
+                                {
+                                    "opening": 0.006,
+                                    "passing": 0.45
+                                },
+                                {
+                                    "opening": 0.003,
+                                    "passing": 0.2
+                                }
+                            ],
+                            "finest": 0.0015
+                        },
+                        "shape": "weathered",
+                        "volume": 0.68,
+                        "film": 0.0001,
+                        "alignment": 0.6,
+                        "patch": 0.4,
+                        "segregation": 0.2,
+                        "seed": 42
+                    },
+                    "parts": [
+                        {
+                            "name": "basalt",
+                            "kind": "basalt",
+                            "share": 0.45
+                        },
+                        {
+                            "name": "granite",
+                            "kind": "granite",
+                            "share": 0.2
+                        },
+                        {
+                            "name": "sandstone",
+                            "kind": "sandstone",
+                            "share": 0.2
+                        },
+                        {
+                            "name": "limestone",
+                            "kind": "limestone",
+                            "share": 0.15,
+                            "fining": 0.1
+                        }
+                    ]
+                },
+                "exposure": {
+                    "cut": 0.004,
+                    "recess": 0.0018,
+                    "fillet": 0.0004
+                },
+                "face": {
+                    "amplitude": 0.0003,
+                    "reach": 0.005,
+                    "hurst": 0.75,
+                    "ductility": 0.4
+                },
+                "roughness": 0.75,
+                "dusting": 0.12
+            }
+        },
+        "chippings": {
+            "bed": {
+                "body": {
+                    "color": [
+                        0.24,
+                        0.155,
+                        0.09
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.008,
+                    "reach": 0.5,
+                    "hurst": 0.7,
+                    "ductility": 0.9
+                },
+                "grain": 0.003,
+                "relief": 0.0005,
+                "persistence": 0.55,
+                "speckle": 0.12,
+                "mottle": 0.08,
+                "patch": 0.4,
+                "porosity": 0.8,
+                "seed": 43
+            },
+            "stones": {
+                "aggregate": {
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                {
+                                    "opening": 0.055,
+                                    "passing": 1
+                                },
+                                {
+                                    "opening": 0.038,
+                                    "passing": 0.55
+                                },
+                                {
+                                    "opening": 0.026,
+                                    "passing": 0.2
+                                },
+                                {
+                                    "opening": 0.017,
+                                    "passing": 0.05
+                                }
+                            ],
+                            "finest": 0.011
+                        },
+                        "shape": {
+                            "base": "crushed",
+                            "flatness": 0.34,
+                            "flatness_spread": 0.12,
+                            "breakage": 0.9,
+                            "facets": 0.38
+                        },
+                        "volume": 0.75,
+                        "film": 0.0001,
+                        "alignment": 0.9,
+                        "patch": 0.4,
+                        "segregation": 0.3,
+                        "seed": 44
+                    },
+                    "parts": [
+                        {
+                            "name": "buff",
+                            "kind": {
+                                "body": {
+                                    "color": [
+                                        0.36,
+                                        0.25,
+                                        0.15
+                                    ],
+                                    "roughness": 0.85,
+                                    "ior": 1.55
+                                },
+                                "figure": {
+                                    "color": [
+                                        0.27,
+                                        0.175,
+                                        0.1
+                                    ],
+                                    "roughness": 0.85,
+                                    "ior": 1.55
+                                },
+                                "variety": 0.2,
+                                "clouding": 0.35,
+                                "veining": 0.03,
+                                "pitch": 0.012,
+                                "stretch": 2.0
+                            },
+                            "share": 0.85
+                        },
+                        {
+                            "name": "grey",
+                            "kind": "sandstone",
+                            "share": 0.15
+                        }
+                    ]
+                },
+                "exposure": {
+                    "recess": 0.012
+                },
+                "face": {
+                    "amplitude": 0.0006,
+                    "reach": 0.012,
+                    "hurst": 0.8,
+                    "ductility": 0.15
+                },
+                "roughness": 0.85,
+                "dusting": 0.15
+            }
+        },
+        "shingle": {
+            "bed": {
+                "body": {
+                    "color": [
+                        0.24,
+                        0.185,
+                        0.125
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.012,
+                    "reach": 0.6,
+                    "hurst": 0.7,
+                    "ductility": 1.0
+                },
+                "grain": 0.003,
+                "relief": 0.0005,
+                "persistence": 0.6,
+                "speckle": 0.2,
+                "mottle": 0.1,
+                "patch": 0.3,
+                "porosity": 0.8,
+                "seed": 1
+            },
+            "stones": {
+                "aggregate": {
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                {
+                                    "opening": 0.04,
+                                    "passing": 1
+                                },
+                                {
+                                    "opening": 0.026,
+                                    "passing": 0.6
+                                },
+                                {
+                                    "opening": 0.016,
+                                    "passing": 0.15
+                                },
+                                {
+                                    "opening": 0.009,
+                                    "passing": 0.03
+                                }
+                            ],
+                            "finest": 0.005
+                        },
+                        "shape": "river",
+                        "volume": 0.72,
+                        "film": 0.0002,
+                        "alignment": 0.7,
+                        "patch": 0.5,
+                        "segregation": 0.3,
+                        "seed": 45
+                    },
+                    "parts": [
+                        {
+                            "name": "buff",
+                            "kind": {
+                                "body": {
+                                    "color": [
+                                        0.36,
+                                        0.25,
+                                        0.15
+                                    ],
+                                    "roughness": 0.85,
+                                    "ior": 1.55
+                                },
+                                "figure": {
+                                    "color": [
+                                        0.27,
+                                        0.175,
+                                        0.1
+                                    ],
+                                    "roughness": 0.85,
+                                    "ior": 1.55
+                                },
+                                "variety": 0.35,
+                                "clouding": 0.35,
+                                "veining": 0.03,
+                                "pitch": 0.012,
+                                "stretch": 2.0
+                            },
+                            "share": 0.5
+                        },
+                        {
+                            "name": "sandstone",
+                            "kind": "sandstone",
+                            "share": 0.3
+                        },
+                        {
+                            "name": "limestone",
+                            "kind": "limestone",
+                            "share": 0.08
+                        },
+                        {
+                            "name": "basalt",
+                            "kind": "basalt",
+                            "share": 0.06
+                        },
+                        {
+                            "name": "granite",
+                            "kind": "granite",
+                            "share": 0.06
+                        }
+                    ]
+                },
+                "exposure": {
+                    "recess": 0.012
+                },
+                "face": {
+                    "amplitude": 0.0002,
+                    "reach": 0.01,
+                    "hurst": 0.7,
+                    "ductility": 0.7
+                },
+                "roughness": 0.62,
+                "dusting": 0.08
+            }
+        },
+        "beach_sand": {
+            "bed": {
+                "base": "rippled_sand",
+                "body": {
+                    "color": [
+                        0.34,
+                        0.21,
+                        0.11
+                    ]
+                },
+                "swell": {
+                    "amplitude": 0.003,
+                    "reach": 1.2
+                },
+                "ripples": {
+                    "wavelength": 0.0
+                },
+                "seed": 46
+            },
+            "stones": {
+                "base": "sand",
+                "aggregate": {
+                    "base": "sand",
+                    "parts": [
+                        {
+                            "name": "stained",
+                            "kind": {
+                                "body": {
+                                    "color": [
+                                        0.37,
+                                        0.215,
+                                        0.105
+                                    ],
+                                    "roughness": 0.6,
+                                    "ior": 1.55
+                                },
+                                "figure": {
+                                    "color": [
+                                        0.48,
+                                        0.33,
+                                        0.2
+                                    ],
+                                    "roughness": 0.6,
+                                    "ior": 1.55
+                                },
+                                "variety": 0.25,
+                                "clouding": 0.3,
+                                "veining": 0.02,
+                                "pitch": 0.001,
+                                "stretch": 1.4
+                            },
+                            "share": 0.75
+                        },
+                        {
+                            "name": "quartz",
+                            "kind": "quartz",
+                            "share": 0.1
+                        },
+                        {
+                            "name": "basalt",
+                            "kind": "basalt",
+                            "share": 0.09
+                        },
+                        {
+                            "name": "ironstone",
+                            "kind": "ironstone",
+                            "share": 0.06
+                        }
+                    ]
+                },
+                "roughness": 0.75
+            }
+        },
+        "rained_sand": {
+            "bed": {
+                "base": "rippled_sand",
+                "body": {
+                    "color": [
+                        0.3,
+                        0.235,
+                        0.2
+                    ]
+                },
+                "swell": {
+                    "amplitude": 0.004,
+                    "reach": 0.5,
+                    "hurst": 0.8
+                },
+                "ripples": {
+                    "wavelength": 0.045,
+                    "index": 14.0,
+                    "run": 2.0,
+                    "spread": 0.45,
+                    "sorting": -0.1
+                },
+                "grain": 0.012,
+                "relief": 0.0009,
+                "persistence": 0.55,
+                "mottle": 0.18,
+                "patch": 0.05,
+                "seed": 47
+            },
+            "stones": {
+                "base": "sand"
+            }
+        },
+        "regolith": {
+            "bed": {
+                "body": {
+                    "color": [
+                        0.215,
+                        0.195,
+                        0.17
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.004,
+                    "reach": 0.2,
+                    "hurst": 0.75,
+                    "ductility": 1.0
+                },
+                "grain": 0.0016,
+                "relief": 0.00018,
+                "persistence": 0.55,
+                "speckle": 0.14,
+                "mottle": 0.1,
+                "patch": 0.25,
+                "porosity": 0.8,
+                "seed": 48
+            },
+            "stones": {
+                "aggregate": {
+                    "base": "sand",
+                    "packing": {
+                        "volume": 0.12,
+                        "seed": 49
+                    },
+                    "parts": [
+                        {
+                            "name": "basalt",
+                            "kind": "basalt",
+                            "share": 1.0
+                        }
+                    ]
+                },
+                "exposure": {
+                    "cut": 0.0008,
+                    "recess": 0.0003
+                },
+                "roughness": 0.9,
+                "dusting": 0.3
+            }
+        },
+        "sandstone": {
+            "bed": {
+                "body": {
+                    "color": [
+                        0.64,
+                        0.38,
+                        0.19
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.012,
+                    "reach": 0.4,
+                    "hurst": 0.75,
+                    "ductility": 0.3
+                },
+                "grain": 0.006,
+                "relief": 0.0006,
+                "persistence": 0.56,
+                "speckle": 0.06,
+                "mottle": 0.08,
+                "patch": 0.5,
+                "porosity": 0.6,
+                "seed": 51
+            }
+        },
+        "ironstone": {
+            "bed": {
+                "body": {
+                    "color": [
+                        0.24,
+                        0.13,
+                        0.075
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.05,
+                    "reach": 1.1,
+                    "hurst": 0.8,
+                    "ductility": 0.25
+                },
+                "grain": 0.012,
+                "relief": 0.0007,
+                "persistence": 0.56,
+                "speckle": 0.1,
+                "mottle": 0.18,
+                "patch": 0.35,
+                "porosity": 0.5,
+                "seed": 52
+            }
+        },
+        "basalt": {
+            "bed": {
+                "body": {
+                    "color": [
+                        0.12,
+                        0.12,
+                        0.115
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.05,
+                    "reach": 1.4,
+                    "hurst": 0.85,
+                    "ductility": 0.25
+                },
+                "grain": 0.006,
+                "relief": 0.0005,
+                "persistence": 0.56,
+                "speckle": 0.12,
+                "mottle": 0.12,
+                "patch": 0.3,
+                "porosity": 0.3,
+                "seed": 53
+            }
+        },
+        "cliff": {
+            "bed": {
+                "body": {
+                    "color": [
+                        0.36,
+                        0.29,
+                        0.22
+                    ],
+                    "roughness": 0.92,
+                    "ior": 1.5
+                },
+                "swell": {
+                    "amplitude": 0.9,
+                    "reach": 7.0,
+                    "hurst": 0.72,
+                    "ductility": 0.45
+                },
+                "grain": 0.25,
+                "relief": 0.006,
+                "persistence": 0.58,
+                "speckle": 0.08,
+                "mottle": 0.05,
+                "patch": 3.0,
+                "porosity": 0.6,
+                "seed": 54
+            },
+            "stones": {
+                "aggregate": {
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                {
+                                    "opening": 0.5,
+                                    "passing": 1
+                                },
+                                {
+                                    "opening": 0.25,
+                                    "passing": 0.6
+                                },
+                                {
+                                    "opening": 0.12,
+                                    "passing": 0.3
+                                },
+                                {
+                                    "opening": 0.05,
+                                    "passing": 0.1
+                                }
+                            ],
+                            "finest": 0.025
+                        },
+                        "shape": "weathered",
+                        "volume": 0.07,
+                        "film": 0.002,
+                        "patch": 4.0,
+                        "segregation": 0.9,
+                        "seed": 55
+                    },
+                    "parts": [
+                        {
+                            "name": "sandstone",
+                            "kind": "sandstone",
+                            "share": 1.0
+                        }
+                    ]
+                },
+                "exposure": {
+                    "cut": 0.3,
+                    "recess": 0.02,
+                    "hold": 0.7,
+                    "hold_spread": 0.3
+                },
+                "face": {
+                    "amplitude": 0.02,
+                    "reach": 0.2,
+                    "hurst": 0.75,
+                    "ductility": 0.4
+                },
+                "roughness": 0.92,
+                "dusting": 0.6
+            }
+        }
+    },
+    "material_ruts": {
+        "tires": {
+            "width": 0.12,
+            "spacing": 0.31,
+            "share": 1.0,
+            "depth": 0.035,
+            "rim": 0.004,
+            "steepness": 1.4,
+            "wander": 0.01,
+            "reach": 2.0,
+            "crumbling": 0.006,
+            "seed": 33
+        }
+    },
+    "material_spots": {
+        "craters": {
+            "color": [
+                0.26,
+                0.25,
+                0.24
+            ],
+            "dark": [
+                0.16,
+                0.155,
+                0.15
+            ],
+            "opacity": 0.35,
+            "size": 0.1,
+            "share": 0.4,
+            "relief": -0.35,
+            "raggedness": 0.06,
+            "grading": 0.25,
+            "roughness": 0.95,
+            "halvings": 6,
+            "seed": 36
         }
     }
 }

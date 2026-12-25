@@ -20,7 +20,7 @@ typedef struct ROLE(finish, 0.5F) material_strokes {
     material_strands marks MEANING("Grooves and ridges bristles, stones or an edge draw along a pass");
     packed_float2 stipple PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length along the pass and width of the lumps nap, droplets or a sponge leave, 0 for none") USUAL(0.0F, 0.03F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of the lumps") USUAL(0.0F, 0.005F);
-    float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Self-affine exponent of the lumps, ragged at 0 and round at 1") USUAL(0.5F, 0.9F);
+    float persistence PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Height each halving of their size keeps, round lumps at 0 and ragged ones above") USUAL(0.45F, 0.75F);
     float peaking PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Lumps stand up as peaks above 0 and sink as pits below it");
     uint32_t seed MEANING("Draw of the hand");
 #ifdef __METAL_VERSION__
@@ -71,7 +71,7 @@ static inline auto tooled(const material_strokes tool, const Strand_guide path, 
         const Surface_location run{float3(path.along.value, path.across.value, 0.0F), float3(path.along.slope.x, path.across.slope.x, 0.0F), float3(path.along.slope.y, path.across.slope.y, 0.0F)};
         const float scale = metal::max(leveling / run.footprint(), 1.0F);
         const float3 pitch(tool.stipple[0], tool.stipple[1], metal::min(tool.stipple[0], tool.stipple[1]));
-        const Dual<2> lumps = ruggedness({run.point, run.dx * scale, run.dy * scale}, pitch, metal::exp2(-tool.smoothness), branch(tool.seed, key));
+        const Dual<2> lumps = ruggedness({run.point, run.dx * scale, run.dy * scale}, pitch, tool.persistence, branch(tool.seed, key));
         return peaked(Dual<2>(lumps.value, lumps.slope / scale, lumps.curvature * (1.0F / (scale * scale)), 0.0F, scale > 1.0F ? 0.0F : lumps.slope_variance), tool.peaking) * tool.relief;
     };
     const Strand_sample grooves = tool.marks.density > 0.0F ? drawn() : empty_strands();
@@ -94,7 +94,7 @@ inline auto material_strokes::laid(const Surface_location at, const float leveli
             const float2 aside(-heading.y, heading.x);
             const float2 center = (float2(cell) + 0.5F + straying * (draws.xy - 0.5F)) * pitch;
             const Dual<2> along = plane_axis(at, heading) - metal::dot(center, heading);
-            const Dual<2> across = plane_axis(at, aside) - metal::dot(center, aside) + along * along * (0.5F * bow);
+            const Dual<2> across = plane_axis(at, aside) - metal::dot(center, aside) + squared(along) * (0.5F * bow);
             return {{along, across, false}, 0.5F * size.x - max(abs(along), abs(across)) + fray, own < missed ? -1.0F : draws.w, words.y};
         };
         struct Ranked {

@@ -105,7 +105,7 @@ static inline auto covered(const shader_coverage field, const Site at, const Col
         const float distance = rounded_rectangle(offset.x, offset.y, field.shape.zw * at.bounds.zw, field.radius * side, true);
         return 1.0F - metal::smoothstep(-0.5F, 0.5F, distance / metal::max(field.feather * side, 1e-4F));
     };
-    const auto clouded = [&] { return metal::smoothstep(-0.16F, 0.16F, fbm((point - field.shape.zw) / field.shape.x, {field.shape.y - 1.0F, 0.5F, 2.0F}, field.seed)); };
+    const auto clouded = [&] { return metal::smoothstep(-0.16F, 0.16F, fbm((point - field.shape.zw) / field.shape.x, {.detail = field.shape.y - 1.0F, .roughness = 0.5F, .lacunarity = 2.0F}, field.seed)); };
     const auto clustered = [&] {
         const auto plain = [](const float value) { return metal_varying_parameters{{}, value, 1.0F}; };
         const auto law = [](const float most) { return metal_distribution_parameters{{}, metal_distribution_code_power, 0.0F, 2.0F, 1.0F, most, 0U}; };

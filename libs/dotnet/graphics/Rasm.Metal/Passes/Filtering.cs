@@ -302,7 +302,7 @@ internal static class Filtering {
            from responded in target.Scope.Dispatch(
                Parameters.Of(new Convolution_edges {
                    window = Window(first), count = (uint)edge.Kernels.Count, response = new Edge_response_parameters { strongest = edge.Strongest.Flag, gain = edge.Gain },
-               }).Called("convolution_edges") with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
+               }).Called(PixelKernel.DefaultEntry<Convolution_edges>()) with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
            select responded;
 
     internal static IO<MPSTemporaryImage> Structure(Target target, double smoothing)

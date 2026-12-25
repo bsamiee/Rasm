@@ -2,7 +2,6 @@
 
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
-#include "../../shading/substances.h"
 #include "../coatings/dye.h"
 #include "../coatings/films.h"
 #include "../stage.h"

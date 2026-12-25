@@ -8,7 +8,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_most_bounces = 64, material_most_scatterings = 256, material_path_steps = 16, material_stored_paths = 1 << 19, material_look_lamps = 12 };
+enum { material_most_bounces = 64, material_most_scatterings = 256, material_path_steps = 16, material_stored_paths = 1 << 19, material_look_lamps = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

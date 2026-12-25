@@ -93,7 +93,7 @@ inline auto material_spots::settled(const Surface_state held, const float kept) 
         const auto painted = [&](const Gathered before, const Strewn<2> spot) {
             const Dual<2> distance = length(spot.local) + ragged;
             const float cover = coverage((distance - 1.0F) * spot.radius, grading * spot.radius).value;
-            const Dual<2> crown = max(1.0F - distance * distance, 0.0F) * (relief * spot.radius);
+            const Dual<2> crown = max(1.0F - squared(distance), 0.0F) * (relief * spot.radius);
             const bool higher = metal::abs(crown.value) > metal::abs(before.rise.value);
             return Gathered{metal::max(before.cover, cover), cover > before.cover ? cover * spot.draw.y : before.tone, higher ? crown : before.rise};
         };

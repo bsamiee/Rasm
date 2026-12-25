@@ -270,7 +270,7 @@ struct Steps {
     uint count = Most;
 
     constexpr Steps() = default;
-    explicit constexpr Steps(const uint wanted) : count(wanted < Most ? wanted : Most) {}
+    explicit constexpr Steps(const uint wanted) : count(wanted < Most ? wanted : wanted <= 0x7FFFFFFFU ? Most : 0U) {}
     explicit constexpr Steps(const float wanted) : Steps(wanted >= 1.0F ? wanted < float(Most) ? uint(wanted) : Most : 0U) {}
 };
 

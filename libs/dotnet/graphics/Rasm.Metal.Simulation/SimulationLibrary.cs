@@ -1,6 +1,7 @@
 using System.Resources;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
+using System.Text;
 using Metal;
 using Microsoft.Win32.SafeHandles;
 using ObjCRuntime;
@@ -191,7 +192,7 @@ public sealed unsafe class SimulationLibrary : SafeHandleZeroOrMinusOneIsInvalid
     }
 
     private static Option<Error> Cause(simulation_error* error)
-        => error is null ? None : Some(Error.New(Marshal.PtrToStringUTF8((nint)NativeMethods.simulation_error_message_read(error)) ?? ""));
+        => error is null ? None : Some(Error.New(Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)NativeMethods.simulation_error_message_read(error)))));
 
     internal static void* Pointer(INativeObject held) => (void*)(nint)held.Handle;
 
@@ -201,8 +202,6 @@ public sealed unsafe class SimulationLibrary : SafeHandleZeroOrMinusOneIsInvalid
 // --- [SOLVERS]
 
 public abstract unsafe class SolverState : SafeHandleZeroOrMinusOneIsInvalid {
-    private protected delegate T Reading<out T>(nint state);
-
     private readonly SimulationLibrary _library;
 
     private protected SolverState(SimulationLibrary library, nint state) : base(ownsHandle: true) {
@@ -220,7 +219,7 @@ public abstract unsafe class SolverState : SafeHandleZeroOrMinusOneIsInvalid {
         return true;
     }
 
-    private protected T Read<T>(Reading<T> read) {
+    private protected T Read<T>(Func<nint, T> read) {
         bool held = false;
         try {
             DangerousAddRef(ref held);
@@ -232,5 +231,5 @@ public abstract unsafe class SolverState : SafeHandleZeroOrMinusOneIsInvalid {
         }
     }
 
-    private protected Option<T> Shared<T>(Reading<nint> read) where T : class, INativeObject => Read(state => Optional(Runtime.GetINativeObject<T>(read(state), owns: false)));
+    private protected Option<T> Shared<T>(Func<nint, nint> read) where T : class, INativeObject => Read(state => Optional(Runtime.GetINativeObject<T>(read(state), owns: false)));
 }

@@ -67,7 +67,7 @@
             },
             "corrosion": {"system": "steel", "climate": "indoor"},
             "failure": {
-                "preference": {"edge": 4.0, "seam": 3.0, "reach": 0.004, "clustering": 1.6, "cluster": 0.25},
+                "preference": {"edge": 4.0, "seam": 3.0, "reach": 0.004, "clustering": 0.9, "cluster": 0.25},
                 "sites": {"spacing": 0.03, "delay": 90.0, "speed": 0.0003, "speed_spread": 2.0, "raggedness": 0.6, "generations": 5},
                 "grain": 0.01,
                 "seed": 73

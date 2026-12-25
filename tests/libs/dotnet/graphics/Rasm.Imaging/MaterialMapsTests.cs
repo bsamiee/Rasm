@@ -20,7 +20,7 @@ public sealed class MaterialMapsTests(Fixtures fixtures) {
 
     private static material_texel Sampled(MaterialMaps maps, int x) => maps.Sample(new(x, 0)).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample)));
 
-    private async Task<MaterialMaps> Returned(MaterialMaps maps, bool multipart) {
+    private async Task<MaterialMaps> ReturnedAsync(MaterialMaps maps, bool multipart) {
         string path = await fixtures.PathAsync("material.exr");
         CancellationToken token = TestContext.Current.CancellationToken;
         await using (FileStream stream = File.Create(path))
@@ -35,7 +35,7 @@ public sealed class MaterialMapsTests(Fixtures fixtures) {
         static Vector4 Second(int index) => new Vector4(4f, 3f, 2f, 1f) / (index + 1);
         MaterialMaps maps = MaterialMaps.Of(material_texel.Unformed, toHashMap(material_texel.Stored.Map(static (channel, index) =>
             (channel.Property, Row(new Vector4(1f, 2f, 3f, 4f) * (index + 1), Second(index)))))).ThrowIfFail();
-        material_texel texel = Sampled(await Returned(maps, multipart), 1);
+        material_texel texel = Sampled(await ReturnedAsync(maps, multipart), 1);
 
         Assert.All(material_texel.Stored.Map(static (channel, index) => (channel, index)), row => {
             Vector4 actual = texel.Values(row.channel.Property);
@@ -50,7 +50,7 @@ public sealed class MaterialMapsTests(Fixtures fixtures) {
         MaterialMaps maps = MaterialMaps.Of(uniform, HashMap((material_property.roughness, Row(new Vector4(0.125f))), (material_property.height, Row(new Vector4(2f))))).ThrowIfFail();
 
         material_texel expected = uniform.With(material_property.roughness, [0.125f]).With(material_property.height, [2f]).With(material_property.coat_height, [2f]);
-        material_texel texel = Sampled(await Returned(maps, multipart: false), 0);
+        material_texel texel = Sampled(await ReturnedAsync(maps, multipart: false), 0);
 
         Assert.All(material_texel.Stored, channel => Assert.Equal(expected.Values(channel.Property), texel.Values(channel.Property)));
     }

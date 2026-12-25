@@ -45,6 +45,9 @@ typedef struct material_texel {
     packed_float2 runoff;
     float washed;
     float part;
+    float glint_density;
+    float glint_roughness;
+    packed_float2 spread_slope;
 } material_texel;
 
 typedef enum material_property : uint32_t {
@@ -138,24 +141,31 @@ typedef enum material_property : uint32_t {
     material_property_constituent STORED(constituent) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Substance at the texel") = 94U,
     material_property_region STORED(region) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Region the texel lies in") = 95U,
 
+    // --- [FACETS]
+
+    material_property_glint_density STORED(glint_density) PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Facets in a square meter that flash on their own, 0 where none stand out") = 100U,
+    material_property_glint_roughness STORED(glint_roughness) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the face of one facet") = 101U,
+    material_property_spread_slope STORED(spread_slope)
+        PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Rise per meter to the right and down of the relief as light sees it that spread under the surface") = 102U,
+
     // --- [DERIVED]
 
     material_property_color CHANNEL(material_property_base, 4U) EXCHANGE(1U, "", "")
-        PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity") = 100U,
+        PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity") = 104U,
     material_property_normal CHANNEL(material_property_sky, 3U) EXCHANGE(0U, "geometry_normal", "")
-        PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the substance faces, x to the right and y up") = 104U,
+        PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the substance faces, x to the right and y up") = 108U,
     material_property_coat_normal CHANNEL(material_property_sky, 3U) EXCHANGE(0U, "geometry_coat_normal", "")
-        PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the outermost surface faces, x to the right and y up") = 108U,
-    material_property_resolved_roughness CHANNEL(material_property_roughness, 1U) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness with the relief a texel hides") = 112U,
-    material_property_coat_resolved_roughness CHANNEL(material_property_coat_roughness, 1U) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coat with the relief a texel hides") = 116U,
-    material_property_direction CHANNEL(material_property_anisotropy, 2U) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy and its angle in radians") = 120U
+        PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the outermost surface faces, x to the right and y up") = 112U,
+    material_property_resolved_roughness CHANNEL(material_property_roughness, 1U) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness with the relief a texel hides") = 116U,
+    material_property_coat_resolved_roughness CHANNEL(material_property_coat_roughness, 1U) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coat with the relief a texel hides") = 120U,
+    material_property_direction CHANNEL(material_property_anisotropy, 2U) PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy and its angle in radians") = 124U
 } material_property;
 
-static_assert(sizeof(material_texel) == 400U && alignof(material_texel) == 16U);
+static_assert(sizeof(material_texel) == 416U && alignof(material_texel) == 16U);
 static_assert(__builtin_offsetof(material_texel, height) == 272U && __builtin_offsetof(material_texel, pores) == 304U);
 static_assert(__builtin_offsetof(material_texel, sky) == 336U && __builtin_offsetof(material_texel, element) == 368U);
 
-enum { material_texel_rows = 25U };
+enum { material_texel_rows = 26U };
 
 static_assert(material_texel_rows * sizeof(packed_float4) == sizeof(material_texel));
 
