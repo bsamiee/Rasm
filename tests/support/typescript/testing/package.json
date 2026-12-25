@@ -29,6 +29,7 @@
         "./web/emulate-media": "./web/emulate-media.ts",
         "./web/hold-requests": "./web/hold-requests.ts",
         "./web/named-states": "./web/named-states.ts",
+        "./web/next-frame": "./web/next-frame.ts",
         "./web/open-case": "./web/open-case.ts",
         "./web/pixels-of": "./web/pixels-of.ts",
         "./web/scan-accessibility": "./web/scan-accessibility.ts",
