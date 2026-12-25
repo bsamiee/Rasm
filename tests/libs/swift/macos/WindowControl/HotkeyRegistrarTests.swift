@@ -4,6 +4,7 @@ internal import CasePathsCore
 internal import Concurrency
 internal import CoreHID
 internal import CustomDump
+internal import Darwin
 internal import Foundation
 internal import Keyboard
 internal import System
@@ -161,6 +162,22 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
         events.finish()
         let delivered = await Array(stream)
         expectNoDifference(delivered, [.hotKey(bindingID: link.id, shortcut: shortcut, phase: .pressed), .hotKey(bindingID: link.id, shortcut: shortcut, phase: .cancelled)])
+    }
+
+    @Test(.temporaryFolder, .timeLimit(.minutes(1)), arguments: [false, true]) func aKilledProcessStartsItsRecoveryUnlessItGaveEverythingBack(gaveBack: Bool) async throws {
+        let folder = try TemporaryFolder.current.url.path(percentEncoded: false)
+        await #expect(processExitsWith: .signal(SIGKILL)) { [folder = folder as String, gaveBack] in
+            try await MainActor.run {
+                let registrar = HotkeyRegistrar(
+                    broadcast: Broadcast(), client: TestHotKeyState().makeClient(), journal: FilePath(folder).appending("overrides.json"), recovery: ("/usr/bin/touch", [folder + "/recovered"]))
+                try registrar.remap(.default)
+                _ = gaveBack ? registrar.unregisterAll() : nil
+                withExtendedLifetime(registrar) { _ = kill(getpid(), SIGKILL) }
+            }
+        }
+        let recovered = { FileManager.default.fileExists(atPath: folder + "/recovered") }
+        for _ in 0..<(gaveBack ? 50 : 500) where !recovered() { try await Task.sleep(for: .milliseconds(20)) }
+        expectNoDifference(recovered(), !gaveBack)
     }
 
     @Test(.temporaryFolder) func aStartAfterACrashTurnsSystemShortcutsOnThatWereOn() throws {

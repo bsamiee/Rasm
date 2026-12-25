@@ -9,6 +9,7 @@ internal import Files
 internal import Foundation
 public import Keyboard
 internal import OrderedCollections
+internal import Processes
 internal import Synchronization
 internal import System
 internal import WindowServer
@@ -103,18 +104,21 @@ struct SystemOverrides: Codable, Hashable, Sendable {
 
     private let client: HotKeyClient
     private let journal: JSONFile<SystemOverrides>?
+    private let recovery: (executable: FilePath, arguments: [String])?
     private let broadcast: Broadcast<InputEvent>
     private let logger = Logger()
     private nonisolated let suspended = Mutex(false)
     private var registered: OrderedDictionary<SystemShortcut, Registration> = [:]
     private var overrides = SystemOverrides()
+    private var exitCommand: ExitCommand?
     private var hyperKey: HyperKeyPolicy?
     private var layout: KeyboardLayout?
     private var reserved: (shortcuts: Set<SystemShortcut>, fetchedAt: ContinuousClock.Instant)?
     private weak var eventTap: EventTapRouter?
 
-    init(broadcast: Broadcast<InputEvent>, client: HotKeyClient = .carbon, journal: FilePath? = nil) {
+    init(broadcast: Broadcast<InputEvent>, client: HotKeyClient = .carbon, journal: FilePath? = nil, recovery: (executable: FilePath, arguments: [String])? = nil) {
         self.client = client
+        self.recovery = recovery
         self.journal = journal.map { path in JSONFile(path.url) }
         self.broadcast = broadcast
     }
@@ -387,6 +391,17 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         case (false, let journal?): try WindowControlError.catching { try journal.write(next) }
         default: ()
         }
+        do throws(Errno) {
+            switch (overrides == SystemOverrides(), next == SystemOverrides()) {
+            case (true, false): exitCommand = try recovery.map { command throws(Errno) in try ExitCommand(command.executable, arguments: command.arguments) }
+            case (false, true):
+                switch exitCommand.take() {
+                case let armed?: try armed.cancel()
+                case nil: ()
+                }
+            case (true, true), (false, false): ()
+            }
+        } catch { logger.error("The recovery of system keys after a crash waits for the next start: \(error)") }
         overrides = next
     }
 }

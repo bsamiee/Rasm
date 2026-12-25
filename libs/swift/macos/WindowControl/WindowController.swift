@@ -64,6 +64,7 @@ public actor WindowController: Service {
         }
     }
     private let stateDirectory: FilePath?
+    private let recovery: (executable: FilePath, arguments: [String])?
     private let settingsFile: WindowSettingsFile?
     private let scheme: String?
     private let layoutPersistence: LayoutPersistence?
@@ -93,20 +94,28 @@ public actor WindowController: Service {
     private var reveals: [WindowSnapshot.ID: Task<Void, Never>] = [:]
     private var workspacePlacementExpiry: Task<Void, Never>?
 
+    public static var defaultDirectory: URL { .applicationSupportDirectory.appending(component: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName) }
+
     public init(
-        directory: URL = .applicationSupportDirectory.appending(component: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName), scheme: String? = nil,
-        defaults: WindowSettings = .default, logger: Logging.Logger = Logging.Logger(label: "WindowControl")
-    ) { self.init(stateDirectory: directory.filePath, scheme: scheme, initialState: DesktopState(settings: defaults), logger: logger) }
+        directory: URL = defaultDirectory, scheme: String? = nil, recovery: (executable: URL, arguments: [String])? = nil, defaults: WindowSettings = .default,
+        logger: Logging.Logger = Logging.Logger(label: "WindowControl")
+    ) {
+        self.init(
+            stateDirectory: directory.filePath, scheme: scheme, recovery: recovery.map { command in (command.executable.filePath, command.arguments) }, initialState: DesktopState(settings: defaults),
+            logger: logger)
+    }
 
     init(
-        stateDirectory: FilePath? = nil, scheme: String? = nil, initialState: DesktopState = DesktopState(), layoutPersistence: LayoutPersistence? = nil,
-        effects: (@Sendable (DesktopEffect) async -> Void)? = nil, clock: any Clock<Duration> = ContinuousClock(), logger: Logging.Logger = Logging.Logger(label: "WindowControl")
+        stateDirectory: FilePath? = nil, scheme: String? = nil, recovery: (executable: FilePath, arguments: [String])? = nil, initialState: DesktopState = DesktopState(),
+        layoutPersistence: LayoutPersistence? = nil, effects: (@Sendable (DesktopEffect) async -> Void)? = nil, clock: any Clock<Duration> = ContinuousClock(),
+        logger: Logging.Logger = Logging.Logger(label: "WindowControl")
     ) {
         let feedback = Broadcast<DesktopEvent>()
         var initial = initialState
         initial.settings.clamp()
         state = initial
         self.stateDirectory = stateDirectory
+        self.recovery = recovery
         self.scheme = scheme
         settingsFile = stateDirectory.map { directory in WindowSettingsFile(path: directory.appending("window-settings.json"), defaults: initial.settings) }
         self.layoutPersistence = layoutPersistence ?? stateDirectory.map { directory in LayoutPersistence.file(directory: directory.appending("layouts")) { error in logger.warning("\(error)") } }
@@ -144,10 +153,9 @@ public actor WindowController: Service {
 
     public func run() async throws(WindowControlError) {
         let inputs = Broadcast<InputEvent>()
-        let journal = stateDirectory.map { directory in directory.appending("system-overrides.json") }
         let claimed: Task<HotkeyRegistrar, Never> =
             switch registrar {
-            case nil: Task { @MainActor in HotkeyRegistrar(broadcast: inputs, journal: journal) }
+            case nil: Task { @MainActor [stateDirectory, recovery] in HotkeyRegistrar(broadcast: inputs, journal: stateDirectory.map(Self.systemOverrides), recovery: recovery) }
             case _?: throw WindowControlError.alreadyRunning
             }
         registrar = claimed
@@ -233,6 +241,16 @@ public actor WindowController: Service {
         self.session = nil
         state.layoutParkedWindows.removeAll()
         switch WindowControlError([outcome, remapping] + restoration) {
+        case let failure?: throw failure
+        case nil: ()
+        }
+    }
+
+    private static func systemOverrides(in directory: FilePath) -> FilePath { directory.appending("system-overrides.json") }
+
+    @MainActor public static func restoreSystemKeys(directory: URL = defaultDirectory) throws(WindowControlError) {
+        let hotkeys = HotkeyRegistrar(broadcast: Broadcast(), journal: systemOverrides(in: directory.filePath))
+        switch WindowControlError([hotkeys.unregisterAll()] + hotkeys.restoreSymbolicHotKeys().failures.map(Optional.some)) {
         case let failure?: throw failure
         case nil: ()
         }
