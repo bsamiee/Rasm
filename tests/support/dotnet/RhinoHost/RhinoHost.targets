@@ -248,11 +248,8 @@
         <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
             <RunCommand>$(_RhinoResources)dotnet/$(PlatformTarget)/dotnet</RunCommand>
         </PropertyGroup>
-        <ReadLinesFromFile File="/etc/dotnet/install_location" Condition="'$(RhinoInProcess)' == 'true' and $([MSBuild]::IsOSPlatform(`Linux`))">
-            <Output TaskParameter="Lines" PropertyName="_DotNetInstall" />
-        </ReadLinesFromFile>
         <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and $([MSBuild]::IsOSPlatform(`Linux`))">
-            <RunCommand>$([MSBuild]::NormalizePath('$(_DotNetInstall)', 'dotnet'))</RunCommand>
+            <RunCommand>$([MSBuild]::NormalizePath('$(DOTNET_ROOT)', 'dotnet'))</RunCommand>
         </PropertyGroup>
         <Exec Command="xcode-select --print-path" ConsoleToMSBuild="true" StandardOutputImportance="low" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">
             <Output TaskParameter="ConsoleOutput" PropertyName="_XcodeDeveloperDirectory" />

@@ -80,7 +80,7 @@ Sources of each tool and variable:
 |  [06]   | Environment `base`               | `CACHE_DIR`, `ARTIFACTS_DIR`                                                            |
 |  [07]   | Forge Home Manager               | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches                               |
 |  [08]   | Forge system environment         | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell |
-|  [09]   | Environment `dotnet` folders     | `NUGET_LOCAL_SOURCE` package feed and `RhinoMacAssemblies` from Rhino for Mac           |
+|  [09]   | Environment `dotnet` folders     | `NUGET_LOCAL_SOURCE` feed, `RhinoMacAssemblies`, and `RhinoApplication` on Linux        |
 |  [10]   | Environment `fonts`              | `FONTCONFIG_FILE`, which Skia text reads on Linux                                       |
 
 Shells and workloads:
@@ -336,7 +336,7 @@ Inference rules:
 - Projects stating `TestHost` or `BenchHost` keep that row where their SDK cannot target the host's framework
 - `MacOSHost.props` builds such a project as a library off macOS, so its row there holds the SDK's own framework
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
-- Compiler outputs sit in Roslyn's own folder of each user (`roslyn-cache`), keyed by content with no checkout path, so one checkout's compile serves the next
+- Compiler outputs sit in each user's `roslyn-cache`, keyed by content with no checkout path, so one checkout's compile serves the next
 - Projects a diagnostic suppressor applies to print its absolute paths, and Roslyn reuses such a result inside the checkout that stored it alone
 - `upgrade` restores updated versions and rewrites their lock files
 
@@ -383,7 +383,7 @@ Rhino host harness:
 - `RhinoHost.props` sets project defaults. `RhinoHost.targets` adds harness references in each C# inner build
 - Installed-app drivers use ordinary solution entries, direct SDK references and `NxTestPackage` for the plug-ins under test
 - Rhino.Inside boots the target framework form matching this OS, the plain form on macOS and Linux
-- In-process projects run on Rhino's bundled `dotnet` on macOS and on the .NET host `/etc/dotnet/install_location` names on Linux
+- In-process projects run on Rhino's bundled `dotnet` on macOS and on the shell's .NET, under `DOTNET_ROOT`, on Linux
 - In-process runs refuse output holding a copy of a Rhino assembly
 - Configurations are `Interface`, `Headless`, `Debug`, `guard-malloc`, and `xcode-asan` from root targets
 - `guard-malloc` and `xcode-asan` state macOS in `NxPlatforms`, and `Interface` states macOS and Windows
@@ -401,7 +401,7 @@ Rhino host harness:
 - `Headless` suites filter out tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`
 - `xcode-asan` and `guard-malloc` insert their runtime libraries through `DYLD_INSERT_LIBRARIES` on macOS
 - `RhinoHost.props` alone resolves `RhinoApplication`: `Rhino <major>.app` in `~/Applications`, then `/Applications`, or the Windows registry
-- `RhinoApplication` on Linux is `/usr/lib/rhino3d`, the folder of McNeel's `rhino3d` package
+- `RhinoApplication` on Linux is a variable of environment `dotnet`: McNeel's `rhino3d` package, unpacked in the store by Forge
 - Hosts require the same major as `RhinoSdkLine` and a build of its lower bound's day or later, as revisions count per platform
 - Hosted projects compile against SDK packages
 - In-process `net10.0` builds take `System.Drawing.Common` from `RhinoMacAssemblies`, as NuGet's assembly supports Windows alone
