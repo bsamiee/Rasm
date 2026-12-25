@@ -191,9 +191,23 @@ const Pdfjs = {
         const linkService = new components.PDFLinkService({ eventBus, externalLinkTarget: components.LinkTarget.BLANK });
         const signal = yield* Effect.abortSignal;
         const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = { container, eventBus, linkService, findController: new components.PDFFindController({ eventBus, linkService }), ...viewerOptions, textLayerMode: UndefinedOr.map(text, (mode) => TEXT_LAYER[mode]), abortSignal: signal };
+        const requestedPages = new Set<ReturnType<typeof document.getPage>>();
+        const getPage = document.getPage.bind(document);
+        Object.assign(document, {
+            getPage: (pageNumber: number) => {
+                const page = getPage(pageNumber);
+                requestedPages.add(page);
+                return page;
+            },
+        });
         const viewer = yield* Effect.acquireRelease(
             Effect.sync(() => new components.PDFViewer(settings)),
-            (created) => Effect.promise(() => Promise.allSettled([created.pagesPromise, document.getMetadata()])).pipe(Effect.andThen(Effect.sync(() => created.setDocument(null)))),
+            (created) =>
+                Effect.suspend(() => Effect.forEach([created.pagesPromise, document.getMetadata(), ...requestedPages], (answer: unknown) => Effect.exit(Effect.promise(() => Promise.resolve(answer))), { concurrency: 'unbounded' })).pipe(
+                    Effect.tap(() => Effect.yieldNow),
+                    Effect.repeat({ until: ({ length }) => length === requestedPages.size + 2 }),
+                    Effect.andThen(Effect.sync(() => created.setDocument(null))),
+                ),
         ).pipe(Scope.provide(session));
         const ready = yield* Deferred.make<void>();
         const clampPage = (page: number) => Number.clamp(page, { minimum: 1, maximum: document.numPages });
