@@ -171,7 +171,7 @@ struct EditorDocumentDelta {
             return moved
         }
         sessions.allObjects.forEach { pane in
-            pane.scrollPosition?.offset = edit.translate(NSRange(location: pane.scrollPosition?.offset ?? 0, length: 0)).location
+            pane.scrollPosition = pane.scrollPosition.map { place in .init(offset: edit.translate(NSRange(location: place.offset, length: 0)).location, distance: place.distance, x: place.x) }
             switch (pane === session, position) {
             case (true, let position?): pane.position = position
             default: pane.position = pane.position.translating(edit, in: after, lineIndex: pane.folds.isEmpty ? nil : lineIndex)
@@ -236,7 +236,7 @@ struct EditorDocumentDelta {
     }
 
     struct ScrollPosition: Equatable {
-        var offset: Int
+        let offset: Int
         let distance: CGFloat
         let x: CGFloat
     }
