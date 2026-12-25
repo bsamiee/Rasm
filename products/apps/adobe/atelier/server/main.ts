@@ -40,7 +40,7 @@ Cli.run(
         settings: [Applications.Registry],
         registrations: Layer.unwrap(
             Effect.gen(function* () {
-                const [path, { identifier }, { toolSpecs }, { identify, logs }] = yield* Effect.all([Path.Path, Cli, Applications, AdobeInstallation]);
+                const [path, { identifier }, toolSpecs, { identify, logs }] = yield* Effect.all([Path.Path, Cli, Applications.toolSpecs, AdobeInstallation]);
                 const links = yield* UxpPeer.listen({ protocols: [InterfaceRpcs, PeerTools] });
                 type Connected = Effect.Success<typeof links.current>[number];
                 const matching =
@@ -76,7 +76,6 @@ Cli.run(
             Layer.provide(
                 Declarations.layer.pipe(
                     Layer.provide(TypeScriptDeclarations.layerBundled(import.meta.dirname)),
-                    Layer.merge(Applications.layer),
                     Layer.provideMerge(
                         Applications.Registry.pipe(
                             Effect.map((registry) => AdobeInstallation.layer({ registry })),
