@@ -1,7 +1,10 @@
 internal import CustomDump
+internal import EffectsLayout
 internal import Foundation
+internal import ImagingLayout
 internal import Interface
 @unsafe @preconcurrency internal import QuartzCore
+internal import Rendering
 internal import SwiftUI
 internal import Testing
 
@@ -51,6 +54,16 @@ struct EffectsOracleTests {
         expectNoDifference(burst.passes(context: EffectContext(time: Motion().reducedDuration), budget: reduced).count, 0)
         expectNoDifference(burst.passes(context: .idle, budget: disabled).count, 0)
         #expect(!critical.permitsShaders)
+    }
+
+    @Test func aCountOfACallerStaysWithinOneFrame() throws {
+        let wave = WarpEffect.waveEquation(WarpEffect.Wave(count: .max), rate: 1).draw(in: CGSize(width: 100, height: 100), context: .idle, budget: .full)
+        let waves = wave.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: WaveParameters.self).count }
+        let studio = MaterialLighting(samples: .max).studio(in: .idle).withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: FinishStudioRecord.self).samples }
+        expectNoDifference(EffectBudget(maxBlurTaps: .max).maxBlurTaps, 256)
+        expectNoDifference(waves, 64)
+        expectNoDifference(studio, 256)
+        #expect(throws: RenderingError.unmet(.capacity(255, limit: 64))) { try FinishingStipple(dotCount: 10, radius: 1...2, rounds: 255, ink: .black, paper: .white) }
     }
 
     // --- [LUMINANCE]

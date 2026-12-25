@@ -292,7 +292,8 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Effects", "libs/swift/ui/Effects",
             ["Color", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "OpenPBR", "Rendering", "ShadingLayout", "Algorithms", "ConcurrencyExtras", "MemberwiseInit"],
-            exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), Suite(["Interface", "Rendering"], metal: ["EffectsLayout", "Rendering"])
+            exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
+        Suite(["EffectsLayout", "ImagingLayout", "Interface", "Rendering"], metal: ["EffectsLayout", "Rendering"])
     ),
     (
         library(

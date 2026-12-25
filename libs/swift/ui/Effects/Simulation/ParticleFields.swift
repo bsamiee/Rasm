@@ -145,6 +145,7 @@ public struct LiquidParticles: Equatable, Sendable {
         try RenderingError.require(
             cellSize > 0 && 1...min(Int(Int32.max) / liquidMassUnits, device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && restDensity > 0 && maximumSpeed > 0 && deltaTime >= 0
                 && pressure >= 0 && spawn.z > 0 && spawn.w > 0 && roughness > 0 && roughness <= 1 && substeps > 0 && scalar.allSatisfy(\.isFinite), .parameters)
+        try RenderingError.require(substeps <= 64, .capacity(Int(substeps), limit: 64))
         let side = Float(min(destination.width, destination.height))
         let cell = max(1, min(max(destination.width, destination.height), Int(min(cellSize * side, Float(max(destination.width, destination.height))).rounded())))
         let width = (destination.width - 1) / cell + 1

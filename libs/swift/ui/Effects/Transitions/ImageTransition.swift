@@ -447,7 +447,7 @@ public enum RenderedImageTransition: Sendable {
         case .bokehDissolve(let aperture, let radius, let highlightGain, let taps, let seed):
             let reach = max(0, radius) * budget.sampleScale * max(0, sin(CGFloat(p) * .pi))
             let texels = (2 * ceil(reach / aperture.squeeze) + 1) * (2 * ceil(reach) + 1)
-            let samples = UInt32(min(CGFloat(min(max(1, taps), 1 << Float.significandBitCount)), texels))
+            let samples = UInt32(min(CGFloat(min(max(1, taps), 256)), texels))
             let footprint = reach / (sqrt(CGFloat(samples)) * min(1, aperture.squeeze))
             let record = BokehDissolve(
                 iris: aperture.record, radius: Float(reach), level: Float(log2(max(1, footprint))), highlightGain: Float(max(0, highlightGain)),

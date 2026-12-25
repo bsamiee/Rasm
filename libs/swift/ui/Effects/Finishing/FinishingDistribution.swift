@@ -111,6 +111,7 @@ public struct FinishingStipple: ComputeEffect, Equatable {
         faintDotThreshold: Float = 0.12
     ) throws(RenderingError) {
         try RenderingError.require(dotCount > 0 && radius.lowerBound >= 0 && radius.upperBound.isFinite, .parameters)
+        try RenderingError.require(rounds <= 64, .capacity(Int(rounds), limit: 64))
         try RenderingError.require(densityPower.isFinite && densityPower > 0 && [jitter, relaxation, faintDotThreshold].allSatisfy { 0...1 ~= $0 }, .parameters)
         self.dotCount = dotCount
         self.radius = radius

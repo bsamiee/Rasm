@@ -85,8 +85,9 @@ public enum FieldSimulation: Sendable {
         try destination.validateField(inputs: [force, injection], device: graph.commandQueue.device)
         let settings = [deltaTime, fluid.damping, fluid.dissipation, fluid.lightReach, fluid.shadowDepth, fluid.sourceHeight, fluid.injectionRate]
         try RenderingError.require(
-            settings.allSatisfy { $0.isFinite && $0 >= 0 } && [fluid.buoyancy, fluid.swirl, fluid.lightDirection.x, fluid.lightDirection.y].allSatisfy(\.isFinite)
-                && (1...(Int.max / 2)).contains(fluid.pressureIterations) && fluid.sourceHeight <= 1 && (0...1).contains(fluid.advectionCorrection), .parameters)
+            settings.allSatisfy { $0.isFinite && $0 >= 0 } && [fluid.buoyancy, fluid.swirl, fluid.lightDirection.x, fluid.lightDirection.y].allSatisfy(\.isFinite) && fluid.pressureIterations > 0
+                && fluid.sourceHeight <= 1 && (0...1).contains(fluid.advectionCorrection), .parameters)
+        try RenderingError.require(fluid.pressureIterations <= 256, .capacity(fluid.pressureIterations, limit: 256))
         let mask = try blocked(by: obstacles, image: obstacleImage, over: injection, in: context, session: session.instance(ObjectIdentifier(Fluid.self)), into: &graph)
         let field = try stored(Fluid.self, at: destination, formats: [.rg32Float, .rg32Float, .r32Float, .r32Float, .rgba16Float, .rgba16Float], session: session, in: graph)
         let velocity = field.textures[0]
@@ -172,7 +173,7 @@ public enum FieldSimulation: Sendable {
         let speed = min(Double(wave.speed) * side, courantLimit / minimumStep)
         let stableStep = speed > 0 ? courantLimit / speed : .infinity
         let desired = max(1, (frameTime * speed / courantLimit).rounded(.up))
-        let available = min(Double(min(wave.maximumSubsteps, 1 << 20)), (frameTime / minimumStep).rounded(.down))
+        let available = min(Double(min(wave.maximumSubsteps, 1 << 10)), (frameTime / minimumStep).rounded(.down))
         let substeps = Int(min(desired, available))
         let step = substeps > 0 ? min(frameTime / Double(substeps), stableStep) : 0
         let inputs: [Pass.Argument] = [.value(SIMD3(Float(step), Float((step * speed) * speed), Float(exp(-Double(max(0, wave.damping)) * step))))]

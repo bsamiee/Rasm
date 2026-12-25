@@ -147,7 +147,7 @@ public struct MaterialLighting: Equatable, Sendable {
             sky: context.resolveLinearSRGB(sky), horizon: context.resolveLinearSRGB(horizon), strip: context.resolveLinearSRGB(strip), view: SIMD4(view, 0),
             specular: tint(specularTint, max(exteriorRefractiveIndex, 1)), coat: tint(coatTint, min(max(coatAnisotropy, 0), 1)), fuzz: tint(sheenTint, min(max(sheenRoughness, 0), 1)),
             coatRotation: SIMD2(Float(cos(coatRotation.radians)), Float(sin(coatRotation.radians))), sampleOffset: sampleOffset, sampleSeed: sampleSeed, environment: max(environment, 0),
-            roughnessFromSlope: max(roughnessFromSlope, 0), lights: UInt32(emitters.count), samples: max(samples, 1))
+            roughnessFromSlope: max(roughnessFromSlope, 0), lights: UInt32(emitters.count), samples: min(max(samples, 1), 256))
         return Data(elements: [studio]) + Data(elements: emitters)
     }
 

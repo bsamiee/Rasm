@@ -173,12 +173,15 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             self.seed = seed
         }
 
+        public static let counts: ClosedRange<Int32> = 1...64
+
         public static var ripple: Self { Self() }
 
         fileprivate func layout(scale: Float, elapsed: Double, rate: CGFloat) -> WaveParameters {
             WaveParameters(
-                profile: profile, count: count, wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound), amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount * scale,
-                direction: Float(direction.radians), spread: Float(spread.radians), shift: phase - Float(elapsed * rate), decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius),
+                profile: profile, count: min(count, Self.counts.upperBound), wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound),
+                amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount * scale, direction: Float(direction.radians), spread: Float(spread.radians),
+                shift: phase - Float(elapsed * rate), decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius),
                 seed: SeedParameters(seed: seed, period: 0, stream: SeedStream.waveWarp.rawValue))
         }
     }
