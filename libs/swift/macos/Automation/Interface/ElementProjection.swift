@@ -25,11 +25,11 @@ extension ApplicationSession {
     public func wait(for condition: InterfaceCondition, on reference: ElementReference, within deadline: Duration, clock: some Clock<Duration> = SuspendingClock()) async throws(AutomationError) {
         try requireOpen()
         let target = try element(reference)
-        let (source, notice): (AXUIElement, NSAccessibility.Notification) =
+        let (source, notices): (AXUIElement, [NSAccessibility.Notification]) =
             switch condition {
-            case .focused: (applicationElement, .focusedUIElementChanged)
-            case .selected: (applicationElement, .selectedChildrenChanged)
-            case .value: (target, .valueChanged)
+            case .focused: (applicationElement, [.focusedUIElementChanged])
+            case .selected: (applicationElement, [.selectedChildrenChanged, .selectedRowsChanged, .selectedCellsChanged, .selectedColumnsChanged])
+            case .value: (target, [.valueChanged])
             }
         let (events, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let stopped = stopping.stream()
@@ -63,10 +63,11 @@ extension ApplicationSession {
         }
         let reached: Void? = try await Task.withDeadline(in: deadline, clock: clock) { () async throws(AutomationError) in
             try await Task.race { () async throws(AutomationError) in
-                let status = try await AutomationError.catching { try await worker.access(source) { element in observing.addNotification(notice, for: element) } }
-                switch (try await read(), status) {
+                let answers = try await AutomationError.catching { try await worker.access(source) { element in notices.map { notice in observing.addNotification(notice, for: element) } } }
+                switch (try await read(), answers.first { answer in answer != .success && answer != .notificationAlreadyRegistered }) {
                 case (true, _): ()
-                case (false, .success), (false, .notificationAlreadyRegistered):
+                case (false, let refused?) where !answers.contains(where: { answer in answer == .success || answer == .notificationAlreadyRegistered }): throw .init(refused, process: process)
+                case (false, _):
                     let first = await events.compactMap { _ async -> Result<Bool, AutomationError>? in
                         switch await Result(catching: read) {
                         case .success(false): nil
@@ -74,7 +75,6 @@ extension ApplicationSession {
                         }
                     }.first { _ in true }
                     _ = try (first ?? .failure(Task.isCancelled ? .cancelled : .system(.noSuchProcess))).get()
-                case (false, let refused): throw .init(refused, process: process)
                 }
             } against: {
                 _ = await stopped.first { _ in true }
