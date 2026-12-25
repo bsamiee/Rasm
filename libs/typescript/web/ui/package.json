@@ -34,6 +34,7 @@
         "./collection/listbox": "./collection/listbox.ts",
         "./collection/reorderable": "./collection/reorderable.ts",
         "./collections/carousel": "./collections/carousel.ts",
+        "./collections/hero": "./collections/hero.ts",
         "./collections/pagination": "./collections/pagination.ts",
         "./commands/palette": "./commands/palette.ts",
         "./commands/registry": "./commands/registry.ts",
