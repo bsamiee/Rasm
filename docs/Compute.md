@@ -12,7 +12,7 @@ Each part has one declaration, in a repository file or in Forge:
 |  [02]   | Linked names       | Programs that run in a sandbox when called by name                       | `devSandbox.programs` and `drivers`      |
 |  [03]   | Project file       | `boatparty.toml`, an ignored link at each checkout root                  | Forge's shell builder, at shell entry    |
 |  [04]   | Clients            | `boatparty` and the Boat CLI                                             | Forge packages                           |
-|  [05]   | Machine            | Machine name, sandbox limits, API key, command wait and CPU reserve      | Forge host row                           |
+|  [05]   | Machine            | Machine name, sandbox limits, API key and command wait                   | Forge host row                           |
 |  [06]   | Worktree scripts   | `dev-setup` at creation on a Mac, `boatparty release` at the end         | T3 Code policy, written by Forge         |
 |  [07]   | Base               | Saved snapshot new sandboxes start from                                  | `base` of a definition                   |
 |  [08]   | Shared stores      | Nix paths, Nx results and compiler objects                               | Forge services, written into `[run.env]` |
@@ -289,16 +289,14 @@ Machines run linked names in sandboxes where their Forge host row states `sandbo
 - `boatparty rm` deletes one sandbox, or the base (`--base`)
 - Machine owners run `boatparty rm`, as a project's sandboxes and base serve every checkout of a machine
 
-[RESERVE]:
-- NixOS agent hosts with `threads` in their row keep an eighth of their physical cores, at least one, free of user, Nix and container work
-- Forge derives `AllowedCPUs` of every user's slice from `threads`, and a row without `threads` reserves nothing
-- Nix daemon and Docker containers run in slice `batch` under the same list, apart from system services
+[CPU]:
+- Slices `system`, `user` and `batch` of a NixOS agent host hold equal CPU weight, so system services keep their share while agents fill every thread
+- Nix daemon and Docker containers run in slice `batch`, apart from system services
 - One sccache server per machine runs as a user service, so one job limit bounds compiler processes of every shell
-- Host rows state Nix `cores` and `jobs`, and an agent host's product equals its allowed threads
+- Host rows state Nix `cores` and `jobs`
 - Macs have no CPU sets, and Forge bounds no agent work there, so each build program runs at its caller's priority
 - Mac Nix daemons and sccache servers run in launchd's interactive band at nice 20, as its daemon band runs their compilers at a quarter of that speed
-- Programs under a reserve count its allowed threads as their machine's CPUs, and one sandbox bounds a command, so tools keep their own job counts
-- Reserves keep system services responsive and lower no load, as agents fill every allowed thread until their commands run in sandboxes
+- One sandbox bounds a command, so tools keep their own job counts
 
 ## [06]-[STORES]
 
@@ -385,7 +383,7 @@ Each change has one owner:
 - Program needing installed dependencies -> name in `devSandbox.programs`
 - Build program of a toolchain -> `drivers` of that toolchain's group in Forge
 - Repository -> `devSandbox` in its Nix shell file, and `/boatparty.toml` in its `.gitignore`
-- Machine -> Forge host row with `sandboxes`, and `threads` for a CPU reserve
+- Machine -> Forge host row with `sandboxes`
 - Machine leaving sandboxes -> Forge host row without `sandboxes`
 - Limit of sandboxes, spares, idle window or wait -> `sandboxes.account.defaults` of a Forge host row
 - State a boot loses -> `[[setup]]` step with a `check`
