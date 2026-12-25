@@ -100,6 +100,13 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
 
     // --- [LISTING]
 
+    @Test(.timeLimit(.minutes(1)), arguments: [nil, "Coffee"]) func listsTheApplicationOfAFolderAskedForByNameOrNot(name: String?) async throws {
+        let folder = try TemporaryFolder.current.url
+        let bundle = try application("Coffee", in: folder)
+        let listing = await Installation.search(named: name, in: .directories([folder]), configuration: .init(includesRunningApplications: false)).first { _ in true }
+        expectNoDifference(listing?.installations.map(\.url.lastPathComponent), [bundle.lastPathComponent])
+    }
+
     @Test func namesTheFolderASearchCannotRead() async throws {
         let folder = try TemporaryFolder.current.url
         let readable = try application("Readable", in: folder)
