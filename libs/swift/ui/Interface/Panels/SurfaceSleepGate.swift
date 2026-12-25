@@ -8,7 +8,7 @@ public import SwiftUI
 struct SurfaceSleepState: Equatable, Sendable {
     static let awake = Self()
 
-    var session = LoginSession(onConsole: true, locked: false, asleep: false, secureInput: false)
+    var session = LoginSession(onConsole: true, locked: false, asleep: false)
     var staysAboveLockScreen = false
     var isWindowOccluded = false
     var isWindowMiniaturized = false

@@ -73,7 +73,7 @@ struct DisplaySelectorTests {
             Display(unobstructed: .init(id: 2, bounds: CGRect(x: 800, y: 0, width: 800, height: 600))),
             Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), isMain: true))
         ]
-        let session = LoginSession(onConsole: true, locked: isLocked, asleep: false, secureInput: false)
+        let session = LoginSession(onConsole: true, locked: isLocked, asleep: false)
         expectNoDifference(displays.display(chosen: chosen, during: session)?.id, expected)
     }
 

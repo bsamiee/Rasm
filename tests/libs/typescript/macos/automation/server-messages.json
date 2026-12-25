@@ -475,7 +475,7 @@
                 "values": { "win:0/chk:1": true }
             }
         },
-        { "_tag": "session", "read": { "onConsole": false, "locked": true, "asleep": true, "secureInput": true } },
+        { "_tag": "session", "read": { "onConsole": false, "locked": true, "asleep": true, "secureInput": { "frontmostWhenEnabled": 4242 } } },
         { "_tag": "session", "read": { "$error": { "_tag": "AutomationError", "reason": "screenLocked", "values": [], "message": "session screen locked" } } },
         { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 1, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "started", "identifier": "com.apple.TextEdit", "name": "TextEdit", "url": "file:///System/Applications/TextEdit.app" } } },
         { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 2, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "opened", "container": 1, "kind": "dialog", "title": "Save", "text": ["Save changes?"], "buttons": [{ "ref": 2, "label": "Save" }] } } },

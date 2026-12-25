@@ -29,7 +29,7 @@ internal import Testing
 
 private let place = CGRect(x: 100, y: 100, width: 200, height: 120)
 
-private func session(onConsole: Bool = true, locked: Bool = false, asleep: Bool = false) -> LoginSession { LoginSession(onConsole: onConsole, locked: locked, asleep: asleep, secureInput: false) }
+private func session(onConsole: Bool = true, locked: Bool = false, asleep: Bool = false) -> LoginSession { LoginSession(onConsole: onConsole, locked: locked, asleep: asleep) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

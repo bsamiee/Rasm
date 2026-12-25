@@ -3,6 +3,7 @@ internal import AsyncAlgorithms
 internal import CoreGraphics
 public import Foundation
 internal import Host
+internal import IOKit
 internal import Keyboard
 internal import MemberwiseInit
 
@@ -16,12 +17,14 @@ internal import MemberwiseInit
         case displayAsleep
     }
 
+    @MemberwiseInit(.public) public struct SecureInput: Codable, Equatable, Sendable { @Init(default: nil) public let frontmostWhenEnabled: pid_t? }
+
     private static let screenSaverStarted = Notification.Name("com.apple.screensaver.didstart")
 
     public let onConsole: Bool
     public let locked: Bool
     public let asleep: Bool
-    public let secureInput: Bool
+    @Init(default: nil) public let secureInput: SecureInput?
 
     public var availability: Availability {
         switch (onConsole, locked, asleep) {
@@ -41,7 +44,7 @@ internal import MemberwiseInit
             }
         return Self(
             onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true, locked: session?["CGSSessionScreenIsLocked"] as? Bool == true, asleep: !displays.isEmpty && displays.allSatisfy(\.isAsleep),
-            secureInput: CGEventSource.isSecureInputEnabled)
+            secureInput: CGEventSource.isSecureInputEnabled ? .current() : nil)
     }
 
     public static func changes(read: @escaping @Sendable () -> Self = current) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable { changes(on: try systemEvents(), read: read) }
@@ -65,5 +68,21 @@ internal import MemberwiseInit
         let screens = merge(workspace.signals(of: NSWorkspace.self, for: .screensDidSleep), workspace.signals(of: NSWorkspace.self, for: .screensDidWake))
         let locks = DistributedNotificationCenter.notifications(named: [.init("com.apple.screenIsLocked"), .init("com.apple.screenIsUnlocked")]) { _ in () }
         return merge(console, screens, merge(try Display.reconfigurations(), locks))
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension LoginSession.SecureInput {
+    package init(consoleUsers: [[String: Any]], userID: uid_t) {
+        let session = consoleUsers.first { user in (user[kCGSessionUserIDKey] as? NSNumber)?.uint32Value == userID }
+        self.init(frontmostWhenEnabled: (session?["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value)
+    }
+
+    fileprivate static func current() -> Self {
+        let resources = IORegistryEntryCopyFromPath(kIOMainPortDefault, "IOService:/IOResources" as CFString)
+        defer { _ = IOObjectRelease(resources) }
+        let users = unsafe IORegistryEntryCreateCFProperty(resources, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [[String: Any]]
+        return Self(consoleUsers: users ?? [], userID: getuid())
     }
 }

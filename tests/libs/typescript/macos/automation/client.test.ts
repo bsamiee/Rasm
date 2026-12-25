@@ -180,7 +180,7 @@ describe('AutomationClient subscription', () => {
                 { logLevel: 'Error', text: 'server push decode failed' },
             ]);
             assert.deepStrictEqual((yield* client.instances.get).rows, []);
-            assert.deepStrictEqual(yield* client.session, Option.some({ onConsole: false, locked: true, asleep: true, secureInput: true }));
+            assert.deepStrictEqual(yield* client.session, Option.some({ onConsole: false, locked: true, asleep: true, secureInput: { frontmostWhenEnabled: 4242 } }));
         }, Effect.provide(layer)),
     );
 

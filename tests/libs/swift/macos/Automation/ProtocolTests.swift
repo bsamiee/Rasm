@@ -192,7 +192,10 @@ struct ProtocolTests {
                     case .subscribe:
                         return .stream(
                             batches: ([
-                                [LoginSession(onConsole: true, locked: false, asleep: false, secureInput: true), LoginSession(onConsole: false, locked: true, asleep: false, secureInput: false)]
+                                [
+                                    LoginSession(onConsole: true, locked: false, asleep: false, secureInput: .init(frontmostWhenEnabled: 4242)),
+                                    LoginSession(onConsole: false, locked: true, asleep: false)
+                                ]
                             ] as [[any Encodable & Sendable]]).async)
                     default:
                         Issue.record("Expected a subscription, received \(request)")
@@ -214,8 +217,8 @@ struct ProtocolTests {
         let expected = [
             #"""
             {"jsonrpc":"2.0","id":"sub-1","chunk":true,"result":[
-              {"onConsole":true,"locked":false,"asleep":false,"secureInput":true},
-              {"onConsole":false,"locked":true,"asleep":false,"secureInput":false}
+              {"onConsole":true,"locked":false,"asleep":false,"secureInput":{"frontmostWhenEnabled":4242}},
+              {"onConsole":false,"locked":true,"asleep":false}
             ]}
             """#, #"{"jsonrpc":"2.0","id":"sub-1","result":null}"#
         ]
