@@ -109,7 +109,7 @@ const followedSections = Subscription.make(
             changes.pipe(
                 Stream.map(({ url, hash }) =>
                     Option.filter(SiteRoute.parse(url), (route) => hash.length > 1 && (searched(route).project !== undefined || !Option.exists(SiteRoute.fromFragment(hash), (linked) => searched(linked).project !== undefined))).pipe(
-                        Option.map((route) => SiteMessage.FollowedSection({ route, section: hash.slice(1) })),
+                        Option.map((route) => PageMessage.FollowedSection({ route, section: hash.slice(1) })),
                     ),
                 ),
                 Stream.filter(Option.isSome),
