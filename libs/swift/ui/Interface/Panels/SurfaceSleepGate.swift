@@ -1,5 +1,5 @@
 internal import Concurrency
-public import Desktop
+internal import Desktop
 public import Foundation
 public import SwiftUI
 

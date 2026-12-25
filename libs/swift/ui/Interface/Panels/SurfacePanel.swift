@@ -1,6 +1,6 @@
 public import AppKit
 private import Concurrency
-internal import Desktop
+public import Desktop
 internal import QuartzCore
 public import SwiftUI
 
