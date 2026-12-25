@@ -7,6 +7,11 @@ import { vi } from 'vitest';
 
 const english = new Format({ locales: 'en' });
 const files = { one: 'file', other: 'files' };
+const KINDS = { decimal: {}, percent: { style: 'percent' }, money: { style: 'currency', currency: 'USD' }, compact: { notation: 'compact' } } as const;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const attempt = Option.liftThrowable((show: () => string) => show());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -23,6 +28,10 @@ it.each([
 it('rounds a size to the configured digits before choosing its unit', () => {
     const coarse = new Format({ locales: 'en', numberFormat: { maximumSignificantDigits: 2, roundingPriority: 'auto' } });
     assert.strictEqual(coarse.bytes(ByteSize.fromStringUnsafe('995 B')), '1kB');
+});
+
+it('takes the unit of a size from its bytes beside percentages', () => {
+    assert.strictEqual(new Format({ locales: 'en', numberFormat: { style: 'percent' } }).bytes(ByteSize.fromStringUnsafe('20 B')), '20B');
 });
 
 it.each([
@@ -81,6 +90,35 @@ it.each([
     { amount: BigDecimal.make(900_719_925_474_099_312_345n, 2), options: { maximumFractionDigits: 2, maximumSignificantDigits: undefined, roundingPriority: undefined }, shown: '9,007,199,254,740,993,123.45' },
 ])('shows the number $shown with no negative zero and no digit lost', ({ amount, options, shown }) => {
     assert.strictEqual(english.number(amount, options), shown);
+});
+
+it.prop(
+    'shows the digits a format or a call asks for, as Intl alone does',
+    {
+        amount: Schema.Finite.check(Schema.isBetween({ minimum: -1e7, maximum: 1e7 })),
+        kind: Schema.Literals(['decimal', 'percent', 'money', 'compact']),
+        digits: Schema.Struct({
+            minimumFractionDigits: Schema.optionalKey(Schema.Literals([0, 1, 2, 3])),
+            maximumFractionDigits: Schema.optionalKey(Schema.Literals([0, 1, 2, 3])),
+            minimumSignificantDigits: Schema.optionalKey(Schema.Literals([1, 2, 3, 4])),
+            maximumSignificantDigits: Schema.optionalKey(Schema.Literals([1, 2, 3, 4])),
+            roundingIncrement: Schema.optionalKey(Schema.Literals([1, 5, 25])),
+            roundingPriority: Schema.optionalKey(Schema.Literals(['auto', 'morePrecision', 'lessPrecision'])),
+        }).check(Schema.isMinProperties(1)),
+    },
+    ({ amount, kind, digits }) => {
+        const options = { ...KINDS[kind], ...digits };
+        const expected = attempt(() => new Intl.NumberFormat('en', { signDisplay: 'negative', ...options }).format(amount));
+        assert.deepStrictEqual([attempt(() => english.number(amount, options)), attempt(() => new Format({ locales: 'en', numberFormat: options }).number(amount))], [expected, expected]);
+    },
+);
+
+it.each([
+    { currency: 'USD', amount: 4.5, shown: '$4.50' },
+    { currency: 'JPY', amount: 1234.5, shown: '¥1,235' },
+    { currency: 'KWD', amount: 1.5, shown: 'KWD\u00A01.500' },
+])('shows $amount $currency in the minor units ISO 4217 gives it, as $shown', ({ currency, amount, shown }) => {
+    assert.strictEqual(english.number(amount, { style: 'currency', currency }), shown);
 });
 
 it('builds one formatter for each set of options, however many calls ask for it', () => {
@@ -161,8 +199,11 @@ it('shows a date under the options of one call over those of the format', () => 
 });
 
 it.each([
-    { code: '9999', problem: 'malformed' },
-    { code: 'XX', problem: 'unassigned' },
-])('has no name for the $problem region $code', ({ code }) => {
-    assert.deepStrictEqual(english.displayName(code, 'region'), Option.none());
+    { code: 'US', type: 'region' as const, name: Option.some('United States') },
+    { code: 'fr', type: 'language' as const, name: Option.some('French') },
+    { code: 'EUR', type: 'currency' as const, name: Option.some('Euro') },
+    { code: '9999', type: 'region' as const, name: Option.none() },
+    { code: 'XX', type: 'region' as const, name: Option.none() },
+])('names the $type $code, and none that is malformed or unassigned', ({ code, type, name }) => {
+    assert.deepStrictEqual(english.displayName(code, type), name);
 });

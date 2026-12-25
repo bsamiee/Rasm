@@ -1,6 +1,8 @@
 import { assert, it } from '@effect/vitest';
+import { assertNone, assertSome } from '@effect/vitest/utils';
+import { Format } from '@rasm/format/format';
 import { Locale } from '@rasm/format/locale';
-import { Option, Struct } from 'effect';
+import { Option, Schema, Struct } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -15,4 +17,15 @@ it.each([
 ])('matches $wanted against $held as $matched, $rule', ({ wanted, held, matched }) => {
     const locales = (tags: readonly string[]) => tags.map((tag) => new Intl.Locale(tag));
     assert.strictEqual(Locale.match(locales(wanted), locales(held)).pipe(Option.map(Struct.get('baseName')), Option.getOrUndefined), matched);
+});
+
+it('carries the digits of a locale through JSON, and refuses a malformed tag as an issue', () => {
+    const Json = Schema.fromJsonString(Schema.toCodecJson(Locale));
+    const decoded = Schema.decodeOption(Json)('"ar-eg-u-nu-arab"');
+    assertSome(
+        Option.map(decoded, (locale) => new Format({ locales: locale }).number(123)),
+        '١٢٣',
+    );
+    assertSome(Option.map(decoded, Schema.encodeSync(Json)), '"ar-EG-u-nu-arab"');
+    assertNone(Schema.decodeOption(Json)('"en_US"'));
 });

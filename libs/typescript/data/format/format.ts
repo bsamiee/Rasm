@@ -3,6 +3,7 @@ import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Function, I
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BYTE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'] as const;
+const DIGIT_LIMITS = ['minimumFractionDigits', 'maximumFractionDigits', 'minimumSignificantDigits', 'maximumSignificantDigits', 'roundingIncrement', 'roundingPriority'] as const;
 const RELATIVE_UNITS: Array.NonEmptyReadonlyArray<{ readonly unit: Intl.RelativeTimeFormatUnit; readonly size: number }> = [
     { unit: 'year', size: Duration.toMillis('365 days') },
     { unit: 'month', size: Duration.toMillis('30 days') },
@@ -35,7 +36,11 @@ class Format extends Data.Class<{
     readonly dateTimeFormat?: Intl.DateTimeFormatOptions;
 }> {
     static readonly of = Function.memoize((locale: Intl.Locale) => new Format({ locales: locale }));
-    readonly #numbers = memoize((options?: Intl.NumberFormatOptions) => new Intl.NumberFormat(this.locales, { maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision', signDisplay: 'negative', ...this.numberFormat, ...options }));
+    readonly #numbers = memoize((options?: Intl.NumberFormatOptions) => {
+        const stated = { ...this.numberFormat, ...options };
+        const limits = stated.style === 'currency' || DIGIT_LIMITS.some((limit) => stated[limit] !== undefined) ? {} : ({ maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision' } as const);
+        return new Intl.NumberFormat(this.locales, { signDisplay: 'negative', ...limits, ...stated });
+    });
     readonly #padded = memoize((minimumIntegerDigits: number | undefined) => new Intl.NumberFormat(this.locales, { useGrouping: false, minimumIntegerDigits }));
     readonly #plurals = memoize((type: Intl.PluralRuleType) => new Intl.PluralRules(this.locales, { ...this.#numbers(undefined).resolvedOptions(), type }));
     readonly #lists = memoize((options?: Intl.ListFormatOptions) => new Intl.ListFormat(this.locales, { ...this.listFormat, ...options }));
@@ -75,7 +80,7 @@ class Format extends Data.Class<{
     }
 
     bytes(size: ByteSize.ByteSize, options?: Intl.NumberFormatOptions) {
-        const exponent = this.parts(size, { ...options, notation: 'engineering', numberingSystem: 'latn' }).find(({ type }) => type === 'exponentInteger')?.value;
+        const exponent = this.parts(size, { ...options, style: 'decimal', notation: 'engineering', numberingSystem: 'latn' }).find(({ type }) => type === 'exponentInteger')?.value;
         const reached = Array.take(BYTE_UNITS, Number(exponent) / 3 + 1);
         return this.number(BigDecimal.make(size, (reached.length - 1) * 3), { style: 'unit', unit: reached.at(-1), unitDisplay: 'narrow', ...options });
     }
