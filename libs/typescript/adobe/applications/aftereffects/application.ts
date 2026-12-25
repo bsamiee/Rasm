@@ -1,14 +1,14 @@
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
-import { preserve } from '@rasm/object-model/preserve';
+import { preserveProperties } from '@rasm/object-model/preserve-properties';
 import type { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { lookup } from '@rasm/search/lookup';
 import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Context, Deferred, Effect, Exit, flow, Layer, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Context, Effect, flow, Layer, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ const Project = HostObject({ items: HostObject.Collection, itemByID: HostObject.
 const Composition = HostObject({ ...IdKey.fields, layers: HostObject.Collection, time: Schema.Finite, resolutionFactor: Schema.Tuple([Schema.Int, Schema.Int]), saveFrameToPng: HostObject.Callable });
 const Application = HostObject({ project: Project, beginSuppressDialogs: HostObject.Callable, endSuppressDialogs: HostObject.Callable, beginUndoGroup: HostObject.Callable, endUndoGroup: HostObject.Callable });
 const Templated = { templates: Schema.Array(Schema.String), applyTemplate: HostObject.Callable };
-const RenderQueueItem = HostObject({ ...Templated, ...Struct.Record(['skipFrames', 'status', 'timeSpanDuration', 'timeSpanStart'], Schema.Finite), ...Struct.Record(['onStatus', 'outputModule', 'remove'], HostObject.Callable), render: Schema.Boolean });
+const RenderQueueItem = HostObject({ ...Templated, ...Struct.Record(['skipFrames', 'status', 'timeSpanDuration', 'timeSpanStart'], Schema.Finite), ...Struct.Record(['outputModule', 'remove'], HostObject.Callable), render: Schema.Boolean });
 const RenderQueue = HostObject({ ...Struct.Record(['item', 'queueInAME', 'renderAsync', 'stopRendering'], HostObject.Callable), items: HostObject({ add: HostObject.Callable }), numItems: Schema.Int, rendering: Schema.Boolean, lastError: Schema.String });
 const RenderModule = HostObject({ app: HostObject({ project: HostObject({ renderQueue: RenderQueue }) }), RQItemStatus: HostObject(Struct.Record(['DONE', 'ERR_STOPPED', 'USER_STOPPED'], Schema.Finite)) });
 const Module = Schema.Struct({ app: Application, CompItem: HostClass, FolderItem: HostClass, FootageItem: HostClass, ToolType: Schema.Record(Schema.String, Schema.Finite) });
@@ -79,7 +79,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
     static readonly render = Effect.fnUntraced(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, { time, resolutionFactor = [1, 1] }: Partial<Pick<typeof Composition.Type, 'time' | 'resolutionFactor'>> = {}) {
         const composition = yield* AfterEffects.resolveComposition(target);
         const refused = ObjectModelError.refused(`saveFrameToPng to ${nativePath}`);
-        yield* preserve(composition, { resolutionFactor });
+        yield* preserveProperties(composition, { resolutionFactor });
         const deferred = yield* Effect.try({ try: (): unknown => composition.saveFrameToPng(time ?? composition.time, nativePath), catch: refused }).pipe(Effect.flatMap((value) => Effect.mapError(decodeDeferred(value), refused)));
         yield* Effect.try({ try: () => deferred.wait(), catch: refused });
     }, Effect.scoped);
@@ -110,7 +110,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
             const queued = yield* call(() => Array.from({ length: renderQueue.numItems }, (_, index) => renderQueue.item(index + 1))).pipe(Effect.flatMap(decodeQueueItems));
             yield* Effect.forEach(
                 queued.filter(({ render }) => render),
-                (other) => preserve(other, { render: false }),
+                (other) => preserveProperties(other, { render: false }),
             );
             const item = yield* Effect.acquireRelease(call(() => renderQueue.items.add(composition)).pipe(Effect.flatMap(decodeQueueItem)), (added) => Effect.orDie(call(() => added.remove())));
             const output = yield* call(() => item.outputModule(1)).pipe(Effect.flatMap(decodeOutputModule));
@@ -120,15 +120,19 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
             ];
             yield* Effect.forEach(templates, ({ owner, kind, name }) => (name === undefined ? Effect.void : lookup(owner.templates, { subject: kind, name, names: (template) => [template] }).pipe(Effect.flatMap((template) => call(() => owner.applyTemplate(template))))));
             yield* call(() => [Object.assign(item, frames), Object.assign(output, { file: nativePath })]);
-            const ended = yield* Deferred.make<void, ObjectModelError>();
             const outcomes: Record.ReadonlyRecord<string, Effect.Effect<void, ObjectModelError>> = { [RQItemStatus.DONE]: Effect.void, [RQItemStatus.ERR_STOPPED]: Effect.failSync(() => refused(renderQueue.lastError)), [RQItemStatus.USER_STOPPED]: Effect.failSync(ObjectModelError.from({ _tag: 'Cancelled' }, subject)) };
-            const render = call(() => {
-                item.onStatus(() => Option.map(Record.get(outcomes, `${item.status}`), (outcome) => Deferred.doneUnsafe(ended, outcome)));
-                return renderQueue.renderAsync(false);
-            });
-            const stopped = Effect.repeat(Effect.yieldNow, { while: () => renderQueue.rendering });
+            const awaitStop = Effect.repeat(Effect.sleep('100 millis'), { while: () => renderQueue.rendering });
+            const awaitEnd = awaitStop.pipe(
+                Effect.map(() => Record.get(outcomes, `${item.status}`)),
+                Effect.repeat({ until: Option.isSome }),
+                Effect.flatMap(Option.getOrElse(() => Effect.void)),
+            );
+            const stop = Effect.orDie(call(() => renderQueue.stopRendering())).pipe(Effect.andThen(awaitStop), Effect.when(Effect.sync(() => renderQueue.rendering)));
             yield* queueInAME === undefined
-                ? Effect.acquireRelease(render, (_, exit) => (Exit.hasInterrupts(exit) && renderQueue.rendering ? Effect.orDie(call(() => renderQueue.stopRendering())) : Effect.void).pipe(Effect.andThen(stopped))).pipe(Effect.andThen(Deferred.await(ended)))
+                ? Effect.acquireRelease(
+                      call(() => renderQueue.renderAsync(false)),
+                      () => stop,
+                  ).pipe(Effect.andThen(awaitEnd))
                 : call(() => renderQueue.queueInAME(queueInAME.start));
         },
         flow(

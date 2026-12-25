@@ -7,7 +7,7 @@ import { vi } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RQItemStatus = { UNQUEUED: 2614, QUEUED: 2615, RENDERING: 2616, USER_STOPPED: 2617, ERR_STOPPED: 2618, DONE: 2619 } as const;
+const RQItemStatus = { NEEDS_OUTPUT: 2613, UNQUEUED: 2614, QUEUED: 2615, RENDERING: 2616, USER_STOPPED: 2617, ERR_STOPPED: 2618, DONE: 2619 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,11 +18,11 @@ class CompItem {
     readonly layers: { readonly 1: { readonly id: number; readonly containingComp: CompItem }; readonly length: 1 };
     readonly time: number;
     readonly frames: { readonly time: number; readonly path: string; readonly resolution: readonly number[] }[] = [];
-    readonly #written: Map<string, ArrayBuffer>;
+    readonly #files: Map<string, ArrayBuffer>;
     resolutionFactor: readonly [number, number];
 
-    constructor(written: Map<string, ArrayBuffer>, id: number, layerId: number, preview: { readonly time: number; readonly resolution: readonly [number, number] }) {
-        this.#written = written;
+    constructor(files: Map<string, ArrayBuffer>, id: number, layerId: number, preview: { readonly time: number; readonly resolution: readonly [number, number] }) {
+        this.#files = files;
         this.id = id;
         this.layers = { 1: { id: layerId, containingComp: this }, length: 1 };
         this.time = preview.time;
@@ -38,7 +38,7 @@ class CompItem {
                 const header = new DataView(new ArrayBuffer(24));
                 header.setUint32(16, this.width / horizontal);
                 header.setUint32(20, this.height / vertical);
-                this.#written.set(path, header.buffer);
+                this.#files.set(path, header.buffer);
                 this.frames.push({ time, path, resolution: [horizontal, vertical] });
             },
         };
@@ -55,13 +55,20 @@ class RenderQueueItem {
     readonly templates = ['Best Settings', 'Draft Settings'];
     readonly comp: CompItem;
     readonly #queue: RenderQueue;
-    readonly #listeners: (() => void)[] = [];
     readonly #module = {
         templates: ['Lossless', 'Alpha Only'],
         template: 'Lossless',
-        file: '',
+        path: '',
+        get file() {
+            return this.path;
+        },
+        set file(file: string) {
+            this.path = file;
+            this.queueItem();
+        },
+        queueItem: () => this.report('QUEUED'),
         applyTemplate(template: string) {
-            Object.assign(this, { template, file: '' });
+            Object.assign(this, { template, path: '' });
             return true;
         },
     };
@@ -69,7 +76,7 @@ class RenderQueueItem {
     timeSpanStart = 0;
     timeSpanDuration = 9;
     skipFrames = 0;
-    status: number = RQItemStatus.QUEUED;
+    status: number = RQItemStatus.NEEDS_OUTPUT;
 
     constructor(queue: RenderQueue, comp: CompItem) {
         this.#queue = queue;
@@ -86,7 +93,7 @@ class RenderQueueItem {
     }
     set render(render: boolean) {
         this.#queue.assertStopped();
-        this.status = render ? RQItemStatus.QUEUED : RQItemStatus.UNQUEUED;
+        this.status = [render ? RQItemStatus.QUEUED : RQItemStatus.UNQUEUED].find(() => this.#module.file !== '') ?? RQItemStatus.NEEDS_OUTPUT;
     }
 
     applyTemplate(template: string) {
@@ -96,63 +103,57 @@ class RenderQueueItem {
     outputModule(index: 1) {
         return { 1: this.#module }[index];
     }
-    onStatus(listener: () => void) {
-        this.#listeners.push(listener);
-    }
     report(status: keyof typeof RQItemStatus) {
         this.status = RQItemStatus[status];
-        this.#listeners.forEach((listener) => {
-            listener();
-        });
     }
     remove() {
         this.#queue.assertStopped();
-        this.#queue.held.splice(this.#queue.held.indexOf(this), 1);
+        this.#queue.queuedItems.splice(this.#queue.queuedItems.indexOf(this), 1);
         return true;
     }
 }
 
 class RenderQueue {
-    readonly held: RenderQueueItem[] = [];
+    readonly queuedItems: RenderQueueItem[] = [];
     readonly films: RenderQueueItem['film'][] = [];
     readonly sent: { readonly start: boolean; readonly films: readonly RenderQueueItem['film'][] }[] = [];
     readonly items = {
         add: (comp: CompItem) => {
             const item = new RenderQueueItem(this, comp);
-            this.held.push(item);
+            this.queuedItems.push(item);
             return item;
         },
     };
-    readonly #written: Map<string, ArrayBuffer>;
+    readonly #files: Map<string, ArrayBuffer>;
     readonly #defer: (work: () => void) => unknown;
     end: keyof typeof RQItemStatus = 'DONE';
     lastError = '';
     rendering = false;
 
-    constructor(written: Map<string, ArrayBuffer>, defer: (work: () => void) => unknown) {
-        this.#written = written;
+    constructor(files: Map<string, ArrayBuffer>, defer: (work: () => void) => unknown) {
+        this.#files = files;
         this.#defer = defer;
     }
 
     get numItems() {
-        return this.held.length;
+        return this.queuedItems.length;
     }
     get statuses() {
-        return this.held.map(Struct.get('status'));
+        return this.queuedItems.map(Struct.get('status'));
     }
 
     assertStopped() {
         return Option.liftPredicate(this, ({ rendering }) => !rendering).pipe(Option.getOrThrowWith(() => new Error('Can not change the render queue while it renders')));
     }
     item(index: number) {
-        return this.held[index - 1];
+        return this.queuedItems[index - 1];
     }
     queueInAME(start: boolean) {
-        this.sent.push({ start, films: this.held.filter(Struct.get('render')).map(Struct.get('film')) });
+        this.sent.push({ start, films: this.queuedItems.filter(Struct.get('render')).map(Struct.get('film')) });
         return true;
     }
     renderAsync() {
-        const queued = this.held.filter(Struct.get('render'));
+        const queued = this.queuedItems.filter(Struct.get('render'));
         this.rendering = queued.length > 0;
         queued.forEach((item) => {
             item.report('RENDERING');
@@ -167,11 +168,11 @@ class RenderQueue {
         return true;
     }
     #report(end: RenderQueue['end']) {
-        const rendered = this.held.filter(({ status }) => status === RQItemStatus.RENDERING);
+        const rendered = this.queuedItems.filter(({ status }) => status === RQItemStatus.RENDERING);
         const films = end === 'DONE' ? rendered.map(Struct.get('film')) : [];
         this.films.push(...films);
         films.forEach(({ file }) => {
-            this.#written.set(file, new ArrayBuffer(0));
+            this.#files.set(file, new ArrayBuffer(0));
         });
         rendered.forEach((item) => {
             item.report(end);
@@ -184,14 +185,14 @@ class RenderQueue {
 
 class FakeAfterEffects extends Context.Service<FakeAfterEffects>()('@rasm/test-aftereffects/fake-after-effects/FakeAfterEffects', {
     make: Effect.map(FiberSet.makeRuntime(), (run) => {
-        const written = new Map<string, ArrayBuffer>();
-        const comp = new CompItem(written, 17, 25, { time: 7.5, resolution: [2, 4] });
-        const other = new CompItem(written, 31, 49, { time: 13.25, resolution: [3, 5] });
+        const files = new Map<string, ArrayBuffer>();
+        const comp = new CompItem(files, 17, 25, { time: 7.5, resolution: [2, 4] });
+        const other = new CompItem(files, 31, 49, { time: 13.25, resolution: [3, 5] });
         const folder = new FolderItem();
         const footage = new FootageItem();
-        const renderQueue = new RenderQueue(written, (work) => run(Effect.andThen(Effect.yieldNow, Effect.sync(work))));
+        const renderQueue = new RenderQueue(files, (work) => run(Effect.andThen(Effect.yieldNow, Effect.sync(work))));
         renderQueue.items.add(comp).report('DONE');
-        renderQueue.items.add(comp);
+        renderQueue.items.add(comp).outputModule(1).file = '/plugin-temp/earlier.mov';
         const app = {
             project: { items: { 1: comp, 2: other, 3: folder, 4: footage, length: 4 }, itemByID: (id: number) => [comp, other, folder, footage].find((item) => item.id === id), layerByID: (id: number) => [comp.layers[1], other.layers[1]].find((entry) => entry.id === id), renderQueue, toolType: 7 },
             beginSuppressDialogs: vi.fn<() => void>(),
@@ -199,20 +200,15 @@ class FakeAfterEffects extends Context.Service<FakeAfterEffects>()('@rasm/test-a
             beginUndoGroup: vi.fn<(label: string) => void>(),
             endUndoGroup: vi.fn<() => void>(),
         };
-        const entry = (nativePath: string) => ({ nativePath, isFile: true, read: () => Promise.resolve(written.get(nativePath)), delete: () => Promise.resolve(0) });
-        const temporary = {
-            nativePath: '/plugin-temp',
-            createFile: (name: string) => Promise.resolve(entry(`/plugin-temp/${name}`)),
-            getEntries: () => Effect.runPromise(Effect.as(Effect.yieldNow, [...written.keys()].map(entry))),
-            getEntry: (name: string) => (written.has(`/plugin-temp/${name}`) ? Promise.resolve(entry(`/plugin-temp/${name}`)) : Promise.reject(new Error(`Could not find an entry of '${name}'`))),
-        };
-        const uxp = { storage: { formats: { binary: 'binary' }, localFileSystem: { getTemporaryFolder: () => Promise.resolve(temporary) } } };
+        const entry = (nativePath: string) => ({ nativePath, isFile: true, read: () => Promise.resolve(files.get(nativePath)), delete: () => Promise.resolve(0) });
+        const temporary = { nativePath: '/plugin-temp', createFile: (name: string) => Promise.resolve(entry(`/plugin-temp/${name}`)), getEntry: (name: string) => (files.has(`/plugin-temp/${name}`) ? Promise.resolve(entry(`/plugin-temp/${name}`)) : Promise.reject(new Error(`Could not find an entry of '${name}'`))) };
+        const uxp = { storage: { formats: { binary: 'binary' }, localFileSystem: { getTemporaryFolder: () => Effect.runPromise(Effect.as(Effect.yieldNow, temporary)) } } };
         vi.stubGlobal('require', fakeRequire({ uxp, aftereffects: { app, CompItem, FolderItem, FootageItem, RQItemStatus, ToolType: { Tool_Pen: 7, Tool_Arrow: 13 } } }));
         return { app, comp, other, folder, footage, renderQueue };
     }),
 }) {
     static readonly layer: Layer.Layer<AfterEffects | FakeAfterEffects, Layer.Error<typeof AfterEffects.layer>> = AfterEffects.layer.pipe(Layer.provideMerge(Layer.merge(Layer.effect(this, this.make), fakeUxpHost)));
-    static readonly suite = layer(this.layer, { buildPerTest: true });
+    static readonly suite = layer(this.layer, { buildPerTest: true, excludeTestServices: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
