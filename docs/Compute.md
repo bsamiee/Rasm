@@ -95,7 +95,9 @@ Callers count as an agent or a terminal by a terminal on a standard stream or by
 - Commands run in a workspace on their calling machine only where a row of their definition names the host, on Linux alone
 - Workspaces take the sync as a sandbox does and run the rows naming the host, and a row that states nothing never runs on a machine
 - Commands take a workspace ahead of a sandbox where their past runs ended no later there, and at once where no sandbox is ready
-- Workspace commands run under a grant of threads their kernel enforces, sized by their past peak, so none fills its machine
+- Workspace commands run under a thread grant their kernel enforces, which starts at their past peak and grows to free threads while held back
+- Workspace commands see their workspace at their caller's checkout root, in a user namespace where another owner's files read as nobody's
+- Workspaces are deleted with their folder by the rule that deletes a sandbox
 - Commands wait for a sandbox while a task of their machine waits for a CPU, or where under one thread is free
 - Steps failing in a workspace send their command to a sandbox, and that machine serves the definition again once the row's text changes
 - Workspace commands get their calling shell's variables in place of a Boat environment, so a secret reaches one through that shell
@@ -147,7 +149,7 @@ T3 Code runs the worktree scripts of Forge's policy:
 - `dev-setup` typed there is a linked name and runs in the checkout's sandbox
 - Creation on a Mac runs `dev-setup` in the background, its real program there, which prepares dependency folders
 - Commands of agents, scripts and SSH sessions wait for the shell their files state, and a prompt enters the held one at once
-- `boatparty release` runs once a worktree's last thread finishes, and leaves its sandbox running for the next checkout
+- `boatparty release` runs once a worktree's last thread finishes, and its sandbox then stays as a spare or is deleted
 
 ## [03]-[RUNS]
 
@@ -199,17 +201,17 @@ Files cross by Git's rules:
 
 [LIFETIME]:
 - Each checkout keeps one sandbox of its project and returns to it, so installed dependencies and build outputs stay between commands
-- Released sandboxes and sandboxes of deleted worktrees pass to the next checkout that asks
+- Sandboxes get no stop time, and a helper deletes one once no command, start or unreleased checkout holds it and the spares are full
 - Commands create no sandbox: one detached helper per project starts each as a command needs it, keeps spares ready and builds its base
 - Spares follow the steps, key files and base of the default branch
 - Commands take the free sandbox their checkout used last, then the one holding most of its steps, then one no checkout used
 - Sandboxes another checkout takes return each build folder to its base's state, as build state of one checkout fills a disk for the next
 - Sandboxes with no free disk, a refused pack or a failed step leave the free ones, and one with a stalled restore or failing steps is replaced
 - Boat bounds an account by its sandboxes at once and its starts per minute, hour and day, and names the time its next start frees
-- Helpers ask for no start while Boat refuses them, and a command then takes an idle sandbox of another checkout or waits for one
+- Helpers ask for no start and delete no sandbox while Boat refuses starts, and a command then takes another checkout's idle sandbox or waits
 - Boat draws machines of differing speed under one size, so commands take a spare below `min_thread_mib_per_second` last
 - Sandboxes run with snapshots off, as Boat's first save on each new machine sends its whole disk while a first command compiles
-- Stopped sandboxes are gone with their build outputs, and a checkout's next command takes a spare or a new sandbox from its base
+- Deleted sandboxes take their build outputs with them, and a checkout's next command takes a spare or a new sandbox from its base
 
 [DEFINITION]: `devSandbox.definition` holds the keys of `boatparty.toml` a repository alone knows, each need under the key matching how it changes.
 
@@ -430,6 +432,7 @@ Forge panels read each measure for every machine from one source:
 |  [08]   | Mac target fails through `run-on`   | Status 125 against its target's own status | Mac gave no result, or its session refused it   |
 |  [09]   | Switch fails at its secrets         | 1Password's requests against each limit    | Requests of its day used up by switches         |
 |  [10]   | Split call no faster than its whole | Split's wall time against its parts' time  | Uneven parts, or one part on a slow machine     |
+|  [11]   | Workspace program refuses a file    | Owner of that file                         | User namespace that maps its own user alone     |
 
 - Causes in a step or variable are fixed in its row's owner: a toolchain's shell part, Forge's builder or `devSandbox.definition`
 - Causes in placement, sandbox supply or records are fixed in the engine, then reach machines through its Forge pin and each switch
