@@ -357,15 +357,17 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
     const sourceDir = join(workspaceRoot, tree);
     const hostSystemName = type().replace(/^Windows_NT$/v, 'Windows');
     const baseMacros = (fileDir: string): Record.ReadonlyRecord<string, string> => ({ sourceDir, sourceParentDir: dirname(sourceDir), sourceDirName: basename(sourceDir), fileDir, hostSystemName, pathListSep: delimiter, dollar: '$' });
-    const expandMacros = (text: string, macros: Record.ReadonlyRecord<string, string>, environment: Record.ReadonlyRecord<string, string | null> = {}, seen: ReadonlySet<string> = new Set()): string =>
-        text.replaceAll(MACRO, (macro, ns: string | undefined, key: string) =>
-            Match.value(ns).pipe(
-                Match.when('penv', () => variables[key] ?? ''),
-                Match.when('env', () => (seen.has(key) ? '' : Record.get(environment, key).pipe(Option.match({ onNone: () => variables[key] ?? '', onSome: (v) => (v === null ? '' : expandMacros(v, macros, environment, new Set(seen).add(key))) })))),
-                Match.when(undefined, () => macros[key] ?? macro),
-                Match.orElse(() => macro),
-            ),
-        );
+    const expandMacros = (text: string, macros: Record.ReadonlyRecord<string, string>, environment: Record.ReadonlyRecord<string, string | null> = {}, seen: ReadonlySet<string> = new Set()): string => {
+        const sources: Record.ReadonlyRecord<string, (key: string) => string | undefined> = {
+            '': (key) => macros[key],
+            penv: (key) => variables[key] ?? '',
+            env: (key) => {
+                const own = seen.has(key) ? null : environment[key];
+                return own === undefined ? (variables[key] ?? '') : expandMacros(own ?? '', macros, environment, new Set(seen).add(key));
+            },
+        };
+        return text.replaceAll(MACRO, (macro, namespace: string | undefined, key: string) => sources[namespace ?? '']?.(key) ?? macro);
+    };
     const follow = (file: string, stack: ReadonlySet<string> = new Set()): Effect.Effect<readonly (readonly [string, typeof Presets.Type])[], PlatformError.PlatformError | NxError, FileSystem.FileSystem> =>
         stack.has(file)
             ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Cyclic include among presets files', findings: [file, ...stack] }, file))
@@ -511,10 +513,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         declared: kinds.configure,
         value,
         outputs: (name: string) => Array.dedupe(['ARCHIVE', 'LIBRARY', 'RUNTIME'].flatMap((kind) => Array.fromNullishOr(value(name, `CMAKE_${kind}_OUTPUT_DIRECTORY`)))).map((at) => NxWorkspace.relativize(workspaceRoot, resolve(binaryDir(name), at))),
-        compileJobs: (name: string) =>
-            decodePools(value(name, 'CMAKE_JOB_POOLS') ?? '').pipe(
-                Effect.mapBoth({ onSuccess: (pools) => pools[value(name, 'CMAKE_JOB_POOL_COMPILE') ?? ''], onFailure: NxError.undecodable(`CMAKE_JOB_POOLS of configure preset ${name}`) }),
-            ),
+        compileJobs: (name: string) => decodePools(value(name, 'CMAKE_JOB_POOLS') ?? '').pipe(Effect.mapBoth({ onSuccess: (pools) => pools[value(name, 'CMAKE_JOB_POOL_COMPILE') ?? ''], onFailure: NxError.undecodable(`CMAKE_JOB_POOLS of configure preset ${name}`) })),
         ports,
         configuration: ([, preset = '']: readonly string[]) => valueOf('build', preset, 'configuration'),
         tidy: (name: string) =>

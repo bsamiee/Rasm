@@ -94,18 +94,22 @@ class UvWorkspace {
         const selected = targets.length > 0 ? targets : NxWorkspace.Platform.literals.map((platform): Target => ({ platform }));
         const interpreter = python === undefined ? undefined : minor(python);
         const minorOf = (tag: string) => globalThis.Number(CPYTHON_MINOR.exec(tag)?.groups?.['minor']);
+        const isLoadable = ({ pythons, abis }: { readonly pythons: readonly string[]; readonly abis: readonly string[] }): boolean => {
+            const isStable = abis.includes('abi3') && pythons.some((tag) => minorOf(tag) <= (interpreter ?? 0));
+            return abis.includes('none') ? pythons.some((tag) => /^(?:cp|py)3/v.test(tag)) : interpreter === undefined || isStable || abis.some((abi) => minorOf(abi) === interpreter);
+        };
         const wheels = Record.map(this.resolution, (entry) =>
-            entry.wheels.flatMap(({ filename }) => {
-                const [pythons = [], abis = [], systems = []] = Array.map(
+            entry.wheels
+                .map(({ filename }) =>
                     filename
                         .replace(/\.whl$/v, '')
                         .split('-')
-                        .slice(-3),
-                    (tags) => tags.split('.'),
-                );
-                const loads = abis.includes('none') ? pythons.some((tag) => /^(?:cp|py)3/v.test(tag)) : interpreter === undefined || abis.some((abi) => (abi === 'abi3' ? pythons.some((tag) => minorOf(tag) <= interpreter) : minorOf(abi) === interpreter));
-                return loads ? systems.filter((tag) => !UNSUPPORTED_TAG.test(tag)) : [];
-            }),
+                        .slice(-3)
+                        .map((tags) => tags.split('.')),
+                )
+                .map(([pythons = [], abis = [], systems = []]) => ({ pythons, abis, systems }))
+                .filter(isLoadable)
+                .flatMap(({ systems }) => systems.filter((tag) => !UNSUPPORTED_TAG.test(tag))),
         );
         const pending = (this.stale === undefined ? selected : [])
             .map(({ platform, arch }) => {
