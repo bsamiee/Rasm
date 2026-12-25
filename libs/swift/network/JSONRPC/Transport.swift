@@ -61,28 +61,35 @@ internal import System
                     output: output.relinquish().rawValue, channelInitializer: NIOAsyncChannel<ByteBuffer, ByteBuffer>.wrapping)
                 return (input.relinquish(), channel)
             }
-            let run = try await JSONRPCError.catching {
-                try await channel.executeThenClose { _, output in
-                    try await Subprocess.run(configuration, input: .fileDescriptor(input, closeAfterSpawningProcess: true), output: .sequence, error: .sequence) { execution in
-                        async let diagnostics = execution.standardError.map(ByteBuffer.init).decode(using: FrameDecoder(.lines, limit: limit, splitsAtLimit: true)).reduce("") { said, line in
-                            let line = String(buffer: line)
-                            report(line)
-                            return String("\(said)\(line)\n".suffix(limit))
+            var leader: ProcessIdentifier?
+            do throws(JSONRPCError) {
+                let run = try await JSONRPCError.catching {
+                    try await channel.executeThenClose { _, output in
+                        try await Subprocess.run(configuration, input: .fileDescriptor(input, closeAfterSpawningProcess: true), output: .sequence, error: .sequence) { execution in
+                            leader = execution.processIdentifier
+                            async let diagnostics = execution.standardError.map(ByteBuffer.init).decode(using: FrameDecoder(.lines, limit: limit, splitsAtLimit: true)).reduce("") { said, line in
+                                let line = String(buffer: line)
+                                report(line)
+                                return String("\(said)\(line)\n".suffix(limit))
+                            }
+                            let peer = Peer(messages: wire.messages(in: execution.standardOutput.map(ByteBuffer.init)), processIdentifier: execution.processIdentifier)
+                            let outcome = await Result { () async throws(JSONRPCError) in try await wire.exchange(peer, write: { message in try await channel.write(wire.framing.framed(message)) }, body) }
+                            output.finish()
+                            await execution.teardown(using: ending)
+                            return (outcome, try await diagnostics)
                         }
-                        let peer = Peer(messages: wire.messages(in: execution.standardOutput.map(ByteBuffer.init)), processIdentifier: execution.processIdentifier)
-                        let outcome = await Result { () async throws(JSONRPCError) in try await wire.exchange(peer, write: { message in try await channel.write(wire.framing.framed(message)) }, body) }
-                        output.finish()
-                        await execution.teardown(using: ending)
-                        return (outcome, try await diagnostics)
                     }
                 }
-            }
-            let ((outcome, diagnostics), status) = (run.closureResult, run.terminationStatus)
-            switch outcome {
-            case .failure(let failure) where !failure.isDisconnection: throw failure
-            case .failure where !status.isSuccess, .success where !status.isSuccess: throw .exited(status, standardError: diagnostics)
-            case .success(let value): return value
-            case .failure(let failure): throw failure
+                let ((outcome, diagnostics), status) = (run.closureResult, run.terminationStatus)
+                switch outcome {
+                case .failure(let failure) where !failure.isDisconnection: throw failure
+                case .failure where !status.isSuccess, .success where !status.isSuccess: throw .exited(status, standardError: diagnostics)
+                case .success(let value): return value
+                case .failure(let failure): throw failure
+                }
+            } catch {
+                _ = leader.map { leader in Darwin.killpg(leader.value, SIGKILL) }
+                throw error
             }
         }
     }

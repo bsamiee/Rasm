@@ -2,7 +2,9 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CustomDump
+internal import Darwin
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import JSONRPC
 internal import NIOCore
@@ -135,10 +137,32 @@ private struct Host: Sendable {
         let child = Transport.process(Configuration(executable: .path("/bin/sh"), arguments: ["-c", script]), errorLimit: limit) { line in reported.withLock { sizes in sizes.append(line.count) } }
         let connection = Connection(to: child, options: .init(timeout: .seconds(20)))
         async let running = Result { () async throws(JSONRPCError) in try await connection.run() }
-        expectNoDifference(try await connection.request("sum" as RemoteMethod<[Int], Int>), 7)
+        let sum = try await connection.request("sum" as RemoteMethod<[Int], Int>)
+        expectNoDifference(sum, 7)
         connection.close()
         try await running.get()
         expectNoDifference(reported.withLock { sizes in [sizes.reduce(0) { sum, size in sum + size }, sizes.max()] }, [size, limit])
+    }
+
+    @Test func endsWhatItsChildStartedThoughThatIgnoresTheRequest() async throws {
+        let path = try TemporaryFolder.current.path.appending("held")
+        _ = try fileCall { unsafe path.withPlatformString { path in unsafe mkfifo(path, S_IRUSR | S_IWUSR) } }
+        let reader = OwnedFileDescriptor(try FileDescriptor.open(path, .readOnly, options: [.nonBlocking, .closeOnExec]))
+        let script = #"exec 3> "$0"; trap '' TERM; sleep 5 & trap - TERM; exec 3>&-; echo ready >&2; while :; do sleep 0.1; done"#
+        var options = PlatformOptions()
+        options.createSession = true
+        options.teardownSequence = [.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: .seconds(5))]
+        let started = Deferred<Void, Never>()
+        let child = Transport.process(
+            Configuration(executable: .path("/bin/sh"), arguments: ["-c", script, path.string], platformOptions: options), exitGrace: .milliseconds(20), standardError: { _ in started.resolve() })
+        let connection = Connection(to: child)
+        async let running = Result { () async throws(JSONRPCError) in try await connection.run() }
+        _ = await started.outcome()
+        connection.close()
+        _ = await running
+        var holders = pollfd(fd: reader.descriptor.rawValue, events: 0, revents: 0)
+        let ended = unsafe poll(&holders, 1, 2_000)
+        expectNoDifference(ended, 1)
     }
 
     @Test func aListenerThatFallsBehindEndsAloneAtItsLimit() async throws {
@@ -196,7 +220,8 @@ private struct Host: Sendable {
                 try await (1...4).async.forEach { id in try await client.call(id, "text", #"{"size":\#(1 << 22)}"#) }
                 _ = await Array(host.performed.prefix(4))
                 blocked.resolve()
-                expectNoDifference(await host.dropped.first { _ in true }?.reason, JSONRPCError.timedOut(timeout).reason)
+                let dropped = await host.dropped.first { _ in true }?.reason
+                expectNoDifference(dropped, JSONRPCError.timedOut(timeout).reason)
             }
         }
     }
@@ -219,7 +244,8 @@ private struct Host: Sendable {
         }
         let running = Task { try await server.run() }
         (0..<3).forEach { _ in transport.input.yield(Data(#"{"jsonrpc":"2.0","method":"hold"}"#.utf8)) }
-        expectNoDifference(await drops.first { _ in true }?.reason, JSONRPCError.atCapacity.reason)
+        let dropped = await drops.first { _ in true }?.reason
+        expectNoDifference(dropped, JSONRPCError.atCapacity.reason)
         running.cancel()
         try await running.value
     }
@@ -255,7 +281,8 @@ private struct Host: Sendable {
         _ = await taken.first { _ in true }
         connection.close()
         closed.resolve()
-        expectNoDifference(await running.value.failure?.reason, nil)
+        let ending = await running.value.failure?.reason
+        expectNoDifference(ending, nil)
         expectNoDifference(written.load(ordering: .relaxed), isRead ? 1 : 0)
     }
 }
