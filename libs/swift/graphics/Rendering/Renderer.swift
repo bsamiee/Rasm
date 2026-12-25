@@ -421,15 +421,15 @@ public final class Renderer: Sendable {
     }
 
     private static func encode(_ passes: [PreparedPass], into graph: inout PassGraph, label: String?, measured: Bool) throws(RenderingError) {
-        switch measured && !passes.isEmpty {
-        case true:
+        switch (measured, passes.isEmpty) {
+        case (true, false):
             let measurements = try graph.measurePasses(labels: passes.map(\.label))
             graph.writeTimestamp(counterHeap: measurements.heap, index: 0)
             _ = try passes.enumerated().map { index, pass throws(RenderingError) in
                 try pass.encode(into: &graph)
                 graph.writeTimestamp(counterHeap: measurements.heap, index: index + 1)
             }
-        case false: try encodePrepared(passes, into: &graph, label: label)
+        case (false, _), (true, true): try encodePrepared(passes, into: &graph, label: label)
         }
     }
 

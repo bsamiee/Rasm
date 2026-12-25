@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import AppKit
+internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Color
 internal import Concurrency
@@ -196,7 +197,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         let displays = Set(shown.navigation.keys).union(next.navigation.keys).filter { display in isRestyled || next.navigation[display] != shown.navigation[display] }
         let tint = isRestyled || isTinted ? await accent(activeDisplay) : nil
         var navigationTints: [UUID: PerceptualColor] = [:]
-        for navigation in displays.compactMap({ display in next.navigation[display] }) { navigationTints[navigation.display.uuid] = await accent(navigation.display) }
+        await displays.compactMap { display in next.navigation[display] }.async.forEach { navigation in navigationTints[navigation.display.uuid] = await accent(navigation.display) }
         switch turn {
         case request: ()
         default: return

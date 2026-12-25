@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Concurrency
 internal import Testing
 
@@ -53,9 +54,9 @@ private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
         let (source, continuation) = AsyncStream<Int>.makeStream()
         var received: [Int] = []
         var iterator = source.coalesced(by: { _ in Int?.none }, limit: 1).makeAsyncIterator()
-        for value in 0..<3 {
+        await (0..<3).async.forEach { value in
             continuation.yield(value)
-            await iterator.next(isolation: nil).map { value in received.append(value) }
+            received += [await iterator.next(isolation: nil)].compactMap(\.self)
         }
         #expect(received == [0, 1, 2])
     }
@@ -80,8 +81,7 @@ private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
         let (source, continuation) = AsyncThrowingStream<Change, any Error>.makeStream()
         continuation.yield(Change(key: 1, value: 0))
         continuation.finish(throwing: Lost())
-        var received: [Result<Change, any Error>] = []
-        for await result in source.coalesced(by: \.key, limit: 8).results() { received.append(result) }
+        let received = await Array(source.coalesced(by: \.key, limit: 8).results())
         #expect(received.count == 2)
         #expect(try received.first?.get() == Change(key: 1, value: 0))
         #expect(throws: Lost.self) { try received.last?.get() }

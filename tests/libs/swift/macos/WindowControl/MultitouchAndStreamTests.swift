@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
@@ -138,7 +139,7 @@ struct MultitouchAndStreamTests {
         var probe = GestureProbe(double, events: events)
         try recognizer.start()
         var recognized: [TrackpadGestureEvent?] = []
-        for (index, frame) in frames.enumerated() {
+        await frames.enumerated().async.forEach { index, frame in
             recognized.append(await probe.send(MultitouchFrame(deviceID: 1, contacts: frame.contacts, timestamp: .milliseconds(1_000 + 50 * index), cursorDistanceFromWindowTop: frame.fromTop)))
         }
         withExtendedLifetime(recognizer) {}

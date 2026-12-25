@@ -22,11 +22,11 @@ struct SocketClaim: ~Copyable, Sendable {
             OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: .workingDirectory, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite))
         ) { code in .socket(url, code) }
         switch try JSONRPCError.catching(lock.descriptor.tryLock(.exclusive), as: { code in .socket(url, code) }) {
-        case true:
-            self.url = url
-            self.lock = lock
+        case true: ()
         case false: throw .socket(url, .addressInUse)
         }
+        self.url = url
+        self.lock = lock
     }
 
     func restrictToOwner() throws(JSONRPCError) {

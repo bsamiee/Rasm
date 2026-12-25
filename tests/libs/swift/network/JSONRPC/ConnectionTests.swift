@@ -268,7 +268,7 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
             #expect(connection.isClosed)
             return pending + [await Result { () async throws(JSONRPCError) in try await connection.request(.sum) }]
         }
-        expectNoDifference(answers.filter { answer in answer[case: \.failure]?.is(\.closed) != true }.count, 0)
+        expectNoDifference(answers.count { answer in answer[case: \.failure]?.is(\.closed) != true }, 0)
     }
 
     @Test func aRequestMadeBeforeTheConnectionRunsWaitsForIt() async throws {

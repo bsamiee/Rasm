@@ -154,11 +154,11 @@ struct ZoneLayoutEditorView: View {
                 case .delete, .deleteForward: model.removal(of: zone)
                 default: DisplayDirection.allCases.first { direction in direction.editorKey == press.key }.flatMap { direction in model.moving(zone, toward: direction, by: distance) }
                 }
-            switch press.modifiers.isDisjoint(with: [.command, .control, .option]) ? edit : nil {
-            case let edit? where model.offers(edit):
+            switch (press.modifiers.isDisjoint(with: [.command, .control, .option]), edit) {
+            case (true, let edit?) where model.offers(edit):
                 apply(edit)
                 return .handled
-            case .some, nil: return .ignored
+            default: return .ignored
             }
         }
         let accessible = keyed.accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : []).accessibilityAction(.default) { apply(toggle) }.accessibilityActions { actions(edits) }

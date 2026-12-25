@@ -206,9 +206,9 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
                 let outcome = await Result { () async throws(Failure) in try await action(started) }
                 settle(outcome, for: started, onCompletion: onCompletion)
             }
-            switch progress === started {
-            case true: task = next
-            case false: next.cancel()
+            switch progress {
+            case let current? where current === started: task = next
+            case .some, nil: next.cancel()
             }
             return true
         }

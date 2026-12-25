@@ -276,7 +276,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [SYSTEM]
 
-    (library("Concurrency", "libs/swift/system/Concurrency", ["MemberwiseInit", "OrderedCollections"]), ["Clocks", "MemberwiseInit"]),
+    (library("Concurrency", "libs/swift/system/Concurrency", ["MemberwiseInit", "OrderedCollections"]), ["AsyncAlgorithms", "Clocks", "MemberwiseInit"]),
     (
         library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit"]),
         ["Concurrency", "Encoding", "CasePathsCore", "Clocks"]

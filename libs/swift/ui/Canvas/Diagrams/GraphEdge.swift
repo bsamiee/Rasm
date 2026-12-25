@@ -565,9 +565,10 @@ public enum GraphEdgeRouter: Sendable {
         let source = (xs.partitioningIndex { $0 >= start.x }, ys.partitioningIndex { $0 >= start.y })
         let target = (xs.partitioningIndex { $0 >= end.x }, ys.partitioningIndex { $0 >= end.y })
         switch xs.indices.contains(source.0) && ys.indices.contains(source.1) && xs.indices.contains(target.0) && ys.indices.contains(target.1) {
-        case true: return try runOrthogonalSearch(xs: xs, ys: ys, start: source, goal: target, obstacles: nearby, bendPenalty: bendPenalty, steps: steps).get()
+        case true: ()
         case false: throw .noFeasiblePath
         }
+        return try runOrthogonalSearch(xs: xs, ys: ys, start: source, goal: target, obstacles: nearby, bendPenalty: bendPenalty, steps: steps).get()
     }
 
     private static func runOrthogonalSearch(

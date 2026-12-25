@@ -181,9 +181,9 @@ private struct Host: Sendable {
         }
         let connection = Connection(to: peer, options: .init(timeout: timeout, maxConcurrentCalls: limit, clock: HeldClock.passing([callLimit])))
         async let running = Result { () async throws(JSONRPCError) in try await connection.run() }
-        for _ in 0..<16 { _ = await Result { () async throws(JSONRPCError) in try await connection.request("sum" as RemoteMethod<[Int], Int>, within: callLimit) } }
+        await (0..<16).async.forEach { _ in _ = await Result { () async throws(JSONRPCError) in try await connection.request("sum" as RemoteMethod<[Int], Int>, within: callLimit) } }
         released.resolve()
-        for _ in 0..<64 { try await connection.notify("next" as RemoteMethod<[Int], Never>) }
+        try await (0..<64).async.forEach { _ in try await connection.notify("next" as RemoteMethod<[Int], Never>) }
         connection.close()
         try await running.get()
         #expect(interrupts.load(ordering: .relaxed) <= limit + 2)
@@ -193,7 +193,7 @@ private struct Host: Sendable {
         let blocked = Deferred<Void, Never>()
         try await Host.serving(clock: HeldClock { _ in _ = await blocked.outcome() }) { host, url in
             try await Client.connected(to: url) { client in
-                for id in 1...4 { try await client.call(id, "text", #"{"size":\#(1 << 22)}"#) }
+                try await (1...4).async.forEach { id in try await client.call(id, "text", #"{"size":\#(1 << 22)}"#) }
                 _ = await Array(host.performed.prefix(4))
                 blocked.resolve()
                 expectNoDifference(await host.dropped.first { _ in true }?.reason, JSONRPCError.timedOut(timeout).reason)
@@ -233,14 +233,14 @@ private struct Host: Sendable {
                 take.yield()
                 _ = await closed.outcome()
                 switch isRead {
-                case true:
-                    for _ in 0..<1_000 {
-                        await Task.yield()
-                        try Task.checkCancellation()
-                    }
-                    written.add(1, ordering: .relaxed)
+                case true: ()
                 case false: try await Task.waitForCancellation()
                 }
+                try await (0..<1_000).async.forEach { _ in
+                    await Task.yield()
+                    try Task.checkCancellation()
+                }
+                written.add(1, ordering: .relaxed)
             },
             options: .init(
                 timeout: timeout,

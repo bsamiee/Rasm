@@ -58,9 +58,9 @@ extension ApplicationSession {
         mutating func record(_ answers: [(visit: Visit, reading: Reading)], unanswered count: Int, asked: ContinuousClock.Instant, parent: @escaping (Node) -> Node.ID?) {
             let surfaces = prefersNewSurfaces ? answers.filter(\.reading.isNewSurface) : []
             unanswered += count
-            switch surfaces.isEmpty {
-            case true: answers.forEach { answer in absorb(answer.reading, asked: asked) }
-            case false:
+            switch surfaces.count {
+            case 0: answers.forEach { answer in absorb(answer.reading, asked: asked) }
+            default:
                 restart(at: surfaces.map(\.visit), parent: parent)
                 surfaces.forEach { surface in absorb(surface.reading, asked: asked) }
             }
