@@ -15,6 +15,11 @@ Atelier adds Adobe behavior to the shared tools:
 - `inspect` joins UXP interface descriptions and Adobe toolbars to the Accessibility tree
 - Tools of linked plug-ins and Adobe's own MCP servers appear beside the shared tools
 
+Each Adobe application states itself once for both programs that use it:
+- `<Application>.layer` (`./application`) is the application inside its plug-in, over the contract `UxpApplication` (`@rasm/uxp/application`)
+- `<Application>Product` (`./product.node`) is the application from outside, stated with `satisfies AdobeProduct` (`@rasm/adobe-installation/product`)
+- `UxpLink.layer` (`@rasm/uxp/link`) connects a plug-in to Atelier, and `protocols` adds what its server can ask beyond scripts, renders and events
+
 ## [02]-[RUNTIME]
 
 Each product runs as a Node process and a Swift process:
@@ -100,7 +105,8 @@ Dialogs in an attached application other than the target name `applications open
 `act` sends a step to the selected application and returns the evidence it received:
 - Select an Accessibility action when available. For canvas input, pass the `image` ID returned by `view` as `space`. Use `in` to select a window
 - `act`, `view` rectangles, and `inspect` point queries share the same pixel transform. Set `space: "screen"` for absolute screen points
-- Image points fail with `StaleImage` once their window moves, resizes, or closes, and an omitted `space` takes the last image of the whole window, else the newest rectangle of it
+- Image points fail with `StaleImage` once their window moves, resizes, or closes
+- Omitted `space` takes the last image of the whole window, else the newest rectangle of it
 - `inspect` with `at: [x, y]` reports role, attributes, and actions of the Accessibility hit, and `act` takes its session reference
 - Set `through: "window"` to exclude temporary window promotion. Set `from: "focused"` to request it when the target needs local focus
 - Background focus, chrome buttons, `Cmd+<key>`, and Chromium `contenteditable` route through `InputRoute.withActivation` or keyboard entry
@@ -146,7 +152,9 @@ Events pass from a running instance to each interested handle:
 Changes go to the behavior's owner, and behavior both products share stays in `libs/`:
 - Reads, inputs, and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
-- Which events become notices -> `notices.ts` in `libs/typescript/ai/automation-tools`, and when notices reach an agent -> `libs/typescript/ai/mcp/run-tool-call.ts`
+- Which events become notices -> `notices.ts` in `libs/typescript/ai/automation-tools`
+- When notices reach an agent -> `libs/typescript/ai/mcp/run-tool-call.ts`
 - New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `rpcs.ts`, and the tool, in one commit
 - Failure reasons pair a case in `AutomationError.swift` with a `SEVERITY` row of the same name in `errors.ts` and a next call in `tools.ts`
-- Adobe-only behavior -> `products/apps/adobe/atelier/server`
+- Adobe behavior every application shares -> `products/apps/adobe/atelier/server`
+- Behavior of one Adobe application -> `<Application>` or `<Application>Product` in `libs/typescript/adobe/applications`
