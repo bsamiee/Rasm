@@ -133,9 +133,7 @@ class SubsetPlan extends Owned {
     #mapping(map: number): Map<number, number> {
         return Memory.words(this.wasm, 3, (pointer, view) => {
             view().setInt32(0, -1, true);
-            return new Map(
-                Array.unfold(undefined, () => Option.liftPredicate([view().getUint32(4, true), view().getUint32(8, true)] as const, () => this.wasm.hb_map_next(map, pointer, pointer + 4, pointer + 8) !== 0).pipe(Option.map(() => [[view().getUint32(4, true), view().getUint32(8, true)] as const, undefined]))),
-            );
+            return new Map(Array.unfold(undefined, () => (this.wasm.hb_map_next(map, pointer, pointer + 4, pointer + 8) === 0 ? Option.none() : Option.some([[view().getUint32(4, true), view().getUint32(8, true)] as const, undefined]))));
         });
     }
 }

@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, readJsonFile, workspaceRoot } from '@nx/devkit';
 import { type BrowserContext, type CDPSession, type ConsoleMessage, chromium, expect, type Page, test, type WebError, type Worker } from '@playwright/test';
-import { Array, Cause, Deferred, Effect, Formatter, Function, Option, Predicate, Record, Result, Schema, UndefinedOr } from 'effect';
+import { Array, Cause, Deferred, Effect, Formatter, Function, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -228,20 +228,19 @@ class ChromeExtension {
                 Effect.gen(function* () {
                     const { name } = yield* Effect.flatMap(Effect.fromNullishOr(configFile), (file) => decodeNamed(readJsonFile(join(dirname(file), 'package.json'))));
                     const graph = readCachedProjectGraph();
-                    const nodes = Array.filterMap(graph.dependencies[name] ?? [], ({ target }) => Result.fromOption(Option.fromNullishOr(graph.nodes[target]), Function.constVoid));
+                    const nodes = Array.getSomes(Array.map(graph.dependencies[name] ?? [], ({ target }) => Option.fromNullishOr(graph.nodes[target])));
                     const outputs = nodes.flatMap((node) =>
                         Record.keys(Record.filter(node.data.targets ?? {}, (target) => target.outputs !== undefined)).flatMap((target) => getOutputsForTargetAndConfiguration({ project: node.name, target }, {}, node).map((at) => ({ folder: join(workspaceRoot, at), root: join(workspaceRoot, node.data.root) }))),
                     );
-                    const builds = Array.filterMap(
-                        Array.dedupeWith(outputs, (one, other) => one.folder === other.folder),
-                        (output) =>
-                            Result.fromOption(
+                    const builds = Array.getSomes(
+                        Array.map(
+                            Array.dedupeWith(outputs, (one, other) => one.folder === other.folder),
+                            (output) =>
                                 Option.liftPredicate(join(output.folder, 'manifest.json'), existsSync).pipe(
                                     Option.flatMap((file) => decodeUnpacked(readFileSync(file, 'utf-8'))),
                                     Option.map((manifest) => ({ ...output, manifest })),
                                 ),
-                                Function.constVoid,
-                            ),
+                        ),
                     );
                     const built = yield* (builds.length === 1 ? Array.head(builds) : Option.none()).pipe(Effect.fromOption(() => new Cause.UnknownError(builds, `${name} reads ${builds.length} unpacked Manifest V3 extensions from the outputs its dependencies declare, and a suite loads exactly one`)));
                     yield* Effect.promise(() => use(built));

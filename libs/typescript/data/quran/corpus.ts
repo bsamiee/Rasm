@@ -1,7 +1,7 @@
 import { AYAH_MARK, ayahMark, type MarkKind, Mushaf } from '@quran.ws/text';
 import { Digits } from '@rasm/format/digits';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, Equivalence, Function, Number, Option, Order, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Equivalence, Number, Option, Order, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Csv } from 'effect/encoding';
 import { ayahsInPart, formatSurahAyah, generatePartBlocks, getListsOfRiwaya, isValidSurah, isValidSurahAyah, partNames, type RiwayaName, type SurahAyah, surahNamesAr, surahNamesEn } from 'quran-meta';
@@ -191,7 +191,7 @@ const counted = Effect.fnUntraced(function* (corpus: Corpus, { part, number, ...
         catch: () => SearchError.of({ subject: `${part} in ${data.meta.riwayaName}`, query: Option.some(String(number)), candidates: (part === 'hizb' ? Array.range(1, data.meta.numHizbs) : (generatePartBlocks(part, data) ?? []).map((_, index) => index + 1)).map(String) }),
     });
     const { minimum, maximum } = yield* spanned(`ayah in ${part} ${number}`, bounds, Array.range(1, references.length));
-    return yield* Effect.validate(references.slice(minimum - 1, maximum), (reference) => corpus.ayah(reference)).pipe(Effect.mapError((missing) => SearchError.of({ subject: 'ayah text', query: Option.some(Array.filterMap(missing, ({ query }) => Result.fromOption(query, Function.constVoid)).join(', ')) })));
+    return yield* Effect.validate(references.slice(minimum - 1, maximum), (reference) => corpus.ayah(reference)).pipe(Effect.mapError((missing) => SearchError.of({ subject: 'ayah text', query: Option.some(Array.getSomes(Array.map(missing, ({ query }) => query)).join(', ')) })));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

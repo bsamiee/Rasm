@@ -31,7 +31,7 @@ const snapshot = (listed: readonly (typeof Application.Type)[], kept: readonly (
 };
 const backgroundOnly = ({ activationPolicy }: Installation) => activationPolicy === 'prohibited';
 const claimant = (installations: readonly Pick<Installation, 'claim'>[]) => {
-    const claims = Array.filterMap(installations, ({ claim }) => Result.fromOption(claim, Function.constVoid)).flatMap((entry) => entry.prefixes.map((prefix) => [prefix, entry] as const));
+    const claims = Array.getSomes(Array.map(installations, ({ claim }) => claim)).flatMap((entry) => entry.prefixes.map((prefix) => [prefix, entry] as const));
     return (identifier: Installation['identifier']) =>
         Option.map(
             Array.findFirst(claims, ([prefix]) => identifier.startsWith(prefix)),

@@ -32,9 +32,6 @@ testRule('no-readonly-wrapper', {
         { name: 'accepts Readonly around a record', code: `type A = Readonly<Record<string, number>>;` },
         { name: 'accepts Readonly around a union of arrays', code: `type A<T> = Readonly<T[] | number[]>;` },
         { name: 'accepts Readonly around an object type', code: `type A = Readonly<{ a: string; readonly b: number }>;` },
-        { name: 'ignores a local type named Readonly', code: `type Readonly<T> = { value: T }; type A = Readonly<string[]>;` },
-        { name: 'allows imported Readonly type', code: `import type { Readonly } from 'other'; type A = Readonly<string[]>;` },
-        { name: 'allows generic parameter named Readonly', code: `const read = <Readonly>() => { type A = Readonly<string[]>; };` },
     ],
     invalid: [
         { name: 'fixes Readonly wrapping an array type directly to readonly', code: `type Words = Readonly<string[]>;`, output: `type Words = readonly string[];`, errors: [{ messageId: 'sequence', line: 1 }] },

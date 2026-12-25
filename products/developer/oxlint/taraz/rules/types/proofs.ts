@@ -43,7 +43,8 @@ const receiver = (sourceCode: SourceCode, node: ESTree.Node | undefined, seen: r
     const key = pattern?.type === 'ObjectPattern' ? Nodes.key(pattern.properties.find((property) => property.type === 'Property' && property.value === definition?.name)) : undefined;
     const array = batch?.type === 'ArrayExpression' && index >= 0 && batch.elements.slice(0, index).every((entry) => entry?.type !== 'SpreadElement') ? batch.elements[index] : undefined;
     const record = batch?.type === 'ObjectExpression' && key !== undefined ? Scopes.property(sourceCode, batch, key) : undefined;
-    const unwrapped = (origin?.type === 'CallExpression' && origin.callee.type === 'MemberExpression' && Nodes.key(origin.callee) === 'withoutTransforms' ? origin.callee.object : undefined) ?? (origin?.type === 'MemberExpression' && Nodes.key(origin) === 'safe' ? origin.object : undefined);
+    const member = origin?.type === 'CallExpression' ? origin.callee : origin;
+    const unwrapped = member?.type === 'MemberExpression' && Nodes.key(member) === (member === origin ? 'safe' : 'withoutTransforms') ? member.object : undefined;
     return (
         origin !== undefined &&
         !seen.includes(origin) &&

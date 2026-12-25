@@ -25,9 +25,9 @@ const bindings = (scope: Scope): readonly Variable[] => [
     ...scope.variables.filter(
         ({ defs, identifiers }) =>
             identifiers.length > 0 &&
-            defs.every(({ node, name, type }) => {
-                const value = (node.type === 'VariableDeclarator' && node.id === name ? node.init : undefined) ?? (name.parent.type === 'AssignmentPattern' && name.parent.left === name ? name.parent.right : undefined);
-                const init = value === undefined ? undefined : Nodes.unwrap(value);
+            defs.every(({ name, type }) => {
+                const value = Nodes.match(name.parent, { VariableDeclarator: ({ id, init }) => (id === name ? init : undefined), AssignmentPattern: ({ left, right }) => (left === name ? right : undefined) });
+                const init = value === null || value === undefined ? undefined : Nodes.unwrap(value);
                 return type !== 'FunctionName' && type !== 'ClassName' && !Nodes.isCallable(init) && !Nodes.isClass(init);
             }),
     ),

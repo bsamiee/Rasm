@@ -2,6 +2,18 @@ import { testRule } from '#/test-rule';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+testRule('no-coalesced-branch', {
+    valid: [
+        { name: 'accepts one branch whose value can itself be absent', code: `const url = (isCurrent ? release.sourceUrl : undefined) ?? fallback;` },
+        { name: 'accepts optional values mapped before a fallback', code: `const tag = (code === undefined ? undefined : byCode.get(code)) ?? (status === undefined ? undefined : byStatus.get(status)) ?? 'unknown';` },
+        { name: 'accepts a choice between two present values', code: `const label = (isOpen ? open : shut) ?? (isWide ? wide : narrow);` },
+    ],
+    invalid: [
+        { name: 'reports a choice by kind written as coalesced ternaries', code: `const size = (node.type === 'file' ? node.bytes : undefined) ?? (node.type === 'folder' ? node.count : undefined);`, errors: [{ messageId: 'joined', line: 1 }] },
+        { name: 'reports a chain once at its whole expression', code: `const name = (isA ? a : undefined) ?? (isB ? null : b) ?? (isC ? c : undefined) ?? d;`, errors: [{ messageId: 'joined', line: 1 }] },
+    ],
+});
+
 testRule('no-empty-object-spread', {
     valid: [
         { name: 'allows logical AND conditional spread', code: `const out = { ...(ready && { value }) };` },
@@ -10,6 +22,7 @@ testRule('no-empty-object-spread', {
     ],
     invalid: [
         { name: 'reports empty fallback object without autofix for non-boolean tests', code: `const out = { ...(ready ? { value } : {}) };`, errors: [{ messageId: 'empty', line: 1 }] },
+        { name: 'reports an empty consequent under another test without a fix', code: `const out = { ...(isEmpty(x) ? {} : { x }) };`, errors: [{ messageId: 'empty', line: 1 }] },
         { name: 'fixes empty consequent by negating a boolean comparison', code: `const out = { ...(x === undefined ? {} : { x }) };`, output: `const out = { ...(x !== undefined && { x }) };`, errors: [{ messageId: 'empty', line: 1 }] },
     ],
 });
@@ -50,6 +63,7 @@ testRule('no-lifted-condition', {
             output: `import { Option } from 'effect';\nexport const select = (option, ready) => ready ? option : Option.none();`,
             errors: [{ messageId: 'ignored', line: 2 }],
         },
+        { name: 'reports a predicate of Option.liftPredicate that tests something else', code: `import { Option } from 'effect';\nconst step = (path) => Option.liftPredicate([path, parent(path)], () => path !== root);`, errors: [{ messageId: 'ignored', line: 2 }] },
         { name: 'reports Option.filter with constFalse without autofix', code: `import { constFalse, Option } from 'effect';\nOption.filter(value, constFalse);`, errors: [{ messageId: 'ignored', line: 2 }] },
     ],
 });

@@ -146,7 +146,7 @@ class InterfaceIndex extends Data.Class<{
         const subject = Option.getOrElse(Option.firstSomeOf([wanted.token, wanted.path]), () => Option.liftPredicate(wanted, (each) => each.live).pipe(Option.match({ onNone: () => wanted.element._tag, onSome: ({ element }) => `${element.ref}` })));
         const alike = (tokens: readonly string[]) => Result.fail(SearchError.of({ reason: { _tag: 'Ambiguous' }, subject: `item reaching ${subject}`, candidates: tokens }));
         return Match.value({ doubled: Array.findFirst(links, (found) => found.length > 1), reached: root.live || menu(root), shown: Option.match(sits, { onNone: Array.empty<Container>, onSome: ({ locator }) => show(read, locator) }), sits }).pipe(
-            Match.when({ doubled: Option.isSome }, ({ doubled }) => alike(Array.filterMap(doubled.value, ({ token, path }) => Result.fromOption(Option.firstSomeOf([token, path]), Function.constVoid)))),
+            Match.when({ doubled: Option.isSome }, ({ doubled }) => alike(Array.getSomes(Array.map(doubled.value, ({ token, path }) => Option.firstSomeOf([token, path]))))),
             Match.when({ reached: true }, () => Result.succeed(Array.filter(Array.window(chain, 2), ([, next]) => !menu(next)).map(Array.headNonEmpty))),
             Match.when({ shown: (held: readonly Container[]) => held.length > 1 }, ({ shown }) => alike(shown.map(({ kind, title, ref }) => caption(kind, label(title), Option.some(ref))))),
             Match.when({ shown: (held: readonly Container[]) => held.some(({ truncated }) => truncated) }, () => Result.succeed([])),

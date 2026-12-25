@@ -53,8 +53,8 @@ const exports = Rule.family(import.meta.url, {
                 const entry = own !== undefined && create !== undefined && create !== key ? fieldOf(own.body, create, true) : undefined;
                 const createMethod = entry?.type === 'MethodDefinition' && entry.kind === 'method' && !entry.value.async && !entry.value.generator && Exports.isPublic(entry) ? entry.value : undefined;
                 const annotation = createMethod?.returnType?.typeAnnotation;
-                const result = annotation === undefined ? Nodes.returned(createMethod) : undefined;
-                const instance = (annotation?.type === 'TSTypeReference' ? annotation.typeName : undefined) ?? (result?.type === 'NewExpression' ? result.callee : undefined);
+                const result = annotation ?? Nodes.returned(createMethod);
+                const instance = Nodes.match<ESTree.Node>(result, { TSTypeReference: ({ typeName }) => typeName, NewExpression: ({ callee: constructor }) => constructor });
                 const target = own !== undefined && field !== undefined && instance !== undefined && Scopes.definition(Scopes.resolve(sourceCode, instance))?.node === own ? own : undefined;
                 const member = target === undefined || field === undefined ? undefined : fieldOf(target.body, field, false);
                 const shape = target?.superTypeArguments?.params[0];
@@ -114,8 +114,15 @@ const exports = Rule.family(import.meta.url, {
                     const namespace = definition?.node.type === 'ImportNamespaceSpecifier';
                     const isProjection = projected !== undefined && !ownsSetter && ((isImported && (namespace || key === projected)) || isExportedOwner || hasPublicReceiver || (field !== undefined && field !== null));
                     const isNamespace = key === undefined || (held.type === 'Identifier' && namespace);
-                    const messageId = (isNamespace ? 'namespace' : undefined) ?? (isProjection ? 'forwarded' : undefined) ?? (held.type === 'Identifier' && isImported ? 'imported' : undefined) ?? (canInline || (node.type === 'PropertyDefinition' && node.static && isCallable && sameName) ? 'local' : undefined);
-                    return messageId === undefined ? [] : [{ node, messageId, data: { key: key ?? '', value: sourceCode.getText(value) }, to: canInline ? Edits.inline(sourceCode, declarator, value) : undefined }];
+                    const found = (
+                        [
+                            ['namespace', isNamespace],
+                            ['forwarded', isProjection],
+                            ['imported', held.type === 'Identifier' && isImported],
+                            ['local', canInline || (node.type === 'PropertyDefinition' && node.static && isCallable && sameName)],
+                        ] as const
+                    ).find(([, holds]) => holds);
+                    return found === undefined ? [] : [{ node, messageId: found[0], data: { key: key ?? '', value: sourceCode.getText(value) }, to: canInline ? Edits.inline(sourceCode, declarator, value) : undefined }];
                 }),
         },
     },

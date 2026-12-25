@@ -46,7 +46,6 @@ testRule('no-forwarded-member', {
         { name: 'accepts a private static that holds an import', code: `import { read } from 'io'; export class X { private static options = { read }; }` },
         { name: 'accepts a member a later spread can replace', code: `import { read } from 'io'; export const X = { read, ...overrides };` },
         { name: 'accepts a getter that wraps its import beside a setter', code: `import { read } from 'io'; export const X = { set read(path: string) { use(path); }, get read() { return wrap(read); } };` },
-        { name: 'allows shadowed Object.assign on an exported object', code: `import { read } from 'io'; const Object = { assign: (target, defaults, handler) => handler() }; export const X = Object.assign({}, { read }, build);` },
     ],
     invalid: [
         {

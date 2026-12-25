@@ -6,7 +6,7 @@ import { METRIC_V8JS_GC_DURATION } from '@opentelemetry/semantic-conventions/inc
 import { Operation } from '@rasm/metrics/operation';
 import { RuntimeMetrics } from '@rasm/metrics/runtime.node';
 import { Series } from '@rasm/metrics/series';
-import { Array, Effect, Layer, Metric, Number, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
+import { Array, Effect, Layer, Match, Metric, Number, Predicate, Record, Schedule, Schema, Struct } from 'effect';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
 
@@ -15,10 +15,13 @@ import { vi } from 'vitest';
 const collected = Effect.map(Metric.snapshot, (entries) =>
     Record.map(
         Array.groupBy(
-            Array.filterMap(entries, (entry) => {
-                const value = (entry.type === 'Counter' ? entry.state.count : undefined) ?? (entry.type === 'Gauge' ? entry.state.value : undefined);
-                return value === undefined ? Result.failVoid : Result.succeed({ id: entry.id, attributes: Record.remove(entry.attributes ?? {}, 'unit'), value });
-            }),
+            entries.flatMap((entry) =>
+                Match.value(entry).pipe(
+                    Match.discriminators('type')({ Counter: ({ state }) => [state.count], Gauge: ({ state }) => [state.value] }),
+                    Match.orElse(() => []),
+                    Array.map((value) => ({ id: entry.id, attributes: Record.remove(entry.attributes ?? {}, 'unit'), value })),
+                ),
+            ),
             Struct.get('id'),
         ),
         Array.map(Struct.omit(['id'])),

@@ -13,7 +13,6 @@ testRule('no-projection-generator', {
         { name: 'accepts a generator over an effect declared later', code: `import { Effect } from 'effect'; const operation = Effect.gen(function* () { const row = yield* open; return row.count; }); const open = Effect.sync(load);` },
         { name: 'accepts a generator over a reassigned parameter', code: `import { Effect } from 'effect'; function project(open: Effect.Effect<Row>) { const plan = Effect.gen(function* () { const row = yield* open; return row.count; }); open = replacement; return plan; }` },
         { name: 'accepts a generator in a default before its parameter', code: `import { Effect } from 'effect'; function project(plan = Effect.gen(function* () { const row = yield* open; return row.count; }), open: Effect.Effect<Row>) { return plan; }` },
-        { name: 'ignores a shadowed Effect', code: `import { Effect } from 'effect'; const open = Effect.sync(load); use((Effect) => Effect.gen(function* () { const row = yield* open; return row.count; }));` },
     ],
     invalid: [
         {

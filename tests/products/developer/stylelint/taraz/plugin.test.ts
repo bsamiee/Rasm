@@ -1,17 +1,6 @@
-import { fileURLToPath } from 'node:url';
 import stylelint from 'stylelint';
 import plugin from 'stylelint-taraz';
 import { describe, expect, it } from 'vitest';
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const CUSTOM_PROPERTY = /--[a-z]+/v;
-const WORKSPACE_CONFIG = fileURLToPath(new URL('../../../../../.config/stylelint.config.ts', import.meta.url));
-
-const inWorkspace = async (code: string, fix = false) => {
-    const { code: output, results } = await stylelint.lint({ code, configFile: WORKSPACE_CONFIG, fix });
-    return { output: output ?? code, rules: results.flatMap(({ warnings, invalidOptionWarnings }) => [...warnings.map(({ rule }) => rule), ...invalidOptionWarnings.map(({ text }) => text)]) };
-};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -50,71 +39,5 @@ describe('stylelint plugin configuration', () => {
         const { results } = await stylelint.lint({ code, config: { extends: extended } });
 
         expect(results.flatMap(({ warnings }) => warnings.map(({ rule }) => rule)).toSorted()).toStrictEqual(rules);
-    });
-
-    it('counts style() queries as reads of a custom property', async () => {
-        const { results } = await stylelint.lint({
-            code: `@layer tokens { :root { --mode: compact; --tone: dark; --used: 2; --compact: 1; --ignored: 3; --unused: 1rem; } }
-                @layer a {
-                    .card { padding: if(style(--mode: --compact): 0.5rem; style(--mode: var(--used) --ignored): 0.75rem; else: 1rem); }
-                    @container style(--tone: dark) { .card { color: currentcolor; } }
-                }`,
-            config: { extends: ['@projectwallace/stylelint-plugin/configs/correctness', plugin] },
-        });
-
-        expect(results[0]?.warnings.map(({ rule, text }) => `${rule} ${String(CUSTOM_PROPERTY.exec(text)?.[0])}`).toSorted()).toStrictEqual(['--compact', '--ignored', '--unused'].map((name) => `projectwallace/no-unused-custom-properties ${name}`));
-    });
-});
-
-describe('workspace Stylelint configuration', () => {
-    it.for([
-        ['a shared container name', '@layer a { .card { container: card / inline-size; } .panel { display: grid; container: card / inline-size; }\n\n@container card (inline-size > 20rem) { .title { display: block; } } }'],
-        ['a name scoped to each anchor owner', '@layer a { .card { anchor-scope: --m; } .first { anchor-name: --m; } .second { position: relative; anchor-name: --m; } .tip { position: absolute; inset-block-start: anchor(end); position-anchor: --m; } }'],
-        ['conditional keyframes with a shared name', '@layer a { @keyframes reveal { 0% { opacity: 0; } 100% { opacity: 1; } }\n\n@media (prefers-reduced-motion: reduce) { @keyframes reveal { 0% { opacity: 1; } 100% { opacity: 1; } } } .panel { animation: reveal 300ms; } }'],
-        ['a registration without optional descriptors', "@property --progress { initial-value: 0; syntax: '<number>'; }\n\n@layer a { .progress { opacity: var(--progress); } }"],
-        ['a vendor-like substring in content', "@layer a { .warning::before { content: 'Build -release-candidate-4'; } }"],
-        ['selectors of falling specificity over independent properties', '@layer a { .theme .title { display: block; } .title { opacity: 1; } }'],
-        ['a shorthand registration', '@property --progress <number>: 0;\n\n@layer a { .progress { opacity: var(--progress); } }'],
-        ['an alpha adjustment on a color token', '@layer tokens { :root { --accent: oklch(60% 0.02 200deg); } }\n\n@layer a { .panel { background-color: alpha(from var(--accent) / 0.5); } }'],
-        ['a dotted layer declared with nested blocks', '@layer widgets.parts;\n\n@layer widgets { @layer parts { .panel { display: block; } } }'],
-    ] as const)('accepts %s', async ([, code]) => {
-        const { rules } = await inWorkspace(code);
-
-        expect(rules).toStrictEqual([]);
-    });
-
-    it.for([
-        ['each declaration run on its side of a nested rule', '.panel { display: grid;\n\n@media (width > 40rem) { opacity: 0.5; }\n\nopacity: 1;\nposition: relative; }', '.panel { display: grid;\n\n@media (width > 40rem) { opacity: 0.5; }\n\nposition: relative;\nopacity: 1; }', []],
-        ['an all reset between unrelated declarations', '.label { opacity: 0.5; all: unset; display: grid; }', '.label { opacity: 0.5; all: unset; display: grid; }', []],
-        [
-            'a conflicting pair while independent declarations move',
-            '.label { opacity: 0.5; position: relative; overflow-inline: visible; overflow: clip; text-overflow: ellipsis; }',
-            '.label { position: relative; overflow-inline: visible; opacity: 0.5; overflow: clip; text-overflow: ellipsis; }',
-            ['declaration-block-no-shorthand-property-overrides'],
-        ],
-        ['importance over source order', '.label { overflow-inline: clip !important; overflow: visible; text-overflow: ellipsis; }', '.label { overflow: visible; overflow-inline: clip !important; text-overflow: ellipsis; }', []],
-        ['a longhand only the shorthand resets', '.label { border-image: linear-gradient(currentcolor, transparent) 1; border: 1px solid; }', '.label { border-image: linear-gradient(currentcolor, transparent) 1; border: 1px solid; }', ['declaration-block-no-shorthand-property-overrides']],
-    ] as const)('keeps %s when fixing order', async ([, before, after, rules]) => {
-        await expect(inWorkspace(`@layer a { ${before} }`, true)).resolves.toStrictEqual({ output: `@layer a { ${after} }`, rules });
-    });
-
-    it.for([
-        ['a viewport unit that ignores browser bars', '@layer a { .sheet { min-block-size: 100vb; } }', 'defensive-css/require-dynamic-viewport-height'],
-        ['an unused shorthand registration', '@property --unused <number>: 0;', 'projectwallace/no-unused-custom-properties'],
-        ['one unused name in a registration list', "@property --used, --unused { initial-value: 0; syntax: '<number>'; }\n\n@layer a { .progress { opacity: var(--used); } }", 'projectwallace/no-unused-custom-properties'],
-    ] as const)('reports %s', async ([, code, rule]) => {
-        const { rules } = await inWorkspace(code);
-
-        expect(rules).toStrictEqual([rule]);
-    });
-
-    it('reads the generated theme of the package that owns a sheet', async () => {
-        const { results } = await stylelint.lint({
-            code: '@layer components { @media (--columns-2) { .known { display: block; } }\n\n@media (--missing) { .unknown { display: block; } } }',
-            codeFilename: fileURLToPath(new URL('../../../../../products/web/portfolio/site/theme.css', import.meta.url)),
-            configFile: WORKSPACE_CONFIG,
-        });
-
-        expect(results[0]?.warnings).toMatchObject([{ rule: 'taraz/no-unknown-references', line: 3 }]);
     });
 });

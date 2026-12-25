@@ -15,7 +15,7 @@ import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declaratio
 import { PhotoshopDeclarations } from '@rasm/photoshop/declarations.node';
 import { PremiereProDeclarations } from '@rasm/premierepro/declarations.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Function, Match, Option, Path, Record, Result, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Match, Option, Path, Record, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -94,7 +94,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                     onNone: () => Effect.void,
                     onSome: Effect.fnUntraced(function* (host) {
                         const [diagnostics, { index }, { add }] = yield* Effect.all([Effect.flatMap(compiled[host], (loaded) => loaded.check(program)), resolved[host], ToolCall]);
-                        const named = Array.intersection(Array.dedupe(Array.filterMap(diagnostics, ({ declared }) => Result.fromOption(declared, Function.constVoid))), [...index.classes, ...index.enumerations]);
+                        const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(diagnostics, ({ declared }) => declared))), [...index.classes, ...index.enumerations]);
                         const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
                         const refusal = new Cause.IllegalArgumentError(
                             [`${row.name} declarations refused the body before it ran:`, ...Array.map(diagnostics, (diagnostic) => `${diagnostic.line.pipe(Option.flatMap(line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${diagnostic.text}`)].join('\n'),

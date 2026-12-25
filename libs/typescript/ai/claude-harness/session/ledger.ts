@@ -1,5 +1,5 @@
 import type { Args, Frozen, ToolCallInput, ToolCallResult } from 'claude-code';
-import { Array, Context, Data, DateTime, Effect, Function, HashMap, Match, Option, Ref, Result, Schema, Struct, SubscriptionRef } from 'effect';
+import { Array, Context, Data, DateTime, Effect, HashMap, Match, Option, Ref, Schema, Struct, SubscriptionRef } from 'effect';
 import { Bash } from '#/session/bash';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -52,15 +52,10 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                                               const script = yield* context.read(source);
                                               const invocations = (yield* script.invocations).flatMap(Struct.get('leaves'));
                                               return {
-                                                  programs: Array.filterMap(invocations, (invocation) =>
-                                                      invocation.name.pipe(
-                                                          Option.map((program) => ({ program, path: invocation.path, operands: Array.filterMap(invocation.arguments.operands, ({ word }) => Result.fromOption(word.text, Function.constVoid)), cwd: invocation.cwd })),
-                                                          Result.fromOption(Function.constVoid),
-                                                      ),
-                                                  ),
+                                                  programs: Array.getSomes(Array.map(invocations, (invocation) => invocation.name.pipe(Option.map((program) => ({ program, path: invocation.path, operands: Array.getSomes(Array.map(invocation.arguments.operands, ({ word }) => word.text)), cwd: invocation.cwd }))))),
                                                   changes: invocations.flatMap((invocation) => [
-                                                      ...Array.filterMap(invocation.writes, ({ text }) => Result.fromOption(text, Function.constVoid)).map((written) => ({ path: written, removed: false })),
-                                                      ...Array.filterMap(invocation.arguments.effects.deletes, ({ text }) => Result.fromOption(text, Function.constVoid)).map((deleted) => ({ path: deleted, removed: true })),
+                                                      ...Array.getSomes(Array.map(invocation.writes, ({ text }) => text)).map((written) => ({ path: written, removed: false })),
+                                                      ...Array.getSomes(Array.map(invocation.arguments.effects.deletes, ({ text }) => text)).map((deleted) => ({ path: deleted, removed: true })),
                                                   ]),
                                               };
                                           },

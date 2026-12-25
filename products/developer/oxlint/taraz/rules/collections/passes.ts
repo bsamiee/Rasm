@@ -129,10 +129,12 @@ const passes = Rule.family(import.meta.url, {
                 const direct = key !== undefined && acc?.type === 'Identifier' && source.type === 'MemberExpression' && Nodes.key(source) === key && definition?.name === acc;
                 const unpacked = key !== undefined && acc?.type === 'ObjectPattern' && source.type === 'Identifier' && definition !== undefined && acc.properties.some((held) => held.type === 'Property' && Nodes.key(held) === key && held.value === definition.name);
                 const whole = record === undefined && source.type === 'Identifier' && acc !== undefined && definition?.name === acc;
+                const isNative = whole && reduce?.parent.type === 'CallExpression' && Scopes.native(sourceCode, reduce.parent.callee, REDUCE);
                 const returned = record ?? expanding;
                 const choices = returned === undefined ? [] : alternatives(returned);
                 const retains = choices.every((alternate) => whole && Scopes.resolve(sourceCode, alternate) === variable);
                 return retains &&
+                    !isNative &&
                     (direct || unpacked || whole) &&
                     variable?.references.every((reference) => {
                         const { identifier, init } = reference;
@@ -153,10 +155,11 @@ const passes = Rule.family(import.meta.url, {
         description: 'Report a temporary array or copied sort that can be avoided by a single traversal',
         messages: {
             sorted: 'A copied sort only reads its {{edge}} element. Select the extreme in one pass, keeping the {{edge}} item on ties and preserving the empty result',
-            twoPass: 'Mapping to `Option` and collecting with `Array.getSomes` walks the list twice. Use `Array.filterMap` with a `Result` mapper',
+            unboxed: { fix: 'The `Option` turns into a `Result` only to be dropped. Collect the projection with `Array.getSomes`' },
             resultPass: { fix: 'Use `Array.filterMap` to map and collect successful results in one traversal' },
             extreme: 'Spreading an unbounded iterable into `Math.{{name}}` can exceed the call argument limit. Fold it with the corresponding numeric reducer',
         },
+        templates: [{ messageId: 'unboxed', from: 'Array.filterMap($items, ($item) => Result.fromOption($option, Function.constVoid))', to: 'Array.getSomes(Array.map($items, ($item) => $option))' }],
         check: {
             CallExpression: (node, { sourceCode }) => {
                 const { callee } = node;
@@ -180,17 +183,17 @@ const passes = Rule.family(import.meta.url, {
                 const access = copied && result?.parent?.type === 'MemberExpression' && result.parent.object === result ? result.parent : undefined;
                 const index = access?.computed === true ? Scopes.value(sourceCode, access.property)?.value : undefined;
                 const read = Members.of(sourceCode, flowed ?? next?.callee);
-                const collect = read?.module === 'Array' && (read.name === 'getSomes' || read.name === 'getSuccesses') ? read.name : undefined;
+                const collects = read?.module === 'Array' && read.name === 'getSuccesses';
                 const at = next?.callee === access && Nodes.key(access) === 'at' ? Scopes.value(sourceCode, next?.rest[0])?.value : undefined;
                 const select = read?.module === 'Array' && (!['take', 'takeRight'].includes(read.name) || Scopes.value(sourceCode, next?.rest[0])?.value === 1) ? read.name : undefined;
                 const position = index ?? at;
                 const edge = ENDS.get(typeof position === 'number' || position === '0' ? position : (select ?? ''));
-                const native = callee.type === 'MemberExpression' && ((edge !== undefined && copied) || (collect !== undefined && method === 'map')) && Scopes.array(sourceCode, callee.object);
-                return (
-                    (extreme ? [{ node, messageId: 'extreme', data: { name: method } }] : undefined) ??
-                    (edge !== undefined && (sorted || (copied && native)) ? [{ node, messageId: 'sorted', data: { edge } }] : undefined) ??
-                    (collect !== undefined && (mapped || (method === 'map' && native)) ? [{ node, messageId: collect === 'getSomes' ? 'twoPass' : 'resultPass', to: Edits.rewrite(sourceCode, next?.node, { 'Array.getSuccesses(Array.map($items, $project))': 'Array.filterMap($items, $project)' }) }] : [])
-                );
+                const native = callee.type === 'MemberExpression' && ((edge !== undefined && copied) || (collects && method === 'map')) && Scopes.array(sourceCode, callee.object);
+                return [
+                    extreme ? [{ node, messageId: 'extreme', data: { name: method } }] : [],
+                    edge !== undefined && (sorted || (copied && native)) ? [{ node, messageId: 'sorted', data: { edge } }] : [],
+                    collects && (mapped || (method === 'map' && native)) ? [{ node, messageId: 'resultPass', to: Edits.rewrite(sourceCode, next?.node, { 'Array.getSuccesses(Array.map($items, $project))': 'Array.filterMap($items, $project)' }) }] : [],
+                ];
             },
         },
     },

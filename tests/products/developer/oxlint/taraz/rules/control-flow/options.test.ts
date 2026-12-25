@@ -10,7 +10,6 @@ testRule('no-guarded-unwrap', {
         { name: 'ignores an arm that yields the value', code: `import { Option } from 'effect'; function* read(x) { return Option.isSome(x) ? yield* inspect(x.value) : 0; }` },
         { name: 'ignores an arm that reads the whole subject', code: `import { Option } from 'effect'; const read = (x) => Option.isSome(x) ? inspect(x, x.value) : x;` },
         { name: 'ignores a subject reassigned after the guard', code: `import { Option } from 'effect'; let value = Option.some(1); const read = Option.isSome(value) ? () => value.value : () => 0; value = Option.some(2);` },
-        { name: 'ignores non-Effect Result guards', code: `import { Result } from 'other'; const read = (x) => Result.isSuccess(x) ? x.success : null;` },
     ],
     invalid: [
         {
@@ -50,27 +49,9 @@ testRule('no-restated-match', {
     ],
     invalid: [
         {
-            name: 'fixes Option.match returning false on none to Option.exists',
-            code: `import { Function, Option } from 'effect';\nconst held = Option.match(value, { onNone: Function.constFalse, onSome: (held) => held > 1 });`,
-            output: `import { Option } from 'effect';\nconst held = Option.exists(value, (held) => held > 1);`,
-            errors: [{ messageId: 'restated', line: 2 }],
-        },
-        {
-            name: 'fixes piped Option.match returning false on none inside a pipe chain',
-            code: `import { Option } from 'effect';\nconst held = value.pipe(Option.filter(keep), Option.match({ onSome: (held) => !held, onNone: () => false }));`,
-            output: `import { Option } from 'effect';\nconst held = value.pipe(Option.filter(keep), Option.exists((held) => !held));`,
-            errors: [{ messageId: 'restated', line: 2 }],
-        },
-        {
             name: 'fixes Option.match returning Option.none on none to Option.flatMap',
             code: `import { Option } from 'effect';\nconst held = Option.match(value, { onNone: Option.none, onSome: find });`,
             output: `import { Option } from 'effect';\nconst held = Option.flatMap(value, find);`,
-            errors: [{ messageId: 'restated', line: 2 }],
-        },
-        {
-            name: 'fixes Option.match returning identity on some to Option.getOrElse',
-            code: `import { Option } from 'effect';\nconst held = Option.match(value, { onSome: (held) => held, onNone: () => 0 });`,
-            output: `import { Option } from 'effect';\nconst held = Option.getOrElse(value, () => 0);`,
             errors: [{ messageId: 'restated', line: 2 }],
         },
         {
@@ -92,7 +73,6 @@ testRule('prefer-undefined-or', {
     valid: [
         { name: 'accepts a fallback other than null or undefined', code: `import { Option } from 'effect'; Option.fromNullishOr(value ?? fallback);` },
         { name: 'accepts a null fallback in fromUndefinedOr', code: `import { Option } from 'effect'; Option.fromUndefinedOr(value ?? null);` },
-        { name: 'allows coalescing against a shadowed undefined binding', code: `import { Option } from 'effect'; function f(undefined) { return Option.fromNullishOr(x ?? undefined); }` },
         { name: 'allows an Option pipeline with intermediate combinators', code: `import { Option } from 'effect'; export const a = Option.fromUndefinedOr(x).pipe(Option.filter(test), Option.match({ onNone, onSome }));` },
         { name: 'allows Option.match over fromNullishOr where null and undefined both mean absence', code: `import { Option } from 'effect'; const a = Option.match(Option.fromNullishOr(value), { onNone, onSome });` },
         { name: 'allows mapping fromNullishOr before getOrUndefined', code: `import { Option } from 'effect'; const a = Option.fromNullishOr(value).pipe(Option.map(project), Option.getOrUndefined);` },

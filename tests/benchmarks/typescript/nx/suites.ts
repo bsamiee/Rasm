@@ -98,7 +98,7 @@ const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
     const fs = yield* FileSystem.FileSystem;
     const destination = yield* Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'nx-bench-clone-' }), (folder) => fs.realPath(folder));
     const files = yield* (yield* fs.exists(join(workspace, '.git'))) ? Effect.map(run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: workspace }), ({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)) : fs.glob(['**/*', ...CLONE_EXCLUDES], { root: workspace });
-    const kept = new Set(files.flatMap((file) => Array.unfold(join(workspace, file), (path) => Option.liftPredicate([path, dirname(path)] as const, () => path !== dirname(workspace)))));
+    const kept = new Set(files.flatMap((file) => Array.unfold(join(workspace, file), (path) => (path === dirname(workspace) ? Option.none() : Option.some([path, dirname(path)] as const)))));
     yield* Effect.tryPromise({ try: () => cp(workspace, destination, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, filter: (source) => kept.has(source) }), catch: NxError.from({ _tag: 'Unavailable' }, workspace) });
     yield* Effect.forEach(['.venv', ...Array.dedupe(['.', ...files.map(dirname)]).map((folder) => join(folder, 'node_modules'))], (entry) => Effect.flatMap(fs.exists(join(workspace, entry)), (installed) => (installed ? fs.symlink(join(workspace, entry), join(destination, entry)) : Effect.void)), {
         concurrency: 16,

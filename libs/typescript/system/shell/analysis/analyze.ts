@@ -1,4 +1,4 @@
-import { Array, Chunk, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, MutableRef, Number, Option, Predicate, Record, Ref, Result, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Chunk, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, MutableRef, Number, Option, Predicate, Record, Ref, Stream, String, Struct, UndefinedOr } from 'effect';
 import { BinCmdOperator, CaseOperator, type Command, type Lit, type Node, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
 import { Invocation } from '#/analysis/invocation';
@@ -354,7 +354,7 @@ const nest = Effect.fnUntraced(function* (simple: SimpleCommand, invocation: Inv
     const assignedEnv = simple.assigns.reduce((held, assigned) => held.assign(assigned.name, HashSet.make(assigned.value.binding), true), state);
     const unsetEnv = invocation.arguments
         .collect('unset')
-        .flatMap(({ words }) => Array.filterMap(words, ({ text }) => Result.fromOption(text, Function.constVoid)))
+        .flatMap(({ words }) => Array.getSomes(Array.map(words, ({ text }) => text)))
         .reduce((held, key) => held.bind(key, Binding.Unset()), assignedEnv);
     const environment = invocation.arguments
         .collect('assignment')

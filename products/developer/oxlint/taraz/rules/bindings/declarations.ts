@@ -79,7 +79,7 @@ const canRead = (sourceCode: SourceCode, root: ESTree.IdentifierReference, varia
 };
 
 const unparenthesized = (type: ESTree.TSType): ESTree.TSType => (type.type === 'TSParenthesizedType' ? unparenthesized(type.typeAnnotation) : type);
-const unread = (sourceCode: SourceCode, node: ESTree.Node, kind: 'expression' | 'steps' | 'type' | 'value', isHot = false) => {
+const unread = (sourceCode: SourceCode, node: ESTree.Node, kind: 'expression' | 'type' | 'value', isHot = false) => {
     const [variable] = sourceCode.getDeclaredVariables(node);
     const [read, ...rest] = Scopes.reads(variable);
     const isEligible = variable?.defs.length === 1 && read !== undefined && rest.length === 0 && !Nodes.contains(node, read) && !Exports.has(sourceCode, node) && !Exports.memberValues(sourceCode).has(read);
@@ -96,7 +96,12 @@ const unread = (sourceCode: SourceCode, node: ESTree.Node, kind: 'expression' | 
     return isEligible && isType && !isTable && !isHotPath ? [{ node: variable.identifiers[0] ?? node, messageId: 'singleUse' as const, data: { name: variable.name, kind }, to: kind === 'value' && !isQueried && literal !== undefined ? Edits.inline(sourceCode, literal, read) : undefined }] : [];
 };
 
-const callable = (sourceCode: SourceCode, node: ESTree.Node, held: ESTree.Node | null) => (Nodes.isCallable(held) ? unread(sourceCode, node, Nodes.returned(held) === undefined || held.generator ? 'steps' : 'expression') : []);
+const isDecision = Nodes.is('ArrowFunctionExpression', 'ConditionalExpression', 'FunctionExpression');
+
+const callable = (sourceCode: SourceCode, node: ESTree.Node, held: ESTree.Node | null) => {
+    const body = Nodes.isCallable(held) && !held.generator ? Nodes.returned(held) : undefined;
+    return body === undefined || Nodes.has(sourceCode, body, { matches: isDecision }) ? [] : unread(sourceCode, node, 'expression');
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

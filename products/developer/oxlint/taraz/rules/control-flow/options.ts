@@ -65,15 +65,11 @@ const options = Rule.family(import.meta.url, {
     'no-restated-match': {
         type: 'suggestion',
         description: 'Report a match with an arm that returns its own case unchanged',
-        messages: { restated: { fix: 'One arm returns its case unchanged. `Option.flatMap`, `Option.exists`, or `getOrElse` states the other arm alone' } },
+        messages: { restated: { fix: 'One arm returns its case unchanged. `Option.flatMap` or `Result.getOrElse` states the other arm alone' } },
         templates: [
-            ...['Option.none', '() => Option.none()'].map((none) => ({ from: `Option.match($value, { onNone: ${none}, onSome: $project })`, to: 'Option.flatMap($value, $project)' })),
-            ...['Function.constFalse', '() => false'].map((none) => ({ from: `Option.match($value, { onNone: ${none}, onSome: $project })`, to: 'Option.exists($value, $project)', when: ({ $project }: Captures) => $project !== undefined && Nodes.isBoolean(Nodes.returned($project) ?? $project) })),
-            ...['Function.identity', '($same) => $same'].flatMap((same) => [
-                { from: `Option.match($value, { onNone: $fallback, onSome: ${same} })`, to: 'Option.getOrElse($value, $fallback)' },
-                { from: `Result.match($value, { onFailure: $fallback, onSuccess: ${same} })`, to: 'Result.getOrElse($value, $fallback)' },
-            ]),
-        ].map((row) => ({ messageId: 'restated' as const, ...row })),
+            ...['Option.none', '() => Option.none()'].map((none) => ({ messageId: 'restated' as const, from: `Option.match($value, { onNone: ${none}, onSome: $project })`, to: 'Option.flatMap($value, $project)' })),
+            ...['Function.identity', '($same) => $same'].map((same) => ({ messageId: 'restated' as const, from: `Result.match($value, { onFailure: $fallback, onSuccess: ${same} })`, to: 'Result.getOrElse($value, $fallback)' })),
+        ],
     },
     'prefer-undefined-or': {
         type: 'suggestion',

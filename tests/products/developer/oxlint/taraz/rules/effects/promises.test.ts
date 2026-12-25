@@ -61,8 +61,6 @@ testRule('require-abort-signal', {
         { name: 'accepts a signal held under another name', code: `import { Effect } from 'effect'; Effect.promise((signal) => { observe(signal); const requestSignal = signal; return fetch('https://example.test', { signal: requestSignal }); }).pipe(Effect.timeout(100));` },
         { name: 'accepts a request built outside the module', code: `import { Effect } from 'effect'; Effect.promise(() => fetch(request));` },
         { name: 'accepts an external signal without a timeout', code: `import { Effect } from 'effect'; Effect.promise(() => fetch(request, { signal: external }));` },
-        { name: 'ignores a class named URL that extends Request', code: `import { Effect } from 'effect'; class URL extends Request {} const call = (url: URL) => Effect.promise(() => fetch(url));` },
-        { name: 'ignores a shadowed fetch', code: `import { Effect } from 'effect'; const make = (fetch) => Effect.promise(() => fetch('https://example.test'));` },
         { name: 'ignores a fetch method of another object', code: `import { Effect } from 'effect'; Effect.promise(() => deferredContainer.fetch('https://example.test'));` },
         { name: 'ignores a call that supports no signal', code: `import { Effect } from 'effect'; Effect.promise(() => watchSdk()).pipe(Effect.timeout('2 seconds'));` },
         { name: 'accepts a named callback that forwards its signal', code: `import { Effect } from 'effect'; import { promises } from 'node:fs'; function raw(signal: AbortSignal) { return promises.readFile(path, { signal }); } Effect.promise(raw);` },

@@ -217,7 +217,7 @@ const Act = {
         const ran = runs.flatMap(({ entries, outcomes }) =>
             Array.zipWith(entries, outcomes, (entry, outcome) => ({ ...entry, outcome: Result.map(outcome, (step) => UndefinedOr.match(step.blockedBy, { onUndefined: () => step, onDefined: (blockedBy) => ({ ...step, blockedBy: entries[blockedBy]?.index ?? blockedBy }) })) })),
         );
-        const acted = Array.filterMap(runs, (run) => Result.fromOption(run.acted, Function.constVoid));
+        const acted = Array.getSomes(Array.map(runs, (run) => run.acted));
         const state = Option.match(Array.last(acted), { onNone: () => live.state, onSome: Struct.get('state') });
         const observed = Chunk.toReadonlyArray(yield* Ref.get(seen)).toSorted((left, right) => left.sequence - right.sequence);
         const lifecycle = new Map(observed.flatMap(({ sequence, change }) => (InstanceEvent.fields.change.isAnyOf(['opened', 'closed', 'prompting'])(change) ? [[change.container, { sequence, change }] as const] : [])));

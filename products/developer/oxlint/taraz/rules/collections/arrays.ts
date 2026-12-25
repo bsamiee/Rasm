@@ -69,7 +69,7 @@ const arrays = Rule.family(import.meta.url, {
                 const filter = callee.type === 'MemberExpression' && !callee.optional && !optional && Nodes.key(callee) === 'filter' && Nodes.isCallable(callback) ? callee : undefined;
                 const test = filter === undefined ? undefined : Nodes.returned(callback);
                 const [left, right] = test?.type === 'BinaryExpression' && EQUALITY.has(test.operator) ? [test.left, test.right] : [];
-                const search = (left?.type === 'CallExpression' ? left : undefined) ?? (right?.type === 'CallExpression' ? right : undefined);
+                const search = [left, right].find(Nodes.is('CallExpression'));
                 const position = search === left ? right : left;
                 const method = search?.callee.type === 'MemberExpression' && !search.optional && !search.callee.optional && search.arguments.length === 1 ? search.callee : undefined;
                 const member = Nodes.key(method) ?? '';

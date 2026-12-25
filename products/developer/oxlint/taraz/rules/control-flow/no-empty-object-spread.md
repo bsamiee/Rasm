@@ -20,4 +20,4 @@ const options = { ...(limit !== undefined && { limit }) };
 
 ## [04]-[FIX]
 
-`oxlint --fix` writes `test && fields` when the test is a boolean expression, inverting it when the empty object comes first.
+`oxlint --fix` writes `test && fields` when the test is a boolean expression, and flips an equality when the empty object comes first.

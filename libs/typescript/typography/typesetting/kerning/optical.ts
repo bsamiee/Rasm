@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Filter, Function, MutableHashMap, Option, Order, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Data, Effect, Filter, MutableHashMap, Option, Order, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { DataProvider } from 'icu';
 import type { TypographyError } from '#/errors';
@@ -157,14 +157,9 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
     kernRun(index: number) {
         const { span, style } = Array.getUnsafe(this.runs, index);
         const candidates = this.#candidates.get(index) ?? [];
-        const faced = Array.filterMap(candidates, ({ facing }) => Result.fromOption(facing, Function.constVoid));
+        const faced = Array.getSomes(Array.map(candidates, ({ facing }) => facing));
         return Effect.forEach(faced, (facing) => this.kern(facing, style.size)).pipe(
-            Effect.map((kerned) => ({
-                span,
-                rows: Array.filterMap(kerned, ({ row }) => Result.fromOption(row, Function.constVoid)),
-                across: candidates.length - faced.length + kerned.filter(Struct.get('across')).length,
-                calibrated: Array.filterMap(kerned, ({ calibrated }) => Result.fromOption(calibrated, Function.constVoid)),
-            })),
+            Effect.map((kerned) => ({ span, rows: Array.getSomes(Array.map(kerned, ({ row }) => row)), across: candidates.length - faced.length + kerned.filter(Struct.get('across')).length, calibrated: Array.getSomes(Array.map(kerned, ({ calibrated }) => calibrated)) })),
         );
     }
     calibration({ rule, unit, script }: Chosen) {

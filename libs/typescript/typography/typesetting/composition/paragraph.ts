@@ -1,4 +1,4 @@
-import { Array, Chunk, Data, Effect, Equal, Filter, flow, Function, Match, Number, Option, Order, Predicate, Record, Result, Stream, Struct } from 'effect';
+import { Array, Chunk, Data, Effect, Equal, Filter, Function, Match, Number, Option, Order, Predicate, Record, Stream, Struct, flow } from 'effect';
 import { EastAsianWidth, Script } from 'icu';
 import { type BreakResult, breakParagraph, breakRp, composeProtrusion, defaultBuildOptions, INF_PENALTY, ItemType, latinProtrusion, layoutLines, type LineWidths, lineWidthAt, type ParagraphItems, type ProtrusionCodes, type ProtrusionTable, protrusionCodes, withSums } from 'justif/core';
 import { Justification } from '#/composition/justification';
@@ -126,11 +126,7 @@ class Paragraph extends Data.Class<{
         });
         const styled = Array.filterMap(placed, Filter.tagged('Text'));
         const languages = styled.map(({ span, style: { language } }) => ({ span, language }));
-        const bidi = BidiInfo.of(
-            text,
-            style.direction,
-            Array.filterMap(styled, ({ span, style: { direction } }) => Result.fromOption(direction.pipe(Option.map((overriding) => ({ span, direction: overriding }))), Function.constVoid)),
-        );
+        const bidi = BidiInfo.of(text, style.direction, Array.getSomes(Array.map(styled, ({ span, style: { direction } }) => direction.pipe(Option.map((overriding) => ({ span, direction: overriding }))))));
         const dictionaries = yield* Words.dictionaries(text);
         const words = Words.of(text, languages, dictionaries);
         const rows = yield* Array.match(styled.flatMap(Struct.get('faces')), {

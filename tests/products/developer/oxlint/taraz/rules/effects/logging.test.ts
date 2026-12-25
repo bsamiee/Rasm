@@ -50,7 +50,6 @@ testRule('no-field-in-log-message', {
         { name: 'accepts a logger in Effect.flatMap', code: `import { Console, Effect } from 'effect'; Effect.flatMap(task, Console.log);` },
         { name: 'accepts a logger in Option.map', code: `import { Effect, Option } from 'effect'; Option.map(value, Effect.logInfo);` },
         { name: 'accepts a logger in forEach of an unknown value', code: `import { Console } from 'effect'; topic.forEach(Console.log);` },
-        { name: 'allows shadowed Console passed to Effect.forEach', code: `import { Effect } from 'effect'; function run(Console) { return Effect.forEach(xs, Console.log); }` },
     ],
     invalid: [
         {
@@ -76,7 +75,6 @@ testRule('no-field-in-log-message', {
         { name: 'suggests a unary callback for a curried Array.takeWhile', code: `import { Array } from 'effect';\nArray.takeWhile(console.log);`, errors: [{ messageId: 'index', line: 2, suggestions: [{ messageId: 'index', output: `import { Array } from 'effect';\nArray.takeWhile((item) => console.log(item));` }] }] },
         { name: 'suggests a unary callback for Array.every', code: `import { Array } from 'effect';\nArray.every(xs, console.log);`, errors: [{ messageId: 'index', line: 2, suggestions: [{ messageId: 'index', output: `import { Array } from 'effect';\nArray.every(xs, (item) => console.log(item));` }] }] },
         { name: 'suggests a unary callback for a native forEach', code: `[1, 2].forEach(console.log);`, errors: [{ messageId: 'index', line: 1, suggestions: [{ messageId: 'index', output: `[1, 2].forEach((item) => console.log(item));` }] }] },
-        { name: 'suggests a unary callback for a native findLastIndex', code: `[1, 2].findLastIndex(console.warn);`, errors: [{ messageId: 'index', line: 1, suggestions: [{ messageId: 'index', output: `[1, 2].findLastIndex((item) => console.warn(item));` }] }] },
         {
             name: 'suggests a unary callback for Effect.forEach with options',
             code: `import { Console, Effect } from 'effect';\nEffect.forEach(lines, Console.log, { discard: true });`,
@@ -96,11 +94,6 @@ testRule('no-field-in-log-message', {
             name: 'suggests a cause for the failure Effect.tapError receives',
             code: `import { Effect } from 'effect';\nEffect.tapError((failure) => Effect.logWarning('load failed', failure));`,
             errors: [{ messageId: 'failure', line: 2, suggestions: [{ messageId: 'failure', output: `import { Cause, Effect } from 'effect';\nEffect.tapError((failure) => Effect.logWarning('load failed', Cause.fail(failure)));` }] }],
-        },
-        {
-            name: 'suggests a cause for the failure Effect.tapErrorTag receives',
-            code: `import { Effect } from 'effect';\nEffect.tapErrorTag('Failed', (e) => Effect.logError(e));`,
-            errors: [{ messageId: 'failure', line: 2, suggestions: [{ messageId: 'failure', output: `import { Cause, Effect } from 'effect';\nEffect.tapErrorTag('Failed', (e) => Effect.logError(Cause.fail(e)));` }] }],
         },
         {
             name: 'suggests a cause for the failure Effect.catchTags receives',

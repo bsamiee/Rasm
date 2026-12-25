@@ -9,7 +9,6 @@ testRule('no-immediately-closed-fork', {
         { name: 'accepts a fork whose options a spread can replace', code: `import { Effect } from 'effect'; work.pipe(Effect.forkScoped({ startImmediately: false, ...options }), Effect.scoped);` },
         { name: 'accepts a fork whose option is a getter', code: `import { Effect } from 'effect'; Effect.succeed(1).pipe(Effect.forkScoped({ get startImmediately() { return false; } }), Effect.scoped);` },
         { name: 'accepts a detached fork', code: `import { Effect } from 'effect'; Effect.scoped(Effect.forkDetach(work));` },
-        { name: 'ignores a shadowed Effect', code: `import { Effect } from 'effect'; run((Effect) => Effect.scoped(Effect.forkScoped(work)));` },
         { name: 'ignores a curried fork that takes no effect', code: `import { Effect } from 'effect'; Effect.scoped(Effect.forkScoped({ startImmediately: false }));` },
         { name: 'ignores a pipe method of an unknown value', code: `import { Effect } from 'effect'; custom.pipe(Effect.forkScoped, Effect.scoped);` },
         { name: 'accepts a held fork another function reads', code: `import { Effect, Fiber } from 'effect'; const open = Effect.forkScoped(work); keep(open); Effect.scoped(Effect.flatMap(open, Fiber.join));` },

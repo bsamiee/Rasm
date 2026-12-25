@@ -1,7 +1,7 @@
 import { type ComponentValue, isFunctionNode, isTokenNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenAtKeyword, isTokenCloseParen } from '@csstools/css-tokenizer';
 import type { Lexer } from 'css-tree';
-import { Array, Data, Option } from 'effect';
+import { Array, Data, Option, Predicate } from 'effect';
 import { Value } from '#/ast/value';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -42,14 +42,15 @@ class Template<M extends string> extends Data.Class<{ readonly message: M; reado
         const edge = target[stop] === undefined ? end : Value.span(target[stop]).start;
         const prior = held.get(hole ?? '');
         const isCall = isFunctionNode(head) && isFunctionNode(node) && Value.callee(head) === Value.callee(node) && isTokenCloseParen(node.endToken);
-        const literal = isCall ? Template.#bind(Value.significant(head.value), node.value, node.endToken[2], lexer, held) : Option.liftPredicate(held, () => Template.#isSame(head, node));
+        const literal = isCall ? Template.#bind(Value.significant(head.value), node.value, node.endToken[2], lexer, held) : Option.liftPredicate(node, (found) => Template.#isSame(head, found)).pipe(Option.map(() => held));
         const bound =
             hole === undefined
                 ? literal
-                : Option.liftPredicate(new Map([...held, [hole, prior ?? { nodes, ...(nodes.length === 0 ? { start: edge, end: edge } : Value.span([...nodes])) }]]), () =>
-                      prior === undefined ? hole === 'declaration-value' || (node !== undefined && Value.matches(lexer, hole.replace(ORDINAL, ''), nodes)) : Value.text(prior.nodes) === Value.text(nodes) && !Value.calls(nodes).some(Value.isCall('random')),
+                : Option.liftPredicate(nodes, (filled) => (prior === undefined ? hole === 'declaration-value' || (node !== undefined && Value.matches(lexer, hole.replace(ORDINAL, ''), filled)) : Value.text(prior.nodes) === Value.text(filled) && !Value.calls(filled).some(Value.isCall('random')))).pipe(
+                      Option.map((filled) => new Map([...held, [hole, prior ?? { nodes: filled, ...(filled.length === 0 ? { start: edge, end: edge } : Value.span([...filled])) }]])),
                   );
-        return head === undefined ? Option.liftPredicate(held, () => at === -1) : Option.flatMap(bound, (bindings) => Template.#bind(tail, target.slice(stop), end, lexer, bindings));
+        const ended = Option.map(Option.liftPredicate(node, Predicate.isUndefined), () => held);
+        return head === undefined ? ended : Option.flatMap(bound, (bindings) => Template.#bind(tail, target.slice(stop), end, lexer, bindings));
     }
 
     #match({ source }: Value, node: ComponentValue, lexer: Lexer) {

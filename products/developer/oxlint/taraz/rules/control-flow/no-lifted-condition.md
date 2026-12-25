@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`Effect.when(run, Effect.succeed(ready))` wraps the result in an `Option`. A caller that only runs the effect can choose the effect or `Effect.void` directly. An applied filter can choose once on a stable flag its predicate reads independently of each item. A deferred predicate can read a binding initialized later, and a general iterable can perform work while it is consumed.
+`Effect.when(run, Effect.succeed(ready))` wraps the result in an `Option`. A caller that only runs the effect can choose the effect or `Effect.void` directly. An applied filter can choose once on a stable flag its predicate reads independently of each item. A deferred predicate can read a binding initialized later, and a general iterable can perform work while it is consumed. `liftPredicate` runs its predicate at once, so one that never reads its input is a ternary under any test.
 
 ## [02]-[REFUSED]
 

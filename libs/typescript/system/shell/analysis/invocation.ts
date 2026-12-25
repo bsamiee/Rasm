@@ -1,4 +1,4 @@
-import { Array, Data, Equal, Function, Match, Option, Result } from 'effect';
+import { Array, Data, Equal, Match, Option } from 'effect';
 import type { Stmt, Word } from 'sh-syntax';
 import type { Arguments, CommandWord } from '#/analysis/arguments';
 import type { Field } from '#/evaluation/field';
@@ -74,7 +74,7 @@ class Invocation extends Data.Class<{
     // --- [ARGUMENTS]
 
     get path(): readonly string[] {
-        return Array.filterMap(this.arguments.subcommands, ({ text }) => Result.fromOption(text, Function.constVoid));
+        return Array.getSomes(Array.map(this.arguments.subcommands, ({ text }) => text));
     }
 
     operand(at = 0): Option.Option<string> {

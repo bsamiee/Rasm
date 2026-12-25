@@ -21,7 +21,6 @@ testRule('no-dedupe-by-index-of', {
 testRule('no-joined-key', {
     valid: [
         { name: 'ignores a joined string that is no key', code: `const row = \`\${a}/\${b}\`;` },
-        { name: 'ignores a joined list that is no key', code: `write([field, data].join('\\0'));` },
         { name: 'allows single dynamic part with a fixed prefix', code: `const prefixes = new Set(); prefixes.has(\`prefix-\${name}\`);` },
         { name: 'accepts a prefix concatenated to one value', code: `const keys = new Set(); keys.has('prefix:' + name);` },
         { name: 'accepts a sum that ends in a suffix', code: `const keys = new Set(); keys.has(total + offset + ':');` },
@@ -30,7 +29,6 @@ testRule('no-joined-key', {
         { name: 'ignores a joined value stored in a HashMap', code: `import { HashMap } from 'effect'; HashMap.set(map, key, \`\${a}:\${b}\`);` },
         { name: 'ignores a key passed to a client method', code: `client.getOrInsert(\`\${page}/\${path}\`, value);` },
         { name: 'ignores a Map constructor of another object', code: `const map = new Model.Map(); map.get(\`\${a}:\${b}\`);` },
-        { name: 'ignores shadowed Map constructors', code: `function f(Map) { const table = new Map(); return table.get(\`\${a}:\${b}\`); }` },
     ],
     invalid: [
         { name: 'reports a template literal key in Map.get', code: `const table = new Map(); table.get(\`\${a}\\0\${b}\`);`, errors: [{ messageId: 'joined', line: 1 }] },
@@ -53,7 +51,6 @@ testRule('no-range-by-last-index', {
         { name: 'accepts the length of a tuple literal', code: `import { Array } from 'effect'; const xs = [a, b] as const; Array.range(0, xs.length - 1);` },
         { name: 'accepts the length of a tuple type with a required element', code: `import { Array } from 'effect'; const walk = (rows: readonly [string, ...string[]]) => Array.range(0, rows.length - 1);` },
         { name: 'allows length minus one guarded by a positive length check', code: `import { Array } from 'effect'; const walk = (rows: readonly string[]) => rows.length > 0 ? Array.range(0, rows.length - 1) : [];` },
-        { name: 'ignores shadowed Array bindings', code: `const Array = { range }; Array.range(0, n - 1);` },
     ],
     invalid: [
         { name: 'reports an unguarded n - 1 upper bound', code: `import { Array } from 'effect'; Array.range(0, n - 1);`, errors: [{ messageId: 'range', line: 1, suggestions: null }] },

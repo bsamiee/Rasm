@@ -61,7 +61,7 @@ const selectorFeatures = (rule: Rule) =>
                     const required = selectorParser.isPseudo(node) && list !== undefined && !simpleNot ? Selector.pseudoName(node) : undefined;
                     const supported = required === undefined ? !selectorParser.isPseudo(node) || simpleNot || Selector.isPseudo(node, SIMPLE_PSEUDOS) : SELECTOR_LIST_PSEUDOS.has(required);
                     const portable = node.type !== 'string' && (!('qualifiedName' in node) || node.qualifiedName('') === '') && (!selectorParser.isAttribute(node) || (node.insensitive !== true && node.sensitive !== true)) && (!selectorParser.isCombinator(node) || COMBINATORS.has(node.value));
-                    return Option.liftPredicate(required, () => supported && portable);
+                    return supported && portable ? Option.some(required) : Option.none();
                 }),
             ),
         ),

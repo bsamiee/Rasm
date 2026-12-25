@@ -226,11 +226,12 @@ const pgDdl: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'rows'> = 
     refusals: ({ name, columns, indexes }) => {
         const named = Record.fromIterableBy(Record.values(columns), Struct.get('name'));
         const refused = indexes.flatMap(({ keys, method }) =>
-            Array.filterMap(keys, ({ column, casefold }) =>
-                Record.get(named, column).pipe(
-                    Option.filter((entry) => opclasses[method][casefold ? 'text' : entry.kind] === undefined),
-                    Option.map(Struct.get('name')),
-                    Result.fromOption(Function.constVoid),
+            Array.getSomes(
+                Array.map(keys, ({ column, casefold }) =>
+                    Record.get(named, column).pipe(
+                        Option.filter((entry) => opclasses[method][casefold ? 'text' : entry.kind] === undefined),
+                        Option.map(Struct.get('name')),
+                    ),
                 ),
             ),
         );
@@ -382,7 +383,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                             indexed.foreign,
                             Filter.fromPredicate(({ name }) => retiredIndexes.has(name)),
                         );
-                        const located = entry.owned ? Array.filterMap(fields, (field) => Option.zipWith(desired.column(field.definition.column.name), field.found, (wants, now) => ({ ...field, wants, now })).pipe(Result.fromOption(Function.constVoid))) : [];
+                        const located = entry.owned ? Array.getSomes(Array.map(fields, (field) => Option.zipWith(desired.column(field.definition.column.name), field.found, (wants, now) => ({ ...field, wants, now })))) : [];
                         const [derived, held] = Array.partition(
                             located,
                             Filter.fromPredicate(({ wants, now }) => now.bothGenerated(wants)),
@@ -448,10 +449,9 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                                 ...live.indexes.filter(({ columns }) => !depending.isDisjointFrom(new Set(columns))).map(({ definition }) => sql`${sql.literal(definition)}`),
                                 ...added.map(({ definition, row }) => sql`ALTER TABLE ${table} ADD COLUMN ${sql(definition.column.name)} ${sql.literal(row.definition)}`),
                                 ...additions.map(({ name, definition }) => sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql(name)} ${sql.literal(definition)} NOT VALID`),
-                                ...Array.filterMap(expressed, ({ definition, wants, now }) =>
-                                    (Equal.equals(now.expression, wants.expression) ? Option.none() : wants.expression).pipe(
-                                        Option.map((expression) => sql`ALTER TABLE ${table} ALTER COLUMN ${sql(definition.column.name)} SET EXPRESSION AS (${sql.literal(expression)})`),
-                                        Result.fromOption(Function.constVoid),
+                                ...Array.getSomes(
+                                    Array.map(expressed, ({ definition, wants, now }) =>
+                                        (Equal.equals(now.expression, wants.expression) ? Option.none() : wants.expression).pipe(Option.map((expression) => sql`ALTER TABLE ${table} ALTER COLUMN ${sql(definition.column.name)} SET EXPRESSION AS (${sql.literal(expression)})`)),
                                     ),
                                 ),
                                 ...droppedLinks.map((name) => sql`ALTER TABLE ${table} DROP CONSTRAINT ${sql(name)}`),

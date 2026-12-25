@@ -38,7 +38,6 @@ const SLOTS = new Map<string, Readonly<Record<string, number>>>([
     ['TaggedTemplateExpression', { tag: 8 }],
     ['UnaryExpression', { argument: 6 }],
 ]);
-const INVERSE: Partial<Record<ESTree.BinaryOperator, string>> = { '==': '!=', '!=': '==', '===': '!==', '!==': '===' };
 const CONTINUATIONS = /^[\(+\-\/<\[`]/v;
 const BLOCK_STARTS = /^(?:\{|(?:async )?function|class|let ?\[)/v;
 
@@ -64,8 +63,6 @@ const place = (text: string, syntax: Syntax, site: ESTree.Node): string => {
     const { parent } = site;
     return enclose(text, syntax, parent, parent === null ? undefined : Templates.children(parent).find(([, child]) => child === site)?.[0]);
 };
-
-const opens = (sourceCode: SourceCode, node: ESTree.Node): boolean => Nodes.closest(node, Nodes.is('ExpressionStatement'))?.range[0] === node.range[0] && ![undefined, ';', '{', '}'].includes(sourceCode.getTokenBefore(node)?.value);
 
 const stages = (sourceCode: SourceCode, node: ESTree.Node) => {
     const steps = node.parent === null ? [] : Pipes.steps(sourceCode, node.parent);
@@ -160,7 +157,9 @@ const Edits = {
             });
             const placed = next === undefined ? place(text, root, site) : text;
             const continued = next !== undefined && isMethod ? `${enclose(text, root, { type: 'MemberExpression', start: 0, end: 0 }, 'object')}.pipe(` : placed;
-            const isAmbiguous = (opens(sourceCode, site) && CONTINUATIONS.test(continued)) || (Nodes.closest(site, Nodes.is('ExpressionStatement'))?.range[0] === range[0] && BLOCK_STARTS.test(continued));
+            const opened = Nodes.closest(site, Nodes.is('ExpressionStatement'))?.range[0];
+            const continues = opened === site.range[0] && ![undefined, ';', '{', '}'].includes(sourceCode.getTokenBefore(site)?.value) && CONTINUATIONS.test(continued);
+            const isAmbiguous = continues || (opened === range[0] && BLOCK_STARTS.test(continued));
             const losesComment = sourceCode.getCommentsInside(node.parent ?? node).some((comment) => within(comment.range, range) && !kept.some((span) => within(comment.range, span)));
             const losesType = Nodes.all(sourceCode, site, { matches: isTyped, enters: (child) => !kept.some((span) => within(child.range, span)) }).some(({ range: held }) => within(held, range));
             return plan === undefined || isAmbiguous || losesComment || losesType ? null : [...plan.edits, { range, text: wrap(continued) }];
@@ -181,33 +180,6 @@ const Edits = {
         range: node.range,
         text: edits.toSorted((left, right) => right.range[0] - left.range[0]).reduce((held, { range: [start, end], text }) => held.slice(0, start - node.range[0]) + text + held.slice(end - node.range[0]), sourceCode.getText(node)),
     }),
-    negate: (sourceCode: SourceCode, node: ESTree.Node, { operator, truth, keeps = false }: { readonly operator?: ESTree.LogicalOperator; readonly truth: boolean; readonly keeps?: boolean }): readonly Edit[] => {
-        const before = sourceCode.getTokenBefore(node);
-        const after = sourceCode.getTokenAfter(node);
-        const isGrouped = before?.value === '(' && after?.value === ')';
-        const isLoose = !isGrouped && (RANKS.get(node.type) ?? 8) < 6;
-        const chain = node.type === 'LogicalExpression' && node.operator === operator ? node : undefined;
-        const swapped = chain === undefined && node.type === 'BinaryExpression' ? INVERSE[node.operator] : undefined;
-        const join = node.type === 'BinaryExpression' || node.type === 'LogicalExpression' ? sourceCode.getFirstTokenBetween(node.left, node.right, ({ value }) => value === node.operator) : null;
-        const replacement = swapped ?? (chain?.operator === '&&' ? '||' : '&&');
-        const isBare = isGrouped && sourceCode.getCommentsBefore(node).length + sourceCode.getCommentsAfter(node).length === 0;
-        const stripped = node.type === 'UnaryExpression' && node.operator === '!' && (truth || (node.argument.type === 'UnaryExpression' && node.argument.operator === '!'));
-        const literal: readonly Edit[] = node.type === 'Literal' && typeof node.value === 'boolean' ? [{ range: node.range, text: String(!node.value) }] : [];
-        const isTight = isBare && (RANKS.get(node.type) ?? 8) >= 6;
-        const opening: readonly Edit[] = isGrouped ? [{ range: isTight ? [...before.range] : [before.range[0], before.range[0]], text: '!' }] : [{ range: [node.range[0], node.range[0]], text: isLoose ? '!(' : '!' }];
-        const loosened: readonly Edit[] = isLoose ? [{ range: [node.range[1], node.range[1]], text: ')' }] : [];
-        const closing: readonly Edit[] = isGrouped && isTight ? [{ range: [...after.range], text: '' }] : loosened;
-        const removed: readonly Edit[] = stripped ? [{ range: [node.range[0], node.range[0] + 1], text: '' }] : literal;
-        return join !== null && (chain !== undefined || swapped !== undefined)
-            ? [
-                  { range: join.range, text: replacement },
-                  ...(chain !== undefined && isBare && !keeps ? [before, after].map(({ range }): Edit => ({ range: [...range], text: '' })) : []),
-                  ...(chain === undefined ? [] : [chain.left, chain.right].flatMap((side) => Edits.negate(sourceCode, side, { operator: chain.operator, truth }))),
-              ]
-            : [...removed, ...(removed.length === 0 ? [...opening, ...closing] : [])];
-    },
-    encloses: (node: ESTree.Node, operator: ESTree.LogicalOperator): boolean => place('', { type: 'LogicalExpression', start: 0, end: 0, operator }, node) !== '',
-    opens,
     remove: ({ text }: SourceCode, { range: [start, end] }: ESTree.Node): Edit => ({ range: [start, end + Number(text[end] === '\n')], text: '' }),
     rename: (variable: Variable, text: string): readonly Edit[] =>
         [...new Set(Scopes.reads(variable))].map((read): Edit => {

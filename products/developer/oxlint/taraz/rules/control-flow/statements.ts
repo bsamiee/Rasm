@@ -280,7 +280,7 @@ const statements = Rule.family(import.meta.url, {
             ForStatement: (node, { sourceCode }) => {
                 const { init, test, update, body } = node;
                 const counter = init?.type === 'VariableDeclaration' && init.kind === 'let' && init.declarations.length === 1 ? init.declarations[0] : undefined;
-                const step = (update?.type === 'UpdateExpression' && update.operator === '++' ? update.argument : undefined) ?? (update?.type === 'AssignmentExpression' && update.operator === '+=' && Nodes.isLiteral(update.right, 1) ? update.left : undefined);
+                const step = Nodes.match(update, { UpdateExpression: ({ operator, argument }) => (operator === '++' ? argument : undefined), AssignmentExpression: ({ operator, left, right }) => (operator === '+=' && Nodes.isLiteral(right, 1) ? left : undefined) });
                 const [only, ...others] = body.type === 'BlockStatement' ? body.body : [body];
                 const expression = only?.type === 'ExpressionStatement' && others.length === 0 ? only.expression : undefined;
                 const call = expression?.type === 'AwaitExpression' ? expression.argument : expression;

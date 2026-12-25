@@ -2,8 +2,7 @@ import type { ESTree, Ranged, SourceCode } from '@oxlint/plugins';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const EQUALITY = new Set(['===', '!==', '==', '!=']);
-const COMPARISONS = new Set([...EQUALITY, '<', '>', '<=', '>=', 'in', 'instanceof']);
+const COMPARISONS = new Set(['===', '!==', '==', '!=', '<', '>', '<=', '>=', 'in', 'instanceof']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,7 +20,6 @@ const isBound = is('ThisExpression', 'Super');
 const isPaused = is('AwaitExpression', 'YieldExpression');
 const isScoped = is('ClassDeclaration', 'ClassExpression', 'FunctionDeclaration', 'FunctionExpression');
 const isKeyed = is('MemberExpression', 'MethodDefinition', 'Property', 'PropertyDefinition');
-const isConstant = (node: ESTree.Node): boolean => (node.type === 'Literal' && !('regex' in node)) || (node.type === 'TemplateLiteral' && node.expressions.length === 0);
 
 const isNode = (value: unknown): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
 const children = (sourceCode: SourceCode, node: ESTree.Node): readonly ESTree.Node[] => (sourceCode.visitorKeys[node.type] ?? []).flatMap((key): unknown => Reflect.get(node, key)).filter(isNode);
@@ -31,11 +29,14 @@ const Nodes = {
     isNode,
     isCallable: is('ArrowFunctionExpression', 'FunctionDeclaration', 'FunctionExpression'),
     isClass: is('ClassDeclaration', 'ClassExpression'),
+    match: <R>(node: ESTree.Node | null | undefined, cases: { readonly [K in ESTree.Node['type']]?: { read(node: ESTree.Node & { readonly type: K }): R }['read'] }): R | undefined => {
+        const handlers: Partial<Record<string, { read(node: ESTree.Node): R }['read']>> = cases;
+        return node === null || node === undefined ? undefined : handlers[node.type]?.(node);
+    },
     isBoolean: (node: ESTree.Node): boolean =>
         (node.type === 'BinaryExpression' && COMPARISONS.has(node.operator)) || (node.type === 'UnaryExpression' && node.operator === '!') || (node.type === 'Literal' && typeof node.value === 'boolean') || (node.type === 'LogicalExpression' && Nodes.isBoolean(node.left) && Nodes.isBoolean(node.right)),
     isOwn: (node: ESTree.Node): boolean => !Nodes.isCallable(node) && !Nodes.isClass(node),
     isLiteral: (node: ESTree.Node | null | undefined, value: string | number | boolean): boolean => node?.type === 'Literal' && node.value === value,
-    compared: (node: ESTree.Node): ESTree.Node | undefined => (node.type === 'BinaryExpression' && EQUALITY.has(node.operator) ? ((isConstant(node.left) ? node.right : undefined) ?? (isConstant(node.right) ? node.left : undefined)) : undefined),
     isConst: (type: ESTree.TSType): boolean => type.type === 'TSTypeReference' && type.typeName.type === 'Identifier' && type.typeName.name === 'const',
     mutable: (type: ESTree.TSType | null | undefined): ESTree.TSType | null | undefined => (type?.type === 'TSTypeOperator' && type.operator === 'readonly' ? type.typeAnnotation : type),
     annotation: (node: ESTree.Node | null | undefined): ESTree.TSType | undefined => (node !== null && node !== undefined && 'typeAnnotation' in node && node.typeAnnotation?.type === 'TSTypeAnnotation' ? node.typeAnnotation.typeAnnotation : undefined),

@@ -5,7 +5,6 @@ import { functions } from '#/rules/bindings/functions';
 import { arrays } from '#/rules/collections/arrays';
 import { passes } from '#/rules/collections/passes';
 import { conditions } from '#/rules/control-flow/conditions';
-import { negations } from '#/rules/control-flow/negations';
 import { options } from '#/rules/control-flow/options';
 import { statements } from '#/rules/control-flow/statements';
 import { errors } from '#/rules/effects/errors';
@@ -29,32 +28,7 @@ import { hosts } from '#/rules/web/hosts';
 
 const plugin = {
     meta: { name: manifest.namespace },
-    rules: {
-        ...declarations,
-        ...functions,
-        ...arrays,
-        ...passes,
-        ...conditions,
-        ...negations,
-        ...options,
-        ...statements,
-        ...errors,
-        ...fibers,
-        ...generators,
-        ...logging,
-        ...platform,
-        ...promises,
-        ...resources,
-        ...runtimes,
-        ...streams,
-        ...unions,
-        ...exports,
-        ...models,
-        ...annotations,
-        ...proofs,
-        ...components,
-        ...hosts,
-    },
+    rules: { ...declarations, ...functions, ...arrays, ...passes, ...conditions, ...options, ...statements, ...errors, ...fibers, ...generators, ...logging, ...platform, ...promises, ...resources, ...runtimes, ...streams, ...unions, ...exports, ...models, ...annotations, ...proofs, ...components, ...hosts },
 } satisfies Plugin;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
