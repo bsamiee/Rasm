@@ -12,15 +12,15 @@ import { TestHost } from 'effect/ui/testing';
 
 const TICK = Duration.millis(100);
 
-const LIFE = 3;
+const LIFETIME_TICKS = 3;
 
 const LIMIT = 1;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Screen {
-    readonly visible: boolean;
-    readonly rows: readonly { readonly id: string; readonly left: number; readonly ending: string }[];
+interface ExpectedState {
+    readonly isVisible: boolean;
+    readonly toasts: readonly { readonly id: string; readonly remainingTicks: number; readonly status: string }[];
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -33,59 +33,57 @@ const Page = Html.component({ name: 'Page', props: Schema.Struct({ limit: Schema
 
 const runtime = Layer.provideMerge(TestHost.layer(), AtomRegistry.layer);
 
-const listed = AtomRegistry.AtomRegistry.useSync((registry) => registry.get(Toasts.entries.atom).map(({ id, label, ending }) => ({ id, label, ending: ending?.by ?? 'open' })));
+const readStatuses = AtomRegistry.AtomRegistry.useSync((registry) => registry.get(Toasts.entries.atom).map(({ label, dismissal }) => `${label} ${dismissal?.reason ?? 'open'}`));
 
-const endings = Effect.map(listed, (rows) => rows.map(({ label, ending }) => `${label} ${ending}`));
-
-const posting = (id: string) => ({
-    run: () => Effect.asVoid(Toasts.add({ id, label: id, duration: Duration.times(TICK, LIFE) })),
-    see: ({ visible, rows }: Screen): Screen => {
-        const fresh = { id, left: LIFE, ending: 'open' };
-        const at = rows.findIndex((row) => row.id === id && row.ending === 'open');
-        return { visible, rows: at === -1 ? [fresh, ...rows] : rows.with(at, fresh) };
+const createPost = (id: string) => ({
+    run: () => Effect.asVoid(Toasts.add({ id, label: id, duration: Duration.times(TICK, LIFETIME_TICKS) })),
+    predict: ({ isVisible, toasts }: ExpectedState): ExpectedState => {
+        const posted = { id, remainingTicks: LIFETIME_TICKS, status: 'open' };
+        const index = toasts.findIndex((toast) => toast.id === id && toast.status === 'open');
+        return { isVisible, toasts: index === -1 ? [posted, ...toasts] : toasts.with(index, posted) };
     },
 });
 
-const acts = {
-    post: posting('first'),
-    postOther: posting('other'),
-    close: { run: () => Toasts.close('first'), see: ({ visible, rows }: Screen): Screen => ({ visible, rows: rows.map((row) => (row.id === 'first' && row.ending === 'open' ? { ...row, ending: 'program' } : row)) }) },
-    cover: { run: ({ visible }: Screen) => TestHost.setVisible(!visible), see: ({ visible, rows }: Screen): Screen => ({ visible: !visible, rows }) },
+const steps = {
+    post: createPost('first'),
+    postOther: createPost('other'),
+    close: { run: () => Toasts.close('first'), predict: ({ isVisible, toasts }: ExpectedState): ExpectedState => ({ isVisible, toasts: toasts.map((toast) => (toast.id === 'first' && toast.status === 'open' ? { ...toast, status: 'programmatic' } : toast)) }) },
+    toggleVisibility: { run: ({ isVisible }: ExpectedState) => TestHost.setVisible(!isVisible), predict: ({ isVisible, toasts }: ExpectedState): ExpectedState => ({ isVisible: !isVisible, toasts }) },
 };
 
 const tick = {
     run: () => TestClock.adjust(TICK),
-    see: ({ visible, rows }: Screen): Screen => {
-        const seen = new Set(visible ? rows.filter(({ ending }) => ending === 'open').slice(0, LIMIT) : []);
-        return { visible, rows: rows.map((row) => (seen.has(row) ? { ...row, left: row.left - 1, ending: row.left === 1 ? 'time' : 'open' } : row)) };
+    predict: ({ isVisible, toasts }: ExpectedState): ExpectedState => {
+        const visibleToasts = new Set(isVisible ? toasts.filter(({ status }) => status === 'open').slice(0, LIMIT) : []);
+        return { isVisible, toasts: toasts.map((toast) => (visibleToasts.has(toast) ? { ...toast, remainingTicks: toast.remainingTicks - 1, status: toast.remainingTicks === 1 ? 'timeout' : 'open' } : toast)) };
     },
 };
 
-const press = Effect.fnUntraced(function* (name: string) {
+const mountWithButton = Effect.fnUntraced(function* (name: string) {
     const play = yield* HtmlPlay.make(Page, {});
-    return { play, pressed: play.click(HtmlLocator.role('button', { name })) };
+    return { play, clickButton: play.click(HtmlLocator.role('button', { name })) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.prop(
     'gives each toast its whole time in sight, whatever is posted, closed or covered meanwhile',
-    { steps: Schema.Array(Schema.Struct({ act: Schema.Literals(Struct.keys(acts)), ticks: Schema.Literals([1, 2]) })).check(Schema.isBetweenLength(5, 10)) },
+    { sequence: Schema.Array(Schema.Struct({ step: Schema.Literals(Struct.keys(steps)), ticks: Schema.Literals([1, 2]) })).check(Schema.isBetweenLength(5, 10)) },
     Effect.fnUntraced(
-        function* ({ steps }) {
+        function* ({ sequence }) {
             yield* HtmlPlay.make(Page, { limit: LIMIT });
             yield* Effect.reduce(
-                [acts.post, tick, ...steps.flatMap(({ act, ticks }) => [acts[act], ...Array.replicate(tick, ticks)])],
-                (): Screen => ({ visible: true, rows: [] }),
-                Effect.fnUntraced(function* (screen, { run, see }) {
-                    yield* run(screen);
+                [steps.post, tick, ...sequence.flatMap(({ step, ticks }) => [steps[step], ...Array.replicate(tick, ticks)])],
+                (): ExpectedState => ({ isVisible: true, toasts: [] }),
+                Effect.fnUntraced(function* (state, { run, predict }) {
+                    yield* run(state);
                     yield* TestHost.settle;
-                    const next = see(screen);
+                    const expected = predict(state);
                     assert.deepStrictEqual(
-                        yield* listed,
-                        next.rows.map(({ id, ending }) => ({ id, label: id, ending })),
+                        yield* readStatuses,
+                        expected.toasts.map(({ id, status }) => `${id} ${status}`),
                     );
-                    return next;
+                    return expected;
                 }),
             );
         },
@@ -108,12 +106,12 @@ it.effect(
             ] as const,
             Toasts.add,
         );
-        const open = Effect.map(listed, (rows) => rows.flatMap(({ label, ending }) => (ending === 'open' ? [label] : [])));
+        const readOpen = AtomRegistry.AtomRegistry.useSync((registry) => registry.get(Toasts.entries.atom).flatMap(({ label, dismissal }) => (dismissal === undefined ? [label] : [])));
         yield* TestHost.settle;
         yield* Effect.andThen(TestClock.adjust('5 seconds'), TestHost.settle);
-        assert.deepStrictEqual(yield* open, ['Refused', 'Uploading', 'Lost', 'Offline', 'Exported']);
+        assert.deepStrictEqual(yield* readOpen, ['Refused', 'Uploading', 'Lost', 'Offline', 'Exported']);
         yield* Effect.andThen(TestClock.adjust('1 day'), TestHost.settle);
-        assert.deepStrictEqual(yield* open, ['Refused', 'Uploading', 'Lost', 'Offline']);
+        assert.deepStrictEqual(yield* readOpen, ['Refused', 'Uploading', 'Lost', 'Offline']);
     }, Effect.provide(runtime)),
 );
 
@@ -132,76 +130,76 @@ it.effect.each([
 );
 
 it.effect.each([
-    { button: 'Undo', expected: { by: 'action', value: 7 } },
-    { button: 'Close', expected: { by: 'close' } },
+    { button: 'Undo', expected: { reason: 'action', value: 7 } },
+    { button: 'Close', expected: { reason: 'close' } },
 ] as const)(
     'answers its asker with what ended it, for $button',
     Effect.fnUntraced(function* ({ button, expected }) {
-        const { pressed } = yield* press(button);
-        const asked = yield* Effect.forkChild(Toasts.ask({ label: 'Sheet removed', actions: [{ label: 'Undo', value: 7 }] }), { startImmediately: true });
+        const { clickButton } = yield* mountWithButton(button);
+        const question = yield* Effect.forkChild(Toasts.ask({ label: 'Sheet removed', actions: [{ label: 'Undo', value: 7 }] }), { startImmediately: true });
         yield* TestHost.settle;
-        yield* pressed;
-        assert.deepStrictEqual(yield* Fiber.join(asked), expected);
+        yield* clickButton;
+        assert.deepStrictEqual(yield* Fiber.join(question), expected);
     }, Effect.provide(runtime)),
 );
 
 it.effect(
     'closes a question whose asker went away, one toast without the others, then all',
     Effect.fnUntraced(function* () {
-        const asked = yield* Effect.forkChild(Toasts.ask({ label: 'Remove?', actions: [{ label: 'Remove', value: true }] }), { startImmediately: true });
+        const question = yield* Effect.forkChild(Toasts.ask({ label: 'Remove?', actions: [{ label: 'Remove', value: true }] }), { startImmediately: true });
         const saved = yield* Toasts.add({ label: 'Saved' });
         yield* Toasts.add({ label: 'Exported' });
-        yield* Fiber.interrupt(asked);
+        yield* Fiber.interrupt(question);
         yield* Toasts.close(saved);
-        assert.deepStrictEqual(yield* endings, ['Exported open', 'Saved program', 'Remove? program']);
+        assert.deepStrictEqual(yield* readStatuses, ['Exported open', 'Saved programmatic', 'Remove? programmatic']);
         yield* Toasts.close();
-        assert.deepStrictEqual(yield* endings, ['Exported program', 'Saved program', 'Remove? program']);
+        assert.deepStrictEqual(yield* readStatuses, ['Exported programmatic', 'Saved programmatic', 'Remove? programmatic']);
     }, Effect.provide(AtomRegistry.layer)),
 );
 
 it.effect(
     'runs failed work again in the same toast and gives its caller the outcome of the retry',
     Effect.fnUntraced(function* () {
-        const { play, pressed } = yield* press('Retry');
-        const tries = yield* Ref.make(0);
-        const saving = Effect.flatMap(Ref.updateAndGet(tries, Number.increment), (count) => (count === 1 ? Effect.fail('offline') : Effect.succeed('A-102')));
-        const saved = yield* Effect.forkChild(saving.pipe(Toasts.track({ running: { label: 'Saving' }, success: (sheet) => ({ label: `${sheet} saved` }), failure: (reason) => ({ label: `Not saved, ${reason}` }), retry: 'Retry' })), { startImmediately: true });
+        const { play, clickButton } = yield* mountWithButton('Retry');
+        const attempts = yield* Ref.make(0);
+        const save = Effect.flatMap(Ref.updateAndGet(attempts, Number.increment), (count) => (count === 1 ? Effect.fail('offline') : Effect.succeed('A-102')));
+        const saved = yield* Effect.forkChild(save.pipe(Toasts.track({ running: { label: 'Saving' }, success: (sheet) => ({ label: `${sheet} saved` }), failure: (reason) => ({ label: `Not saved, ${reason}` }), retryLabel: 'Retry' })), { startImmediately: true });
         yield* TestHost.settle;
         yield* play.expect(HtmlLocator.role('alertdialog', { name: 'Error: Not saved, offline' })).toExist();
-        yield* pressed;
+        yield* clickButton;
         assert.strictEqual(yield* Fiber.join(saved), 'A-102');
-        assert.deepStrictEqual(yield* endings, ['A-102 saved open']);
+        assert.deepStrictEqual(yield* readStatuses, ['A-102 saved open']);
     }, Effect.provide(runtime)),
 );
 
 it.effect(
     'stops the work its cancel button belongs to',
     Effect.fnUntraced(function* () {
-        const { pressed } = yield* press('Cancel');
-        const stopped = yield* Ref.make(false);
-        const saving = Effect.onInterrupt(Effect.never, () => Ref.set(stopped, true));
-        const saved = yield* Effect.forkChild(saving.pipe(Toasts.track({ running: { label: 'Saving' }, success: () => undefined, failure: () => undefined, cancel: 'Cancel' })), { startImmediately: true });
+        const { clickButton } = yield* mountWithButton('Cancel');
+        const isInterrupted = yield* Ref.make(false);
+        const save = Effect.onInterrupt(Effect.never, () => Ref.set(isInterrupted, true));
+        const saved = yield* Effect.forkChild(save.pipe(Toasts.track({ running: { label: 'Saving' }, success: () => undefined, failure: () => undefined, cancelLabel: 'Cancel' })), { startImmediately: true });
         yield* TestHost.settle;
-        yield* pressed;
+        yield* clickButton;
         const exit = yield* Fiber.await(saved);
         assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
-        assert.isTrue(yield* Ref.get(stopped));
-        assert.deepStrictEqual(yield* endings, ['Saving action']);
+        assert.isTrue(yield* Ref.get(isInterrupted));
+        assert.deepStrictEqual(yield* readStatuses, ['Saving action']);
     }, Effect.provide(runtime)),
 );
 
 it.effect(
     'shows how far running work is beside its cancel button, and stays away once a person closed it',
     Effect.fnUntraced(function* () {
-        const { play, pressed } = yield* press('Close');
+        const { play, clickButton } = yield* mountWithButton('Close');
         const progress = Stream.concat(Stream.succeed(0.5), Stream.fromEffect(Effect.delay(Effect.succeed(0.75), '1 second')));
-        yield* Effect.forkChild(Effect.never.pipe(Toasts.track({ running: { label: 'Uploading' }, progress, success: () => undefined, failure: () => undefined, cancel: 'Cancel' })), { startImmediately: true });
+        yield* Effect.forkChild(Effect.never.pipe(Toasts.track({ running: { label: 'Uploading' }, progress, success: () => undefined, failure: () => undefined, cancelLabel: 'Cancel' })), { startImmediately: true });
         yield* TestHost.settle;
         yield* play.expect(HtmlLocator.role('progressbar', { name: 'Uploading' })).toHaveAttribute('aria-valuenow', '0.5');
         yield* play.expect(HtmlLocator.role('button', { name: 'Cancel' })).toExist();
-        yield* pressed;
+        yield* clickButton;
         yield* Effect.andThen(TestClock.adjust('1 second'), TestHost.settle);
-        assert.deepStrictEqual(yield* endings, ['Uploading close']);
+        assert.deepStrictEqual(yield* readStatuses, ['Uploading close']);
     }, Effect.provide(runtime)),
 );
 
@@ -211,12 +209,12 @@ it.effect.each([
 ])(
     'comes back for a failure alone once a person closed the running work, here a $outcome',
     Effect.fnUntraced(function* ({ work, expected }) {
-        const { pressed } = yield* press('Close');
+        const { clickButton } = yield* mountWithButton('Close');
         const saved = yield* Effect.forkChild(Effect.exit(Effect.delay(work, '1 second').pipe(Toasts.track({ running: { label: 'Saving' }, success: (label) => ({ label }), failure: (label) => ({ label }) }))), { startImmediately: true });
         yield* TestHost.settle;
-        yield* pressed;
+        yield* clickButton;
         yield* TestClock.adjust('1 second');
         yield* Fiber.join(saved);
-        assert.deepStrictEqual(yield* endings, expected);
+        assert.deepStrictEqual(yield* readStatuses, expected);
     }, Effect.provide(runtime)),
 );

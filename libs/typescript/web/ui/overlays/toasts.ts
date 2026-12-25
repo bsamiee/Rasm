@@ -13,11 +13,11 @@ import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const READING = { least: Duration.seconds(4), perCharacter: Duration.millis(60) };
+const READING_TIME = { minimum: Duration.seconds(4), perCharacter: Duration.millis(60) };
 
-const FINGER = 44;
+const SWIPE_THRESHOLD = 44;
 
-const HISTORY = 100;
+const HISTORY_LIMIT = 100;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,29 +34,33 @@ interface Toast<A = never> {
     readonly duration?: Duration.Input | undefined;
 }
 
-interface Post extends Toast<unknown> {
-    readonly retries?: boolean | undefined;
+interface ToastOptions extends Toast<unknown> {
+    readonly retryable?: boolean | undefined;
 }
 
-type Stage = Omit<Toast, 'id' | 'actions'>;
+type ToastContent = Omit<Toast, 'id' | 'actions'>;
 
-const Ending = Schema.Union([Schema.Struct({ by: Schema.Literal('action'), index: Schema.Int }), Schema.Struct({ by: Schema.Literal('swipe'), toward: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }) }), Schema.Struct({ by: Schema.Literals(['close', 'escape', 'time', 'program']) })]);
+const Dismissal = Schema.Union([Schema.Struct({ reason: Schema.Literal('action'), index: Schema.Int }), Schema.Struct({ reason: Schema.Literal('swipe'), direction: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }) }), Schema.Struct({ reason: Schema.Literals(['close', 'escape', 'timeout', 'programmatic']) })]);
 
-interface Entry extends Post {
+interface Entry extends ToastOptions {
     readonly id: string;
     readonly key: number;
-    readonly posted: number;
-    readonly spent: Duration.Duration;
-    readonly ending?: typeof Ending.Type | undefined;
+    readonly revision: number;
+    readonly elapsed: Duration.Duration;
+    readonly dismissal?: typeof Dismissal.Type | undefined;
 }
 
-type Change = Data.TaggedEnum<{ Posted: { readonly toast: Post & { readonly id: string }; readonly opens: boolean }; Ended: { readonly where: Partial<Pick<Entry, 'id' | 'key'>>; readonly ending: typeof Ending.Type }; Advanced: { readonly runs: readonly string[]; readonly elapsed: Duration.Duration } }>;
+type Change = Data.TaggedEnum<{
+    Posted: { readonly toast: ToastOptions & { readonly id: string }; readonly existingOnly: boolean };
+    Dismissed: { readonly target: Partial<Pick<Entry, 'id' | 'key'>>; readonly dismissal: typeof Dismissal.Type };
+    Elapsed: { readonly timerIds: readonly string[]; readonly duration: Duration.Duration };
+}>;
 
 const Change = Data.taggedEnum<Change>();
 
 const Props = Schema.Struct({ place: Schema.optionalKey(Schema.Struct({ block: Schema.optionalKey(Schema.Literals(['start', 'end'])), inline: Schema.optionalKey(Schema.Literals(['start', 'center', 'end'])) })), limit: Schema.optionalKey(Schema.Int) });
 
-const Message = UiSchema.TaggedEnum({ Ended: { key: Schema.Int, ending: Ending }, Swiped: { key: Schema.Int, event: Drag.Event }, Focused: { focused: Schema.Boolean }, Shown: { visible: Schema.Boolean } });
+const Message = UiSchema.TaggedEnum({ Dismissed: { key: Schema.Int, dismissal: Dismissal }, Dragged: { key: Schema.Int, event: Drag.Event }, ChangedWindowFocus: { focused: Schema.Boolean }, ChangedVisibility: { visible: Schema.Boolean } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -66,59 +70,59 @@ const texts = translate(
     { ar: { toasts: 'الإشعارات', success: 'نجاح', warning: 'تحذير', danger: 'خطأ', details: 'التفاصيل' }, fa: { toasts: 'اعلان‌ها', success: 'موفق', warning: 'هشدار', danger: 'خطا', details: 'جزئیات' } },
 );
 
-const isNamed = Schema.is(Schema.Literals(['success', 'warning', 'danger']));
+const isSeverity = Schema.is(Schema.Literals(['success', 'warning', 'danger']));
 
-const wordOf = ({ tone }: Toast<unknown>, text: ReturnType<typeof texts>) => (isNamed(tone) ? `${text[tone]}: ` : undefined);
+const formatSeverity = ({ tone }: Toast<unknown>, text: ReturnType<typeof texts>) => (isSeverity(tone) ? `${text[tone]}: ` : undefined);
 
-const isOpen = ({ ending, retries = false }: Entry) => ending === undefined || (retries && ending.by === 'action');
+const isOpen = ({ dismissal, retryable = false }: Entry) => dismissal === undefined || (retryable && dismissal.reason === 'action');
 
-const runOf = ({ key, posted }: Entry) => `${key}.${posted}`;
+const toTimerId = ({ key, revision }: Entry) => `${key}.${revision}`;
 
-const lifetime = ({ label, description = '', tone, details, progress, actions = [], duration }: Entry) => {
-    const stays = tone === 'warning' || tone === 'danger' || details !== undefined || progress !== undefined || actions.length > 0;
-    return Duration.fromInputUnsafe(duration ?? (stays ? Duration.infinity : Duration.max(READING.least, Duration.times(READING.perCharacter, label.length + description.length))));
+const resolveDuration = ({ label, description = '', tone, details, progress, actions = [], duration }: Entry) => {
+    const isPersistent = tone === 'warning' || tone === 'danger' || details !== undefined || progress !== undefined || actions.length > 0;
+    return Duration.fromInputUnsafe(duration ?? (isPersistent ? Duration.infinity : Duration.max(READING_TIME.minimum, Duration.times(READING_TIME.perCharacter, label.length + description.length))));
 };
 
-const step = (toasts: readonly Entry[]) =>
+const reduce = (toasts: readonly Entry[]) =>
     Change.$match({
-        Posted: ({ toast, opens }): readonly Entry[] => {
-            const held = toasts.find((entry) => entry.id === toast.id && isOpen(entry));
-            const over = new Set(toasts.filter((entry) => !isOpen(entry)).slice(HISTORY));
-            const goesOn = held?.progress !== undefined && toast.progress !== undefined;
-            const opened = opens ? [{ ...toast, key: (toasts[0]?.key ?? 0) + 1, posted: 0, spent: Duration.zero }] : [];
-            return held === undefined ? [...opened, ...toasts.filter((entry) => !over.has(entry))] : toasts.map((entry) => (entry === held ? { ...toast, key: held.key, posted: held.posted + (goesOn ? 0 : 1), spent: Duration.zero } : entry));
+        Posted: ({ toast, existingOnly }): readonly Entry[] => {
+            const current = toasts.find((entry) => entry.id === toast.id && isOpen(entry));
+            const expired = new Set(toasts.filter((entry) => !isOpen(entry)).slice(HISTORY_LIMIT));
+            const isProgressUpdate = current?.progress !== undefined && toast.progress !== undefined;
+            const inserted = existingOnly ? [] : [{ ...toast, key: (toasts[0]?.key ?? 0) + 1, revision: 0, elapsed: Duration.zero }];
+            return current === undefined ? [...inserted, ...toasts.filter((entry) => !expired.has(entry))] : toasts.map((entry) => (entry === current ? { ...toast, key: current.key, revision: current.revision + (isProgressUpdate ? 0 : 1), elapsed: Duration.zero } : entry));
         },
-        Ended: ({ where, ending }) => toasts.map((entry) => (isOpen(entry) && Struct.keys(where).every((field) => entry[field] === where[field]) ? { ...entry, ending } : entry)),
-        Advanced: ({ runs, elapsed }) =>
+        Dismissed: ({ target, dismissal }) => toasts.map((entry) => (isOpen(entry) && Struct.keys(target).every((field) => entry[field] === target[field]) ? { ...entry, dismissal } : entry)),
+        Elapsed: ({ timerIds, duration }) =>
             toasts.map((entry) => {
-                const spent = Duration.sum(entry.spent, elapsed);
-                return runs.includes(runOf(entry)) ? { ...entry, spent, ...(Duration.isGreaterThanOrEqualTo(spent, lifetime(entry)) && { ending: { by: 'time' as const } }) } : entry;
+                const elapsed = Duration.sum(entry.elapsed, duration);
+                return timerIds.includes(toTimerId(entry)) ? { ...entry, elapsed, ...(Duration.isGreaterThanOrEqualTo(elapsed, resolveDuration(entry)) && { dismissal: { reason: 'timeout' as const } }) } : entry;
             }),
     });
 
 const entries: UiAtom.Writable<'Toasts', readonly Entry[], Change> = UiAtom.share(
     Atom.writable(
         (): readonly Entry[] => [],
-        (context, change: Change) => context.setSelf(step(context.get(entries.atom))(change)),
+        (context, change: Change) => context.setSelf(reduce(context.get(entries.atom))(change)),
     ).pipe(Atom.keepAlive),
     { name: 'Toasts' },
 );
 
-const post = (toast: Post, opens = true) =>
+const post = (toast: ToastOptions, { existingOnly = false }: { readonly existingOnly?: boolean | undefined } = {}) =>
     AtomRegistry.AtomRegistry.useSync((registry) =>
-        registry.modify(entries.atom, (held) => {
-            const id = toast.id ?? `toast-${(held[0]?.key ?? 0) + 1}`;
-            return [id, Change.Posted({ toast: { ...toast, id }, opens })];
+        registry.modify(entries.atom, (toasts) => {
+            const id = toast.id ?? `toast-${(toasts[0]?.key ?? 0) + 1}`;
+            return [id, Change.Posted({ toast: { ...toast, id }, existingOnly })];
         }),
     );
 
 const add = (toast: Toast) => post(toast);
 
-const close = (id?: string) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(entries.atom, Change.Ended({ where: id === undefined ? {} : { id }, ending: { by: 'program' } })));
+const close = (id?: string) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(entries.atom, Change.Dismissed({ target: id === undefined ? {} : { id }, dismissal: { reason: 'programmatic' } })));
 
-const ended = (id: string) =>
+const awaitDismissal = (id: string) =>
     Atom.toStream(entries.atom).pipe(
-        Stream.map((held) => held.find((entry) => entry.id === id)?.ending),
+        Stream.map((toasts) => toasts.find((entry) => entry.id === id)?.dismissal),
         Stream.filter(Predicate.isNotUndefined),
         Stream.runHead,
         Effect.flatMap(Effect.fromOption),
@@ -127,32 +131,40 @@ const ended = (id: string) =>
 
 const ask = Effect.fnUntraced(function* <A>(toast: Toast<A>) {
     const id = yield* Effect.acquireRelease(post(toast), close);
-    const ending = yield* ended(id);
-    return ending.by === 'action' ? { by: ending.by, value: Option.getOrThrow(Array.get(toast.actions ?? [], ending.index)).value } : ending;
+    const dismissal = yield* awaitDismissal(id);
+    return dismissal.reason === 'action' ? { reason: dismissal.reason, value: Option.getOrThrow(Array.get(toast.actions ?? [], dismissal.index)).value } : dismissal;
 }, Effect.scoped);
 
 const track =
-    <A, E>(stages: { readonly id?: string | undefined; readonly running: Stage; readonly progress?: Stream.Stream<number> | undefined; readonly success: (value: A) => Stage | undefined; readonly failure: (error: E) => Stage | undefined; readonly cancel?: string | undefined; readonly retry?: string | undefined }) =>
+    <A, E>(options: {
+        readonly id?: string | undefined;
+        readonly running: ToastContent;
+        readonly progress?: Stream.Stream<number> | undefined;
+        readonly success: (value: A) => ToastContent | undefined;
+        readonly failure: (error: E) => ToastContent | undefined;
+        readonly cancelLabel?: string | undefined;
+        readonly retryLabel?: string | undefined;
+    }) =>
     <R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R | AtomRegistry.AtomRegistry> => {
-        const { running, progress = Stream.empty, success, failure, cancel, retry } = stages;
-        const offer = (label: string | undefined) => Array.fromNullishOr(label).map((held) => ({ label: held, value: undefined }));
-        const started = { progress: null, ...running, id: stages.id, actions: offer(cancel) };
-        return Effect.flatMap(post(started), (id) =>
+        const { running, progress = Stream.empty, success, failure, cancelLabel, retryLabel } = options;
+        const createActions = (label: string | undefined) => (label === undefined ? [] : [{ label, value: undefined }]);
+        const toast = { progress: null, ...running, id: options.id, actions: createActions(cancelLabel) };
+        return Effect.flatMap(post(toast), (id) =>
             self.pipe(
-                Effect.raceFirst(Effect.flatMap(ended(id), ({ by }) => (by === 'action' ? Effect.interrupt : Effect.never))),
+                Effect.raceFirst(Effect.flatMap(awaitDismissal(id), ({ reason }) => (reason === 'action' ? Effect.interrupt : Effect.never))),
                 Effect.raceFirst(
                     Effect.andThen(
-                        Stream.runForEach(progress, (share) => post({ ...started, id, progress: share }, false)),
+                        Stream.runForEach(progress, (value) => post({ ...toast, id, progress: value }, { existingOnly: true })),
                         Effect.never,
                     ),
                 ),
-                Effect.tap((value) => UndefinedOr.match(success(value), { onUndefined: () => close(id), onDefined: (stage) => Effect.asVoid(post({ tone: 'success', ...stage, id }, false)) })),
+                Effect.tap((value) => UndefinedOr.match(success(value), { onUndefined: () => close(id), onDefined: (content) => Effect.asVoid(post({ tone: 'success', ...content, id }, { existingOnly: true })) })),
                 Effect.catch(
                     Effect.fnUntraced(function* (error: E) {
-                        const stage = failure(error);
-                        yield* stage === undefined ? close(id) : post({ tone: 'danger', ...stage, id, actions: offer(retry), retries: true });
-                        const ending = stage === undefined || retry === undefined ? undefined : yield* ended(id);
-                        return yield* ending?.by === 'action' ? track({ ...stages, id })(self) : Effect.fail(error);
+                        const content = failure(error);
+                        yield* content === undefined ? close(id) : post({ tone: 'danger', ...content, id, actions: createActions(retryLabel), retryable: true });
+                        const dismissal = content === undefined || retryLabel === undefined ? undefined : yield* awaitDismissal(id);
+                        return yield* dismissal?.reason === 'action' ? track({ ...options, id })(self) : Effect.fail(error);
                     }),
                 ),
                 Effect.onError((cause) => (Cause.hasFails(cause) ? Effect.void : close(id))),
@@ -160,45 +172,45 @@ const track =
         );
     };
 
-const requests = (held: readonly Entry[], next: readonly Entry[], text: ReturnType<typeof texts>) => {
-    const shown = new Set(next.map(({ key }) => key));
-    const known = new Set(held.map(runOf));
+const diffRequests = (previous: readonly Entry[], current: readonly Entry[], text: ReturnType<typeof texts>) => {
+    const currentKeys = new Set(current.map(({ key }) => key));
+    const previousTimerIds = new Set(previous.map(toTimerId));
     return [
-        ...held.filter(({ key }) => !shown.has(key)).map(({ key }) => ({ _tag: 'RequestedClose' as const, id: `${key}` })),
-        ...next
-            .filter((entry) => !known.has(runOf(entry)))
+        ...previous.filter(({ key }) => !currentKeys.has(key)).map(({ key }) => ({ _tag: 'RequestedClose' as const, id: `${key}` })),
+        ...current
+            .filter((entry) => !previousTimerIds.has(toTimerId(entry)))
             .toReversed()
-            .map((entry) => ({ _tag: 'RequestedAdd' as const, toast: { id: `${entry.key}`, title: `${wordOf(entry, text) ?? ''}${entry.label}`, description: entry.description, dismissible: entry.dismissible, timeout: 0, priority: entry.tone === 'danger' ? ('high' as const) : ('low' as const) } })),
+            .map((entry) => ({ _tag: 'RequestedAdd' as const, toast: { id: `${entry.key}`, title: `${formatSeverity(entry, text) ?? ''}${entry.label}`, description: entry.description, dismissible: entry.dismissible, timeout: 0, priority: entry.tone === 'danger' ? ('high' as const) : ('low' as const) } })),
     ];
 };
 
-const clock = (runs: readonly string[]) =>
+const runTimers = (timerIds: readonly string[]) =>
     Effect.gen(function* () {
         const registry = yield* AtomRegistry.AtomRegistry;
-        const started = yield* Clock.currentTimeNanos;
-        const left = registry.get(entries.atom).flatMap((entry) => (runs.includes(runOf(entry)) ? [Duration.subtract(lifetime(entry), entry.spent)] : []));
-        const advance = Effect.map(Clock.currentTimeNanos, (now) => registry.set(entries.atom, Change.Advanced({ runs, elapsed: Duration.nanos(now - started) })));
-        yield* Array.match(left, { onEmpty: () => Effect.never, onNonEmpty: (waits) => Effect.sleep(Array.min(waits, Duration.Order)) }).pipe(Effect.ensuring(advance));
+        const startTime = yield* Clock.currentTimeNanos;
+        const remaining = registry.get(entries.atom).flatMap((entry) => (timerIds.includes(toTimerId(entry)) ? [Duration.subtract(resolveDuration(entry), entry.elapsed)] : []));
+        const recordElapsed = Effect.map(Clock.currentTimeNanos, (now) => registry.set(entries.atom, Change.Elapsed({ timerIds, duration: Duration.nanos(now - startTime) })));
+        yield* Array.match(remaining, { onEmpty: () => Effect.never, onNonEmpty: (durations) => Effect.sleep(Array.min(durations, Duration.Order)) }).pipe(Effect.ensuring(recordElapsed));
     }).pipe(Effect.forever, Stream.fromEffectDrain);
 
-const Relay = Html.component({ name: 'ToastsRelay', props: Schema.Struct({ locale: Schema.optionalKey(Locale), runs: Schema.Array(Schema.String) }), model: Schema.Null, message: ToastProvider.receives }).make({
+const Relay = Html.component({ name: 'ToastsRelay', props: Schema.Struct({ locale: Schema.optionalKey(Locale), timerIds: Schema.Array(Schema.String) }), model: Schema.Null, message: ToastProvider.receives }).make({
     init: () => null,
     update: ($, request) => $.send(ToastProvider, request),
-    subscriptions: ({ props: { locale, runs } }) => {
+    subscriptions: ({ props: { locale, timerIds } }) => {
         const text = texts(locale);
         return [
             Subscription.make('requests', [text.locale.baseName], () =>
                 Atom.toStream(entries.atom).pipe(
                     Stream.mapAccum(
                         (): readonly Entry[] => [],
-                        (held, all) => {
-                            const next = all.filter(isOpen);
-                            return [next, requests(held, next, text)];
+                        (previous, toasts) => {
+                            const current = toasts.filter(isOpen);
+                            return [current, diffRequests(previous, current, text)];
                         },
                     ),
                 ),
             ),
-            runs.length > 0 && Subscription.make('clock', runs, () => clock(runs)),
+            timerIds.length > 0 && Subscription.make('timers', timerIds, () => runTimers(timerIds)),
         ];
     },
     view: () => View.text(''),
@@ -206,41 +218,41 @@ const Relay = Html.component({ name: 'ToastsRelay', props: Schema.Struct({ local
 
 const Provider = decorate(ToastProvider);
 
-const card =
-    (h: Html.H<typeof Message.Type>, parts: Component.Headless.Parts<typeof ToastProvider>, { text, closes, swipe }: { readonly text: ReturnType<typeof texts>; readonly closes: string; readonly swipe: Parameters<typeof Drag>[0] }) =>
+const renderCard =
+    (h: Html.H<typeof Message.Type>, parts: Component.Headless.Parts<typeof ToastProvider>, { text, closeLabel, drag }: { readonly text: ReturnType<typeof texts>; readonly closeLabel: string; readonly drag: Parameters<typeof Drag>[0] }) =>
     (toast: (typeof parts)['toasts'][number], entry: Entry) => {
-        const { key, posted, label, description, tone, leading, details, progress, actions = [], ending, dismissible = true } = entry;
-        const end = (how: typeof Ending.Type) => Message.Ended({ key, ending: how });
+        const { key, revision, label, description, tone, leading, details, progress, actions = [], dismissal, dismissible = true } = entry;
+        const dismiss = (by: typeof Dismissal.Type) => Message.Dismissed({ key, dismissal: by });
         return parts
             .content({ element: h.div, toast })
-            .onMount(Drag({ ...swipe, disabled: !dismissible || ending !== undefined }).pipe(Mount.map((event) => Message.Swiped({ key, event }))))
+            .onMount(Drag({ ...drag, disabled: !dismissible || dismissal !== undefined }).pipe(Mount.map((event) => Message.Dragged({ key, event }))))
             .children(
                 decorate(h.div.attr('part', 'Toasts-popup'), 'popup', { tone }).children(
-                    h.span.attr('part', 'Toasts-grip'),
-                    posted === 0 ? undefined : h.span.key(`again-${posted}`).attrs({ part: 'Toasts-again', 'data-phase': 'once' }),
-                    h.div.attr('part', 'Toasts-row').children(
-                        leading === undefined && progress !== null && !isNamed(tone)
+                    h.span.attr('part', 'Toasts-swipe-area'),
+                    revision === 0 ? undefined : h.span.key(`highlight-${revision}`).attrs({ part: 'Toasts-highlight', 'data-phase': 'once' }),
+                    h.div.attr('part', 'Toasts-content').children(
+                        leading === undefined && progress !== null && !isSeverity(tone)
                             ? undefined
                             : h.span
-                                  .key(`sign-${posted}`)
-                                  .attrs({ part: 'Toasts-sign', 'data-phase': progress === null ? '' : undefined, 'data-presence': posted > 0 && progress !== null ? 'added' : undefined, 'aria-hidden': 'true' })
+                                  .key(`icon-${revision}`)
+                                  .attrs({ part: 'Toasts-icon', 'data-phase': progress === null ? '' : undefined, 'data-presence': revision > 0 && progress !== null ? 'added' : undefined, 'aria-hidden': 'true' })
                                   .style(Presence.style({ enter: { opacity: 0, scale: 0.8 } }))
                                   .children(progress === null ? undefined : leading?.(h)),
                         h.div.attr('part', 'Toasts-text').children(
                             parts.title({ element: h.p, toast }).children(
-                                UndefinedOr.map(wordOf(entry, text), (word) => h.span.attr('data-visually-hidden', '').children(word)),
+                                UndefinedOr.map(formatSeverity(entry, text), (severity) => h.span.attr('data-visually-hidden', '').children(severity)),
                                 label,
                             ),
                             description === undefined ? undefined : parts.description({ element: h.p, toast }).children(description),
                         ),
-                        actions.map((action, index) => Button(h, { element: parts.action({ element: decorate(h.button.key(`action-${index}`), 'button', { size: 's' }), toast }), onPress: end({ by: 'action', index }) }).children(action.label)),
-                        dismissible ? Button(h, { element: decorate(h.button.attrs({ part: 'Toasts-close', 'aria-label': closes }), 'button', { size: 's', variant: 'ghost', shape: 'square' }), onPress: end({ by: 'close' }) }) : undefined,
+                        actions.map((action, index) => Button(h, { element: parts.action({ element: decorate(h.button.key(`action-${index}`), 'button', { size: 's' }), toast }), onPress: dismiss({ reason: 'action', index }) }).children(action.label)),
+                        dismissible ? Button(h, { element: decorate(h.button.attrs({ part: 'Toasts-close', 'aria-label': closeLabel }), 'button', { size: 's', variant: 'ghost', shape: 'square' }), onPress: dismiss({ reason: 'close' }) }) : undefined,
                     ),
                     typeof progress === 'number'
                         ? Progress(h, {
                               key: 'progress',
                               props: { value: progress, max: 1 },
-                              view: (bar) => bar.root(h.div.attr('data-progress', '')).children(bar.label(h.span.attr('data-visually-hidden', '')).children(label), bar.track(h.div.attr('data-progress-track', '')).children(bar.indicator(h.div.attr('data-progress-indicator', '')))),
+                              view: ({ root, label: title, track: groove, indicator }) => root(h.div.attr('data-progress', '')).children(title(h.span.attr('data-visually-hidden', '')).children(label), groove(h.div.attr('data-progress-track', '')).children(indicator(h.div.attr('data-progress-indicator', '')))),
                           })
                         : undefined,
                     details === undefined ? undefined : decorate(h.details.attr('part', 'Toasts-details'), 'disclosure').children(h.summary(text.details), h.p(details)),
@@ -251,52 +263,58 @@ const card =
 const Host = Html.component({
     name: 'Toasts',
     props: Props,
-    model: Schema.Struct({ swiping: Schema.NullOr(Schema.Int), focused: Schema.Boolean, visible: Schema.Boolean }),
+    model: Schema.Struct({ draggedKey: Schema.NullOr(Schema.Int), isWindowFocused: Schema.Boolean, isPageVisible: Schema.Boolean }),
     message: Message,
     reads: { entries, locale: { provider: LocaleProvider, optional: true }, direction: { provider: DirectionProvider, optional: true } },
 }).make({
-    init: () => ({ swiping: null, focused: true, visible: true }),
+    init: () => ({ draggedKey: null, isWindowFocused: true, isPageVisible: true }),
     update: {
-        Focused: ($, { focused }) => $.evolve({ focused }),
-        Shown: ($, { visible }) => $.evolve({ visible }),
-        Ended: ($, { key, ending }) => $.run(entries.set(Change.Ended({ where: { key }, ending }))),
-        Swiped: ($, { key, event }) =>
+        ChangedWindowFocus: ($, { focused }) => $.evolve({ isWindowFocused: focused }),
+        ChangedVisibility: ($, { visible }) => $.evolve({ isPageVisible: visible }),
+        Dismissed: ($, { key, dismissal }) => $.run(entries.set(Change.Dismissed({ target: { key }, dismissal }))),
+        Dragged: ($, { key, event }) =>
             Drag.Event.match(event, {
-                Started: () => $.evolve({ swiping: key }),
-                Released: ({ target: { x, y } }) => $.evolve({ swiping: null }).run(...(x === 0 && y === 0 ? [] : [entries.set(Change.Ended({ where: { key }, ending: { by: 'swipe', toward: { x: Math.sign(x), y: Math.sign(y) } } }))])),
+                Started: () => $.evolve({ draggedKey: key }),
+                Released: ({ target: { x, y } }) => $.evolve({ draggedKey: null }).run(...(x === 0 && y === 0 ? [] : [entries.set(Change.Dismissed({ target: { key }, dismissal: { reason: 'swipe', direction: { x: Math.sign(x), y: Math.sign(y) } } }))])),
                 Settled: () => $.model,
-                Cancelled: () => $.evolve({ swiping: null }),
+                Cancelled: () => $.evolve({ draggedKey: null }),
             }),
     },
-    subscriptions: () => [HtmlSubscription.onWindow('focus', Message.Focused({ focused: true })), HtmlSubscription.onWindow('blur', ({ within }) => Message.Focused({ focused: within === true })), HtmlSubscription.onVisibility((visible) => Message.Shown({ visible }))],
-    view: (h, { swiping, focused, visible }) => {
+    subscriptions: () => [HtmlSubscription.onWindow('focus', Message.ChangedWindowFocus({ focused: true })), HtmlSubscription.onWindow('blur', ({ within }) => Message.ChangedWindowFocus({ focused: within === true })), HtmlSubscription.onVisibility((visible) => Message.ChangedVisibility({ visible }))],
+    view: (h, { draggedKey, isWindowFocused, isPageVisible }) => {
         const { place: { block = 'end', inline = 'end' } = {}, limit = 3 } = h.props;
         const text = texts(h.reads.locale);
-        const direction = h.reads.direction?.direction === 'rtl' ? -1 : 1;
-        const outward = { true: { minimum: 0 }, false: { maximum: 0 } };
-        const rest = Snap.cases.Detents.make({ at: [0], tolerance: FINGER });
-        const swipe = { axis: inline === 'center' ? ('y' as const) : ('dominant' as const), handle: `[part~='Toasts-grip']`, bounds: { _tag: 'Box' as const, x: outward[`${(inline === 'end') === (direction === 1)}`], y: outward[`${block === 'end'}`] }, snap: { x: rest, y: rest } };
-        const posted = new Map(h.reads.entries.map((entry) => [`${entry.key}`, entry]));
-        const timed = h.reads.entries
+        const inlineDirection = h.reads.direction?.direction === 'rtl' ? -1 : 1;
+        const limits = { positive: { minimum: 0 }, negative: { maximum: 0 } };
+        const origin = Snap.cases.Detents.make({ at: [0], tolerance: SWIPE_THRESHOLD });
+        const drag = {
+            axis: inline === 'center' ? ('y' as const) : ('dominant' as const),
+            handle: `[part~='Toasts-swipe-area']`,
+            bounds: { _tag: 'Box' as const, x: (inline === 'end') === (inlineDirection === 1) ? limits.positive : limits.negative, y: block === 'end' ? limits.positive : limits.negative },
+            snap: { x: origin, y: origin },
+        };
+        const entriesByKey = new Map(h.reads.entries.map((entry) => [`${entry.key}`, entry]));
+        const timedEntries = h.reads.entries
             .filter(isOpen)
             .slice(0, limit)
-            .filter((entry) => entry.ending === undefined && Duration.isFinite(lifetime(entry)));
+            .filter((entry) => entry.dismissal === undefined && Duration.isFinite(resolveDuration(entry)));
         return Provider(h, {
             props: { timeout: 0, limit },
-            onEmit: { Dismissed: ({ id }) => Message.Ended({ key: Number(id), ending: { by: 'escape' } }) },
+            onEmit: { Dismissed: ({ id }) => Message.Dismissed({ key: Number(id), dismissal: { reason: 'escape' } }) },
             view: (parts) => {
-                const reading = parts.expanded || swiping !== null;
-                const draw = card(h, parts, { text, swipe, closes: LocaleProvider.text(h.reads.locale).close });
+                const isExpanded = parts.expanded || draggedKey !== null;
+                const isPaused = isExpanded || !isWindowFocused || !isPageVisible;
+                const renderToast = renderCard(h, parts, { text, drag, closeLabel: LocaleProvider.text(h.reads.locale).close });
                 return h.div
-                    .attrs({ part: 'Toasts', 'data-block': block, 'data-inline': inline, 'data-expanded': reading ? '' : undefined })
+                    .attrs({ part: 'Toasts', 'data-block': block, 'data-inline': inline, 'data-expanded': isExpanded ? '' : undefined })
                     .onMount(VirtualKeyboard.TrackKeyboard().pipe(Mount.map(() => Component.noop)))
                     .children(
-                        Relay(h, { key: 'relay', props: { ...(h.reads.locale !== undefined && { locale: h.reads.locale }), runs: reading || !focused || !visible ? [] : timed.map(runOf) } }),
+                        Relay(h, { key: 'relay', props: { ...(h.reads.locale !== undefined && { locale: h.reads.locale }), timerIds: isPaused ? [] : timedEntries.map(toTimerId) } }),
                         parts.viewport(h.div.attrs({ 'aria-label': text.toasts, 'aria-keyshortcuts': 'F6' })).children(
                             parts.toasts.map((toast) => {
-                                const entry = posted.get(toast.id);
-                                const element = entry?.ending?.by === 'swipe' ? h.div.style(Presence.style({ exit: { x: `${entry.ending.toward.x * direction * 100}%`, y: `${entry.ending.toward.y * 100}%` } })) : h.div;
-                                return parts.root({ element, toast }).children(entry === undefined ? undefined : draw(toast, entry));
+                                const entry = entriesByKey.get(toast.id);
+                                const element = entry?.dismissal?.reason === 'swipe' ? h.div.style(Presence.style({ exit: { x: `${entry.dismissal.direction.x * inlineDirection * 100}%`, y: `${entry.dismissal.direction.y * 100}%` } })) : h.div;
+                                return parts.root({ element, toast }).children(entry === undefined ? undefined : renderToast(toast, entry));
                             }),
                         ),
                     );
