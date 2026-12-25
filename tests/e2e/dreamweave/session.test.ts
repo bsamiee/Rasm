@@ -16,6 +16,10 @@ const PLUGIN = join(import.meta.dirname, '../../../.artifacts/vite/@rasm/dreamwe
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 const memory = (stem: string, description: string, body = 'Body.') => `---\nname: ${stem}\ndescription: ${description}\nmetadata:\n    type: feedback\n---\n\n${body}\n`;
 const lines = (text: string) => text.split('\n').filter((line) => line !== '');
+const findStore = (fs: FileSystem.FileSystem, folder: string) => {
+    const stores = join(folder, '../../../plugins/store');
+    return Effect.map(fs.readDirectory(stores), (names) => join(stores, names.find((name) => name.startsWith('dreamweave')) ?? ''));
+};
 
 const open = Effect.fnUntraced(function* ({
     memories,
@@ -120,7 +124,7 @@ layer(nodeServices, { excludeTestServices: true })('memories of a session', (it)
     );
 
     it.effect(
-        'give back the whole text of each skill a compaction cuts or leaves out, and ask for no reload',
+        'stand beside each skill of the session after every compaction, whole or named for a reload',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
             const plugin = yield* fs.makeTempDirectoryScoped();
@@ -132,14 +136,24 @@ layer(nodeServices, { excludeTestServices: true })('memories of a session', (it)
                 Effect.andThen(fs.makeDirectory(join(plugin, 'skills', skill), { recursive: true }), fs.writeFileString(join(plugin, 'skills', skill, 'SKILL.md'), `---\nname: ${skill}\ndescription: Rules of ${skill}\n---\n\n${`A rule of ${skill}.\n`.repeat(2000)}${last(skill)}\n`)),
             );
             const session = yield* open({ memories: {}, plugins: [plugin], answer: (unanswered) => Effect.succeed(unanswered.includes('read the manuals') ? { toolUses: skills.map((skill) => ({ name: 'Skill', input: { skill: `shop:${skill}` } })) } : { text: ['noted'] }) });
+            const compacted = Effect.gen(function* () {
+                yield* session.prompt('/compact');
+                yield* session.asked;
+                yield* session.prompt('go on');
+                const [asked = ''] = yield* session.asked;
+                const named = (sentence: RegExp) => skills.filter((skill) => sentence.exec(asked)?.[0].includes(`shop:${skill}`));
+                const standing = named(/need no reload: .*/v);
+                return { whole: skills.filter((skill) => asked.split(last(skill)).length === 2), toReload: named(/cut short or left out to save room: .*?\. /v).filter((skill) => !standing.includes(skill)) };
+            });
             yield* session.prompt('read the manuals');
-            yield* session.prompt('/compact');
-            yield* session.asked;
-            yield* session.prompt('go on');
-            const [asked = ''] = yield* session.asked;
+            const stored = yield* compacted;
+            const store = yield* findStore(fs, session.folder);
+            yield* fs.writeFileString(store, (yield* fs.readFileString(store)).replaceAll(/"shop:manual-(?=[06]")/gv, '"gone:manual-'));
 
-            expect(skills.filter((skill) => asked.split(last(skill)).length === 2)).toStrictEqual(skills);
-            expect(asked).not.toMatch(/cut short or left out|skill content truncated/v);
+            expect([stored, yield* compacted]).toStrictEqual([
+                { whole: skills.slice(2), toReload: ['manual-0', 'manual-1'] },
+                { whole: skills.slice(2, -1), toReload: ['manual-0', 'manual-1', 'manual-6'] },
+            ]);
         }),
         { timeout: 90_000 },
     );
@@ -149,15 +163,11 @@ layer(nodeServices, { excludeTestServices: true })('memories of a session', (it)
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
             const stored = yield* Deferred.make<string>();
-            const findStore = (folder: string) => {
-                const stores = join(folder, '../../../plugins/store');
-                return Effect.map(fs.readDirectory(stores), (names) => join(stores, names.find((name) => name.startsWith('dreamweave')) ?? ''));
-            };
             const session = yield* open({
                 memories: { 'alpha.md': memory('alpha', 'Alpha trap') },
                 answer: (unanswered, folder) =>
                     unanswered.includes('Consolidate in place')
-                        ? findStore(folder).pipe(
+                        ? findStore(fs, folder).pipe(
                               Effect.flatMap(fs.readFileString),
                               Effect.orDie,
                               Effect.tap((text) => Deferred.succeed(stored, text)),
@@ -168,7 +178,7 @@ layer(nodeServices, { excludeTestServices: true })('memories of a session', (it)
             const first = yield* session.prompt('/dream');
             const held = yield* Deferred.await(stored);
             yield* fs.writeFileString(
-                yield* findStore(session.folder),
+                yield* findStore(fs, session.folder),
                 held.replace(/(?<="expiresAtMs": ?)\d+/v, (at) => `${Number(at) - 120_000}`),
             );
 

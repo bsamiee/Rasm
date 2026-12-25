@@ -1,13 +1,12 @@
 import { Engine } from '@rasm/claude-mods/session/engine';
 import { Store } from '@rasm/claude-mods/session/store';
-import { Array, Cause, Context, Effect, HashSet, Layer, Option, Record, Ref, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Context, Effect, Layer, Option, Record, Result, Schema, String, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BYTES = 2 * 1024 * 1024;
 const SECTION = /(?<head>^### Skill: (?<name>[^\n]+)\n(?:[^\n]+\n)*\n)(?<body>(?:(?!^### Skill: ).)*)/gmsv;
 const BRACKETED = /(?:^|\n\n)\[[^\n]*\](?=\n|$)/gv;
-const MISSING = /^(?<opening>\s*The text of these skills was cut short or left out to save room: )(?<names>.*?)(?<closing>\. .*)$/sv;
 const ENCODER = new TextEncoder();
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,7 +15,7 @@ const Texts = Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, text: Sc
 
 class SkillTexts extends Context.Service<SkillTexts>()('@rasm/dreamweave/hooks/skill-texts/SkillTexts', {
     make: Effect.gen(function* () {
-        const [engine, store, shown] = yield* Effect.all([Engine, Store, Ref.make(HashSet.empty<string>())]);
+        const [engine, store] = yield* Effect.all([Engine, Store]);
         const key = `${engine.plugin.name}:skills`;
         const saved = store.get(key, Texts).pipe(
             Effect.tapError((error) => Effect.logWarning('skill texts unread', Cause.fail(error))),
@@ -36,25 +35,20 @@ class SkillTexts extends Context.Service<SkillTexts>()('@rasm/dreamweave/hooks/s
                     })
                     .pipe(Effect.when(Effect.succeed(name !== '')), Effect.ignore({ log: 'Warn', message: 'skill text not stored' }), Effect.annotateLogs({ skill: name })),
             restore: Effect.fnUntraced(function* (attachment: string) {
-                const [texts, before] = yield* Effect.all([saved, Ref.get(shown)]);
-                const { opening = '', names = '', closing = '' } = MISSING.exec(attachment)?.groups ?? {};
-                const absent = names.split(', ').filter((name) => name !== '' && !HashSet.has(before, name));
-                const [omitted, unsaved] = Array.partition(absent, (name) =>
-                    Result.map(
-                        Result.fromNullishOr(texts[name], () => name),
-                        (text) => `### Skill: ${name}\n\n${text}`,
-                    ),
-                );
-                const note = [...omitted, ...(Array.isReadonlyArrayEmpty(unsaved) ? [] : [`${opening}${unsaved.join(', ')}${closing}`])].join('\n\n');
+                const texts = yield* saved;
                 const sections = Array.fromIterable(attachment.matchAll(SECTION)).map(({ groups: { head = '', name = '', body = '' } = {} }) => {
-                    const full = texts[name]?.trimEnd() ?? '';
-                    return { head, name, full, body: Option.getOrElse(complete(body, full), () => body) };
+                    const full = Option.map(Record.get(texts, name), String.trimEnd);
+                    const completed = Option.flatMap(full, (text) => complete(body, text));
+                    return { head, name, full, body: Option.getOrElse(completed, () => body) };
                 });
-                const [whole, cut] = Array.partition(sections, ({ name, body, full }) => (body.startsWith(full) ? Result.succeed(name) : Result.fail(name)));
-                yield* Array.isReadonlyArrayEmpty(sections) ? Effect.void : Ref.set(shown, HashSet.fromIterable(whole));
+                const [whole, cut] = Array.partition(
+                    sections.filter(({ full }) => Option.isSome(full)),
+                    ({ name, body, full }) => (Option.exists(full, (text) => body.startsWith(text)) ? Result.succeed(name) : Result.fail(name)),
+                );
                 yield* Array.isReadonlyArrayEmpty(cut) ? Effect.void : Effect.logWarning('skills neither whole nor cut at a bracketed line').pipe(Effect.annotateLogs({ skills: cut.join(', ') }));
                 const lead = Array.isReadonlyArrayEmpty(sections) ? attachment : attachment.slice(0, attachment.search(SECTION));
-                return opening === '' ? [lead, ...sections.map(({ head, body }) => head + body)].join('') : Option.getOrNull(Option.liftPredicate(note, String.isNonEmpty));
+                const closing = Array.isReadonlyArrayEmpty(whole) ? [] : [`\n\nThese skills stand whole above and need no reload: ${whole.join(', ')}.`];
+                return [lead, ...sections.map(({ head, body }) => head + body), ...closing].join('');
             }),
         };
     }),
