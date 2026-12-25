@@ -1,7 +1,7 @@
 {
     "name": "@rasm/iconography",
     "version": "0.1.0",
-    "description": "SVG icon masters and optical-size families, light and dark themes, framed vector and bitmap images, ICO, ICNS, Icon Composer and icon font files, web and Chrome icon sets, and SVG symbol sprite sheets",
+    "description": "SVG icon masters and optical-size families, light and dark themes, framed vector and bitmap images, ICO, ICNS, Icon Composer and icon font files, web icon sets, and SVG symbol sprite sheets",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
