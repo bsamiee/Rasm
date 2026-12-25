@@ -92,7 +92,7 @@ struct EffectsOracleTests {
 
     @Test(
         arguments: [
-            BlurEffect.Gaussian(), BlurEffect.Backdrop(), OpticsEffect.VelocityMotionBlur(), LightingEffect.LayerStyles(stroke: .init(width: 4)), FinishingEffect.deband(FinishingDeband()),
+            BlurEffect.Gaussian(), BlurEffect.Backdrop(), OpticsEffect.VelocityMotionBlur(), LightingEffect.LayerStyles(stroke: .init(width: 4)), FinishingEffect.Deband(),
             MediaEffect.BlockGlitch()
         ] as [any DrawnEffect]) func anEffectKeepsItsLengthsOnBattery(_ effect: any DrawnEffect)
     {
@@ -213,8 +213,8 @@ struct EffectsOracleTests {
     }
 
     @Test(arguments: [(1, 0), (2, 0.5), (4, 1), (16, 1)] as [(Float, Float)]) func aGainMapFollowsWhatTheDisplayCanShowNow(_ headroom: Float, _ weight: Float) throws {
-        let map = try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4)
-        let drawn = FinishingEffect.gainMap(Image(systemName: "sun.max"), map).draw(in: CGSize(width: 100, height: 100), context: EffectContext(headroom: headroom), budget: .full)
+        let map = FinishingEffect.GainMap(image: Image(systemName: "sun.max"), minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4)
+        let drawn = map.draw(in: CGSize(width: 100, height: 100), context: EffectContext(headroom: headroom), budget: .full)
         expectNoDifference(unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: GainMapRecord.self).weight }, weight)
     }
 
