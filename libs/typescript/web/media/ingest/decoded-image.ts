@@ -43,8 +43,8 @@ class DecodedImage {
     );
 
     static readonly formats: Effect.Effect<ReadonlySet<Mime>> = Effect.gen(function* () {
-        const written = yield* Effect.filter(Struct.keys(DecodedImage.#isCanvasFormat), (type) => DecodedImage.#isCanvasFormat[type], { concurrency: 'unbounded' });
-        return new Set([...written, ...Struct.keys(yield* DecodedImage.Encoders)]);
+        const isCanvasFormat = yield* Effect.filter(Struct.keys(DecodedImage.#isCanvasFormat), (type) => DecodedImage.#isCanvasFormat[type], { concurrency: 'unbounded' });
+        return new Set([...isCanvasFormat, ...Struct.keys(yield* DecodedImage.Encoders)]);
     });
 
     static readonly decode = (source: ImageBitmapSource, subject: string, options?: ImageBitmapOptions): Effect.Effect<DecodedImage, WebMediaError, Scope.Scope> =>

@@ -121,7 +121,7 @@ const PlacementFigure = Html.component({ name: 'PlacementFigure', props: Placeme
         return h.figure
             .class('placement-figure')
             .attr('data-framing', placement.kind === 'image' && placement.role === 'photograph' && placement.framing.mode === 'cover' ? 'cover' : undefined)
-            .style({ '--media-ratio': `${Placement.aspectRatio(placement)}` })
+            .style({ '--media-aspect-ratio': `${Placement.aspectRatio(placement)}` })
             .onMount(HtmlMount.OnScreen({ rootMargin: '100% 0px' }).pipe(Mount.map((near) => PlacementFigureMessage.ChangedNear({ near }))))
             .children(
                 h.div

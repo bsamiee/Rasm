@@ -44,7 +44,7 @@ it.each([
     expect(HtmlScene.start(VideoPlayer, inline).given(model).current.get(Locator.tag('video')).attrs?.['poster']).toBe(shown);
 });
 
-it('allows ambient motion only when enabled, reverses on a user toggle and respects reduced-motion changes', () => {
+it('allows background motion only when enabled, reverses on a user toggle and respects reduced-motion changes', () => {
     const props = { ...videoProps, presentation: VideoPlayer.Presentation.cases.Background.make({}) };
     const state = Story.start(VideoPlayer, props)
         .send({ _tag: 'Revealed', extent: { width: 200, density: 1 } })
