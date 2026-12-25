@@ -57,6 +57,14 @@ suite(Layer.provideMerge(ProcessInheritance.layer(), layer), { excludeTestServic
     );
 
     it.effect(
+        'hands a child the nearest span that takes part, where the active one opts out',
+        Effect.fnUntraced(function* () {
+            const held = yield* context.pipe(Effect.withSpan('private', { annotations: Context.make(Tracer.DisablePropagation, true) }), Effect.provideService(Tracer.ParentSpan, EXTERNAL));
+            assert.strictEqual(held.traceparent, TRACEPARENT);
+        }),
+    );
+
+    it.effect(
         'keeps a span no other process can see to itself',
         Effect.fnUntraced(function* () {
             assert.deepStrictEqual(yield* context.pipe(Effect.withSpan('inner'), Effect.withSpan('outer')), { traceparent: undefined, baggage: undefined });
