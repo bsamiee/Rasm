@@ -16,12 +16,15 @@ struct MarkdownFormat {
     func toggling(_ selections: [NSRange], contents: [NSRange], in source: NSString) -> (edit: EditorSourceEdit, selections: [NSRange]) {
         let distinct = selections.uniqued { selection in selection.length > 0 ? selection : source.wordRange(around: selection.location) }
         let pieces = distinct.map { selection in lines(of: selection, in: source) }
+        let targets = merging(pieces.flatMap(\.self), contents: contents, in: source)
         let isOn = isActive(over: selections, contents: contents, in: source)
-        let changes = pieces.joined().map { piece in isOn ? removal(around: piece, contents: contents, in: source) : addition(to: piece, contents: contents, in: source) }
+        let changes = targets.map { target in isOn ? removal(around: target, contents: contents, in: source) : addition(to: target, contents: contents, in: source) }
         let shifts = changes.map(\.delta).reductions(0) { shift, delta in shift + delta }
         let moved = zip(changes, shifts).map { change, shift in NSRange(location: change.selection.location + shift, length: change.selection.length) }
-        let ends = pieces.map(\.count).reductions(0) { end, count in end + count }
-        let kept = ends.adjacentPairs().compactMap { start, end in moved[start..<end].first.flatMap { first in moved[start..<end].last.map { last in NSUnionRange(first, last) } } }
+        let kept = pieces.compactMap { lines -> NSRange? in
+            let held = zip(targets, moved).filter { target, _ in lines.contains { line in Self.holds(target, line) } }.map(\.1)
+            return held.first.map { first in held.reduce(first) { whole, range in NSUnionRange(whole, range) } }
+        }
         return (EditorSourceEdit(changes.flatMap(\.replacements)), kept)
     }
 
@@ -32,7 +35,20 @@ struct MarkdownFormat {
 
     // --- [CHANGES]
 
-    private func enclosing(_ piece: NSRange, contents: [NSRange]) -> NSRange? { contents.first { content in content.location <= piece.location && content.upperBound >= piece.upperBound } }
+    private static func holds(_ range: NSRange, _ piece: NSRange) -> Bool { range.location <= piece.location && range.upperBound >= piece.upperBound }
+
+    private func enclosing(_ piece: NSRange, contents: [NSRange]) -> NSRange? { contents.first { content in Self.holds(content, piece) } }
+
+    private func merging(_ pieces: [NSRange], contents: [NSRange], in source: NSString) -> [NSRange] {
+        let reaching = pieces.map { piece in
+            let word = piece.length > 0 ? piece : source.wordRange(around: piece.location)
+            let shared = contents.filter { content in NSIntersectionRange(content, word).length > 0 || Self.holds(content, piece) }
+            return (piece: piece, reach: shared.reduce(piece) { whole, content in NSUnionRange(whole, content) })
+        }
+        return reaching.chunked { left, right in left.reach.upperBound > right.reach.location }.compactMap { group in
+            group.first.flatMap { first in group.last.map { last in NSUnionRange(first.piece, last.piece) } }
+        }
+    }
 
     private func removal(around piece: NSRange, contents: [NSRange], in source: NSString) -> (replacements: [EditorSourceEdit.Replacement], selection: NSRange, delta: Int) {
         let held = enclosing(piece, contents: contents).flatMap { content in marks(around: content, in: source) }

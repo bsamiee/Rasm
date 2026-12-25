@@ -50,6 +50,20 @@ struct MarkdownTests {
         expectNoDifference(session.document.text, source)
     }
 
+    @MainActor
+    @Test(
+        arguments: [
+            ("**one two**", [NSRange(2..<5), NSRange(6..<9)], "one two", [NSRange(0..<7)]),
+            ("**one two** three", [NSRange(2..<5), NSRange(6..<9), NSRange(12..<17)], "**one two** **three**", [NSRange(2..<9), NSRange(14..<19)])
+        ] as [(String, [NSRange], String, [NSRange])]) func selectionsUnderOneMarkChangeItOnce(source: String, selections: [NSRange], expected: String, kept: [NSRange])
+    {
+        let session = EditorSession(document: EditorDocument(source))
+        session.select(selections)
+        MarkdownFormatting().apply(.bold, to: session, configuration: .standard)
+        expectNoDifference(session.document.text, expected)
+        expectNoDifference(session.selectedRanges, kept)
+    }
+
     @Test func aPictureStandsBetweenTheTextAroundIt() {
         let nodes = MarkdownNode.parse("a ![b](https://a.example/b.png) c", baseURL: nil)
         expectNoDifference(nodes.first?.children.map(\.picture), [nil, URL(string: "https://a.example/b.png"), nil])
