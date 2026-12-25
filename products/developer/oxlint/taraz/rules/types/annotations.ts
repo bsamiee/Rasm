@@ -1,4 +1,4 @@
-import type { ESTree, Fixer } from '@oxlint/plugins';
+import type { ESTree } from '@oxlint/plugins';
 import { Nodes } from '#/ast/nodes';
 import { defineRules } from '#/define-rules';
 
@@ -18,7 +18,7 @@ const annotations = defineRules(import.meta.url, {
         check: {
             VariableDeclarator: (declarator) => {
                 const node = Nodes.as(Nodes.annotation(Nodes.constant(declarator)?.id), 'TSUnknownKeyword', 'TSObjectKeyword');
-                return node !== undefined && Nodes.is('ObjectExpression', 'ArrayExpression')(declarator.init) && { node, messageId: 'erased', to: (fixer: Fixer) => fixer.remove(node.parent) };
+                return node !== undefined && Nodes.is('ObjectExpression', 'ArrayExpression')(declarator.init) && { node, messageId: 'erased', to: [{ range: node.parent.range, text: '' }] };
             },
         },
     },
@@ -32,12 +32,14 @@ const annotations = defineRules(import.meta.url, {
                 const sequence = program.isGlobal(reference?.typeName, 'Readonly') ? reference?.typeArguments?.params[0] : undefined;
                 const isMarked = sequence?.type === 'TSTypeOperator' && sequence.operator === 'readonly';
                 const [open, close] = Nodes.owner(node, 'TSArrayType', 'elementType') !== undefined || Nodes.owner(node, 'TSIndexedAccessType', 'objectType') !== undefined ? ['(', ')'] : ['', ''];
-                const isPlain = sequence !== undefined && program.source.getCommentsInside(node).every((comment) => Nodes.contains(sequence, comment));
                 return (
                     (isMarked || sequence?.type === 'TSArrayType' || sequence?.type === 'TSTupleType') && {
                         node,
                         messageId: 'sequence',
-                        to: isPlain ? (fixer: Fixer) => [fixer.replaceTextRange([node.range[0], sequence.range[0]], `${open}${isMarked ? '' : 'readonly '}`), fixer.replaceTextRange([sequence.range[1], node.range[1]], close)] : undefined,
+                        to: [
+                            { range: [node.range[0], sequence.range[0]], text: `${open}${isMarked ? '' : 'readonly '}` },
+                            { range: [sequence.range[1], node.range[1]], text: close },
+                        ],
                     }
                 );
             },

@@ -1,4 +1,4 @@
-import type { ESTree, Fixer } from '@oxlint/plugins';
+import type { ESTree } from '@oxlint/plugins';
 import { Nodes, type Site } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
 import { defineRules } from '#/define-rules';
@@ -103,13 +103,13 @@ const promises = defineRules(import.meta.url, {
                 const final = properties?.some((property) => Nodes.key(property) === 'signal') === true ? undefined : properties?.at(-1);
                 const canDeclare = parameter === undefined ? bridge !== undefined && evaluator !== undefined && Nodes.contains(bridge, evaluator) && !program.binds(node, 'signal') : given === parameter;
                 const canPass = signal === null && canDeclare && (final !== undefined || (options === undefined && last !== undefined && operation?.isLast === true));
-                const pass = (fixer: Fixer) => {
-                    const close = parameter === undefined && evaluator !== undefined ? program.source.getFirstToken(evaluator, { filter: ({ value }) => value === ')' }) : null;
-                    const [after, passed] = final === undefined ? [last, `, { ${field} }`] : [final, `, ${field}`];
-                    return [...(close === null ? [] : [fixer.insertTextBefore(close, label)]), ...(after === undefined ? [] : [fixer.insertTextAfter(after, passed)])];
-                };
+                const close = parameter === undefined && evaluator !== undefined ? program.source.getFirstToken(evaluator, { filter: ({ value }) => value === ')' }) : null;
+                const passed = [
+                    [close?.range[0], label],
+                    [(final ?? last)?.range[1], final === undefined ? `, { ${field} }` : `, ${field}`],
+                ] as const;
                 const missed = isCancellable ? 'timeout' : 'dropped';
-                return operation !== undefined && (isMissing || (isCancellable && isUncancelled) || isDefaulted) && { node, messageId: isDefaulted ? 'defaulted' : missed, data: { name }, to: canPass ? pass : undefined };
+                return operation !== undefined && (isMissing || (isCancellable && isUncancelled) || isDefaulted) && { node, messageId: isDefaulted ? 'defaulted' : missed, data: { name }, to: canPass ? passed.flatMap(([at, text]) => (at === undefined ? [] : [{ range: [at, at], text }])) : undefined };
             });
         },
     },

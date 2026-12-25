@@ -1,4 +1,4 @@
-import type { ESTree, Fixer } from '@oxlint/plugins';
+import type { ESTree } from '@oxlint/plugins';
 import { Nodes, type Site } from '#/ast/nodes';
 import { defineRules } from '#/define-rules';
 
@@ -36,7 +36,7 @@ const logging = defineRules(import.meta.url, {
             const loggers = Nodes.as(program.origin(list, 'unescaped'), 'ArrayExpression')?.elements;
             const merge = program.property(options, 'mergeWithExisting');
             const printsAlone = loggers?.every((entry) => program.is(Nodes.head(program.origin(entry)), CONSOLE)) === true;
-            return list !== undefined && (merge === null || Nodes.isLiteral(merge, false)) && printsAlone && layers.some(isTracer) && { node: list, messageId: 'dropped', to: options === undefined ? (fixer: Fixer) => fixer.insertTextAfter(list, ', { mergeWithExisting: true }') : undefined };
+            return list !== undefined && (merge === null || Nodes.isLiteral(merge, false)) && printsAlone && layers.some(isTracer) && { node: list, messageId: 'dropped', to: options === undefined ? [{ range: [list.range[1], list.range[1]], text: ', { mergeWithExisting: true }' }] : undefined };
         },
     },
     'no-field-in-log-message': {

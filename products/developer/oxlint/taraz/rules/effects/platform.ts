@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import type { ESTree, Fixer } from '@oxlint/plugins';
+import type { ESTree } from '@oxlint/plugins';
 import { Nodes, type Site } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
 import { Templates } from '#/ast/templates';
@@ -123,7 +123,7 @@ const platform = defineRules(import.meta.url, {
                     .flatMap(({ local }) => program.reads(local))
                     .flatMap((use) => paths(program, use))
                     .filter((node) => isPathname(program, node))
-                    .map((node) => ({ node, messageId: 'pathname', to: node.type === 'MemberExpression' && Nodes.key(node) === 'pathname' ? (fixer: Fixer) => fixer.replaceText(node, program.text(node.object)) : undefined })),
+                    .map((node) => ({ node, messageId: 'pathname', to: node.type === 'MemberExpression' && Nodes.key(node) === 'pathname' ? [{ range: node.range, text: program.text(node.object) }] : undefined })),
             MetaProperty: ({ meta, parent }, program) =>
                 meta.name === 'import' &&
                 LOCATIONS.has(Nodes.key(parent) ?? '') &&

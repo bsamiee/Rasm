@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import type { Context, CreateOnceRule, DiagnosticData, ESTree, FixFn, RuleMeta } from '@oxlint/plugins';
+import type { Context, CreateOnceRule, DiagnosticData, ESTree, Fix, RuleMeta } from '@oxlint/plugins';
 import { Edits, type Pieces } from '#/ast/edits';
 import { Nodes } from '#/ast/nodes';
 import { Program, type Selector } from '#/ast/program';
@@ -12,7 +12,7 @@ const ROOT = new URL('.', import.meta.url).pathname;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Finding<M extends string> = { readonly node: ESTree.Node; readonly messageId: M; readonly data?: DiagnosticData; readonly captures?: Pieces; readonly to?: string | FixFn | undefined };
+type Finding<M extends string> = { readonly node: ESTree.Node; readonly messageId: M; readonly data?: DiagnosticData; readonly captures?: Pieces; readonly to?: string | readonly Fix[] | undefined };
 type Findings<M extends string> = Finding<M> | false | undefined | readonly Findings<M>[];
 type Handler<N, M extends string> = { check(node: N, program: Program, context: Context): Findings<M> }['check'];
 type Definition<M extends string> = Pick<RuleMeta, 'defaultOptions' | 'schema'> &
@@ -61,7 +61,8 @@ const defineRules = <const M extends Readonly<Record<string, string>>>(url: stri
                                     .filter((finding) => !isTranslated(context, finding.node))
                                     .forEach(({ node: site, messageId, data: given, captures = {}, to }) => {
                                         const kind = edits.get(messageId);
-                                        const fix = typeof to === 'string' ? Edits.to(program, site, to, captures) : to;
+                                        const written = typeof to === 'string' ? Edits.to(program, site, to, captures) : to;
+                                        const fix = written !== undefined && Edits.keepsComments(program, written) ? () => [...written] : undefined;
                                         const data = { ...Object.fromEntries(Object.entries(captures).map(([label, piece]) => [label.slice(1), 'text' in piece ? piece.text : program.text(piece)])), ...given };
                                         context.report({ node: site, messageId, data, ...(fix !== undefined && kind === 'fix' && { fix }), ...(fix !== undefined && kind === 'suggest' && { suggest: [{ messageId, data, fix }] }) });
                                     });

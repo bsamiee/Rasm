@@ -1,6 +1,6 @@
 import { isIdentifierName, isKeyword, isStrictBindReservedWord } from '@babel/helper-validator-identifier';
-import type { ESTree, FixFn, Fixer, Scope, Variable } from '@oxlint/plugins';
-import { type Edit, Edits } from '#/ast/edits';
+import type { ESTree, Fix, Scope, Variable } from '@oxlint/plugins';
+import { Edits } from '#/ast/edits';
 import { Exports } from '#/ast/exports';
 import { Nodes, type Site } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
@@ -57,14 +57,14 @@ const canRename = (program: Program, variable: Variable | undefined, name: strin
 
 // --- [ALIASES]
 
-const aliased = (node: ESTree.Node, name: string, alias: string, to?: FixFn) => ({ node, messageId: 'aliased' as const, data: { name, alias }, to });
+const aliased = (node: ESTree.Node, name: string, alias: string, to?: readonly Fix[]) => ({ node, messageId: 'aliased' as const, data: { name, alias }, to });
 
-const replaced = (program: Program, declaration: ESTree.Node, variable: Variable | undefined, declared: Edit, name: string): FixFn | undefined =>
-    variable === undefined || program.reads(variable).some(({ parent }) => parent?.type === 'ExportSpecifier') || declaration.parent?.type === 'ExportNamedDeclaration' || program.source.getCommentsInside(declaration).length > 0 ? undefined : () => [declared, ...Edits.rename(program, variable, name)];
+const replaced = (program: Program, declaration: ESTree.Node, variable: Variable | undefined, declared: Fix, name: string): readonly Fix[] | undefined =>
+    variable === undefined || program.reads(variable).some(({ parent }) => parent?.type === 'ExportSpecifier') || declaration.parent?.type === 'ExportNamedDeclaration' ? undefined : [declared, ...Edits.rename(program, variable, name)];
 
-const removed = (program: Program, declaration: ESTree.Node, id: ESTree.Node, name: string): FixFn | undefined => replaced(program, declaration, program.variable(id), Edits.remove(program, declaration), name);
+const removed = (program: Program, declaration: ESTree.Node, id: ESTree.Node, name: string): readonly Fix[] | undefined => replaced(program, declaration, program.variable(id), Edits.remove(program, declaration), name);
 
-const inlined = (program: Program, { id, parent }: ESTree.VariableDeclarator, name: string): FixFn | undefined => (parent.type === 'VariableDeclaration' && parent.declarations.length === 1 ? removed(program, parent, id, name) : undefined);
+const inlined = (program: Program, { id, parent }: ESTree.VariableDeclarator, name: string): readonly Fix[] | undefined => (parent.type === 'VariableDeclaration' && parent.declarations.length === 1 ? removed(program, parent, id, name) : undefined);
 
 const rootName = (name: ESTree.TSTypeName): ESTree.IdentifierReference | undefined => {
     const root = name.type === 'TSQualifiedName' ? rootName(name.left) : name;
@@ -136,9 +136,7 @@ const declarations = defineRules(import.meta.url, {
                         );
                         const isPrivate = () => !Exports.of(program).has(definition?.node) && program.reads(variable).every(({ parent }) => parent?.type !== 'ExportSpecifier') && canRename(program, variable, target);
                         return (
-                            node !== undefined &&
-                            !isGiven &&
-                            !patterns.some((pattern) => pattern.test(bare)) && { node, messageId: 'cased', data: { name, kind, casing }, to: isPrivate() ? (): Edit[] => [{ range: [node.range[0], node.range[0] + name.length], text: target }, ...Edits.rename(program, variable, target)] : undefined }
+                            node !== undefined && !isGiven && !patterns.some((pattern) => pattern.test(bare)) && { node, messageId: 'cased', data: { name, kind, casing }, to: isPrivate() ? [{ range: [node.range[0], node.range[0] + name.length], text: target }, ...Edits.rename(program, variable, target)] : undefined }
                         );
                     }),
                 ),
@@ -245,8 +243,8 @@ const declarations = defineRules(import.meta.url, {
                 const isStatement = parent.type === 'VariableDeclaration' && parent.kind === 'const' && parent.declarations.length === 1 && (parent.parent.type === 'BlockStatement' || parent.parent.type === 'Program');
                 const isLast = program.source.getDeclaredVariables(node).every((binding) => program.reads(binding).every(({ range }) => range[0] >= parent.range[1]));
                 const steps = pairs.map(([target, value]) => `const ${target === null || target === undefined ? '' : program.text(target)} = ${program.text(value)};`);
-                const canUnpack = isStatement && isLast && (id.type !== 'ObjectPattern' || id.properties.length === bound) && program.source.getCommentsInside(parent).length === 0;
-                return bound > 0 && isUntyped(id) && { node, messageId: bound < pairs.length ? 'dropped' : 'packed', data: { bound, count: pairs.length }, to: canUnpack ? (fixer: Fixer) => fixer.replaceText(parent, steps.join('\n')) : undefined };
+                const canUnpack = isStatement && isLast && (id.type !== 'ObjectPattern' || id.properties.length === bound);
+                return bound > 0 && isUntyped(id) && { node, messageId: bound < pairs.length ? 'dropped' : 'packed', data: { bound, count: pairs.length }, to: canUnpack ? [{ range: parent.range, text: steps.join('\n') }] : undefined };
             },
         },
     },

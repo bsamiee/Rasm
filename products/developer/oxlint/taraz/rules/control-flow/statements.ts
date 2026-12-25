@@ -1,4 +1,4 @@
-import type { ESTree, FixFn } from '@oxlint/plugins';
+import type { ESTree } from '@oxlint/plugins';
 import { Edits } from '#/ast/edits';
 import { Nodes, type Site } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
@@ -238,14 +238,11 @@ const statements = defineRules(import.meta.url, {
                 const following = alternate === null && then?.prefix === 'return' && parent.type === 'BlockStatement' ? Nodes.as(parent.body[parent.body.indexOf(node) + 1], 'ReturnStatement') : undefined;
                 const otherwise = settled(alternate ?? following);
                 const isSkip = alternate === null && then?.prefix === 'yield*' && program.is(Nodes.head(owner.parent), { Effect: ['fn', 'fnUntraced', 'gen'] });
-                const losesComment = following !== undefined && program.source.getCommentsBefore(following).length + program.source.getCommentsInside(following).length > 0;
-                const isChoice = then !== undefined && !losesComment && (isSkip || otherwise?.prefix === then.prefix) && messageId !== 'traversal';
+                const isChoice = then !== undefined && (isSkip || otherwise?.prefix === then.prefix) && messageId !== 'traversal';
                 const captures = { $test: test, ...(then !== undefined && { $then: then.value }), ...(otherwise !== undefined && { $else: otherwise.value }) };
-                const to: FixFn = (fixer) => {
-                    const edits = Edits.to(program, node, isSkip ? '$test ? $then : Effect.void' : '$test ? $then : $else', captures, (text) => `${then?.prefix ?? ''} ${text};`)(fixer);
-                    return Array.isArray(edits) && following !== undefined ? [...edits, fixer.removeRange([node.range[1], following.range[1]])] : edits;
-                };
-                return !isExempt && Nodes.owner(node, 'IfStatement', 'alternate') === undefined && { node, messageId, to: isChoice ? to : undefined };
+                const chosen = isChoice ? Edits.to(program, node, isSkip ? '$test ? $then : Effect.void' : '$test ? $then : $else', captures, (text) => `${then.prefix} ${text};`) : undefined;
+                const to = following === undefined ? chosen : chosen?.concat({ range: [node.range[1], following.range[1]], text: '' });
+                return !isExempt && Nodes.owner(node, 'IfStatement', 'alternate') === undefined && { node, messageId, to };
             },
             SwitchStatement: (node) => node.cases.length > 1 && node.cases.some(({ test }) => test === null) && node.cases.every(({ test, consequent: [only, ...others] }) => (test === null || test.type === 'Literal') && others.length === 0 && (only === undefined || returnsValue(only))) && { node, messageId: 'value' },
             ForStatement: (node, program) => {

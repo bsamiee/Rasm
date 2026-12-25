@@ -23,6 +23,7 @@ testRule('no-erased-literal', {
     ],
     invalid: [
         { name: 'fixes unknown type annotation erasing a const object literal', code: `const payload: unknown = { id: 42 };`, output: `const payload = { id: 42 };`, errors: [{ messageId: 'erased', line: 1 }] },
+        { name: 'reports an erased literal without autofixing when removing the annotation would drop a comment', code: `const payload: /* open */ object = { id: 42 };`, output: null, errors: [{ messageId: 'erased', line: 1 }] },
         { name: 'fixes object type annotation erasing a const array literal', code: `const payload: object = [1, 2];`, output: `const payload = [1, 2];`, errors: [{ messageId: 'erased', line: 1 }] },
     ],
 });

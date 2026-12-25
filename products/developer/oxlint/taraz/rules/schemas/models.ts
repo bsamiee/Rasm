@@ -1,4 +1,4 @@
-import type { ESTree, Fixer } from '@oxlint/plugins';
+import type { ESTree } from '@oxlint/plugins';
 import { Edits } from '#/ast/edits';
 import { Exports } from '#/ast/exports';
 import { Nodes, type Site } from '#/ast/nodes';
@@ -57,7 +57,7 @@ const models = defineRules(import.meta.url, {
                         node,
                         messageId: 'suffix',
                         data: { name: node.name },
-                        to: Exports.of(program).has(parent) ? undefined : (fixer: Fixer) => [fixer.insertTextAfter(node, 'Error'), ...program.source.getDeclaredVariables(parent).flatMap((variable) => Edits.rename(program, variable, `${node.name}Error`))],
+                        to: Exports.of(program).has(parent) ? undefined : [{ range: [node.range[1], node.range[1]], text: 'Error' }, ...program.source.getDeclaredVariables(parent).flatMap((variable) => Edits.rename(program, variable, `${node.name}Error`))],
                     }
                 );
             },
@@ -75,7 +75,7 @@ const models = defineRules(import.meta.url, {
             const isFirstMatch = mode === null || (known !== undefined && (known.value === undefined || known.value === 'anyOf'));
             const listed = isFirstMatch ? alternatives(program, members) : [];
             const last = listed.findLastIndex((node) => !program.is(program.origin(node), UNREACHABLE));
-            const moved = (position: number) => (fixer: Fixer) => listed.slice(position, last + 1).map((held, index, run) => fixer.replaceText(held, program.text(run[index + 1] ?? run[0] ?? held)));
+            const moved = (position: number) => listed.slice(position, last + 1).map((held, index, run) => ({ range: held.range, text: program.text(run[index + 1] ?? run[0] ?? held) }));
             return listed.slice(0, Math.max(last, 0)).map((node, position) => program.is(program.origin(node), CATCH_ALLS) && { node, messageId: 'shadowed', data: { name: program.text(node) }, to: moved(position) });
         },
     },
@@ -117,7 +117,7 @@ const models = defineRules(import.meta.url, {
                 const isLocal = isPrivate && !reads.some((read) => read.parent?.type === 'ExportSpecifier') && (site === undefined ? root?.name === id.name : isReplaceable);
                 const name = query === undefined ? '' : `${program.text(query)}${indexed === undefined ? '' : '.Type'}`;
                 const canReplace = site !== undefined && program.source.getCommentsBefore(node).length === 0;
-                return isLocal && isNamed && schema !== undefined && { node: typeAnnotation, messageId: 'paired', data: { name }, to: canReplace ? (fixer: Fixer) => [Edits.remove(program, node), fixer.replaceText(site.parent ?? site, `typeof ${name}`)] : undefined };
+                return isLocal && isNamed && schema !== undefined && { node: typeAnnotation, messageId: 'paired', data: { name }, to: canReplace ? [Edits.remove(program, node), { range: (site.parent ?? site).range, text: `typeof ${name}` }] : undefined };
             },
         },
     },

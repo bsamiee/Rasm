@@ -23,7 +23,7 @@ const tagged = (program: Program, element: ESTree.Node | null) => {
     const call = Nodes.as(element, 'CallExpression');
     const [tag, field, ...others] = program.is(call?.callee, { Schema: ['TaggedStruct'] }) ? (call?.arguments ?? []) : [];
     const name = tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value !== '__proto__' && !/^\d+$/v.test(tag.value) ? tag.value : undefined;
-    return tag === undefined || field === undefined || name === undefined || others.length > 0 ? undefined : { name, field, text: `${IDENTIFIER.test(name) ? name : program.text(tag)}: ${program.text(field)}` };
+    return tag === undefined || field === undefined || name === undefined || others.length > 0 ? undefined : { name, text: `${IDENTIFIER.test(name) ? name : program.text(tag)}: ${program.text(field)}` };
 };
 
 const stated = (type: ESTree.TSType): string | undefined => {
@@ -73,12 +73,11 @@ const unions = defineRules(import.meta.url, {
                 const isCustom = program.is(step?.callee, { Schema: ['toTaggedUnion'] }) && !Nodes.isLiteral(step?.rest[0], '_tag');
                 return isCustom || PARTS.has(Nodes.key(use.parent) ?? '') || program.is(Nodes.as(Nodes.owner(use, 'ArrayExpression', 'elements')?.parent, 'CallExpression')?.callee, { Schema: ['Union'] });
             };
-            const isPlain = input !== undefined && program.source.getCommentsInside(input).every((comment) => cases.some((held) => held !== undefined && Nodes.contains(held.field, comment)));
             return (
                 node !== undefined &&
                 input !== undefined &&
                 isDistinct(cases.map((held) => held?.name)) &&
-                !program.uses(node).some(isRead) && { node, messageId: 'schema', captures: { $cases: { type: 'ObjectExpression', range: input.range, text: `{ ${cases.map((held) => held?.text).join(', ')} }` } }, to: isPlain ? 'Schema.TaggedUnion($cases)' : undefined }
+                !program.uses(node).some(isRead) && { node, messageId: 'schema', captures: { $cases: { type: 'ObjectExpression', range: input.range, text: `{ ${cases.map((held) => held?.text).join(', ')} }` } }, to: 'Schema.TaggedUnion($cases)' }
             );
         },
         check: { TSUnionType: (node, program) => node.parent.type === 'TSTypeAliasDeclaration' && program.runsEffect && isDistinct(node.types.map(stated)) && { node, messageId: 'data' } },

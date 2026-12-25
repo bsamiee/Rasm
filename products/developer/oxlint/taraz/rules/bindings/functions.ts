@@ -1,4 +1,4 @@
-import type { ESTree, Fixer, Scope, Variable } from '@oxlint/plugins';
+import type { ESTree, Fix, Scope, Variable } from '@oxlint/plugins';
 import { Edits } from '#/ast/edits';
 import { Nodes, type Site } from '#/ast/nodes';
 import type { Program } from '#/ast/program';
@@ -93,7 +93,7 @@ const rebuilt = (program: Program, node: ESTree.Node, callee: ESTree.Node) => {
     const isUnique = (scope: Scope): boolean => name !== undefined && (scope.set.get(name)?.identifiers ?? []).every(({ parent }) => parent === node.parent) && (scope.set.has(name) || scope.through.every(({ identifier, resolved }) => identifier.name !== name || resolved !== null));
     const isDeclared = statement !== undefined && program.references(node).every(({ resolved }) => resolved === null || resolved.identifiers.every((identifier) => identifier.range[0] < statement.range[0] || Nodes.contains(node, identifier)));
     const isMovable = isDeclared && declaration?.declarations.length === 1 && program.source.scopeManager.scopes.every(isUnique);
-    const to = isMovable ? (fixer: Fixer) => [Edits.remove(program, declaration), fixer.insertTextBefore(statement, `${program.text(declaration)}\n`)] : undefined;
+    const to = isMovable ? [Edits.remove(program, declaration), { range: [statement.range[0], statement.range[0]], text: `${program.text(declaration)}\n` } satisfies Fix] : undefined;
     return callback !== undefined && !isTested && lazy === undefined && !isInitial(program, node) && program.isClosed(node) && { node, messageId: 'rebuilt' as const, data: { name: program.text(callee) }, to };
 };
 

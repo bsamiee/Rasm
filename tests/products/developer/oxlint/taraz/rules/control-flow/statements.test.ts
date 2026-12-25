@@ -91,6 +91,15 @@ testRule(
             { name: 'reports early return guard inside a host listener callback', code: `element.addEventListener('click', () => {\nif (busy) { return; }\nrun();\n});`, errors: [{ messageId: 'host', line: 2 }] },
             { name: 'fixes value-returning if followed by return into a ternary', code: `export const f = (x: number) => {\nif (x > 1) { return 1; }\nreturn 2;\n};`, output: `export const f = (x: number) => {\nreturn x > 1 ? 1 : 2;\n};`, errors: [{ messageId: 'value', line: 2 }] },
             {
+                name: 'fixes an if whose values hold a comment and leaves one whose comment has no place in a ternary',
+                code: `export const f = (x: number) => {\nif (x > 1) { return 1; }\nreturn size(/* em */ 2);\n};\nexport const g = (x: number) => {\nif (x > 1) { return 1; }\n// fallback\nreturn 2;\n};`,
+                output: `export const f = (x: number) => {\nreturn x > 1 ? 1 : size(/* em */ 2);\n};\nexport const g = (x: number) => {\nif (x > 1) { return 1; }\n// fallback\nreturn 2;\n};`,
+                errors: [
+                    { messageId: 'value', line: 2 },
+                    { messageId: 'value', line: 6 },
+                ],
+            },
+            {
                 name: 'classifies value-returning if testing Deferred.isDoneUnsafe as value rather than effect',
                 code: `import { Deferred } from 'effect';\nexport const choose = () => { if (Deferred.isDoneUnsafe(ready)) { return 'ready'; } return 'waiting'; };`,
                 output: `import { Deferred } from 'effect';\nexport const choose = () => { return Deferred.isDoneUnsafe(ready) ? 'ready' : 'waiting'; };`,
