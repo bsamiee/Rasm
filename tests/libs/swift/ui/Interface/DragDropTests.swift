@@ -15,20 +15,15 @@ private struct Row: Identifiable, Equatable, Sendable { let id: Int }
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DragDropTests {
-    @Test func fileDropPolicyFiltersFilesPackagesDirectoriesAndTypes() {
-        let policy = FileDropPolicy(allowedContentTypes: [.swiftSource, .json], allowsDirectories: false, allowsMultiple: true)
-
-        #expect(policy.accepts(FileCandidateMetadata(isRegularFile: true, isDirectory: false, isPackage: false, contentType: .swiftSource)))
-        #expect(!policy.accepts(FileCandidateMetadata(isRegularFile: true, isDirectory: false, isPackage: false, contentType: .png)))
-        #expect(!policy.accepts(FileCandidateMetadata(isRegularFile: false, isDirectory: true, isPackage: false, contentType: .folder)))
-        expectNoDifference(policy.selectableTypes, [.swiftSource, .json])
-
-        let packagePolicy = FileDropPolicy(allowedContentTypes: [.package], allowsDirectories: false)
-        #expect(packagePolicy.accepts(FileCandidateMetadata(isRegularFile: false, isDirectory: true, isPackage: true, contentType: .package)))
-
-        let directoryPolicy = FileDropPolicy(allowedContentTypes: [.plainText], allowsDirectories: true)
-        #expect(directoryPolicy.accepts(FileCandidateMetadata(isRegularFile: false, isDirectory: true, isPackage: false, contentType: .folder)))
-        expectNoDifference(directoryPolicy.selectableTypes.filter { type in UTType.applicationBundle.conforms(to: type) }, [])
+    @Test(
+        arguments: [
+            ([], false, [.json, .swiftSource, .png, .applicationBundle]), ([], true, [.json, .swiftSource, .png, .applicationBundle, .folder, .directory]),
+            ([.sourceCode, .json], false, [.json, .swiftSource]), ([.package], false, [.applicationBundle]), ([.plainText], true, [.swiftSource, .folder, .directory])
+        ] as [([UTType], Bool, [UTType])]) func aFieldTakesWhatItsTypesCoverAndFoldersOnlyWhereItSaysSo(allowed: [UTType], allowsDirectories: Bool, taken: [UTType])
+    {
+        let policy = FileDropPolicy(allowedContentTypes: allowed, allowsDirectories: allowsDirectories)
+        let offered: [UTType] = [.json, .swiftSource, .png, .applicationBundle, .folder, .directory]
+        expectNoDifference(offered.filter(policy.accepts), taken)
     }
 
     @Test(.temporaryFolder) func aSingleFileFieldTakesTheFirstFileAlone() throws {

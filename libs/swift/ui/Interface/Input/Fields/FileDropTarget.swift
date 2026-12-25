@@ -98,7 +98,7 @@ public struct FileDropZone<Content: View>: View {
         }.motionAnimation(.micro, value: isTargeted)
     }
 
-    private func receive(_ urls: [URL]) { _ = policy.withAcceptedFiles(urls, url: \.self) { accepted in isEnabled && !accepted.isEmpty && onDrop(accepted) } }
+    private func receive(_ urls: [URL]) { _ = isEnabled && policy.deliver(urls, to: onDrop) }
 }
 
 extension FileDropZone where Content == Never {
