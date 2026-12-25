@@ -61,7 +61,7 @@ const install = (product: string, name: string, version: string, { dictionaries 
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const PHOTOSHOP = { app: { activeDocument: { name: 'poster.psd' } } };
+const PHOTOSHOP = { app: { activeDocument: { name: 'poster.psd' }, displayDialogs: 'ALL' }, DialogModes: { NO: 'NO' } };
 const INDESIGN = { app: { activeDocument: { name: 'menu.indd' }, scriptPreferences: {}, doScript: (step: () => void) => step() }, ...Struct.Record(['MeasurementUnits', 'ScriptLanguage', 'UndoModes', 'UserInteractionLevels'], {}) };
 const ILLUSTRATOR = { app: { userInteractionLevel: 'DISPLAYALERTS' }, UserInteractionLevel: { DONTDISPLAYALERTS: 'DONTDISPLAYALERTS' } };
 const ACROBAT = { ...Struct.Record(['event', 'security', 'spell', 'util', 'Report'], {}), app: { alert: () => 'shown' }, documentFileName: 'form.pdf' };
