@@ -54,6 +54,35 @@ extension Raster where Value: SIMD, Value.Scalar: FloatingPoint {
     }
 }
 
+// --- [DIFFERENCE] ----------------------------------------------------------------------
+
+public struct RasterDifference: Equatable, Sendable {
+    public let share: Double
+    public let densestPatch: Double
+}
+
+extension Raster where Value: SIMD, Value.Scalar: FixedWidthInteger & UnsignedInteger {
+    public func difference(from reference: Self, within tolerance: Value.Scalar, patch: Int = 32) -> RasterDifference {
+        precondition(width == reference.width && height == reference.height, "\(width) by \(height) and \(reference.width) by \(reference.height) share no pixels")
+        let side = max(1, patch / 2)
+        let columns = (width + side - 1) / side
+        let rows = (height + side - 1) / side
+        let tiles = values.indices.reduce(into: Array(repeating: 0, count: columns * rows)) { (tiles: inout [Int], index: Int) in
+            let (y, x) = index.quotientAndRemainder(dividingBy: width)
+            tiles[y / side * columns + x / side] += values[index].maximumDifference(from: reference.values[index]) > tolerance ? 1 : 0
+        }
+        let patches = tiles.indices.map { (index: Int) -> Int in
+            let (row, column) = index.quotientAndRemainder(dividingBy: columns)
+            return (row..<min(row + 2, rows)).reduce(0) { (total: Int, row: Int) -> Int in
+                (column..<min(column + 2, columns)).reduce(total) { (total: Int, column: Int) -> Int in total + tiles[row * columns + column] }
+            }
+        }
+        let area = max(1, min(2 * side, width) * min(2 * side, height))
+        let differing = tiles.reduce(0) { (total: Int, tile: Int) -> Int in total + tile }
+        return RasterDifference(share: Double(differing) / Double(max(1, values.count)), densestPatch: Double(patches.max() ?? 0) / Double(area))
+    }
+}
+
 // --- [IMAGES] --------------------------------------------------------------------------
 
 extension CGImage {
