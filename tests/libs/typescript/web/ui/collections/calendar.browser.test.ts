@@ -150,26 +150,26 @@ it.effect.each([
 ] as const)(
     'moves a meeting by keys to a later time and the next day, says each place, and gives it back on Escape: $name',
     Effect.fnUntraced(function* ({ name, handle, nextDay, heard: [lifted, later, nextDayLater, dropped, canceled] }) {
-        const { container, keys } = yield* openCase(CalendarCases[name], { width: 1024, height: 900 });
+        const { container, keyboard } = yield* openCase(CalendarCases[name], { width: 1024, height: 900 });
         const hears = (text: RegExp) => Effect.promise(() => expect.poll(() => container.querySelector(`[aria-live='assertive']`)?.textContent).toMatch(text));
         const lift = Effect.suspend(() => {
             page.getByRole('button', { name: handle, exact: true }).element().focus();
 
-            return keys('{Enter}');
+            return keyboard('{Enter}');
         });
         yield* lift;
         yield* hears(lifted);
-        yield* keys('{ArrowDown}');
+        yield* keyboard('{ArrowDown}');
         yield* hears(later);
-        yield* keys(`{${nextDay}}`);
+        yield* keyboard(`{${nextDay}}`);
         yield* hears(nextDayLater);
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* hears(canceled);
 
         expect(page.getByRole('status', { name: 'Status' }).element().textContent).toBe('');
 
         yield* lift;
-        yield* keys(`{ArrowDown}{${nextDay}}{Enter}`);
+        yield* keyboard(`{ArrowDown}{${nextDay}}{Enter}`);
         yield* hears(dropped);
         yield* expectStatus('call moved to 2026-12-23T10:00:00.000Z');
     }),
