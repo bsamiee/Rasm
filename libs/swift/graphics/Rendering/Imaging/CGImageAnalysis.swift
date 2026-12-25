@@ -70,11 +70,7 @@ extension CGImage {
         let (priorRowsBytes, priorOverflow) = (height - 1).multipliedReportingOverflow(by: bytesPerRow)
         let (required, totalOverflow) = priorRowsBytes.addingReportingOverflow(rowBytes)
         let bytes = !rowOverflow && !priorOverflow && !totalOverflow && bytesPerRow >= rowBytes && utType == nil ? dataProvider?.data : nil
-        return bytes.flatMap { data in
-            let size = CFDataGetLength(data)
-            let base = size >= required ? unsafe CFDataGetBytePtr(data) : nil
-            return unsafe base.flatMap { address in withExtendedLifetime(data) { body(unsafe RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: address, count: size))) } }
-        }
+        return (bytes as Data?).flatMap { pixels in pixels.count >= required ? body(pixels.bytes) : nil }
     }
 
     // --- [SCALING]
