@@ -10,10 +10,10 @@ const BROWSER_PROVIDER = fileURLToPath(import.meta.resolve('#/browser-provider')
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const benchConfig = (folder: string, { benchmark, provider = fileURLToPath(import.meta.resolve('#/provider.config')) }: { readonly benchmark: string; readonly provider?: string }): ViteUserConfig =>
+const benchConfig = (folder: string, { packages, provider = fileURLToPath(import.meta.resolve('#/provider.config')) }: { readonly packages: string; readonly provider?: string }): ViteUserConfig =>
     mergeConfig(
         vitestConfig(folder, {
-            packages: benchmark,
+            packages,
             projects: ({ root, name, cacheDir }) => {
                 const browser = {
                     root,

@@ -12,7 +12,7 @@
         "./extract-corpus": "./extract-corpus.ts",
         "./measure-commands": "./measure-commands.ts",
         "./node-provider": "./node-provider.ts",
-        "./open-instructions": "./open-instructions.ts",
+        "./open-instruction-counter": "./open-instruction-counter.ts",
         "./run-benchmarks": "./run-benchmarks.ts",
         "./sample": "./sample.ts",
         "./vitest": "./vitest.ts",

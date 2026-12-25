@@ -11,7 +11,7 @@ const PERF = { instructions: 1n, inherit: 1n << 1n, excludeKernel: 1n << 5n, exc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openInstructions = (): Option.Option<() => number> =>
+const openInstructionCounter = (): Option.Option<() => number> =>
     Option.gen(function* () {
         const call = yield* Option.filter(Record.get<string, bigint>(PERF_EVENT_OPEN, arch), () => platform === 'linux');
         const libc = new DynamicLibrary('libc.so.6');
@@ -32,4 +32,4 @@ const openInstructions = (): Option.Option<() => number> =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { openInstructions };
+export { openInstructionCounter };

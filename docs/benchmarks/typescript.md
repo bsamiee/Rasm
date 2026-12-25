@@ -41,7 +41,7 @@ tests/
     ├── workload.ts                      # Workload.measure: registers, runs, verifies workloads
     ├── sample.ts                        # sample: batch calibration, timing, counters, digests
     ├── node-provider.ts                 # nodeProvider: instructions, allocated bytes, host record
-    ├── open-instructions.ts             # openInstructions: retired instructions of the main thread on Linux
+    ├── open-instruction-counter.ts      # openInstructionCounter: retired instructions of the main thread on Linux
     ├── provider.config.ts               # Node provider of every host, with no Mac framework
     ├── browser-provider.ts              # Chromium provider reading layout, style, script durations over CDP
     ├── cold-import.ts                   # coldImport: first import of a module in a fresh worker

@@ -36,7 +36,7 @@ const runBenchmarks = <const Name extends string, const Modes extends readonly s
             const root = searchForWorkspaceRoot(project);
             const artifacts = resolve(root, yield* Config.NonEmptyString('ARTIFACTS_DIR').pipe(Config.withDefault('.artifacts')), 'bench', ecosystem);
             const profiles = join(artifacts, 'profiles');
-            const prior = yield* base.pipe(
+            const baseCheckout = yield* base.pipe(
                 Option.map((tree) => Effect.andThen(prepare?.(tree) ?? Effect.void, runProcess(['git', 'rev-parse', 'HEAD'], { cwd: tree })).pipe(Effect.map(({ text }) => ({ root: tree, commit: text })))),
                 Effect.transposeOption,
             );
@@ -48,10 +48,9 @@ const runBenchmarks = <const Name extends string, const Modes extends readonly s
                         ecosystem,
                         suite: selected,
                         head: measured(root),
-                        base: prior.pipe(
+                        base: baseCheckout.pipe(
                             Option.map((tree) => ({ commit: tree.commit, measure: measured(tree.root) })),
-                            Option.getOrUndefined,
-                        ),
+                            Option.getOrUndefined,),
                         thresholds: Record.getSomes({ minPairs }),
                         host: { nodeVersion: versions.node, v8Version: versions.v8 },
                         report: join(artifacts, `${selected}.json`),

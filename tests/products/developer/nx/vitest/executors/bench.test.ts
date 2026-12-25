@@ -20,7 +20,7 @@ test('runs the benchmarks of the selected package alone, named by their file and
         .install(import.meta.resolve('@rasm/bench/package.json'))
         .write({
             ...ROOT,
-            'benchmarks/vitest.config.ts': "import { benchConfig } from '@rasm/bench/vitest';\n\nexport default benchConfig(import.meta.dirname, { benchmark: '**/package.json' });\n",
+            'benchmarks/vitest.config.ts': "import { benchConfig } from '@rasm/bench/vitest';\n\nexport default benchConfig(import.meta.dirname, { packages: '**/package.json' });\n",
             'benchmarks/a/package.json': '{ "name": "a", "private": true, "type": "module", "devDependencies": { "vitest": "*" } }',
             'benchmarks/a/a.test.ts': "throw new Error('portable test ran in benchmark mode');\n",
             'benchmarks/a/nested/a.bench.ts':
