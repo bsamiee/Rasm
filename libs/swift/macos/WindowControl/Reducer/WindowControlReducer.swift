@@ -88,7 +88,9 @@ extension DesktopState {
         pendingWorkspacePlacement = nil
         activeGesture = nil
         pendingActivation = nil
-        return exitInteractionMode() + restoreStashOnShutdown()
+        let restored = exitInteractionMode() + restoreStashOnShutdown()
+        layoutWorkspaces.keys.forEach { key in layoutWorkspaces[key]?.stripMotion = nil }
+        return restored
     }
 
     // --- [INPUT]

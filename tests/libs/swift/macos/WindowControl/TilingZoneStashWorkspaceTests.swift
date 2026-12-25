@@ -54,6 +54,9 @@ struct TilingZoneStashWorkspaceTests {
         let centered = try #require(state.workspaceKey(for: 10))
         let motion = try #require(state.layoutWorkspaces[centered]?.stripMotion)
         expectNoDifference(state.timers, [.stripMotion(centered, revision: motion.revision)])
+        var ended = state
+        _ = ended.reduce(.shutdown)
+        expectNoDifference(ended.timers, [])
 
         _ = state.reduce(.execute(command: .stripToggleTabbed))
         let strip = state.workspaceKey(for: 10).flatMap { key in state.layoutWorkspaces[key] }?.strip
