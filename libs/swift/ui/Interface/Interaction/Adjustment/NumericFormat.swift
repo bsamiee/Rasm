@@ -62,7 +62,7 @@ extension NumericFormatStyle {
         let result = Calculation.result(of: text) { rest in
             rest.prefixMatch(of: style).map { ($0.output * one, $0.range.upperBound) } ?? rest.prefixMatch(of: plain).map { ($0.output, $0.range.upperBound) }
         }
-        return result.flatMap { $0.isFinite ? $0 / one : nil }
+        return result.map { $0 / one }.flatMap { $0.isFinite ? $0 : nil }
     }
 
     func text(_ value: Double, on scale: NumericScale, locale: Locale) -> String {

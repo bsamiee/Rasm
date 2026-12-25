@@ -52,7 +52,8 @@ public struct NumberField: View {
                 case nil: unit
                 }
             }.font(theme.typography.caption).foregroundStyle(.theme(isEnabled ? .secondary : .disabled)).accessibilityHidden(true)
-        }.fieldFrame().fieldValidation(validation).preference(key: FieldDraftKey.self, value: validation).onChange(of: value, cancel).onChange(of: scale, cancel).onChange(of: isFocused) { commit() }
+        }.fieldFrame().fieldValidation(validation).preference(key: FieldDraftKey.self, value: validation).onChange(of: scale.clamp(value.x), cancel).onChange(of: scale, cancel).onChange(of: isFocused)
+        { commit() }
     }
 
     private func cancel() { (draft, isRefused) = (nil, false) }

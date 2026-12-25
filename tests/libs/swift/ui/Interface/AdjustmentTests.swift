@@ -141,6 +141,8 @@ struct NumericFormatTests {
         #expect(FloatingPointFormatStyle<Double>.Currency.currency(code: "USD").number(in: "12.50", locale: english) == 12.5)
     }
 
+    @Test func aFormatThatRoundsOneToNothingRefusesANumber() { #expect(FloatingPointFormatStyle<Double>.number.scale(0.001).precision(.fractionLength(0)).number(in: "7", locale: english) == nil) }
+
     // --- [WRITING]
 
     @Test func aNumberIsWrittenAndReadInTheLanguageOfTheView() {
@@ -273,6 +275,23 @@ struct AdjustmentTests {
         #expect(store.value == 7)
         manager.undo()
         #expect(store.value == 1)
+    }
+
+    @Test func aValueSetDuringAnEditLeavesTheEditToTheHandThatHoldsIt() {
+        let store = Store()
+        var edit: Edit<Double>?
+        let session = EditSession<Double>(
+            read: { (edit?.value ?? store.value, edit?.origin) }, begin: { edit = Edit(of: store.binding, commit: .continuously) }, write: { edit?.write($0) },
+            finish: { reverting in edit.take()?.end(reverting: reverting) })
+        session.begin()
+        session.set(7)
+        session.write(8)
+        #expect(store.value == 8)
+        session.end(reverting: true)
+        #expect(store.value == 1)
+        session.set(3)
+        #expect(store.value == 3)
+        #expect(!session.isActive)
     }
 
     @Test func anEditThatChangesNothingLeavesNoStep() {
