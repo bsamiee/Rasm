@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix, relative, sep } from 'node:path';
-import { execPath } from 'node:process';
+import process, { execPath } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Option, Record, Schema, Struct } from 'effect';
+import { Formatter, Option, Record, Schema, String, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
@@ -53,22 +53,16 @@ const FILES = {
 
 const it = test
     .extend('analyzed', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(FILES).graph(plugin) }))
-    .extend('counted', ({ workspace, scratch }) => {
-        const folder = scratch('dotnet-counted-');
-        const dotnet = execFileSync(...workspace.spawned('sh', ['-c', 'command -v dotnet'], { encoding: 'utf-8' })).trim();
-        const analyses = join(folder, 'analyses.log');
-        const batches = join(folder, 'stdin.log');
-        workspace.commands({ dotnet: `case "$1" in *MsbuildAnalyzer.dll) echo analyzed >> ${analyses}; body=$(cat); printf '%s\\n---\\n' "$body" >> ${batches}; printf '%s' "$body" | ${dotnet} "$@"; exit $? ;; esac\nexec ${dotnet} "$@"` }, { folder });
-        return {
-            analyses: () => (existsSync(analyses) ? readFileSync(analyses, 'utf-8').trim().split('\n').length : 0),
-            batches: () =>
-                existsSync(batches)
-                    ? readFileSync(batches, 'utf-8')
-                          .split('\n---\n')
-                          .filter((chunk) => chunk.length > 0)
-                          .map((chunk) => chunk.split('\n').filter((line) => line.length > 0))
-                    : [],
-        };
+    .extend('batches', ({ workspace, scratch }) => {
+        const folder = scratch('dotnet-batches-');
+        const log = join(folder, 'analyzed.log');
+        const path = process.env['PATH'];
+        workspace.commands({ dotnet: `PATH='${path}'\ncase "$1" in *MsbuildAnalyzer.dll) files=$(cat); printf '%s\\n\\n' "$files" >> '${log}'; printf '%s' "$files" | dotnet "$@"; exit ;; esac\nexec dotnet "$@"` }, { folder });
+        return () =>
+            (existsSync(log) ? readFileSync(log, 'utf-8') : '')
+                .split('\n\n')
+                .filter(String.isNonEmpty)
+                .map((files) => files.split('\n'));
     });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -165,17 +159,17 @@ describe('project references', () => {
 });
 
 describe('analysis cache', () => {
-    it('honors missed files by evaluating only the modified project instead of unrelated cached projects', async ({ workspace, projectFile, counted }) => {
+    it('honors missed files by evaluating only the modified project instead of unrelated cached projects', async ({ workspace, projectFile, batches }) => {
         workspace.write({ 'apps/App/App.csproj': projectFile(), 'libs/Other/Other.csproj': projectFile() });
         const before = await workspace.graph(plugin);
 
         workspace.write({ 'apps/App/App.csproj': projectFile({ properties: ['<Description>Updated</Description>'] }) });
         const after = await workspace.graph(plugin);
 
-        expect([Record.keys(before.nodes).toSorted(), Record.keys(after.nodes).toSorted(), counted.analyses(), counted.batches()]).toStrictEqual([['App', 'Other'], ['App', 'Other'], 2, [['apps/App/App.csproj', 'libs/Other/Other.csproj'], ['apps/App/App.csproj']]]);
+        expect([Record.keys(before.nodes).toSorted(), Record.keys(after.nodes).toSorted(), batches()]).toStrictEqual([['App', 'Other'], ['App', 'Other'], [['apps/App/App.csproj', 'libs/Other/Other.csproj'], ['apps/App/App.csproj']]]);
     });
 
-    it('reuses the analysis when ambient shell environment variables change, and analyzes again once global.json lands', async ({ workspace, projectFile, counted }) => {
+    it('reuses the analysis when ambient shell environment variables change, and analyzes again once global.json lands', async ({ workspace, projectFile, batches }) => {
         const read = async () => {
             const { nodes } = await workspace.write({ 'apps/App/App.csproj': projectFile() }).graph(plugin);
             return Record.keys(nodes);
@@ -183,18 +177,18 @@ describe('analysis cache', () => {
         const first = await read();
         vi.stubEnv('UNRELATED_SHELL_NOISE', 'changed');
         const second = await read();
-        const reused = counted.analyses();
+        const reused = batches().length;
 
         workspace.write({ 'global.json': '{}\n' });
         const third = await read();
 
-        expect([[first, second, third], reused, counted.analyses()]).toStrictEqual([[['App'], ['App'], ['App']], 1, 2]);
+        expect([[first, second, third], reused, batches().length]).toStrictEqual([[['App'], ['App'], ['App']], 1, 2]);
     });
 
     it.for([
         { added: 'apps/Directory.Build.props', text: '<Project />\n', stated: false, analyses: 2 },
         { added: 'apps/.editorconfig', text: 'root = false\n', stated: true, analyses: 1 },
-    ])('hashes $added in build once it lands above the project, stated before that ($stated) and read by $analyses analyses', async ({ added, text, stated, analyses }, { workspace, projectFile, counted }) => {
+    ])('hashes $added in build once it lands above the project, stated before that ($stated) and read by $analyses analyses', async ({ added, text, stated, analyses }, { workspace, projectFile, batches }) => {
         const read = async () => {
             const { nodes } = await workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/App/App.cs': 'class App;\n' }).graph(plugin);
             return nodes['App']?.data.targets?.['build']?.inputs ?? [];
@@ -205,7 +199,7 @@ describe('analysis cache', () => {
         workspace.write({ [added]: text });
         const after = await read();
 
-        expect([before.includes(`{workspaceRoot}/${added}`), after.includes(`{workspaceRoot}/${added}`), counted.analyses()]).toStrictEqual([stated, true, analyses]);
+        expect([before.includes(`{workspaceRoot}/${added}`), after.includes(`{workspaceRoot}/${added}`), batches().length]).toStrictEqual([stated, true, analyses]);
     });
 
     it('states in the graph an edit to a file the project imports, read on the next graph', async ({ workspace }) => {
@@ -217,13 +211,13 @@ describe('analysis cache', () => {
         expect([before.nodes['App']?.data.metadata?.['host'], after.nodes['App']?.data.metadata?.['host']]).toStrictEqual([undefined, 'rhino']);
     });
 
-    it('keeps no analysis MSBuild failed to evaluate, refusing the graph with its error on every read', async ({ workspace, projectFile, counted }) => {
+    it('keeps no analysis MSBuild failed to evaluate, refusing the graph with its error on every read', async ({ workspace, projectFile, batches }) => {
         workspace.write({ 'apps/App/App.csproj': projectFile(), 'apps/Bad/Bad.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n' });
 
         await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(/^The project file could not be loaded\. /v));
         await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(/^The project file could not be loaded\. /v));
 
-        expect(counted.analyses()).toBe(2);
+        expect(batches()).toHaveLength(2);
     });
 });
 
