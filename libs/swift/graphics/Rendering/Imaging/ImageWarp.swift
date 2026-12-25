@@ -105,7 +105,7 @@ public struct ImageWarp: Sendable {
         self.init([Sample(maps)], share: share, leastShare: leastShare, shareCoverage: shareCoverage)
     }
 
-    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try RenderingError.require(!samples.isEmpty && UInt32(exactly: samples.count) != nil && share.isFinite && leastShare.isFinite, .parameters)
         let encoded = try samples.map { sample throws(RenderingError) in
             try RenderingError.require(!sample.maps.isEmpty && (0..<4).allSatisfy { sample.gains[$0].isFinite }, .parameters)
@@ -116,22 +116,22 @@ public struct ImageWarp: Sendable {
         let record = ImageRecord(parameters, attaching: [(\.share.coverage, shareCoverage)], prefixed: false, followedBy: encoded)
         try ImageGPU.requireDisjoint([source] + record.reads, from: target)
         let buffer = try target.device.buffer(copying: record.bytes.span)
-        return ImageGPU.kernel("warped", into: target, reading: [source], buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)
+        return [ImageGPU.kernel("warped", into: target, reading: [source], buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)]
     }
 
-    public static func coordinateMap(_ maps: [Map], source: SIMD2<UInt32>, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public static func coordinateMap(_ maps: [Map], source: SIMD2<UInt32>, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try RenderingError.require(!maps.isEmpty && source.x > 0 && source.y > 0 && (target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float), .parameters)
         let encoded = try maps.map { map throws(RenderingError) in try map.encode() }
         let header = ImageRecord(followedBy: encoded)
         let record = ImageRecord(STMapParameters(width: source.x, height: source.y), prefixed: false, followedBy: [header])
         try ImageGPU.requireDisjoint(record.reads, from: target)
         let buffer = try target.device.buffer(copying: record.bytes.span)
-        return ImageGPU.kernel("st_map", into: target, buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)
+        return [ImageGPU.kernel("st_map", into: target, buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)]
     }
 
-    public static func fittedEdges(of lens: ProjectionParameters, on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
+    public static func fittedEdges(of lens: ProjectionParameters, on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
         let edges = try ImageGPU.texture(on: device, width: Int(max(lens.width, lens.height)) + 1, height: 4, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
-        return (edges, ImageGPU.kernel("fitted_edges", into: edges, buffers: [.value(FittedProjectionEdges(lens: lens))]))
+        return (edges, [ImageGPU.kernel("fitted_edges", into: edges, buffers: [.value(FittedProjectionEdges(lens: lens))])])
     }
 }
 

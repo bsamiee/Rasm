@@ -1,7 +1,7 @@
 public import CoreGraphics
 internal import Darwin
 internal import EffectsLayout
-internal import ImagingLayout
+public import ImagingLayout
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -429,28 +429,25 @@ extension NoiseSourceParameters {
     }
 }
 
-extension ImageAtmosphere {
-    public static func fog(
-        depth: any MTLTexture, colors: ImageColorTable, lens: ProjectionParameters, visibilityMeters: Float = 300, startsAtMeters: Float = 10, endsAtMeters: Float = .infinity, density: Float = 1,
-        coverage: (any MTLTexture)? = nil, least: Float = 0, scaleHeightMeters: Float? = nil, up: SIMD3<Float> = SIMD3(0, 1, 0), sun: SIMD3<Float> = SIMD3(0, 1, 0), sunGlow: Float = 0,
-        forward: Float = 0.76, variation: Float = 0, noise: NoiseSourceParameters? = nil, seed: UInt32 = 0
-    ) throws(RenderingError) -> Self {
+extension FogLayer {
+    public init(
+        lens: ProjectionParameters, visibilityMeters: Float = 300, startsAtMeters: Float = 10, endsAtMeters: Float = .infinity, density: Float = 1, least: Float = 0, scaleHeightMeters: Float? = nil,
+        up: SIMD3<Float> = SIMD3(0, 1, 0), sun: SIMD3<Float> = SIMD3(0, 1, 0), sunGlow: Float = 0, forward: Float = 0.76, variation: Float = 0, noise: NoiseSourceParameters? = nil, seed: UInt32 = 0
+    ) throws(RenderingError) {
         let height = scaleHeightMeters ?? .infinity
         let vertical = (up * up).sum().squareRoot()
         let solar = (sun * sun).sum().squareRoot()
         try RenderingError.require(
             visibilityMeters.isFinite && visibilityMeters > 0 && height > 0 && vertical.isFinite && vertical > 0 && sunGlow.isFinite && sunGlow >= 0 && (sunGlow == 0 || (solar.isFinite && solar > 0))
                 && forward > -1 && forward < 1 && density >= 0 && (-1...1).contains(least), .parameters)
-        let side = Float(max(1, min(depth.width, depth.height)))
-        let frame = PackedFloat3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, -1 / side), SIMD2(Float(-depth.width), Float(depth.height)) / (2 * side)))
+        let extent = SIMD2(Float(lens.width), Float(lens.height))
+        let side = max(1, extent.min())
+        let frame = PackedFloat3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, -1 / side), SIMD2(-extent.x, extent.y) / (2 * side)))
         let normal = up / vertical
         let light = sunGlow > 0 ? sun / solar : .zero
-        return .fog(
-            depth: depth, colors: colors,
-            settings: .init(
-                density: .init(coverage: .init(), value: density, least: least), lens: lens, noise: noise ?? .field(octaves: 4, roughness: 0.2), frame: frame,
-                seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.fog.rawValue), start: startsAtMeters, extinction: log(20) / visibilityMeters, cutoff: endsAtMeters,
-                variation: variation, falloff: 1 / height, up: .init(x: normal.x, y: normal.y, z: normal.z), sun: .init(x: light.x, y: light.y, z: light.z), glow: sunGlow, forward: forward),
-            densityCoverage: coverage)
+        self.init(
+            density: .init(coverage: .init(), value: density, least: least), lens: lens, noise: noise ?? .field(octaves: 4, roughness: 0.2), frame: frame,
+            seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.fog.rawValue), start: startsAtMeters, extinction: log(20) / visibilityMeters, cutoff: endsAtMeters,
+            variation: variation, falloff: 1 / height, up: .init(x: normal.x, y: normal.y, z: normal.z), sun: .init(x: light.x, y: light.y, z: light.z), glow: sunGlow, forward: forward)
     }
 }

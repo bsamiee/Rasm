@@ -29,6 +29,7 @@ extension Pass {
     ) throws(RenderingError) {
         try record.validate(into: target)
         let attached = handles.map { $0.compactMap(\.1) }
+        try RenderingError.require(attached?.allSatisfy { $0.textureType == .type2D } ?? true, .textureType(.type2D))
         try ImageGPU.requireDisjoint(attached ?? [], from: target)
         let accesses = attached.map { reads in reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } }
         let textures: [(any MTLTexture)?] = [target] + inputs
