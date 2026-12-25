@@ -531,7 +531,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
                 applySplitPositions()
             case nil: break
             }
-        case .active, .throttled: animation?.updateActivity(activity)
+        case .active, .throttled: animation?.activity = activity
         }
     }
 

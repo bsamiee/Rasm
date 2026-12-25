@@ -14,13 +14,17 @@ public import QuartzCore
 }
 
 struct FramePacerState: Equatable, Sendable {
-    private(set) var activity = RenderActivity.active
-    private(set) var preferredFrameRateRange: CAFrameRateRange?
-    private(set) var isPaused = false
-    private(set) var elapsed: TimeInterval = 0
+    var activity = RenderActivity.active { didSet { previousTarget = isResting ? nil : previousTarget } }
+    var preferredFrameRateRange: CAFrameRateRange?
+    var isPaused = false { didSet { previousTarget = isResting ? nil : previousTarget } }
+    private var elapsed: TimeInterval = 0
     private var previousTarget: TimeInterval?
 
-    var isEffectivelyPaused: Bool { activity.isPaused || isPaused }
+    init(activity: RenderActivity = .active, preferredFrameRateRange: CAFrameRateRange? = nil, isPaused: Bool = false) {
+        (self.activity, self.preferredFrameRateRange, self.isPaused) = (activity, preferredFrameRateRange, isPaused)
+    }
+
+    var isResting: Bool { activity.isPaused || isPaused }
 
     var frameRateRange: CAFrameRateRange? {
         switch activity.effectiveHz {
@@ -30,37 +34,19 @@ struct FramePacerState: Equatable, Sendable {
         }
     }
 
-    mutating func updateActivity(_ activity: RenderActivity) {
-        self.activity = activity
-        previousTarget = isEffectivelyPaused ? nil : previousTarget
-    }
-
-    mutating func setPaused(_ paused: Bool) {
-        isPaused = paused
-        previousTarget = isEffectivelyPaused ? nil : previousTarget
-    }
-
-    mutating func updatePreferredFrameRateRange(_ range: CAFrameRateRange?) { preferredFrameRateRange = range }
-
     mutating func recordFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) -> FrameTick? {
-        let previous = previousTarget ?? timestamp
-        let duration = targetTimestamp - previous
-        switch duration {
-        case 0... where !isEffectivelyPaused && timestamp.isFinite && targetTimestamp > timestamp && duration.isFinite && duration > 0 && (elapsed + duration).isFinite:
-            elapsed += duration
-            previousTarget = targetTimestamp
-            let requested = frameRateRange.map { Double($0.preferred ?? $0.maximum) } ?? 0
+        let duration = targetTimestamp - (previousTarget ?? timestamp)
+        switch !isResting && targetTimestamp > timestamp && duration > 0 && (elapsed + duration).isFinite {
+        case true:
+            (elapsed, previousTarget) = (elapsed + duration, targetTimestamp)
+            let requested = frameRateRange.map { range in Double(range.preferred ?? range.maximum) } ?? 0
             let cadence = requested > 0 ? requested : 1 / (targetTimestamp - timestamp)
-            let targetHz = Int(exactly: cadence.rounded()) ?? .max
-            return FrameTick(timestamp: timestamp, targetTimestamp: targetTimestamp, duration: duration, elapsed: elapsed, targetHz: targetHz)
-        default: return nil
+            return FrameTick(timestamp: timestamp, targetTimestamp: targetTimestamp, duration: duration, elapsed: elapsed, targetHz: Int(exactly: cadence.rounded()) ?? .max)
+        case false: return nil
         }
     }
 
-    mutating func reset() {
-        elapsed = 0
-        previousTarget = nil
-    }
+    mutating func reset() { (elapsed, previousTarget) = (0, nil) }
 }
 
 @MainActor public final class FramePacer {
@@ -73,25 +59,31 @@ struct FramePacerState: Equatable, Sendable {
         self.onTick = onTick
     }
 
-    isolated deinit { stop() }
-
-    public var activity: RenderActivity { state.activity }
+    isolated deinit { displayLink?.invalidate() }
 
     public var isAttached: Bool { displayLink != nil }
 
-    public var isPaused: Bool {
-        get { state.isEffectivelyPaused }
+    public var activity: RenderActivity {
+        get { state.activity }
         set {
-            state.setPaused(newValue)
-            applyActivity()
+            state.activity = newValue
+            settle()
+        }
+    }
+
+    public var isPaused: Bool {
+        get { state.isPaused }
+        set {
+            state.isPaused = newValue
+            settle()
         }
     }
 
     public var preferredFrameRateRange: CAFrameRateRange? {
         get { state.preferredFrameRateRange }
         set {
-            state.updatePreferredFrameRateRange(newValue)
-            applyActivity()
+            state.preferredFrameRateRange = newValue
+            settle()
         }
     }
 
@@ -104,29 +96,15 @@ struct FramePacerState: Equatable, Sendable {
         let proxy = DisplayLinkTarget { [weak self] link in self?.receiveFrame(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp) }
         let link = makeLink(proxy, #selector(DisplayLinkTarget.handle(_:)))
         displayLink = link
-        applyActivity()
+        settle()
         link.add(to: .main, forMode: .common)
     }
 
-    public func updateActivity(_ activity: RenderActivity) {
-        state.updateActivity(activity)
-        applyActivity()
-    }
+    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) { state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp).map(onTick) }
 
-    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) {
-        switch state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp) {
-        case let tick?: onTick(tick)
-        case nil: break
-        }
-    }
-
-    private func applyActivity() {
-        switch displayLink {
-        case let link?:
-            link.isPaused = state.isEffectivelyPaused
-            link.preferredFrameRateRange = state.frameRateRange ?? .default
-        case nil: break
-        }
+    private func settle() {
+        displayLink?.isPaused = state.isResting
+        displayLink?.preferredFrameRateRange = state.frameRateRange ?? .default
     }
 
     public func stop() {

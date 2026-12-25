@@ -136,7 +136,7 @@ extension SurfaceTransitionConfiguration {
                 default: break
                 }
             }
-            pacer.updateActivity(activity)
+            pacer.activity = activity
             active = Transition(
                 id: id, window: window, layer: layer, transform: transform, pacer: pacer, anchorAtTop: anchorAtTop, final: final, onComplete: onComplete, dynamicsState: initialState,
                 scale: initialSample.scale)
@@ -184,7 +184,7 @@ extension SurfaceTransitionConfiguration {
             cancel()
             window?.alphaValue = min(max(final.opacity, 0), 1)
             completion?()
-        case (let transition?, _): transition.pacer.updateActivity(activity)
+        case (let transition?, _): transition.pacer.activity = activity
         case (nil, _): break
         }
     }

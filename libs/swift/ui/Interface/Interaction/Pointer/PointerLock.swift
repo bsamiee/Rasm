@@ -261,7 +261,7 @@ public struct PointerLockDriver: Sendable {
     public func updateActivity(_ activity: RenderActivity) {
         switch activity {
         case .paused: unlock(reason: .activityPaused)
-        case .active, .throttled: session?.pacer?.updateActivity(activity)
+        case .active, .throttled: session?.pacer?.activity = activity
         }
     }
 

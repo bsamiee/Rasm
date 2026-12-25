@@ -88,20 +88,20 @@ struct ScrollMotionTests {
             state.recordFrame(timestamp: 16, targetTimestamp: 16.015625), state.recordFrame(timestamp: 16.03125, targetTimestamp: 16.046875),
             state.recordFrame(timestamp: 16.03125, targetTimestamp: 16.04),
             {
-                state.setPaused(true)
+                state.isPaused = true
                 return state.recordFrame(timestamp: 20, targetTimestamp: 20.015625)
             }(),
             {
-                state.setPaused(false)
-                state.updateActivity(.throttled(hz: 47))
+                state.isPaused = false
+                state.activity = .throttled(hz: 47)
                 return state.recordFrame(timestamp: 32, targetTimestamp: 32.015625)
             }(),
             {
-                state.updateActivity(.paused)
+                state.activity = .paused
                 return state.recordFrame(timestamp: 33, targetTimestamp: 33.015625)
             }(),
             {
-                state.updateActivity(.active)
+                state.activity = .active
                 return state.recordFrame(timestamp: 34, targetTimestamp: 34.015625)
             }(),
             {
