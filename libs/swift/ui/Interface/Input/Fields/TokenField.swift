@@ -122,7 +122,7 @@ private struct TokenFieldHost<Token: Hashable>: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTokenField, context _: Context) -> CGSize? {
         proposal.width.map { width in
             let bounds = CGRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)
-            let typed = (field.currentEditor() as? NSTextView)?.attributedString().boundingRect(with: bounds.size, options: .usesLineFragmentOrigin).height
+            let typed = (field.currentEditor() as? NSTextView)?.attributedString().boundingRect(with: bounds.size, options: .usesLineFragmentOrigin, context: nil).height
             return CGSize(width: width, height: max(typed ?? 0, field.cell?.cellSize(forBounds: bounds).height ?? 0).rounded(.up))
         }
     }
