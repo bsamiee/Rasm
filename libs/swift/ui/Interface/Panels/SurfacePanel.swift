@@ -147,6 +147,7 @@ private struct EditingRegionReader: ViewModifier {
 @MainActor private final class Showing: Equatable {
     struct Anchor {
         weak var view: NSView?
+        weak var host: NSWindow?
         let window: WindowObservation
         let scroll: NotificationCenter.ObservationToken?
     }
@@ -493,10 +494,10 @@ private struct EditingRegionReader: ViewModifier {
         let showing = isPresented ? phase.showing : nil
         let view = showing == nil ? nil : source?.anchor
         switch (view, view.flatMap { unsafe $0.window }) {
-        case (let view?, .some) where view === showing?.anchor?.view: break
+        case (let view?, let window?) where view === showing?.anchor?.view && window === showing?.anchor?.host: break
         case (let view?, let window?):
             showing?.anchor = Showing.Anchor(
-                view: view,
+                view: view, host: window,
                 window: WindowObservation(for: window) { [weak self] event, _ in
                     switch event {
                     case .moved, .resized, .changedScreen: self?.refit()
