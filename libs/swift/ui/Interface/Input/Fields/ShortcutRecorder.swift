@@ -239,22 +239,8 @@ public struct ShortcutRecorder: View {
     ) { self.init(title, destination: .system(shortcut, validate), requiresPrimaryModifier: requiresPrimaryModifier) }
 
     public init(
-        _ title: LocalizedStringResource, shortcut: Binding<PhysicalShortcut?>, requiresPrimaryModifier: Bool = true, validate: (@MainActor (SystemShortcut) -> ShortcutRecorderValidation)? = nil,
-        validateChord: (@MainActor (PhysicalShortcut) -> ShortcutRecorderValidation)? = nil
-    ) {
-        self.init(
-            title,
-            destination: .physical(shortcut) { physical in
-                let chordOutcome = validateChord?(physical) ?? .valid
-                let systemOutcome = physical.systemShortcut.map { validate?($0) ?? .valid } ?? .valid
-                return switch (chordOutcome, systemOutcome) {
-                case (.requiresModifier, _), (.reservedBySystem, _): chordOutcome
-                case (_, .requiresModifier), (_, .reservedBySystem): systemOutcome
-                case (.conflict, _): chordOutcome
-                case (.valid, _): systemOutcome
-                }
-            }, requiresPrimaryModifier: requiresPrimaryModifier)
-    }
+        _ title: LocalizedStringResource, shortcut: Binding<PhysicalShortcut?>, requiresPrimaryModifier: Bool = true, validate: (@MainActor (PhysicalShortcut) -> ShortcutRecorderValidation)? = nil
+    ) { self.init(title, destination: .physical(shortcut, validate), requiresPrimaryModifier: requiresPrimaryModifier) }
 
     public var body: some View {
         _ = layoutGeneration
@@ -303,13 +289,9 @@ enum ShortcutDisplayFormatter: Sendable {
         .pageUp: .pageUp, .pageDown: .pageDown, .leftArrow: .left, .rightArrow: .right, .upArrow: .up, .downArrow: .down
     ]
 
-    @MainActor static func keyLabel(for keyCode: CGKeyCode, charactersIgnoringModifiers: String? = nil) -> String {
-        specialSymbols[keyCode]?.label
-            ?? (charactersIgnoringModifiers ?? CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true).flatMap(NSEvent.init(cgEvent:))?.charactersIgnoringModifiers).flatMap {
-                candidate in
-                let label = candidate.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                return label.isEmpty ? nil : label
-            } ?? String(localized: "Key \(keyCode)", bundle: .module)
+    @MainActor static func keyLabel(for keyCode: CGKeyCode) -> String {
+        let printed = KeyboardLayout.current(from: .asciiCapable)?.legend(for: keyCode)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return specialSymbols[keyCode]?.label ?? printed.flatMap { label in label.isEmpty ? nil : label } ?? String(localized: "Key \(keyCode)", bundle: .module)
     }
 
     @MainActor static func format(_ shortcut: SystemShortcut) -> String { format(shortcut.chord) }
