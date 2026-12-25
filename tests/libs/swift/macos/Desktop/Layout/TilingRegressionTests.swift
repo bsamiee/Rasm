@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
+internal import PropertyBased
 internal import Synchronization
 internal import Testing
 
@@ -29,6 +30,21 @@ struct TilingRegressionTests {
 
     private func tiles(_ children: (TilingNode<Int>, Double)..., style: ContainerStyle = .tiles, activeIndex: Int = 0) -> TilingNode<Int> {
         .container(.init(style: style, children: children.map { node, weight in .init(node, weight: weight) }, activeIndex: activeIndex))
+    }
+
+    private static let trees = Gen.int(in: 0...999).array(of: 1...12)
+
+    private func tree(_ codes: [Int], styles: [ContainerStyle] = ContainerStyle.allCases) -> TilingNode<Int> {
+        func joined(_ nodes: ArraySlice<TilingNode<Int>>, _ code: Int) -> TilingNode<Int> {
+            let children = nodes.enumerated().map { index, node in TilingNode<Int>.Container.Child(node, weight: Double((code / 7 + index * 3) % 5)) }
+            return .container(.init(style: styles[code % styles.count], children: children, activeIndex: code % 3))
+        }
+        let nodes = codes.enumerated().reduce(into: [TilingNode<Int>]()) { nodes, entry in
+            nodes.append(leaf(entry.offset))
+            let held = entry.element % 4
+            nodes = held == 0 ? nodes : nodes.dropLast(held) + [joined(nodes.suffix(held), entry.element)]
+        }
+        return joined(nodes[...], codes[0])
     }
 
     private func rounded(_ frames: [Int: CGRect]?) -> [Int: CGRect]? { frames?.mapValues { frame in frame.pixelAligned(scale: 1_000) } }
@@ -73,20 +89,25 @@ struct TilingRegressionTests {
 
     // --- [NORMALIZATION]
 
-    @Test func nestedTilesOnOneAxisJoinTheirParentWithoutMoving() throws {
-        let nested = tiles((leaf(1), 2), (leaf(2), 3), activeIndex: 1)
-        let node = tiles((nested, 3), (leaf(3), 5))
-        let bounds = CGRect(x: 0, y: 0, width: 800, height: 200)
-        let normalized = try #require(node.retaining())
-        switch normalized {
-        case .container(let container):
-            expectNoDifference(container.children.map(\.node), [leaf(1), leaf(2), leaf(3)])
-            expectNoDifference(container.activeIndex, 1)
-        case .stack: Issue.record("Normalization must retain the three-tile container")
+    @Test func joiningNestedContainersIsDoneInOnePassAndMovesNoWindow() async {
+        let bounds = CGRect(x: 0, y: 0, width: 1600, height: 900)
+        await propertyCheck(input: Self.trees) { codes in
+            let node = self.tree(codes)
+            let normalized = node.retaining()
+            expectNoDifference(normalized?.retaining(), normalized)
+            expectNoDifference(normalized?.activeWindow, node.activeWindow)
+            expectNoDifference(self.rounded(normalized?.frames(in: bounds)), self.rounded(node.frames(in: bounds)))
         }
-        expectNoDifference(rounded(normalized.frames(in: bounds)), rounded(node.frames(in: bounds)))
-        let wrapped = tiles((tiles((nested, 7), style: ContainerStyle(kind: .tiles, axis: .vertical)), 3), (leaf(3), 5))
-        expectNoDifference(wrapped.retaining(), normalized)
+    }
+
+    @Test func focusingAWindowMovesNoneOutsideAnAccordion() async {
+        let bounds = CGRect(x: 0, y: 0, width: 1600, height: 900)
+        let styles = ContainerStyle.allCases.filter { style in style.kind != .accordion }
+        await propertyCheck(input: Self.trees) { codes in
+            let workspace = TilingWorkspace(root: self.tree(codes, styles: styles))
+            let frames = workspace.root?.frames(in: bounds, gap: 10)
+            codes.indices.forEach { id in expectNoDifference(workspace.focusing(id).root?.frames(in: bounds, gap: 10), frames) }
+        }
     }
 
     @Test func balancingWeighsEachChildByTheTilesItHoldsAlongTheAxis() {

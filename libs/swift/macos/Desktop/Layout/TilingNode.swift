@@ -374,20 +374,26 @@ extension TilingNode.Container {
     fileprivate func retaining(_ transform: (TilingNode<WindowID>) -> TilingNode<WindowID>?) -> TilingNode<WindowID>? {
         let survivors = children.enumerated().compactMap { index, child in transform(child.node).map { node in (index: index, child: Child(node, weight: child.weight)) } }
         let active = survivors.indices.min { lhs, rhs in abs(survivors[lhs].index - activeIndex) < abs(survivors[rhs].index - activeIndex) } ?? 0
-        let parts = survivors.map { survivor -> (children: [Child], active: Int) in
-            switch survivor.child.node {
-            case .container(let nested) where style.kind == .tiles && nested.style.tiledAxis == style.axis:
-                let total = nested.children.reduce(0) { total, child in total + child.weight }
-                return (nested.children.map { child in Child(child.node, weight: survivor.child.weight * child.weight / total) }, nested.activeIndex)
-            case .container, .stack: return ([survivor.child], 0)
-            }
-        }
         return switch (survivors.count, style.tiledAxis) {
         case (0, _): nil
         case (1, .some): survivors[0].child.node
         case (_, _):
-            .container(Self(style: style, children: parts.flatMap(\.children), activeIndex: parts.prefix(active).reduce(0) { total, part in total + part.children.count } + parts[active].active))
+            style.kind == .tiles
+                ? .container(Self(style: style, children: survivors.map(\.child), activeIndex: active).joined()) : .container(Self(style: style, children: survivors.map(\.child), activeIndex: active))
         }
+    }
+
+    private func joined() -> Self {
+        let parts = children.map { child -> Self in
+            switch child.node {
+            case .container(let nested) where nested.style.tiledAxis == style.axis:
+                let run = nested.joined()
+                let total = run.children.reduce(0) { total, part in total + part.weight }
+                return Self(style: style, children: run.children.map { part in Child(part.node, weight: child.weight * part.weight / total) }, activeIndex: run.activeIndex)
+            case .container, .stack: return Self(style: style, children: [child])
+            }
+        }
+        return Self(style: style, children: parts.flatMap(\.children), activeIndex: parts.prefix(activeIndex).reduce(0) { total, part in total + part.children.count } + parts[activeIndex].activeIndex)
     }
 
     fileprivate func areas(in bounds: CGRect, gap: Double, accordionOffset: Double, minima: [CGSize]) -> [CGRect] {
