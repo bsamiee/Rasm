@@ -128,6 +128,8 @@ func reachable<Node: Hashable>(from root: Node, _ successors: @escaping (Node) -
 - `partitioningIndex(where:)` finds the first true element or `endIndex` in a false-then-true partition. Random access makes it logarithmic
 - Choose a collision policy for external keys. Unique-key initializers require unique input
 - Each retry changes what it asks for (a doubled capacity) or counts toward a limit, as the same input can bring the same answer for good
+- Test a value itself before bisecting toward its limit, as bisection stops at the first gap, short of a value that already fits
+- Hand elements to a search as its walk meets them, as a walk returning an array ends before the best match can narrow it
 - Without guaranteed tail calls, unfolds replace deep recursion and `adjacentPairs().first { prior, next in prior == next }` finds a fixed point
 - `indirect enum` folds take one closure per case (`fold<R>(_ value: (Decimal) -> R, _ sum: (R, R) -> R) -> R`), so `fold({ $0 }, +)` evaluates
 - Fold over `span.indices` and pass elements to borrowing operations

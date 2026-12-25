@@ -173,6 +173,7 @@ Logic standard libraries, hosts, packages, or the tree hold goes to their member
 - Members differing by value, flag, or case -> one member taking it, distinct operations kept apart
 - Member compilers or generators write -> attribute, derive, or record form with identical serialization
 - Walk repeated over one input, or parallel tables keyed by one discriminator -> one walk with keyed lookups, one keyed table
+- Table entry with no effect (opacity 0) -> removed with its value as the lookup's fallback, as any other fallback turns none into full
 
 ### [07.5]-[LITERALS]
 

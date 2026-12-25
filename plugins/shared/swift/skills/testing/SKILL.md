@@ -58,6 +58,7 @@ Tests earn their place by turning red for a wrong decision. Checks of a fact tha
 
 - One rule has one suite, in the module owning it, and suites of its callers test what they decide from its result
 - Refused inputs stand beside their nearest accepted neighbor, as code refusing everything passes a suite of refusals
+- Handwritten decoders read back a value unlike every default, as a field missing from `init(from:)` compiles and decodes to its default
 - `allCases` as `arguments:` fits a rule every case keeps, and a case added later joins it with no edit
 - Facts a type states (`Sendable`, an exhaustive `switch`, `throws(E)`, a consumed `~Copyable` value) fail to compile, so no test repeats them
 - `package` exposes a declaration within its package. `@testable import` requires compiling the imported module with testability enabled
