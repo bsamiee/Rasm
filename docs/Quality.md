@@ -240,7 +240,8 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - Name in `types` or a Git list what a stock step looks at (`symlink`, `git.staged_files`), as it otherwise starts for every file
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff`), so `hk check` formats last
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
-- `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
+- Tools print one line per finding (`gcc`, `short`), as `hk` passes their output on to whoever reads it, a SARIF document included
+- `ast-grep` takes no `--format` beside `--update-all`, which then writes no fix and exits 0
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes
 
 VS Code uses the workspace TypeScript SDK and Oxlint, Roslyn with `.editorconfig`, clangd with CMake compile databases, and metal-analyzer with `.config/metal.cfg`. Use Problems to inspect diagnostics from open files and the Nx project targets for workspace coverage.

@@ -146,7 +146,8 @@ local configured: Mapping<String, Step> = new {
   // --- [FILES]
 
   ["ast-grep"] = new Step {
-    local scan = "ast-grep scan --error=no-suppress-all --error=unused-suppression --format sarif"
+    local scan =
+      "ast-grep scan --error=no-suppress-all --error=unused-suppression --report-style short"
     glob =
       List(
         "**/*.{bash,sh,bats,\(cFamily),swift,swiftinterface,json,jsonc}",
@@ -156,7 +157,6 @@ local configured: Mapping<String, Step> = new {
     exclude = "**/packages*.lock.json"
     check = reads("\(scan) {{files}}")
     fix = writes("\(scan) --update-all {{files}}")
-    diagnostic_format = "sarif"
   }
 
   ["check-case-conflict"] = Builtins.check_case_conflict
@@ -177,9 +177,10 @@ local configured: Mapping<String, Step> = new {
   // --- [WORKFLOWS]
 
   ["arbitre"] = (Builtins.arbitre) {
-    check = reads("arbitre --ruff=ruff --format sarif {{files}}")
-    check_diff = reads("hk util sarif-diff -- arbitre --ruff=ruff --format sarif {{files}}")
-    fix = writes("arbitre --ruff=ruff --fix {{files}}")
+    check = reads("arbitre --ruff=ruff --format gcc {{files}}")
+    check_diff = null
+    fix = writes("arbitre --ruff=ruff --format gcc --fix {{files}}")
+    diagnostic_format = "gcc"
   }
 
   // --- [FORMATS]
@@ -189,11 +190,8 @@ local configured: Mapping<String, Step> = new {
   ["pkl-format"] = Builtins.pkl_format
 
   ["tombi"] = (Builtins.tombi) {
-    check =
-      reads(
-        "tombi lint --quiet --error-on-warnings --diagnostics-format sarif --diagnostics-file /dev/stdout {{files}}",
-      )
-    diagnostic_format = "sarif"
+    env { ["NO_COLOR"] = "1" }
+    check = reads("tombi lint --quiet --error-on-warnings {{files}}")
   }
 
   ["tombi-format"] = (Builtins.tombi_format) {
