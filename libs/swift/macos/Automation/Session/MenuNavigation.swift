@@ -35,7 +35,7 @@ extension ApplicationSession {
         let menu: AXUIElement? = try await menu(of: resolve(ref))
         return switch menu {
         case let menu?:
-            switch try await track(menu, openedBy: item) {
+            switch try await track([(menu: menu, opener: item)]) {
             case let tree?: tree
             case nil: throw stale(ref)
             }
@@ -52,59 +52,53 @@ extension ApplicationSession {
         return read.values.role == .menu ? element : menus.lazy.compactMap(\.self).first
     }
 
-    func track(_ menu: AXUIElement, openedBy control: Control? = nil) async throws(AutomationError) -> InterfaceTree? {
-        let root: AccessibilityElement? =
-            switch await read(menu, requesting: .menu) {
-            case .success(let element): element.role == .menu ? element : nil
-            case .failure(let failure) where failure.isAbsent: nil
-            case .failure(let failure): throw AutomationError(failure)
-            }
-        switch root {
-        case nil: return nil
-        case let root?:
-            let records = root.window != nil && menu.isRemoteWebContent ? connection.windows() : []
-            let windowID: CGWindowID?
-            switch (root.window, records.isEmpty) {
-            case (let number?, true): windowID = number
-            case (_?, false):
-                let worker = try worker(for: menu)
-                windowID = try await AutomationError.catching { try await worker.access(menu) { target in target.drawingWindow(using: records) } }
-            case (nil, _): windowID = nil
-            }
-            let row: InstanceState.Window? = windowID.flatMap { number in InstanceState.Window.described(number, in: connection) }.flatMap { row in
-                row.onScreen && row.owner == instance.process.pid ? row : nil
-            }
-            _ = row.map { row in reconciliation.rows.contains { held in held.number == row.number } } == false ? refresh() : nil
-            let listing: Int? = handleStore.owners[root.id].flatMap { ref in handleStore.locators.firstIndex(of: Locator(steps: Array(handleStore.locators[ref].steps.dropLast()))) }
-            let opener: (control: Control, container: Int)? = [control?.ref, listing, root.values[.parent]?.element.flatMap { parent in handleStore.owners[parent] }].firstNonNil { ref in
-                ref.flatMap { ref in handleStore.controls[ref] }
-            }
-            let childStarts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)] =
-                policy.menuWalkDepth > 0 ? root.elementChildren.map { child in (id: child, reach: .menu, depth: policy.menuWalkDepth - 1) } : []
-            let walked = try await walk(childStarts, page: nil)
-            reconciliation.walked[root.id] = .now
-            let headed: AccessibilityElement =
-                row.map { row in
+    func track(_ menus: [(menu: AXUIElement, opener: Control?)]) async throws(AutomationError) -> InterfaceTree? {
+        let reads = await readBatch(menus.map { entry in (element: entry.menu, request: AccessibilityElement.Request.menu) })
+        let shown: [(root: AccessibilityElement, menu: AXUIElement, control: Control?)] = try zip(menus, reads).map {
+            entry, read throws(AutomationError) -> (root: AccessibilityElement, menu: AXUIElement, control: Control?)? in
+            try read.available(as: AutomationError.init).flatMap { root in root.role == .menu ? (root: root, menu: entry.menu, control: entry.opener) : nil }
+        }.compactMap(\.self)
+        switch shown.isEmpty {
+        case true: return nil
+        case false:
+            let rows = try await rows(drawing: shown.map { entry in (root: entry.root, menu: entry.menu) })
+            _ = Set(rows.values.map(\.number)).isSubset(of: reconciliation.rows.map(\.number)) ? nil : refresh()
+            let openers: [AccessibilityElement.ID: (control: Control, container: Int)] = Dictionary(
+                shown.compactMap { entry -> (AccessibilityElement.ID, (control: Control, container: Int))? in
+                    let listing: Int? = handleStore.owners[entry.root.id].flatMap { ref in handleStore.locators.firstIndex(of: Locator(steps: Array(handleStore.locators[ref].steps.dropLast()))) }
+                    let parent: Int? = entry.root.values[.parent]?.element.flatMap { parent in handleStore.owners[parent] }
+                    return [entry.control?.ref, listing, parent].firstNonNil { ref in ref.flatMap { ref in handleStore.controls[ref] } }.map { opener in (entry.root.id, opener) }
+                }
+            ) { first, _ in first }
+            let depth: Int = policy.menuWalkDepth - 1
+            let starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)] = depth < 0 ? [] : shown.flatMap(\.root.elementChildren).map { child in (id: child, reach: .menu, depth: depth) }
+            let walked = try await walk(starts, page: nil, trees: shown.count)
+            let headed: [AccessibilityElement] = shown.map(\.root).map { (root: AccessibilityElement) -> AccessibilityElement in
+                rows[root.id].map { row in
                     AccessibilityElement(
                         id: root.id, values: root.merging([.position: .point(value: row.frame.origin), .size: .size(value: row.frame.size)]).values, actions: root.actions, window: row.number,
                         descriptions: root.descriptions, settable: root.settable, rows: root.rows)
                 } ?? root
-            let elements = walked.elements.merging([headed.id: headed]) { _, latest in latest }
+            }
+            reconciliation.walked.merge(headed.map { root in (root.id, ContinuousClock.now) }) { _, latest in latest }
+            let anchors: [AccessibilityElement.ID: AccessibilitySnapshot.Anchor] = openers.mapValues { opener in
+                AccessibilitySnapshot.Anchor(
+                    locator: opener.control.opens.map { ref in handleStore.locators[ref] } ?? opener.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole)),
+                    parent: opener.container, window: nil, title: opener.control.label?.text)
+            }
+            let elements = walked.elements.merging(headed.map { root in (root.id, root) }) { _, latest in latest }
             let tree = InterfaceTree(
                 AccessibilitySnapshot(
-                    elements: Array(elements.values), roots: [root.id], windows: windows(blocking: false), documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular,
-                    focused: nil, truncated: walked.truncated, bars: [:], full: [root.id],
-                    anchors: opener.map { entry in
-                        [
-                            root.id: AccessibilitySnapshot.Anchor(
-                                locator: entry.control.opens.map { ref in handleStore.locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole)),
-                                parent: entry.container, window: nil, title: entry.control.label?.text)
-                        ]
-                    } ?? [:]), sequence: sequence, windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
+                    elements: Array(elements.values), roots: headed.map(\.id), windows: windows(blocking: false), documents: Array(openCommandDocuments),
+                    regular: instance.activationPolicy == .regular, focused: nil, truncated: walked.truncated, bars: [:], full: Set(headed.map(\.id)), anchors: anchors), sequence: sequence,
+                windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
             locate(tree)
+            let parents: [Int: Int] = Dictionary(tree.containers.compactMap { container in container.parent.map { parent in (container.ref, parent) } }) { first, _ in first }
             _ = try tree.containers.map { container throws(AutomationError) in
                 let held: Container? = open.updateValue(container, forKey: container.ref)
-                openedBy[container.ref] = opener
+                openedBy[container.ref] = Swift.sequence(first: container.ref) { ref in parents[ref] }.prefix(tree.containers.count).firstNonNil { ref in
+                    tree.located[ref].flatMap { root in openers[root] }
+                }
                 switch !container.closed && (held?.closed ?? true) {
                 case true: emit(InstanceEvent.Change(opened: container, active: instance.isActive))
                 case false: ()
@@ -115,19 +109,31 @@ extension ApplicationSession {
         }
     }
 
-    func tracked(_ menu: Container) async throws(AutomationError) -> InterfaceTree? {
-        switch handleStore.element(menu.ref) {
-        case let element?: try await track(element, openedBy: openedBy[menu.ref]?.control)
-        case nil: nil
+    private func rows(drawing menus: [(root: AccessibilityElement, menu: AXUIElement)]) async throws(AutomationError) -> [AccessibilityElement.ID: InstanceState.Window] {
+        let remote = menus.filter { entry in entry.root.window != nil && entry.menu.isRemoteWebContent }
+        let records: IdentifiedArrayOf<WindowRecord> = remote.isEmpty ? [] : connection.windows()
+        let answers = await accessibility.access(records.isEmpty ? [] : remote.map(\.menu)) { target throws(WindowServerError) -> CGWindowID? in target.drawingWindow(using: records) }
+        let drawing: [(AccessibilityElement.ID, CGWindowID?)] = try zip(remote, answers).map { entry, answer throws(AutomationError) -> (AccessibilityElement.ID, CGWindowID?) in
+            try (entry.root.id, answer.mapError(AutomationError.init).get())
         }
+        let numbers: [AccessibilityElement.ID: CGWindowID?] = Dictionary(drawing) { first, _ in first }
+        return Dictionary(
+            menus.compactMap { entry -> (AccessibilityElement.ID, InstanceState.Window)? in
+                let number: CGWindowID? = numbers[entry.root.id] ?? entry.root.window
+                let row: InstanceState.Window? = number.flatMap { number in InstanceState.Window.described(number, in: connection) }
+                return row.flatMap { row in row.onScreen && row.owner == instance.process.pid ? (entry.root.id, row) : nil }
+            }
+        ) { first, _ in first }
     }
 
-    func drawnMenus() async throws(AutomationError) -> [InterfaceTree] {
+    func tracked(_ menus: some Collection<Container>) async throws(AutomationError) -> InterfaceTree? {
+        try await track(menus.compactMap { menu in handleStore.element(menu.ref).map { element in (menu: element, opener: openedBy[menu.ref]?.control) } })
+    }
+
+    func drawnMenus() async throws(AutomationError) -> InterfaceTree? {
         let candidates = open.values.filter { held in held.kind == .menu && held.parent == nil }
         let frames = await menuFrames(for: candidates)
-        let menus = candidates.filter { held in frames[held.ref]?.isEmpty == false }
-        return try await Array(menus.async.map { menu in await Result { () async throws(AutomationError) in try await self.tracked(menu) } }).map { read throws(AutomationError) in try read.get() }
-            .compactMap(\.self)
+        return try await tracked(candidates.filter { held in frames[held.ref]?.isEmpty == false })
     }
 
     // --- [PRESENTATION]
@@ -295,7 +301,7 @@ extension ApplicationSession {
         let barKind = bars.values.first { bar in control.locator.steps.starts(with: bar.locator.steps) }?.kind
         switch try await !validating && barKind == .menuBar && !terminal ? menu(of: element) : nil {
         case let menu?:
-            switch try await track(menu, openedBy: control)?.containers.first {
+            switch try await track([(menu: menu, opener: control)])?.containers.first {
             case let container?
             where seeking.map({ target in
                 handleStore.locators.firstIndex(of: target).flatMap { ref in handleStore.located[ref] != nil && handleStore.controls[ref]?.control.enabled != false ? ref : nil } != nil
@@ -400,7 +406,7 @@ extension ApplicationSession {
             default: nil
             }
         }
-        try await menus.async.forEach { menu async throws(AutomationError) in _ = try await track(menu, openedBy: opener) }
+        _ = try await track(menus.map { menu in (menu: menu, opener: opener) })
         let presenting: Bool = bars.values.contains { bar in bar.kind == .statusItem && opener.locator.steps.starts(with: bar.locator.steps) }
         let frames = await menuFrames(for: open.values)
         return (

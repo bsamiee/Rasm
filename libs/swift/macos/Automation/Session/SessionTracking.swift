@@ -201,10 +201,10 @@ extension ApplicationSession {
                 let read = try target.attributes([.role, .children]).answered()
                 return read.values.role == .menu ? target : read.elements(.children).first { child in child.role == .menu }
             }
-            let found: [(menu: AXUIElement, opener: Control)] = try zip(handles, menus).map { pair, outcome throws(AutomationError) in
+            let found: [(menu: AXUIElement, opener: Control?)] = try zip(handles, menus).map { pair, outcome throws(AutomationError) -> (menu: AXUIElement, opener: Control?)? in
                 try outcome.available(as: AutomationError.init).flatMap(\.self).map { menu in (menu: menu, opener: pair.opener) }
             }.compactMap(\.self)
-            try await found.async.forEach { menu, opener async throws(AutomationError) in _ = try await self.track(menu, openedBy: opener) }
+            _ = try await track(found)
             return find()
         }
     }
@@ -296,7 +296,7 @@ extension ApplicationSession {
         reconciliation.notifiedWindows.merge(namedWindows) { _, element in element }
         referenced(movingNotifications).compactMap { moved in open[moved.ref].map { container in Message.signal(.moved(container: moved.ref, kind: container.kind)) } }.forEach(send)
         shut(referenced([.menuClosed]).compactMap { _, ref in open[ref] }.filter { menu in menu.kind == .menu })
-        try await noticed([.menuOpened]).async.forEach { menu async throws(AutomationError) in _ = try await track(menu) }
+        try await noticed([.menuOpened]).async.forEach { menu async throws(AutomationError) in _ = try await track([(menu: menu, opener: nil)]) }
         referenced([.selectedTextChanged]).compactMap { _, ref in handleStore.controls[ref].map { held in InstanceEvent.Change.selection(control: ref, kind: held.control.kind, evidence: .attribute) }
         }.forEach(emit)
         let changed: [AXUIElement] = marked.filter { (_: AXUIElement, held: Mark) -> Bool in held.names.contains(.valueChanged) && !held.includes(anyOf: tracking.invalidatingNotifications) }.map(

@@ -81,11 +81,12 @@ extension ApplicationSession {
     }
 
     func walk(
-        _ starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?, preferNewSurfaces: Bool = false
+        _ starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?, preferNewSurfaces: Bool = false, trees: Int = 1
     ) async throws(AutomationError) -> (
         elements: [AccessibilityElement.ID: AccessibilityElement], headers: Set<AccessibilityElement.ID>, truncated: [AccessibilityElement.ID], prioritized: Set<AccessibilityElement.ID>
     ) {
-        var walk = Walk<AccessibilityElement>(from: starts, budget: policy.walkBudget, patience: accessibility.policy.circuitBreakerFailureThreshold, prefersNewSurfaces: preferNewSurfaces)
+        let (budget, isLimitless) = policy.walkBudget.multipliedReportingOverflow(by: trees)
+        var walk = Walk<AccessibilityElement>(from: starts, budget: isLimitless ? .max : budget, patience: accessibility.policy.circuitBreakerFailureThreshold, prefersNewSurfaces: preferNewSurfaces)
         while let wave = try await visit(walk.next(isStopped: Task.isCancelled), page: page, room: walk.room) {
             walk.record(wave.answers, unanswered: wave.unanswered, asked: wave.asked) { node in node.values[.parent]?.element }
         }
@@ -408,7 +409,7 @@ extension ApplicationSession {
                 switch open[ref] ?? bars[ref] {
                 case let within?:
                     switch (within.kind, root(of: within.locator)) {
-                    case (.menu, _): try await tracked(within)
+                    case (.menu, _): try await tracked([within])
                     case (_, let root?):
                         try await merged(try await snapshot(of: try await application(), full: [handleStore.located[within.ref] ?? root])).filter { container in
                             container.locator.steps.starts(with: within.locator.steps)
@@ -520,9 +521,11 @@ extension InterfaceTree {
             }, located: located, drawn: drawn, pointer: pointer)
     }
 
-    fileprivate func appending(_ trees: [Self]) -> Self {
-        InterfaceTree(
-            sequence: sequence, containers: containers + trees.flatMap(\.containers), located: trees.reduce(located) { held, tree in held.merging(tree.located) { _, read in read } },
-            drawn: trees.reduce(drawn) { held, tree in held.merging(tree.drawn) { _, read in read } }, pointer: pointer)
+    fileprivate func appending(_ other: Self?) -> Self {
+        other.map { other in
+            InterfaceTree(
+                sequence: sequence, containers: containers + other.containers, located: located.merging(other.located) { _, read in read }, drawn: drawn.merging(other.drawn) { _, read in read },
+                pointer: pointer)
+        } ?? self
     }
 }
