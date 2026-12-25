@@ -145,10 +145,10 @@ public struct CommandButton: View {
         case (let center?, let command?):
             let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
             CommandControl(command: command, center: center).disabled(scopeDepth == nil && (center.routes[id]?.scopeDepth ?? 0) > 0).help(
-                shortcut.map { Text("\(Text(command.title)) (\(Text(verbatim: $0)))", bundle: .module) } ?? Text(command.title))
+                shortcut.map { Text("\(Text(command.title)) (\(Text(verbatim: $0)))", bundle: .module) } ?? Text(command.title)
+            ).shortcutHint(id)
         case (let center?, nil) where center.inventory.commands.isEmpty: EmptyView()
-        case (_, _):
-            Button(id.rawValue) {}.disabled(true).onAppear { commandLogger.warning("\(center == nil ? "No WindowRoot stands above the button of" : "No view offers") the command \(id.rawValue)") }
+        default: Button(id.rawValue) {}.disabled(true).onAppear { commandLogger.warning("\(center == nil ? "No WindowRoot stands above the button of" : "No view offers") the command \(id.rawValue)") }
         }
     }
 }

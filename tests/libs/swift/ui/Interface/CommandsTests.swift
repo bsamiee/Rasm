@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 internal import CustomDump
 internal import IOKit.hidsystem
@@ -164,5 +165,12 @@ struct CommandsTests {
         expectNoDifference(menus.map { menu in menu.entries.map(\.id) }, [["grid", "ruler"], ["close", "new"]])
         expectNoDifference(menus.map { menu in menu.entries.map(\.command.canPerform) }, [[false, false], [false, true]])
         expectNoDifference(menus.map { menu in menu.entries.map(\.shortcut) }, [[KeyboardShortcut("g"), nil], [KeyboardShortcut("w"), KeyboardShortcut("t")]])
+    }
+
+    @Test func hintsShowAgainOnlyAfterEveryKeyIsReleased() {
+        let policy = ShortcutHintPolicy()
+        let steps: [(held: EventModifiers, isUsed: Bool)] = [(.option, false), ([.command, .option], false), (.command, true), (.command, false), ([], false), (.command, false)]
+        let phases = steps.reductions(ShortcutHintPhase.idle) { phase, step in phase.next(holding: step.held, isUsed: step.isUsed, under: policy) }
+        expectNoDifference(phases, [.idle, .idle, .waiting, .spent, .spent, .idle, .waiting])
     }
 }

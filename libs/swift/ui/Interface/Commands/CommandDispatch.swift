@@ -64,6 +64,7 @@ enum WindowCommandAdmission: Equatable {
     @ObservationIgnored private weak var overlays: OverlayController?
     @ObservationIgnored private var reportedCollisions: Set<ShortcutCollision> = []
     @ObservationIgnored private var recentLimit = 0
+    @ObservationIgnored fileprivate var hints = ShortcutHintPolicy()
     @ObservationIgnored private var storage: String?
     @ObservationIgnored var onFailure: (@MainActor (any Error) -> Void)?
 
@@ -155,8 +156,8 @@ enum WindowCommandAdmission: Equatable {
         windowCommands?.reconcile()
     }
 
-    func configure(overlays: OverlayController?, recentLimit: Int, storage: String?) {
-        self.overlays = overlays
+    func configure(overlays: OverlayController?, recentLimit: Int, storage: String?, hints: ShortcutHintPolicy) {
+        (self.overlays, self.hints) = (overlays, hints)
         self.recentLimit = max(0, recentLimit)
         let recents = self.storage == storage ? recent : storage.flatMap { UserDefaults.standard.stringArray(forKey: $0) }?.map(CommandID.init(rawValue:)) ?? []
         recent = Array(recents.prefix(self.recentLimit))
@@ -211,6 +212,14 @@ enum WindowCommandAdmission: Equatable {
             commands.reset()
         case (true, nil): break
         case (false, _): _ = shortcutSuspensions.remove(id)
+        }
+    }
+
+    func hint(for id: CommandID) -> CommandShortcut? {
+        switch windowCommands?.revealedModifiers {
+        case let held? where !held.isEmpty && canSubmit(id) && allowsWindowRoute(id):
+            inventory[id].flatMap { command in KeyWindowCommands.shared.shortcut(for: command, in: self) }.flatMap { shortcut in shortcut.modifiers.isSuperset(of: held) ? .keyboard(shortcut) : nil }
+        default: nil
         }
     }
 
@@ -313,6 +322,7 @@ enum WindowCommandAdmission: Equatable {
     private static let registry = NSMapTable<NSWindow, WindowCommands>.weakToWeakObjects()
 
     private(set) weak var selected: CommandCenter?
+    private(set) var revealedModifiers: EventModifiers = []
     let focusStack = FocusRestoreStack()
 
     @ObservationIgnored private weak var window: NSWindow?
@@ -326,6 +336,9 @@ enum WindowCommandAdmission: Equatable {
     private let focusInput: FocusModalityTracker
     @ObservationIgnored private var keys = PhysicalKeys()
     @ObservationIgnored private var consumedKeys: Set<UInt16> = []
+    @ObservationIgnored private var heldModifiers: EventModifiers = []
+    @ObservationIgnored private var hintPhase = ShortcutHintPhase.idle
+    @ObservationIgnored private var hintReveal: Task<Void, any Error>?
 
     private init(window: NSWindow) {
         self.window = window
@@ -497,7 +510,9 @@ enum WindowCommandAdmission: Equatable {
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             switch window {
-            case let window? where event.window === window: selectScope(at: event.locationInWindow)
+            case let window? where event.window === window:
+                followHints(holding: event.modifierFlags, isUsed: true)
+                selectScope(at: event.locationInWindow)
             default: break
             }
             return false
@@ -527,6 +542,7 @@ enum WindowCommandAdmission: Equatable {
         switch event.type {
         case .keyDown:
             focusInput.recordKeyboardInput(event)
+            followHints(holding: event.modifierFlags, isUsed: true)
             return handleKeyDown(event, in: window, centers: centers)
         case .keyUp:
             _ = keys.updateModifiers(event)
@@ -538,6 +554,7 @@ enum WindowCommandAdmission: Equatable {
             }
             return false
         case .flagsChanged:
+            followHints(holding: event.modifierFlags, isUsed: false)
             let gained = keys.updateModifiers(event)
             let side = gained.isDisjoint(with: PhysicalShortcut.aggregateModifiers) ? gained : nil
             return !gained.isEmpty && submit(in: centers) { physicalCommand(in: $0, gained: side) }
@@ -597,9 +614,30 @@ enum WindowCommandAdmission: Equatable {
         return keys.lazy.flatMap { key in modifierChoices.lazy.compactMap { inventory.command(matching: key, modifiers: $0) } }.first?.id
     }
 
+    private func followHints(holding flags: NSEvent.ModifierFlags, isUsed: Bool) {
+        let policy = selected?.hints ?? ShortcutHintPolicy()
+        let previous = hintPhase
+        heldModifiers = EventModifiers(appKitFlags: flags).intersection([.command, .option, .control, .shift])
+        hintPhase = previous.next(holding: heldModifiers, isUsed: isUsed, under: policy)
+        revealedModifiers = hintPhase == .shown ? heldModifiers : []
+        switch (previous, hintPhase) {
+        case (.waiting, .waiting): break
+        case (_, .waiting):
+            hintReveal = Task { [weak self] in
+                try await Task.sleep(for: policy.delay)
+                try Task.checkCancellation()
+                self?.revealHints()
+            }
+        case (_, .idle), (_, .shown), (_, .spent): hintReveal.take()?.cancel()
+        }
+    }
+
+    private func revealHints() { (hintPhase, revealedModifiers) = (.shown, heldModifiers) }
+
     fileprivate func reset() {
         keys = PhysicalKeys()
         consumedKeys.removeAll()
+        followHints(holding: [], isUsed: false)
     }
 }
 

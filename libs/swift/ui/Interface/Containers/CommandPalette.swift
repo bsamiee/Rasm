@@ -46,6 +46,7 @@ private struct WindowCommandPalette: ViewModifier {
         let recentLimit: Int
         let recentStorage: String?
         let modal: Overlay.Presentation.ID?
+        let hints: ShortcutHintPolicy
     }
 
     let overlays: OverlayController
@@ -54,12 +55,13 @@ private struct WindowCommandPalette: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.windowObserver) private var windowObserver
     @Environment(\.commandPaletteConfiguration) private var configuration
+    @Environment(\.shortcutHints) private var hints
     @Environment(\.reportActionFailure) private var reportActionFailure
     @State private var dispatch = CommandDispatch()
 
     func body(content: Content) -> some View {
         let isAttached = overlays.isAttached
-        let installation = Installation(isAttached: isAttached, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, modal: overlays.modal)
+        let installation = Installation(isAttached: isAttached, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, modal: overlays.modal, hints: hints)
         let (scale, commandPaletteSize) = (theme.motion.scaleFadeFactor, theme.panels.commandPaletteSize)
         let palette = Overlay(.palette) { palette in
             palette.maxWidth = .points(configuration.maxWidth ?? commandPaletteSize.width)
@@ -85,7 +87,7 @@ private struct WindowCommandPalette: ViewModifier {
         }.environment(\.commandCenter, center).onChange(of: windowObserver.map(ObjectIdentifier.init), initial: true) { dispatch.attach(to: windowObserver?.window, center: center) }.onChange(
             of: installation, initial: true
         ) { [overlays] in
-            center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage)
+            center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage, hints: installation.hints)
             center.rebuild()
         }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
     }
@@ -167,7 +169,6 @@ private struct CommandPaletteResults: View {
 
     private func commandRow(_ command: Command, matcher: SearchMatcher, isSelected: Bool, isHighlighted: Bool) -> some View {
         let presentation = command.presentation
-        let badge = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
         let candidate = SearchableCandidate(title: presentation.title.resolved(in: locale), keywords: presentation.keywords, subtitle: presentation.subtitle?.resolved(in: locale))
         let (title, subtitle) = matcher.emphasized(candidate)
         return CollectionRow(title, subtitle: subtitle, isSelected: isSelected, isHighlighted: isHighlighted) {
@@ -175,10 +176,7 @@ private struct CommandPaletteResults: View {
                 Image(systemName: symbol).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
             }
         } trailing: {
-            badge.map { shortcut in
-                Text(shortcut).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs)
-                    .background(theme.colors[.disabledSurface], in: theme.surfaceShape(.control))
-            }
+            center.inventory.shortcuts(running: command).first.map { ShortcutBadge($0) }
         }
     }
 
