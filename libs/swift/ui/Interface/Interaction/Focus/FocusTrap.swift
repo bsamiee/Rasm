@@ -1,41 +1,10 @@
 internal import Algorithms
 public import AppKit
 public import Foundation
-public import IdentifiedCollections
-internal import MemberwiseInit
+internal import IdentifiedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Sendable {
-    @MemberwiseInit(.public) public struct Entry: Identifiable, Equatable, Sendable {
-        public let target: Target?
-        public var id: UUID = UUID()
-    }
-
-    public private(set) var entries: IdentifiedArrayOf<Entry> = []
-
-    public init(entries: [Entry] = []) { self.entries = IdentifiedArray(entries, uniquingIDsWith: { _, latest in latest }) }
-
-    public var isEmpty: Bool { entries.isEmpty }
-    public var count: Int { entries.count }
-    public var topTarget: Target? { entries.last?.target }
-
-    @discardableResult public mutating func push(_ target: Target?, id: UUID = UUID()) -> UUID {
-        entries.remove(id: id)
-        entries.append(Entry(target: target, id: id))
-        return id
-    }
-
-    public mutating func pop(id: UUID? = nil) -> (restoredTop: Bool, target: Target?) {
-        let top = entries.last
-        let removed = (id ?? top?.id).flatMap { id in entries.remove(id: id) }
-        let isTop = removed != nil && removed?.id == top?.id
-        return (isTop, isTop ? top?.target : nil)
-    }
-
-    public mutating func removeAll(where shouldRemove: (Entry) -> Bool) { entries.removeAll(where: shouldRemove) }
-}
 
 @MainActor public final class FocusRestoreStack {
     private struct WeakEntry: Identifiable {

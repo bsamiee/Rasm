@@ -1,3 +1,4 @@
+internal import Accessibility
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -6,6 +7,7 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
     private let outline: Outline<Item>
     private let canActivate: (Item) -> Bool
     private let activate: (Item) -> Void
+    private let title: ((Item) -> LocalizedStringResource)?
     private let row: (Item, Bool) -> Row
     @Binding private var highlighted: Item.ID?
     @Binding private var expanded: Set<Item.ID>
@@ -19,12 +21,13 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
     @State private var position = ScrollPosition(idType: Item.ID.self)
 
     public init(
-        _ outline: Outline<Item>, highlighted: Binding<Item.ID?>, expanded: Binding<Set<Item.ID>> = .constant([]), canActivate: @escaping (Item) -> Bool = { _ in true },
-        activate: @escaping (Item) -> Void, @ContentBuilder row: @escaping (Item, _ isHighlighted: Bool) -> Row
+        _ outline: Outline<Item>, highlighted: Binding<Item.ID?>, expanded: Binding<Set<Item.ID>> = .constant([]), title: ((Item) -> LocalizedStringResource)? = nil,
+        canActivate: @escaping (Item) -> Bool = { _ in true }, activate: @escaping (Item) -> Void, @ContentBuilder row: @escaping (Item, _ isHighlighted: Bool) -> Row
     ) {
         self.outline = outline
         self.canActivate = canActivate
         self.activate = activate
+        self.title = title
         self.row = row
         _highlighted = highlighted
         _expanded = expanded
@@ -78,8 +81,17 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
         let delta = press.heldModifiers.isEmpty ? RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection, pageSize: visibleCount) : nil
         return delta.map { delta in
             (highlighted, expanded) = outline.stepping(delta, from: highlighted, expanded: expanded, where: canActivate)
+            announce(in: reachable)
             return .handled
         } ?? .ignored
+    }
+
+    private func announce(in reachable: [Item.ID]) {
+        let row = highlighted.flatMap { outline[$0] }
+        switch (row.flatMap { row in title?(row.item) }, row.flatMap { row in reachable.firstIndex(of: row.id) }) {
+        case (let title?, let index?): AccessibilityNotification.Announcement(highlighting: title, at: index, of: reachable.count).post()
+        case (_, _): ()
+        }
     }
 
     private func choose(_ row: Outline<Item>.Row) {

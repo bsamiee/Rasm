@@ -1,9 +1,10 @@
 internal import AppKit
 internal import CasePathsCore
 internal import CustomDump
-internal import Interface
 internal import SwiftUI
 internal import Testing
+
+@testable internal import Interface
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -23,31 +24,6 @@ struct FocusTests {
         expectNoDifference(state.receive(.pointerDown), .pointer)
         expectNoDifference(state.receive(.keyDown), .keyboard)
         expectNoDifference(state.receive(.reset), .pointer)
-    }
-
-    @Test func focusRestoreHistoryPreservesLIFOAndHandlesOutOfOrderRemoval() {
-        var history = FocusRestoreHistory<String>()
-        let first = history.push("fieldA")
-        let second = history.push("fieldB")
-        let third = history.push("fieldC")
-
-        expectNoDifference(history.count, 3)
-        expectNoDifference(history.topTarget, "fieldC")
-
-        let middleRemoval = history.pop(id: second)
-        expectNoDifference(middleRemoval.restoredTop, false)
-        expectNoDifference(middleRemoval.target, nil)
-        expectNoDifference(history.count, 2)
-        expectNoDifference(history.topTarget, "fieldC")
-
-        let topRemoval = history.pop(id: third)
-        expectNoDifference(topRemoval.restoredTop, true)
-        expectNoDifference(topRemoval.target, "fieldC")
-
-        let finalRemoval = history.pop(id: first)
-        expectNoDifference(finalRemoval.restoredTop, true)
-        expectNoDifference(finalRemoval.target, "fieldA")
-        #expect(history.isEmpty)
     }
 
     @MainActor @Test func focusRestoreStackUnwrapsFieldEditorsToDelegateControl() {

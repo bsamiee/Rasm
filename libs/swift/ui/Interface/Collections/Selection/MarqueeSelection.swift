@@ -1,26 +1,25 @@
 internal import Color
 public import CoreGraphics
-internal import MemberwiseInit
 internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
-    public let origin: CGPoint
-    public let current: CGPoint
-    public var baselineSelection: Set<ID> = []
-    public var modifiers: EventModifiers = []
+struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
+    let origin: CGPoint
+    let current: CGPoint
+    var baselineSelection: Set<ID> = []
+    var modifiers: EventModifiers = []
 
-    public var rect: CGRect { CGRect(x: min(origin.x, current.x), y: min(origin.y, current.y), width: abs(current.x - origin.x), height: abs(current.y - origin.y)) }
+    var rect: CGRect { CGRect(x: min(origin.x, current.x), y: min(origin.y, current.y), width: abs(current.x - origin.x), height: abs(current.y - origin.y)) }
 
-    public func resolvedSelection(in items: [(id: ID, frame: CGRect)]) -> Set<ID> {
+    func resolvedSelection(in items: [(id: ID, frame: CGRect)]) -> Set<ID> {
         let bounds = rect
         let hitIDs = Set(items.lazy.filter { item in item.frame.intersects(bounds) }.map(\.id))
         return combine(hits: hitIDs)
     }
 
-    public func resolvedSelection(in index: SpatialIndex<ID>, filter: (SpatialIndex<ID>.Entry) -> Bool = { _ in true }) -> Set<ID> {
+    func resolvedSelection(in index: SpatialIndex<ID>, filter: (SpatialIndex<ID>.Entry) -> Bool = { _ in true }) -> Set<ID> {
         let bounds = rect
         let hits = index.entries(intersecting: bounds).compactMap { entry in entry.bounds.intersects(bounds) && filter(entry) ? entry.id : nil }
         let hitIDs = Set(hits)

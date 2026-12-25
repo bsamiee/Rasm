@@ -132,8 +132,8 @@ private struct CommandPaletteResults: View {
             switch matches.first {
             case nil: ContentUnavailableView.search(text: query)
             case .some:
-                ListBox(Outline(matches), highlighted: $highlightedID, canActivate: { eligible.contains($0.id) }, activate: { command in onSelect(command.id) }) { command, isHighlighted in
-                    commandRow(command, matcher: matcher, isSelected: activeID == command.id, isHighlighted: isHighlighted)
+                ListBox(Outline(matches), highlighted: $highlightedID, title: { $0.presentation.title }, canActivate: { eligible.contains($0.id) }, activate: { command in onSelect(command.id) }) {
+                    command, isHighlighted in commandRow(command, matcher: matcher, isSelected: activeID == command.id, isHighlighted: isHighlighted)
                 }.fittedScrollHeight(maxHeight: fittedHeight).surface(.panel, in: theme.surfaceShape(.panel))
             }
         }.onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) { highlightedID = activeHighlight(in: order, eligible: eligible) }.padding(.top, theme.spacing.xxl)

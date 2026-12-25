@@ -31,17 +31,17 @@ extension FocusInputEvent {
     }
 }
 
-public struct FocusModalityState: Equatable, Sendable {
-    public private(set) var modality: FocusModality
+struct FocusModalityState: Equatable, Sendable {
+    private(set) var modality: FocusModality
 
-    public init(initial: FocusModality = .pointer) { modality = initial }
+    init(initial: FocusModality = .pointer) { modality = initial }
 
-    public mutating func receive(_ event: FocusInputEvent) -> FocusModality {
+    mutating func receive(_ event: FocusInputEvent) -> FocusModality {
         modality = event.modality
         return modality
     }
 
-    public func showsFocusRing(isFocused: Bool, alwaysVisible: Bool = false) -> Bool { isFocused && (alwaysVisible || modality != .pointer) }
+    func showsFocusRing(isFocused: Bool, alwaysVisible: Bool = false) -> Bool { isFocused && (alwaysVisible || modality != .pointer) }
 }
 
 @MainActor @Observable package final class FocusModalityTracker {

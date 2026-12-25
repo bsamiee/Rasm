@@ -82,13 +82,13 @@ public final class FilePromise: NSFilePromiseProvider {
     }
 }
 
-public final class FilePromiseDropReceiver: NSView {
+final class FilePromiseDropReceiver: NSView {
     @CasePathable @dynamicMemberLookup private enum Candidate {
         case file(URL)
         case promise(NSFilePromiseReceiver)
     }
 
-    public var policy = FileDropPolicy() {
+    var policy = FileDropPolicy() {
         didSet {
             switch oldValue == policy {
             case false:
@@ -99,7 +99,7 @@ public final class FilePromiseDropReceiver: NSView {
         }
     }
 
-    public var isDropEnabled = true {
+    var isDropEnabled = true {
         didSet {
             switch (acceptedDrop, activeReceives.isEmpty, isDropEnabled) {
             case (.some, _, false), (_, false, false):
@@ -110,8 +110,8 @@ public final class FilePromiseDropReceiver: NSView {
         }
     }
 
-    public var reportTarget: (@MainActor (Bool) -> Void)?
-    public var importFiles: (@MainActor ([URL]) -> Bool)?
+    var reportTarget: (@MainActor (Bool) -> Void)?
+    var importFiles: (@MainActor ([URL]) -> Bool)?
 
     private var acceptedDrop: (sequence: Int, indices: IndexSet)?
     private var hiddenPreviews: [Int: (item: NSDraggingItem, image: () -> [NSDraggingImageComponent])] = [:]
@@ -121,7 +121,7 @@ public final class FilePromiseDropReceiver: NSView {
 
     // --- [REGISTRATION]
 
-    public func registerForFileAndPromiseDrops() {
+    func registerForFileAndPromiseDrops() {
         let promiseTypes = NSFilePromiseReceiver.readableDraggedTypes.map(NSPasteboard.PasteboardType.init(rawValue:))
         registerForDraggedTypes([.fileURL] + promiseTypes)
     }
@@ -136,12 +136,12 @@ public final class FilePromiseDropReceiver: NSView {
 
     // --- [DRAGGING]
 
-    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         clearTarget()
         return draggingUpdated(sender)
     }
 
-    public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let accepted = acceptedIndices(in: sender)
         let targeted = !accepted.isEmpty
         sender.numberOfValidItemsForDrop = accepted.count
@@ -154,13 +154,13 @@ public final class FilePromiseDropReceiver: NSView {
         return targeted ? .copy : []
     }
 
-    public override func draggingExited(_: (any NSDraggingInfo)?) { clearTarget() }
+    override func draggingExited(_: (any NSDraggingInfo)?) { clearTarget() }
 
-    public override func draggingEnded(_: any NSDraggingInfo) { clearTarget() }
+    override func draggingEnded(_: any NSDraggingInfo) { clearTarget() }
 
-    public override func wantsPeriodicDraggingUpdates() -> Bool { isTargeted && enclosingScrollView != nil }
+    override func wantsPeriodicDraggingUpdates() -> Bool { isTargeted && enclosingScrollView != nil }
 
-    public override func updateDraggingItemsForDrag(_ sender: (any NSDraggingInfo)?) {
+    override func updateDraggingItemsForDrag(_ sender: (any NSDraggingInfo)?) {
         switch sender {
         case let sender?:
             let accepted = acceptedIndices(in: sender)
@@ -181,7 +181,7 @@ public final class FilePromiseDropReceiver: NSView {
         }
     }
 
-    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         defer { clearTarget() }
         let drop = acceptsCopy(from: sender) ? sender : nil
         return drop.map { sender in

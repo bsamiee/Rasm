@@ -382,8 +382,10 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
             showsTokens ? tokenStrip : nil
 
             matches?.isEmpty == true ? ContentUnavailableView.search(text: query.wrappedValue) : nil
-            ListBox(matches.map { Outline($0) } ?? hierarchy, highlighted: $highlightedID, expanded: $expanded, canActivate: canActivate, activate: { activate($0.id, dismiss: dismiss) }) {
-                item, isHighlighted in
+            ListBox(
+                matches.map { Outline($0) } ?? hierarchy, highlighted: $highlightedID, expanded: $expanded, title: { $0.title }, canActivate: canActivate,
+                activate: { activate($0.id, dismiss: dismiss) }
+            ) { item, isHighlighted in
                 CollectionRow(Text(item.title), subtitle: item.subtitle.map { Text($0) }, isSelected: selected.contains(item.id), isHighlighted: isHighlighted) {
                     HStack(spacing: theme.spacing.xs) {
                         Image(systemName: "checkmark").font(theme.typography.caption).foregroundStyle(theme.colors.accent).opacity(selected.contains(item.id) ? 1 : 0).accessibilityHidden(true)
@@ -460,11 +462,16 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
     }
 
     private func stepHighlight(by offset: Int, query: String, opens: Bool) -> Bool {
-        RovingFocus.step(in: isEnabled ? eligibleIDs(query: query) : [], current: highlightedID, offset: offset).map { next in
-            highlightedID = next
+        let eligible = isEnabled ? eligibleIDs(query: query) : []
+        let next = RovingFocus.step(in: eligible, current: highlightedID, offset: offset)
+        switch (next.flatMap { hierarchy[$0] }, next.flatMap(eligible.firstIndex(of:))) {
+        case (let row?, let index?):
+            highlightedID = row.id
             dropdown = opens ? .open : dropdown
+            AccessibilityNotification.Announcement(highlighting: row.item.title, at: index, of: eligible.count).post()
             return true
-        } ?? false
+        case (_, _): return false
+        }
     }
 
     private func activateHighlighted(query: String, dismiss: Bool) {
