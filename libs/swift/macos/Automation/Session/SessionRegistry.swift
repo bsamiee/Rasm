@@ -452,7 +452,11 @@ public actor SessionRegistry {
     }
 
     private func start(_ instance: RunningApplication) throws(AutomationError) -> HeldSession {
-        _ = policy.accessibility == .attachedApplications ? Permission.accessibilityStatus(for: instance.bundleIdentifier, prompt: true) : .granted
+        switch (policy.accessibility, instance.bundleIdentifier) {
+        case (.attachedApplications, let application?): _ = Permission.accessibilityStatus(for: application, prompt: true)
+        case (.attachedApplications, nil): _ = Permission.accessibilityStatus(prompt: true)
+        case (.allApplications, _): ()
+        }
         let session = ApplicationSession(instance, connection: try connection.get(), tables: tables, policy: policy, foregroundGrant: foregroundGrant, dictionaries: dictionaries)
         let entry = HeldSession(session: session)
         held?[instance.process] = entry

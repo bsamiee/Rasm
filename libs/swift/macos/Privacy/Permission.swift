@@ -133,11 +133,17 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         return restricting(access)
     }
 
-    public static func accessibilityStatus(for bundleIdentifiers: String?..., prompt: Bool = false) -> Status {
-        let applications = bundleIdentifiers.compactMap(\.self)
+    public static func accessibilityStatus(prompt: Bool = false) -> Status {
+        let everyApplication: [String] = if #available(macOS 27.3, *) { [kAXTrustedCheckTargetAllApplications as String] } else { [] }
+        return accessibilityStatus(of: everyApplication, prompt: prompt)
+    }
+
+    public static func accessibilityStatus(for application: String, _ others: [String] = [], prompt: Bool = false) -> Status { accessibilityStatus(of: [application] + others, prompt: prompt) }
+
+    private static func accessibilityStatus(of targets: [String], prompt: Bool) -> Status {
         let prompting = unsafe kAXTrustedCheckOptionPrompt.takeUnretainedValue()
         var options: [CFString: Any] = [prompting: prompt]
-        if #available(macOS 27.3, *) { options[kAXTrustedCheckOptionTargetBundleIdentifier] = applications.isEmpty ? [kAXTrustedCheckTargetAllApplications as String] : applications }
+        if #available(macOS 27.3, *) { options[kAXTrustedCheckOptionTargetBundleIdentifier] = targets }
         return AXIsProcessTrustedWithOptions(options as CFDictionary) ? .granted : accessibility.restricting(accessibility.preflight)
     }
 
