@@ -1,4 +1,5 @@
 internal import CustomDump
+internal import System
 internal import Testing
 
 @testable internal import Automation

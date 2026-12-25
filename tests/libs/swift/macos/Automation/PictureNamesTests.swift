@@ -13,8 +13,9 @@ struct PictureNamesTests {
             (CGRect(x: 400, y: 400, width: 20, height: 20), nil)
         ] as [(CGRect, CGSize?)]) func aControlIsCutWithAMarginAndNeverBeyondItsPicture(control: CGRect, expected: CGSize?) throws
     {
-        let context = try #require(
-            CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let canvas = unsafe CGContext(
+            data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        let context = try #require(canvas)
         let cut = try PictureName.cut(control, from: #require(context.makeImage()), showing: CGRect(x: 100, y: 50, width: 100, height: 50))
         expectNoDifference(cut.map { image in CGSize(width: image.width, height: image.height) }, expected)
     }

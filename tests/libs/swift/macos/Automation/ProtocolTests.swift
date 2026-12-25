@@ -126,10 +126,7 @@ struct ProtocolTests {
 
     @Test func aStepActsOnAControlByItsNumberOrByTheReferenceAQueryAnswered() throws {
         let named: [ElementReference] = [.control(4), .bound(ElementReference.Slot(session: UUID(), slot: 3))]
-        let targets: [ElementReference?] = try named.map { reference in
-            let text = try #require(try written(reference))
-            return try read(ActionStep.self, #"{"_tag":"press","at":\#(text)}"#).target
-        }
+        let targets: [ElementReference?] = try named.map { reference in try read(ActionStep.self, #"{"_tag":"press","at":\#(written(reference))}"#).target }
         expectNoDifference(targets, named)
     }
 

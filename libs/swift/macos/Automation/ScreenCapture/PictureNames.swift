@@ -4,6 +4,7 @@ public import CoreGraphics
 internal import Encoding
 internal import Foundation
 internal import FoundationModels
+internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
