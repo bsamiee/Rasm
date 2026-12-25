@@ -1,15 +1,13 @@
 import { Color } from '@rasm/color/color';
 import { Stroke } from '@rasm/vector/painting/stroke';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Effect, Equivalence, Filter, Match, Option, Record, Result, Schema, SchemaGetter, SchemaTransformation, Stream, Struct, UndefinedOr } from 'effect';
-import { Xml } from 'effect/encoding';
+import { Array, Effect, Equal, Filter, Match, Option, Record, Result, Schema, SchemaGetter, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { IconographyError } from '#/errors';
-import type { Icon } from '#/icon';
-import { Ink } from '#/rendition/ink';
-import { Renderer } from '#/rendition/renderer';
-import { Theme } from '#/rendition/theme';
+import type { IconFamily } from '#/family';
+import { Ink } from '#/rendering/ink';
+import { Renderer } from '#/rendering/renderer';
+import { IconTheme } from '#/rendering/theme';
 import { Master } from '#/source/master';
-import { MasterFile } from '#/source/master-file';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -21,12 +19,10 @@ const SHAPES = { circles: ['watchOS'], squares: ['iOS', 'macOS'] } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Schemed<A> = { readonly light: A; readonly dark: Option.Option<A> };
-
-const Weights = Schema.Struct(Struct.Record(['extent', 'stroke'], Schema.Finite.check(Schema.isGreaterThan(0))));
-const Options = Weights.mapFields(Struct.assign({ theme: Schema.optionalKey(Schema.Union([Theme, Theme.Schemes])), background: Schema.optionalKey(Schema.Union([Color.FromInput, Schema.Struct(Struct.Record(['light', 'dark'], Color.FromInput))])) }));
+const Weight = Schema.Finite.check(Schema.isGreaterThan(0));
+const Options = Schema.Struct({ extent: Weight, stroke: Weight, ...Struct.Record(['theme', 'dark'], Schema.optionalKey(IconTheme)), ...Struct.Record(['background', 'darkBackground'], Schema.optionalKey(Color.FromInput)) });
 const Alpha = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-const Tone = Schema.Union([
+const DocumentColor = Schema.Union([
     Schema.TemplateLiteralParser([Schema.Literals(Struct.keys(SPACES)), ':', Schema.Finite, ',', Schema.Finite, ',', Schema.Finite, ',', Alpha]).pipe(
         Schema.decodeTo(
             Schema.toType(Color),
@@ -50,9 +46,9 @@ const Appearance = Schema.Literals(['light', 'dark', 'tinted']);
 const Idiom = Schema.Literals(['square', ...Record.values(SHAPES).flat()]);
 const Fill = Schema.Union([
     Schema.Literals(['automatic', 'none', 'system-light', 'system-dark']),
-    Schema.Struct({ solid: Tone }),
-    Schema.Struct({ 'automatic-gradient': Tone }),
-    Schema.Struct({ 'linear-gradient': Schema.Tuple([Tone, Tone]), orientation: Schema.optionalKey(Schema.Struct({ start: Point, stop: Point })) }),
+    Schema.Struct({ solid: DocumentColor }),
+    Schema.Struct({ 'automatic-gradient': DocumentColor }),
+    Schema.Struct({ 'linear-gradient': Schema.Tuple([DocumentColor, DocumentColor]), orientation: Schema.optionalKey(Schema.Struct({ start: Point, stop: Point })) }),
 ]);
 const Position = Schema.Struct({ scale: Schema.Finite, 'translation-in-points': Schema.Tuple([Schema.Finite, Schema.Finite]) });
 const specialized = <const Key extends string, Value extends Schema.Constraint>(key: Key, value: Value) => ({
@@ -82,45 +78,33 @@ const AssetPath = Schema.TemplateLiteralParser(['Assets/', Schema.NonEmptyString
 
 class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique symbol }>('IconComposer')({ document: Document, assets: Schema.Record(Schema.NonEmptyString, Schema.Uint8Array) }) {
     static readonly Document = Document;
-    static readonly Color = Tone;
+    static readonly Color = DocumentColor;
     static readonly Options = Options;
 
-    static readonly build = Effect.fn('IconComposer.build')(function* (icon: Icon, { extent, stroke, theme, background }: typeof Options.Type) {
-        const subject = Master.subject(icon.largest);
-        yield* decodeWeights({ extent, stroke }).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: Number.isFinite(extent) && extent > 0 ? 'stroke' : 'extent', value: `${Number.isFinite(extent) && extent > 0 ? stroke : extent}` }, subject)));
-        const ink = yield* (yield* Renderer).ink(icon);
+    static readonly build = Effect.fn('IconComposer.build')(function* (icon: IconFamily, { extent, stroke, theme, dark, background, darkBackground }: typeof Options.Type) {
+        const { subject } = icon.select();
+        const ink = yield* Renderer.use((renderer) => renderer.ink(icon));
         const scale = extent / ink.canvas.width;
-        const widths = Array.dedupe(Array.filterMap(ink.layers, Filter.tagged('Stroke')).map(({ stroke: { width } }) => width));
-        const weighted = yield* widths.length > 1
-            ? IconographyError.of({ _tag: 'Conflict', key: 'stroke-width' }, subject)
-            : Effect.succeed(Array.head(widths).pipe(Option.match({ onNone: () => ink, onSome: (reference) => ink.mapStrokes((held) => Stroke.make({ ...held, width: (held.width * stroke * ink.canvas.width) / reference })) })));
-        const schemes = Option.map(Option.fromUndefinedOr(theme), (given) => schemed(given, isTheme));
-        const toned = yield* Effect.forEach(weighted.layers, (layer) => {
-            const role = Ink.Layer.match(layer, { Stroke: () => 'stroke' as const, Fill: () => 'fill' as const, Text: () => 'fill' as const });
-            const painted = (part?: string) => Effect.succeed({ layer, tone: Option.map(schemes, ({ light, dark }): Schemed<Color> => ({ light: light.tone(role, part), dark: Option.map(dark, (scheme) => scheme.tone(role, part)) })) });
-            return Ink.Paint.match(layer.paint, { Current: () => painted(), Part: ({ name }) => painted(name), Fixed: () => Effect.succeed({ layer, tone: Option.none<Schemed<Color>>() }), Server: ({ kind }) => IconographyError.of({ _tag: 'Unsupported', format: 'icon', variant: kind }, subject) });
+        const [width, ...others] = Array.dedupe(Array.filterMap(ink.layers, Filter.tagged('Stroke')).map((layer) => layer.stroke.width));
+        yield* others.length > 0 ? IconographyError.of({ _tag: 'Conflict', key: 'stroke-width' }, subject) : Effect.void;
+        const weighted = width === undefined ? ink : ink.mapStrokes((held) => Stroke.make({ ...held, width: (held.width * stroke * ink.canvas.width) / width }));
+        const painted = yield* Effect.forEach(weighted.layers, (layer) => {
+            const role = Ink.Layer.guards.Stroke(layer) ? 'stroke' : 'fill';
+            const themed = (part?: string) => Effect.succeed({ layer, paint: fills(theme?.colorOf(role, part), dark?.colorOf(role, part)) });
+            return Ink.Paint.match(layer.paint, { Current: () => themed(), Part: ({ name }) => themed(name), Fixed: () => Effect.succeed({ layer, paint: {} }), Server: ({ kind }) => IconographyError.of({ _tag: 'Unsupported', format: 'icon', variant: kind }, subject) });
         });
-        const runs = Array.match(toned, { onEmpty: (): readonly Array.NonEmptyReadonlyArray<(typeof toned)[number]>[] => [], onNonEmpty: (all) => Array.groupWith(all, (left, right) => toneEquivalence(left.tone, right.tone)) });
-        const translation = Option.match(weighted.filled().extent(), { onNone: () => Point.zero, onSome: ({ centroid }) => Point.scale(Point.subtract(ink.canvas.center, centroid), scale) });
-        const assets = yield* Effect.forEach(runs, (run, index) => {
-            const stem = ['mark', ...(runs.length === 1 ? [] : [index + 1])].join(' ');
+        const runs = Array.match(painted, { onEmpty: (): readonly Array.NonEmptyReadonlyArray<(typeof painted)[number]>[] => [], onNonEmpty: (all) => Array.groupWith(all, (left, right) => Equal.equals(left.paint, right.paint)) });
+        const translation = Option.match(weighted.filled().metrics(), { onNone: () => Point.zero, onSome: ({ centroid }) => Point.scale(Point.subtract(ink.canvas.center, centroid), scale) });
+        const layers = yield* Effect.forEach(runs, (run, index) => {
+            const name = runs.length === 1 ? 'mark' : `mark ${index + 1}`;
             const svg = Ink.make({ canvas: ink.canvas, layers: run.map(Struct.get('layer')) })
                 .filled()
                 .toSvg();
-            return Stream.fromIterable(Xml.toEvents({ ...svg, attributes: { ...svg.attributes, ...Record.map(ink.canvas.size, String) } })).pipe(
-                Stream.pipeThroughChannel(Xml.encode()),
-                Stream.mkUint8Array,
-                Effect.orDie,
-                Effect.zip(encodeMasterName(MasterFile.make({ stem, size: Option.none() })).pipe(Effect.orDie)),
-                Effect.map(([bytes, file]) => ({ stem, file, tone: Array.headNonEmpty(run).tone, bytes })),
-            );
+            return Effect.map(Master.serialize({ ...svg, attributes: { ...svg.attributes, ...Record.map(ink.canvas.size, String) } }), (source) => ({ name, file: `${name}.svg`, paint: Array.headNonEmpty(run).paint, source }));
         });
         return IconComposer.make({
-            document: {
-                ...UndefinedOr.match(background, { onUndefined: () => ({}), onDefined: (given) => fills(schemed(given, isColor)) }),
-                groups: [{ layers: Array.reverse(assets).map(({ stem, file, tone }) => ({ name: stem, 'image-name': file, position: { scale, 'translation-in-points': Point.toTuple(translation) }, ...Option.match(tone, { onNone: () => ({}), onSome: fills }) })) }],
-            },
-            assets: Record.fromIterableWith(assets, ({ file, bytes }) => [file, bytes]),
+            document: { ...fills(background, darkBackground), groups: [{ layers: Array.reverse(layers).map(({ name, file, paint }) => ({ name, 'image-name': file, position: { scale, 'translation-in-points': Point.toTuple(translation) }, ...paint })) }] },
+            assets: Record.fromIterableWith(layers, ({ file, source }) => [file, ENCODER.encode(source)]),
         });
     });
 
@@ -148,16 +132,8 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isTheme = Schema.is(Theme);
-const isColor = Schema.is(Color);
-const toneEquivalence = Option.makeEquivalence(Equivalence.Struct({ light: Equivalence.make((left: Color, right: Color) => left.equals(right)), dark: Option.makeEquivalence(Equivalence.make((left: Color, right: Color) => left.equals(right))) }));
+const fills = (light: Color | undefined, dark: Color | undefined): Pick<typeof Layer.Type, 'fill' | 'fill-specializations'> => ({ ...UndefinedOr.map(light, (solid) => ({ fill: { solid } })), ...UndefinedOr.map(dark, (solid) => ({ 'fill-specializations': [{ appearance: 'dark' as const, value: { solid } }] })) });
 
-const schemed = <A>(value: A | { readonly light: A; readonly dark: A }, single: (input: unknown) => input is A): Schemed<A> => (single(value) ? { light: value, dark: Option.none() } : { light: value.light, dark: Option.some(value.dark) });
-
-const fills = ({ light, dark }: Schemed<Color>): Pick<typeof Layer.Type, 'fill' | 'fill-specializations'> => ({ fill: { solid: light }, ...Option.match(dark, { onNone: () => ({}), onSome: (color) => ({ 'fill-specializations': [{ appearance: 'dark' as const, value: { solid: color } }] }) }) });
-
-const decodeWeights = Schema.decodeEffect(Weights);
-const encodeMasterName = Schema.encodeEffect(MasterFile.Name);
 const decodeIconDocument = Schema.decodeEffect(Json);
 const decodeAssetPath = Schema.decodeUnknownResult(AssetPath);
 const encodeAssetPath = Schema.encodeSync(AssetPath);

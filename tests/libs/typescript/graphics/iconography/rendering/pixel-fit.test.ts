@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Ink } from '@rasm/iconography/rendition/ink';
-import { PixelFit } from '@rasm/iconography/rendition/pixel-fit';
+import { Ink } from '@rasm/iconography/rendering/ink';
+import { PixelFit } from '@rasm/iconography/rendering/pixel-fit';
 import { Stroke } from '@rasm/vector/painting/stroke';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';

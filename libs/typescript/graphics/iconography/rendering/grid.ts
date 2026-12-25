@@ -3,7 +3,7 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
 import { Array, Effect, Number, Option, Schema, Struct } from 'effect';
-import { Ink } from '#/rendition/ink';
+import { Ink } from '#/rendering/ink';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,25 +15,25 @@ const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const Opacity = Ink.Layer.cases.Fill.fields.opacity;
 const Ends = Schema.Struct({ cap: Path.Cap, join: Path.Join });
 
-const Paint = Schema.TaggedUnion({ Outline: {}, Silhouette: { secondaryOpacity: Schema.OptionFromOptionalKey(Opacity) } });
+const Style = Schema.TaggedUnion({ Outline: {}, Silhouette: { secondaryOpacity: Schema.OptionFromOptionalKey(Opacity) } });
 
 const Keyline = Schema.TaggedUnion({ Circle: { center: Point, radius: Positive }, Rect: { box: Box, radius: Box.Extent } });
 
 const Finding = Schema.TaggedUnion({ Canvas: { received: Box.Size }, SafeArea: { ink: Box }, StrokeWidth: { received: Schema.Finite }, StrokeEnds: Ends.fields, OffSubdivision: { coordinate: Schema.Finite }, Fill: {}, Opacity: { received: Opacity }, Text: {}, Keyline: { overflow: Box.Extent } });
 
-class Grid extends Schema.Class<Grid, { readonly brand: unique symbol }>('Grid')({
+class IconGrid extends Schema.Class<IconGrid, { readonly brand: unique symbol }>('IconGrid')({
     canvas: Box.Size,
     padding: Box.Extent,
     stroke: Schema.OptionFromOptionalKey(Schema.Struct({ width: Positive, ...Ends.fields })),
     subdivision: Schema.OptionFromOptionalKey(Positive),
-    paint: Paint,
+    style: Style,
     keylines: Schema.Array(Keyline).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
 }) {
-    static readonly Paint = Paint;
+    static readonly Style = Style;
     static readonly Keyline = Keyline;
     static readonly Finding = Finding;
 
-    audit(ink: Ink): readonly (typeof Finding.Type)[] {
+    verify(ink: Ink): readonly (typeof Finding.Type)[] {
         const roundoff = Path.Tolerance.binary32(ink.canvas.magnitude);
         const near = (received: number, stated: number, slack = roundoff) => Math.abs(received - stated) <= slack;
         const strokes = ink.layers.filter(Ink.Layer.guards.Stroke);
@@ -62,7 +62,7 @@ class Grid extends Schema.Class<Grid, { readonly brand: unique symbol }>('Grid')
                         .filter(({ offset }) => !near(offset, Math.round(offset / step) * step))
                         .map(({ coordinate }) => Finding.cases.OffSubdivision.make({ coordinate })),
                 ),
-                ...Paint.match(this.paint, {
+                ...Style.match(this.style, {
                     Outline: () => ink.layers.filter(Ink.Layer.guards.Fill).map(() => Finding.cases.Fill.make({})),
                     Silhouette: ({ secondaryOpacity }) => ink.layers.filter(({ opacity }) => ![1, ...Option.toArray(secondaryOpacity)].some((stated) => near(opacity, stated, Path.Tolerance.binary32(1)))).map(({ opacity }) => Finding.cases.Opacity.make({ received: opacity })),
                 }),
@@ -90,4 +90,4 @@ const regionOf = (keyline: typeof Keyline.Type, grown: number): Region =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Grid };
+export { IconGrid };

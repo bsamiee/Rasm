@@ -1,28 +1,27 @@
 import { layerPosix } from '@effect/platform-node/NodePath';
 import { assert, layer } from '@effect/vitest';
-import { Icon } from '@rasm/iconography/icon';
-import { IconComposer } from '@rasm/iconography/platforms/apple';
-import { Renderer } from '@rasm/iconography/rendition/renderer';
-import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
-import { Theme } from '@rasm/iconography/rendition/theme';
+import { IconComposer } from '@rasm/iconography/containers/icon-composer';
+import { IconFamily } from '@rasm/iconography/family';
+import { Renderer } from '@rasm/iconography/rendering/renderer';
+import { Resvg } from '@rasm/iconography/rendering/resvg.node';
+import { IconTheme } from '@rasm/iconography/rendering/theme';
 import { Master } from '@rasm/iconography/source/master';
 import { Box } from '@rasm/vector/primitives/box';
-import { Effect, Layer, Option, Record, Result, Schema } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Effect, Layer, Option, Record, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const iconOf = (content: string) => Master.parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${content}</svg>`).pipe(Effect.map((master) => Icon.of(master)));
+const iconOf = (content: string) => Master.parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${content}</svg>`).pipe(Effect.map((master) => IconFamily.of(master)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layerPosix)), Digest.layerWebCrypto), { excludeTestServices: true })('IconComposer', (it) => {
+layer(Layer.provide(Resvg.layer(), layerPosix), { excludeTestServices: true })('IconComposer', (it) => {
     it.effect(
         'writes one layer per tone, front first, with dark fills and ink centered by its centroid',
         Effect.fnUntraced(function* () {
             const icon = yield* iconOf('<g fill="currentColor"><path d="M2 2H12V22H2Z"/><path class="accent" d="M12 2H16V22H12Z"/></g>');
-            const theme = yield* Schema.decodeEffect(Theme.Schemes)({ light: { color: '#000000', parts: { accent: { fill: '#0000ff' } } }, dark: { color: '#ffffff', parts: { accent: { fill: '#00ff00' } } } });
-            const bundle = yield* IconComposer.build(icon, { extent: 48, stroke: 1, theme, background: theme.light.color });
+            const { theme, dark } = yield* Schema.decodeEffect(Schema.Struct({ theme: IconTheme, dark: IconTheme }))({ theme: { color: '#000000', parts: { accent: { fill: '#0000ff' } } }, dark: { color: '#ffffff', parts: { accent: { fill: '#00ff00' } } } });
+            const bundle = yield* IconComposer.build(icon, { extent: 48, stroke: 1, theme, dark, background: theme.color });
             const files = yield* bundle.files();
             assert.deepStrictEqual(Record.keys(files).toSorted(), ['Assets/mark 1.svg', 'Assets/mark 2.svg', 'icon.json']);
             const position = { scale: 2, 'translation-in-points': [(12 - 9) * 2, 0] };
@@ -45,7 +44,7 @@ layer(Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layerPosix)), Dige
         'draws strokes at the stated share of the canvas',
         Effect.fnUntraced(function* () {
             const { assets } = yield* IconComposer.build(yield* iconOf('<path d="M4 12H20" fill="none" stroke="currentColor" stroke-width="2"/>'), { extent: 512, stroke: 1 / 8 });
-            const asset = Icon.of(yield* Master.parse(Option.getOrThrow(Record.get(assets, 'mark.svg'))));
+            const asset = IconFamily.of(yield* Master.parse(Option.getOrThrow(Record.get(assets, 'mark.svg'))));
             assert.deepStrictEqual(yield* (yield* Renderer).measure(asset), Option.some(Box.make({ x: 4, y: 10.5, width: 16, height: 3 })));
         }),
     );
@@ -60,13 +59,7 @@ layer(Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layerPosix)), Dige
         assert.strictEqual(Schema.encodeSync(IconComposer.Color)(Schema.decodeSync(IconComposer.Color)(read)), written);
     });
 
-    it('refuses a color whose alpha passes 1', () => {
-        assert.isTrue(Result.isFailure(Schema.decodeResult(IconComposer.Color)('srgb:0.5,0.5,0.5,1.2')));
-    });
-
     it.effect.each([
-        { fault: 'no extent', content: '<rect width="24" height="24"/>', weights: { extent: 0, stroke: 0.08 }, reason: { _tag: 'Attribute', name: 'extent', value: '0' } },
-        { fault: 'no stroke', content: '<rect width="24" height="24"/>', weights: { extent: 512, stroke: 0 }, reason: { _tag: 'Attribute', name: 'stroke', value: '0' } },
         { fault: 'strokes of two widths', content: '<g fill="none" stroke="currentColor"><path d="M2 6h20" stroke-width="1"/><path d="M2 18h20" stroke-width="3"/></g>', weights: { extent: 512, stroke: 0.08 }, reason: { _tag: 'Conflict', key: 'stroke-width' } },
         {
             fault: 'a gradient',

@@ -6,25 +6,26 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
 import { Function, Match, Option, Result, Schema, Struct } from 'effect';
 import type { Xml } from 'effect/encoding';
-import { Theme } from '#/rendition/theme';
+import { IconTheme } from '#/rendering/theme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
-const Paint = Schema.TaggedUnion({ Current: {}, Part: { name: Theme.Finding.cases.Contrast.fields.part.value }, Fixed: { color: Color }, Server: { kind: Schema.Literals(['linearGradient', 'radialGradient', 'pattern']) } });
+const Paint = Schema.TaggedUnion({ Current: {}, Part: { name: IconTheme.PartName }, Fixed: { color: Color }, Server: { kind: Schema.Literals(['linearGradient', 'radialGradient', 'pattern']) } });
 
 const Layer = Schema.TaggedUnion({ Fill: { region: Region, paint: Paint, opacity: Unit }, Stroke: { path: Path, stroke: Stroke, paint: Paint, opacity: Unit }, Text: { region: Region, paint: Paint, opacity: Unit } });
 
-class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ canvas: Box.check(Schema.makeFilter((box) => !box.isEmpty, { expected: 'canvas of positive width and height' })), layers: Schema.Array(Layer) }) {
+class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ canvas: Box.NonEmpty, layers: Schema.Array(Layer) }) {
     static readonly Paint = Paint;
     static readonly Layer = Layer;
-    static readonly Extent = Schema.Struct({ bounds: Box, centroid: Point, radius: Box.Extent });
+    static readonly Metrics = Schema.Struct({ bounds: Box, centroid: Point, radius: Box.Extent });
+    static readonly regionOf = Layer.match({ Fill: ({ region }) => region, Text: ({ region }) => region, Stroke: ({ path, stroke }) => stroke.outline(path) });
 
     outline(): Region {
         return outlined(this);
     }
-    extent(): Option.Option<typeof Ink.Extent.Type> {
+    metrics(): Option.Option<typeof Ink.Metrics.Type> {
         const outline = this.outline();
         return Option.all({ bounds: outline.bounds(), moments: outline.moments() }).pipe(Option.flatMap(({ bounds, moments: { centroid } }) => Option.map(outline.path.farthest(centroid), ({ distance }) => ({ bounds, centroid, radius: distance }))));
     }
@@ -46,29 +47,11 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const outlined = Function.memoize((ink: Ink): Region =>
-    Region.unionAll(
-        ink.layers.map(
-            Match.type<typeof Layer.Type>().pipe(
-                Match.tag('Stroke', ({ path, stroke }) => stroke.outline(path)),
-                Match.orElse(({ region }) => region),
-            ),
-        ),
-    ),
-);
+const outlined = Function.memoize((ink: Ink): Region => Region.unionAll(ink.layers.map((layer) => Ink.regionOf(layer))));
 
-const strokesMapped = (ink: Ink, f: (layer: typeof Layer.cases.Stroke.Type) => typeof Layer.Type): Ink =>
-    Ink.make({
-        canvas: ink.canvas,
-        layers: ink.layers.map((layer): typeof Layer.Type =>
-            Match.value(layer).pipe(
-                Match.tag('Stroke', f),
-                Match.orElse((other) => other),
-            ),
-        ),
-    });
+const strokesMapped = (ink: Ink, f: (layer: typeof Layer.cases.Stroke.Type) => typeof Layer.Type): Ink => Ink.make({ canvas: ink.canvas, layers: ink.layers.map((layer) => (Layer.guards.Stroke(layer) ? f(layer) : layer)) });
 
-const painted = (property: 'fill' | 'stroke', paint: typeof Paint.Type): Record<string, string> => ({ [property]: paint._tag === 'Fixed' ? Theme.paint(paint.color) : 'currentColor', ...(paint._tag === 'Part' && { class: paint.name }) });
+const painted = (property: 'fill' | 'stroke', paint: typeof Paint.Type): Record<string, string> => ({ [property]: paint._tag === 'Fixed' ? IconTheme.toRgba(paint.color) : 'currentColor', ...(paint._tag === 'Part' && { class: paint.name }) });
 
 const element = (layer: typeof Layer.Type, precision: number | undefined): Xml.Element =>
     Match.value(layer).pipe(

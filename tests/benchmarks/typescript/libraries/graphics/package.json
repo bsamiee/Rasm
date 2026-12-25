@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench-graphics",
     "private": true,
-    "description": "Benchmarks of vector geometry, color science, palettes, and icon rendition",
+    "description": "Benchmarks of vector geometry, color science, palettes, and icon rendering",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",

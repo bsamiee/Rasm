@@ -5614,6 +5614,9 @@ importers:
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/graphics/iconography
+      '@rasm/testing':
+        specifier: workspace:*
+        version: link:../../../../support/typescript/testing
       '@rasm/vector':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/graphics/vector

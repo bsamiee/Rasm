@@ -1,0 +1,17 @@
+import { Option, Schema, SchemaTransformation } from 'effect';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Size = Schema.Int.check(Schema.isGreaterThan(0));
+const isSized = Schema.is(Schema.TemplateLiteral([Schema.String, '-', Size]));
+
+const MasterName = Schema.Union([Schema.TemplateLiteralParser([Schema.NonEmptyString, '-', Size, '.svg']), Schema.TemplateLiteralParser([Schema.NonEmptyString, '.svg'])]).pipe(
+    Schema.decodeTo(
+        Schema.Struct({ stem: Schema.NonEmptyString, size: Schema.Option(Size) }).check(Schema.makeFilter(({ stem, size }) => Option.isSome(size) || !isSized(stem), { expected: 'a size beside a stem that ends in one' })),
+        SchemaTransformation.transform({ decode: (parts) => (parts.length === 4 ? { stem: parts[0], size: Option.some(parts[2]) } : { stem: parts[0], size: Option.none() }), encode: ({ stem, size }) => Option.match(size, { onNone: () => [stem, '.svg'] as const, onSome: (px) => [stem, '-', px, '.svg'] as const }) }),
+    ),
+);
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { MasterName };

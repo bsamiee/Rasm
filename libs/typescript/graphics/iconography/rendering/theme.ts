@@ -1,5 +1,5 @@
 import { Color } from '@rasm/color/color';
-import { Array, Effect, Number, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, Number, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import { type CssNodePlain, fromPlainObject, generate, parse } from '#css-tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -16,49 +16,49 @@ const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const PartName = Schema.String.check(Schema.isPattern(/^-?[A-Z_a-z][\w\-]*$/v));
 const isPartName = Schema.is(PartName);
 const Part = Schema.Struct({ ...Struct.Record(Struct.keys(PAINTS), Schema.optionalKey(Color.FromInput)), ...Struct.Record(OPACITIES, Schema.optionalKey(Unit)) }).check(Schema.isMinProperties(1));
-const Schemes = Schema.Struct(
-    Struct.Record(
-        ['light', 'dark'],
-        Schema.suspend((): typeof Theme => Theme),
-    ),
-);
 const Finding = Schema.TaggedUnion({ Contrast: { part: Schema.Option(PartName), property: Schema.Literals(Struct.keys(PAINTS)), backdrop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), algorithm: Schema.Literals(Struct.keys(Color.Contrast.fields)), contrast: Schema.Finite, minimum: Schema.Finite } });
 
-class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Theme')({
+class IconTheme extends Schema.Class<IconTheme, { readonly brand: unique symbol }>('IconTheme')({
     color: Color.FromInput,
     parts: Schema.Record(Schema.String, Part)
         .check(Schema.makeFilter((parts) => Record.keys(parts).every(isPartName), { expected: 'part names an unescaped ASCII class selector reads' }))
         .pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
 }) {
     static readonly Part = Part;
-    static readonly Schemes = Schemes;
+    static readonly PartName = PartName;
     static readonly Finding = Finding;
 
-    static readonly paint = ({ space, coords: [first, second, third], alpha }: Color): string =>
+    static readonly toRgba = ({ space, coords: [first, second, third], alpha }: Color): string =>
         Color.of(space, [first ?? 0, second ?? 0, third ?? 0], alpha ?? 1)
             .to(Color.gamuts.sRGB.space)
             .toCss({ format: 'rgba_number' });
 
-    static readonly adaptiveCss = (schemes: typeof Schemes.Type): string => {
-        const wide = rules(schemes, (value) => (Predicate.isNumber(value) || value.inGamut(Color.gamuts.sRGB.space) ? Option.none() : Option.some(value.to(Color.gamuts.P3.space).toCss())));
-        return print([
-            ...rule(
-                [
-                    { type: 'TypeSelector', name: 'svg' },
-                    { type: 'PseudoClassSelector', name: 'root', children: null },
-                ],
-                [{ property: 'color-scheme', value: Struct.keys(Schemes.fields).join(' ') }],
-            ),
-            ...rules(schemes, painted),
-            ...Array.match(wide, { onEmpty: () => [], onNonEmpty: (children): readonly CssNodePlain[] => [{ type: 'Atrule', name: 'media', prelude: { type: 'AtrulePrelude', children: [WIDE_GAMUT] }, block: { type: 'Block', children: [...children] } }] }),
-        ]);
-    };
-
-    toCss(): string {
-        return print(rules({ light: this, dark: this }, painted));
+    toCss(dark?: IconTheme): string {
+        return generate(
+            fromPlainObject({
+                type: 'StyleSheet',
+                children: UndefinedOr.match(dark, {
+                    onUndefined: () => [...rules(this, this, painted)],
+                    onDefined: (night) => [
+                        ...rule(
+                            [
+                                { type: 'TypeSelector', name: 'svg' },
+                                { type: 'PseudoClassSelector', name: 'root', children: null },
+                            ],
+                            [{ property: 'color-scheme', value: 'light dark' }],
+                        ),
+                        ...rules(this, night, painted),
+                        ...Array.match(
+                            rules(this, night, (value) => (Predicate.isNumber(value) || value.inGamut(Color.gamuts.sRGB.space) ? Option.none() : Option.some(value.to(Color.gamuts.P3.space).toCss()))),
+                            { onEmpty: () => [], onNonEmpty: (children): readonly CssNodePlain[] => [{ type: 'Atrule', name: 'media', prelude: { type: 'AtrulePrelude', children: [WIDE_GAMUT] }, block: { type: 'Block', children: [...children] } }] },
+                        ),
+                    ],
+                }),
+            }),
+        );
     }
 
-    tone(role: keyof Pick<typeof Part.Type, 'fill' | 'stroke'>, part?: string): Color {
+    colorOf(role: keyof Pick<typeof Part.Type, 'fill' | 'stroke'>, part?: string): Color {
         const held = Option.fromUndefinedOr(part).pipe(
             Option.flatMap((name) => Record.get(this.parts, name)),
             Option.getOrUndefined,
@@ -85,7 +85,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const painted: Serialize = (value) => Option.some(Predicate.isNumber(value) ? `${value}` : Theme.paint(value));
+const painted: Serialize = (value) => Option.some(Predicate.isNumber(value) ? `${value}` : IconTheme.toRgba(value));
 
 const withOpacity = (color: Color, role: keyof typeof PAINTS, part: typeof Part.Type | undefined): Color => color.withAlpha(Number.multiplyAll([color.alpha ?? 1, ...PAINTS[role].map((key) => part?.[key] ?? 1)]));
 
@@ -105,7 +105,7 @@ const paints = (light: typeof Part.Type, dark: typeof Part.Type, serialize: Seri
                 onNone: () => left,
                 onSome: (color) => {
                     const right = serialize(color);
-                    return Option.map(Option.firstSomeOf([left, right]), () => `light-dark(${day === undefined ? 'currentColor' : Option.getOrElse(left, () => Theme.paint(day))}, ${Option.getOrElse(right, () => Theme.paint(color))})`);
+                    return Option.map(Option.firstSomeOf([left, right]), () => `light-dark(${day === undefined ? 'currentColor' : Option.getOrElse(left, () => IconTheme.toRgba(day))}, ${Option.getOrElse(right, () => IconTheme.toRgba(color))})`);
                 },
             });
             return [key, value] as const;
@@ -118,13 +118,11 @@ const paints = (light: typeof Part.Type, dark: typeof Part.Type, serialize: Seri
         ),
     );
 
-const rules = ({ light, dark }: typeof Schemes.Type, serialize: Serialize): readonly CssNodePlain[] => [
+const rules = (light: IconTheme, dark: IconTheme, serialize: Serialize): readonly CssNodePlain[] => [
     ...rule([{ type: 'TypeSelector', name: 'svg' }], paints({ color: light.color }, { color: dark.color }, serialize)),
     ...Array.sort(Array.union(Record.keys(light.parts), Record.keys(dark.parts)), Order.String).flatMap((name) => rule([{ type: 'ClassSelector', name }], paints(light.parts[name] ?? {}, dark.parts[name] ?? {}, serialize))),
 ];
 
-const print = (children: readonly CssNodePlain[]): string => generate(fromPlainObject({ type: 'StyleSheet', children: [...children] }));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Theme };
+export { IconTheme };

@@ -1,14 +1,13 @@
 import { join, resolve } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Icon } from '@rasm/iconography/icon';
-import { Frame } from '@rasm/iconography/rendition/frame';
-import { Grid } from '@rasm/iconography/rendition/grid';
-import { Renderer } from '@rasm/iconography/rendition/renderer';
-import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
-import { Theme } from '@rasm/iconography/rendition/theme';
+import { IconFamily } from '@rasm/iconography/family';
+import { Frame } from '@rasm/iconography/rendering/frame';
+import { IconGrid } from '@rasm/iconography/rendering/grid';
+import { Renderer } from '@rasm/iconography/rendering/renderer';
+import { Resvg } from '@rasm/iconography/rendering/resvg.node';
+import { IconTheme } from '@rasm/iconography/rendering/theme';
 import { ServerConfig } from '@rasm/mcp/client/server-config.node';
 import { Array, Cause, Effect, FileSystem, Formatter, Layer, Option, Record, Result, Schema, Struct } from 'effect';
-import { Digest } from 'effect/crypto';
 import { Url } from 'effect/http';
 import { applyEdits, type JSONPath, modify } from 'jsonc-parser';
 import type { Rolldown } from 'vite';
@@ -24,8 +23,8 @@ const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeManifest = Schema.decodeEffect(UxpManifest.Json);
-const decodeGrid = Schema.decodeEffect(Grid);
-const decodeTheme = Schema.decodeEffect(Theme);
+const decodeGrid = Schema.decodeEffect(IconGrid);
+const decodeTheme = Schema.decodeEffect(IconTheme);
 
 const emitManifest = Effect.fnUntraced(
     function* (context: Pick<Rolldown.PluginContext, 'addWatchFile' | 'emitFile'>, { root, main, mark, link }: { readonly root: string; readonly main: string; readonly mark: string; readonly link: { readonly config: URL; readonly server: string } | undefined }) {
@@ -42,7 +41,7 @@ const emitManifest = Effect.fnUntraced(
             Renderer,
             Effect.forEach(Record.toEntries(TONES), ([tone, held]) => Effect.map(decodeTheme({ color: glyphColor(host.app, Array.headNonEmpty(held)) }), (theme) => ({ tone, theme }))),
             Effect.orDie(Effect.all(Record.map(UxpManifest.grid, (stated) => decodeGrid(stated)))),
-            Effect.forEach(icons, (stated) => Effect.map(Icon.fromFiles(stated.drawing), (icon) => ({ ...stated, icon })), { concurrency: 'unbounded' }),
+            Effect.forEach(icons, (stated) => Effect.map(IconFamily.fromFiles(stated.drawing), (icon) => ({ ...stated, icon })), { concurrency: 'unbounded' }),
             Option.fromUndefinedOr(link).pipe(
                 Option.map(({ config, server }) => ServerConfig.serverUrl(config, server)),
                 Effect.transposeOption,
@@ -50,13 +49,13 @@ const emitManifest = Effect.fnUntraced(
         ]);
         const flagged = yield* Effect.filterMapEffect(
             drawn,
-            ({ species, drawing, icon }) => Effect.map(renderer.ink(icon), (ink) => Array.match(grids[species].audit(ink), { onEmpty: () => Result.failVoid, onNonEmpty: (findings) => Result.succeed(`${drawing} breaks the ${species} grid: ${Formatter.format(findings)}`) })),
+            ({ species, drawing, icon }) => Effect.map(renderer.ink(icon), (ink) => Array.match(grids[species].verify(ink), { onEmpty: () => Result.failVoid, onNonEmpty: (findings) => Result.succeed(`${drawing} breaks the ${species} grid: ${Formatter.format(findings)}`) })),
             { concurrency: 'unbounded' },
         );
         yield* Array.isArrayNonEmpty(flagged) ? new Cause.IllegalArgumentError(flagged.join('\n')) : Effect.void;
         const files = yield* Effect.forEach(
             drawn.flatMap(({ species, stem, icon }) => themes.flatMap(({ tone, theme }) => SCALES.map((scale) => ({ fileName: `icons/${stem}-${tone}@${scale}x.png`, icon, theme, width: UxpManifest.iconSizes[species] * scale })))),
-            ({ fileName, icon, theme, width }) => Effect.map(renderer.png(icon, { theme, frame: Frame.cases.PixelGrid.make({ width, fit: Frame.Fit.cases.Snapped.make({}) }) }), (png) => ({ fileName, source: png })),
+            ({ fileName, icon, theme, width }) => Effect.map(renderer.png(icon, { theme, frame: Frame.cases.PixelGrid.make({ width, snap: {} }) }), (png) => ({ fileName, source: png })),
             { concurrency: 'unbounded' },
         );
         const edits: readonly (readonly [JSONPath, unknown])[] = [
@@ -75,7 +74,7 @@ const emitManifest = Effect.fnUntraced(
             context.emitFile({ type: 'asset', ...file });
         });
     },
-    Effect.provide(Layer.provideMerge(ResvgRenderer.layer, Layer.merge(layer, Digest.layerWebCrypto))),
+    Effect.provide(Layer.provideMerge(Resvg.layer(), layer)),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

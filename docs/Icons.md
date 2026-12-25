@@ -8,7 +8,7 @@ Use `assets/iconography/<host>/README.md` for each host's native icons, captures
 
 Packages keep image sources as SVG masters in `icons/` at their package root:
 - `icons/` holds one flat file per glyph, named by what it stands for or by its typed key, with no raster or copy
-- Optical sizes of a glyph sit beside it as `<name>-<px>.svg`, and `Icon` renders each target width from the master drawn for it
+- Optical sizes of a glyph sit beside it as `<name>-<px>.svg`, and `IconFamily` renders each target width from the master drawn for it
 - Host formats no SVG states (`.ghicon`, Blender `.dat`) sit in `icons/` as their host reads them
 - `icons/mark.svg` is a product's mark, one master for its plugin, extension, package, and site icons
 - Masters draw in `currentColor`, and class `accent` marks parts each theme fills apart
@@ -21,10 +21,14 @@ Packages keep image sources as SVG masters in `icons/` at their package root:
 Builds derive every host form from masters into build output, and no painted or raster form is tracked:
 - `resvg` rasterizes and `usvg` writes themed SVG
 - Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
-- `@rasm/iconography` loads `Master`/`Icon`, styles `Theme`/`Frame`, and renders `@rasm/color/image/raster` via `ResvgRenderer`
-- `@rasm/iconography` writes `Ico`, `Icns`, `IconFont` (`containers/*`), and `SpriteSheet` (`sprite/sheet`)
+- `IconFamily` of `@rasm/iconography` loads one icon's masters (`IconFamily.fromDirectory`) or a folder as one family per stem (`IconFamily.library`)
+- `IconTheme` and `Frame` style and place an icon, and `Renderer` draws it as PNG, bitmap, SVG or vector ink over `Resvg.layer`
+- Frames with `snap` fit strokes and edges to whole pixels
+- `Ico.render` and `Icns.render` draw each size a container holds, and `iconFont` writes one font with a palette per scheme
+- `SpriteSheet.build` writes one symbol per icon, its ids renamed and its styles in an `@scope` of that symbol
+- `SpriteSheet.build` with `url` makes each `SpriteSymbol.href` name the file its sheet is served from
 - Tones come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Rasm.RhinoCommon.props`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
-- `WebIcons` (`@rasm/iconography/platforms/web`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
+- `webIcons` (`@rasm/iconography/platforms/web`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
 - Maskable icons inscribe ink in the W3C safe zone, a centered circle of radius 2/5, and monochrome entries reuse `any` files
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size
 - Hosts theming at run time (Blender preview tint, Apple template rendering) read an untinted master
@@ -46,7 +50,7 @@ Each host form, its build owner, and files it writes:
 Apple targets compile asset catalogs at their target root, where Xcode's app template places them, and Icon Composer documents from build output:
 - `AppIcon.icon` is the Icon Composer document `ASSETCATALOG_COMPILER_APPICON_NAME` names, read from `.artifacts/swift/<project>/`
 - Inferred `codegen` targets write it from `icons/mark.svg` at the project root before each target compiling the app
-- `IconComposer.build` (`@rasm/iconography/platforms/apple`) writes the ink as filled layer `Assets/mark.svg`, as `actool` reads plain fills
+- `IconComposer.build` (`@rasm/iconography/containers/icon-composer`) writes the ink as filled layer `Assets/mark.svg`, as `actool` reads plain fills
 - Layers stroke at `stroke` of their canvas, every stroke scaled from the master's one width, and a master of mixed widths fails
 - Layers span `extent` of the document's 1024 points with the ink centroid on the canvas center, and each theme tone fills its own layer
 - `@rasm/nx-swift/icons` defaults `stroke` and `extent` to repository rules no Apple source states
@@ -60,7 +64,7 @@ UXP plugins draw every icon in Spectrum 2 outline, whatever set a host's own gly
 - Glyphs are `currentColor` outlines at one 1.5-unit stroke, round caps and joins, and 1.5-unit corner rounding, with no fill, color, plate, or text
 - Stroke centerlines sit on quarter units, the subdivision Spectrum 2 states for its 1.5-pixel stroke
 - Marks draw on Spectrum 2's 20-unit canvas inside its 1-unit safe area, panel glyphs on the host's 23-unit grid around it
-- `UxpManifest.grid` sets bounds per species; `@rasm/uxp/vite.node` fails builds on `Grid.audit` (`@rasm/iconography/rendition/grid`) findings
+- `UxpManifest.grid` sets bounds per species; `@rasm/uxp/vite.node` fails builds on `IconGrid.verify` (`@rasm/iconography/rendering/grid`) findings
 - Plugin list icons are `pluginList` PNGs at 24 and 48 pixels of the mark, its 20-unit canvas centred at 1 and 2 pixels per unit
 - Panel icons are `toolbar` PNGs at 23 and 46 pixels from `icons/<entrypoint id>.svg` of the plugin package, and a panel without one fails its build
 - Icons paint black on light and white on dark at each host's glyph opacity, declared in `UxpManifest.hosts` of `@rasm/uxp/manifest`

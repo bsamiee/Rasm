@@ -3,7 +3,6 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { checks } from '@rasm/vite/checks';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, SchemaGetter, Struct, UndefinedOr } from 'effect';
-import { Digest } from 'effect/crypto';
 import { BuildEnvironment, build, createIdResolver, normalizePath, type Plugin, type PluginOption, resolveConfig, type Rolldown, type UserConfig } from 'vite';
 import { ExtensionError } from '#/errors';
 import { Manifest } from '#/manifest';
@@ -158,13 +157,13 @@ const chromeExtension = Object.assign(
                             Effect.gen({ self: this }, function* () {
                                 this.addWatchFile(join(root, LAYOUT.icons));
                                 this.addWatchFile(join(root, LAYOUT.package));
-                                const [{ ChromeIcons }, { Icon }, { ResvgRenderer }, { Theme }] = yield* Effect.promise(() => Promise.all([import('@rasm/iconography/platforms/chrome'), import('@rasm/iconography/icon'), import('@rasm/iconography/rendition/renderer.node'), import('@rasm/iconography/rendition/theme')]));
-                                const [icon, { config }] = yield* Effect.all([Icon.fromDirectory(join(root, LAYOUT.icons), LAYOUT.mark), FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, LAYOUT.package))).pipe(Effect.flatMap(decodePackageBrand))], { concurrency: 'unbounded' });
-                                const { files } = yield* ChromeIcons.build(icon, { ...request, theme: yield* Schema.decodeEffect(Theme)({ color: config.brand }) }).pipe(Effect.provide(ResvgRenderer.layer));
+                                const [{ chromeIcons }, { IconFamily }, { Resvg }, { IconTheme }] = yield* Effect.promise(() => Promise.all([import('@rasm/iconography/platforms/chrome'), import('@rasm/iconography/family'), import('@rasm/iconography/rendering/resvg.node'), import('@rasm/iconography/rendering/theme')]));
+                                const [icon, { config }] = yield* Effect.all([IconFamily.fromDirectory(join(root, LAYOUT.icons), LAYOUT.mark), FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, LAYOUT.package))).pipe(Effect.flatMap(decodePackageBrand))], { concurrency: 'unbounded' });
+                                const files = yield* chromeIcons(icon, { ...request, theme: yield* Schema.decodeEffect(IconTheme)({ color: config.brand }) }).pipe(Effect.provide(Resvg.layer()));
                                 Record.toEntries(files).forEach(([fileName, source]) => {
                                     this.emitFile({ type: 'asset', fileName, source });
                                 });
-                            }).pipe(Effect.provide(Digest.layerWebCrypto)),
+                            }),
                     );
                     yield* Effect.all([emitFiles(this, { root, include: [Manifest.file, posix.join(LAYOUT.locales, '*', LAYOUT.messages)] }), Effect.transposeOption(icons)], { concurrency: 'unbounded', discard: true });
                 }).pipe(Effect.provide(layer), Effect.runPromise);

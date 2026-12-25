@@ -1,26 +1,11 @@
-import {
-    addCodecSizePrefix,
-    assertNumberIsBetweenForCodec,
-    bytesEqual,
-    combineCodec,
-    createDecoderThatConsumesEntireByteArray,
-    Endian,
-    fixCodecSize,
-    getArrayCodec,
-    getArrayEncoder,
-    getBytesCodec,
-    getConstantCodec,
-    getF32Codec,
-    getHiddenPrefixCodec,
-    getStructCodec,
-    getStructEncoder,
-    getU32Codec,
-    transformCodec,
-} from '@solana/codecs';
-import { Array, Effect, Option, Result, Schema, Struct } from 'effect';
+import { addCodecSizePrefix, combineCodec, createDecoderThatConsumesEntireByteArray, Endian, fixCodecSize, getArrayCodec, getArrayEncoder, getBytesCodec, getConstantCodec, getHiddenPrefixCodec, getStructCodec, getStructEncoder, getU32Codec, transformCodec } from '@solana/codecs';
+import { Array, Effect, Function, Record, Result, Schema, Struct } from 'effect';
 import { hasPngSignature } from 'fast-png';
-import { readPng } from '#/containers/read-png';
+import { Png } from '#/containers/png';
 import { IconographyError } from '#/errors';
+import type { IconFamily } from '#/family';
+import { Frame } from '#/rendering/frame';
+import { Renderer } from '#/rendering/renderer';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -43,30 +28,30 @@ const types = {
     ic14: { points: 256, scale: 2 },
     ic10: { points: 512, scale: 2 },
 } as const satisfies Record<string, { readonly points: number; readonly scale: 1 | 2 }>;
+const CONTENTS = 'TOC ';
+
+const pixels = (type: keyof typeof types): number => types[type].points * types[type].scale;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Tag = transformCodec(
     fixCodecSize(getBytesCodec(), 4),
-    (tag: string) => Uint8Array.from(tag, (char) => char.charCodeAt(0)),
+    (tag: string) => Uint8Array.from(tag, (character) => character.charCodeAt(0)),
     (bytes) => String.fromCharCode(...bytes),
 );
 const Dword = getU32Codec({ endian: Endian.Big });
-const header = Tag.fixedSize + Dword.fixedSize;
+const HEADER = Tag.fixedSize + Dword.fixedSize;
 const ChunkLength = transformCodec(
     Dword,
-    (payload: number) => payload + header,
-    (length: number) => {
-        assertNumberIsBetweenForCodec('icns chunk length', header, 2 ** (8 * Dword.fixedSize) - 1, length);
-        return length - header;
-    },
+    (payload: number) => payload + HEADER,
+    (length: number) => length - HEADER,
 );
-const RawIcnsFile = getHiddenPrefixCodec(
+const Chunks = getHiddenPrefixCodec(
     addCodecSizePrefix(
         getArrayCodec(
             getStructCodec([
                 ['tag', Tag],
-                ['payload', addCodecSizePrefix(getBytesCodec(), ChunkLength)],
+                ['bytes', addCodecSizePrefix(getBytesCodec(), ChunkLength)],
             ]),
             { size: 'remainder' },
         ),
@@ -74,106 +59,56 @@ const RawIcnsFile = getHiddenPrefixCodec(
     ),
     [getConstantCodec(Tag.encode('icns'))],
 );
-const IcnsFile = combineCodec(RawIcnsFile, createDecoderThatConsumesEntireByteArray(RawIcnsFile));
-const TocEntries = getArrayEncoder(
+const File = combineCodec(Chunks, createDecoderThatConsumesEntireByteArray(Chunks));
+const Contents = getArrayEncoder(
     getStructEncoder([
         ['tag', Tag],
-        ['payloadSize', ChunkLength],
+        ['size', ChunkLength],
     ]),
     { size: 'remainder' },
 );
-const RawVersion = getF32Codec({ endian: Endian.Big });
-const Version = combineCodec(RawVersion, createDecoderThatConsumesEntireByteArray(RawVersion));
 
-const Toc = Schema.Literal('TOC ');
-const VersionTag = Schema.Literal('icnV');
-const isReserved = Schema.is(Schema.Union([Toc, VersionTag]));
-const Type = Schema.Literals(Struct.keys(types));
-const Entry = Schema.TaggedUnion({
-    Image: { type: Type, png: Schema.Uint8Array },
-    Opaque: {
-        tag: Schema.String.check(
-            Schema.isPattern(/^[^Ā-\u{10FFFF}]{4}$/v),
-            Schema.makeFilter((tag: string) => !isReserved(tag)),
-        ),
-        bytes: Schema.Uint8Array,
-    },
-});
+const Chunk = Schema.Struct({ tag: Schema.String.check(Schema.isPattern(/^[^Ā-\u{10FFFF}]{4}$/v)), bytes: Schema.Uint8Array });
 
-class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')({ entries: Schema.NonEmptyArray(Entry), toc: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(true))), version: Schema.optionalKey(Schema.Finite) }) {
+class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')({
+    chunks: Schema.Array(Chunk).check(
+        Schema.isMinLength(1),
+        Schema.makeFilter((chunks) => Array.dedupe(chunks.map(Struct.get('tag'))).length === chunks.length, { expected: 'one chunk per type' }),
+        Schema.makeFilter((chunks) => imagesOf(chunks).every(([type, bytes]) => Result.match(Png.decode(bytes, type), { onFailure: Function.constFalse, onSuccess: ({ width, height }) => width === pixels(type) && height === width })), { expected: 'each image at the pixels of its type' }),
+    ),
+}) {
     static readonly types = types;
-    static readonly Entry = Entry;
-    static readonly pixels = (type: keyof typeof types) => types[type].points * types[type].scale;
+    static readonly pixels = pixels;
+
+    static readonly render = Effect.fn('Icns.render')(function* (
+        icon: IconFamily,
+        { types: requested = Struct.keys(types), frame = (width) => Frame.cases.PixelGrid.make({ width }), ...rendition }: Omit<typeof Renderer.Rendition.Type, 'frame'> & { readonly types?: readonly (keyof typeof types)[]; readonly frame?: (size: number) => Frame } = {},
+    ) {
+        const { png } = yield* Renderer;
+        const images = yield* Effect.forEach(Map.groupBy(Array.dedupe(requested), Icns.pixels), ([size, group]) => Effect.map(png(icon, { ...rendition, frame: frame(size) }), (bytes) => group.map((tag) => ({ tag, bytes }))), { concurrency: 'unbounded' });
+        return yield* Effect.mapError(Icns.makeEffect({ chunks: images.flat() }), IconographyError.from({ _tag: 'Malformed', format: 'icns' }, icon.select().subject));
+    });
 
     static readonly decode = Effect.fn('Icns.decode')(function* (bytes: Uint8Array, subject: string = 'icns') {
         const malformed = IconographyError.from({ _tag: 'Malformed', format: 'icns' }, subject);
-        const chunks = yield* Effect.try({ try: () => IcnsFile.decode(bytes), catch: malformed });
-        const toc = Array.head(chunks).pipe(Option.filter(({ tag }) => tag === Toc.literal));
-        const [versions, listed] = Array.partition(Array.drop(chunks, Option.isSome(toc) ? 1 : 0), (chunk) => (chunk.tag === VersionTag.literal ? Result.succeed(chunk.payload) : Result.fail(chunk)));
-        yield* Effect.when(
-            malformed(),
-            toc.pipe(
-                Option.exists(({ payload }) => !bytesEqual(payload, TocEntries.encode(listed.map(rowOf)))),
-                Effect.succeed,
-            ),
-        );
-        const version = yield* versions.length > 1 ? IconographyError.of({ _tag: 'Conflict', key: VersionTag.literal }, subject) : Effect.try({ try: () => Array.head(versions).pipe(Option.map((payload) => Version.decode(payload))), catch: malformed });
-        const icns = yield* Schema.decodeUnknownEffect(Icns)({
-            entries: listed.map(({ tag, payload }) => (hasPngSignature(payload) ? decodeType(tag) : Option.none()).pipe(Option.match({ onNone: () => ({ _tag: 'Opaque', tag, bytes: payload.slice() }), onSome: (type) => ({ _tag: 'Image', type, png: payload.slice() }) }))),
-            toc: Option.isSome(toc),
-            ...version.pipe(
-                Option.map((value) => ({ version: value })),
-                Option.getOrUndefined,
-            ),
-        }).pipe(Effect.mapError(malformed));
-        return yield* verified(icns, subject);
+        const chunks = yield* Effect.try({ try: () => File.decode(bytes), catch: malformed });
+        return yield* Effect.mapError(Icns.makeEffect({ chunks: chunks.filter(({ tag }) => tag !== CONTENTS).map(({ tag, bytes: held }) => ({ tag, bytes: held.slice() })) }), malformed);
     });
 
-    encode(subject: string = 'icns') {
-        return verified(this, subject).pipe(
-            Effect.flatMap(({ entries, toc, version }) =>
-                Effect.try({
-                    try: () => {
-                        const chunks = entries.map(chunkOf);
-                        return new Uint8Array(IcnsFile.encode([...(toc ? [{ tag: Toc.literal, payload: TocEntries.encode(chunks.map(rowOf)) }] : []), ...chunks, ...(version === undefined ? [] : [{ tag: VersionTag.literal, payload: Version.encode(version) }])]));
-                    },
-                    catch: IconographyError.range('icns', subject),
-                }),
-            ),
-        );
+    images(): Partial<Record<keyof typeof types, Uint8Array>> {
+        return Record.fromEntries(imagesOf(this.chunks));
+    }
+
+    encode(): Uint8Array {
+        return new Uint8Array(File.encode([{ tag: CONTENTS, bytes: Contents.encode(this.chunks.map(({ tag, bytes }) => ({ tag, size: bytes.byteLength }))) }, ...this.chunks]));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeType = Schema.decodeUnknownOption(Type);
-const chunkOf = Entry.match({ Image: ({ type, png }) => ({ tag: type, payload: png }), Opaque: ({ tag, bytes }) => ({ tag, payload: bytes }) });
-const rowOf = ({ tag, payload }: Parameters<typeof IcnsFile.encode>[0][number]) => ({ tag, payloadSize: payload.byteLength });
+const isType = Schema.is(Schema.Literals(Struct.keys(types)));
 
-const verified = (icns: Icns, subject: string) => {
-    const tags = icns.entries.map((entry) => (entry._tag === 'Image' ? entry.type : entry.tag));
-    const first = new Map(tags.map((tag, index) => [tag, index] as const).toReversed());
-    return Array.findFirst(tags, (tag, index) => first.get(tag) !== index).pipe(
-        Option.map((tag) => IconographyError.of({ _tag: 'Conflict', key: tag }, subject)),
-        Effect.transposeOption,
-        Effect.andThen(
-            Effect.forEach(
-                Array.filter(icns.entries, Entry.guards.Image),
-                ({ type, png }) => {
-                    const pixels = Icns.pixels(type);
-                    return readPng(png, subject).pipe(
-                        Effect.filterOrFail(
-                            ({ width, height }) => width === pixels && height === pixels,
-                            ({ width, height }) => IconographyError.of({ _tag: 'Bounds', ...(width === pixels ? { quantity: 'height', received: height } : { quantity: 'width', received: width }), minimum: pixels, maximum: pixels }, `${subject} ${type}`),
-                        ),
-                    );
-                },
-                { concurrency: 'unbounded', discard: true },
-            ),
-        ),
-        Effect.as(icns),
-    );
-};
+const imagesOf = (chunks: readonly (typeof Chunk.Type)[]) => Array.filterMap(chunks, ({ tag, bytes }) => (isType(tag) && hasPngSignature(bytes) ? Result.succeed([tag, bytes] as const) : Result.failVoid));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

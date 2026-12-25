@@ -4,8 +4,7 @@ import type { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
 import { Array, Match, Number, Option, Order, Record, Schema, Struct } from 'effect';
-import { Frame } from '#/rendition/frame';
-import { Ink } from '#/rendition/ink';
+import { Ink } from '#/rendering/ink';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -21,7 +20,7 @@ type Knot = { readonly axis: Axis; readonly at: number; readonly target: number 
 
 const Offset = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 / 2 }));
 
-class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>('PixelFit')({ scale: Schema.Finite.check(Schema.isGreaterThan(0)), origin: Point, minimum: Frame.Fit.cases.Snapped.fields.minimum }) {
+class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>('PixelFit')({ scale: Schema.Finite.check(Schema.isGreaterThan(0)), origin: Point, minimum: Schema.Int.check(Schema.isGreaterThan(0)) }) {
     static readonly Crispness = Schema.Struct({ edges: Offset, stems: Offset, aligned: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) });
 
     crispness(ink: Ink): typeof PixelFit.Crispness.Type {

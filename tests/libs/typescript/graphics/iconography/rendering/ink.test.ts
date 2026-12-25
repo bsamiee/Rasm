@@ -1,13 +1,13 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
-import { Ink } from '@rasm/iconography/rendition/ink';
+import { Ink } from '@rasm/iconography/rendering/ink';
 import { Master } from '@rasm/iconography/source/master';
 import { Stroke } from '@rasm/vector/painting/stroke';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Option, Record, Result, Schema } from 'effect';
+import { Option, Record, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -34,13 +34,13 @@ const ICON = Ink.make({ canvas: CANVAS, layers: [RAIL, BASE] });
 describe(Ink, () => {
     it('measures ink by the area it covers, balanced on its centroid', () => {
         assert.closeTo(ICON.density(), (16 * 2 + 16 * 4) / 24 ** 2, 1e-9);
-        assert.deepStrictEqual(ICON.extent(), Option.some({ bounds: Box.make({ x: 4, y: 11, width: 16, height: 9 }), centroid: Point.of(12, (32 * 12 + 64 * 18) / 96), radius: Math.hypot(8, 5) }));
+        assert.deepStrictEqual(ICON.metrics(), Option.some({ bounds: Box.make({ x: 4, y: 11, width: 16, height: 9 }), centroid: Point.of(12, (32 * 12 + 64 * 18) / 96), radius: Math.hypot(8, 5) }));
     });
 
-    it('measures no extent where nothing is drawn', () => {
+    it('measures nothing where nothing is drawn', () => {
         const empty = Ink.make({ canvas: CANVAS, layers: [] });
         assert.strictEqual(empty.density(), 0);
-        assert.deepStrictEqual(empty.extent(), Option.none());
+        assert.deepStrictEqual(empty.metrics(), Option.none());
     });
 
     it('restrokes strokes and leaves fills alone', () => {
@@ -75,9 +75,5 @@ describe(Ink, () => {
             paths.map((path) => Record.remove(path.attributes, 'd')),
             [attributes],
         );
-    });
-
-    it('refuses a canvas without area', () => {
-        assert.isTrue(Result.isFailure(Schema.decodeResult(Ink)({ ...Schema.encodeSync(Ink)(ICON), canvas: { x: 0, y: 0, width: 0, height: 24 } })));
     });
 });

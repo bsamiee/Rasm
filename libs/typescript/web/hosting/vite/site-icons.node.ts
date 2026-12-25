@@ -1,9 +1,8 @@
 import { parse, posix, resolve } from 'node:path';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { MasterFile } from '@rasm/iconography/source/master-file';
+import { MasterName } from '@rasm/iconography/source/master-name';
 import { Array, Cause, Duration, Effect, Exit, Function, Layer, Option, Record, Schema, String, Struct } from 'effect';
-import { Digest } from 'effect/crypto';
 import { Mime } from 'effect/http';
 import { normalizePath, type Plugin, type ResolvedConfig, type ViteDevServer } from 'vite';
 import type { WebAppManifest } from 'web-app-manifest';
@@ -18,10 +17,10 @@ const cacheControl = CacheControl.make({ 'no-cache': true }).header;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const parseIconName = Schema.decodeUnknownOption(MasterFile.Name);
-const decodeIconName = Schema.decodeUnknownEffect(MasterFile.Name);
+const parseIconName = Schema.decodeUnknownOption(MasterName);
+const decodeIconName = Schema.decodeUnknownEffect(MasterName);
 
-const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof ColorScheme.Adaptive.Type; readonly background: typeof ColorScheme.Adaptive.Type; readonly icon: typeof MasterFile.Name.Encoded; readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string } }): Plugin => {
+const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof ColorScheme.Adaptive.Type; readonly background: typeof ColorScheme.Adaptive.Type; readonly icon: typeof MasterName.Encoded; readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string } }): Plugin => {
     const iconFile = parse(icon);
     const colors = { light: { fill: fill.light, background: background.light }, dark: { fill: fill.dark, background: background.dark } };
     const hex = Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex()));
@@ -33,16 +32,16 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof
             const config = yield* Effect.fromNullishOr(state.config);
             const invalid = HostingError.from({ _tag: 'Invalid' }, icon);
             const base = config.base.endsWith('/') ? config.base : `${config.base}/`;
-            const [{ Icon }, { ResvgRenderer }, { Theme }, { WebIcons }] = yield* Effect.tryPromise({
-                try: () => Promise.all([import('@rasm/iconography/icon'), import('@rasm/iconography/rendition/renderer.node'), import('@rasm/iconography/rendition/theme'), import('@rasm/iconography/platforms/web')]),
+            const [{ IconFamily }, { Resvg }, { IconTheme }, { webIcons }] = yield* Effect.tryPromise({
+                try: () => Promise.all([import('@rasm/iconography/family'), import('@rasm/iconography/rendering/resvg.node'), import('@rasm/iconography/rendering/theme'), import('@rasm/iconography/platforms/web')]),
                 catch: HostingError.from({ _tag: 'Unavailable' }, icon),
             });
-            const themes = Record.map(colors, (pair) => Theme.make({ color: pair.fill }));
+            const themes = Record.map(colors, (pair) => IconTheme.make({ color: pair.fill }));
             const family = yield* decodeIconName(iconFile.base).pipe(
-                Effect.flatMap(({ stem }) => Icon.fromDirectory(resolve(config.root, iconFile.dir), stem)),
+                Effect.flatMap(({ stem }) => IconFamily.fromDirectory(resolve(config.root, iconFile.dir), stem)),
                 Effect.mapError(invalid),
             );
-            const web = yield* WebIcons.build(family, { theme: hex.light.fill === hex.dark.fill ? themes.light : themes, background: colors.light.background, sizes: SIZES, base }).pipe(Effect.provide(ResvgRenderer.layer), Effect.mapError(invalid));
+            const web = yield* webIcons(family, { theme: themes.light, ...(hex.light.fill !== hex.dark.fill && { dark: themes.dark }), background: colors.light.background, sizes: SIZES, base }).pipe(Effect.provide(Resvg.layer()), Effect.mapError(invalid));
             const published = yield* Effect.forEach(Array.fromNullishOr(manifest), (declared) =>
                 encodeManifest({ short_name: declared.name, display: 'standalone', start_url: base, theme_color: hex.light.background, background_color: hex.light.background, ...declared, icons: web.manifest }).pipe(
                     Effect.map((json) => ({ name: 'manifest.webmanifest', bytes: new TextEncoder().encode(json) })),
@@ -55,7 +54,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof
                     Effect.orDie,
                 ),
             );
-            const links = [...web.links.map(({ rel, href, type, sizes }) => ({ rel, href, ...Record.getSomes({ type, sizes }) })), ...published.map(({ name }) => ({ rel: 'manifest', href: `${base}${name}` }))];
+            const links = [...web.links, ...published.map(({ name }) => ({ rel: 'manifest', href: `${base}${name}` }))];
             const referenced = new Set([...links.map(Struct.get('href')), ...published.flatMap(() => web.manifest.map(Struct.get('src')))]);
             const metas =
                 hex.light.background === hex.dark.background
@@ -141,7 +140,7 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: typeof
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.from({ _tag: 'Unavailable' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(({ layer }) => Layer.merge(layer, Digest.layerWebCrypto))));
+const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.from({ _tag: 'Unavailable' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(({ layer }) => layer)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
