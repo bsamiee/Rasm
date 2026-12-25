@@ -1,0 +1,71 @@
+import { assert, describe, it } from '@effect/vitest';
+import { UndoHistory } from '@rasm/web-interaction/undo-history';
+import { WorkbenchLayout } from '@rasm/web-ui/panes/workbench-layout';
+import { Array, Record, Schema, Struct } from 'effect';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const opened = ['plan', 'section', 'detail'].reduce((layout, path) => layout.open(path), WorkbenchLayout.fromSizes({ files: 1, editor: 3 }, ['files']));
+
+const tabsOf = ({ groups }: WorkbenchLayout) => Record.map(groups, ({ tabs }) => tabs.map(Struct.get('id')));
+
+const Step = Schema.TaggedUnion({ Open: { path: Schema.Literals(['a', 'b', 'c', 'd']), kind: Schema.Literals(['regular', 'preview']) }, Close: { at: Schema.Literals([0, 1, 2]) }, Split: { at: Schema.Literals([0, 1, 2]), side: Schema.Literals(['start', 'end', 'top', 'bottom']) }, Reopen: {}, Back: {}, Undo: {} });
+
+const run = (history: UndoHistory<WorkbenchLayout>, step: typeof Step.Type): UndoHistory<WorkbenchLayout> => {
+    const { present } = history;
+    const tabAt = (at: number) => present.tabs[at]?.id ?? '';
+    return Step.match(step, {
+        Open: ({ path, kind }) => UndoHistory.replace(history, present.open(path, { kind })),
+        Close: ({ at }) => UndoHistory.replace(history, present.closeTab(tabAt(at))),
+        Split: ({ at, side }) => UndoHistory.commit(history, present.moveTab(tabAt(at), { beside: present.owner(tabAt(at)) ?? '', side })),
+        Reopen: () => UndoHistory.replace(history, present.reopenTab()),
+        Back: () => UndoHistory.replace(history, present.navigate(-1)),
+        Undo: () => UndoHistory.undo(history, WorkbenchLayout.restored),
+    });
+};
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+describe('WorkbenchLayout', () => {
+    it.prop('keeps each tab once in a pane that stands, shows a pane it holds, and is saved whole, whatever a person did', { steps: Schema.Array(Step).check(Schema.isMaxLength(25)) }, ({ steps }) => {
+        const { present } = Array.reduce(steps, UndoHistory.start(WorkbenchLayout.fromSizes({ files: 1, editor: 3 }, ['files'])), run);
+        const { tree, groups, active, tabs } = present;
+        const ids = tabs.map(Struct.get('id'));
+        assert.strictEqual(new Set(ids).size, ids.length);
+        assert.sameMembers([...tree.panes], ['files', ...Struct.keys(groups)]);
+        assert.include(tree.visible, active);
+        assert.isTrue(Struct.keys(groups).every((pane) => present.selected(pane) !== undefined || ids.length === 0));
+        const Saved = Schema.fromJsonString(WorkbenchLayout);
+        assert.deepStrictEqual(Schema.decodeSync(Saved)(Schema.encodeSync(Saved)(present)), present);
+    });
+
+    it('closes a pane with its last tab, and brings the tab back where it stood', () => {
+        const split = opened.moveTab('section', { beside: 'editor', side: 'end' });
+        assert.deepStrictEqual(tabsOf(split), { editor: ['plan', 'detail'], 'editor 2': ['section'] });
+        assert.deepStrictEqual(tabsOf(split.closeTab('section')), { editor: ['plan', 'detail'] });
+        assert.deepStrictEqual(tabsOf(opened.closeTab('section').reopenTab()), { editor: ['plan', 'section', 'detail'] });
+        assert.strictEqual(opened.closeTab('section').reopenTab().selected()?.id, 'section');
+    });
+
+    it('gives back the panes on undo and leaves a tab closed or opened since as it is', () => {
+        const history = UndoHistory.commit(UndoHistory.start(opened), opened.moveTab('section', { beside: 'editor', side: 'end' }));
+        const later = UndoHistory.replace(history, history.present.closeTab('plan').open('roof', { pane: 'editor 2' }));
+        const back = UndoHistory.undo(later, WorkbenchLayout.restored);
+        assert.deepStrictEqual(tabsOf(back.present), { editor: ['section', 'detail', 'roof'] });
+        assert.deepStrictEqual(tabsOf(UndoHistory.redo(back, WorkbenchLayout.restored).present), { editor: ['detail'], 'editor 2': ['section', 'roof'] });
+    });
+
+    it('shows a file where it stands, and opens it a second time beside it when asked', () => {
+        assert.deepStrictEqual(tabsOf(opened.open('plan')), tabsOf(opened));
+        const twice = opened.open('plan', { beside: 'end' });
+        assert.deepStrictEqual(tabsOf(twice), { editor: ['plan', 'section', 'detail'], 'editor 2': ['plan 2'] });
+        assert.strictEqual(twice.selected()?.document, 'plan');
+    });
+
+    it('replaces a preview by the next one, and keeps it once it is marked', () => {
+        const preview = opened.open('roof', { kind: 'preview' });
+        assert.deepStrictEqual(tabsOf(preview.open('stair', { kind: 'preview' })), { editor: ['plan', 'section', 'detail', 'stair'] });
+        assert.deepStrictEqual(tabsOf(preview.setTabKind('roof', 'regular').open('stair', { kind: 'preview' })), { editor: ['plan', 'section', 'detail', 'roof', 'stair'] });
+        assert.deepStrictEqual(tabsOf(preview.setTabKind('roof', 'pinned').closeTab('roof')), { editor: ['plan', 'section', 'detail', 'roof'] });
+    });
+});
