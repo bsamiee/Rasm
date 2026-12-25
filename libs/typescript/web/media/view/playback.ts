@@ -52,18 +52,20 @@ const awaitMetadata = (node: HTMLMediaElement, player: string) =>
         node.addEventListener('error', () => resume(Effect.fail(WebMediaError.of({ _tag: 'Unreadable' }, player))), { signal });
     });
 
+const seek = (node: HTMLMediaElement, player: string, time: number) =>
+    Effect.suspend(() => {
+        const move = Effect.sync(() => Object.assign(node, { currentTime: time }));
+        return node.readyState === node.HAVE_NOTHING ? Effect.all([move, awaitMetadata(node, player), move], { discard: true }) : Effect.asVoid(move);
+    });
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Playback = Object.assign(Event, {
     stream,
+    seek,
     Play: Command.make('MediaPlay', { args: { player: Schema.NonEmptyString } }, ({ player }) => controlPlayer(player, (node) => Effect.tryPromise({ try: () => node.play(), catch: WebMediaError.from({ _tag: 'Unavailable' }, player) }).pipe(Effect.catchIf(isInterrupted, () => Effect.void)))),
     Pause: Command.make('MediaPause', { args: { player: Schema.NonEmptyString } }, ({ player }) => controlPlayer(player, (node) => Effect.sync(() => node.pause()))),
-    Seek: Command.make('MediaSeek', { args: { player: Schema.NonEmptyString, time: Schema.Finite }, mode: 'switch', group: ['player'] }, ({ player, time }) =>
-        controlPlayer(player, (node) => {
-            const move = Effect.sync(() => Object.assign(node, { currentTime: time }));
-            return node.readyState === node.HAVE_NOTHING ? Effect.all([move, awaitMetadata(node, player), move], { discard: true }) : move;
-        }),
-    ),
+    Seek: Command.make('MediaSeek', { args: { player: Schema.NonEmptyString, time: Schema.Finite }, mode: 'switch', group: ['player'] }, ({ player, time }) => controlPlayer(player, (node) => seek(node, player, time))),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

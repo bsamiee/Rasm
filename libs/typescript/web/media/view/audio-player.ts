@@ -25,7 +25,7 @@ const localization = translate(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Revealed: {}, Heard: { event: Playback }, Progressed: { time: Schema.Finite }, Dragged: { time: Schema.Finite }, Sought: { time: Schema.Finite } });
+const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Revealed: {}, Heard: { event: Playback }, Progressed: { time: Schema.Finite }, Dragged: { time: Schema.Finite }, Released: { time: Schema.Finite }, EndedDrag: {}, Arrived: { time: Schema.Finite } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,7 +34,26 @@ const outline = Function.memoize((peaks: Uint8Array) => {
     return `M${[...edge(1), ...edge(-1).toReversed()].join('L')}Z`;
 });
 
-const Seek = Command.make('AudioSeek', { args: { time: Schema.Finite } }, ({ time }) => Renderer.Refs.use((refs) => refs.lookup(Track)).pipe(Effect.map(Option.map((track) => Object.assign(track, { currentTime: time }))), Effect.as(Component.noop)));
+const awaitSeeked = (track: HTMLAudioElement) =>
+    Effect.callback<void>((resume, signal) => {
+        track.addEventListener('seeked', () => (track.seeking ? undefined : resume(Effect.void)), { signal });
+    });
+
+const Seek = Command.make('AudioSeek', { args: { time: Schema.Finite }, mode: 'switch' }, ({ time }) =>
+    Renderer.Refs.use((refs) => refs.lookup(Track)).pipe(
+        Effect.flatMap(Effect.fromOption),
+        Effect.flatMap((track) => Playback.seek(track, track.currentSrc, time).pipe(Effect.andThen(awaitSeeked(track)))),
+        Effect.as(Message.Arrived({ time })),
+        Effect.orElseSucceed(() => Component.noop),
+    ),
+);
+
+const WaveformDrag = Mount.makeStream('WaveformDrag', { args: { isDragging: Schema.Boolean } }, (_node: HTMLElement, _args, changes) =>
+    changes.pipe(
+        Stream.filter(({ isDragging }) => !isDragging),
+        Stream.as(Message.EndedDrag()),
+    ),
+);
 
 const AudioPlayback = Mount.makeStream('AudioPlayback', { args: { active: Schema.Boolean } }, (node: HTMLAudioElement, _args, changes) =>
     Stream.mergeAll<typeof Message.Type | Component.Noop, never, never>(
@@ -56,12 +75,12 @@ const AudioPlayback = Mount.makeStream('AudioPlayback', { args: { active: Schema
 const AudioPlayer = Html.component({
     name: 'AudioPlayer',
     props: Schema.Struct({ id: Schema.optionalKey(Schema.NonEmptyString), audio: Schema.Struct(Struct.pick(MediaAsset.cases.audio.fields, ['duration', 'peaks'])), src: Schema.String, label: Schema.NonEmptyString, active: Schema.optionalKey(Schema.Boolean) }),
-    model: Schema.Struct({ ...LoadState.fields, revealed: Schema.Boolean, time: Schema.Finite, dragged: Schema.Option(Schema.Finite) }),
+    model: Schema.Struct({ ...LoadState.fields, revealed: Schema.Boolean, time: Schema.Finite, requested: Schema.Option(Schema.Struct({ time: Schema.Finite, isReleased: Schema.Boolean })) }),
     message: Message,
     events: Playback,
     reads: { locale: { provider: LocaleProvider, optional: true } },
 }).make({
-    init: () => ({ ...LoadState.initial, revealed: false, time: 0, dragged: Option.none() }),
+    init: () => ({ ...LoadState.initial, revealed: false, time: 0, requested: Option.none() }),
     onPropsChange: LoadState.reload(Struct.get('src')),
     update: ($, message) =>
         Message.matchOrElse(
@@ -70,28 +89,28 @@ const AudioPlayer = Html.component({
                 Revealed: () => $.evolve({ revealed: true }),
                 Heard: ({ event }) => $.evolve(Playback.guards.Progressed(event) ? { time: event.time } : {}).emit(event),
                 Progressed: ({ time }) => $.evolve({ time }),
-                Dragged: ({ time }) => $.evolve({ dragged: Option.some(time) }),
-                Sought: ({ time }) => $.evolve({ time, dragged: Option.none() }).run(Seek.make({ time })),
+                Dragged: ({ time }) => $.evolve({ requested: Option.some({ time, isReleased: false }) }),
+                Released: ({ time }) => $.evolve({ requested: Option.some({ time, isReleased: true }) }).run(Seek.make({ time })),
+                EndedDrag: () => $.evolve({ requested: Option.filter(({ isReleased }) => isReleased) }),
+                Arrived: ({ time }) => (Option.exists($.model.requested, (request) => request.isReleased && request.time === time) ? $.evolve({ time, requested: Option.none() }) : $.model),
             },
-            (loading) => $.evolve(LoadState.next($.model, loading)),
+            (loading) => $.evolve({ ...LoadState.next($.model, loading), ...(Message.guards.Reloaded(loading) && { requested: Option.none() }) }),
         ),
     view: (h, model) => {
         const { id, audio, src, label, active = true } = h.props;
         const text = localization(h.reads.locale);
         const total = Duration.toSeconds(audio.duration);
-        const time = Number.clamp(
-            Option.getOrElse(model.dragged, () => model.time),
-            { minimum: 0, maximum: total },
-        );
+        const time = Number.clamp(Option.match(model.requested, { onNone: () => model.time, onSome: Struct.get('time') }), { minimum: 0, maximum: total });
         const step = Number.min(1, total / 100);
         const waveform = () =>
             Slider(h, {
                 key: 'position',
                 props: { value: time, max: total, step, largeStep: step * 10 },
-                onEmit: { Moved: ({ value }) => (typeof value === 'number' ? Message.Dragged({ time: value }) : undefined), Committed: ({ value }) => (typeof value === 'number' ? Message.Sought({ time: value }) : undefined) },
+                onEmit: { Moved: ({ value }) => (typeof value === 'number' ? Message.Dragged({ time: value }) : undefined), Committed: ({ value }) => (typeof value === 'number' ? Message.Released({ time: value }) : undefined) },
                 view: (slider) =>
                     slider
                         .root(h.div.attrs({ dir: 'ltr', part: 'waveform AudioPlayer-waveform' }))
+                        .onMount(WaveformDrag({ isDragging: slider.dragging }))
                         .children(
                             slider
                                 .control(slider.track(h.div))
