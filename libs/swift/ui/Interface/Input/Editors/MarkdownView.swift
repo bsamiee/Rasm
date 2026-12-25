@@ -278,7 +278,10 @@ private struct MarkdownCodeBlockView: View {
             }
         }.padding(theme.spacing.sm).background(syntax.canvas.swiftUIColor, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape).task(
             id: Request(language: language, code: code, highlighter: highlight?.id)
-        ) { snapshot = await highlight?.highlight(language, code) ?? snapshot }
+        ) {
+            let next = await highlight?.highlight(language, code)
+            snapshot = Task.isCancelled ? snapshot : next
+        }
     }
 
     private var styled: AttributedString {
