@@ -1,0 +1,88 @@
+import { assert, layer } from '@effect/vitest';
+import { Inbox } from '@rasm/chat/inbox';
+import { Array, Cause, Deferred, Effect, Exit, Fiber, Formatter, Layer, Logger, Metric, Number, Ref } from 'effect';
+import { ChatEvent, ChatTest } from 'effect/chat';
+import { PersistedQueue } from 'effect/persistence';
+import { TestClock, TestConsole } from 'effect/testing';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const queue = PersistedQueue.layer.pipe(Layer.provide(PersistedQueue.layerStoreMemory));
+const receive = Effect.fnUntraced(function* (text: string) {
+    const fake = yield* ChatTest.ChatTest;
+    return { fake, event: yield* fake.userPosts(yield* fake.makeThread(), { text }) };
+});
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+layer(ChatTest.layer(), { buildPerTest: true })('Inbox', (methods) => {
+    methods.effect.each([
+        { label: 'typed failure', run: Effect.fail('handler-rejected'), logged: 'handler-rejected' },
+        { label: 'defect', run: Effect.die(new RangeError('handler crashed')), logged: 'handler crashed' },
+    ])(
+        'refuses an event whose handler ends in a $label, logging its cause and key',
+        Effect.fnUntraced(function* ({ run, logged }) {
+            const { fake, event } = yield* receive('request');
+            const refusal = yield* fake.deliver(event).pipe(Effect.provide([Inbox.layer(() => run), Logger.layer([Logger.consoleLogFmt])]), Effect.flip);
+            const lines = Formatter.format(yield* TestConsole.logLines);
+            assert.strictEqual(refusal._tag, 'NotAccepted');
+            assert.include(lines, logged);
+            assert.include(lines, ChatEvent.dedupeKey(event));
+        }),
+    );
+
+    methods.effect(
+        'stays interrupted when its handler is interrupted',
+        Effect.fnUntraced(function* () {
+            const { fake, event } = yield* receive('request');
+            const interrupted = yield* fake.deliver(event).pipe(Effect.provide(Inbox.layer(() => Effect.interrupt)), Effect.exit);
+            assert.isTrue(Exit.isFailure(interrupted) && Cause.hasInterruptsOnly(interrupted.cause));
+        }),
+    );
+
+    methods.effect(
+        'records how long an event took, by platform and kind',
+        Effect.fnUntraced(
+            function* () {
+                const { fake, event } = yield* receive('request');
+                const delivery = yield* fake.deliver(event).pipe(Effect.provide(Inbox.layer(() => Effect.sleep('250 millis'))), Effect.forkChild);
+                yield* TestClock.adjust('250 millis');
+                yield* Fiber.join(delivery);
+                const attributes = { 'chat.platform': 'test', 'chat.event': 'MessageCreated' };
+                assert.containSubset(yield* Metric.snapshot, [
+                    { id: 'messaging.process.duration', attributes, state: { count: 1, sum: 0.25 } },
+                    { id: 'messaging.client.consumed.messages', attributes, state: { count: 1 } },
+                ]);
+            },
+            Effect.provideService(Metric.MetricRegistry, new Map()),
+        ),
+    );
+
+    methods.effect(
+        'accepts an event before a slow handler ends, runs it once however often it is delivered, and lets a stop pass it',
+        Effect.fnUntraced(function* () {
+            const { fake, event } = yield* receive('long question');
+            const [stopped, handled] = yield* Effect.all([Deferred.make<void>(), Ref.make(Array.empty<string>())]);
+            const inbox = Inbox.layerQueued((received) => (received._tag === 'StopRequested' ? Deferred.succeed(stopped, undefined) : Deferred.await(stopped)).pipe(Effect.andThen(Ref.update(handled, Array.append(received._tag)))), { concurrency: 1 });
+            yield* Effect.gen(function* () {
+                yield* Effect.replicateEffect(fake.deliver(event), 2, { discard: true });
+                assert.deepStrictEqual(yield* Ref.get(handled), []);
+                yield* fake.deliver({ _tag: 'StopRequested', thread: event.thread, id: 'stop-1', userId: 'user', messageIds: [], raw: {} });
+                yield* TestClock.adjust('1 minute');
+            }).pipe(Effect.provide(Layer.provide(inbox, queue)));
+            assert.sameMembers([...(yield* Ref.get(handled))], ['StopRequested', 'MessageCreated']);
+        }),
+    );
+
+    methods.effect(
+        'handles a queued event again after its handler failed',
+        Effect.fnUntraced(function* () {
+            const { fake, event } = yield* receive('request');
+            const attempts = yield* Ref.make(0);
+            const inbox = Inbox.layerQueued(() => Effect.flatMap(Ref.updateAndGet(attempts, Number.increment), (count) => (count < 3 ? Effect.fail('model unavailable') : Effect.void)));
+            yield* Effect.andThen(fake.deliver(event), TestClock.adjust('1 minute')).pipe(Effect.provide([Layer.provide(inbox, queue), Logger.layer([Logger.consoleLogFmt])]));
+            assert.strictEqual(yield* Ref.get(attempts), 3);
+            assert.strictEqual((yield* TestConsole.logLines).filter((line) => Formatter.format(line).includes('model unavailable')).length, 2);
+        }),
+    );
+});

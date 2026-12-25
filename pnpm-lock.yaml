@@ -285,9 +285,6 @@ catalogs:
     '@effect/chat-slack':
       specifier: 4.2.2
       version: 4.2.2
-    '@effect/chat-teams':
-      specifier: 4.2.2
-      version: 4.2.2
     '@effect/chat-telegram':
       specifier: 4.2.2
       version: 4.2.2
@@ -2377,9 +2374,6 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
-      '@rasm/errors':
-        specifier: workspace:*
-        version: link:../../observability/errors
       '@rasm/http':
         specifier: workspace:*
         version: link:../../network/http
@@ -2394,9 +2388,6 @@ importers:
         specifier: 'catalog:'
         version: 4.2.2(dfx@1.1.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)))(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
       '@effect/chat-slack':
-        specifier: 'catalog:'
-        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
-      '@effect/chat-teams':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
       '@effect/chat-telegram':
@@ -5619,10 +5610,10 @@ importers:
 
   tests/libs/typescript/messaging/chat:
     devDependencies:
-      '@effect/chat-slack':
+      '@effect/chat-discord':
         specifier: 'catalog:'
-        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
-      '@effect/chat-teams':
+        version: 4.2.2(dfx@1.1.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)))(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
+      '@effect/chat-slack':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
       '@effect/chat-telegram':
@@ -8557,11 +8548,6 @@ packages:
 
   '@effect/chat-slack@4.2.2':
     resolution: {integrity: sha512-HoTUPBdSa/JyMd/0peuKJms7PA4rEdM5E9peO0RwFjEQ3tXGqUS7T7BtZwpZvrksswqD/4VuGFd5T3VtGqoZMw==}
-    peerDependencies:
-      effect: ^4.2.2
-
-  '@effect/chat-teams@4.2.2':
-    resolution: {integrity: sha512-2ToFvfC83qqTjlDwC7cLIvEKIsr8LhoKufNWLwcHxugbEscOWJMlz5kB6+Re0lFIPSAvSB1scOW/d+XTPmSAiw==}
     peerDependencies:
       effect: ^4.2.2
 
@@ -17797,10 +17783,6 @@ snapshots:
       effect: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
 
   '@effect/chat-slack@4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))':
-    dependencies:
-      effect: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
-
-  '@effect/chat-teams@4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))':
     dependencies:
       effect: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
 

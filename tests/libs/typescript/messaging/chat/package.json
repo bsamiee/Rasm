@@ -1,11 +1,11 @@
 {
     "name": "@rasm/test-chat",
     "private": true,
-    "description": "@rasm/chat agent, dispatch, and platform adapter contract suites",
+    "description": "@rasm/chat suites over the chat adapters of effect and stubs of each platform's API",
     "type": "module",
     "devDependencies": {
+        "@effect/chat-discord": "catalog:",
         "@effect/chat-slack": "catalog:",
-        "@effect/chat-teams": "catalog:",
         "@effect/chat-telegram": "catalog:",
         "@effect/chat-whatsapp": "catalog:",
         "@effect/vitest": "catalog:",
