@@ -5,7 +5,7 @@ import { chromium } from '@playwright/test';
 import { run } from '@rasm/process/child/run';
 import { DevTools } from '@rasm/web-extension/devtools.node';
 import { Effect, FileSystem } from 'effect';
-import { prepareChrome } from '#/running-chrome';
+import { prepareChrome } from '#/prepare-chrome';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

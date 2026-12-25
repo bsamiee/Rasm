@@ -10,7 +10,7 @@ import { WebStoreItem } from '@rasm/web-extension/web-store/item';
 import { Array, Duration, Effect, FileSystem, Option, Ref, Schema, Stream } from 'effect';
 import { HttpClient, HttpClientResponse, HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import sharp from 'sharp';
-import { prepareChrome } from '#/running-chrome';
+import { prepareChrome } from '#/prepare-chrome';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -8,8 +8,8 @@ import { ExtensionPort } from '@rasm/web-extension/port';
 import { ExtensionStorage } from '@rasm/web-extension/storage';
 import { Array, Effect, Logger, Option, Queue, Schema, Stream } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
-import { Message } from '#/drawing-tools/message';
-import { path } from '#/drawing-tools/overlay?script';
+import { Message } from '#/sample-extension/message';
+import { path } from '#/sample-extension/overlay?script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

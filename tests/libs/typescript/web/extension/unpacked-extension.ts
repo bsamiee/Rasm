@@ -5,7 +5,7 @@ import { chromium, type Page } from '@playwright/test';
 import { UnpackedExtension } from '@rasm/web-extension/unpacked.node';
 import { Array, Effect } from 'effect';
 import { inject, test } from 'vitest';
-import manifest from '#/drawing-tools/manifest.json' with { type: 'json' };
+import manifest from '#/sample-extension/manifest.json' with { type: 'json' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

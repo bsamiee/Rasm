@@ -1,6 +1,6 @@
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
 import { Option } from 'effect';
-import manifest from '#/drawing-tools/manifest.json' with { type: 'json' };
+import manifest from '#/sample-extension/manifest.json' with { type: 'json' };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

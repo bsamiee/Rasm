@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import manifest from '#/drawing-tools/manifest.json' with { type: 'json' };
+import manifest from '#/sample-extension/manifest.json' with { type: 'json' };
 import { it } from '#/unpacked-extension';
 
 // --- [TESTS] ---------------------------------------------------------------------------

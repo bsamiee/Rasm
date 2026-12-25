@@ -1,6 +1,6 @@
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
 import { Schema } from 'effect';
-import { Message } from '#/drawing-tools/message';
+import { Message } from '#/sample-extension/message';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
