@@ -108,6 +108,39 @@ it.effect(
     }),
 );
 
+it.effect.each([
+    { page: 'a page', drawn: drawChart(StackedBarCases.sales) },
+    { page: 'a Persian page', drawn: drawChart(StackedBarCases.persian) },
+])(
+    'keeps its tooltip whole and at the plot inside a parent that clips and scrolls, on $page',
+    Effect.fnUntraced(function* ({ drawn }) {
+        const { act, container, marks, point, surface } = yield* drawn;
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]'));
+        const visibleShare = Effect.callback<number>((resume) => {
+            const observer = new IntersectionObserver(
+                ([entry]) => {
+                    observer.disconnect();
+                    resume(Effect.succeed(entry?.intersectionRatio ?? 0));
+                },
+                { root: document },
+            );
+            observer.observe(tooltip);
+        });
+        yield* act(() => {
+            Object.assign(container.style, { overflow: 'auto', blockSize: '120px' });
+            container.scrollTop = surface.getBoundingClientRect().top - container.getBoundingClientRect().top;
+            return Promise.resolve();
+        });
+        yield* point(marks()[0]?.x ?? 0, 100);
+        yield* animationsOf(container).finish;
+        const plot = surface.getBoundingClientRect();
+        const { left, right, top, bottom } = tooltip.getBoundingClientRect();
+
+        assert.isAtLeast(yield* visibleShare, 0.99);
+        assert.isTrue(left >= plot.left - 1 && right <= plot.right + 1 && top >= plot.top - 1 && bottom <= plot.bottom + 1);
+    }),
+);
+
 it.effect(
     'draws the key of a series alike in the legend and in the tooltip',
     Effect.fnUntraced(function* () {

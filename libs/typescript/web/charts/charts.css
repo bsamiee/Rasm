@@ -38,6 +38,8 @@
         inline-size: 100%;
         aspect-ratio: var(--chart-ratio, 2);
         container-type: size;
+        anchor-name: --chart-plot;
+        anchor-scope: --chart-plot;
 
         > :is(svg, [part~='Chart-raster'], [part~='Chart-marks']), > [part~='Chart-marks'] > div, > [part~='Chart-marks'] > div > svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
     }
@@ -178,8 +180,13 @@
     }
 
     [part~='Chart-tooltip'] {
-        inset-block-start: 0;
-        max-inline-size: 100%;
+        position: fixed;
+        inset-block: anchor(top) auto;
+        inset-inline: anchor(self-start) auto;
+        position-anchor: --chart-plot;
+        max-inline-size: 100cqi;
+        margin: 0;
+        overflow: visible;
         translate: calc(var(--sign) * min(var(--chart-x, 0) * 100cqi + var(--chart-gap), 100cqi - 100%)) calc(var(--chart-y, 0) * (100cqb - 100%));
         transition: translate var(--motion-effects-fast);
 

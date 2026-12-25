@@ -475,7 +475,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             });
             const tooltip = p.part('div', (b) => {
                 const { x, y } = Option.getOrElse(inspectedReading, () => scene.chart);
-                return b.attrs({ hidden: Option.isNone(inspectedReading) ? '' : undefined, 'aria-hidden': 'true', ...asPart('tooltip'), 'data-pinned': model.pinned ? '' : undefined, ...place({ x: x / scene.width, y: y / scene.height }, x > scene.width / 2 ? 'left' : 'right') });
+                return b.attrs({ 'aria-hidden': 'true', ...asPart('tooltip'), 'data-pinned': model.pinned ? '' : undefined, ...place({ x: x / scene.width, y: y / scene.height }, x > scene.width / 2 ? 'left' : 'right') }).popover('manual', Option.isSome(inspectedReading));
             });
             const opening = openingOf(scene, crossAxis);
             const plotted = p.part('div', (b) => b.ref(Marks).attrs({ ...asPart('marks'), 'aria-hidden': 'true', ...opening }));
