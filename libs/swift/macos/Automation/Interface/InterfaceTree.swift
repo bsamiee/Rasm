@@ -361,12 +361,14 @@ extension InterfaceTree {
             let presentation = Control.Presentation(
                 label: entry.label, labels: labels.isEmpty ? nil : labels, section: ancestry(element.id).prefix { scope in scope != entry.parent }.firstNonNil { scope in sections[scope] },
                 help: entry.set == nil ? element.text(.help) : nil, frame: frames.reduce(CGRect?.none) { bound, frame in bound?.union(frame) ?? frame })
+            let spoken: String? = isProtected ? nil : element.text(.valueDescription).flatMap { text in text.isEmpty || text == value?.text ? nil : text }
             let interaction = Control.Interaction(
-                value: value, enabled: element.flag(.enabled), focused: focus(element), selected: selected, options: options.isEmpty ? nil : options,
-                range: [Control.Kind.number, .measure].contains(entry.kind) ? element.valueRange : nil, opens: opened?.ref, opensPopup: element.opensPopup ? true : nil,
-                popup: element.text(.popupValue).flatMap(Control.Popup.init(rawValue:)), expanded: expandable ? element.flag(.expanded) ?? disclosed : nil, actions: actions.isEmpty ? nil : actions,
-                alternateUIVisible: element.actions.contains(.showAlternateUI) ? element.flag(.alternateUIVisible) : nil, invalid: element.text(.invalid).flatMap(Control.Invalid.init(rawValue:)),
-                required: element.flag(.required) == true ? true : nil, current: element.text(.ariaCurrent).flatMap(Control.Current.init(rawValue:)))
+                value: value, valueDescription: spoken, composing: isProtected ? nil : element.composing, enabled: element.flag(.enabled), focused: focus(element), selected: selected,
+                options: options.isEmpty ? nil : options, range: [Control.Kind.number, .measure].contains(entry.kind) ? element.valueRange : nil, orientation: element.orientation, opens: opened?.ref,
+                opensPopup: element.opensPopup ? true : nil, popup: element.text(.popupValue).flatMap(Control.Popup.init(rawValue:)), expanded: expandable ? element.flag(.expanded) ?? disclosed : nil,
+                actions: actions.isEmpty ? nil : actions, alternateUIVisible: element.actions.contains(.showAlternateUI) ? element.flag(.alternateUIVisible) : nil,
+                invalid: element.text(.invalid).flatMap(Control.Invalid.init(rawValue:)), required: element.flag(.required) == true ? true : nil,
+                current: element.text(.ariaCurrent).flatMap(Control.Current.init(rawValue:)))
             let column = ([element] + entry.inner.compactMap { scope in held[scope] }).filter { scope in scope.role == .cell }.firstNonNil { cell -> String? in
                 let table = ancestry(cell.id).dropFirst().firstNonNil { scope in held[scope]?.values[.columns]?.elements }
                 let header: AccessibilityElement<ElementID>? =

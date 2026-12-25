@@ -181,11 +181,12 @@ extension AXUIElement {
             .role, .subrole, .roleDescription, .identifier, .domIdentifier, .chromeAXNodeId, .title, .description, .attributedDescription, .embeddedImageDescriptionAttribute, .filename, .help,
             .userInputLabels, .url, .position, .size, .activationPoint, .parent, .children, .childrenInNavigationOrderAttribute, .window, .topLevelUIElement, .titleUIElement, .linkedUIElements,
             .sections, .tabs, .value, .containsProtectedContent, .enabled, .focused, .selected, .expanded, .disclosing, .alternateUIVisible, .edited, .required, .invalid, .ariaCurrent, .hasPopup,
-            .popupValue, .editableAncestor, .minValue, .maxValue, .valueIncrement, .valueWraps, .allowedValues, .sortDirection, .document, .modal, .fullScreen, .minimized, .loaded, .loadingProgress,
-            .defaultButton, .cancelButton, .closeButton, .minimizeButton, .zoomButton, .fullScreenButton, .columns, .visibleColumns, .visibleRows, .visibleChildren, .header, .columnIndexRange,
-            .disclosedByRow, .disclosureLevel, .index, .ariaPosInSet, .contentSize, .horizontalScrollBar, .verticalScrollBar, .placeholderValue, .selectedText, .selectedTextRange, .selectedTextRanges,
-            .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber, .menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar,
-            .menuItemPrimaryUIElement, .headingLevelAttribute, .languageAttribute, .visitedAttribute, .blockQuoteLevelAttribute
+            .popupValue, .editableAncestor, .minValue, .maxValue, .valueIncrement, .valueWraps, .valueDescription, .orientation, .allowedValues, .sortDirection, .document, .modal, .fullScreen,
+            .minimized, .loaded, .loadingProgress, .defaultButton, .cancelButton, .closeButton, .minimizeButton, .zoomButton, .fullScreenButton, .columns, .visibleColumns, .visibleRows,
+            .visibleChildren, .header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index, .ariaPosInSet, .contentSize, .horizontalScrollBar, .verticalScrollBar, .placeholderValue,
+            .selectedText, .selectedTextRange, .selectedTextRanges, .textInputMarkedRangeAttribute, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber, .menuItemCmdChar,
+            .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement, .headingLevelAttribute, .languageAttribute, .visitedAttribute,
+            .blockQuoteLevelAttribute
         ]
 
         private static let actionOnlyAttributes: Set<NSAccessibility.Attribute> = [
@@ -225,11 +226,11 @@ extension AXUIElement {
             ([.columns, .visibleColumns, .visibleRows, .visibleChildren, .sortDirection], [.table, .outline, .list, .browser, .grid, .column, .button, .cell, .group, .unknown]),
             ([.header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index], [.table, .outline, .list, .browser, .grid, .column, .row, .cell, .disclosureTriangle, .group, .unknown]),
             (
-                [.placeholderValue, .selectedText, .selectedTextRange, .selectedTextRanges, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber],
+                [.placeholderValue, .selectedText, .selectedTextRange, .selectedTextRanges, .textInputMarkedRangeAttribute, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber],
                 [.textField, .textArea, .comboBox, .dateField, .timeField, .dateTimeAreaRole, .staticText, .webAreaRole, .group, .unknown]
             ),
             (
-                [.minValue, .maxValue, .valueIncrement, .valueWraps],
+                [.minValue, .maxValue, .valueIncrement, .valueWraps, .valueDescription, .orientation],
                 [
                     .slider, .incrementor, .valueIndicator, .levelIndicator, .progressIndicator, .busyIndicator, .relevanceIndicator, .splitter, .scrollBar, .textField, .comboBox, .button, .group,
                     .unknown

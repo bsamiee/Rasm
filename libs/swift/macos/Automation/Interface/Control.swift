@@ -101,6 +101,11 @@ public import WindowServer
         public let length: Int
     }
 
+    public enum Orientation: String, Encodable, Sendable {
+        case horizontal
+        case vertical
+    }
+
     public struct Run<Reference: Hashable & Sendable>: Equatable, Sendable {
         public let range: TextRange
         public let text: String
@@ -129,10 +134,13 @@ public import WindowServer
     public struct Interaction: Encodable, Equatable, Sendable {
         private enum CodingKeys: CodingKey {
             case value
+            case valueDescription
+            case composing
             case enabled
             case focused
             case selected
             case range
+            case orientation
             case opens
             case opensPopup
             case popup
@@ -145,11 +153,14 @@ public import WindowServer
         }
 
         public internal(set) var value: AttributeValue<Int>?
+        public let valueDescription: String?
+        public let composing: TextRange?
         public let enabled: Bool?
         public let focused: Bool?
         public let selected: Evidence?
         public let options: [Option]?
         public let range: Range?
+        public let orientation: Orientation?
         public let opens: Int?
         public let opensPopup: Bool?
         public let popup: Popup?
@@ -369,6 +380,8 @@ extension Container.Kind {
 
 extension Control.Sort { fileprivate static let directions: [NSAccessibility.SortDirectionValue: Control.Sort] = [.ascending: .ascending, .descending: .descending] }
 
+extension Control.Orientation { fileprivate static let stated: [NSAccessibility.OrientationValue: Control.Orientation] = [.horizontal: .horizontal, .vertical: .vertical] }
+
 extension Control.Label.Source { fileprivate static let named: [NSAccessibility.Attribute: Control.Label.Source] = [.value: .value, .roleDescription: .roleDescription] }
 
 extension KeyChord {
@@ -451,6 +464,10 @@ extension AccessibilityElement {
     }
 
     var sort: Control.Sort? { text(.sortDirection).flatMap { direction in Control.Sort.directions[NSAccessibility.SortDirectionValue(rawValue: direction)] } }
+
+    var orientation: Control.Orientation? { text(.orientation).flatMap { stated in Control.Orientation.stated[NSAccessibility.OrientationValue(rawValue: stated)] } }
+
+    var composing: Control.TextRange? { values[.textInputMarkedRangeAttribute]?.range.flatMap { range in range.length > 0 ? Control.TextRange(location: range.location, length: range.length) : nil } }
 
     var shortcut: KeyChord? {
         let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: values[.menuItemCmdModifiers]?.integer ?? 0))
