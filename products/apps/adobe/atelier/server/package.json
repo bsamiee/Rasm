@@ -7,6 +7,11 @@
         "#/*": "./*.ts",
         "#/*.json": "./*.json"
     },
+    "exports": {
+        "./declarations": "./declarations.ts",
+        "./script-runner": "./script-runner.ts",
+        "./package.json": "./package.json"
+    },
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/acrobat": "workspace:*",

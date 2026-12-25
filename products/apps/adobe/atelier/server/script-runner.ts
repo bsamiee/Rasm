@@ -12,7 +12,7 @@ import { SearchError } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Function, Option, Order, Path, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, FileSystem, Function, Option, Order, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { RpcGroup } from 'effect/rpc';
 import { Declarations } from '#/declarations';
 import { products } from '#/products';
@@ -20,7 +20,7 @@ import { products } from '#/products';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SCRIPTS = Record.filterMap(products, ({ script }: AdobeProduct) => Result.fromNullishOr(script, Function.constVoid));
-const EXTENDSCRIPT = new ExtendScript();
+const EXTENDSCRIPT = { engine: new ExtendScript(), language: 'JSLg' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,10 +47,11 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly current:
                 const stated = yield* Option.exists(Record.get(SCRIPTS, application.product), ({ language }) => language !== undefined) || !plugged ? dictionaries.pipe(Cache.get({ href: application.url.href, version: Option.firstSomeOf([application.build, application.version]) }), Effect.asSome) : Effect.succeedNone;
                 const command = Option.flatMap(stated, ({ script }) => script);
                 const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));
-                const languageRoute = Option.flatMap(command, ({ parameters }) =>
-                    Array.findFirst(
-                        parameters.flatMap(({ name, enumerators }) => enumerators.map(({ code: language }) => [name, language] as const)),
-                        ([name, language]) => Array.findFirst(Record.values(SCRIPTS), (script) => script.language === language).pipe(Option.map(({ engine }) => Route.Script({ engine, given: { [name]: { _tag: 'enumerator', name: language } } }))),
+                const languages = Option.toArray(command).flatMap(({ parameters }) => parameters.flatMap(({ name, enumerators }) => enumerators.map((term) => [name, term.code] as const)));
+                const languageRoute = Array.findFirst([...Record.values(SCRIPTS), EXTENDSCRIPT], ({ engine, language }) =>
+                    Option.map(
+                        Array.findFirst(languages, ([, offered]) => offered === language),
+                        ([name, offered]) => Route.Script({ engine, given: { [name]: { _tag: 'enumerator', name: offered } } }),
                     ),
                 );
                 return yield* Effect.fromOption(
@@ -61,8 +62,8 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly current:
                             Route.Script({
                                 engine: Array.findFirst(Record.values(SCRIPTS), (script) => suite.some((held) => held.code === script.suite)).pipe(
                                     Option.orElse(() => Option.filter(Record.get(SCRIPTS, application.product), ({ language }) => language === undefined)),
-                                    Option.match({ onNone: () => EXTENDSCRIPT, onSome: Struct.get('engine') }),
-                                ),
+                                    Option.getOrElse(() => EXTENDSCRIPT),
+                                ).engine,
                                 given: {},
                             }),
                         ),
@@ -72,8 +73,9 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly current:
             }),
             onSome: (peer) => Effect.succeed(Route.Linked({ peer })),
         });
-        const script = yield* (found._tag === 'Script' ? found.engine : UxpScript).compile(code);
-        yield* declarations.check(application, script.program);
+        const engine = found._tag === 'Script' ? found.engine : UxpScript;
+        const script = yield* engine.compile(code);
+        yield* Equal.equals(engine.targets, UxpManifest.engine) ? declarations.check(application, script.program) : Effect.void;
         const evaluate = (peer: EvaluationPeer) => Effect.catchTag(peer.client.evaluate({ code: script.source.text, label: script.label }), 'ObjectModelError', (error) => script.locate(error));
         const exited = Effect.andThen(server.exit(watched.instance), ObjectModelError.unavailable(`linked plugin of ${application.name}`)());
         const awaited = links.changes.pipe(Stream.flattenIterable, Stream.filter(serving), Stream.runHead, Effect.flatMap(Effect.fromOption(ObjectModelError.unavailable(`linked plugin of ${application.name}`))));

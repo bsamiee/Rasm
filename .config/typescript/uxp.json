@@ -21,6 +21,7 @@
         "../../tests/e2e/atelier",
         "../../tests/libs/typescript/adobe/applications",
         "../../tests/libs/typescript/adobe/platform/uxp",
+        "../../tests/products/apps/adobe",
         "../../tests/support/typescript/adobe/contracts",
         "../../tests/support/typescript/adobe/fake-uxp-host.ts"
     ],

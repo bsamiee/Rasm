@@ -56,6 +56,7 @@
         "../../tests/libs/typescript/web/media/sample-picture.ts",
         "../../tests/libs/typescript/web/media/view/model-viewer.test.ts",
         "../../tests/libs/typescript/web/ui/form/field.test.ts",
+        "../../tests/products/apps/adobe",
         "../../tests/products/apps/chrome",
         "../../tests/support/typescript/adobe/contracts",
         "../../tests/support/typescript/adobe/fake-uxp-host.ts",
