@@ -22,7 +22,8 @@ private final class TestMultitouchState: Sendable {
         var started: [UInt64] = []
         var stopped: [UInt64] = []
         var hapticCount = 0
-        var streams: [UInt64: @Sendable (MultitouchFrame) -> Void] = [:]
+        var streams: [UInt64: @Sendable (MultitouchDevice.Frame) -> Void] = [:]
+        var distance: Double?
     }
 
     let state = Mutex(State())
@@ -48,16 +49,23 @@ private final class TestMultitouchState: Sendable {
                     }
                 }
                 return { @Sendable [self] in state.withLock { current in current.stopped.append(deviceID) } }
-            }, actuateHaptic: { [self] _, _ in state.withLock { current in current.hapticCount += 1 } })
+            }, actuateHaptic: { [self] _, _ in state.withLock { current in current.hapticCount += 1 } }, windowDistanceAtCursor: { [self] in state.withLock(\.distance) })
     }
 
-    func deliver(_ frame: MultitouchFrame) { state.withLock { current in current.streams[frame.deviceID] }?(frame) }
+    func deliver(_ frame: MultitouchDevice.Frame, fromTop distance: Double?) {
+        let stream = state.withLock { current in
+            current.distance = distance
+            return current.streams[frame.deviceID]
+        }
+        stream?(frame)
+    }
 }
 
 private struct GestureProbe {
     private let double: TestMultitouchState
     private let events: Broadcast<InputEvent>
     private var received: AsyncStream<InputEvent>.Iterator
+    private var sent: UInt64 = 0
 
     init(_ double: TestMultitouchState, events: Broadcast<InputEvent>) {
         self.double = double
@@ -65,8 +73,9 @@ private struct GestureProbe {
         received = events.stream().makeAsyncIterator()
     }
 
-    mutating func send(_ frame: MultitouchFrame) async -> TrackpadGestureEvent? {
-        double.deliver(frame)
+    mutating func send(_ contacts: [MultitouchContact], at timestamp: Duration, fromTop distance: Double? = nil) async -> TrackpadGestureEvent? {
+        sent += 1
+        double.deliver(MultitouchDevice.Frame(deviceID: 1, contacts: contacts, timestamp: timestamp, number: sent), fromTop: distance)
         events.yield(.hotKeyAvailabilityChanged)
         return await drained().lazy.compactMap { event in event[case: \.trackpadGesture] }.first
     }
@@ -93,17 +102,17 @@ struct MultitouchAndStreamTests {
         var probe = GestureProbe(double, events: events)
         try recognizer.start()
 
-        _ = await probe.send(MultitouchFrame(deviceID: 1, contacts: makeTouches(positions: [(0.40, 0.50), (0.50, 0.50), (0.60, 0.50)], state: .makeTouch), timestamp: .seconds(1.0)))
-        let swipeBegin = await probe.send(MultitouchFrame(deviceID: 1, contacts: Array(makeTouches(positions: [(0.78, 0.50), (0.88, 0.50), (0.98, 0.50)]).reversed()), timestamp: .seconds(1.05)))
-        let swipeEnd = await probe.send(MultitouchFrame(deviceID: 1, contacts: makeTouches(positions: [(0.50, 0.50)], state: .breakTouch), timestamp: .seconds(1.10)))
+        _ = await probe.send(makeTouches(positions: [(0.40, 0.50), (0.50, 0.50), (0.60, 0.50)], state: .makeTouch), at: .seconds(1.0))
+        let swipeBegin = await probe.send(Array(makeTouches(positions: [(0.78, 0.50), (0.88, 0.50), (0.98, 0.50)]).reversed()), at: .seconds(1.05))
+        let swipeEnd = await probe.send(makeTouches(positions: [(0.50, 0.50)], state: .breakTouch), at: .seconds(1.10))
 
         expectNoDifference(swipeBegin?.kind, .swipe(direction: .right, fingerCount: 3))
         expectNoDifference(swipeBegin?.phase, .began)
         expectNoDifference(swipeEnd?.phase, .ended)
         expectNoDifference(double.state.withLock(\.hapticCount), 1)
 
-        _ = await probe.send(MultitouchFrame(deviceID: 1, contacts: makeTouches(positions: [(0.45, 0.50), (0.55, 0.50)]), timestamp: .seconds(2.0)))
-        let pinch = await probe.send(MultitouchFrame(deviceID: 1, contacts: makeTouches(positions: [(0.35, 0.50), (0.65, 0.50)]), timestamp: .seconds(2.05)))
+        _ = await probe.send(makeTouches(positions: [(0.45, 0.50), (0.55, 0.50)]), at: .seconds(2.0))
+        let pinch = await probe.send(makeTouches(positions: [(0.35, 0.50), (0.65, 0.50)]), at: .seconds(2.05))
         let pinched: (scale: Double, fingers: Int)? =
             switch pinch?.kind {
             case .pinch(let scale, let fingers): (scale, fingers)
@@ -140,7 +149,7 @@ struct MultitouchAndStreamTests {
         try recognizer.start()
         var recognized: [TrackpadGestureEvent?] = []
         await frames.enumerated().async.forEach { index, frame in
-            recognized.append(await probe.send(MultitouchFrame(deviceID: 1, contacts: frame.contacts, timestamp: .milliseconds(1_000 + 50 * index), cursorDistanceFromWindowTop: frame.fromTop)))
+            recognized.append(await probe.send(frame.contacts, at: .milliseconds(1_000 + 50 * index), fromTop: frame.fromTop))
         }
         withExtendedLifetime(recognizer) {}
         return recognized

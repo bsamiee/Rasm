@@ -1,3 +1,4 @@
+public import AppKit
 internal import Concurrency
 internal import CoreHID
 internal import IOKit
@@ -9,16 +10,31 @@ internal import Synchronization
 
 @MemberwiseInit(.public) public struct MultitouchDevice: Identifiable, Hashable, Sendable {
     @MemberwiseInit(.public) public struct Frame: Equatable, Sendable {
+        public let deviceID: MultitouchDevice.ID
         public let contacts: [MultitouchContact]
         public let timestamp: Duration
         public let number: UInt64
     }
 
-    @MemberwiseInit(.public) public struct Haptic: Hashable, Codable, Sendable {
-        public var actuationID: Int32 = 1
-        public var flags: UInt32 = 0
-        public var intensity: Float = 1
-        public var duration: Float = 0.01
+    public struct Haptic: Hashable, Codable, Sendable {
+        public static let generic = Self(fallback: .generic)
+        public static let alignment = Self()
+        public static let levelChange = Self(actuationID: 6, fallback: .levelChange)
+
+        public var actuationID: Int32
+        public var flags: UInt32
+        public var intensity: Float
+        public var duration: Float
+        private var pattern: Int?
+
+        public init(actuationID: Int32 = 1, flags: UInt32 = 0, intensity: Float = 1, duration: Float = 0.01, fallback: NSHapticFeedbackManager.FeedbackPattern? = .alignment) {
+            (self.actuationID, self.flags, self.intensity, self.duration, pattern) = (actuationID, flags, intensity, duration, fallback?.rawValue)
+        }
+
+        public var fallback: NSHapticFeedbackManager.FeedbackPattern? {
+            get { pattern.flatMap(NSHapticFeedbackManager.FeedbackPattern.init(rawValue:)) }
+            set { pattern = newValue?.rawValue }
+        }
     }
 
     public final class Subscription: Sendable {
@@ -32,22 +48,22 @@ internal import Synchronization
     }
 
     fileprivate final class Stream: Sendable {
-        private static let subscribers = CallbackRegistry<@Sendable (Frame) -> Void>()
+        private static let subscribers = CallbackRegistry<(deviceID: UInt64, deliver: @Sendable (Frame) -> Void)>()
         private static let callback: @convention(c) (MTDevice, UnsafePointer<MTTouch>?, Int32, Double, UInt64, UnsafeMutableRawPointer?) -> Int32 = { _, touches, count, timestamp, number, context in
-            switch unsafe (Frame(touches: touches, count: count, timestamp: timestamp, number: number), subscribers[context]) {
-            case (let frame?, let deliver?): deliver(frame)
-            case (nil, _), (_, nil): ()
+            switch unsafe subscribers[context] {
+            case let subscriber?: unsafe Frame(of: subscriber.deviceID, touches: touches, count: count, timestamp: timestamp, number: number).map(subscriber.deliver)
+            case nil: ()
             }
             return 0
         }
 
         private let id: UInt64
         private let native: MTDevice
-        private let registration: CallbackRegistry<@Sendable (Frame) -> Void>.Registration
+        private let registration: CallbackRegistry<(deviceID: UInt64, deliver: @Sendable (Frame) -> Void)>.Registration
         private let hasStopped = Mutex(false)
 
         init(of device: MultitouchDevice, _ deliver: @escaping @Sendable (Frame) -> Void) throws(TrackpadError) {
-            (id, native, registration) = try (device.id, device.opened(), Self.subscribers.register(deliver))
+            (id, native, registration) = try (device.id, device.opened(), Self.subscribers.register((device.id, deliver)))
             let isRegistered = unsafe !native.isRunning && native.register(Self.callback, context: registration.context)
             switch isRegistered {
             case true: ()
@@ -157,7 +173,15 @@ internal import Synchronization
 
     // --- [HAPTICS]
 
-    public func actuate(_ haptic: Haptic = Haptic()) throws(TrackpadError) {
+    public func actuate(_ haptic: Haptic = .alignment) throws(TrackpadError) {
+        switch (Result { () throws(TrackpadError) in try perform(haptic) }, haptic.fallback) {
+        case (.success, _): ()
+        case (.failure, let pattern?): Task { @MainActor in NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now) }
+        case (.failure(let failure), nil): throw failure
+        }
+    }
+
+    private func perform(_ haptic: Haptic) throws(TrackpadError) {
         let actuator = try handle(isAvailable: MTActuator.isAvailable()) { id in MTActuator(deviceID: id) }
         try Self.requireSuccess(actuator.open())
         let performed = actuator.actuate(haptic.actuationID, flags: haptic.flags, intensity: haptic.intensity, duration: haptic.duration)
@@ -175,11 +199,11 @@ internal import Synchronization
 }
 
 extension MultitouchDevice.Frame {
-    fileprivate init?(touches: UnsafePointer<MTTouch>?, count: Int32, timestamp: Double, number: UInt64) {
+    fileprivate init?(of deviceID: UInt64, touches: UnsafePointer<MTTouch>?, count: Int32, timestamp: Double, number: UInt64) {
         switch unsafe (count, timestamp, touches) {
-        case (0, 0..<Double(Int64.max), _): self.init(contacts: [], timestamp: .seconds(timestamp), number: number)
+        case (0, 0..<Double(Int64.max), _): self.init(deviceID: deviceID, contacts: [], timestamp: .seconds(timestamp), number: number)
         case (1..., 0..<Double(Int64.max), let touches?):
-            unsafe self.init(contacts: UnsafeBufferPointer(start: touches, count: Int(count)).map(MultitouchContact.init), timestamp: .seconds(timestamp), number: number)
+            unsafe self.init(deviceID: deviceID, contacts: UnsafeBufferPointer(start: touches, count: Int(count)).map(MultitouchContact.init), timestamp: .seconds(timestamp), number: number)
         default: return nil
         }
     }
