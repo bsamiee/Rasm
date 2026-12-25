@@ -1,3 +1,4 @@
+internal import Color
 public import CoreFoundation
 internal import MemberwiseInit
 public import SwiftUI
