@@ -41,7 +41,9 @@ const Sheet = Html.component({ name: 'Shipment', props: Schema.Struct({ language
                         ShipmentForm(region, {
                             value: h.props.isFilled ? { recipient: 'Ada', weight: 12, insured: true, speed: 'fast', days: ['Monday'], parcels: [{ code: 'A' }], delivery: { type: 'pickup' } } : { insured: false, days: [], parcels: [{ code: 'A' }, { code: 'B' }] },
                             onSubmit: ({ recipient, weight, departure, insured, speed, days, parcels, delivery, token, photo }) =>
-                                Message.Submitted({ text: [recipient, weight, departure && DateTime.formatIso(departure), insured, speed, days.join('+'), parcels.map(({ code }) => code).join('+'), delivery.type, token && Redacted.value(token), photo && `${photo.name} ${photo.size}`].filter((part) => part !== undefined).join(' ') }),
+                                Message.Submitted({
+                                    text: [recipient, weight, departure && DateTime.formatIso(departure), insured, speed, days.join('+'), parcels.map(({ code }) => code).join('+'), delivery.type, token && Redacted.value(token), photo && `${photo.name} ${photo.size}`].filter((part) => part !== undefined).join(' '),
+                                }),
                         }),
                         region.output.attr('aria-label', 'Submitted').children(submitted),
                     ),
