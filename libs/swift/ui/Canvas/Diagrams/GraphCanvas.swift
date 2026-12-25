@@ -101,6 +101,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
     @State private var keyboardPendingPortID: PortID?
     @State private var refusal: (point: CGPoint, reason: GraphConnectionRejection)?
     @State private var undoTarget = NSObject()
+    @State private var alignment = NSAlignmentFeedbackFilter()
     @FocusState private var canvasFocused: Bool
 
     private let policy: GraphConnectionPolicy<PortKind>
@@ -329,7 +330,8 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
             let selected = model.selection.contains(spec.id) ? model.selection : [spec.id]
             let members = started.map { Set($0.origins.keys) } ?? selected
             let rawOrigin = grip.anchor(for: sample.location).applying(viewport.viewportToWorld)
-            let snapped = model.alignmentSnap(moving: spec.id, with: members, proposedOrigin: rawOrigin, in: viewport, tolerance: graphStyle.node.alignmentTolerance)
+            let nearest = model.alignmentSnap(moving: spec.id, with: members, proposedOrigin: rawOrigin, in: viewport, tolerance: graphStyle.node.alignmentTolerance)
+            let snapped = settles(nearest, from: started?.origins[spec.id] ?? spec.frame.origin, orAt: rawOrigin, in: viewport) ? nearest : CanvasAlignmentSnapResult(origin: rawOrigin)
             let offset = CGVector(dx: snapped.origin.x - spec.frame.minX, dy: snapped.origin.y - spec.frame.minY)
             draggingNode = DraggingNode(id: spec.id, grip: grip, origins: model.origins(of: members, movedBy: offset), guides: snapped.guides)
         case (.ended, _):
@@ -343,6 +345,22 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
             }
         case (.cancelled, _), (.pending, _): draggingNode = nil
         default: ()
+        }
+    }
+
+    private func settles(_ snapped: CanvasAlignmentSnapResult, from previous: CGPoint, orAt free: CGPoint, in viewport: CanvasViewport) -> Bool {
+        switch NSApplication.shared.currentEvent {
+        case let event? where NSAlignmentFeedbackFilter.inputEventMask.contains(NSEvent.EventTypeMask(type: event.type)):
+            alignment.update(with: event)
+            let transform = viewport.worldToViewport
+            let token =
+                snapped.guides.isEmpty
+                ? nil
+                : alignment.alignmentFeedbackTokenForMovement(
+                    in: nil, previousPoint: previous.applying(transform), alignedPoint: snapped.origin.applying(transform), defaultPoint: free.applying(transform))
+            token.map { felt in alignment.performFeedback([felt], performanceTime: .drawCompleted) } ?? ()
+            return token != nil
+        case _: return true
         }
     }
 
