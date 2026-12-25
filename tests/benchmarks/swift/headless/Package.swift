@@ -9,7 +9,7 @@ let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPa
 
 let suites: [(name: String, products: [String], resources: [Resource], exclude: [String])] = [
     ("AppearanceBenchmarks", ["Color"], [], []), ("ConcurrencyRPCBenchmarks", ["Concurrency", "JSONRPC"], [], []),
-    ("DataBenchmarks", ["Containers", "Encoding", "Search"], [.copy("Fixtures/session.jsonl")], ["Fixtures/record-session.sh"]), ("InterfaceBenchmarks", ["Interface"], [], []),
+    ("DataBenchmarks", ["Containers", "Encoding", "Search"], [.copy("Fixtures/session.jsonl")], ["Fixtures/record-session.sh"]), ("InterfaceBenchmarks", ["Canvas", "Interface"], [], []),
     ("WindowLayoutBenchmarks", ["Desktop"], [], [])
 ]
 

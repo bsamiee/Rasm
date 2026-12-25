@@ -1,5 +1,6 @@
 internal import AppKit
 internal import BenchmarkSupport
+internal import Canvas
 internal import Interface
 internal import SwiftUI
 
@@ -59,11 +60,26 @@ private struct Lookup: Sendable {
     var nearestByScan: [CGFloat] { points.map { point in items.map { item in distance(point, item.bounds) }.min() ?? .nan } }
 }
 
+private func chain(_ count: Int) -> GraphModel<Int, Int, Int, Int> {
+    let columns = Int(Double(count).squareRoot().rounded(.up))
+    let nodes = (0..<count).map { (index: Int) -> GraphNodeSpec<Int, Int, Int> in
+        let (row, column) = index.quotientAndRemainder(dividingBy: columns)
+        let frame = CGRect(x: 200 * column, y: 120 * row, width: 120, height: 60)
+        return GraphNodeSpec(
+            id: index, frame: frame, ports: [GraphPort(id: 2 * index, edge: .leading, kind: 0, direction: .input), GraphPort(id: 2 * index + 1, edge: .trailing, kind: 0, direction: .output)])
+    }
+    let edges = (1..<count).map { (index: Int) -> GraphEdgeSpec<Int, Int, Int> in
+        GraphEdgeSpec(id: index, sourceNodeID: index - 1, sourcePortID: 2 * index - 1, targetNodeID: index, targetPortID: 2 * index)
+    }
+    return GraphModel(nodes: nodes, edges: edges)
+}
+
 // --- [VIEWS] ---------------------------------------------------------------------------
 
 @MainActor private final class Observed {
     var height: CGFloat = 0
     var lit: Set<Int> = []
+    var origins: [Int: CGPoint] = [:]
 }
 
 private struct Tags: View {
@@ -92,6 +108,27 @@ private struct Commands: View {
     private func label(_ command: Command, _ isHighlighted: Bool) -> Text {
         observed.lit.formUnion(isHighlighted ? [command.id] : [])
         return Text(verbatim: "Command \(command.id)")
+    }
+}
+
+private struct Graph: View {
+    let observed: Observed
+    let model: GraphModel<Int, Int, Int, Int>
+    let resting: CanvasViewport
+    var panned: CGSize = .zero
+
+    var body: some View {
+        GraphCanvas(
+            model: .constant(model), viewport: .constant(resting.translated(by: panned)), makeEdgeID: { source, _ in source }, nodeLabel: { node in Text(verbatim: "Node \(node.id)") },
+            nodeContent: card)
+    }
+
+    private func card(_ node: GraphNodeSpec<Int, Int, Int>, _: GraphNodeState, _: Bool) -> some View {
+        Color.clear.onGeometryChange(for: CGPoint.self) { geometry in
+            geometry.frame(in: .global).origin
+        } action: { origin in
+            observed.origins[node.id] = origin
+        }
     }
 }
 
@@ -161,6 +198,16 @@ extension Window<Tags> {
     }
 }
 
+extension Window<Graph> {
+    func origins(of node: Int, at pans: [CGSize]) -> [CGPoint] {
+        pans.map { panned in
+            content.observed.origins = [:]
+            content.panned = panned
+            return content.observed.origins[node] ?? .zero
+        }
+    }
+}
+
 extension Window<Commands> {
     func lit(at rows: [Int]) -> [Int] {
         rows.flatMap { row in
@@ -194,6 +241,16 @@ let benchmarks: @Sendable () -> Void = {
     } check: { _, lit in
         lit == [1, 2]
     }.register()
+    [16, 1_024].forEach { nodes in
+        BenchmarkCase("pan-graph", "chained", nodes, "nodes", moves: [.instructions, .timed]) { nodes in
+            let resting = CanvasViewport(viewportSize: CGSize(width: 1_000, height: 700)) ?? CanvasViewport()
+            return await MainActor.run { Window(Graph(observed: Observed(), model: chain(nodes), resting: resting), width: 1_000, height: 700) }
+        } run: { window in
+            await MainActor.run { window.origins(of: 0, at: [CGSize(width: 40, height: 24), .zero]) }
+        } check: { _, origins in
+            origins.count == 2 && origins[0].x - origins[1].x == 40 && origins[0].y - origins[1].y == 24
+        }.register()
+    }
     [100_000, 10_000_000].forEach { bytes in
         BenchmarkCase("type-character", "middle", bytes, "bytes", moves: [.counted, .timed]) { bytes in
             try await MainActor.run { try Editing(source(bytes)) }

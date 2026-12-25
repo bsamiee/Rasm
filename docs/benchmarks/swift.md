@@ -87,6 +87,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Data` `insert-past-capacity`: `BoundedCache.insert` searches every entry for the one used longest ago (`instructions`)
 - `Interface` `find-nearest`: `SpatialIndex.nearest` visits every leaf in place of the closer branch (`instructions`)
 - `Interface` `flow-tags`: `FlowLayout` measures each tag again for every line (`instructions`)
+- `Interface` `pan-graph`: `GraphCanvas` routes edges again or evaluates nodes out of sight for each step of its viewport (`instructions`)
 - `Interface` `step-list`: `ListBox` flattens and filters every row for each step of its highlight, or evaluates rows out of sight (`instructions`)
 - `Interface` `type-character`: `CodeEditor` copies or scans the whole text for each key (`alloc_bytes`)
 - `WindowLayout` `fill-free-space`: `largestEmptyRect` searches linearly in place of `partitioningIndex` (`instructions`)
