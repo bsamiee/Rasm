@@ -20,6 +20,7 @@ module ShadingLayout {
     header "sampling.h"
     header "scatter.h"
     header "stars.h"
+    header "surface_properties.h"
     header "varying.h"
 
     // --- [EXPORTS] ---------------------------------------------------------------------

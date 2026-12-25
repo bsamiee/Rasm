@@ -236,7 +236,7 @@ struct Concrete {
         const float edge_variance = (tie + seam).variance();
         const float unresolved = solid_share * (variance + micro + retains * retains * lining.w) + edge_variance;
         const float paste_response = 0.26F * matrix.x + 0.17F * paste.x - 0.12F * contact_tone + 0.08F * pigment_share;
-        const float paste_roughness = metal::saturate(field.finish.roughness * (1.0F - 0.30F * lapped) + 0.13F * fracture + 0.08F * wash + paste_response);
+        const float paste_roughness = metal::saturate(field.finish.surface.roughness * (1.0F - 0.30F * lapped) + 0.13F * fracture + 0.08F * wash + paste_response);
         const float mineral_roughness = metal::saturate(record.aggregate_roughness + 0.14F * fracture + 0.075F * wash);
         const float cavity_roughness = metal::min(1.0F, 0.73F + 0.19F * fracture);
         const float tie_roughness = metal::mix(0.78F, 0.61F, metal::saturate(record.tie_fill));
@@ -246,7 +246,7 @@ struct Concrete {
         const float roughness = variance_roughness(metal::dot(phases, shares) + solid_share * stone.coverage.y * roughness_variance(grit) + unresolved);
         const float facing_slope = safe_div(53.0F * metal::abs(record.board_relief), record.board_width) + safe_div(metal::abs(record.saw_depth), record.saw_spacing);
         const float imprint = (1.0F - lapped) * retains * solid_share * binder * lining.z * (1.0F - metal::exp2(-8.0F * metal::max(0.0F, facing_slope)));
-        return field.built(unpremultiply(color), height, roughness, float4(stain, shares.zw, joint_area), axial_moment(fiber), imprint);
+        return field.built(unpremultiply(color), height, roughness).marked(float4(stain, shares.zw, joint_area)).oriented(axial_moment(fiber), imprint);
     }
 };
 

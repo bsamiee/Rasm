@@ -232,21 +232,16 @@ Tags:
     - Name: shader_finish_studio
       SwiftName: FinishStudioRecord
       Fields:
-          - { Name: coat_rotation, SwiftName: coatRotation }
+          - { Name: exterior_ior, SwiftName: exteriorIOR }
+          - { Name: roughness_from_slope, SwiftName: roughnessFromSlope }
           - { Name: sample_offset, SwiftName: sampleOffset }
           - { Name: sample_seed, SwiftName: sampleSeed }
-          - { Name: roughness_from_slope, SwiftName: roughnessFromSlope }
+          - { Name: white_luminance, SwiftName: whiteLuminance }
     - Name: shader_surface_finish
       SwiftName: SurfaceFinishRecord
       Fields:
-          - { Name: clear_coat, SwiftName: clearCoat }
-          - { Name: coat_roughness, SwiftName: coatRoughness }
-          - { Name: diffuse_roughness, SwiftName: diffuseRoughness }
-          - { Name: coat_ior, SwiftName: coatIOR }
-          - { Name: coat_darkening, SwiftName: coatDarkening }
-          - { Name: dielectric_f0, SwiftName: dielectricF0 }
-          - { Name: relief_strength, SwiftName: reliefStrength }
           - { Name: projected_scale, SwiftName: projectedScale }
+          - { Name: relief_strength, SwiftName: reliefStrength }
     - { Name: shader_paper_fold, SwiftName: PaperFoldRecord }
     - { Name: shader_paper, SwiftName: PaperRecord }
     - Name: shader_timber

@@ -28,18 +28,18 @@ using metal::smoothstep;
 using metal::sqrt;
 using metal::vec;
 
-namespace opaque {
+namespace lobes {
 
-constexpr constant bool EnableTranslucency = false;
-constexpr constant bool EnableThinWall = false;
-constexpr constant bool EnableDispersion = false;
+constexpr constant bool EnableTranslucency = true;
+constexpr constant bool EnableThinWall = true;
+constexpr constant bool EnableDispersion = true;
 constexpr constant bool EnableMetallic = true;
 constexpr constant bool EnableThinFilm = true;
 constexpr constant bool EnableSheenAndCoat = true;
 
 }
 
-#define OPENPBR_GET_SPECIALIZATION_CONSTANT(name) opaque::name
+#define OPENPBR_GET_SPECIALIZATION_CONSTANT(name) lobes::name
 #include <openpbr.h>
 #undef OPENPBR_GET_SPECIALIZATION_CONSTANT
 

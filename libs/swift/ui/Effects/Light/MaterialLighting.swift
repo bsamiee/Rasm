@@ -67,6 +67,48 @@ public struct MaterialLighting: Equatable, Sendable {
         }
     }
 
+    public struct Interior: Equatable, Sendable {
+        public var transmission: Float
+        public var transmissionColor: Color
+        public var transmissionDepth: Float
+        public var scattering: Color
+        public var scatteringAnisotropy: Float
+        public var abbeNumber: Float?
+        public var subsurface: Float
+        public var subsurfaceColor: Color
+        public var subsurfaceRadius: SIMD3<Float>
+        public var subsurfaceAnisotropy: Float
+        public var thickness: Float
+        public var isThinWalled: Bool
+        public var emission: Color
+        public var luminance: Float
+
+        public init(
+            transmission: Float = 0, transmissionColor: Color = .white, transmissionDepth: Float = 0, scattering: Color = .black, scatteringAnisotropy: Float = 0, abbeNumber: Float? = nil,
+            subsurface: Float = 0, subsurfaceColor: Color = .white, subsurfaceRadius: SIMD3<Float> = SIMD3(0.001, 0.0005, 0.00025), subsurfaceAnisotropy: Float = 0, thickness: Float = 0.01,
+            isThinWalled: Bool = false, emission: Color = .white, luminance: Float = 0
+        ) {
+            self.transmission = transmission
+            self.transmissionColor = transmissionColor
+            self.transmissionDepth = transmissionDepth
+            self.scattering = scattering
+            self.scatteringAnisotropy = scatteringAnisotropy
+            self.abbeNumber = abbeNumber
+            self.subsurface = subsurface
+            self.subsurfaceColor = subsurfaceColor
+            self.subsurfaceRadius = subsurfaceRadius
+            self.subsurfaceAnisotropy = subsurfaceAnisotropy
+            self.thickness = thickness
+            self.isThinWalled = isThinWalled
+            self.emission = emission
+            self.luminance = luminance
+        }
+    }
+
+    public var interior: Interior
+    public var backdrop: Color
+    public var backdropIntensity: Float
+    public var whiteLuminance: Float
     public var diffuseRoughness: Float
     public var roughness: Float
     public var metalness: Float?
@@ -102,8 +144,12 @@ public struct MaterialLighting: Equatable, Sendable {
         horizon: Color = Color(.sRGBLinear, red: 0.56, green: 0.42, blue: 0.30), strip: Color = Color(.sRGBLinear, white: 0.85), roughnessFromSlope: Float = 1, refractiveIndex: Float = 1.5,
         diffuseRoughness: Float = 0, coatRefractiveIndex: Float = 1.5, coatDarkening: Float = 1, viewDirection: SIMD3<Float> = SIMD3(0, 0, 1), samples: UInt32 = 8, sampleOffset: UInt32 = 0,
         sampleSeed: UInt32 = 0, specularTint: Color = .white, coatTint: Color = .white, coatAnisotropy: Float = 0, coatRotation: Angle = .zero, sheenTint: Color = .white, sheenRoughness: Float = 0.5,
-        exteriorRefractiveIndex: Float = 1
+        exteriorRefractiveIndex: Float = 1, interior: Interior = .init(), backdrop: Color = .white, backdropIntensity: Float = 0, whiteLuminance: Float = 203
     ) {
+        self.interior = interior
+        self.backdrop = backdrop
+        self.backdropIntensity = backdropIntensity
+        self.whiteLuminance = whiteLuminance
         self.diffuseRoughness = diffuseRoughness
         self.coatRefractiveIndex = coatRefractiveIndex
         self.coatDarkening = coatDarkening
@@ -138,16 +184,11 @@ public struct MaterialLighting: Equatable, Sendable {
         let length = simd_length(viewDirection)
         let view = length.isFinite && length > 0 ? viewDirection / length : SIMD3<Float>(0, 0, 1)
         let emitters = lights.map { $0.record(in: context) }.filter { SIMD3($0.direction.x, $0.direction.y, $0.direction.z) != .zero && $0.color != .zero }
-        func tint(_ color: Color, _ parameter: Float) -> SIMD4<Float> {
-            let value = context.resolveLinearSRGB(color)
-            let reflectance = simd_mix(SIMD3<Float>(repeating: 1), SIMD3(value.x, value.y, value.z), SIMD3(repeating: value.w))
-            return SIMD4(simd_clamp(reflectance, .zero, SIMD3(repeating: 1)), parameter)
-        }
         let studio = FinishStudioRecord(
-            sky: context.resolveLinearSRGB(sky), horizon: context.resolveLinearSRGB(horizon), strip: context.resolveLinearSRGB(strip), view: SIMD4(view, 0),
-            specular: tint(specularTint, max(exteriorRefractiveIndex, 1)), coat: tint(coatTint, min(max(coatAnisotropy, 0), 1)), fuzz: tint(sheenTint, min(max(sheenRoughness, 0), 1)),
-            coatRotation: SIMD2(Float(cos(coatRotation.radians)), Float(sin(coatRotation.radians))), sampleOffset: sampleOffset, sampleSeed: sampleSeed, environment: max(environment, 0),
-            roughnessFromSlope: max(roughnessFromSlope, 0), lights: UInt32(emitters.count), samples: max(samples, 1))
+            sky: context.resolveLinearSRGB(sky), horizon: context.resolveLinearSRGB(horizon), strip: context.resolveLinearSRGB(strip),
+            backdrop: Self.tint(backdrop, max(backdropIntensity, 0), in: context), view: SIMD4(view, 0), exteriorIOR: max(exteriorRefractiveIndex, 1), environment: max(environment, 0),
+            roughnessFromSlope: max(roughnessFromSlope, 0), lights: UInt32(emitters.count), samples: max(samples, 1), sampleOffset: sampleOffset, sampleSeed: sampleSeed,
+            whiteLuminance: max(whiteLuminance, 1))
         return Data(elements: [studio]) + Data(elements: emitters)
     }
 
@@ -155,14 +196,30 @@ public struct MaterialLighting: Equatable, Sendable {
         layers: (film: Film?, coat: Float, metalness: Float), origin: SIMD3<Float>, scale: Float, opacity: Float, seed: UInt32, reliefStrength: Float, projectedScale: Float, projection: SIMD4<Float>,
         context: EffectContext
     ) -> SurfaceFinishRecord {
-        let index = Double(refractiveIndex.isFinite ? max(refractiveIndex, 1) : 1.5)
-        let reflectance = (index - 1) / (index + 1)
+        let unit: (Float) -> Float = { min(max($0, 0), 1) }
+        let film = layers.film ?? film
+        let index = layers.film?.substrateIndex ?? refractiveIndex
+        let radius = pointwiseMax(interior.subsurfaceRadius, .zero)
+        let surface = SurfaceProperties(
+            base: SIMD4(repeating: 1), specular: Self.tint(specularTint, 1, in: context), transmission: Self.tint(interior.transmissionColor, unit(interior.transmission), in: context),
+            scattering: Self.tint(interior.scattering, min(max(interior.scatteringAnisotropy, -1), 1), in: context),
+            subsurface: Self.tint(interior.subsurfaceColor, unit(interior.subsurface), in: context), subsurfaceRadius: SIMD4(radius, min(max(interior.subsurfaceAnisotropy, -1), 1)),
+            coat: Self.tint(coatTint, unit(clearCoat ?? layers.coat), in: context), fuzz: Self.tint(sheenTint, unit(sheen), in: context),
+            emission: Self.tint(interior.emission, max(interior.luminance, 0), in: context), metalness: unit(metalness ?? layers.metalness), diffuseRoughness: unit(diffuseRoughness),
+            roughness: unit(roughness), anisotropy: min(max(anisotropy, -1), 1), ior: index.isFinite ? max(index, 1) : 1.5, dispersion: interior.abbeNumber.map { 1 / max($0, 1) } ?? 0,
+            transmissionDepth: max(interior.transmissionDepth, 0), thickness: max(interior.thickness, 0), coatRoughness: unit(coatRoughness), coatIOR: max(coatRefractiveIndex, 1),
+            coatAnisotropy: unit(coatAnisotropy), coatDarkening: unit(coatDarkening), coatRotation: SIMD2(Float(cos(coatRotation.radians)), Float(sin(coatRotation.radians))),
+            fuzzRoughness: unit(sheenRoughness), filmWeight: unit(film?.strength ?? 0), filmThickness: max(film?.thicknessMicrometers ?? 0, 0), filmIOR: max(film?.refractiveIndex ?? 1, 1),
+            opacity: unit(opacity), thinWalled: interior.isThinWalled ? 1 : 0)
         return SurfaceFinishRecord(
-            film: (layers.film ?? film)?.record() ?? FinishFilmRecord(thickness: 0, refractiveIndex: 1, substrateIndex: 1, strength: 0), origin: SIMD4(origin, 0),
-            scale: scale.isFinite && scale > 0 ? scale : 0.000001, opacity: min(max(opacity, 0), 1), roughness: min(max(roughness, 0), 1), metalness: min(max(metalness ?? layers.metalness, 0), 1),
-            anisotropy: min(max(anisotropy, -1), 1), clearCoat: min(max(clearCoat ?? layers.coat, 0), 1), coatRoughness: min(max(coatRoughness, 0), 1), sheen: min(max(sheen, 0), 1),
-            diffuseRoughness: min(max(diffuseRoughness, 0), 1), coatIOR: max(coatRefractiveIndex, 1), coatDarkening: min(max(coatDarkening, 0), 1), seed: seed, time: Float(context.time),
-            dielectricF0: Float(reflectance * reflectance), reliefStrength: reliefStrength.isFinite ? max(reliefStrength, 0) : 1,
-            projectedScale: projectedScale.isFinite && projectedScale > 0 ? projectedScale : 1, projection: projection)
+            surface: surface, origin: SIMD4(origin, 0), projection: projection, scale: scale.isFinite && scale > 0 ? scale : 0.000001,
+            projectedScale: projectedScale.isFinite && projectedScale > 0 ? projectedScale : 1, reliefStrength: reliefStrength.isFinite ? max(reliefStrength, 0) : 1, time: Float(context.time),
+            seed: seed, reserved: (0, 0, 0))
+    }
+
+    private static func tint(_ color: Color, _ weight: Float, in context: EffectContext) -> SIMD4<Float> {
+        let value = context.resolveLinearSRGB(color)
+        let reflectance = simd_mix(SIMD3<Float>(repeating: 1), SIMD3(value.x, value.y, value.z), SIMD3(repeating: value.w))
+        return SIMD4(simd_clamp(reflectance, .zero, SIMD3(repeating: 1)), weight)
     }
 }

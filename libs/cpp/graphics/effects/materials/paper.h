@@ -62,9 +62,11 @@ struct Paper {
         const float2 power = formation[1].xy * formation[1].z + fiber_power * fibers[1].z + tooth_power * tooth[1].z + laid_power * laid.variance;
         const float2 texture = formation[1].xy + fiber_power + tooth_power + 0.5F * laid_power;
         const float2 direction = safe_div(folded[2].xy + float2(texture.y - texture.x, 0.0F), float2(folded[2].z + texture.x + texture.y));
-        const float roughness = variance_roughness(field.finish.roughness * (1.0F - 0.17F * pressed + 0.08F * tooth_relief.z), folded[2].z + power.x + power.y);
-        return field.built(
-            record.tint * float4(float3(shade), 1.0F), lift * relief.z, roughness, float4(fiber.z, tooth_relief.z, laid.height, folded[0].z), direction, 1.0F, 0.0F, float3(lift * relief.xy, 0.0F));
+        const float roughness = variance_roughness(field.finish.surface.roughness * (1.0F - 0.17F * pressed + 0.08F * tooth_relief.z), folded[2].z + power.x + power.y);
+        return field.built(record.tint * float4(float3(shade), 1.0F), lift * relief.z, roughness)
+            .marked(float4(fiber.z, tooth_relief.z, laid.height, folded[0].z))
+            .oriented(direction)
+            .sloped(float3(lift * relief.xy, 0.0F));
     }
 };
 

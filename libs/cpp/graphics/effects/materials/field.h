@@ -8,33 +8,63 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Surface_coat {
-    float3 transmittance = float3(1.0F);
-    float weight;
-    float roughness;
-    float height;
-    float thickness = 0.0F;
-};
-
 struct Surface_material {
-    float4 color;
+    metal_surface_properties surface;
     float4 features;
-    float height;
-    float2 orientation;
-    float roughness;
-    float metalness;
-    float sheen;
-    float anisotropy_weight;
-    Surface_coat coat;
     float3 height_gradient;
+    float2 heights;
+    float2 orientation;
+    float coverage;
+    float coat_thickness;
+    uint element;
 
-    auto coated(const float coverage, const float layer_roughness, const float layer_height, const float4 transmission) const -> Surface_material {
+    auto color() const -> float4 { return float4(surface.base.rgb, coverage); }
+
+    auto marked(const float4 fields) const -> Surface_material {
         auto result = *this;
-        result.coat = {transmission.rgb, coat.weight * metal::saturate(coverage), metal::saturate(layer_roughness), layer_height, transmission.a};
+        result.features = fields;
         return result;
     }
 
-    auto heights() const -> float2 { return float2(height, coat.height); }
+    auto identified(const uint identity) const -> Surface_material {
+        auto result = *this;
+        result.element = identity;
+        return result;
+    }
+
+    auto sloped(const float3 gradient) const -> Surface_material {
+        auto result = *this;
+        result.height_gradient = gradient;
+        return result;
+    }
+
+    auto oriented(const float2 moment, const float strength = 1.0F) const -> Surface_material {
+        auto result = *this;
+        result.orientation = moment;
+        result.surface.anisotropy *= strength;
+        return result;
+    }
+
+    auto conducting(const float share) const -> Surface_material {
+        auto result = *this;
+        result.surface.metalness = metal::mix(surface.metalness, 1.0F, share);
+        return result;
+    }
+
+    auto alloyed(const float metalness) const -> Surface_material {
+        auto result = *this;
+        result.surface.metalness = metalness;
+        return result;
+    }
+
+    auto coated(const float share, const float roughness, const float height, const float4 transmission) const -> Surface_material {
+        auto result = *this;
+        result.surface.coat = surface.coat * float4(transmission.rgb, metal::saturate(share));
+        result.surface.coat_roughness = metal::saturate(roughness);
+        result.heights.y = height;
+        result.coat_thickness = transmission.a;
+        return result;
+    }
 };
 
 struct Material_field {
@@ -49,17 +79,19 @@ struct Material_field {
 
     auto drawn(const float2 cell, const uint stream) const -> float4 { return white(cell, branch(finish.seed, stream)); }
 
-    auto built(const float4 color,
-        const float height,
-        const float roughness,
-        const float4 features = float4(0.0F),
-        const float2 orientation = float2(1.0F, 0.0F),
-        const float anisotropy_weight = 1.0F,
-        const float conductor_coverage = 0.0F,
-        const float3 height_gradient = float3(0.0F)) const -> Surface_material {
-        const float metalness = metal::mix(finish.metalness, 1.0F, conductor_coverage);
-        const Surface_coat coat{float3(1.0F), finish.clear_coat, finish.coat_roughness, height};
-        return {color, features, height, orientation, metal::saturate(roughness), metalness, finish.sheen, anisotropy_weight, coat, height_gradient};
+    auto untinted() const -> Material_field {
+        auto result = *this;
+        result.finish.surface.base.rgb = 1.0F;
+        result.finish.surface.subsurface.rgb = 1.0F;
+        return result;
+    }
+
+    auto built(const float4 color, const float height, const float roughness) const -> Surface_material {
+        auto surface = finish.surface;
+        surface.base.rgb *= color.rgb;
+        surface.subsurface.rgb *= color.rgb;
+        surface.roughness = metal::saturate(roughness);
+        return {surface, float4(0.0F), float3(0.0F), float2(height), float2(1.0F, 0.0F), color.a, 0.0F, 0U};
     }
 };
 
@@ -124,7 +156,7 @@ struct Lit {
     shader_lit record;
 
     auto operator()(const Material_field field, const Surface_location, const float4 source) const -> Surface_material {
-        return field.built(record.sourced != 0U ? float4(source.rgb, 1.0F) : record.base, record.relief * rec709_luma(source.rgb), field.finish.roughness);
+        return field.built(record.sourced != 0U ? float4(source.rgb, 1.0F) : record.base, record.relief * rec709_luma(source.rgb), field.finish.surface.roughness);
     }
 };
 
@@ -132,9 +164,9 @@ struct Thin_film {
     shader_thin_film record;
 
     auto operator()(const Material_field field, const Surface_location, const float4 source) const -> Surface_material {
-        const auto film = field.finish.film;
-        const float thickness = metal::max(0.0F, film.thickness + record.variation * rec709_luma(source.rgb));
-        return field.built(record.sourced != 0U ? float4(source.rgb, 1.0F) : record.base, 0.0F, field.finish.roughness, float4(thickness, film.refractive_index, film.substrate_index, film.strength));
+        auto result = field.built(record.sourced != 0U ? float4(source.rgb, 1.0F) : record.base, 0.0F, field.finish.surface.roughness);
+        result.surface.film_thickness = metal::max(0.0F, result.surface.film_thickness + record.variation * rec709_luma(source.rgb));
+        return result.marked(float4(result.surface.film_thickness, result.surface.film_ior, result.surface.ior, result.surface.film_weight));
     }
 };
 

@@ -67,11 +67,12 @@ struct Metal_flake {
         const float2 orientation = safe_div(axial, float2(metal::max(variance, metal::length(axial))));
         const float exposure = safe_div(particle.a, associated.a);
         const float mixed_variance = 0.5F * exposure * metal::max(second_moment - exposure * mean_square, 0.0F);
-        const float roughness = phase_roughness(field.finish.roughness, record.flake_roughness, exposure, mixed_variance);
-        auto surface = field.built(
-            unpremultiply(associated), record.embed_depth * coverage + relief, roughness, float4(coverage, relief, tint, 0.5F * coverage * variance), orientation, 1.0F, 0.0F, float3(slope, 0.0F));
-        surface.metalness = exposure;
-        return surface;
+        const float roughness = phase_roughness(field.finish.surface.roughness, record.flake_roughness, exposure, mixed_variance);
+        return field.built(unpremultiply(associated), record.embed_depth * coverage + relief, roughness)
+            .marked(float4(coverage, relief, tint, 0.5F * coverage * variance))
+            .oriented(orientation)
+            .sloped(float3(slope, 0.0F))
+            .alloyed(exposure);
     }
 };
 

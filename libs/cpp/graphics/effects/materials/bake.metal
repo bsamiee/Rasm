@@ -14,6 +14,16 @@ template <typename Pattern>
     metal::texture2d<float, metal::access::read> source [[texture(6)]],
     metal::texture2d<float, metal::access::write> coating [[texture(7)]],
     metal::texture2d<float, metal::access::write> coat_transmission [[texture(8)]],
+    metal::texture2d<float, metal::access::write> specular [[texture(9)]],
+    metal::texture2d<float, metal::access::write> refraction [[texture(10)]],
+    metal::texture2d<float, metal::access::write> transmission [[texture(11)]],
+    metal::texture2d<float, metal::access::write> scattering [[texture(12)]],
+    metal::texture2d<float, metal::access::write> subsurface [[texture(13)]],
+    metal::texture2d<float, metal::access::write> subsurface_radius [[texture(14)]],
+    metal::texture2d<float, metal::access::write> fuzz [[texture(15)]],
+    metal::texture2d<float, metal::access::write> film [[texture(16)]],
+    metal::texture2d<float, metal::access::write> emission [[texture(17)]],
+    metal::texture2d<uint, metal::access::write> element [[texture(18)]],
     const device Pattern& pattern [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const bool projected = !metal::is_null_texture(positions);
@@ -22,19 +32,30 @@ template <typename Pattern>
     const auto place = projected ? traced(positions, charts, pixel, finish) : material_plane(finish.origin.xyz, finish.scale, pixel);
     const bool covered = place.coverage > 0.0F;
     const float4 under = covered && !metal::is_null_texture(source) ? source.read(pixel) : place.source;
-    const auto surface = covered ? pattern(field, place.at, under) : Surface_material{};
-    const float2 heights = field.meters_per_unit * surface.heights();
-    const float2 orientation = projected && metal::any(surface.orientation != 0.0F) ? material_orientation(pattern, surface.orientation, surface_chart(place.at)) : surface.orientation;
-    const float opacity = surface.color.a * finish.opacity * material_source_coverage(pattern, under);
-    base.write(float4(surface.color.rgb, opacity), pixel);
+    const auto material = covered ? pattern(field, place.at, under) : Surface_material{};
+    const auto surface = material.surface;
+    const float2 heights = field.meters_per_unit * material.heights;
+    const float2 orientation = projected && metal::any(material.orientation != 0.0F) ? material_orientation(pattern, material.orientation, surface_chart(place.at)) : material.orientation;
+    base.write(float4(surface.base.rgb * surface.base.a, material.coverage * surface.opacity * material_source_coverage(pattern, under)), pixel);
     properties.write(float4(heights.x, surface.roughness, surface.metalness, place.coverage), pixel);
-    direction.write(float4(orientation * float2(1.0F, -1.0F), surface.anisotropy_weight * finish.anisotropy, surface.sheen), pixel);
-    features.write(surface.features, pixel);
-    const metal::array<metal::texture2d<float, metal::access::write>, 2> outputs{coating, coat_transmission};
-    const metal::array<float4, outputs.size()> optics{
-        float4(surface.coat.weight, surface.coat.roughness, heights.y, finish.dielectric_f0), float4(surface.coat.transmittance, field.meters_per_unit * surface.coat.thickness)
+    direction.write(float4(orientation * float2(1.0F, -1.0F), surface.anisotropy, surface.diffuse_roughness), pixel);
+    features.write(material.features, pixel);
+    const metal::array<metal::texture2d<float, metal::access::write>, 11> lobes{coating, coat_transmission, specular, refraction, transmission, scattering, subsurface, subsurface_radius, fuzz, film, emission};
+    const metal::array<float4, lobes.size()> values{
+        float4(surface.coat.a, surface.coat_roughness, heights.y, surface.coat_ior),
+        float4(surface.coat.rgb, field.meters_per_unit * material.coat_thickness),
+        surface.specular,
+        float4(surface.ior, surface.dispersion, surface.transmission_depth, surface.thickness),
+        surface.transmission,
+        surface.scattering,
+        surface.subsurface,
+        surface.subsurface_radius,
+        surface.fuzz,
+        float4(surface.film_thickness, surface.film_ior, surface.film_weight, surface.fuzz_roughness),
+        surface.emission
     };
-    each(uint(metal::is_null_texture(coating)), uint(outputs.size()) - uint(metal::is_null_texture(coat_transmission)), 1U, [&](const uint index) { outputs[index].write(optics[index], pixel); });
+    each(0U, uint(lobes.size()), 1U, [&](const uint index) { return metal::is_null_texture(lobes[index]) ? void() : lobes[index].write(values[index], pixel); });
+    metal::is_null_texture(element) ? void() : element.write(uint4(material.element), pixel);
 }
 
 #define INSTANTIATE_BAKE(name, pattern) INSTANTIATE_KERNEL("bake_" name, bake, pattern)

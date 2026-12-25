@@ -248,7 +248,7 @@ extension MaterialEffect.Pattern {
                     finish: finish, ground: color(ground), cloud: color(cloud), vein: color(vein), slab: positive(slab), veinScale: max(scale, least), sharpness: max(sharpness, 1),
                     bookmatched: mirrored ? 1 : 0, cutAngles: cutAngles, veinAngles: veinAngles, cutSpacing: cutSpacing, veinWidth: max(veinWidth ?? (scale * 0.085), 0), veinBend: veinBend,
                     veinRelief: veinRelief ?? (scale * -0.0015), mineralScale: max(mineralScale, least), mineralContrast: max(0, mineralContrast), mineralRelief: mineralRelief,
-                    veinRoughness: unit(veinRoughness ?? (finish.roughness + 0.08)))
+                    veinRoughness: unit(veinRoughness ?? (finish.surface.roughness + 0.08)))
             }
         case .concrete(
             let panel, let holes, let tie, let board, let relief, let joint, let pitch, let density, let angle, let strength, let base, let stain, let recess, let poreRadii, let aggregateRadii,
@@ -261,7 +261,7 @@ extension MaterialEffect.Pattern {
                     finish: finish, base: color(base), stain: color(stain), recess: color(recess), panel: positive(panel), ties: SIMD2<Float>(holes), tieRadius: max(tie, 0), boardWidth: board,
                     boardRelief: relief, jointWidth: joint, porePitch: pitch, poreDensity: density, stainAngle: angle, stainStrength: strength, poreSizes: poreRadii.map(limits) ?? .zero,
                     aggregateSizes: aggregateRadii.map(limits) ?? SIMD2(0.19, 0.43) * aggregate, poreDepth: max(poreDepth ?? (0.08 * pitch), 0), aggregatePitch: aggregate,
-                    aggregateRelief: aggregateRelief ?? (0.045 * aggregate), aggregateExposure: unit(aggregateExposure), aggregateRoughness: unit(aggregateRoughness ?? finish.roughness),
+                    aggregateRelief: aggregateRelief ?? (0.045 * aggregate), aggregateExposure: unit(aggregateExposure), aggregateRoughness: unit(aggregateRoughness ?? finish.surface.roughness),
                     jointDepth: jointDepth ?? (0.7 * joint), tieDepth: max(tieDepth ?? (0.35 * tie), 0), boardAngle: boardAngle, stainScale: stainScale ?? 0, removalDepth: removalDepth,
                     aggregateCover: aggregateCover, pasteRelief: pasteRelief, wash: wash, fracture: unit(fracture), poreAspect: unit(poreAspect), poreClustering: unit(poreClustering),
                     aggregateLight: aggregateLight.map(color) ?? .zero, aggregateDark: aggregateDark.map(color) ?? .zero, pasteScale: pasteScale, matrixScale: matrixScale, boardLength: boardLength,
@@ -322,7 +322,7 @@ extension MaterialEffect.Pattern {
                     finish: finish, glaze: color(glaze), absorption: color(absorption), mortar: color(mortar), tile: positive(tile), joint: max(edge, 0), depth: max(depth, 0),
                     crackleScale: max(scale, least), crackleWidth: max(width, 0), pooling: max(pool, 0), crackle: unit(crackle), glazeThickness: max(glazeThickness ?? (0.1 * depth), 0),
                     poolReach: max(poolReach ?? depth, 0), crackleDepth: max(crackleDepth ?? width, 0), mortarRoughness: unit(mortarRoughness), spall: max(0, spall),
-                    arris: max(arris ?? (0.2 * edge), 0), bodyRoughness: unit(bodyRoughness ?? finish.roughness), glazeRoughness: unit(glazeRoughness ?? finish.coatRoughness),
+                    arris: max(arris ?? (0.2 * edge), 0), bodyRoughness: unit(bodyRoughness ?? finish.surface.roughness), glazeRoughness: unit(glazeRoughness ?? finish.surface.coatRoughness),
                     body: color(body ?? glaze))
             }
         case .terrazzo(let size, let density, let relief, let binder, let chips, let grading, let angularity, let chipRoughness, let wear):
@@ -332,7 +332,7 @@ extension MaterialEffect.Pattern {
             } record: { finish, color, _ in
                 TerrazzoRecord(
                     finish: finish, binder: color(binder), smallestChip: max(size.lowerBound, least), largestChip: max(size.upperBound, least), density: unit(density), chipRelief: relief,
-                    chips: UInt32(palette.count), grading: grading, angularity: unit(angularity), chipRoughness: unit(chipRoughness ?? (0.8 * finish.roughness)), wear: unit(wear))
+                    chips: UInt32(palette.count), grading: grading, angularity: unit(angularity), chipRoughness: unit(chipRoughness ?? (0.8 * finish.surface.roughness)), wear: unit(wear))
             }
         case .machined(let direction, let center, let angle, let groove, let depth, let tint, let jitter, let jitterScale, let crossFrequencies):
             let function: MaterialFunction =

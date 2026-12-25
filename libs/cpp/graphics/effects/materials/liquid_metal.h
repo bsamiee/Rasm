@@ -71,14 +71,10 @@ struct Liquid_metal {
         const float coverage = features.x;
         const float2 slope = safe_div(relief.yz, float2(coverage));
         const float variance = metal::max(safe_div(relief.w, coverage) - metal::length_squared(slope), 0.0F);
-        return field.built(float4(record.tint.rgb, record.tint.a * coverage),
-            relief.x,
-            variance_roughness(field.finish.roughness, 0.5F * variance),
-            float4(solid ? coverage : source.a, features.y, safe_div(features.zw, float2(coverage))),
-            float2(1.0F, 0.0F),
-            1.0F,
-            1.0F,
-            float3(relief.yz, 0.0F));
+        return field.built(float4(record.tint.rgb, record.tint.a * coverage), relief.x, variance_roughness(field.finish.surface.roughness, 0.5F * variance))
+            .marked(float4(solid ? coverage : source.a, features.y, safe_div(features.zw, float2(coverage))))
+            .conducting(1.0F)
+            .sloped(float3(relief.yz, 0.0F));
     }
 };
 

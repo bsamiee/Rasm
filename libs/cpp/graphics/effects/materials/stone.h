@@ -151,9 +151,9 @@ struct Stone {
         const float crystal_spread = (7.0F / 36.0F) * crystal_mean.w / (boundary * boundary);
         const float variance = record.vein_relief * record.vein_relief * (lithic * lithic * major.variance + minor.variance)
                                + trans * micro_slope * micro_slope * metal::mix(crystal_spread, mineral.z, visible * visible);
-        const float roughness = phase_roughness(field.finish.roughness, record.vein_roughness, veins + 0.25F * contact, variance);
+        const float roughness = phase_roughness(field.finish.surface.roughness, record.vein_roughness, veins + 0.25F * contact, variance);
         const float height = trans * visible * record.mineral_relief * mineral.y + record.vein_relief * relief;
-        return field.built(unpremultiply(pigment), height, roughness, float4(veins, cloud, major.coverage, minor.coverage), lithic * major.direction + minor.direction);
+        return field.built(unpremultiply(pigment), height, roughness).marked(float4(veins, cloud, major.coverage, minor.coverage)).oriented(lithic * major.direction + minor.direction);
     }
 
     auto operator()(const Material_field field, const Surface_location at, const float4) const -> Surface_material {
@@ -164,9 +164,10 @@ struct Stone {
         const float local = footprint.center.x - cut;
         const bool paired = record.bookmatched != 0U;
         const bool crossed = (paired || record.cut_spacing != 0.0F) && (local < reach || local + reach > 1.0F);
+        const auto raw = field.untinted();
         const auto stock = [&](const Surface_location site, const float index) {
-            const auto material = section(field, site, at, index);
-            return metal::float3x4(premultiply(material.color), material.features, float4(material.height, roughness_variance(material.roughness), material.orientation));
+            const auto material = section(raw, site, at, index);
+            return metal::float3x4(premultiply(material.color()), material.features, float4(material.heights.x, roughness_variance(material.surface.roughness), material.orientation));
         };
         const auto sampled = [&] {
             const float first = metal::floor(local - reach);
@@ -198,7 +199,7 @@ struct Stone {
         };
         const auto filtered = [&] {
             const auto moments = crossfade(detail_weight(0.5F * reach), sampled, averaged);
-            return field.built(unpremultiply(moments[0]), moments[2].x, variance_roughness(moments[2].y), moments[1], moments[2].zw);
+            return field.built(unpremultiply(moments[0]), moments[2].x, variance_roughness(moments[2].y)).marked(moments[1]).oriented(moments[2].zw);
         };
         return crossed ? filtered() : section(field, at, at, cut);
     }
@@ -213,7 +214,7 @@ struct Terrazzo {
         const float density = metal::saturate(record.density);
         const float largest = 0.5F * record.largest_chip;
         const bool populated = density > 0.0F && largest > 0.0F && record.chips > 0U;
-        return populated ? section(field, at, largest, density) : field.built(record.binder, 0.0F, field.finish.roughness, float4(0.0F, 0.0F, 0.0F, 1.0F), float2(0.0F));
+        return populated ? section(field, at, largest, density) : field.built(record.binder, 0.0F, field.finish.surface.roughness).marked(float4(0.0F, 0.0F, 0.0F, 1.0F)).oriented(float2(0.0F));
     }
 
     auto section(const Material_field field, const Surface_location at, const float largest, const float density) const -> Surface_material {
@@ -244,8 +245,8 @@ struct Terrazzo {
         const float coverage = metal::saturate(chips.coverage.x + chips.coverage.y);
         const float4 pigment = chips.pigment + premultiply(record.binder, 1.0F - coverage);
         const float variance = 0.5F * chips.variance();
-        const float roughness = phase_roughness(field.finish.roughness, record.chip_roughness, coverage, variance);
-        return field.built(unpremultiply(pigment), chips.height, roughness, float4(coverage, chips.coverage.xy, 1.0F - coverage), float2(0.0F));
+        const float roughness = phase_roughness(field.finish.surface.roughness, record.chip_roughness, coverage, variance);
+        return field.built(unpremultiply(pigment), chips.height, roughness).marked(float4(coverage, chips.coverage.xy, 1.0F - coverage)).oriented(float2(0.0F));
     }
 };
 

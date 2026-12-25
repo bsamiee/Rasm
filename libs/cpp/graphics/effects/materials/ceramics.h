@@ -224,7 +224,7 @@ struct Ceramic {
         const float4 exposed = premultiply(record.body) * float4(float3(face[2].y), metal::fdim(areas.x, areas.y)) + premultiply(record.mortar, mortar);
         const float rough = phase_roughness(record.body_roughness, record.mortar_roughness, mortar, face[1].w);
         const float border = shape.border((metal::fract(tiles.center) - 0.5F) * record.tile);
-        const auto body = field.built(unpremultiply(glazed + exposed), face[1].x, rough, float4(face[0].xyz, border));
+        const auto body = field.built(unpremultiply(glazed + exposed), face[1].x, rough).marked(float4(face[0].xyz, border)).identified(hashed(lattice_split(metal::floor(tiles.center)).cell, field.finish.seed).x);
         const float glaze = variance_roughness(safe_div(face[1].z, areas.y, roughness_variance(record.glaze_roughness)));
         const auto coated = body.coated(areas.y, glaze, face[1].y, safe_div(face[3], float4(areas.y), float4(1.0F, 1.0F, 1.0F, 0.0F)));
         return {coated, glazed, exposed};

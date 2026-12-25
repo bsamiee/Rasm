@@ -137,7 +137,7 @@ struct Masonry {
             const float height = coverage * (face - chip.y - joint(grains));
             const float marking = 1.0F + 0.20F * grit.x - 0.095F * contact + 0.12F * thrown * drag;
             const float4 pigment = (premultiply(record.light, coverage - tint) + premultiply(record.dark, tint)) * float4(float3(marking), 1.0F);
-            const float rough = record.finish.roughness + 0.1F * (0.5F - firing) + 0.12F * grit.w;
+            const float rough = record.finish.surface.roughness + 0.1F * (0.5F - firing) + 0.12F * grit.w;
             const float2 phases = metal::saturate(float2(rough - 0.09F * contact, rough + 0.16F));
             const float2 drag_slope = safe_div(float2(tooling), scale);
             const float pore_slope = safe_div(grit_relief, grain_pitch);
@@ -245,14 +245,13 @@ struct Masonry {
         const float spread = laid[2].x + mortar * (roughness_variance(mortar_rough) + 2.0F * grit.z * grain_slope * grain_slope);
         const float4 color = unpremultiply(laid[1] + premultiply(record.mortar, mortar) * float4(float3(1.0F + 0.3F * grit.x), 1.0F));
         const float height = face.w + mortar * grit.y * sand * grain_slope;
-        return field.built(color,
-            height,
-            variance_roughness(spread),
-            float4(face.x,
+        return field.built(color, height, variance_roughness(spread))
+            .marked(float4(face.x,
                 record.arris + record.spall * safe_div(face.z, face.x),
                 safe_div(face.y, face.x, 0.5F),
-                detail_weight(0.25F * span.y / record.module.y) * detail_weight(0.25F * span.x / center.minimum_run)),
-            laid[2].yz);
+                detail_weight(0.25F * span.y / record.module.y) * detail_weight(0.25F * span.x / center.minimum_run)))
+            .oriented(laid[2].yz)
+            .identified(hashed(lattice_split(center.id).cell, field.finish.seed).x);
     }
 };
 

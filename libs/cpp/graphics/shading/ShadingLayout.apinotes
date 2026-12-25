@@ -97,6 +97,22 @@ Tags:
           - { Name: substrate_ior, SwiftName: substrateIOR }
           - { Name: film_strength, SwiftName: filmStrength }
     - { Name: metal_occlusion_parameters, SwiftName: OcclusionParameters }
+    - Name: metal_surface_properties
+      SwiftName: SurfaceProperties
+      Fields:
+          - { Name: subsurface_radius, SwiftName: subsurfaceRadius }
+          - { Name: diffuse_roughness, SwiftName: diffuseRoughness }
+          - { Name: transmission_depth, SwiftName: transmissionDepth }
+          - { Name: coat_roughness, SwiftName: coatRoughness }
+          - { Name: coat_ior, SwiftName: coatIOR }
+          - { Name: coat_anisotropy, SwiftName: coatAnisotropy }
+          - { Name: coat_darkening, SwiftName: coatDarkening }
+          - { Name: coat_rotation, SwiftName: coatRotation }
+          - { Name: fuzz_roughness, SwiftName: fuzzRoughness }
+          - { Name: film_weight, SwiftName: filmWeight }
+          - { Name: film_thickness, SwiftName: filmThickness }
+          - { Name: film_ior, SwiftName: filmIOR }
+          - { Name: thin_walled, SwiftName: thinWalled }
 
     # --- [FIELDS]
 

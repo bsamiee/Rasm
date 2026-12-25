@@ -56,7 +56,7 @@ struct Timber {
         const float shade = metal::max(0.0F, 1.0F + 0.07F * fiber.x + 0.18F * tone + 0.08F * rays - 0.46F * lumen);
         const float depth = 0.095F * record.pore_depth;
         const float height = record.ring_spacing * ((0.012F + 0.027F * age) * (latewood - record.latewood_fraction) + record.tissue_relief * fiber.x + 0.014F * rays - depth * pores.y);
-        const float2 intrinsic = metal::saturate(field.finish.roughness * (float2(1.04F, 0.89F) + 0.13F * age + 0.23F * lumen - 0.08F * rays));
+        const float2 intrinsic = metal::saturate(field.finish.surface.roughness * (float2(1.04F, 0.89F) + 0.13F * age + 0.23F * lumen - 0.08F * rays));
         const float2 phases = roughness_variance(intrinsic);
         const float slope = depth / (vessel_sizes().z * vessel_sizes().y);
         const float variance = metal::mix(phases.x, phases.y, latewood) + 2.0F * slope * slope * pores.z * projection + fiber.y;
@@ -203,9 +203,9 @@ struct Timber {
         const float4 details = sample[1];
         const float4 response = sample[2];
         const float seam = metal::saturate(1.0F - response.w);
-        const float roughness = variance_roughness(response.z + seam * roughness_variance(metal::mix(field.finish.roughness, 1.0F, 0.3F)));
+        const float roughness = variance_roughness(response.z + seam * roughness_variance(metal::mix(field.finish.surface.roughness, 1.0F, 0.3F)));
         const float4 color = unpremultiply(sample[0] + premultiply(record.patina, seam));
-        return field.built(color, details.w - record.joint * seam, roughness, float4(details.xyz, seam), response.xy);
+        return field.built(color, details.w - record.joint * seam, roughness).marked(float4(details.xyz, seam)).oriented(response.xy).identified(hashed(lattice_split(cell).cell, field.finish.seed).x);
     }
 };
 

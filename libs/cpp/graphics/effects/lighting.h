@@ -8,12 +8,6 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto dielectric_index(const float f0) -> float {
-    const float reflectance = metal::clamp(f0, 0.0F, metal::nextafter(1.0F, 0.0F));
-    const float numerator = 1.0F + metal::sqrt(reflectance);
-    return numerator * numerator / (1.0F - reflectance);
-}
-
 static inline auto mean_transmittance(const float depth, const float span) -> float { return metal::exp(-depth) * safe_div(optical_coverage(span), span, 1.0F); }
 
 static inline auto coat_transmittance(const float3 extinction, const float2 thickness) -> float3 {

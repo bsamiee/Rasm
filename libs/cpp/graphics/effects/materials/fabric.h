@@ -170,20 +170,16 @@ struct Fabric {
         const metal::float2x2 slope(float2(across.x + spin_across.x * spin_slope.x, longitudinal.x + spin_long.x * spin_slope.x) + slub_slope.x * warp.xy * slub_frequency * record.threads,
             float2(longitudinal.y + spin_long.y * spin_slope.y, across.y + spin_across.y * spin_slope.y) + slub_slope.y * weft.xy * slub_frequency.yx * record.threads);
         const float2 variance = max_slope * max_slope * (square - mean * mean) + 0.5F * (spin_long * spin_long + spin_across * spin_across) * (1.0F - response * response);
-        const float2 intrinsic = field.finish.roughness * (1.0F + 0.15F * fiber);
+        const float2 intrinsic = field.finish.surface.roughness * (1.0F + 0.15F * fiber);
         const float2 fitted = roughness_variance(intrinsic) + variance;
         const float4 warp_color = premultiply(record.warp * float4(float3(dye.x), 1.0F), areas.x);
         const float4 weft_color = premultiply(record.weft * float4(float3(dye.y), 1.0F), areas.y);
         const float height = metal::dot(areas, amplitude * section);
         const float spread = weights.x * weights.y * metal::length_squared(slope[0] - slope[1]);
-        const auto surface = field.built(unpremultiply(warp_color + weft_color),
-            height,
-            variance_roughness(metal::dot(weights, fitted) + spread),
-            float4(share, areas, metal::dot(weights, grain)),
-            directions * weights,
-            float(visible.x + visible.y > 0.0F),
-            0.0F,
-            float3(slope * areas, 0.0F));
+        const auto surface = field.built(unpremultiply(warp_color + weft_color), height, variance_roughness(metal::dot(weights, fitted) + spread))
+                                 .marked(float4(share, areas, metal::dot(weights, grain)))
+                                 .oriented(directions * weights, float(visible.x + visible.y > 0.0F))
+                                 .sloped(float3(slope * areas, 0.0F));
         return {surface, areas, dye, variance_roughness(fitted), directions, slope};
     }
 

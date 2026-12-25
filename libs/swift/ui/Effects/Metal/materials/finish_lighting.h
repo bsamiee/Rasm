@@ -63,27 +63,26 @@ static inline auto pattern_color(
     const auto axes = surface_chart(at);
     const float4 binder_color = pattern.record.binder;
     const auto binder = [&] {
-        auto sample = field.material().built(binder_color, 0.0F, field.finish.roughness);
-        sample.metalness = 0.0F;
+        const auto sample = field.material().built(binder_color, 0.0F, field.finish.surface.roughness).alloyed(0.0F);
         return finish_color(sample, {relief.frame, relief.frame[2], relief.coat}, field, chart_moment(sample.orientation, axes));
     };
     const auto flake = [&] {
         const float roughness = variance_roughness(pattern.record.flake_roughness, safe_div(surface.features.w, coverage));
-        const auto sample = field.material().built(particle, surface.height, roughness, surface.features, surface.orientation, surface.anisotropy_weight, 1.0F);
+        const auto sample = field.material().built(particle, surface.heights.x, roughness).marked(surface.features).oriented(surface.orientation).conducting(1.0F);
         return finish_color(sample, relief, field, chart_moment(sample.orientation, axes));
     };
     return mixture_color(float2((1.0F - coverage) * binder_color.a, coverage * particle.a), binder, flake);
 }
 
 static inline auto pattern_color(const Ceramic, const Ceramic::Layers layers, const Surface_relief relief, const Illuminated_field field, const Surface_location, const Surface_location) -> float3 {
-    const float applied = metal::saturate(field.finish.clear_coat);
+    const float applied = metal::saturate(field.finish.surface.coat.a);
     const float4 glaze = applied * layers.glazed;
     const float4 exposed = layers.exposed + (1.0F - applied) * layers.glazed;
     const auto shade = [&](const float4 pigment, const float covered) {
-        auto surface = layers.surface;
-        surface.color = unpremultiply(pigment);
-        surface.coat.weight = covered;
-        return finish_color(surface, relief, field, float2(0.0F));
+        auto material = layers.surface;
+        material.surface.base.rgb = unpremultiply(pigment).rgb;
+        material.surface.coat.a = covered;
+        return finish_color(material, relief, field, float2(0.0F));
     };
     return mixture_color(float2(exposed.a, glaze.a), [&] { return shade(exposed, 0.0F); }, [&] { return shade(glaze, 1.0F); });
 }
@@ -96,7 +95,7 @@ static inline auto pattern_color(
         return [&, yarn] {
             const float2 rise = field.finish.relief_strength * at.differential(float3(yarns.slope[yarn], 0.0F));
             const auto shape = surface_relief(geometry, relief.frame, metal::float2x2(rise, rise));
-            const auto sample = field.material().built(tints[yarn] * float4(float3(yarns.dye[yarn]), 1.0F), yarns.surface.height, yarns.roughness[yarn]);
+            const auto sample = field.material().built(tints[yarn] * float4(float3(yarns.dye[yarn]), 1.0F), yarns.surface.heights.x, yarns.roughness[yarn]);
             return finish_color(sample, shape, field, chart_moment(yarns.orientation[yarn], axes));
         };
     };
@@ -105,5 +104,5 @@ static inline auto pattern_color(
 
 static inline auto pattern_color(const Thin_film pattern, const Surface_material surface, const Surface_relief, const Illuminated_field, const Surface_location, const Surface_location) -> float3 {
     const auto [thickness, refractive_index, substrate_index, strength] = surface.features;
-    return film_color(surface.color.rgb, pattern.record.cosine, {thickness, refractive_index, substrate_index, strength});
+    return film_color(surface.surface.base.rgb, pattern.record.cosine, {thickness, refractive_index, substrate_index, strength});
 }

@@ -7,6 +7,7 @@
 struct Illuminated_field {
     shader_surface_finish finish;
     const device uchar* payload;
+    float3 underlay = float3(0.0F);
 
     auto studio() const -> const device shader_finish_studio& { return *reinterpret_cast<const device shader_finish_studio*>(payload); }
 

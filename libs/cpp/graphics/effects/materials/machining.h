@@ -70,14 +70,10 @@ struct Machined {
         constexpr float passes = crossed ? 2.0F : 1.0F;
         const float depth = 0.5F * record.groove_depth / passes;
         const float variance = metal::max(relief.w - metal::length_squared(relief.yz), 0.0F) * depth * depth;
-        return field.built(record.tint,
-            depth * relief.x,
-            variance_roughness(field.finish.roughness, 0.5F * variance),
-            float4(0.5F * relief.x / passes, radius, metal::length(orientation), grain.w / passes),
-            orientation,
-            1.0F,
-            0.0F,
-            float3(depth * relief.yz, 0.0F));
+        return field.built(record.tint, depth * relief.x, variance_roughness(field.finish.surface.roughness, 0.5F * variance))
+            .marked(float4(0.5F * relief.x / passes, radius, metal::length(orientation), grain.w / passes))
+            .oriented(orientation)
+            .sloped(float3(depth * relief.yz, 0.0F));
     }
 };
 
