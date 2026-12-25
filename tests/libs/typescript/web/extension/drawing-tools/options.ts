@@ -1,5 +1,7 @@
+import { ExtensionAction } from '@rasm/web-extension/action';
 import { layerKeyValueStore } from '@rasm/web-extension/layer-key-value-store';
 import { localize } from '@rasm/web-extension/localize';
+import { openMenu } from '@rasm/web-extension/open-menu';
 import { openPort } from '@rasm/web-extension/open-port';
 import { openStorage } from '@rasm/web-extension/open-storage';
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
@@ -41,5 +43,23 @@ const showDialogs = (html: string, order: readonly string[]) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const modules = { Array, Effect, KeyValueStore, Logger, Message, Option, Queue, Schema, Stream, findTab, layerKeyValueStore, localize, openPort, openStorage, showDialogs, drawShare, injectOverlay: async (url: string) => browser.scripting.executeScript({ target: { tabId: await findTab(url) }, files: [path] }) };
+const modules = { Array, Effect,
+    ExtensionAction,
+    openMenu,
+    KeyValueStore,
+    Logger,
+    Message,
+    Option,
+    Queue,
+    Schema,
+    Stream,
+    findTab,
+    layerKeyValueStore,
+    localize,
+    openPort,
+    openStorage,
+    showDialogs,
+    drawShare,
+    injectOverlay: async (url: string) => browser.scripting.executeScript({ target: { tabId: await findTab(url) }, files: [path] }),
+};
 Object.assign(globalThis, { modules: { ...modules, ExtensionOverlay } });

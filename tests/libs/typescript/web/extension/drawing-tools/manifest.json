@@ -6,6 +6,7 @@
     "message_serialization": "structured_clone",
     "background": { "service_worker": "service-worker.js", "type": "module" },
     "options_page": "options.html",
-    "permissions": ["scripting", "storage", "tabs"],
+    "action": {},
+    "permissions": ["contextMenus", "scripting", "sidePanel", "storage", "tabs"],
     "host_permissions": ["https://drawings.test/*"]
 }

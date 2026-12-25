@@ -23,6 +23,11 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - `ExtensionOverlay` sets `--page-zoom` and incognito `data-incognito` on its popover, which its base stylesheet reads for `zoom` and `color-scheme`
 - `forwardPageZoom` in the service worker sends each zoom change to that overlay, which holds Chrome's own size under page zoom
 - `localize` sets `lang` and `dir` from the extension's UI language, fills `data-message` elements, and writes `data-message-<attribute>` attributes
+- `ExtensionAction` shows a badge, colors, title and icon for one tab or every tab, and says whether a press opens a popup, a side panel or nothing
+- A badge's count stops at `limit`, 999 unless stated, as Chrome shows about four characters, and a count of 0 shows no badge
+- `ExtensionAction.openPopup` opens a page as the popup of a tab without a press, until that tab loads another page
+- `ExtensionAction.isPinned` follows whether the icon sits on the toolbar
+- `openMenu` replaces the extension's menu, runs the `pick` of the row a person chose, and moves rows past the six Chrome shows for an icon under one more
 - `listen` runs an effect per Chrome event until its scope closes, starting inside the event so a user gesture still holds
 - `openPort` decodes and encodes the messages of a port, and `openStorage` the items of a storage area by the fields of a schema
 - `layerKeyValueStore` serves a storage area as Effect's `KeyValueStore`

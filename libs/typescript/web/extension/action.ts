@@ -1,0 +1,53 @@
+import { Data, Effect, Match, Predicate, Queue, Stream, UndefinedOr } from 'effect';
+import { ExtensionError } from '#/errors';
+import { listen } from '#/listen';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+class ExtensionAction extends Data.Class<{
+    readonly badge?: string | { readonly count: number; readonly limit?: number };
+    readonly colors?: { readonly background: string; readonly text: string };
+    readonly title?: string;
+    readonly icon?: { readonly path: Record<string, string> } | { readonly imageData: Record<number, ImageData> };
+    readonly opens?: Data.TaggedEnum<{ readonly Click: object; readonly Popup: { readonly path: string }; readonly SidePanel: { readonly path: string } }>;
+    readonly enabled?: boolean;
+}> {
+    static readonly isPinned = Stream.callback<boolean, ExtensionError>((queue) => {
+        const read = ExtensionError.call('toolbar settings', () => browser.action.getUserSettings(), { _tag: 'Unreadable' }).pipe(Effect.flatMap(({ isOnToolbar }) => Queue.offer(queue, isOnToolbar)));
+        return Effect.andThen(
+            listen(browser.action.onUserSettingsChanged, () => read),
+            read,
+        );
+    }).pipe(Stream.changes);
+    static readonly openPopup = (path: string, { id, windowId }: Pick<chrome.tabs.Tab, 'id' | 'windowId'>) =>
+        ExtensionError.call('popup', () => browser.action.setPopup({ ...(id !== undefined && { tabId: id }), popup: path }).then(() => browser.action.openPopup({ windowId })));
+
+    show(tabId?: number) {
+        const { action } = browser;
+        const at = tabId === undefined ? {} : { tabId };
+        const openPopup = (popup: string) => {
+            const panel = 'sidePanel' in browser ? browser.sidePanel : undefined;
+            return Promise.all([action.setPopup({ ...at, popup }), tabId === undefined ? panel?.setPanelBehavior({ openPanelOnActionClick: false }) : panel?.setOptions({ tabId, enabled: false })]);
+        };
+        return ExtensionError.call('toolbar action', () =>
+            Promise.all([
+                UndefinedOr.map(this.badge, (badge) => action.setBadgeText({ ...at, text: Predicate.isString(badge) ? badge : countText(badge) })),
+                UndefinedOr.map(this.colors, ({ background, text }) => Promise.all([action.setBadgeBackgroundColor({ ...at, color: background }), action.setBadgeTextColor({ ...at, color: text })])),
+                UndefinedOr.map(this.title, (title) => action.setTitle({ ...at, title })),
+                UndefinedOr.map(this.icon, (icon) => action.setIcon({ ...at, ...icon })),
+                UndefinedOr.map(this.enabled, (enabled) => action[enabled ? 'enable' : 'disable'](tabId)),
+                UndefinedOr.map(this.opens, (opens) =>
+                    Match.valueTags(opens, { Click: () => openPopup(''), Popup: ({ path }) => openPopup(path), SidePanel: ({ path }) => Promise.all([browser.sidePanel.setOptions({ ...at, path, enabled: true }), browser.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })]) }),
+                ),
+            ]),
+        ).pipe(Effect.asVoid);
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const countText = ({ count, limit = 999 }: Exclude<ExtensionAction['badge'], string | undefined>): string => (count === 0 ? '' : `${Math.min(count, limit).toLocaleString(browser.i18n.getUILanguage())}${count > limit ? '+' : ''}`);
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { ExtensionAction };

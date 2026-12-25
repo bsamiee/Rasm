@@ -13,6 +13,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./action": "./action.ts",
         "./client": {
             "types": "./client.d.ts"
         },
@@ -23,6 +24,7 @@
         "./listen": "./listen.ts",
         "./localize": "./localize.ts",
         "./manifest": "./manifest.ts",
+        "./open-menu": "./open-menu.ts",
         "./open-port": "./open-port.ts",
         "./open-storage": "./open-storage.ts",
         "./overlay": "./overlay.ts",
