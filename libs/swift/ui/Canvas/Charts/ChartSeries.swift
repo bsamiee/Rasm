@@ -315,7 +315,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
     }
 
     func accessibilityProjection(
-        positionTitle: LocalizedStringResource, valueTitle: LocalizedStringResource, locale: Locale, valueGuides: [Double], layoutDirection: LayoutDirection, isContinuous: Bool
+        positionTitle: LocalizedStringResource, valueTitle: LocalizedStringResource, locale: Locale, calendar: Calendar, valueGuides: [Double], layoutDirection: LayoutDirection, isContinuous: Bool
     ) -> ChartAccessibilityProjection {
         let posName = positionTitle.resolved(in: locale)
         let valName = valueTitle.resolved(in: locale)
@@ -325,15 +325,14 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         return ChartAccessibilityProjection(title: posName, yAxisTitle: valName, yRange: lower...upper, locale: locale, layoutDirection: layoutDirection) {
             let positions = navigationPositions
             let xAxis: ChartAccessibilityProjection.XAxis
-            let projected: [(position: Position.PrimitivePlottable, x: ChartAccessibilityProjection.XValue, label: String)]
+            let projected: [(position: Position.PrimitivePlottable, x: ChartAccessibilityProjection.XValue)]
+            let dateStyle = Date.FormatStyle(date: .abbreviated, time: .standard, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
             switch (categories.isEmpty, positions.first, positions.last) {
             case (true, let start?, let end?) where Self.distance(from: start, to: end)?.isFinite == true:
                 let length = Self.distance(from: start, to: end) ?? 0
                 let format: @Sendable (Double) -> String
                 switch start {
-                case let date as Date:
-                    let style = Date.FormatStyle(date: .abbreviated, time: .standard, locale: locale)
-                    format = { offset in date.addingTimeInterval(offset).formatted(style) }
+                case let date as Date: format = { offset in date.addingTimeInterval(offset).formatted(dateStyle) }
                 default:
                     let origin: Double =
                         switch start {
@@ -344,16 +343,25 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
                     format = { offset in (origin + offset).formatted(.number.locale(locale)) }
                 }
                 xAxis = .numeric(title: posName, range: 0...max(0, length), format: format)
-                projected = positions.compactMap { position in Self.distance(from: start, to: position).map { (position, .numeric($0), String(describing: position)) } }
+                projected = positions.compactMap { position in Self.distance(from: start, to: position).map { distance in (position, .numeric(distance)) } }
             default:
-                let labeled = positions.map { ($0, String(describing: $0)) }
-                xAxis = .categorical(title: posName, categories: labeled.map(\.1))
-                projected = labeled.map { position, label in (position, .category(label), label) }
+                let named = positions.map { position in
+                    let name: String =
+                        switch position {
+                        case let date as Date: date.formatted(dateStyle)
+                        case let number as any BinaryFloatingPoint: Double(number).formatted(.number.locale(locale))
+                        case let integer as any BinaryInteger: Double(integer).formatted(.number.locale(locale))
+                        default: String(describing: position)
+                        }
+                    return (position: position, name: name)
+                }
+                xAxis = .categorical(title: posName, categories: named.map(\.name))
+                projected = named.map { position, name in (position, .category(name)) }
             }
             let bySeries = Dictionary(grouping: observations, by: \.series)
             let seriesDescriptors = labels.map { id, name in
                 let values = Dictionary((bySeries[id] ?? []).lazy.map { ($0.position, $0.value) }, uniquingKeysWith: { _, latest in latest })
-                let points = projected.map { ChartAccessibilityProjection.Point(x: $0.x, y: values[$0.position], label: $0.label) }
+                let points = projected.map { position, x in ChartAccessibilityProjection.Point(x: x, y: values[position]) }
                 return ChartAccessibilityProjection.Series(name: name, isContinuous: isContinuous && points.count > 1, points: points)
             }
             return (xAxis, seriesDescriptors)

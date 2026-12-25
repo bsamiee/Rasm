@@ -112,7 +112,7 @@ struct HistogramModel: Equatable, Sendable {
             layoutDirection: layoutDirection
         ) {
             let categories = bins.map { rangeLabel(for: $0, locale: locale) }
-            let points = zip(bins, categories).map { bin, label in ChartAccessibilityProjection.Point(x: .category(label), y: Double(bin.count), label: label) }
+            let points = zip(bins, categories).map { bin, label in ChartAccessibilityProjection.Point(x: .category(label), y: Double(bin.count)) }
             return (.categorical(title: LocalizedStringResource("Value", bundle: .module).resolved(in: locale), categories: categories), [.init(name: countTitle, isContinuous: false, points: points)])
         }
     }
@@ -176,7 +176,7 @@ public struct Histogram: View {
                     default: EmptyView()
                     }
                 }
-            }.accessibilityChartDescriptor(accessibility).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).chartPlotHover(showsHover).focusable(isEnabled).onKeyPress(
+            }.spokenChart(accessibility).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).chartPlotHover(showsHover).focusable(isEnabled).onKeyPress(
                 keys: [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
             ) { press in
                 switch press.heldModifiers {

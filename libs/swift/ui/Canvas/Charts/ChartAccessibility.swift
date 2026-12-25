@@ -1,8 +1,14 @@
 internal import Accessibility
-internal import Foundation
-internal import SwiftUI
+public import Foundation
+internal import Interface
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct ChartDescription: Equatable, Sendable {
+    let title: LocalizedStringResource
+    let summary: LocalizedStringResource?
+}
 
 struct ChartAccessibilityProjection: AXChartDescriptorRepresentable {
     enum XAxis: Sendable {
@@ -18,7 +24,6 @@ struct ChartAccessibilityProjection: AXChartDescriptorRepresentable {
     struct Point: Sendable {
         let x: XValue
         let y: Double?
-        let label: String?
     }
 
     struct Series: Sendable {
@@ -27,7 +32,8 @@ struct ChartAccessibilityProjection: AXChartDescriptorRepresentable {
         let points: [Point]
     }
 
-    let title: String
+    var title: String
+    var summary: String?
     let yAxisTitle: String
     let yRange: ClosedRange<Double>
     let locale: Locale
@@ -52,12 +58,12 @@ struct ChartAccessibilityProjection: AXChartDescriptorRepresentable {
                 name: entry.name, isContinuous: entry.isContinuous,
                 dataPoints: entry.points.map { point in
                     switch point.x {
-                    case .numeric(let x): AXDataPoint(x: x, y: point.y, label: point.label)
-                    case .category(let category): AXDataPoint(x: category, y: point.y, label: point.label)
+                    case .numeric(let x): AXDataPoint(x: x, y: point.y)
+                    case .category(let category): AXDataPoint(x: category, y: point.y)
                     }
                 })
         }
-        let descriptor = AXChartDescriptor(title: title, summary: nil, xAxis: resolvedXAxis, yAxis: yAxis, additionalAxes: [], series: descriptors)
+        let descriptor = AXChartDescriptor(title: title, summary: summary, xAxis: resolvedXAxis, yAxis: yAxis, additionalAxes: [], series: descriptors)
         descriptor.contentDirection = layoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
         return descriptor
     }
@@ -65,9 +71,35 @@ struct ChartAccessibilityProjection: AXChartDescriptorRepresentable {
     func updateChartDescriptor(_ descriptor: AXChartDescriptor) {
         let next = makeChartDescriptor()
         descriptor.title = next.title
+        descriptor.summary = next.summary
         descriptor.xAxis = next.xAxis
         descriptor.yAxis = next.yAxis
         descriptor.series = next.series
         descriptor.contentDirection = next.contentDirection
     }
+}
+
+private struct SpokenChart: ViewModifier {
+    @Environment(\.chartDescription) private var description
+    @Environment(\.locale) private var locale
+    let projection: ChartAccessibilityProjection
+
+    func body(content: Content) -> some View {
+        var spoken = projection
+        spoken.title = description?.title.resolved(in: locale) ?? projection.title
+        spoken.summary = description?.summary?.resolved(in: locale)
+        return content.accessibilityChartDescriptor(spoken)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry var chartDescription: ChartDescription? }
+
+extension View {
+    public func chartDescription(_ title: LocalizedStringResource, summary: LocalizedStringResource? = nil) -> some View {
+        environment(\.chartDescription, ChartDescription(title: title, summary: summary))
+    }
+
+    func spokenChart(_ projection: ChartAccessibilityProjection) -> some View { modifier(SpokenChart(projection: projection)) }
 }

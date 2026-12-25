@@ -32,6 +32,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     @State private var plotFrames: ChartPlotFrames?
     @State private var plotAxis: SeriesChartModel<Position>.PlotAxis?
 
+    @Environment(\.calendar) private var calendar
     @Environment(\.chartStyle) private var presentationStyle
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.locale) private var locale
@@ -40,6 +41,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.suppressesPointerHover) private var suppressesPointerHover
     @Environment(\.theme) private var theme
+    @Environment(\.timeZone) private var timeZone
     @State private var pinned: Position.PrimitivePlottable?
     @State private var hovered: Position.PrimitivePlottable?
 
@@ -103,6 +105,12 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         return Dictionary(uniqueKeysWithValues: merged.map { entry in (entry.key, entry.value) })
     }
 
+    private var zonedCalendar: Calendar {
+        var zoned = calendar
+        zoned.timeZone = timeZone
+        return zoned
+    }
+
     private var isContinuousPlot: Bool {
         switch style {
         case .line: true
@@ -124,7 +132,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                 }
             }
             let accessibility = model.accessibilityProjection(
-                positionTitle: positionTitle, valueTitle: valueTitle, locale: locale, valueGuides: valueGuides, layoutDirection: layoutDirection, isContinuous: isContinuousPlot)
+                positionTitle: positionTitle, valueTitle: valueTitle, locale: locale, calendar: zonedCalendar, valueGuides: valueGuides, layoutDirection: layoutDirection,
+                isContinuous: isContinuousPlot)
             selectableChart.chartOverlay { proxy in
                 ZStack {
                     ChartPlotHoverOverlay(
@@ -133,7 +142,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                     ).onChange(of: model.lineViewport?.positions) { updatePlotFrames(plotFrames, using: proxy) }
                     inspectionOverlay(using: proxy)
                 }
-            }.accessibilityChartDescriptor(accessibility).chartPlotHover(showsHover).focusable(isEnabled).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).onKeyPress(
+            }.spokenChart(accessibility).chartPlotHover(showsHover).focusable(isEnabled).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).onKeyPress(
                 keys: model.verticalDomain ? [.upArrow, .downArrow, .home, .end, .escape] : [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
             ) { press in navigate(press) }.accessibilityAdjustableAction { direction in
                 switch direction {

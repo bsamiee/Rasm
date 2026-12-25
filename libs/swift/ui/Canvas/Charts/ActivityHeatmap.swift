@@ -170,12 +170,11 @@ struct ActivityHeatmapModel: Equatable, Sendable {
             title: LocalizedStringResource("Activity Heatmap", bundle: .module).resolved(in: locale), yAxisTitle: levelTitle, yRange: 0...Double(max(1, maxLevel)), locale: locale,
             layoutDirection: layoutDirection
         ) {
-            let points = dates.allDates().map { date in
-                let title = label(for: date, locale: locale)
-                return ChartAccessibilityProjection.Point(x: .category(title), y: daysByDate[date].map { Double($0.level) }, label: title)
-            }
+            let days = dates.allDates().map { date in (name: label(for: date, locale: locale), level: daysByDate[date].map { day in Double(day.level) }) }
             let axisTitle = LocalizedStringResource("Date", bundle: .module).resolved(in: locale)
-            return (.categorical(title: axisTitle, categories: points.compactMap(\.label)), [.init(name: levelTitle, isContinuous: false, points: points)])
+            return (
+                .categorical(title: axisTitle, categories: days.map(\.name)), [.init(name: levelTitle, isContinuous: false, points: days.map { name, level in .init(x: .category(name), y: level) })]
+            )
         }
     }
 }
@@ -260,11 +259,9 @@ public struct ActivityHeatmap: View {
                 case .outOfRange: nil
                 }
             }
-            chart(model, colors: colors).accessibilityChartDescriptor(accessibility).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).chartLegend(
-                position: .bottom, alignment: .trailing
-            ) { (showsLegend ? colors : nil).map(legend(colors:)) }.focusable(isEnabled).onKeyPress(
-                keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
-            ) { press in
+            chart(model, colors: colors).spokenChart(accessibility).accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).chartLegend(position: .bottom, alignment: .trailing) {
+                (showsLegend ? colors : nil).map(legend(colors:))
+            }.focusable(isEnabled).onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]) { press in
                 switch press.heldModifiers {
                 case [] where isEnabled:
                     let forward = (press.key == .rightArrow) == (layoutDirection == .leftToRight)

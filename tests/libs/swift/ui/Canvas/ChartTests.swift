@@ -24,6 +24,22 @@ struct ChartTests {
         expectNoDifference(localized.gaps.map(\.position), [0, 2])
     }
 
+    @Test func dateChartSpeaksTheDayOfItsOwnTimeZone() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let midnight = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24)))
+        let samples: [ChartSeries<Date>.Sample] = [.init(midnight, 1), .init(midnight + 3_600, 2)]
+        let model = SeriesChartModel([ChartSeries("Load", samples: samples)], style: .line(), baseline: nil, showsExtrema: false)
+        let projection = model.accessibilityProjection(
+            positionTitle: "Time", valueTitle: "Load", locale: .testPOSIX, calendar: calendar, valueGuides: [], layoutDirection: .leftToRight, isContinuous: true)
+        let spoken: String? =
+            switch projection.data().axis {
+            case .numeric(_, _, let format): format(0)
+            case .categorical: nil
+            }
+        #expect(spoken?.contains("24") == true)
+    }
+
     @Test func barChartsReserveExplicitIDsEvenWhenEarlierSeriesHaveTheSameTitleOrID() {
         let samples: [ChartSeries<Double>.Sample] = [.init(0, 10)]
         let data = [ChartSeries("CPU", samples: samples), ChartSeries("CPU", samples: samples, id: 0), ChartSeries("CPU", samples: samples, id: 0)]

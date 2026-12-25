@@ -17,6 +17,12 @@
     "A port no longer exists": {
       "comment": "Reason a graph connection was refused."
     },
+    "Activity Heatmap": {
+      "comment": "Default accessibility title of an activity heat map."
+    },
+    "Activity Level": {
+      "comment": "Accessibility title of the values of an activity heat map."
+    },
     "Bidirectional": {
       "comment": "Accessibility value for a graph port that both receives and emits connections."
     },
@@ -56,6 +62,9 @@
     "Current": {
       "comment": "Accessibility state for the current graph node."
     },
+    "Date": {
+      "comment": "Accessibility title of the days of an activity heat map."
+    },
     "Delete": {
       "comment": "Name of an undo step after nodes or connections of a graph were deleted."
     },
@@ -73,6 +82,9 @@
     },
     "Graph Overview": {
       "comment": "Accessibility label for the small map of a whole graph."
+    },
+    "Histogram": {
+      "comment": "Default accessibility title of a histogram."
     },
     "Image": {
       "comment": "Command menu title for the focused image viewer."
@@ -92,6 +104,9 @@
     "Markup": {
       "comment": "Accessibility label for the PaperKit markup editor."
     },
+    "Missing": {
+      "comment": "Reading of a chart position without a value."
+    },
     "More": {
       "comment": "High-end label on the activity heatmap legend."
     },
@@ -109,6 +124,9 @@
     },
     "Move Up": {
       "comment": "Accessibility action nudging a canvas item upward."
+    },
+    "No Activity": {
+      "comment": "Reading of a heat map day without a sample."
     },
     "No Chart Data": {
       "comment": "Empty-state title shown when a chart has no finite samples."
