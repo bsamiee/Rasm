@@ -27,7 +27,7 @@
         "./sound": "./sound.ts",
         "./sparkline": "./sparkline.ts",
         "./theme": "./theme.ts",
-        "./with-symbol": "./with-symbol.ts",
+        "./with-dots": "./with-dots.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

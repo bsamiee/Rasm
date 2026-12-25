@@ -1,6 +1,6 @@
 import { cartesian } from '@rasm/web-charts/cartesian';
 import { Chart } from '@rasm/web-charts/chart';
-import { withSymbol } from '@rasm/web-charts/with-symbol';
+import { withDots } from '@rasm/web-charts/with-dots';
 import { dot } from '@tanstack/charts/dot';
 import { symbolDiamond } from 'd3-shape';
 import { Schema } from 'effect';
@@ -18,7 +18,7 @@ const ScatterChart = Chart.of({
     name: 'ScatterChart',
     data: Samples,
     definition: ({ rows, window }, { theme }) =>
-        cartesian([withSymbol(dot(rows, { x: 'load', y: 'latency', color: 'region', r: 4, stroke: theme.background }), (point) => (point?.datum.region === 'West' ? symbolDiamond : undefined))], {
+        cartesian([withDots(dot(rows, { x: 'load', y: 'latency', color: 'region', r: 4, stroke: theme.background }), { symbol: (point) => (point?.datum.region === 'West' ? symbolDiamond : undefined) })], {
             margin: { left: 56, right: 16 },
             scales: { x: { ...(window !== undefined && { viewport: { domain: window } }), axis: { label: 'Load' } }, y: { axis: { label: 'Latency' } } },
         }),
