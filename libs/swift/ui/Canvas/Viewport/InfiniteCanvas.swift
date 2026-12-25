@@ -264,20 +264,22 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     public var body: some View {
         let animating = (inertia != nil && allowsInertia) || (zoomFlight != nil && allowsAnimatedZoom)
-        TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: !animating)) { timeline in
-            let displayed = contentViewport
-            let requested = activeViewport
-            CanvasPlacementLayout(viewport: displayed ?? requested) { displayed.map { viewport in content(viewport).environment(\.layoutDirection, layoutDirection) } }.environment(
-                \.canvasPlacementViewport, displayed
-            ).environment(\.canvasFit, fit).environment(\.canvasLimits, limits).background {
-                Color.clear.overlay { background(requested) }.contentShape(.interaction, Rectangle()).pointerDrag(
-                    .init(minimumDistance: canvasStyle.panDragMinimumDistance), coordinateSpace: .canvasViewport, isEnabled: navigable && navigation.contains(.pan), onTransition: receivePointerDrag
-                ).gesture(touchPanGesture, isEnabled: navigable && navigation.contains(.pan)).simultaneousGesture(selectionGesture, isEnabled: navigable && onSelection != nil)
-            }.simultaneousGesture(transformGesture, isEnabled: navigable && !navigation.isDisjoint(with: [.magnify, .rotate])).onChange(of: timeline.date) { _, _ in
-                let now = CACurrentMediaTime()
-                advanceInertia(at: now)
-                advanceZoomFlight(at: now)
-            }
+        let displayed = contentViewport
+        let requested = activeViewport
+        CanvasPlacementLayout(viewport: displayed ?? requested) { displayed.map { viewport in content(viewport).environment(\.layoutDirection, layoutDirection) } }.environment(
+            \.canvasPlacementViewport, displayed
+        ).environment(\.canvasFit, fit).environment(\.canvasLimits, limits).background {
+            Color.clear.overlay { background(requested) }.contentShape(.interaction, Rectangle()).pointerDrag(
+                .init(minimumDistance: canvasStyle.panDragMinimumDistance), coordinateSpace: .canvasViewport, isEnabled: navigable && navigation.contains(.pan), onTransition: receivePointerDrag
+            ).gesture(touchPanGesture, isEnabled: navigable && navigation.contains(.pan)).simultaneousGesture(selectionGesture, isEnabled: navigable && onSelection != nil)
+        }.simultaneousGesture(transformGesture, isEnabled: navigable && !navigation.isDisjoint(with: [.magnify, .rotate])).background {
+            TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: !animating)) { frame in
+                Color.clear.onChange(of: frame.date) {
+                    let now = CACurrentMediaTime()
+                    advanceInertia(at: now)
+                    advanceZoomFlight(at: now)
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
         }.coordinateSpace(.canvasViewport).environment(\.layoutDirection, .leftToRight).contentShape(Rectangle()).clipped().onRoutedWheel(handleScroll).focusable(
             canNavigateWithKeyboard, interactions: .edit
         ).focused($focused).onKeyPress { handleKey($0) }.accessibilityValue(Text(Double(viewport.scale), format: .percent.precision(.fractionLength(0)))).accessibilityAdjustableAction { direction in

@@ -392,7 +392,11 @@ struct CanvasPlacementLayout: Layout {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry var canvasPlacementViewport: CanvasViewport? }
+extension EnvironmentValues {
+    @Entry var canvasPlacementViewport: CanvasViewport?
+
+    public var canvasViewport: CanvasViewport? { canvasPlacementViewport }
+}
 
 extension View {
     public func canvasPlacement(_ placement: CanvasPlacement) -> some View { modifier(CanvasPlacementModifier(placement: placement)) }
