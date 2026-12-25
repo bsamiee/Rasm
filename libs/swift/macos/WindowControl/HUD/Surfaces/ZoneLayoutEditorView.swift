@@ -392,7 +392,9 @@ struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Send
         }
     }
 
-    var hasValidLaunchTargets: Bool { candidates.lazy.filter(\.isIncluded).allSatisfy { candidate in launchDrafts[candidate.id].map { $0.target != nil } ?? true } }
+    var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && candidates.lazy.filter(\.isIncluded).allSatisfy { candidate in launchDrafts[candidate.id].map { $0.target != nil } ?? true }
+    }
 
     var snapshot: WorkspaceLayoutSnapshot {
         let apps = candidates.filter(\.isIncluded).map { candidate in

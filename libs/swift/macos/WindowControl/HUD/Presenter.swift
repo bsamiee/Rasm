@@ -76,8 +76,9 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private lazy var switcher: SurfacePanel<SwitcherPanelView?> = panel(SwitcherPanelView.profile)
     private var switcherPresentation: (session: UInt64, columns: Int, display: Display.ID?)?
     private var latestSwitcherSession: UInt64?
-    private lazy var zoneEditor: SurfacePanel<ZoneEditorPanel?> = panel(Self.editorProfile, cancelling: .interactionCancelled)
-    private lazy var workspaceCapture: SurfacePanel<DesktopCapturePanel?> = panel(Self.editorProfile, cancelling: .interactionCancelled)
+    private lazy var zoneEditor: SurfacePanel<EditorPanel<ZoneEditorModel, ZoneLayoutEditorView>?> = panel(Self.editorProfile, cancelling: .interactionCancelled)
+    private lazy var workspaceCapture: SurfacePanel<EditorPanel<DesktopCaptureEditorModel<WindowSnapshot.ID>, DesktopCaptureEditorView<WindowSnapshot.ID>>?> = panel(
+        Self.editorProfile, cancelling: .interactionCancelled)
     private lazy var toast: SurfacePanel<FlashToast?> = panel(.hud)
     private var menuSample: MenuBarClearance?
     private lazy var notchBehavior = NotchBehavior { [weak self] screen in
@@ -217,9 +218,23 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case .radial(let state, let selection, let canAdvance): radial.show(state, selection: selection, metrics: policy.radialMetrics, canAdvance: canAdvance, accent: accent)
         case .switcher(let state): present(state, policy: policy, on: connection)
         case .zoneEditor(let edit):
-            let model = ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size, selection: [])
-            show(zoneEditor, ZoneEditorPanel(model: model, surface: edit.surface, send: send), at: .screen(displayID: edit.displayID.rawValue))
-        case .capture(let draft): show(workspaceCapture, DesktopCapturePanel(draft: draft, send: send), at: .screen())
+            let editor = EditorPanel(source: ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size), title: "Apply") { [send] edited in
+                send(.execute(command: .zones(action: .assign(layout: edited.layout, surface: edit.surface))))
+            } cancel: { [send] in
+                send(.interactionCancelled)
+            } editor: { model in
+                ZoneLayoutEditorView(model: model)
+            }
+            show(zoneEditor, editor, at: .screen(displayID: edit.displayID.rawValue))
+        case .capture(let capture):
+            let editor = EditorPanel(source: capture, title: "Save", canSave: \.canSave) { [send] edited in
+                send(.execute(command: .workspace(action: .save(layout: edited.snapshot))))
+            } cancel: { [send] in
+                send(.interactionCancelled)
+            } editor: { model in
+                DesktopCaptureEditorView(model: model)
+            }
+            show(workspaceCapture, editor, at: .screen())
         case nil: ()
         }
     }
@@ -392,40 +407,31 @@ private struct FlashToast: View {
     }
 }
 
-private struct ZoneEditorPanel: View {
-    let model: ZoneEditorModel
-    let surface: ZoneSurfaceKey
-    let send: @Sendable (DesktopEvent) -> Void
+struct Draft<Model: Equatable> {
+    private var edit: (source: Model, model: Model)?
 
-    @State private var draft: ZoneEditorModel?
-
-    var body: some View {
-        VStack {
-            ZoneLayoutEditorView(model: Binding(get: { draft ?? model }, set: { edited in draft = edited }))
-            HStack {
-                Button("Cancel", role: .cancel) { send(.interactionCancelled) }
-                Button("Apply") { send(.execute(command: .zones(action: .assign(layout: (draft ?? model).layout, surface: surface)))) }.keyboardShortcut(.defaultAction)
-            }
-        }.onChange(of: model) { draft = nil }
+    subscript(of source: Model) -> Model {
+        get { edit.flatMap { edit in edit.source == source ? edit.model : nil } ?? source }
+        set { edit = (source, newValue) }
     }
 }
 
-private struct DesktopCapturePanel: View {
-    @State private var draft: DesktopCaptureEditorModel<WindowSnapshot.ID>
-    let send: @Sendable (DesktopEvent) -> Void
+private struct EditorPanel<Model: Equatable, Editor: View>: View {
+    let source: Model
+    let title: LocalizedStringKey
+    var canSave: (Model) -> Bool = { _ in true }
+    let save: (Model) -> Void
+    let cancel: () -> Void
+    let editor: (Binding<Model>) -> Editor
 
-    init(draft: DesktopCaptureEditorModel<WindowSnapshot.ID>, send: @escaping @Sendable (DesktopEvent) -> Void) {
-        _draft = State(initialValue: draft)
-        self.send = send
-    }
+    @State private var draft = Draft<Model>()
 
     var body: some View {
-        let canSave = draft.hasValidLaunchTargets && !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         VStack {
-            DesktopCaptureEditorView(model: $draft)
+            editor(Binding(get: { draft[of: source] }, set: { edited in draft[of: source] = edited }))
             HStack {
-                Button("Cancel", role: .cancel) { send(.interactionCancelled) }
-                Button("Save") { send(.execute(command: .workspace(action: .save(layout: draft.snapshot)))) }.disabled(!canSave).keyboardShortcut(.defaultAction)
+                Button("Cancel", role: .cancel, action: cancel)
+                Button(title) { save(draft[of: source]) }.disabled(!canSave(draft[of: source])).keyboardShortcut(.defaultAction)
             }
         }
     }

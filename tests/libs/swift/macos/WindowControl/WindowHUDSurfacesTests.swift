@@ -136,6 +136,13 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(capture.snapshot.apps, [expected])
     }
 
+    @Test func aSecondCaptureNeverShowsTheDraftOfTheFirst() {
+        let captures = ["Morning", "Evening"].map { name in DesktopCaptureEditorModel<WindowSnapshot.ID>(name: name, displays: [], windows: []) }
+        var draft = Draft<DesktopCaptureEditorModel<WindowSnapshot.ID>>()
+        draft[of: captures[0]].name = "Renamed"
+        expectNoDifference(captures.map { capture in draft[of: capture].name }, ["Renamed", "Evening"])
+    }
+
     @Test func switcherPanelFiltersOrdersAndDispatchesShortcuts() throws {
         let profiles = [SwitcherProfile(slot: 1, title: "All"), SwitcherProfile(slot: 2, title: "Active Space", filter: SwitcherFilter(conditions: [.activeSpace]), order: .alphabetical)]
         let windows = [
