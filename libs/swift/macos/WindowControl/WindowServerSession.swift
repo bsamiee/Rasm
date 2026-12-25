@@ -76,10 +76,10 @@ struct WindowServerSession: Sendable {
     }
 
     func write(
-        _ requests: [FrameWriteRequest], in displays: [Display], motion: WindowMotion, proxyStyle: WindowProxyStyle, fallbackCornerRadii: BezelRadii
+        _ requests: [FrameWriteRequest], in displays: [Display], motion: WindowMotion, policy: FrameWritePolicy, proxyStyle: WindowProxyStyle, fallbackCornerRadii: BezelRadii
     ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
         @Sendable func apply(motion: FrameMotion, onSettled: (FrameWriteReport) async -> Void = { _ in }) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
-            let report = await connection.setFrames(requests, motion: motion, in: displays, clock: self.clock, onSettled: onSettled)
+            let report = await connection.setFrames(requests, motion: motion, policy: policy, in: displays, clock: self.clock, onSettled: onSettled)
             return (report.outcomes, report.restorationFailures.sorted { lhs, rhs in lhs.key < rhs.key }.map(\.value))
         }
         let eased: FrameMotion =

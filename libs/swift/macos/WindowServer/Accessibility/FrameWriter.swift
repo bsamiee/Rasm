@@ -76,6 +76,7 @@ public enum FrameWriteMode: Sendable {
     public var enhancedUserInterface: EnhancedUserInterface = EnhancedUserInterface.suspended
     public var verifiesReadBack: Bool = true
     public var readBackTolerance: CGFloat = 2
+    public var settlingDelays: [Duration] = [.milliseconds(150), .milliseconds(150)]
 }
 
 @MemberwiseInit(.package) package final class FrameWriter: Sendable {
@@ -158,8 +159,9 @@ public enum FrameWriteMode: Sendable {
                 case .failure(let refusal): refused(requests, refusal)
                 }
             }
+            let settled = await awaitSizes(of: requests, pid: pid, in: batch, from: frames, after: outcomes, within: batch.policy.settlingDelays[...], clock: clock)
             let failure = isSuspended ? await withTaskCancellationShield { await self.resume(pid, through: batch.accessor) } : nil
-            return FrameWriteReport(outcomes: outcomes, restorationFailures: failure.map { failure in [pid: failure] } ?? [:])
+            return FrameWriteReport(outcomes: settled, restorationFailures: failure.map { failure in [pid: failure] } ?? [:])
         }
     }
 
@@ -186,6 +188,52 @@ public enum FrameWriteMode: Sendable {
             active = active.filter { request in outcomes[request.windowID]?.applied != nil }
         }
         return moving.isEmpty ? landed : landed.merging(await write(moving, nil)) { _, latest in latest }
+    }
+
+    // --- [LATE_SIZES]
+
+    private func awaitSizes(
+        of requests: [FrameWriteRequest], pid: pid_t, in batch: Batch, from frames: [CGWindowID: CGRect], after outcomes: [CGWindowID: FrameWriteOutcome], within delays: ArraySlice<Duration>,
+        clock: some Clock<Duration>
+    ) async -> [CGWindowID: FrameWriteOutcome] {
+        let late = requests.filter { request in isLate(outcomes[request.windowID], for: request, from: frames, in: batch) }
+        switch (late.isEmpty, delays.first) {
+        case (true, _), (false, nil): return outcomes
+        case (false, let delay?):
+            let read = await Result { () async throws(WindowServerError) -> [CGWindowID: FrameWriteOutcome] in
+                try await WindowServerError.catching { try await clock.sleep(for: delay) }
+                return try await exclusively(on: pid) { () async throws(WindowServerError) in
+                    try await batch.accessor.perform(pid: pid) { [self] in
+                        let read = self.outcomes(of: late, in: batch) { request throws(WindowServerError) in try confirm(request, in: batch) }
+                        let refused = delays.count > 1 ? late.filter { request in isLate(read[request.windowID], for: request, from: frames, in: batch) } : []
+                        return refused.isEmpty ? read : read.merging(land(refused, in: batch)) { _, latest in latest }
+                    }
+                }.get()
+            }
+            return switch read {
+            case .success(let read): await awaitSizes(of: late, pid: pid, in: batch, from: frames, after: outcomes.merging(read) { _, latest in latest }, within: delays.dropFirst(), clock: clock)
+            case .failure: outcomes
+            }
+        }
+    }
+
+    private func isLate(_ outcome: FrameWriteOutcome?, for request: FrameWriteRequest, from frames: [CGWindowID: CGRect], in batch: Batch) -> Bool {
+        let shown: CGSize? =
+            switch outcome {
+            case .applied(let frame)?, .failure(.readBack(.rect(let frame)?))?: frame.size
+            case .failure?, .superseded?, nil: nil
+            }
+        let isShown = { (size: CGSize) -> Bool in shown.map { shown in max(abs(shown.width - size.width), abs(shown.height - size.height)) <= batch.policy.readBackTolerance } ?? false }
+        let keepsItsSize = frames[request.windowID].map { frame in isShown(frame.size) } ?? true
+        return batch.policy.verifiesReadBack && shown != nil && keepsItsSize && !isShown(request.targetFrame.size)
+    }
+
+    private func confirm(_ request: FrameWriteRequest, in batch: Batch) throws(WindowServerError) -> CGRect {
+        let read = { () throws(WindowServerError) -> CGRect? in try batch.accessor.frame(request.windowID, request.pid) }
+        return try settle(read(), against: request.targetFrame, placement: request.placement, policy: batch.policy, verifying: true) { frame throws(WindowServerError) in
+            try batch.accessor.writeFrameAttribute(.position, .rect(frame), request.windowID, request.pid)
+            return (try read(), false)
+        }
     }
 
     // --- [WRITES]

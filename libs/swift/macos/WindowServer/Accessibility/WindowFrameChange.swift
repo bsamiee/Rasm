@@ -46,8 +46,7 @@ extension ServerConnection {
         _ requests: [FrameWriteRequest], motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(), in displays: [Display]? = nil, clock: some Clock<Duration> = ContinuousClock(),
         onSettled: (FrameWriteReport) async -> Void = { _ in }
     ) async -> FrameWriteReport {
-        let moving = motion == .instant ? [] : requests.filter(\.animates).map(\.windowID)
-        let frames = moving.isEmpty ? [:] : Dictionary(windows(moving, reading: []).map { window in (window.id, window.bounds) }) { first, _ in first }
+        let frames = requests.isEmpty ? [:] : Dictionary(windows(requests.map(\.windowID), reading: []).map { window in (window.id, window.bounds) }) { first, _ in first }
         return await frameWriter.write(requests, from: frames, motion: motion, policy: policy, displays: displays, clock: clock, onSettled: onSettled)
     }
 

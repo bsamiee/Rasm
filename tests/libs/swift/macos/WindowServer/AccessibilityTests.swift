@@ -39,6 +39,7 @@ private final class TestAXWindowState: Sendable {
         var enhancedToggleCalls: [(pid: pid_t, enabled: Bool)] = []
         var raisedWindows: [CGWindowID] = []
         var frameReads = 0
+        var heldSizes: [CGWindowID: CGSize] = [:]
     }
 
     let state = Mutex(State())
@@ -63,7 +64,7 @@ private final class TestAXWindowState: Sendable {
                     }
                 state.withLock { current in
                     current.writeCalls.append(WriteCall(windowID: windowID, pid: pid, attribute: attribute, frame: rect))
-                    current.framesByWindow[windowID] = rect
+                    current.framesByWindow[windowID] = CGRect(origin: rect.origin, size: current.heldSizes[windowID] ?? rect.size)
                 }
             }, enhancedUserInterface: { [self] pid in state.withLock { current in current.enhancedByPID[pid] ?? false } },
             setEnhancedUserInterface: { [self] enabled, pid throws(WindowServerError) in
@@ -399,6 +400,43 @@ struct AccessibilityTests {
         expectNoDifference(positions.first?.windowID, 2)
         expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
         expectNoDifference(double.state.withLock(\.frameReads), 2)
+    }
+
+    private static let lateSizes: [(delays: [Duration], released: Int, writes: Int, pauses: Int, isApplied: Bool)] = [
+        ([.milliseconds(150), .milliseconds(150)], 1, 1, 1, true), ([.milliseconds(150), .milliseconds(150)], 2, 2, 2, true), ([.milliseconds(150), .milliseconds(150)], 9, 2, 2, false),
+        ([], 1, 1, 0, false)
+    ]
+
+    @Test(arguments: Self.lateSizes) func anAppThatAppliesItsSizeLateIsAskedAgainBeforeItCountsAsRefusing(row: (delays: [Duration], released: Int, writes: Int, pauses: Int, isApplied: Bool)) async {
+        let double = TestAXWindowState()
+        let (start, target) = (CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 200, y: 0, width: 300, height: 100))
+        double.state.withLock { current in (current.framesByWindow, current.heldSizes) = ([1: start], [1: start.size]) }
+        let pauses = Mutex(0)
+        let clock = HeldClock { _ in
+            let pause = pauses.withLock { count in
+                count += 1
+                return count
+            }
+            double.state.withLock { current in (current.heldSizes, current.framesByWindow) = pause == row.released ? ([:], [1: target]) : (current.heldSizes, current.framesByWindow) }
+        }
+        let report = await FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { false }).write(
+            [FrameWriteRequest(windowID: 1, pid: 50, targetFrame: target)], from: [1: start], policy: FrameWritePolicy(mode: .positionThenSize, settlingDelays: row.delays), displays: [], clock: clock)
+        expectNoDifference(report.outcomes, [1: row.isApplied ? .applied(target) : .failure(.readBack(.rect(CGRect(origin: target.origin, size: start.size))))])
+        expectNoDifference(double.state.withLock(\.writeCalls).count { call in call.attribute == .size }, row.writes)
+        expectNoDifference(pauses.withLock { count in count }, row.pauses)
+    }
+
+    @Test func aWindowThatTookAnotherSizeAnswersAtOnce() async {
+        let double = TestAXWindowState()
+        double.state.withLock { current in current.heldSizes = [1: CGSize(width: 292, height: 100)] }
+        let pauses = Mutex(0)
+        let clock = HeldClock { _ in pauses.withLock { count in count += 1 } }
+        let target = CGRect(x: 200, y: 0, width: 300, height: 100)
+        let report = await FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { false }).write(
+            [FrameWriteRequest(windowID: 1, pid: 50, targetFrame: target)], from: [1: CGRect(x: 0, y: 0, width: 100, height: 100)], policy: FrameWritePolicy(mode: .positionThenSize), displays: [],
+            clock: clock)
+        expectNoDifference(report.outcomes, [1: .failure(.readBack(.rect(CGRect(x: 200, y: 0, width: 292, height: 100))))])
+        expectNoDifference(pauses.withLock { count in count }, 0)
     }
 
     @Test func anAppThatStallsDuringAnAnimationGetsItsEnhancedInterfaceBack() async {

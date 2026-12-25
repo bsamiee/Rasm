@@ -395,7 +395,7 @@ public actor WindowController: Service {
             case let frame? where frame != window.frame:
                 let request = FrameWriteRequest(windowID: record.id, pid: window.pid, targetFrame: frame)
                 var next = state
-                _ = try await write([request], motion: .instant, from: state, into: &next)
+                _ = try await write([request], motion: .instant, policy: FrameWritePolicy(), from: state, into: &next)
             default: ()
             }
         default: ()
@@ -794,10 +794,10 @@ public actor WindowController: Service {
             (next.focusedWindowID, next.nextMRURank) = (state.focusedWindowID, state.nextMRURank)
             requestedFocus.forEach { id in next.windows[id]?.mruRank = state.windows[id]?.mruRank ?? 0 }
         }
-        let motion: WindowMotion =
+        let (motion, policy): (WindowMotion, FrameWritePolicy) =
             switch (event, next.interactionMode) {
-            case (.stripMotionTick, _), (_, .dragging), (_, .swiping): .instant
-            default: next.settings.motion
+            case (.stripMotionTick, _), (_, .dragging), (_, .swiping): (.instant, FrameWritePolicy(settlingDelays: []))
+            default: (next.settings.motion, FrameWritePolicy())
             }
         let settingsToSave: WindowSettings? =
             switch event {
@@ -829,7 +829,7 @@ public actor WindowController: Service {
                     case .windowsObserved(let windows): windows.forEach { window in source.windows[window.id] = window }
                     default: ()
                     }
-                    let writes = try await write(requests, motion: motion, from: source, into: &next)
+                    let writes = try await write(requests, motion: motion, policy: policy, from: source, into: &next)
                     switch event {
                     case .execute:
                         frames += requests.compactMap { request in
@@ -1016,7 +1016,7 @@ public actor WindowController: Service {
     }
 
     private func write(
-        _ requests: [FrameWriteRequest], motion: WindowMotion, from previous: DesktopState, into next: inout DesktopState
+        _ requests: [FrameWriteRequest], motion: WindowMotion, policy: FrameWritePolicy, from previous: DesktopState, into next: inout DesktopState
     ) async throws(WindowControlError) -> [CGWindowID: FrameWriteOutcome] {
         let active = requests.filter { !next.layoutParkedWindows.contains(.init(rawValue: $0.windowID)) }
         let receipt: (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError])
@@ -1028,7 +1028,8 @@ public actor WindowController: Service {
         case (nil, _):
             switch Result(catching: liveSession) {
             case .success(let session):
-                receipt = await session.write(active, in: next.displays, motion: motion, proxyStyle: next.settings.overlays.proxy, fallbackCornerRadii: next.policy.fallbackWindowCornerRadii)
+                receipt = await session.write(
+                    active, in: next.displays, motion: motion, policy: policy, proxyStyle: next.settings.overlays.proxy, fallbackCornerRadii: next.policy.fallbackWindowCornerRadii)
             case .failure(let error):
                 requests.forEach { request in _ = next.settle(request, with: nil, from: previous) }
                 throw error
