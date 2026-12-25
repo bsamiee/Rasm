@@ -45,7 +45,9 @@ struct WindowServerSession: Sendable {
             case .activateApplication(let pid): try await connection.activateApplication(pid, verifying: settings.policy.focusVerification, clock: clock)
             case .hideApplication(let pid), .performSystemCommand(_, let pid, .hide): try NSRunningApplication.request(pid) { application in application.isHidden || application.hide() }
             case .quitApplication(let pid), .performSystemCommand(_, let pid, .quit): try NSRunningApplication.request(pid) { application in application.terminate() }
-            case .warpCursor(let point): try WindowServerError.check(CGWarpMouseCursorPosition(point))
+            case .warpCursor(let point):
+                try WindowServerError.check(CGWarpMouseCursorPosition(point))
+                try WindowServerError.check(CGAssociateMouseAndMouseCursorPosition(1))
             case .setWindowAlpha(let windowID, let alpha): try connection.performTransaction([.alpha(windowID.rawValue, alpha)])
             case .performSystemCommand(let windowID, let pid, .fullscreen): try await connection.perform(.enterFullScreen, on: window(windowID, of: pid))
             case .performSystemCommand(let windowID, let pid, .minimize): try await connection.perform(.minimize, on: window(windowID, of: pid))
