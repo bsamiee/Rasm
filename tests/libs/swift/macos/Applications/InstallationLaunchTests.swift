@@ -22,6 +22,21 @@ struct InstallationLaunchTests {
         #expect(running == ["Starting"])
     }
 
+    @Test func leavesALaunchBeforeItAnswers() async throws {
+        let (asked, asking) = AsyncStream<@Sendable (Int?, (any Error)?) -> Void>.makeStream()
+        let launch = Task { try await Installation.opened { answer in asking.yield(answer) } }
+        let answer = try #require(await asked.first { _ in true })
+        launch.cancel()
+        let late = Task {
+            try await Task.sleep(for: .seconds(5))
+            answer(1, nil)
+        }
+        let left = await #expect(throws: ApplicationError.self) { try await launch.value }
+        late.cancel()
+        #expect(left == .cancelled)
+        await #expect(throws: CancellationError.self, "the launch answered before its caller could leave") { try await late.value }
+    }
+
     @Test(.temporaryFolder, arguments: launches) func startsNoSecondInstanceOfAnApplicationThatProhibitsIt(
         prohibited: Bool, running: Bool, creating: Bool, configured: Bool, outcome: Result<Bool, ApplicationError>
     ) throws {

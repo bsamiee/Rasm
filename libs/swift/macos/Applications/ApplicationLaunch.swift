@@ -1,4 +1,5 @@
 public import AppKit
+internal import Concurrency
 internal import CoreServices.AE
 internal import Darwin
 internal import Encoding
@@ -78,9 +79,10 @@ extension Installation {
             await MainActor.run { [identifier] in _ = NSApp?.yieldActivation(toApplicationWithBundleIdentifier: identifier) }
         case (true, nil), (false, _): ()
         }
-        let opened = try await ApplicationError.catching {
-            try await documents.isEmpty
-                ? NSWorkspace.shared.openApplication(at: url, configuration: configuration) : NSWorkspace.shared.open(documents, withApplicationAt: url, configuration: configuration)
+        let opened = try await Self.opened { answer in
+            documents.isEmpty
+                ? NSWorkspace.shared.openApplication(at: url, configuration: configuration, completionHandler: answer)
+                : NSWorkspace.shared.open(documents, withApplicationAt: url, configuration: configuration, completionHandler: answer)
         }
         let launched: RunningApplication =
             switch Result(catching: { () throws(ApplicationError) in try RunningApplication(opened) }) {
@@ -96,5 +98,11 @@ extension Installation {
             }
         _ = configuration.activates && !configuration.hides && launched.isHidden ? launched.application.unhide() : nil
         return launched
+    }
+
+    static func opened<Application: Sendable>(by open: (@escaping @Sendable (Application?, (any Error)?) -> Void) -> Void) async throws(ApplicationError) -> Application {
+        let opened = Deferred<Application, ApplicationError>()
+        open { application, error in opened.resolve(with: application.map(Result.success) ?? .failure(error.map { failure in ApplicationError(failure) } ?? .refused)) }
+        return try await opened.value()
     }
 }
