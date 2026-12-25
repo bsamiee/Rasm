@@ -73,7 +73,9 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
     const Steps<most_levels> levels(law.levels);
     const bool spaced = law.spacing > 0.0F;
     const Distribution sizes = law.sizes();
-    const auto [area, volume] = sizes.mean([](const float size) { return size * size * float2(1.0F, size); });
+    const auto [area, volume] = law.law == metal_distribution_code_uniform
+                                    ? (1.0F + law.least) * float2(1.0F, 1.0F + law.least * law.least) * float2(1.0F / 3.0F, 0.25F) + float2(law.least * law.least / 3.0F, 0.0F)
+                                    : sizes.mean([](const float size) { return size * size * float2(1.0F, size); });
     constexpr float cell_volume = L > 2 ? cell_width * cell_width * cell_width : cell_width * cell_width;
     const float filled = ball * (L > 2 ? volume : area) / cell_volume;
     const float2 steps = metal::log2(float2(law.ratio, law.falloff));

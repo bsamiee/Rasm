@@ -67,8 +67,8 @@ typedef struct shader_alpha_outline {
 } shader_alpha_outline;
 
 static_assert(sizeof(shader_reaction_diffusion_uniforms) == 144U && alignof(shader_reaction_diffusion_uniforms) == 16U);
-static_assert(sizeof(shader_starfield) == 1280U && alignof(shader_starfield) == 16U);
+static_assert(sizeof(shader_starfield) == 1328U && alignof(shader_starfield) == 16U);
 static_assert(sizeof(shader_lightning) == 100U && alignof(shader_lightning) == 4U);
-static_assert(sizeof(shader_shape) == 196U && alignof(shader_shape) == 4U);
-static_assert(sizeof(shader_population_field) == 1152U && alignof(shader_population_field) == 16U);
+static_assert(sizeof(shader_shape) == 220U && alignof(shader_shape) == 4U);
+static_assert(sizeof(shader_population_field) == 1184U && alignof(shader_population_field) == 16U);
 static_assert(sizeof(shader_alpha_outline) == 80U && alignof(shader_alpha_outline) == 16U);

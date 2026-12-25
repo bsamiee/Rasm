@@ -1,0 +1,67 @@
+import { realpathSync } from 'node:fs';
+import { findPackageJSON } from 'node:module';
+import { dirname, join, relative, resolve } from 'node:path';
+import { hashFile, hashObject } from '@nx/devkit/internal';
+import { ContentStore } from '@rasm/nx-cpp/content-store';
+import { NxWorkspace } from '@rasm/nx/workspace';
+import { run } from '@rasm/process/child/run';
+import { Array, Effect, FileSystem, Option, Result } from 'effect';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SEARCH = /^-(?:F|I|isystem)/v;
+const TEXTURES = join(dirname(findPackageJSON(import.meta.url) ?? ''), 'textures');
+const VALIDATED = '-fmodules-validate-input-files-content';
+const ANALYSIS = ['--analyze', '-D__metal_clamp(value,least,most,...)=__metal_##__VA_OPT__(f)##min(__metal_##__VA_OPT__(f)##max(value,least __VA_OPT__(,) __VA_ARGS__),most __VA_OPT__(,) __VA_ARGS__)'] as const;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const located = (root: string, path: string) => relative(realpathSync(root), realpathSync(resolve(root, path)));
+const dependencies = (root: string, rule: string) =>
+    Array.dedupe(
+        rule
+            .replaceAll('\\\n', '')
+            .trim()
+            .split(/(?<!\\) +/v)
+            .slice(1)
+            .map((path) => located(root, path.replaceAll(/\\(?=.)/gv, '')))
+            .filter(NxWorkspace.isContained),
+    );
+
+const MetalCompiler = Effect.fnUntraced(function* (root: string, stated?: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const { seat, remember } = yield* ContentStore(root);
+    const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof run>[1]) => run(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, accepts: ({ reason }) => reason._tag === 'Exited', ...options });
+    const queried = Effect.map(
+        Effect.forEach([['--show-sdk-build-version'], ['metal', '--version']] as const, (words) => xcrun(words)),
+        (ended) => ended.map(({ stdout }) => stdout.split('\n', 1).join('')).join(' '),
+    );
+    const toolchain = stated ?? (yield* queried);
+    const invoke = Effect.fnUntraced(function* (words: readonly string[], output: string) {
+        const { reason, stderr: text } = yield* seat(xcrun(['metal', ...words, '-MMD', '-MF', `${output}.d`, '-o', output]));
+        const rule = yield* NxWorkspace.read(`${output}.d`);
+        return { text, failed: reason._tag !== 'Exited' || reason.code !== 0, files: Option.map(rule, (listed) => dependencies(root, listed)) };
+    });
+    const headers = Array.map(['module.modulemap', 'textures.h'], (name) => hashFile(join(TEXTURES, name)));
+    const textures = Effect.fnUntraced(function* (options: readonly string[]) {
+        const copied = yield* remember(hashObject(headers), (output) => Effect.as(fs.copy(TEXTURES, output), { text: '', failed: false, files: Option.some([]) }));
+        return yield* remember(hashObject([toolchain, headers, options.toSorted()]), (output) => invoke([...options, VALIDATED, '-Xclang', '-emit-module', '-Xclang', '-fmodule-name=textures', '-x', 'metal', '-c', join(copied.at, 'module.modulemap')], output));
+    });
+    const compiling = (mode: readonly string[]) =>
+        Effect.fnUntraced(function* (unit: string, words: readonly string[]) {
+            const [searched, options] = Array.partition(
+                words.map((word) => word.replace(`${root}/`, '').replace(/(?<=.)\/$/v, '')),
+                (word) => (SEARCH.test(word) ? Result.succeed(word) : Result.fail(word)),
+            );
+            const search = Array.dedupe(searched);
+            const source = unit.endsWith('.metal') ? [unit] : ['-include', unit, '-x', 'metal', '/dev/null'];
+            return yield* remember(hashObject([toolchain, mode, options.toSorted(), search, unit]), (output) =>
+                Effect.flatMap(textures(options), ({ at }) => invoke([...options, ...search, VALIDATED, '-Xclang', `-fmodule-file=${at}`, ...mode, ...source], output)).pipe(Effect.map((made) => ({ ...made, files: Option.filter(made.files, (files) => files.includes(located(root, unit))) }))),
+            );
+        });
+    return { xcrun, seat, remember, compile: compiling(['-fno-finite-loops', '-c']), analyze: compiling(ANALYSIS) };
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { MetalCompiler };

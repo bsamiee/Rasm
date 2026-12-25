@@ -32,6 +32,8 @@
             }
         },
         "instructions": { "type": "number", "description": "Most instructions one thread may run, by default what it issues in one 60 Hz refresh at the 1.278 GHz of an M1 GPU", "default": 21300000 },
+        "owners": { "type": "string", "minLength": 1, "description": "JSON object of owner to path pattern, the first match owning a file. Runs on, checking a snapshot of each new state of the checkout with clangd beside the shaders, and writes the findings of each owner to found/<owner>.md beside this file" },
+        "also": { "type": "string", "minLength": 1, "description": "Shell command each round of owners runs in the checkout, its findings handed out with the others" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["config", "groups"],

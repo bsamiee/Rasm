@@ -38,16 +38,20 @@ inline auto material_lava::operator()(const Surface_state held) const -> Surface
             const Dual<2> ahead = undulation(at, lobe, branch(seed, 1U)) * drag;
             return Surface_location{at.point + float3(heading * ahead.value, 0.0F), at.dx + float3(heading * ahead.slope.x, 0.0F), at.dy + float3(heading * ahead.slope.y, 0.0F)};
         };
+        const Surface_location streamed = drag * lobe > 0.0F ? carried() : at;
         const auto roped = [&] {
-            const Dual<2> crest = folds(drag * lobe > 0.0F ? carried() : at);
+            const Dual<2> crest = folds(streamed);
             return 1.0F - squared(1.0F - crest);
         };
         const Dual<2> rope = folds.wavelength > 0.0F ? roped() : Dual<2>();
         const Dual<2> swells = swell.amplitude > 0.0F ? along(broken_face(swell, at, branch(seed, 2U)), at) : Dual<2>();
         const auto torn = [&] {
-            const Dual<2> skinned = ruggedness(at, metal::max(folds.wavelength, crust.pitch), brownian, branch(seed, 3U));
+            constexpr float drawn_out = 8.0F;
+            constexpr float finer = 0.5F;
+            const metal::float3x3 along_ropes(float3(heading.x, -heading.y, 0.0F), float3(heading.y, heading.x, 0.0F), float3(0.0F, 0.0F, 1.0F));
+            const Dual<2> skinned = ruggedness(along_ropes * streamed, float3(1.0F, drawn_out, 1.0F) * metal::max(finer * folds.wavelength, crust.pitch), brownian, branch(seed, 3U));
             constexpr float gradual = 3.0F;
-            return exceeding(skinned - rope * 2.0F, 1.0F - 3.0F * stretching, gradual).value;
+            return exceeding(skinned - rope, 1.0F - 3.0F * stretching, gradual).value;
         };
         const float bared = stretching > 0.0F ? torn() : 0.0F;
         const Surface_state cooled = ground.raised(swells + rope * safe_div(folds.wavelength, folds.index)) >> crust;

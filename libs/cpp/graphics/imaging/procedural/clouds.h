@@ -13,7 +13,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Cloud_layer {
+typedef struct Cloud_picture {
     metal_table_texture colors MEANING("Light and density from the thinnest place to the thickest, straight");
     metal_table_texture glow MEANING("Light by density in place of the color, none to keep the color");
     metal_varying_parameters cover MEANING("Share of the density over the picture");
@@ -35,16 +35,16 @@ typedef struct Cloud_layer {
     packed_float2 toward_light;
     float shadow MEANING("Stops a full rise of density toward the light takes");
     float bank MEANING("Height at which the cloud has thinned to nothing, 0 to leave it whole");
-} Cloud_layer;
+} Cloud_picture;
 
-static_assert(sizeof(Cloud_layer) == 416U && alignof(Cloud_layer) == 8U);
-static_assert(__builtin_offsetof(Cloud_layer, noise) == 32U && __builtin_offsetof(Cloud_layer, frame) == 288U && __builtin_offsetof(Cloud_layer, bend_reach) == 348U);
+static_assert(sizeof(Cloud_picture) == 416U && alignof(Cloud_picture) == 8U);
+static_assert(__builtin_offsetof(Cloud_picture, noise) == 32U && __builtin_offsetof(Cloud_picture, frame) == 288U && __builtin_offsetof(Cloud_picture, bend_reach) == 348U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 template <typename Table>
-[[gnu::always_inline]] inline auto cloud_layer_from(const float4 color, const float2 pixel, const Cloud_layer cloud, const Table colors, const Table glow) -> float4 {
+[[gnu::always_inline]] inline auto cloud_picture_from(const float4 color, const float2 pixel, const Cloud_picture cloud, const Table colors, const Table glow) -> float4 {
     const uint field = seeded(cloud.seed);
     const metal::float3x2 frame = transform(cloud.frame);
     const float2 local = frame * float3(pixel, 1.0F);
@@ -86,5 +86,5 @@ template <typename Table>
     return ink.a > 0.0F && thinned > 0.0F ? lit() : color;
 }
 
-inline auto cloud_layer_applied(const float4 color, const float2 pixel, const Cloud_layer cloud) -> float4 { return cloud_layer_from(color, pixel, cloud, cloud.colors, cloud.glow); }
+inline auto cloud_picture_applied(const float4 color, const float2 pixel, const Cloud_picture cloud) -> float4 { return cloud_picture_from(color, pixel, cloud, cloud.colors, cloud.glow); }
 #endif

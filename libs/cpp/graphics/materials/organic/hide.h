@@ -5,7 +5,6 @@
 #include "../stage.h"
 #include "../structure/fractures.h"
 #include "../structure/nap.h"
-#include "../structure/relief.h"
 #include "../structure/strands.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -167,6 +166,8 @@ typedef struct ROLE(substance, 0.3F) material_reptile {
 } material_reptile;
 
 #ifdef __METAL_VERSION__
+
+#include "../structure/relief.h"
 
 struct Pelted {
     material_pelt body;

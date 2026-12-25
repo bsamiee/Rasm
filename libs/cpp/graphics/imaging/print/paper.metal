@@ -72,7 +72,7 @@
     const float behind = stock.show_through > 0.0F ? shown() : 1.0F;
     const Band_spectrum paper = product(sheet_bands(process.stock), Band_spectrum::reflecting(aged * (formed * behind * (1.0F - stock.fleck_depth * flecked))));
 
-    const float3 color = printed_reflectance(paper, process.count, [&](const uint plate) { return solved_ink(inks, plate); }, near, wide).color() * (1.0F - form.charred);
+    const float3 color = printed_reflectance(paper, process.count, [&](const uint plate) { return solved_ink(inks, plate); }, [&](const uint plate) { return unresolved_contrast(process.plates[plate].screen, stock, texel); }, near, wide).color() * (1.0F - form.charred);
 
     const float3 toward = metal::normalize(float3(sheet.light.toward));
     const float3 normal = metal::normalize(float3(-slope, 1.0F));

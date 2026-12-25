@@ -1,0 +1,8 @@
+id: no-unbounded-loop
+valid:
+    - 'static inline float total(const Steps<8U> steps) { return fold(steps, 0.0F, [](const uint index, const float held) { return held + float(index); }); }'
+    - "#ifndef __METAL_VERSION__\nstatic inline int total(int count) { int held = 0; while (count > 0) { held += count--; } return held; }\n#endif"
+invalid:
+    - 'static inline float total(const uint count) { float held = 0.0F; for (uint index = 0U; index < count; ++index) { held += 1.0F; } return held; }'
+    - 'static inline uint walked(device const uint* links, uint at) { while (at != 0U) { at = links[at]; } return at; }'
+    - 'static inline uint walked(device const uint* links, uint at) { do { at = links[at]; } while (at != 0U); return at; }'

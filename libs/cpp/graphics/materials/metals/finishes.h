@@ -24,6 +24,8 @@ typedef struct material_blows {
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that slope that differs from dent to dent");
     float softness PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Height over which the ridge between dents rounds off") USUAL(0.000001F, 0.00005F);
     float abundance PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Area under dents of the next grade, half as wide, over that of this one");
+    float clustering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How far dents gather in clusters, as the fall of the logarithm of their number from a crowded place, which keeps the share above, to an average one, 0 striking evenly") USUAL(0.0F, 2.5F);
+    float cluster PARAMETER(parameter_unit_meter, 0.00001F, 10.0F, "Distance between crowded places") USUAL(0.005F, 0.1F);
     uint32_t grades PARAMETER(parameter_unit_one, 0, material_blow_grades, "Halvings of the size");
 } material_blows;
 
@@ -47,6 +49,7 @@ typedef struct material_abrasion {
     float abundance PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Area under the grooves of the next grade over that under these, a grade being the last one shrunk until their widths meet") USUAL(1.0F, 4.0F);
     float pressure PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Halvings and doublings of the depth between passes of the belt or wheel") USUAL(0.0F, 0.5F);
     float pass PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Width of a pass") USUAL(0.005F, 0.15F);
+    float lap PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a pass over which its pressure eases into that of the next") USUAL(0.1F, 0.5F);
     uint32_t grades PARAMETER(parameter_unit_one, 0, material_abrasion_grades, "Grades of grit from the widest grooves down, 0 leaving none");
 } material_abrasion;
 
@@ -163,14 +166,19 @@ static inline auto struck(const material_blows blow, const Surface_location at, 
 
     const float steepest = metal::abs(blow.slope);
     const float rate = metal::min(1.0F / blow.softness, 4.0F * sharpest / (steepest * blow.size));
+    const float crowded = blow.clustering > 0.0F ? normal_survival(1.0F) + metal::exp(blow.clustering * (0.5F * blow.clustering - 1.0F)) * normal_survival(blow.clustering - 1.0F) : 1.0F;
     const float power = 0.5F * steepest * steepest * (1.0F - blow.spread + blow.spread * blow.spread / 3.0F);
+    const auto landed = [&](const Strewn<2> dent) {
+        const float2 middle = (at.point.xy - dent.local.value() * dent.radius) / blow.cluster;
+        return dent.draw.z < metal::exp(blow.clustering * (gradient_noise_slope(middle, branch(field, 64U)).w / noise_deviation - 1.0F));
+    };
     const auto sunk = [&](const Struck before, const Strewn<2> dent) -> Struck {
         const Dual<2> inside = 1.0F - dot(dent.local, dent.local);
         const float deep = 0.5F * steepest * dent.radius * (1.0F - blow.spread * dent.draw.y);
-        return inside.value > 0.0F ? Struck{before.load + exp(inside * (deep * rate)) - 1.0F, before.spread} : before;
+        return inside.value > 0.0F && (blow.clustering <= 0.0F || landed(dent)) ? Struck{before.load + exp(inside * (deep * rate)) - 1.0F, before.spread} : before;
     };
     const auto gathered = [&](const Struck before, const Struck drawn, const Strewn_level grade) -> Struck {
-        return {before.load + drawn.load * grade.seen, before.spread + even_spread(at, power * (1.0F - metal::exp(-grade.share)) * (1.0F - grade.seen * grade.seen))};
+        return {before.load + drawn.load * grade.seen, before.spread + even_spread(at, power * (1.0F - metal::exp(-grade.share * crowded)) * (1.0F - grade.seen * grade.seen))};
     };
     const auto dented = [&]() -> Tooled_relief {
         const Struck all = strewn<2>(Strewing{.share = blow.share, .size = blow.size, .least = blow.least, .falloff = blow.abundance, .levels = blow.grades}, at, field, Struck{Dual<2>(0.0F), float3(0.0F)}, sunk, gathered);
@@ -229,8 +237,9 @@ static inline auto cut_by(const material_cut cut, const Strand_guide path, const
 
 static inline auto abraded(const material_abrasion abrasion, const Tool_path path) -> Tooled_relief {
     const float finer = metal::exp2(-metal::max(2.0F * abrasion.grooves.width_spread, 1.0F));
-    const float strip = unit_draws(pcg(uint3(as_type<uint>(int(metal::floor(path.guide.across.value / abrasion.pass))), path.key, 3U))).x;
-    const float press = metal::exp2(abrasion.pressure * bounded_draw(strip));
+    const float place = path.guide.across.value / abrasion.pass;
+    const auto pressed = [&](const float strip) { return bounded_draw(unit_draws(pcg(uint3(as_type<uint>(int(metal::floor(strip))), path.key, 3U))).x); };
+    const float press = metal::exp2(abrasion.pressure * metal::mix(pressed(place), pressed(place + 1.0F), smootherstep(1.0F - abrasion.lap, 1.0F, metal::fract(place))));
     return fold(Steps<material_abrasion_grades>(abrasion.grades), Tooled_relief{Dual<2>(0.0F), float3(0.0F)}, [&](const uint grade, const Tooled_relief sum) {
         const float scale = metal::powr(finer, float(grade));
         material_strands grooves = abrasion.grooves;
@@ -259,12 +268,13 @@ inline auto material_finish::operator()(const Surface_state held) const -> Surfa
     const Tooled_relief dents = fold(Steps<material_blow_causes>(), Tooled_relief{path.level + swell(at), float3(0.0F)}, [&](const uint index, const Tooled_relief sum) { return sum + struck(blows[index], at, branch(seed, 8U + index)); });
     const Tooled_relief relief = (cut.feed > 0.0F ? dents + cut_by(cut, path.guide, path.key) : dents) + abraded(abrasion, path);
 
-    auto surface = held.surface;
-    surface.roughness = metal::saturate(roughness * metal::exp2(mottle * undulating(straight, mottle_size, patch_stretch, branch(seed, 16U)).value));
-    surface.anisotropy = float2(0.0F);
-    surface.haze = haze;
-    surface.haze_spread = haze_spread;
-    return held.with<&Surface_state::surface>(roughened(surface, relief.spread, at)).raised(relief.height);
+    const float smooth = metal::saturate(roughness * metal::exp2(mottle * undulating(straight, mottle_size, patch_stretch, branch(seed, 16U)).value));
+    const float facets = fold(Steps<material_blow_causes>(), 0.0F, [&](const uint index, const float most) {
+        const material_blows blow = blows[index];
+        return blow.slope != 0.0F ? metal::max(most, blow.share / (M_PI_4_F * blow.size * blow.size)) : most;
+    });
+    const auto surface = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze, &metal_surface_properties::haze_spread>(held.surface, smooth, float2(0.0F), haze, haze_spread);
+    return held.with<&Surface_state::surface, &Surface_state::glint_density, &Surface_state::glint_roughness>(roughened(surface, relief.spread, at), facets, smooth).raised(relief.height);
 }
 
 #endif

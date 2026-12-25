@@ -20,29 +20,30 @@ public readonly record struct HashSeed(int Seed, uint Period, uint Stream) {
     public float Swing => 2f * XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([this])) / uint.MaxValue - 1f;
 }
 
+public readonly record struct OctaveSlope(
+    [property: Description("How far steep ground below flattens an octave, which leaves ridges crisp and valleys smooth")] float Damping,
+    [property: Description("How far an octave slides along the slope below it")] float Advection,
+    [property: Description("Turn of an octave against the one below it")] Angle Turn);
+
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class Octaves {
     public float Detail { get; }
     public float Roughness { get; }
     public float Lacunarity { get; }
-    public float Damping { get; }
-    public float Advection { get; }
-    public Angle Turn { get; }
-
-    public static Octaves Create(float detail, float roughness, float lacunarity) => Create(detail, roughness, lacunarity, 0f, 0f, Angle.Zero);
+    public OctaveSlope Slope { get; }
 
     internal int Count => Roughness is 0f ? 1 : (int)float.Ceiling(Detail) + 1;
 
     internal Seq<(double Weight, double Amplitude)> Spectrum
         => toSeq(Range(0, Count)).Map(octave => (double.Min(1d, Detail - octave + 1d), double.Pow(Roughness, octave)));
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity, ref float damping, ref float advection, ref Angle turn)
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity, ref OctaveSlope slope)
         => validationError = detail is >= 0f and <= 15f && roughness is >= 0f and <= 1f && lacunarity is > 0f and <= 1000f
-            && damping is >= 0f and <= 100f && advection is >= -10f and <= 10f && double.Abs(turn.Radians.ToDouble()) <= double.Tau
+            && slope.Damping is >= 0f and <= 100f && slope.Advection is >= -10f and <= 10f && double.Abs(slope.Turn.Radians.ToDouble()) <= double.Tau
             && (roughness is 0f || float.IsFinite(float.Pow(lacunarity, float.Ceiling(detail))))
             ? null
-            : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity, damping, advection, turn));
+            : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity, slope));
 }
 
 [SmartEnum<int>]
@@ -153,7 +154,7 @@ public sealed partial class PerlinNoise {
     public float Gain { get; }
 
     public Fin<PerlinNoise> WithRoughness(float roughness)
-        => Octaves.TryCreate(Octaves.Detail, roughness, Octaves.Lacunarity, Octaves.Damping, Octaves.Advection, Octaves.Turn, out Octaves? octaves, out Fault<ImagingReason>? error)
+        => Octaves.TryCreate(Octaves.Detail, roughness, Octaves.Lacunarity, Octaves.Slope, out Octaves? octaves, out Fault<ImagingReason>? error)
             && TryCreate(Dimensions, octaves, Distortion, Fractal, Offset, Gain, out PerlinNoise? changed, out error) ? changed : error;
 
     static partial void ValidateFactoryArguments(
@@ -208,7 +209,7 @@ public sealed partial class ShardNoise {
 
     static partial void ValidateFactoryArguments(
         ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref float sharpness, ref int count)
-        => validationError = float.IsFinite(distortion) && sharpness is >= SHARPLOW and <= SHARPHIGH && count is >= 1 and <= (int)metal_noise_limit.shards
+        => validationError = float.IsFinite(distortion) && sharpness is >= 0.015625f and <= 1000f && count is >= 1 and <= (int)metal_noise_limit.shards
             ? null
             : Fault.Of(ImagingReason.Range, (dimensions, octaves, distortion, sharpness, count));
 }
@@ -222,8 +223,8 @@ public sealed partial class ShardNoise {
 [JsonDerivedType(typeof(Shard), nameof(Shard))]
 public closed record NoiseBasis {
     public sealed record Perlin(PerlinNoise Noise) : NoiseBasis {
-        public static Perlin Default { get; } = Fbm(Octaves.Create(2f, 0.5f, 2f)).ThrowIfFail();
-        public static Perlin Plain { get; } = Fbm(Octaves.Create(0f, Default.Noise.Octaves.Roughness, Default.Noise.Octaves.Lacunarity)).ThrowIfFail();
+        public static Perlin Default { get; } = Fbm(Octaves.Create(2f, 0.5f, 2f, default)).ThrowIfFail();
+        public static Perlin Plain { get; } = Fbm(Octaves.Create(0f, Default.Noise.Octaves.Roughness, Default.Noise.Octaves.Lacunarity, default)).ThrowIfFail();
 
         public static Fin<Perlin> Fbm(Octaves octaves, float distortion = 0f, Option<NoiseDimensions> dimensions = default)
             => PerlinNoise.TryCreate(dimensions.IfNone(NoiseDimensions.Three), octaves, distortion, Fractal.Fbm, 0f, 1f, out PerlinNoise? noise, out Fault<ImagingReason>? error)
@@ -270,7 +271,7 @@ public sealed record FlameShape(
     [Description("Share of the height over which the flame rounds in under itself")] public Fraction Root { get; init; } = Fraction.Clamped(0.18f);
     [Description("Width of a fold")] public ShortSideLength Fold { get; init; } = ShortSideLength.Create(0.12f);
     [Description("Height of a fold over its width")] public float Stretch { get; init; } = 2.2f;
-    [Description("Folds within folds")] public Octaves Folds { get; init; } = Octaves.Create(2f, 0.45f, 2.1f);
+    [Description("Folds within folds")] public Octaves Folds { get; init; } = Octaves.Create(2f, 0.45f, 2.1f, default);
     [Description("Swing of the fuel around its mean, with zero for a still flame")] public float Turbulence { get; init; } = 1.2f;
     [Description("Widths the tip is carried to the side")] public float Sway { get; init; } = 0.6f;
     [Description("Share of the fuel burning at once, which sets the thickness of the glowing sheet")] public Fraction Sheet { get; init; } = Fraction.Clamped(0.11f);

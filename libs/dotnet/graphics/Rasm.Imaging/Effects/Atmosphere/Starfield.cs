@@ -85,7 +85,7 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
             },
             ShortSideLength.Create(0.36f)),
         new CoverageLayer(new CoverageSource.Clouds(NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(6f, 0.65f, 2f), 0.4f).ThrowIfFail(),
+            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(6f, 0.65f, 2f, default), 0.4f).ThrowIfFail(),
             ScaleX = ShortSideLength.Create(0.4f),
             ScaleY = ShortSideLength.Create(0.4f),
         })) {
@@ -249,7 +249,7 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
     public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(1d / 48d);
 
     public NoiseSource Nebula { get; init; } = NoiseSource.Default with {
-        Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(6f, 0.56f, 2f), 0.6f).ThrowIfFail(),
+        Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(6f, 0.56f, 2f, default), 0.6f).ThrowIfFail(),
         ScaleX = ShortSideLength.Create(1f / 3f),
         ScaleY = ShortSideLength.Create(1f / 3f),
     };
@@ -328,13 +328,12 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
               let stars = placed with {
                   Elements = placed.Elements with { Travel = placed.Elements.Travel + Velocity * elapsed, Parallax = Parallax, Zoom = Flight is 0f ? Option<float>.None : Flight * elapsed },
               }
-              from seen in Fault.Unless(stars.Elements.Visits(level => Reach(stars.Elements, level, 1d / context.Extent.ShortSide)) <= ShadingTypes.metal_scatter_visits,
-                  ImagingReason.Range, (Stars, HaloRadius, SpikeLength, Floor))
               let field = new ProceduralField.Starfield(
                   this, stars, colors, spread, clouds, nebulaMask.Flatten(), dustMask.Flatten(), context.Encoding, Placement.Frame(context.Extent), Placement.Shares(context.Extent))
               select Some(SkyExposure is 0f ? context.Light(field) : context.Layer(field));
 
-    private double Reach(PointScatter stars, int level, double pixel) {
+    [Description("Farthest the light of a level's brightest star shows from its place")]
+    public double Reach(PointScatter stars, int level, double pixel) {
         double size = stars.Largest(level);
         double light = double.Tau * size * size * stars.Brightest(level);
         double width = double.Hypot(size, pixel);

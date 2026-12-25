@@ -7,6 +7,7 @@
             "schema": "./executors/cmake/schema.json",
             "description": "Configures CMake presets, builds the targets of batched projects sharing a tree, preset, and arguments in one cmake --build, applies the clang-tidy fixes a built preset exports, and runs follow-up commands"
         },
+        "clangd": { "implementation": "./dist/executors/clangd/executor#diagnose", "schema": "./executors/clangd/schema.json", "description": "Prints every finding clangd shows in an editor for C, C++ and Objective-C files whose content or includes changed" },
         "install": { "implementation": "./dist/executors/install/executor#runInstall", "schema": "./executors/install/schema.json", "description": "Builds a project and installs its build folder, replacing each installed file whole" },
         "bench": { "implementation": "./dist/executors/bench/executor#runBench", "schema": "./executors/bench/schema.json", "description": "Runs Release Google Benchmark executables of the workspace and of its merge base in interleaved rounds of a timed and an allocation-counting process" }
     }

@@ -1,13 +1,13 @@
 {
     "name": "@rasm/nx-metal",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin inferring Metal static analysis and AIR recursion and instruction limit checks",
+    "description": "Nx plugin inferring Metal static analysis and AIR recursion and instruction limit checks",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
         "executors.json",
         "executors/*/schema.json",
-        "executors/*/textures/*"
+        "textures/*"
     ],
     "type": "module",
     "sideEffects": false,
@@ -22,6 +22,7 @@
     },
     "dependencies": {
         "@rasm/nx": "workspace:*",
+        "@rasm/nx-cpp": "workspace:*",
         "@rasm/nx-swift": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:"

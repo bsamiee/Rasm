@@ -3,8 +3,11 @@ using System.Numerics;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Effects.Atmosphere;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 
@@ -24,6 +27,41 @@ public static class Populations {
                 thinness = layer.Thinness, additivity = layer.Additivity, crowding = layer.Crowding, colors = (uint)layer.Colors.Samples.Length,
             },
         };
+
+    internal static Fin<long> Visits(ProceduralField.PopulationLayer layer) => Visits(layer.Points, layer.Points.Elements.Largest, Pixel(layer.Frame), layer.Crowding);
+
+    internal static Fin<long> Visits(ProceduralField.Starfield field) {
+        (Starfield sky, PointScatter stars, double pixel) = (field.Settings, field.Stars.Elements, Pixel(field.Frame));
+        double shutter = sky.Shutter.TotalSeconds;
+        double approach = double.Log(2d) * sky.Flight * shutter;
+        double smeared = Vector2.Transform(Vector2.Zero, field.Frame).Length() * double.Abs(approach);
+        return Visits(field.Stars,
+            level => (sky.Reach(stars, level, pixel) + sky.Velocity.Length() * shutter * double.Exp2(double.Max(sky.Parallax, 0f) * (level + 1)) + smeared) / double.Max(1d - double.Max(approach, 0d), float.Epsilon),
+            pixel, sky.Crowding);
+    }
+
+    private static double Pixel(Matrix3x2 frame) => double.Sqrt(float.Abs(frame.GetDeterminant()));
+
+    private static Fin<long> Visits(PointPopulation points, Func<int, double> reach, double margin, double crowding = 0d) {
+        metal_population_parameters population = (points with {
+            Clusters = points.Clusters.Map(static held => held with {
+                Places = held.Places with { Places = held.Places.Places with { Sizes = Ended(held.Places.Places.Sizes), Lights = Ended(held.Places.Places.Lights) } },
+            }),
+        }).Parameters(static _ => new metal_table_texture { handle = ulong.MaxValue });
+        metal_population_visits visits = ShadingTypes.metal_population_visited(population, new metal_population_reach {
+            levels = Enumerable.Range(0, points.Elements.Places.Levels).Select(level => (float)reach(level)).ToArray(),
+            margin = (float)margin, crowd = crowding > 0d ? (float)(2d * crowding / (margin * margin)) : float.PositiveInfinity,
+        });
+        float count = visits.elements + visits.clusters + visits.members;
+        (float _, string part, string control) = Seq(
+            (visits.members, nameof(Clustering), nameof(Clustering.Members)),
+            (visits.elements, nameof(PointPopulation.Elements), nameof(Scatter.Spacing)),
+            (visits.clusters, nameof(PointPopulation.Clusters), nameof(Scatter.Spacing))).MaxBy(static row => row.Item1);
+        return Fault.Unless(count <= ShadingTypes.metal_population_budget, ImagingReason.Range, new { Visits = count, Limit = ShadingTypes.metal_population_budget, Part = part, Control = control })
+            .Map(_ => (long)count);
+
+        static Distribution Ended(Distribution law) => law with { Most = (float)law.Largest(0d) };
+    }
 
     internal static IO<Unit> Relaxed(CommandScope scope, (ProceduralField.ScatterSites Sites, PixelExtent Extent) state, MPSImage destination) {
         ((uint seed, Relaxation relaxation), PixelExtent extent) = state;
@@ -67,11 +105,14 @@ public static class Populations {
                        side is > 0f and < float.PositiveInfinity && tiles is >= 1 and <= MostTiles && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center))
                        && clearance >= 0f && contact is >= 0f and <= 1f, ImagingReason.Range, (side, center, clearance, contact)))
                    from whole in IO.lift(Fault.Unless(population.Uniform, ImagingReason.Unsupported, population))
+                   from visits in IO.lift(Visits(population, static _ => 0d, side / tiles * double.Sqrt(0.5d)))
+                   let widest = contact * Enumerable.Range(0, population.Elements.Places.Levels).Max(population.Elements.Largest)
+                   from neighbors in IO.lift(clearance + widest > 0d ? Visits(population, level => contact * population.Elements.Largest(level), clearance + widest) : 0L)
                    from held in encoder.Emitted(
                        new population_emission {
                            population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact,
                        }, tiles, ((population.Elements.Places.Levels + 1) * population.Elements.Places.Layers) + 1,
-                       (long)PitchesPerTile * PitchesPerTile * population.Elements.Places.Levels, population.Cells)
+                       visits, neighbors)
                    select held;
         }
     }

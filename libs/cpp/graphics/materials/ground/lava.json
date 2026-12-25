@@ -150,12 +150,15 @@
                 "spread": 0.06,
                 "wind": 1.5708
             },
-            "drag": 0.12,
-            "lobe": 0.6,
+            "drag": 0.09,
+            "lobe": 0.45,
             "skin": 700.0,
             "core": 1250.0,
             "stretching": 0.5,
-            "seed": 34
+            "seed": 34,
+            "crust": {
+                "pitch": 0.02
+            }
         },
         "molten": {
             "base": "crusting",

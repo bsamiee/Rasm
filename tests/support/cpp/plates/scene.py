@@ -189,6 +189,7 @@ def photographed(folder, extent):
 
 
 def staged(size, exposure=None):
+    exposure = exposed() if exposure is None else exposure
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     bpy.ops.mesh.primitive_grid_add(x_subdivisions=PIXELS, y_subdivisions=PIXELS, size=size, calc_uvs=True)
@@ -212,7 +213,7 @@ def staged(size, exposure=None):
     render.engine, scene.cycles.device, scene.cycles.samples, scene.cycles.use_denoising = "CYCLES", "CPU", SAMPLES, False
     render.resolution_x = render.resolution_y = PIXELS
     scene.view_settings.view_transform = "Standard"
-    scene.view_settings.exposure = exposed() if exposure is None else exposure
+    scene.view_settings.exposure = exposure
     render.image_settings.file_format = "PNG"
     render.use_persistent_data = True
     return panel

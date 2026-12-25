@@ -3,7 +3,6 @@
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../coatings/films.h"
-#include "../coatings/paint.h"
 #include "../stage.h"
 #include "../structure/strands.h"
 #include "../textiles/weave.h"
@@ -30,6 +29,8 @@ typedef struct ROLE(substance, 0.3F) material_composite {
 } material_composite;
 
 #ifdef __METAL_VERSION__
+
+#include "../coatings/paint.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -65,8 +65,8 @@
     "material_growth": {
         "moss": {
             "matter": {
-                "fresh": {"color": [0.16, 0.22, 0.04], "roughness": 0.8},
-                "aged": {"color": [0.05, 0.075, 0.018], "roughness": 0.9},
+                "fresh": {"color": [0.15, 0.155, 0.036], "roughness": 0.8},
+                "aged": {"color": [0.066, 0.064, 0.02], "roughness": 0.9},
                 "turning": 3.0,
                 "scattering": 3000.0,
                 "porosity": 0.9,
@@ -93,7 +93,7 @@
         },
         "lichen": {
             "matter": {
-                "fresh": {"color": [0.42, 0.46, 0.16], "roughness": 0.9},
+                "fresh": {"color": [0.35, 0.37, 0.2], "roughness": 0.9},
                 "aged": {"color": [0.27, 0.3, 0.22], "roughness": 0.95},
                 "turning": 30.0,
                 "scattering": 20000.0,

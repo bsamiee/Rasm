@@ -89,26 +89,26 @@
         },
         "spalled": {
             "tint": [
-                0.86,
-                0.82,
-                0.76
+                0.94,
+                0.92,
+                0.89
             ],
             "share": 0.55,
-            "thickness": 0.006,
+            "thickness": 0.009,
             "reach": 0.4,
             "raggedness": 0.5,
             "seed": 37
         },
         "patina": {
             "tint": [
-                1.35,
-                1.65,
-                2.0
+                1.15,
+                1.32,
+                1.5
             ],
-            "share": 0.38,
+            "share": 0.32,
             "thickness": 0.0004,
-            "reach": 0.3,
-            "raggedness": 0.62,
+            "reach": 0.18,
+            "raggedness": 0.68,
             "seed": 38
         }
     },
@@ -1138,9 +1138,9 @@
                     "ior": 1.5
                 },
                 "swell": {
-                    "amplitude": 0.05,
+                    "amplitude": 0.08,
                     "reach": 1.1,
-                    "hurst": 0.8,
+                    "hurst": 0.72,
                     "ductility": 0.25
                 },
                 "grain": 0.012,
@@ -1165,9 +1165,9 @@
                     "ior": 1.5
                 },
                 "swell": {
-                    "amplitude": 0.05,
+                    "amplitude": 0.07,
                     "reach": 1.4,
-                    "hurst": 0.85,
+                    "hurst": 0.75,
                     "ductility": 0.25
                 },
                 "grain": 0.006,

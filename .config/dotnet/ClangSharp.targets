@@ -17,7 +17,7 @@
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Bindings">
-        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Access="Internal" Bundled="true" Presets="true" Layout="false" />
+        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Access="Internal" Bundled="true" Presets="true" Layout="false" Bodies="false" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -27,6 +27,8 @@
         <_BindingTool Include="ClangSharpPInvokeGenerator;ClangSharpPInvokeGenerator.exe;clang++;clang++.exe" />
         <_BindingOption Include="--language=$(_BindingLanguage);--std=$(_BindingStandard);--additional=-Werror;--additional=-ffreestanding;--additional=--target=arm64-apple-macos" />
         <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=funcs-with-body=false;--generate=file-scoped-namespaces;--log=exclusions" />
+        <_BindingBody Include="--generate=funcs-with-body=true;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=__builtin_fabsf=float.Abs;--remap=__builtin_floorf=float.Floor;--remap=__builtin_sqrtf=float.Sqrt" />
+        <_BindingBody Include="--remap=__builtin_hypotf=float.Hypot;--remap=__builtin_powf=float.Pow;--remap=__builtin_expf=float.Exp;--remap=__builtin_exp2f=float.Exp2;--remap=__builtin_logf=float.Log;--remap=__builtin_acosf=float.Acos" />
     </ItemGroup>
 
     <ItemGroup Label="Remappings" Condition="'@(BindingHeader)' != ''">
@@ -40,6 +42,7 @@
         <_BindingNumericType Include="System.Numerics.Vector3" Declaration="packed_float3" />
         <_BindingNumericType Include="System.Numerics.Vector4" Declaration="packed_float4" />
         <_BindingNumericType Include="System.Runtime.Intrinsics.Vector64&lt;float&gt;" Declaration="simd_float2" />
+        <_BindingNumericType Include="System.Runtime.Intrinsics.Vector64&lt;uint&gt;" Declaration="simd_uint2" />
         <_BindingNumericType Include="System.Runtime.Intrinsics.Vector128&lt;float&gt;" Declaration="simd_float3" />
         <_BindingNumericType Include="System.Runtime.Intrinsics.Vector128&lt;float&gt;" Declaration="simd_float4" />
         <_BindingNumericType Include="System.Numerics.Quaternion" Declaration="metal_packed_quaternion" />
@@ -72,7 +75,7 @@
 
     <Target Name="ListBindingSets">
         <ItemGroup>
-            <_BindingSet Include="@(BindingHeader->'%(MethodClassName)')" KeepMetadata="MethodClassName;Namespace;Access;LibraryPath;IncludeDirectory;Using;DigestEntry;Bundled" KeepDuplicates="false" />
+            <_BindingSet Include="@(BindingHeader->'%(MethodClassName)')" KeepMetadata="MethodClassName;Namespace;Access;LibraryPath;IncludeDirectory;Using;DigestEntry;Bundled;Bodies" KeepDuplicates="false" />
             <_BindingLibrary Include="@(_BindingSet->HasMetadata('LibraryPath'))" />
             <_BindingSource Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).g.cs');@(_BindingSet->'$(_BindingOutputDir)%(Identity).Widths.g.cs')" KeepMetadata="MethodClassName" />
             <_InterfaceDigestSource Include="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')" />
@@ -114,6 +117,7 @@
             <_BindingToolFile Include="$([Microsoft.Build.Utilities.ToolLocationHelper]::FindRootFolderWhereAllFilesExist('$(_BindingToolFolders)', '%(_BindingTool.Identity)'))/%(_BindingTool.Identity)" />
             <_BindingToolBuild Include="$([MSBuild]::ValueOrDefault('$([System.IO.FileInfo]::new(`%(_BindingToolFile.FullPath)`).LinkTarget)', '%(_BindingToolFile.FullPath) %(_BindingToolFile.ModifiedTime)'))" Condition="Exists('%(_BindingToolFile.FullPath)')" /> <!-- Package stores link each build of a tool from a path of its own -->
             <_BindingArgument Include="@(_BindingToolBuild->'# %(Identity)');@(_BindingOption)" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingArgument Include="@(_BindingBody)" MethodClassName="%(_BindingSet.Identity)" Condition="'%(_BindingSet.Bodies)' == 'true'" />
             <_BindingArgument Include="--namespace=%(_BindingSet.Namespace);--method-class-name=%(_BindingSet.Identity);--with-access-specifier=%2a=%(_BindingSet.Access);--output=%(_BindingSet.Identity)/source" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="--additional=-Xclang;--additional=-header-include-file;--additional=-Xclang;--additional=%(_BindingSet.Identity)/headers" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingHelper->'--generate=helper-types')" MethodClassName="%(_BindingHelper.Identity)" />

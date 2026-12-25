@@ -185,7 +185,7 @@ struct Alpha_outline {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_EFFECT("starfield", SwiftUI::Layer, Starfield);
-INSTANTIATE_EFFECT("cloud", half4, Layer_view<cloud_layer_from<Table_texels>>);
+INSTANTIATE_EFFECT("cloud", half4, Layer_view<cloud_picture_from<Table_texels>>);
 INSTANTIATE_EFFECT("flame", half4, Layer_view<flame_from<Table_texels>>);
 INSTANTIATE_EFFECT("embers", half4, Layer_view<embers_from<Table_texels>>);
 INSTANTIATE_EFFECT("lightning", half4, Lightning);

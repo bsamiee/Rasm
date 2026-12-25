@@ -249,6 +249,7 @@ public static partial class ShaderTypes {
 
     public static partial metal_seed_parameters Parameters(this HashSeed source);
 
+    [MapNestedProperties(nameof(Octaves.Slope))]
     public static partial metal_octaves_parameters Parameters(this Octaves source);
 
     private static partial metal_iris_parameters Map(Iris source);

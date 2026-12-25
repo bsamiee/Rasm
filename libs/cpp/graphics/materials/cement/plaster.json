@@ -1,15 +1,15 @@
 {
     "material_strands": {
         "floated_sand": {
-            "length": 0.03,
+            "length": 0.012,
             "length_spread": 1.2,
             "width": 0.0018,
             "width_spread": 1.0,
             "depth": -0.0004,
             "depth_spread": 1.0,
-            "curvature_spread": 20.0,
-            "orientation_spread": 0.4,
-            "density": 0.5,
+            "curvature_spread": 60.0,
+            "orientation_spread": 1.2,
+            "density": 0.28,
             "density_spread": 1.0,
             "taper": 0.8,
             "displaced": 0.4,
@@ -37,7 +37,7 @@
                     "color": [0.567, 0.4995, 0.40500003],
                     "dark": [0.21, 0.185, 0.165],
                     "opacity": 0.4,
-                    "size": 0.0015,
+                    "size": 0.0026,
                     "share": 0.6,
                     "relief": 0.5,
                     "raggedness": 0.2,

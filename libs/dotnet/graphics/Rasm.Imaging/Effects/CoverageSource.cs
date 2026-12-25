@@ -30,7 +30,7 @@ public closed record CoverageSource {
 
     public sealed record Clouds(NoiseSource Noise, int Seed = 0, float FourthCoordinate = 0f) : CoverageSource {
         public static Clouds Default { get; } = new(NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(4f, 0.5f, 2f), 0.4f).ThrowIfFail(),
+            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(4f, 0.5f, 2f, default), 0.4f).ThrowIfFail(),
             ScaleX = ShortSideLength.Create(0.45f),
             ScaleY = ShortSideLength.Create(0.3f),
         });

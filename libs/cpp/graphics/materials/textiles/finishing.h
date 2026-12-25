@@ -28,6 +28,7 @@ typedef struct ROLE(finish, 0.5F) material_folds {
 
 #include "../../shading/gradient_noise.h"
 #include "../../shading/strewing.h"
+#include "../coatings/dye.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

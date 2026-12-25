@@ -76,14 +76,14 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
     constexpr float finest = 0x1p-10F;
     constexpr float swept_forward = 0.8F;
     constexpr float pale = 0.35F;
-    constexpr float shaded = 0.45F;
+    constexpr float shaded = 0.3F;
     constexpr float straying = 0.35F;
     constexpr float fullest = 8.0F;
     const Surface_location at = held.stock;
     const float pixel = at.footprint();
     const bool sprung = blades > 1U;
     const Dual<2> laid_on = held.height * draping;
-    const Dual<2> strayed = ruggedness(at, mottle, brownian, branch(seed, 4U));
+    const Dual<2> strayed = mottle > 0.0F ? ruggedness(at, mottle, brownian, branch(seed, 4U)) : Dual<2>();
 
     const auto piece = [&](const Dual_vector<2, 2> stem, const float extent, const uint name) -> Litter_piece {
         const float4 draw = unit_draws(pcg(uint4(name, seed, 1U, 0U)));
@@ -153,7 +153,7 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
         const float crowd = safe_div(share, portion) * (clumping > 0.0F ? 2.0F : 1.0F);
         const Strewing law{.share = crowd, .size = size, .least = sprung ? 1.0F : least, .ratio = 1.0F, .levels = Steps<4U>(metal::ceil(crowd / fullest)).count, .stray = 0.5F * bow};
         const Litter_heap heap = strewn<2>(law, at, seed, Litter_heap{}, grown, [](const Litter_heap so, const Litter_heap drawn, const Strewn_level) { return so.with(drawn.under).with(drawn.top); });
-        const float seen = noise_visibility(0.5F * safe_div(pixel, length * width));
+        const float seen = noise_visibility(safe_div(pixel, length * width));
 
         const auto covered = [&](const Surface_state ground, const Litter_piece laid) {
             const auto painted = [&] {

@@ -16,8 +16,8 @@
         }
     },
     "material_dye": {
-        "cognac": {"color": [0.2, 0.055, 0.014, 1.0], "depth": 0.9, "absorption": 0.6, "mottling": 0.3, "reach": 0.03, "seed": 2},
-        "logwood": {"color": [0.013, 0.013, 0.014, 1.0], "depth": 2.2, "absorption": 0.3, "mottling": 0.05, "reach": 0.05, "seed": 2}
+        "cognac": {"color": [0.2, 0.055, 0.014], "depth": 0.9, "absorption": 0.6, "mottling": 0.3, "reach": 0.03, "seed": 2},
+        "logwood": {"color": [0.013, 0.013, 0.014], "depth": 2.2, "absorption": 0.3, "mottling": 0.05, "reach": 0.05, "seed": 2}
     },
     "material_film": {
         "pigment": {

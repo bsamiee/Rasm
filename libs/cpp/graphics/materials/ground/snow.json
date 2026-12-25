@@ -46,8 +46,8 @@
                     "ior": 1.31
                 },
                 "swell": {
-                    "amplitude": 0.03,
-                    "reach": 1.2,
+                    "amplitude": 0.04,
+                    "reach": 0.5,
                     "hurst": 0.85,
                     "ductility": 1.0
                 },
@@ -171,8 +171,8 @@
                 "grain": 0.008,
                 "relief": 0.0008,
                 "persistence": 0.6,
-                "mottle": 1.4,
-                "patch": 0.35,
+                "mottle": 1.0,
+                "patch": 0.16,
                 "moisture": 0.35,
                 "porosity": 0.5,
                 "seed": 7
@@ -188,9 +188,9 @@
             "compaction": 0.65,
             "radius": 0.0007,
             "dirt": [
-                7.0,
-                9.5,
-                15.0
+                5.0,
+                10.0,
+                26.0
             ]
         },
         "driven": {

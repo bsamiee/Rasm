@@ -241,8 +241,7 @@ static inline auto films_of(const Level level) -> Plate_films {
 }
 
 struct Printed_light {
-    Band_spectrum near;
-    Band_spectrum wide;
+    Band_spectrum passed;
     Band_spectrum turned;
 };
 
@@ -261,43 +260,34 @@ static inline auto solid_darkness(const Ink_layer ink) -> float {
     return 1.0F - metal::dot(ink.passed.mapped(ink.reflected, over_white).color(), float3(1.0F / 3.0F));
 }
 
-template <typename Layer>
-static inline auto printed_reflectance(const Band_spectrum paper, const uint count, const Layer layer, const Plate_films near, const Plate_films wide) -> Band_spectrum {
+static inline auto dot_contrast(const Print_screen screen, const Paper_stock stock) -> float { return metal::exp(-math_tau * stock.scattering * screen.ruling / meters_per_inch); }
+
+static inline auto unresolved_contrast(const Print_screen screen, const Paper_stock stock, const float texel) -> float {
+    return dot_contrast(screen, stock) * (1.0F - screen_resolved(screen.ruling / meters_per_inch * texel));
+}
+
+template <typename Layer, typename Contrast>
+static inline auto printed_reflectance(const Band_spectrum paper, const uint count, const Layer layer, const Contrast contrast, const Plate_films near, const Plate_films wide) -> Band_spectrum {
     const auto over = [&](const uint plate, const Printed_light held) {
         const auto covered = [&] {
             const Ink_layer ink = layer(plate);
             const Ink_layer here = filmed(ink, near[plate]);
             const Ink_layer around = filmed(ink, wide[plate]);
-            const Band_spectrum twice = product(here.passed, here.passed);
-            return Printed_light{product(held.near, here.passed), product(held.wide, around.passed), here.reflected + product(twice, held.turned)};
+            const float share = metal::saturate(near[plate]);
+            const float apart = contrast(plate) * share * (1.0F - share);
+            const Band_spectrum returned = product(here.passed, around.passed) + ink.passed.mapped([&](const float4 passed) { return apart * (1.0F - passed) * (1.0F - passed); });
+            return Printed_light{product(held.passed, returned), here.reflected + product(returned, held.turned)};
         };
         return near[plate] > 0.0F || wide[plate] > 0.0F ? covered() : held;
     };
-    const Printed_light light = fold(Steps<print_limit_plates>(count), Printed_light{1.0F, 1.0F, 0.0F}, over);
-    const Band_spectrum returned = product(paper, light.turned).mapped([](const float4 again) { return 1.0F / (1.0F - again); });
-    return light.turned + product(product(paper, returned), product(light.near, light.wide));
+    const Printed_light light = fold(Steps<print_limit_plates>(count), Printed_light{1.0F, 0.0F}, over);
+    const Band_spectrum again = product(paper, light.turned).mapped([](const float4 returned) { return 1.0F / (1.0F - returned); });
+    return light.turned + product(product(paper, again), light.passed);
 }
 
 template <typename Stock>
 static inline auto sheet_bands(const Stock& stock) -> Band_spectrum {
     return product(sampled_bands(stock.reflectance), Band_spectrum::reflecting(metal::exp10(-float3(stock.density))));
-}
-
-template <typename Layer>
-static inline auto printed_reflectance(const Band_spectrum paper, const uint count, const Layer layer, const Plate_films films) -> Band_spectrum {
-    struct Light {
-        Band_spectrum passed;
-        Band_spectrum turned;
-    };
-    const Light light = fold(Steps<print_limit_plates>(count), Light{1.0F, 0.0F}, [&](const uint plate, const Light held) {
-        const auto covered = [&] {
-            const Ink_layer here = filmed(layer(plate), films[plate]);
-            return Light{product(held.passed, here.passed), here.reflected + product(product(here.passed, here.passed), held.turned)};
-        };
-        return films[plate] > 0.0F ? covered() : held;
-    });
-    const Band_spectrum returned = product(paper, light.turned).mapped([](const float4 again) { return 1.0F / (1.0F - again); });
-    return light.turned + product(product(paper, returned), product(light.passed, light.passed));
 }
 
 // --- [VARIATION]
@@ -426,14 +416,13 @@ static inline auto halftone_from(const float4 color, const float2 point, const d
             const auto order = [&](const Screen_place cell) { return tile_order(thresholds, index, screen, cell); };
             const float edge = screened_edge(screen, order, at, {tones[index], float2(0.0F)}, texel, branch(process.seed, index), {float2(0.0F), metal::float2x2(0.0F)});
             const float share = screened_coverage(screen, edge, edge * texel - process.press.spread, process.press.spread, texel, texel);
-            const float scattered = metal::exp(-math_tau * process.stock.scattering * screen.ruling / meters_per_inch);
-            return float2(share, metal::mix(spread_tone(screen, tones[index], process.press.spread), share, scattered));
+            return float2(share, metal::mix(spread_tone(screen, tones[index], process.press.spread), share, dot_contrast(screen, process.stock)));
         };
         return index < process.count ? printed() : float2(0.0F);
     };
     const metal::array<float2, print_limit_plates> films{{struck(0U), struck(1U), struck(2U), struck(3U), struck(4U), struck(5U), struck(6U), struck(7U)}};
     const auto gathered = [&](const uint side) { return films_of([&](const uint plate) { return films[plate][side]; }); };
-    const Band_spectrum light = printed_reflectance(sheet_bands(process.stock), process.count, [&](const uint plate) { return solved_ink(inks, plate); }, gathered(0U), gathered(1U));
+    const Band_spectrum light = printed_reflectance(sheet_bands(process.stock), process.count, [&](const uint plate) { return solved_ink(inks, plate); }, [&](const uint plate) { return unresolved_contrast(process.plates[plate].screen, process.stock, texel); }, gathered(0U), gathered(1U));
     return float4(light.color(), color.a);
 }
 

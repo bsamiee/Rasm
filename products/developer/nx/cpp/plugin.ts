@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
@@ -13,6 +13,7 @@ import { CMakeLists } from '#/cmake-lists';
 
 const HEADERS = ['**', '*.{h,hh,hpp,hxx,inc,inl,ipp,tpp,modulemap}'] as const;
 const CONFIGURED = ['**/{.cmake,CMakeFiles,Testing}/**', '**/{*.ninja,.ninja_*,CMakeCache.txt,compile_commands.json,cmake_install.cmake,CTestTestfile.cmake}'] as const;
+const CLANGD_SOURCES = '**/*.{h,hpp,c,cc,cpp,m,mm}';
 const FOLLOWING = new Set(['add_subdirectory', 'foreach', 'include']);
 const DECLARING = new Set(['add_library', 'add_executable']);
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'gpu', CUDA: 'gpu', OpenCL: 'gpu', OpenGL: 'gpu' };
@@ -43,6 +44,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
     const { workspaceRoot, options, cores, parallel, glob, targetName } = context;
     const { CMakeTree } = yield* Effect.promise(() => import('#/cmake-tree'));
     const tree = posix.dirname(file);
+    const clangd = posix.join(tree, '.clangd');
     const presets = yield* new CMakeTree({ workspaceRoot, tree }).presets;
 
     // --- [PRESETS]
@@ -90,7 +92,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
     const hosts = [...matches.map(({ name, regex }) => ({ name, test: (word: string) => regex.test(word) })), ...packaged];
     const hostOf = (words: readonly string[]) => hosts.find(({ test }) => words.some(test))?.name;
     const buildWeight = (rows: readonly { readonly jobs: number }[]) => rows.reduce((peak, { jobs }) => Math.max(peak, jobs), 1);
-    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'merge' | 'sampling' | 'release' | 'local'>) => ({ verb, ...extra, target: { executor: context.executor('cmake'), ...target } });
+    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'merge' | 'variant' | 'sampling' | 'release' | 'local'>) => ({ verb, ...extra, target: { executor: context.executor('cmake'), ...target } });
     const defaults = context.nxJsonConfiguration.namedInputs?.['default'] ?? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'];
 
     // --- [SYSTEMS]
@@ -305,6 +307,21 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
             configure: when(planned(system), (held) =>
                 rowOf('configure', { weight: cores, inputs: ['default', ...treeInputs, ...toolchains(plans)], ...configured(held, ({ configure }) => ({ tree, presets: [{ configure }] })), metadata: describe(`Configures one CMake preset tree of ${title}, as each task does for its own`, 'cmake --help') }),
             ),
+            clangd: when(existsSync(join(workspaceRoot, clangd)) ? linting : [], ([{ configure }]) =>
+                rowOf(
+                    'check',
+                    {
+                        executor: context.executor('clangd'),
+                        weight: parallel,
+                        cache: true,
+                        dependsOn: [{ target: targetName('configure'), configuration: configure }],
+                        inputs: [NxWorkspace.fileset(tree, CLANGD_SOURCES), NxWorkspace.fileset(clangd), NxWorkspace.fileset(tree, '**', '.clang-tidy'), ...treeInputs, ...toolchains(linting), { runtime: 'clangd --version' }],
+                        options: {},
+                        metadata: describe('Reports every finding clangd shows in an editor over C, C++ and Objective-C files', 'clangd --help'),
+                    },
+                    { merge: true, variant: 'clangd' },
+                ),
+            ),
         };
     };
     const seen = (system: NodeJS.Platform) => views.getOrInsertComputed(system, view);
@@ -325,7 +342,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
         (one, other) => one.manifest === other.manifest,
     ).filter(({ manifest }) => NxWorkspace.isContained(manifest) && basename(manifest) === 'vcpkg.json');
     const workspaceRows = [
-        ...presets.platforms.flatMap((system) => seen(system).configure.map((row) => ({ ...row, platforms: [system] }))),
+        ...presets.platforms.flatMap((system) => [...seen(system).configure, ...seen(system).clangd].map((row) => ({ ...row, platforms: [system] }))),
         ...when(manifests, (held) =>
             context.upgrade({
                 options: {
@@ -372,7 +389,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
         },
         sources: Array.dedupe([...stated.files, ...layouts.flatMap(({ vcpkg }) => vcpkg.sources), ...ports.map(Struct.get('manifest'))].filter(NxWorkspace.isContained)),
         listings: Array.dedupe([...layouts.flatMap(({ vcpkg }) => vcpkg.overlays).map((at) => `${escapeGlob(at)}/*/{vcpkg.json,CONTROL}`), lists]),
-        installed: presets.installed,
+        installed: [...presets.installed, join(workspaceRoot, clangd)],
         environment: presets.environment,
         edges: [...required, ...members.flatMap((member) => facing(systems(member.conditions)).linking.filter(({ source }) => source === member.root))],
     };

@@ -8,7 +8,8 @@
             "failure": {
                 "preference": {"edge": 1.0, "seam": 2.0, "runoff": 1.0, "reach": 0.01, "clustering": 1.0, "cluster": 0.3},
                 "sites": {"spacing": 0.2, "delay": 12.0, "speed": 0.003, "speed_spread": 1.5, "raggedness": 0.35, "generations": 5},
-                "seed": 61
+                "seed": 61,
+                "wander": 0.003
             },
             "age": 8.0,
             "primer": 0.9,

@@ -493,7 +493,8 @@ struct Reader {
                     stage.names.merge(name.empty() ? std::map<std::string, std::string>{} : std::map<std::string, std::string>{{spots[index].path, name}});
                     return state(part, spots[index], at, without(entry, entry_keys));
                 };
-                return entry == nil ? refused(at, std::format("is {}, no entry with a name", shown(list[index]))) : twice ? refused(at, "stands there twice") : build();
+                return as<NSString>(list[index]) != nil ? state(part, spots[index], at, list[index])
+                       : entry == nil ? refused(at, std::format("is {}, no entry", shown(list[index]))) : twice ? refused(at, "stands there twice") : build();
             });
         };
         return value == NSNull.null        ? restore(all, place)

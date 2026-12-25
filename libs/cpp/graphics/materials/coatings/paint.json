@@ -22,23 +22,24 @@
         "whitewash": {
             "film": {
                 "colorants": [{"name": "lime", "pigment": "pigment_lime", "share": 0.4}],
-                "thickness": 6e-05,
-                "cling": 0.12,
+                "thickness": 0.0006,
+                "leveling": 0.02,
+                "cling": 0.1,
                 "unevenness": 0.5,
-                "reach": 0.3,
+                "reach": 0.12,
                 "roughness": 0.9,
                 "ior": 1.5,
                 "chalking": 0.9
             },
-            "strokes": "brush",
+            "strokes": {"base": "brush", "bead": 0.0002, "load": 0.45, "stipple": [0.014, 0.01], "relief": 0.00025, "persistence": 0.6, "peaking": 0.3},
             "loss": {
                 "fronts": {
-                    "preference": {"reach": 0.004, "clustering": 1.0, "cluster": 0.4},
+                    "preference": {"edge": 2.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.4},
                     "sites": {"spacing": 0.09, "delay": 3.0, "speed": 0.012, "speed_spread": 1.5, "raggedness": 0.6, "generations": 5},
                     "seed": 18
                 },
                 "dose": 1.4,
-                "refuge": 1.5
+                "refuge": 3.0
             },
             "seed": 18
         },

@@ -23,7 +23,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
 
     private static readonly WaveNoise s_wave = NoiseBasis.Wave.Default.Noise;
     private static readonly NoiseBasis s_shimmer =
-        NoiseBasis.Perlin.Fbm(Octaves.Create(3f, 0.5f, 2.1f)).ThrowIfFail();
+        NoiseBasis.Perlin.Fbm(Octaves.Create(3f, 0.5f, 2.1f, default)).ThrowIfFail();
 
     public static NoiseTexture Default { get; } = new();
 
@@ -39,7 +39,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
 
     public static NoiseTexture VoronoiNoise { get; } = TurbulentNoise with {
         Noise = TurbulentNoise.Noise with {
-            Basis = new NoiseBasis.Voronoi(Procedural.VoronoiNoise.Create(NoiseDimensions.Three, Octaves.Create(1f, 0.5f, 2f), VoronoiFeature.F1, 2f, 1f, 0f)),
+            Basis = new NoiseBasis.Voronoi(Procedural.VoronoiNoise.Create(NoiseDimensions.Three, Octaves.Create(1f, 0.5f, 2f, default), VoronoiFeature.F1, 2f, 1f, 0f)),
         },
     };
 
@@ -61,7 +61,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
 
     public static NoiseTexture Shards { get; } = VoronoiNoise with {
         Noise = VoronoiNoise.Noise with {
-            Basis = new NoiseBasis.Voronoi(Procedural.VoronoiNoise.Create(NoiseDimensions.Three, Octaves.Create(2.56f, 0.165441f, 2.6f), VoronoiFeature.F1, 0.4f, 1f, 1f)),
+            Basis = new NoiseBasis.Voronoi(Procedural.VoronoiNoise.Create(NoiseDimensions.Three, Octaves.Create(2.56f, 0.165441f, 2.6f, default), VoronoiFeature.F1, 0.4f, 1f, 1f)),
             ScaleX = ShortSideLength.Create(0.075f),
             ScaleY = ShortSideLength.Create(0.075f),
         },
@@ -69,7 +69,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
 
     public static EffectLook<NoiseTexture> Flow { get; } = new(nameof(Flow), Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(2.48f, 0f, 12.4f), 7.25f).ThrowIfFail(),
+            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(2.48f, 0f, 12.4f, default), 7.25f).ThrowIfFail(),
             Evolution = 0.15f,
         },
         Warp = 0.0566f,
@@ -85,7 +85,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
 
     public static NoiseTexture Vortex { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(4f, 0.2f, 3f), 0.5f).ThrowIfFail(),
+            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(4f, 0.2f, 3f, default), 0.5f).ThrowIfFail(),
             ScaleX = ShortSideLength.Create(1f / 6f),
             ScaleY = ShortSideLength.Create(1f / 6f),
             Evolution = 0.3f,
@@ -109,7 +109,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
 
     public static NoiseTexture Smoke { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(5f, 0.55f, 2f), 0.5f).ThrowIfFail(),
+            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(5f, 0.55f, 2f, default), 0.5f).ThrowIfFail(),
             ScaleX = ShortSideLength.Create(PixelExtent.Reference.Across(0.2f)),
             ScaleY = ShortSideLength.Create(PixelExtent.Reference.Across(1.5f * 0.2f)),
             DriftY = ShortSideLength.Create(PixelExtent.Reference.Across(0.05f)),
@@ -124,14 +124,14 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
 
     public static NoiseTexture Mist { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(5f, 0.52f, 2.05f), 0.15f).ThrowIfFail(),
+            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(5f, 0.52f, 2.05f, default), 0.15f).ThrowIfFail(),
             ScaleX = ShortSideLength.Create(PixelExtent.Reference.Across(0.6f)),
             ScaleY = ShortSideLength.Create(PixelExtent.Reference.Across(0.19f)),
             DriftX = ShortSideLength.Create(PixelExtent.Reference.Across(0.025f)),
             Evolution = 0.12f,
         },
         Warp = 0.05f,
-        WarpBasis = NoiseBasis.Perlin.Fbm(Octaves.Create(3f, 0.5f, 2f)).ThrowIfFail(),
+        WarpBasis = NoiseBasis.Perlin.Fbm(Octaves.Create(3f, 0.5f, 2f, default)).ThrowIfFail(),
         Colors = Ramps.Threshold(new Unicolour(ColourSpace.RgbLinear, 0.88d, 0.92d, 0.97d), Fraction.Clamped(0.28f), Fraction.Clamped(0.88f), eased: true),
         Extinction = 0.68f,
         Shadow = 0.32f,
@@ -143,7 +143,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
     public NoiseSource Noise { get; init; } = NoiseSource.Default with { ScaleX = ShortSideLength.Create(1f / 5f), ScaleY = ShortSideLength.Create(1f / 5f) };
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
     public NoiseBasis WarpBasis { get; init; } =
-        new NoiseBasis.Wave(WaveNoise.Create(NoiseDimensions.Three, Octaves.Create(2f, 0.186957f, 2f), 14.9f, WaveType.Bands, WaveProfile.Sine, Angle.FromRadians(-3), 1.3f));
+        new NoiseBasis.Wave(WaveNoise.Create(NoiseDimensions.Three, Octaves.Create(2f, 0.186957f, 2f, default), 14.9f, WaveType.Bands, WaveProfile.Sine, Angle.FromRadians(-3), 1.3f));
     public ColorRamp Colors { get; init; } = Ramps.Sampled(
         static value => new Unicolour(ColourSpace.RgbLinear, value, value, value, 0.5d * value * value), 0f, 0.5f, 1f);
     [Range(0d, double.PositiveInfinity)] public float Contrast { get; init; } = 1f;

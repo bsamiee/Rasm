@@ -332,17 +332,19 @@ static inline auto held_tone(const Print_screen screen, const float2 cell, const
     return share < screen.least_dot ? thinned() : tone;
 }
 
-static inline auto narrow_edge(const Print_screen screen, const float order, const float held, const float slope, const float pitch) -> float {
+static inline auto mark_edge(const Print_screen screen, const float order, const float held, const float slope, const float pitch) -> float {
     const bool dark = held > 0.5F;
     const float share = dark ? 1.0F - held : held;
     const float depth = dark ? 1.0F - order : order;
     const float axes = screen.grain.dot > 0.0F ? 2.0F : metal::clamp(screen.mark.growth.x + screen.mark.growth.y, 1.0F, 2.0F);
     const auto radius = [&](const float area) { return pitch * (axes > 1.0F ? metal::sqrt(metal::max(area, 0.0F) * M_1_PI_F) : 0.5F * area); };
     const float half_width = radius(share);
-    const float away = metal::min(safe_div(axes * depth, slope, INFINITY), radius(depth));
+    const float out = safe_div(axes * depth, slope, INFINITY);
+    const float away = metal::min(out, radius(depth));
     const float covered = metal::saturate(metal::min(away + 0.5F, half_width) - metal::max(away - 0.5F, -half_width)) * (axes > 1.0F ? 2.0F * half_width : 1.0F);
-    const float distance = metal::clamp(safe_div(order - held, slope, metal::copysign(pitch, order - held)), -pitch, pitch);
-    return half_width >= 0.5F ? distance : dark ? covered - 0.5F : 0.5F - covered;
+    const float distance = depth > 0.0F && metal::isfinite(out) ? metal::clamp(out * (1.0F - metal::powr(share / depth, 1.0F / axes)), -pitch, pitch) : metal::copysign(pitch, depth - share);
+    const float outside = half_width >= 0.5F ? distance : covered > 0.0F ? 0.5F - covered : metal::max(0.5F, away - half_width);
+    return dark ? -outside : outside;
 }
 
 template <typename Threshold>
@@ -357,7 +359,7 @@ static inline auto screened_edge(const Print_screen screen, const Threshold thre
             const float held = held_tone(screen, place.cell, tone.level, field);
             const float3 order = threshold(place);
             const float slope = metal::length(order.y * place.along + order.z * place.across) * texel;
-            return held <= 0.0F ? pitch : held >= 1.0F ? -pitch : narrow_edge(screen, order.x, held, slope, pitch);
+            return held <= 0.0F ? pitch : held >= 1.0F ? -pitch : mark_edge(screen, order.x, held, slope, pitch);
         };
         return resolved > 0.0F ? metal::mix(mean, edge(), resolved) : mean;
     };

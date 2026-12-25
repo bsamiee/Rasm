@@ -5,7 +5,6 @@
 #include "../layouts/units.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
-#include "../structure/solids.h"
 #include "sheet.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,6 +20,8 @@ typedef struct ROLE(substance, 1.0F) material_glazing {
 } material_glazing;
 
 #ifdef __METAL_VERSION__
+
+#include "../structure/solids.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

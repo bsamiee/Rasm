@@ -12,7 +12,7 @@ requires-python   = "==3.13.*"
 dependencies = [
     # --- [CORE]
 
-    "anyio>=4.16.0",   # Sandboxes and judges working side by side, each a child process
+    "anyio",           # Sandboxes and judges working side by side, each a child process
     "expression>=7.0", # Results and options of every module
     "msgspec>=0.23.0", # Kit, answer and grade records with their JSON codecs and the judges' answer schema
     "numpy",           # Planes, crops and pairs

@@ -30,5 +30,5 @@ typedef struct atmosphere_fog {
     uint32_t reserved;
 } atmosphere_fog;
 
-static_assert(sizeof(atmosphere_fog) == 720U && alignof(atmosphere_fog) == 8U);
+static_assert(sizeof(atmosphere_fog) == 744U && alignof(atmosphere_fog) == 8U);
 static_assert(sizeof(atmosphere_scene) == 512U && alignof(atmosphere_scene) == 16U);

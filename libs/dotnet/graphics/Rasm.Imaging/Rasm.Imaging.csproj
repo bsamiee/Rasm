@@ -44,7 +44,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h;$(NativeIncludeRoot)graphics/shading/random/draws.h" MethodClassName="ShadingTypes" Layout="true" Namespace="$(RootNamespace).Shading" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Presets="false" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h;$(NativeIncludeRoot)graphics/shading/random/draws.h" MethodClassName="ShadingTypes" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Presets="false" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/relief/*.h" MethodClassName="ReliefTypes" Layout="true" Namespace="$(RootNamespace).Materials" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" Presets="false" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" Exclude="$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/preview.h"
             MethodClassName="MaterialTypes" Namespace="$(RootNamespace).Materials" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" Presets="false" />

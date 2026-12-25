@@ -459,8 +459,8 @@ struct Covered_surroundings {
         const auto within = [&](const float3 direction, const float radius) { return sparkle(refracted(direction, top.frame[2], index), radius / index); };
         const float slope = metal::dot(lobe.axis, top.frame[2]);
         const auto leaving = [&] {
-            const float cosine = refraction_cosine(slope, 1.0F / index);
-            const float freed = 1.0F - top.lobe.trapped(lobe.alpha(), cosine);
+            const float cosine = refraction_cosine(lobe.cosine, 1.0F / index);
+            const float freed = 1.0F - top.lobe.trapped(lobe.facets, cosine);
             return freed * top.passed(index, cosine) * around.reflected(lobe.refracted(refracted(lobe.axis, top.frame[2], 1.0F / index), index), within);
         };
         return slope > 0.0F ? leaving() : around.reflected(lobe, sparkle);

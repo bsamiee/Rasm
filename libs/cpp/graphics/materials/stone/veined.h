@@ -127,8 +127,9 @@ struct Overlay {
 inline auto material_ground::mineral(const Surface_location at, const uint element, const float strain) const -> material_constituent {
     constexpr uint clouds = 1U;
     const Layered layers = foliation(restored(foliation, at), Gradings::of(), Gradings::of(grading));
-    const float blur = at.footprint();
-    const Unevenness cloudy = wander<5U>(layers.point.position() / float3(stretch, 1.0F, stretch), cloud, brownian, 1.0F, blur, branch(seed, clouds)).uneven(0);
+    const metal::float3x3 axes(layers.point.along.slope, layers.point.depth.slope, layers.point.strike.slope);
+    const Surface_location flat{layers.point.position(), layers.point.pixel[0] * axes, layers.point.pixel[1] * axes};
+    const Unevenness cloudy = patches<5U>(flat, cloud * float3(stretch, 1.0F, stretch), branch(seed, clouds));
     const float own = normal_quantile(unit_draws(pcg(uint4(element, seed, 0U, 0U))).x);
     const float load = share * layers.grade.x * (1.0F + straining * strain) * cloudy(clouding) * lognormal(variety, own);
     return mingled(matrix, impurity, 1.0F - metal::exp(-metal::max(load, 0.0F)));

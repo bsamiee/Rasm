@@ -122,7 +122,7 @@ public sealed record LensFlare(
     public ShortSideLength GhostSize { get; init; } = FlareSource.Radius;
     public NoiseBasis Basis { get; init; } = new NoiseBasis.Perlin(PerlinNoise.Create(
         NoiseDimensions.Three,
-        Octaves.Create(NoiseBasis.Perlin.Default.Noise.Octaves.Detail, 0.563f, NoiseBasis.Perlin.Default.Noise.Octaves.Lacunarity), 0f, Fractal.Fbm, 0f, 1f));
+        Octaves.Create(NoiseBasis.Perlin.Default.Noise.Octaves.Detail, 0.563f, NoiseBasis.Perlin.Default.Noise.Octaves.Lacunarity, default), 0f, Fractal.Fbm, 0f, 1f));
     public Angle BarAngle { get; init; }
     [Description("Power of the fade along the streak")]
     [Range(0d, double.PositiveInfinity)] public float BarFalloff { get; init; } = 2f;

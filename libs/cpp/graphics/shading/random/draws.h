@@ -101,11 +101,6 @@ constexpr constant uint gamma_terms = 64U;
 
 // --- [POWERS]
 
-static inline auto power_integral(const float extent, const float exponent) -> float {
-    const float turn = exponent * metal::log(extent);
-    return metal::abs(turn) < metal::sqrt(FLT_EPSILON) ? metal::log(extent) : (1.0F - metal::exp(-turn)) / exponent;
-}
-
 static inline auto power_extent(const float integral, const float exponent) -> float {
     return metal::exp(metal::abs(exponent * integral) < metal::sqrt(FLT_EPSILON) ? integral : -metal::log(1.0F - exponent * integral) / exponent);
 }

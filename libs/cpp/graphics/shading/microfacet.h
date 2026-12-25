@@ -73,6 +73,8 @@ struct Mirror_lobe {
     float3 normal;
     float along;
     float across;
+    float facets;
+    float cosine;
 
     static constexpr constant float narrowest = 0x1p-8F;
 
@@ -82,7 +84,7 @@ struct Mirror_lobe {
         const float slope = metal::max(2.0F * alpha / (1.0F + squared), narrowest);
         const float broad = metal::fma(lobe_broadening, squared, 1.0F);
         const float3 axis = safe_normalize(metal::mix(mirrored, normal, squared / (squared + lobe_lean.x + lobe_lean.y * cosine)));
-        return {axis, normal, slope * (broad + (lobe_stretch.x + lobe_stretch.y * alpha) * alpha * (1.0F - cosine)) / metal::max(metal::dot(axis, normal), narrowest), slope * broad * metal::mix(alpha * (lobe_grazing.x + lobe_grazing.y * alpha), 1.0F, cosine)};
+        return {axis, normal, slope * (broad + (lobe_stretch.x + lobe_stretch.y * alpha) * alpha * (1.0F - cosine)) / metal::max(metal::dot(axis, normal), narrowest), slope * broad * metal::mix(alpha * (lobe_grazing.x + lobe_grazing.y * alpha), 1.0F, cosine), alpha, cosine};
     }
 
     auto rise() const -> float { return metal::max(metal::dot(axis, normal), narrowest); }
@@ -96,7 +98,7 @@ struct Mirror_lobe {
 
     auto refracted(const float3 toward, const float index) const -> Mirror_lobe {
         const float bent = rise() / metal::max(metal::dot(toward, normal), narrowest);
-        return {toward, normal, index * along * bent * bent, index * across};
+        return {toward, normal, index * along * bent * bent, index * across, metal::min(index * facets, 1.0F), refraction_cosine(cosine, 1.0F / index)};
     }
 
     auto to_cosine() const -> metal::float3x3 {

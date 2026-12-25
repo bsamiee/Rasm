@@ -75,7 +75,7 @@ typedef struct metal_population_parameters {
 } metal_population_parameters;
 
 typedef struct metal_population_reach {
-    const float* levels MEANING("Farthest an element of each level shows from its place, on the nearest layer");
+    float levels MEANING("Farthest an element of each level shows from its place, on the nearest layer")[metal_scatter_levels];
     float margin MEANING("Distance added to that on every layer, a pixel or half the diagonal of a tile");
     float crowd MEANING("Elements of a level in a unit of area from which their mean stands for them, infinite for never");
 } metal_population_reach;
@@ -105,15 +105,15 @@ static_assert(sizeof(metal_scatter_coverage_parameters) == 312U && alignof(metal
 static inline float metal_cluster_grown(const float core, const float falloff, const float radius) {
     const float extent = __builtin_logf(1.0F + radius * radius / (core * core));
     const float turn = (falloff - 1.0F) * extent;
-    return __builtin_fabsf(turn) < 3.4526698e-4F ? extent : (1.0F - __builtin_expf(-turn)) / (falloff - 1.0F);
+    return __builtin_fabsf(turn) < __builtin_sqrtf(__FLT_EPSILON__) ? extent : (1.0F - __builtin_expf(-turn)) / (falloff - 1.0F);
 }
 
 #ifndef __METAL_VERSION__
-static inline float metal_varying_end(const metal_varying_parameters number, const bool most) { return number.value * ((number.least > 1.0F) == most ? number.least : 1.0F); }
+static inline float metal_varying_end(const metal_varying_parameters number, const float side) { return number.value * (side * number.least > side ? number.least : 1.0F); }
 
-static inline float metal_scatter_end(const metal_varying_parameters number, const metal_distribution_parameters law, const float stops, const bool most) {
-    const float draw = law.law == metal_distribution_code_fixed ? 1.0F : most ? law.most : law.least;
-    return metal_varying_end(number, most) * draw * __builtin_exp2f(most ? __builtin_fabsf(stops) : -__builtin_fabsf(stops));
+static inline float metal_scatter_end(const metal_varying_parameters number, const metal_distribution_parameters law, const float stops, const float side) {
+    const float draw = law.law == metal_distribution_code_fixed ? 1.0F : side > 0.0F ? law.most : law.least;
+    return metal_varying_end(number, side) * draw * __builtin_exp2f(side * __builtin_fabsf(stops));
 }
 
 static inline float metal_scatter_stray(const metal_scatter_parameters scatter) {
@@ -131,50 +131,49 @@ static inline metal_population_visits metal_population_visited(const metal_popul
     const metal_scatter_parameters clusters = population.clusters;
     const metal_cluster_parameters shape = population.cluster;
     const uint32_t flown = elements.flying != 0U ? 1U : 0U;
-    const float sparse = metal_varying_end(elements.density, false);
+    const float sparse = metal_varying_end(elements.density, -1.0F);
     const float present = (sparse > elements.fade ? sparse - 0.5F * elements.fade : 0.5F * sparse * sparse / elements.fade) * (elements.lifetime > 0.0F ? 0.636619772F : 1.0F);
     float field = 0.0F;
     float margin = 0.0F;
     for (uint32_t stratum = 0U; stratum < elements.layers * (elements.levels + flown); ++stratum) {
         const uint32_t step = stratum % (elements.levels + flown);
-        const uint32_t level = step > flown ? step - flown : 0U;
+        const int32_t level = (int32_t)(step > flown ? step - flown : 0U);
         const float scale = __builtin_powf(elements.recession, -(float)(stratum / (elements.levels + flown)));
         const float cell = elements.spacing * scale * __builtin_exp2f((float)step - (float)flown);
-        const float shown = scale * (metal_scatter_stray(elements) + reach.levels[level]) + reach.margin;
+        const float shown = scale * (metal_scatter_stray(elements) + (reach.levels[level])) + reach.margin;
         field = field + 2.0F + (present < reach.crowd * cell * cell ? metal_scatter_places(elements, shown / cell) : 0.0F);
         margin = shown > margin ? shown : margin;
     }
 
-    const float core = shape.core > 3.4526698e-4F ? shape.core : 3.4526698e-4F;
-    const bool knotted = shape.knots > 0.0F && shape.knot_count > 0U;
+    const float core = shape.core > __builtin_sqrtf(__FLT_EPSILON__) ? shape.core : __builtin_sqrtf(__FLT_EPSILON__);
+    const uint32_t knots = shape.knots > 0.0F ? shape.knot_count : 0U;
     const float kept = 0.5F * (metal_cluster_grown(core, shape.falloff, 1.0F - 0.5F * shape.edge) + metal_cluster_grown(core, shape.falloff, 1.0F - shape.edge)) / metal_cluster_grown(core, shape.falloff, 1.0F);
-    const float strata = metal_varying_end(elements.density, true) * (4.0F - __builtin_exp2f(2.0F - 2.0F * (float)elements.levels)) / 3.0F;
-    const float widest = metal_scatter_end(clusters.size, clusters.size_spread, clusters.variation.x, true);
+    const float strata = metal_varying_end(elements.density, 1.0F) * (4.0F - __builtin_exp2f(2.0F - 2.0F * (float)elements.levels)) / 3.0F;
+    const float widest = metal_scatter_end(clusters.size, clusters.size_spread, clusters.variation.x, 1.0F);
     float places = 0.0F;
     float members = 0.0F;
     for (uint32_t stratum = 0U; stratum < clusters.layers * clusters.levels; ++stratum) {
         const float scale = __builtin_powf(clusters.recession, -(float)(stratum / clusters.levels));
         const float cell = clusters.spacing * scale * __builtin_exp2f((float)(stratum % clusters.levels));
-        const float around = metal_scatter_places(clusters, (scale * (metal_scatter_stray(clusters) + widest * (knotted ? 1.0F + shape.knot_radius : 1.0F)) + margin) / cell);
+        const float around = metal_scatter_places(clusters, (scale * (metal_scatter_stray(clusters) + widest * (knots > 0U ? 1.0F + shape.knot_radius : 1.0F)) + margin) / cell);
         places = places + 1.0F + around;
-        for (uint32_t part = 0U; part < (knotted ? 2U : 1U) * elements.levels; ++part) {
-            const bool knot = part >= elements.levels;
-            const uint32_t level = part % elements.levels;
-            const float share = knot ? shape.knots / (float)shape.knot_count : knotted ? 1.0F - shape.knots : 1.0F;
-            const float extent = scale * (knot ? shape.knot_radius : 1.0F);
+        for (uint32_t part = 0U; part < (knots > 0U ? 2U : 1U) * elements.levels; ++part) {
+            const int32_t level = (int32_t)(part % elements.levels);
+            const float share = part >= elements.levels ? shape.knots / (float)knots : knots > 0U ? 1.0F - shape.knots : 1.0F;
+            const float extent = scale * (part >= elements.levels ? shape.knot_radius : 1.0F);
             const float center = core * __builtin_exp2f(-shape.segregation * (float)level);
             const float whole = metal_cluster_grown(center, shape.falloff, 1.0F);
-            const float finest = 3.14159265F * strata * __builtin_exp2f(2.0F * (float)level) / share;
-            const float least = metal_scatter_end(clusters.gain, clusters.gain_spread, clusters.variation.y, false) / finest;
-            const float most = metal_scatter_end(clusters.gain, clusters.gain_spread, clusters.variation.y, true) / (kept * finest);
-            const float near = (scale * (metal_scatter_stray(elements) + reach.levels[level]) + reach.margin) / (extent * (1.0F - shape.flattening) * metal_scatter_end(clusters.size, clusters.size_spread, clusters.variation.x, false));
+            const float finest = __builtin_acosf(-1.0F) * strata * __builtin_exp2f(2.0F * (float)level) / share;
+            const float least = metal_scatter_end(clusters.gain, clusters.gain_spread, clusters.variation.y, -1.0F) / finest;
+            const float most = metal_scatter_end(clusters.gain, clusters.gain_spread, clusters.variation.y, 1.0F) / (kept * finest);
+            const float near = (scale * (metal_scatter_stray(elements) + (reach.levels[level])) + reach.margin) / (extent * (1.0F - shape.flattening) * metal_scatter_end(clusters.size, clusters.size_spread, clusters.variation.x, -1.0F));
             const float crowds = present * least / (reach.crowd * whole * center * center * extent * extent * widest * widest);
             const float averaged = crowds > 1.0F ? center * __builtin_sqrtf(__builtin_powf(crowds, 1.0F / shape.falloff) - 1.0F) : 0.0F;
             const float open = averaged < 1.0F - shape.edge ? averaged : 1.0F - shape.edge;
             const float inner = open > 1.5F * near ? open - near : 0.5F * near;
             const float inside = metal_cluster_grown(center, shape.falloff, inner) / whole;
             const float width = near * __builtin_sqrtf(inside < 1.0F ? inside : 1.0F) / inner;
-            members = members + around * (knot ? (float)shape.knot_count : 1.0F) * (2.0F + metal_scatter_places(elements, (width < 1.0F ? width : 1.0F) * __builtin_sqrtf(most)));
+            members = members + around * (part >= elements.levels ? (float)knots : 1.0F) * (2.0F + metal_scatter_places(elements, (width < 1.0F ? width : 1.0F) * __builtin_sqrtf(most)));
         }
     }
     const metal_population_visits visits = {field, places, members};

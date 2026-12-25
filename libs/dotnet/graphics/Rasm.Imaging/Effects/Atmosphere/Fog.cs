@@ -39,7 +39,7 @@ public closed record Fog : IEffect<Fog> {
         internal double AttenuationLength => Visibility.Meters.ToDouble() / double.Log(20d);
         [Description("Distance past which fog stops")] public Option<UnitsNet.Length> Cutoff { get; init; }
         public NoiseSource Noise { get; init; } =
-            NoiseSource.Default with { Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(4f, 0.2f, 2f), dimensions: NoiseDimensions.Four).ThrowIfFail() };
+            NoiseSource.Default with { Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(4f, 0.2f, 2f, default), dimensions: NoiseDimensions.Four).ThrowIfFail() };
         public ColorRamp Colors { get; init; } = Ramps.Solid(new Veil().Color);
         public EffectClock Clock { get; init; } = EffectClock.Default;
 

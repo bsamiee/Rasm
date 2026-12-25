@@ -33,7 +33,8 @@ inline auto material_snow::operator()(const Surface_state held) const -> Surface
     const float depth = metal::max(cover.thickness + fallen.height.value, 0.0F);
     const auto body = filled(fallen.surface, material_medium{absorption, float3(scattering), asymmetry, ice.ior, ice.dispersion}, depth);
     const auto packed = with<&metal_surface_properties::base, &metal_surface_properties::transmission>(body, float4(body.subsurface.rgb, 1.0F), float4(body.transmission.rgb, 0.0F));
-    return cover(held, fallen.with<&Surface_state::surface>(phase_mixed(packed, held.surface, body.transmission.a)), cover.share);
+    const auto beneath = with<&metal_surface_properties::roughness, &metal_surface_properties::ior, &metal_surface_properties::haze>(held.surface, packed.roughness, packed.ior, packed.haze);
+    return cover(held, fallen.with<&Surface_state::surface>(phase_mixed(packed, beneath, body.transmission.a)), cover.share);
 }
 
 #endif
