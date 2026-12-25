@@ -68,7 +68,7 @@ const messages = (error: unknown): readonly string[] => {
 };
 const inferFrom = async (folder?: string) => {
     readdirSync(data)
-        .filter((name) => !/\.db|\.lock$|-digest\.hash$/v.test(name))
+        .filter((name) => !/\.db|\.lock$|-(?:digest|installed)\.hash$/v.test(name))
         .forEach((name) => {
             rmSync(join(data, name), { recursive: true, force: true });
         });
