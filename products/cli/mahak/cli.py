@@ -1,7 +1,6 @@
 """The `mahak` command: draws what is missing of each subject, measures it, has it judged blind, appends its grade to the record and prints one line a subject."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
 from datetime import datetime, UTC
 from importlib import metadata
 import os
@@ -13,6 +12,7 @@ from typing import Annotated, Final
 from anyio import CapacityLimiter, to_thread
 from cyclopts import App, config, Parameter
 from expression import Error, Ok
+import msgspec
 
 from rasm.mahak.drawing import drawn
 from rasm.mahak.grading import Channel, Kind, View
@@ -21,7 +21,7 @@ from rasm.mahak.kits import Kit, pictured
 from rasm.mahak.measures import measured
 from rasm.mahak.record import appended, decided, Grade, standing
 from rasm.mahak.subjects import every, Material, Picture, Subject
-from rasm.records.faults import Faults, Outcome
+from rasm.records.faults import Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -83,16 +83,14 @@ async def graded(
     async def one(subject: Subject, /) -> Outcome[Grade]:
         async def rounded(held: Kit, /) -> Outcome[Grade]:
             asked = () if held.faults or judges is None else judges
-            prior = known.get(held.subject)
-            if prior is not None and prior.digest == held.digest and {judge.judge for judge in prior.judges if judge.rows} >= set(asked):
-                return Ok(prior)
             measures, own = await to_thread.run_sync(measured, held)
             async with asyncio.TaskGroup() as group:
                 answers = tuple(group.create_task(judged(judge, held, asking[judge])) for judge in asked)
             grade = decided(held, subject.token, tuple(answer.result() for answer in answers), measures, own, at=datetime.now(UTC), commit=held.commit or head)
-            return appended(book, grade)
+            prior = known.get(held.subject)
+            return Ok(prior) if prior is not None and prior == msgspec.structs.replace(grade, at=prior.at) else appended(book, grade)
 
-        return await _bound(await kit(subject), rounded)
+        return await (await kit(subject)).abind(rounded)
 
     async def shown(subject: Subject, /) -> bool:
         match await one(subject):
@@ -114,18 +112,6 @@ async def graded(
         case Error(faults):
             sys.stderr.writelines(f"{fault.message}\n" for fault in faults)
             return 1
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-async def _bound[T, R](outcome: Outcome[T], step: Callable[[T], Awaitable[Outcome[R]]], /) -> Outcome[R]:
-    match outcome:
-        case Ok(value):
-            return await step(value)
-        case Error(faults):
-            failed: Faults = faults
-            return Error(failed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

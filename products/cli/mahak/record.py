@@ -11,7 +11,7 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.mahak.grading import FLOOR, HALVES, Kind, overall, PASS, Size, Value
-from rasm.mahak.judges import Judged, ours, Place, told
+from rasm.mahak.judges import certain, Judged, ours, Place, told, unreliable
 from rasm.mahak.kits import Kit, marked
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -77,7 +77,10 @@ _GRADE: Final = msgspec.json.Decoder(Grade)
 
 
 def decided(kit: Kit, token: str, judges: tuple[Judged, ...], measures: Mapping[str, float], held: Mapping[str, float], /, *, at: datetime, commit: str) -> Grade:
-    """Decides a round: a void kit gets no number, else each value takes the lower grade of two judges or the median of three, and a pass needs both the grades and the blind pairs."""
+    """Decides a round: a void kit gets no number, unreliable judges are replaced, each value takes the lower grade of two judges or the median of three, and a pass needs both the grades and the blind pairs."""
+    answered = tuple(judge for judge in judges if judge.rows)
+    doubted = frozenset.intersection(*(certain(kit.pairs, judge.answers) for judge in answered)) if len(answered) > 1 else frozenset()
+    judges = tuple(msgspec.structs.replace(judge, replaced=judge.replaced or unreliable(kit.pairs, judge.answers, doubted)) for judge in judges)
     counted = tuple(judge for judge in judges if not judge.replaced)
     grades = {value: sorted(row.grade for judge in counted for row in judge.rows if row.value is value) for value in Value}
     values = {value: statistics.median_low(given) if len(given) > 2 else given[0] for value, given in grades.items() if given}
@@ -88,6 +91,7 @@ def decided(kit: Kit, token: str, judges: tuple[Judged, ...], measures: Mapping[
         *(f"{judge.judge} replaced: {judge.replaced}" for judge in judges if judge.replaced),
         *(f"{len(counted)} of {kit.kind.judges} judges" for _ in range(len(counted) < kit.kind.judges)),
         *(f"judges apart on {' '.join(apart)}" for _ in apart[:1]),
+        *(f"reference reads as made in {' '.join(sorted(doubted))}" for _ in range(bool(doubted))),
         *(f"{pairs} blind pairs" for _ in range(pairs < 2 * 8)),
     )
     score = overall(values.values()) if len(values) == len(Value) else None
