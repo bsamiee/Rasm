@@ -49,9 +49,9 @@ type Command<Msg, R> = CommandButton<Msg, R> | CommandMenu<Msg, R>;
 
 const HotkeySchema = Schema.declare((value): value is NonNullable<AppHotkeyBinding> => Predicate.isString(value) || Predicate.isObject(value) || Array.isArray(value));
 
-const CommandProperties = Schema.Struct({
+const OfferedCommand = Schema.Struct({
     ...Struct.Record(['id', 'label', 'parentId'], Schema.String),
-    ...Struct.Record(['description', 'disabledReason', 'group', 'tone', 'parentLabel', 'defaultActionId'], Schema.optional(Schema.String)),
+    ...Struct.Record(['description', 'disabledReason', 'group', 'tone', 'parentLabel', 'rowId', 'defaultActionId'], Schema.optional(Schema.String)),
     ...Struct.Record(['disabled', 'busy', 'hasFailed', 'repeats', 'isMenu', 'handlesQuery', 'isQueryResult'], Schema.Boolean),
     checked: Schema.optional(Schema.Boolean),
     keywords: Schema.optional(Schema.Array(Schema.String)),
@@ -59,17 +59,11 @@ const CommandProperties = Schema.Struct({
     form: Schema.optional(Schema.declare((value): value is CommandForm<unknown> => Predicate.hasProperty(value, 'validate'))),
 });
 
-interface RegisteredCommand extends Schema.Schema.Type<typeof CommandProperties> {
-    readonly actions: readonly RegisteredCommand[];
-}
-
-const RegisteredCommand: Schema.Codec<RegisteredCommand> = Schema.Struct({ ...CommandProperties.fields, actions: Schema.Array(Schema.suspend((): Schema.Codec<RegisteredCommand> => RegisteredCommand)) });
-
 const Run = Schema.Struct({ runId: Schema.Int, offerId: Schema.String, commandId: Schema.String, values: Schema.Record(Schema.String, Schema.String), query: Schema.optional(Schema.String) });
 
 const KeyBinding = Schema.Struct({ commandId: Schema.String, hotkey: HotkeySchema, repeats: Schema.Boolean, competingOfferIds: Schema.Array(Schema.String) });
 
-const Message = UiSchema.TaggedEnum({ RequestedRun: Struct.pick(Run.fields, ['offerId', 'commandId', 'values']), ChangedQuery: { offerIds: Schema.Array(Schema.String), query: Schema.String }, CompletedRun: { runId: Schema.Int } });
+const Message = UiSchema.TaggedEnum({ RequestedRun: { offerIds: Schema.Array(Schema.String), ...Struct.pick(Run.fields, ['commandId', 'values']) }, ChangedQuery: { offerIds: Schema.Array(Schema.String), commandId: Schema.String, query: Schema.String }, CompletedRun: { runId: Schema.Int } });
 
 const OfferMessage = UiSchema.TaggedEnum({ PressedShortcut: { offerId: Schema.String, commandId: Schema.String }, MountedRun: { run: Run, actionId: Schema.String } });
 
@@ -83,12 +77,10 @@ const getActionId = ({ id, label }: Pick<ActionProperties, 'id' | 'label'>): str
 
 const isSameHotkey = (left: AppHotkeyBinding, right: AppHotkeyBinding): boolean => resolveHotkeys(left).some((hotkey) => resolveHotkeys(right).some((other) => areHotkeysEqual(hotkey, other)));
 
-const toCommands = (actions: readonly ActionProperties[], parent: Pick<RegisteredCommand, 'id' | 'label' | 'handlesQuery'> | undefined): readonly RegisteredCommand[] =>
-    actions.flatMap((action) => {
+const toCommands = (actions: readonly (ActionProperties | null)[], parent: typeof OfferedCommand.Type | undefined): readonly (typeof OfferedCommand.Type)[] =>
+    actions.filter(Predicate.isNotNull).flatMap((action) => {
         const { label, description, group, tone, keywords, shortcut, disabled = false, result, checked, repeats = false, form, defaultAction, onQuery } = action;
-        const prefix = parent === undefined ? '' : `${parent.id}/`;
-        const id = `${prefix}${getActionId(action)}`;
-        const isMenu = action.actions !== undefined && [defaultAction, action.message, action.href].every(Predicate.isUndefined);
+        const id = `${parent === undefined ? '' : `${parent.id}/`}${getActionId(action)}`;
         const command = {
             id,
             label,
@@ -97,25 +89,27 @@ const toCommands = (actions: readonly ActionProperties[], parent: Pick<Registere
             tone,
             keywords,
             shortcut,
-            disabled: disabled !== false,
-            disabledReason: Predicate.isString(disabled) ? disabled : undefined,
+            disabled: disabled !== false || parent?.disabled === true,
+            disabledReason: Predicate.isString(disabled) ? disabled : parent?.disabledReason,
             busy: result?.waiting === true,
             hasFailed: result !== undefined && AsyncResult.isFailure(result),
             parentId: parent?.id ?? '',
             parentLabel: parent?.label,
+            rowId: parent?.rowId ?? (parent?.isMenu === false ? parent.id : undefined),
             isQueryResult: parent?.handlesQuery === true,
             handlesQuery: onQuery !== undefined,
             defaultActionId: UndefinedOr.map(defaultAction, (actionId) => `${id}/${actionId}`),
             checked,
             repeats,
             form,
-            isMenu,
+            isMenu: action.actions !== undefined && [defaultAction, action.message, action.href].every(Predicate.isUndefined),
         };
-        const children = toCommands((action.actions ?? []).filter(Predicate.isNotNull), command);
-        return isMenu ? [{ ...command, actions: [] }, ...children] : [{ ...command, actions: children.filter((child) => !child.isMenu) }];
+        return [command, ...toCommands(action.actions ?? [], command)];
     });
 
 const listCommands = Function.memoize((actions: readonly ActionProperties[]) => toCommands(actions, undefined));
+
+const listShortcuts = Function.memoize((commands: readonly (typeof OfferedCommand.Type)[]) => commands.filter(({ rowId }) => rowId === undefined).flatMap(({ id, defaultActionId = id, shortcut, repeats }) => Array.fromNullishOr(shortcut).map((hotkey) => ({ commandId: defaultActionId, hotkey, repeats }))));
 
 const toEffects = (actions: readonly (ActionProperties | null)[], prefix: string): readonly (readonly [string, NonNullable<ActionProperties['effect']>])[] =>
     actions.filter(Predicate.isNotNull).flatMap((action) => {
@@ -124,6 +118,8 @@ const toEffects = (actions: readonly (ActionProperties | null)[], prefix: string
     });
 
 const listEffects = Function.memoize((actions: readonly ActionProperties[]) => new Map(toEffects(actions, '')));
+
+const isEnabled = ({ disabled, busy, isMenu }: typeof OfferedCommand.Type, row: typeof OfferedCommand.Type | undefined): boolean => !disabled && (isMenu || !busy) && row?.busy !== true;
 
 const isMenuAction = <Msg, R>(action: Command<Msg, R>): action is CommandMenu<Msg, R> => action.actions !== undefined;
 
@@ -193,27 +189,26 @@ const Registry = Html.component({
     shares: {
         value: ({ model: { runs, incompleteCommandId }, reads: { recentIds }, collected }) => ({ runs, recentIds, incompleteCommandId, offers: collected }),
         receives: ['RequestedRun', 'ChangedQuery', 'CompletedRun'],
-        collects: { schema: Schema.Struct({ id: Schema.String, commands: Schema.Array(RegisteredCommand) }) },
+        collects: { schema: Schema.Struct({ id: Schema.String, commands: Schema.Array(OfferedCommand) }) },
     },
     restore: false,
 }).make({
     init: () => ({ runs: [], nextRunId: 0, incompleteCommandId: null }),
     update: {
-        RequestedRun: ($, { offerId, commandId, values }) => {
+        RequestedRun: ($, { offerIds, commandId, values }) => {
             const { runs, nextRunId } = $.model;
-            const commands = $.collected.filter(({ id }) => id === offerId).flatMap((offer) => offer.commands);
-            const parent = commands.find(({ actions }) => actions.some(({ id }) => id === commandId));
-            const command = commands.find(({ id }) => id === commandId) ?? parent?.actions.find(({ id }) => id === commandId);
-            const isUnavailable = command === undefined || [command, parent].some((entry) => entry?.disabled === true || entry?.busy === true);
-            const isIncomplete = command?.form?.fields.some(({ name }) => !Record.has(values, name)) === true;
+            const offers = offerIds.flatMap((offerId) => $.collected.filter(({ id }) => id === offerId));
+            const candidates = offers.flatMap(({ id: offerId, commands }) => commands.filter(({ id }) => id === commandId).map((command) => ({ offerId, command, row: commands.find(({ id }) => id === command.rowId) })));
             const activeRuns = runs.filter((run) => $.collected.some(({ id }) => id === run.offerId));
-            const start = () => $.evolve({ runs: [...activeRuns, { runId: nextRunId, offerId, commandId, values }], nextRunId: nextRunId + 1, incompleteCommandId: null }).run(recentCommands.set((recentIds) => Array.take(Array.dedupe([parent?.id ?? commandId, ...recentIds]), MAX_RECENT_COMMANDS)));
-            const startOrAsk = () => (isIncomplete ? $.evolve({ incompleteCommandId: commandId }) : start());
-            return isUnavailable ? $.set($.model) : startOrAsk();
+            const start = (offerId: string, rowId: string) => $.evolve({ runs: [...activeRuns, { runId: nextRunId, offerId, commandId, values }], nextRunId: nextRunId + 1, incompleteCommandId: null }).run(recentCommands.set((recentIds) => Array.take(Array.dedupe([rowId, ...recentIds]), MAX_RECENT_COMMANDS)));
+            return Option.match(
+                Option.filter(Array.head(candidates), ({ command, row }) => isEnabled(command, row)),
+                { onNone: () => $.set($.model), onSome: ({ offerId, command: { isMenu, form, rowId = commandId } }) => (isMenu || form?.fields.some(({ name }) => !Record.has(values, name)) === true ? $.evolve({ incompleteCommandId: commandId }) : start(offerId, rowId)) },
+            );
         },
-        ChangedQuery: ($, { offerIds, query }) => {
+        ChangedQuery: ($, { offerIds, commandId, query }) => {
             const { runs, nextRunId } = $.model;
-            const queryRuns = $.collected.filter(({ id }) => offerIds.includes(id)).flatMap((offer) => offer.commands.filter(({ handlesQuery }) => handlesQuery).map((command) => ({ offerId: offer.id, commandId: command.id, values: {}, query })));
+            const queryRuns = $.collected.filter(({ id }) => offerIds.includes(id)).flatMap((offer) => offer.commands.filter(({ id, rowId, handlesQuery }) => handlesQuery && (rowId === undefined || id === commandId)).map((command) => ({ offerId: offer.id, commandId: command.id, values: {}, query })));
             return $.evolve({ runs: [...runs, ...queryRuns.map((run, index) => ({ ...run, runId: nextRunId + index }))], nextRunId: nextRunId + queryRuns.length, incompleteCommandId: null });
         },
         CompletedRun: ($, { runId }) => $.evolve({ runs: $.model.runs.filter((run) => run.runId !== runId) }),
@@ -223,15 +218,15 @@ const Registry = Html.component({
 
 const Offer = Html.component({
     name: 'CommandOffer',
-    props: Schema.Struct({ commands: Schema.Array(RegisteredCommand), effects: ActionButton.EffectsById }),
+    props: Schema.Struct({ commands: Schema.Array(OfferedCommand), effects: ActionButton.EffectsById }),
     model: Schema.Null,
     message: OfferMessage,
     events: OfferEvent,
-    reads: { registry: { provider: Registry, report: (_model, { commands }: { readonly commands: readonly RegisteredCommand[] }, id) => ({ id: id('offer'), commands }) }, locale: { provider: LocaleProvider, optional: true } },
+    reads: { registry: { provider: Registry, report: (_model, { commands }: { readonly commands: readonly (typeof OfferedCommand.Type)[] }, id) => ({ id: id('offer'), commands }) }, locale: { provider: LocaleProvider, optional: true } },
 }).make({
     init: () => null,
     update: {
-        PressedShortcut: ($, command) => $.send(Registry, Message.RequestedRun({ ...command, values: {} })),
+        PressedShortcut: ($, { offerId, commandId }) => $.send(Registry, Message.RequestedRun({ offerIds: [offerId], commandId, values: {} })),
         MountedRun: ($, { run, actionId }) =>
             $.emit(OfferEvent.Ran(run))
                 .send(Registry, Message.CompletedRun({ runId: run.runId }))
@@ -240,11 +235,8 @@ const Offer = Html.component({
     parts: (p) => {
         const offerId = p.id('offer');
         const { runs, offers } = p.reads.registry;
-        const bindings = Array.dedupeWith(
-            p.props.commands.flatMap((command) => Array.fromNullishOr(command.shortcut).map((hotkey) => ({ commandId: command.id, hotkey, repeats: command.repeats }))),
-            (left, right) => isSameHotkey(left.hotkey, right.hotkey),
-        );
-        const findCompetingOffers = (hotkey: AppHotkeyBinding) => offers.filter(({ id, commands }) => id !== offerId && commands.some(({ shortcut }) => shortcut !== undefined && isSameHotkey(shortcut, hotkey))).map(({ id }) => id);
+        const bindings = Array.dedupeWith(listShortcuts(p.props.commands), (left, right) => isSameHotkey(left.hotkey, right.hotkey));
+        const findCompetingOffers = (hotkey: AppHotkeyBinding) => offers.filter(({ id, commands }) => id !== offerId && listShortcuts(commands).some((other) => isSameHotkey(other.hotkey, hotkey))).map(({ id }) => id);
         return {
             runs: runs.filter((run) => run.offerId === offerId),
             marker: p.part('span', (b) => b.attrs({ id: offerId, hidden: '', [OFFER_ATTRIBUTE]: '' }).onMount(CommandShortcuts({ bindings: bindings.map((binding) => ({ ...binding, competingOfferIds: findCompetingOffers(binding.hotkey) })) }).pipe(Mount.map(OfferMessage.PressedShortcut)))),
@@ -257,6 +249,7 @@ const CommandRegistry = Object.assign(Registry, {
     HotkeySchema,
     Message,
     findReachableOffers,
+    isEnabled,
     isSameHotkey,
     makeForm: <Values, Msg>(schema: Schema.Codec<Values, unknown> & { readonly fields: Record.ReadonlyRecord<string, Schema.Codec<unknown, unknown>> }, toMessage: (values: Values) => Msg): CommandForm<Msg> => {
         const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
@@ -292,4 +285,3 @@ const CommandRegistry = Object.assign(Registry, {
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 export { CommandRegistry };
-export type { RegisteredCommand };
