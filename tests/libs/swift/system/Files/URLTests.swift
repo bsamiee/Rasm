@@ -13,7 +13,7 @@ private struct WorkError: Error, Equatable {}
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct URLTests {
-    @Test(arguments: [0o400, 0o600, 0o666], [URL.Durability.atomic, .content, .contentAndDirectory]) func aReplacementTakesItsPermissionsWhateverTheUmask(
+    @Test(arguments: [0o400, 0o600, 0o666], [URL.Durability.atomic, .ordered, .persisted, .persistedWithDirectory]) func aReplacementTakesItsPermissionsWhateverTheUmask(
         mode: CInterop.Mode, durability: URL.Durability
     ) throws {
         let file = try TemporaryFolder.current.url.appending(components: "nested", "record")

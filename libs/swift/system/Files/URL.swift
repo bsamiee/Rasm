@@ -7,8 +7,17 @@ public import System
 extension URL {
     public enum Durability: Sendable {
         case atomic
-        case content
-        case contentAndDirectory
+        case ordered
+        case persisted
+        case persistedWithDirectory
+
+        fileprivate var flush: FileDescriptor.Flush? {
+            switch self {
+            case .atomic: nil
+            case .ordered: .barrier
+            case .persisted, .persistedWithDirectory: .full
+            }
+        }
     }
 
     public var filePath: FilePath { FilePath(self) ?? FilePath(path(percentEncoded: false)) }
@@ -33,7 +42,7 @@ extension URL {
 
     // --- [REPLACEMENT]
 
-    public func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite, durability: Durability = .content) throws(FileError) {
+    public func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite, durability: Durability = .ordered) throws(FileError) {
         let target =
             switch FilePath(self) {
             case let path? where path.lastComponent?.kind == .regular: path
@@ -47,9 +56,9 @@ extension URL {
             do {
                 try file.descriptor.writeAll(data)
                 _ = try fileCall { fchmod(file.descriptor.rawValue, permissions.rawValue) }
-                switch durability {
-                case .atomic: ()
-                case .content, .contentAndDirectory: try FileDescriptor.synchronize([file.descriptor], .full)
+                switch durability.flush {
+                case let flush?: try FileDescriptor.synchronize([file.descriptor], flush)
+                case nil: ()
                 }
                 try file.close()
                 try staged.rename(to: target)
@@ -60,8 +69,8 @@ extension URL {
         }
         do throws(Errno) {
             switch durability {
-            case .atomic, .content: ()
-            case .contentAndDirectory:
+            case .atomic, .ordered, .persisted: ()
+            case .persistedWithDirectory:
                 let directory = OwnedFileDescriptor(try FileDescriptor.open(folder, relativeTo: .workingDirectory, .readOnly, options: [.directory, .closeOnExec]))
                 try FileDescriptor.synchronize([directory.descriptor], .full)
             }

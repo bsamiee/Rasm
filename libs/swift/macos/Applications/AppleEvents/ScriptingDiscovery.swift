@@ -35,7 +35,9 @@ private struct DefinitionSources: Equatable, Sendable {
             case .running(let process, let deadline, let cache):
                 let data = try await ScriptingDictionary.definition(of: NSAppleEventDescriptor(processIdentifier: process.pid), within: deadline)
                 let dictionary = try ScriptingDictionary(definition: data)
-                do throws(FileError) { try cache?.writeAtomically(data) } catch { Logger(label: String(reflecting: ScriptingDictionary.Discovery.self)).error("cache write failed", error: error) }
+                do throws(FileError) { try cache?.writeAtomically(data, durability: .atomic) } catch {
+                    Logger(label: String(reflecting: ScriptingDictionary.Discovery.self)).error("cache write failed", error: error)
+                }
                 return dictionary
             case .file(let file): return try ScriptingDictionary(ifPresent: file)
             case .bundle(let bundle): return try await ScriptingDictionary.definition(terminology: bundle).map(ScriptingDictionary.init(definition:))

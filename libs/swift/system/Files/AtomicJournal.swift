@@ -9,7 +9,7 @@ public import System
     @Init(.public, default: JSONEncoder()) private let encoder: JSONEncoder
     @Init(.public, default: JSONDecoder()) private let decoder: JSONDecoder
     @Init(default: FilePermissions.ownerReadWrite) public let permissions: FilePermissions
-    @Init(default: URL.Durability.content) public let durability: URL.Durability
+    @Init(default: URL.Durability.ordered) public let durability: URL.Durability
 
     public func load() throws(FileError) -> [Entry] { try FileError.ifPresent(path.url) { try decoder.decode([Entry].self, from: Data(contentsOf: path.url)) } ?? [] }
 
