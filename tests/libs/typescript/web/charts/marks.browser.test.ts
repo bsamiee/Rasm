@@ -14,6 +14,7 @@ import { LiveLineCases } from '#/live-line.cases';
 import { RadarCases } from '#/radar.cases';
 import { ScatterCases } from '#/scatter.cases';
 import { StackedBarCases } from '#/stacked-bar.cases';
+import { TreemapCases } from '#/treemap.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -195,6 +196,19 @@ it.effect.each([
         assert.lengthOf(entries, series);
         entries.forEach(({ name, shapes }) => assert.includeDeepMembers([...container.querySelectorAll(`[part~=Chart-marks] [data-series="${name}"]`)].map(paint), shapes.map(paint)));
         assert.lengthOf(new Set(entries.map(({ shapes }) => shapes.map((shape) => [shape.tagName, shape.getAttribute('d'), shape.getAttribute('stroke-dasharray'), /pattern-\d/v.exec(shape.getAttribute('fill') ?? '')?.[0]].join()).join(' '))), series);
+    }),
+);
+
+it.effect(
+    'draws the key of a branch in the full color of its tiles, and not in the tint of its heading',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* drawChart(TreemapCases.bundle);
+        const keys = [...container.querySelectorAll('[part~=Chart-key] rect')];
+
+        assert.deepStrictEqual(
+            keys.map((key) => key.getAttribute('fill-opacity') ?? '1'),
+            Array.makeBy(5, () => '1'),
+        );
     }),
 );
 

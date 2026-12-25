@@ -1,6 +1,6 @@
 import { quantile } from '@tanstack/charts/transform/reduce';
 import type { ChartKey, ChartPoint, ResolvedColorScale, SceneGroup, SceneNode, SceneStyle } from '@tanstack/charts/types';
-import { Array, Function, Predicate, UndefinedOr } from 'effect';
+import { Array, Function, Number, Order, Predicate, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ class SceneSeries {
     readonly samples = Function.memoize((nodes: readonly SceneNode[]): ReadonlyMap<string, readonly SceneNode[]> => {
         const drawn = SceneSeries.unitsOf(nodes).filter(({ kind }) => kind !== 'label');
         const named = Array.groupBy(drawn, (unit) => this.ofNode(unit) ?? '');
-        return new Map(Object.entries(named).map(([name, units]) => [name, Array.dedupeWith(units, (one, other) => one.kind === other.kind)]));
+        return new Map(Object.entries(named).map(([name, units]) => [name, Object.values(Array.groupBy(units, ({ kind }) => kind)).map((alike) => Array.max(alike, byOpacity))]));
     });
 
     constructor({ domain, range, thresholds, map, kind = 'categorical' }: ResolvedColorScale) {
@@ -95,6 +95,8 @@ class SceneSeries {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const byOpacity = Order.mapInput(Number.Order, (unit: SceneNode) => ('style' in unit ? (unit.style.fillOpacity ?? 1) : 1));
 
 const isPlaced = ({ translateX, translateY, children }: SceneGroup): boolean => (translateX !== undefined || translateY !== undefined) && children.length === 1 && children.every(({ kind }) => kind !== 'group');
 
