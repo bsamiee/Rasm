@@ -87,7 +87,4 @@ public struct WindowVisibility: Equatable, Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues {
-    @Entry public var windowState: WindowState = .detached
-    @Entry public var windowObserver: WindowObserver?
-}
+extension EnvironmentValues { @Entry public var windowObserver: WindowObserver? }

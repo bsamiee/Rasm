@@ -262,7 +262,7 @@ struct SwitcherPanelView: View {
     let send: @Sendable (DesktopEvent) -> Void
 
     @Environment(\.theme) private var theme
-    @Environment(\.windowState) private var window
+    @Environment(\.windowObserver) private var window
     @Environment(\.layoutDirection) private var layoutDirection
     @FocusState private var field: FocusField?
     @State private var hovered: SwitcherCandidate.Target?
@@ -275,8 +275,8 @@ struct SwitcherPanelView: View {
     private var selected: SwitcherCandidate? { state.selectedCandidate }
     private var defaultField: FocusField { state.input.focus == .search ? .search : .selection }
     private var profiles: [SwitcherProfile] { Array(policy.switcherProfiles.uniqued(on: \.slot)) }
-    private var capturesAreVisible: Bool { window.isVisible && !window.isOccluded }
-    private var isComposing: Bool { (NSApplication.shared.window(withWindowNumber: window.windowNumber)?.firstResponder as? any NSTextInputClient)?.hasMarkedText() == true }
+    private var capturesAreVisible: Bool { window.map { $0.isVisible && !$0.isOccluded } ?? false }
+    private var isComposing: Bool { (NSApplication.shared.window(withWindowNumber: window?.windowNumber ?? 0)?.firstResponder as? any NSTextInputClient)?.hasMarkedText() == true }
     private var query: Binding<String> {
         Binding(
             get: { edit.flatMap { draft in draft.session == state.id ? draft.text : nil } ?? state.query },
@@ -319,7 +319,7 @@ struct SwitcherPanelView: View {
             let sources = Dictionary(
                 uniqueKeysWithValues: items.compactMap { candidate in
                     candidate.window.map { snapshot in
-                        let scale = screenScales[snapshot.displayID.rawValue] ?? window.backingScaleFactor
+                        let scale = screenScales[snapshot.displayID.rawValue] ?? window?.backingScaleFactor ?? 1
                         return (candidate.target, SwitcherThumbnail.Source(snapshot, scale: scale))
                     }
                 })
@@ -601,7 +601,7 @@ struct SwitcherPanelView: View {
 
     private func request(_ candidate: SwitcherCandidate, from sources: [SwitcherCandidate.Target: SwitcherThumbnail.Source], in box: CGSize, quality: SwitcherThumbnail.Quality) -> SwitcherThumbnail? {
         sources[candidate.target].flatMap { source in
-            SwitcherThumbnail(source: source, isVisible: candidate.window?.isVisible == true, box: box, at: window.backingScaleFactor, quality: quality, configuration: configuration)
+            SwitcherThumbnail(source: source, isVisible: candidate.window?.isVisible == true, box: box, at: window?.backingScaleFactor ?? 1, quality: quality, configuration: configuration)
         }
     }
 }

@@ -324,10 +324,10 @@ private struct WindowAttachmentView: NSViewRepresentable {
     }
 }
 
-struct WindowStateBridge: ViewModifier {
+struct WindowActivity: ViewModifier {
     let observer: WindowObserver?
 
-    func body(content: Content) -> some View { content.environment(\.windowState, observer?.state ?? .detached).renderActivity(observer?.visibility.isEffectivelyVisible == false ? .paused : .active) }
+    func body(content: Content) -> some View { content.renderActivity(observer?.visibility.isEffectivelyVisible == false ? .paused : .active) }
 }
 
 private struct WindowObserverModifier: ViewModifier {
@@ -340,7 +340,7 @@ private struct WindowObserverModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let observer = attachment.observation?.observer
-        return content.environment(\.windowObserver, observer).modifier(WindowStateBridge(observer: observer)).background {
+        return content.environment(\.windowObserver, observer).modifier(WindowActivity(observer: observer)).background {
             WindowAttachmentView(attachment: attachment, onChange: onChange, onEvent: onEvent, onUpdate: onUpdate).allowsHitTesting(false).accessibilityHidden(true)
         }.onChange(of: chrome) { _, next in
             switch (next, observer?.window) {

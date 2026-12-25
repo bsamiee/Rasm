@@ -117,7 +117,7 @@ private struct SurfacePanelRootView<Content: View>: View {
             .containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).transformEnvironment(\.appearsActive)
         { isActive in isActive = isActive || !takesKey }.onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(
             \.windowObserver, windowObserver
-        ).modifier(WindowStateBridge(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, isPinnable ? pin : nil).onChange(of: direction) { _, _ in
+        ).modifier(WindowActivity(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, isPinnable ? pin : nil).onChange(of: direction) { _, _ in
             onDirectionChange()
         }.inheritedWindowScope(scope)
     }
