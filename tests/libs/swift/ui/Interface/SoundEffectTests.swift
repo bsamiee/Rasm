@@ -1,7 +1,5 @@
 internal import AVFAudio
-internal import AppKit
 internal import CasePathsCore
-internal import Clocks
 internal import CustomDump
 internal import Foundation
 internal import Interface
@@ -10,26 +8,7 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct HapticSoundTests {
-    @MainActor @Test func hapticGateEnforcesCooldownResetAndPolicyWithTestClock() async {
-        let clock = TestClock()
-        var recorded: [(NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime)] = []
-        let gate = HapticGate(clock: clock, minimumInterval: .milliseconds(20)) { pattern, timing in recorded.append((pattern, timing)) }
-
-        #expect(gate.trigger(.alignment, timing: .now, policy: .system))
-        await clock.advance(by: .milliseconds(10))
-        #expect(!gate.trigger(.generic, timing: .default, policy: .system))
-        await clock.advance(by: .milliseconds(10))
-        #expect(gate.trigger(.levelChange, timing: .drawCompleted, policy: .reduced))
-
-        gate.reset()
-        #expect(gate.trigger(.generic, timing: .now, policy: .system))
-        await clock.advance(by: .milliseconds(50))
-        #expect(!gate.trigger(.alignment, timing: .default, policy: .disabled))
-        expectNoDifference(recorded.map(\.0), [.alignment, .levelChange, .generic])
-        expectNoDifference(recorded.map(\.1), [.now, .drawCompleted, .now])
-    }
-
+struct SoundEffectTests {
     @Test(arguments: [([], 48_000), ([0.1], 0), ([0.1], -44_100), ([.nan], 48_000), ([.infinity], 48_000), ([0.1], .infinity)] as [([Float], Double)]) func samplesThatCannotPlayAreRefused(
         samples: [Float], rate: Double
     ) { expectNoDifference(SoundSamples(samples: samples, sampleRate: rate), nil) }
@@ -50,6 +29,36 @@ struct HapticSoundTests {
         try await player.preload(.pcm(fitting))
         let error = await #expect(throws: InterfaceError.self) { try await player.preload(.pcm(oversized)) }
         expectNoDifference(error?[case: \.soundDuration]?.0, .pcm(oversized))
+    }
+
+    // --- [SYNTHESIS]
+
+    @Test(arguments: [SoundSynthesis.rise, .wobble, .click]) func aRecipeStartsAndEndsInSilenceAndStaysWithinItsGain(recipe: SoundSynthesis) throws {
+        let clip = try #require(recipe.samples())
+        expectNoDifference(clip.samples.first, 0)
+        #expect(abs(clip.samples.last ?? 1) < 0.001)
+        #expect(clip.samples.allSatisfy { sample in abs(sample) <= Float(recipe.gain) })
+        #expect(clip.samples.contains { sample in abs(sample) > 0.02 })
+    }
+
+    @Test func aToneTurnsAsOftenAsItsFrequencyStates() throws {
+        let clip = try #require(SoundSynthesis(start: 1_000, end: 1_000, duration: .milliseconds(100)).samples())
+        let crossings = zip(clip.samples, clip.samples.dropFirst()).filter { first, second in (first < 0) != (second < 0) }
+        #expect((198...201).contains(crossings.count))
+    }
+
+    @Test func aPartialAboveTheHighestFrequencyOfTheRateIsLeftOut() throws {
+        let partials = [SoundSynthesis.Partial(ratio: 1, gain: 1), SoundSynthesis.Partial(ratio: 30, gain: 1)]
+        let tone = SoundSynthesis(start: 1_000, end: 1_000, duration: .milliseconds(20), gain: 0.4, partials: partials)
+        let halved = SoundSynthesis(start: 1_000, end: 1_000, duration: .milliseconds(20), gain: 0.2)
+        let (heard, expected) = try (#require(tone.samples()), #require(halved.samples()))
+        #expect(zip(heard.samples, expected.samples).allSatisfy { first, second in abs(first - second) < 1e-6 })
+    }
+
+    @Test func aRecipeLongerThanThePlayerAllowsIsRefused() async {
+        let recipe = SoundSource.synthesized(SoundSynthesis(start: 440, end: 440, duration: .seconds(3_600)))
+        let error = await #expect(throws: InterfaceError.self) { try await SoundEffectPlayer().preload(recipe) }
+        expectNoDifference(error?[case: \.soundDuration]?.0, recipe)
     }
 
     @Test(.temporaryFolder) func stoppingPreservesPreloadedSoundsAndCacheEvictsLeastRecentlyUsed() async throws {

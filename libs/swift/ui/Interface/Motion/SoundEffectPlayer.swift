@@ -1,5 +1,4 @@
 private import AVFAudio
-public import AppKit
 internal import Concurrency
 internal import Containers
 internal import Encoding
@@ -11,6 +10,7 @@ public import SwiftUI
 @CaseDescription public enum SoundSource: Hashable, Sendable {
     case file(URL)
     case pcm(SoundSamples)
+    case synthesized(SoundSynthesis)
 }
 
 public struct SoundSamples: Hashable, Sendable {
@@ -25,53 +25,6 @@ public struct SoundSamples: Hashable, Sendable {
         default: return nil
         }
     }
-}
-
-@MainActor public final class HapticGate<ClockType: Clock<Duration>> {
-    public nonisolated static var defaultMinimumInterval: Duration { .milliseconds(20) }
-
-    public nonisolated static var defaultPerformer: @MainActor (NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime) -> Void {
-        { pattern, timing in NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: timing) }
-    }
-
-    private let clock: ClockType
-    private let minimumInterval: Duration
-    private let performer: @MainActor (NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime) -> Void
-    private var lastPerformedAt: ClockType.Instant?
-
-    public init(
-        clock: ClockType, minimumInterval: Duration = HapticGate.defaultMinimumInterval,
-        performer: @escaping @MainActor (NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime) -> Void = HapticGate.defaultPerformer
-    ) {
-        self.minimumInterval = max(.zero, minimumInterval)
-        self.clock = clock
-        self.performer = performer
-    }
-
-    @discardableResult public func trigger(
-        _ pattern: NSHapticFeedbackManager.FeedbackPattern = .alignment, timing: NSHapticFeedbackManager.PerformanceTime = .default, policy: Motion.Policy = .system
-    ) -> Bool {
-        let now = clock.now
-        switch (policy, lastPerformedAt.map { last in last.duration(to: now) }) {
-        case (.disabled, _): return false
-        case (_, let elapsed?) where elapsed < minimumInterval: return false
-        default:
-            lastPerformedAt = now
-            performer(pattern, timing)
-            return true
-        }
-    }
-
-    public func reset() { lastPerformedAt = nil }
-}
-
-extension HapticGate where ClockType == ContinuousClock {
-    public static let shared = HapticGate()
-
-    public convenience init(
-        minimumInterval: Duration = HapticGate.defaultMinimumInterval,
-        performer: @escaping @MainActor (NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime) -> Void = HapticGate.defaultPerformer
-    ) { self.init(clock: ContinuousClock(), minimumInterval: minimumInterval, performer: performer) }
 }
 
 public actor SoundEffectPlayer {
@@ -189,6 +142,11 @@ public actor SoundEffectPlayer {
                 }
             default: throw InterfaceError.soundDuration(source, limit: maximumDuration)
             }
+        case .synthesized(let recipe):
+            switch recipe.duration <= maximumDuration ? recipe.samples() : nil {
+            case let clip?: return try readBuffer(for: .pcm(clip))
+            case nil: throw InterfaceError.soundDuration(source, limit: maximumDuration)
+            }
         }
     }
 
@@ -236,13 +194,6 @@ public actor SoundEffectPlayer {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues {
-    @Entry public var hapticGate: HapticGate<ContinuousClock>?
-    @Entry public var soundEffectPlayer = SoundEffectPlayer.shared
-}
+extension EnvironmentValues { @Entry public var soundEffectPlayer = SoundEffectPlayer.shared }
 
-extension View {
-    public func hapticGate(_ gate: HapticGate<ContinuousClock>?) -> some View { environment(\.hapticGate, gate) }
-
-    public func soundEffectPlayer(_ player: SoundEffectPlayer) -> some View { environment(\.soundEffectPlayer, player) }
-}
+extension View { public func soundEffectPlayer(_ player: SoundEffectPlayer) -> some View { environment(\.soundEffectPlayer, player) } }
