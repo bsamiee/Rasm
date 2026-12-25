@@ -436,9 +436,11 @@
             DERANG_DEV_SHELL = "debug";
           };
           links.".cache/editor-tools" = "${config.devShells.default.editorTools}";
-          setup.codegen = {
-            needs = [ "pnpm" ];
-            run = "nx run-many -t codegen -p 'tag:npm:*'";
+          setup = lib.optionalAttrs isLinux {
+            codegen = {
+              needs = [ "pnpm" ];
+              run = "nx run-many -t codegen -p 'tag:npm:*'";
+            };
           };
         };
         debug.requires = [

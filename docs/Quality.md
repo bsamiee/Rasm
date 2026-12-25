@@ -234,7 +234,7 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - `java` fails on any compiler output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
 - `uv-lock-scripts` syncs each selected script once with `--locked` before `mypy` and `refurb`. `ty` reads the frozen lock
 - `depends` orders fixers alone, as a check-only step waits for each fixer of its files without it
-- Steps reading `node_modules` or `.venv` join `dependent`, which step `dependencies` runs in a sandbox where a checkout holds neither
+- Steps reading `node_modules` or `.venv` join `dependent`, which step `dependencies` runs in a sandbox where a checkout lacks them
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff`), so `hk check` formats last
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id

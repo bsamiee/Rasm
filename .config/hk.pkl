@@ -26,7 +26,7 @@ local function writes(run: String): CommandSpec = new CommandSpec {
   effect = "write"
 }
 
-local installed = "exec_ok('test -d node_modules')"
+local installed = "exec_ok('test -d node_modules -a -d infra/sdks')"
 
 // --- [DEPENDENCY_FOLDERS]
 
