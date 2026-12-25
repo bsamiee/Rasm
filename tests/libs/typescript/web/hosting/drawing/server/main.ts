@@ -1,4 +1,5 @@
 import { ResponsePolicy } from '@rasm/http/policy/response';
+import { Identity } from '@rasm/web-hosting/auth/identity';
 import { WebHost } from '@rasm/web-hosting/host';
 import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
 import { htmlRoutes } from '@rasm/web-hosting/html/routes';
@@ -30,7 +31,7 @@ const Export = Workflow.make('Export', { payload: { sheet: Schema.String }, succ
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-export default serveApp(hosting, ({ NOTES, EXPORTS }) =>
+export default serveApp(hosting, ({ NOTES, EXPORTS }, { archive }) =>
     Layer.mergeAll(
         Export.toLayer(({ sheet }) =>
             SecureRandom.SecureRandom.use((random) => random.uuidV4()).pipe(
@@ -38,7 +39,9 @@ export default serveApp(hosting, ({ NOTES, EXPORTS }) =>
                 Effect.orDie,
             ),
         ),
+        Layer.effectDiscard(archive(Effect.void)),
         HttpRouter.add('GET', '/', HtmlRenderer.render(DrawingsPage, {}, { responses })),
+        HttpRouter.add('GET', '/session', Effect.map(Identity.session, HttpServerResponse.text)),
         htmlRoutes(SheetPage, { routes: SheetRoute, responses }),
         HttpRouter.addAll(
             Effect.gen(function* () {

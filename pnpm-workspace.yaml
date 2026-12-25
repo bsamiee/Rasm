@@ -525,7 +525,6 @@ catalogs:
 
 patchesDir: .config/patches/pnpm
 patchedDependencies:
-    '@cloudflare/vite-plugin@2.2.3': .config/patches/pnpm/@cloudflare__vite-plugin@2.2.3.patch # `skipFsCheck` on the Worker module runner's hot channel, a transport no network client reaches, so Worker modules `cloudflare.config.ts` also imports load past the `server.fs.deny` rows the plugin adds for every config dependency, until the plugin's `createHotChannel` sets it
     '@effect/platform-node-shared@4.2.2': .config/patches/pnpm/@effect__platform-node-shared@4.2.2.patch # `ENAMETOOLONG` mapped to the `BadResource` reason `ENOTDIR` and `ELOOP` take, until `handleErrnoException` maps it in a release
     '@effect/tsgo@0.80.0': .config/patches/pnpm/@effect__tsgo@0.80.0.patch # `patch` staging each replacement beside its target and swapping it in one rename, so installs of several checkouts patch a package they share at once, until upstream does
     '@google/model-viewer@4.4.0': .config/patches/pnpm/@google__model-viewer@4.4.0.patch # A failed glTF load dropped from the loader cache instead of kept as an empty model, so a retry of its URL fetches again, until a release ships merged google/model-viewer#5212

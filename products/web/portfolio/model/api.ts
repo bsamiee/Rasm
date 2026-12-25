@@ -1,5 +1,5 @@
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
-import { RequireAllowed } from '@rasm/web-hosting/auth/current-user';
+import { RequireAllowed } from '@rasm/web-hosting/auth/require-allowed';
 import { Array, ErrorReporter, Option, Result, Schema, SchemaTransformation } from 'effect';
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from 'effect/http-api';
 import { Asset } from '#/model/asset';

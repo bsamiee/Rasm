@@ -14,8 +14,7 @@ describe('@rasm/web-hosting', () => {
     it('response of a published page', ({ bench }) =>
         Effect.gen(function* () {
             const run = Effect.runPromiseWith(
-                yield* HtmlRenderer.make(() => Effect.succeed('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><script src="/site/main.js" type="module"></script></head><body><div id="app"><!--app-html--></div></body></html>'), { budget: '1 minute' }).pipe(
-                    Layer.effect(HtmlRenderer),
+                yield* HtmlRenderer.layer(() => Effect.succeed('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><script src="/site/main.js" type="module"></script></head><body><div id="app"><!--app-html--></div></body></html>'), { budget: '1 minute' }).pipe(
                     Layer.merge(SecureRandom.layerWebCrypto),
                     Layer.build,
                 ),
@@ -28,7 +27,7 @@ describe('@rasm/web-hosting', () => {
                     workload('HtmlRenderer.render entries', {
                         work: (page) =>
                             run(
-                                HtmlRenderer.render(Site, page, { includeProps: true }).pipe(
+                                HtmlRenderer.render(Site, page).pipe(
                                     Effect.provide(AtomRegistry.layer),
                                     Effect.flatMap((response) => Effect.promise(() => HttpServerResponse.toWeb(response).text())),
                                     Effect.scoped,

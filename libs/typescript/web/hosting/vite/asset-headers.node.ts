@@ -1,6 +1,7 @@
 import { Record } from 'effect';
 import type { Plugin } from 'vite';
-import { App } from '#/app';
+import type { App } from '#/app';
+import { Reserved } from '#/app/reserved';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -13,7 +14,7 @@ const assetHeaders = (app: App): Plugin => ({
         const { publicAsset, hashedAsset } = app.cache;
         this.emitFile({
             type: 'asset',
-            fileName: App.workerAssets.headers,
+            fileName: Reserved.workerAssets.headers,
             source: [`${base}*`, ...Record.collect({ ...(app.responses !== false && app.responses.headers('https')), 'Cache-Control': publicAsset.header }, (name, value) => `  ${name}: ${value}`), `${base}${build.assetsDir}/*`, '  ! Cache-Control', `  Cache-Control: ${hashedAsset.header}`, ''].join('\n'),
         });
     },

@@ -9,7 +9,12 @@ import type { KeyValueStore, PersistedQueue } from 'effect/persistence';
 import type { SqlClient, SqlError } from 'effect/sql';
 import type { WorkflowEngine } from 'effect/workflow';
 import { App } from '#/app';
+import { Reserved } from '#/app/reserved';
+import { Identity } from '#/auth/identity';
+import type { RequireAllowed } from '#/auth/require-allowed';
+import type { RequireSignedIn } from '#/auth/require-signed-in';
 import { HostingError } from '#/errors';
+import { WebHostState } from '#/host/state';
 import type { HtmlRenderer } from '#/html/renderer';
 
 const probePaths: ReadonlySet<string> = new Set(Record.values(App.probes));
@@ -33,10 +38,13 @@ type Options<ReadinessErr = never> = {
     readonly worker?: { readonly disableLogger?: boolean; readonly passThroughOnException?: boolean; readonly flushTimeout?: Duration.Input };
 };
 
-class WebHostState extends Context.Service<WebHostState, { readonly draining: Ref.Ref<boolean>; readonly schedules: Ref.Ref<Record.ReadonlyRecord<string, Effect.Effect<void>>> }>()('@rasm/web-hosting/host/WebHostState') {}
+type Requirements = RequestServices | WebHostState | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', RequestServices | WebHost>;
+type Access = Identity | RequireSignedIn | RequireAllowed;
+type Declared<A> = [A] extends [undefined] ? never : Access;
+type Schedule = <B, X, R>(task: Effect.Effect<B, X, R>) => Effect.Effect<void, never, WebHostState | Exclude<R, Scope.Scope>>;
 
-class WebHost extends Context.Service<WebHost, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void>; readonly purge?: (tags: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<void, HostingError> }>()('@rasm/web-hosting/host/WebHost') {
-    static readonly make =
+class WebHost extends Context.Service<WebHost, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void>; readonly purge: (tags: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<void, HostingError> }>()('@rasm/web-hosting/host/WebHost') {
+    static readonly runtime =
         <R, RServices, RRouter, ERouter, TImages = never>(
             runtime: (context: {
                 readonly app: App;
@@ -53,11 +61,9 @@ class WebHost extends Context.Service<WebHost, { readonly waitUntil: <A, E>(effe
                 R | Scope.Scope
             >,
         ) =>
-        <const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, Err = never, ReadinessErr = never>(
-            app: App<E>,
-            routes: (
-                bound: Schema.Struct<{ readonly [K in keyof E]: BoundSchemas<TImages>[E[K]['_tag']] }>['Type'],
-            ) => Layer.Layer<never, Err, RequestServices | WebHostState | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', RequestServices | WebHost>>,
+        <const E extends App['env'], const A extends App['access'], const S extends App['schedules'], Err = never, ReadinessErr = never>(
+            app: App<E, A, S>,
+            routes: (bound: Schema.Struct<{ readonly [K in keyof E]: BoundSchemas<TImages>[E[K]['_tag']] }>['Type'], schedules: Record.ReadonlyRecord<keyof S & string, Schedule>) => Layer.Layer<never, Err, Requirements | Declared<A> | HttpRouter.Request.From<'Requires', Declared<A>>>,
             options: Options<ReadinessErr> = {},
         ) => {
             const noContent = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('NoContent') });
@@ -67,7 +73,7 @@ class WebHost extends Context.Service<WebHost, { readonly waitUntil: <A, E>(effe
             return {
                 app,
                 options,
-                state: Layer.effect(WebHostState, Effect.all({ draining: Ref.make(false), schedules: Ref.make(Record.empty<string, Effect.Effect<void>>()) })),
+                state: WebHostState.layer,
                 appLayer: Layer.unwrap(
                     Effect.gen(function* () {
                         const { draining } = yield* WebHostState;
@@ -77,7 +83,7 @@ class WebHost extends Context.Service<WebHost, { readonly waitUntil: <A, E>(effe
                                 App.Binding.$match(binding, {
                                     ...Struct.Record(Struct.keys(schemas), () => HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`)),
                                     Secret: () => Config.Redacted(variable),
-                                    Webhook: () => Config.Redacted(variable),
+                                    Webhook: ({ path }) => Effect.map(Config.Redacted(variable), (secret) => ({ path, secret })),
                                     Text: ({ value }) => Config.String(variable).pipe(Config.withDefault(value)),
                                     Json: ({ value }) => Config.schema(JsonString, variable).pipe(Config.withDefault(value)),
                                     ...bindings(variable),
@@ -102,24 +108,35 @@ class WebHost extends Context.Service<WebHost, { readonly waitUntil: <A, E>(effe
                             HttpRouter.middleware(HttpMiddleware.make(HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(Headers.has(response.headers, 'Cache-Control') ? response : HttpServerResponse.setHeader(response, 'Cache-Control', app.cache.api.header)))), { global: true }),
                         );
                         const provided = Layer.merge(services, webCrypto);
-                        return untracedProbes.pipe(Layer.provideMerge(Layer.merge(hosted, routes(bound))), HttpRouter.provideRequest(provided), Layer.provide(provided), Layer.provide(router));
+                        const identity = Identity.layer(app.access ?? { allowedEmails: [] }, { development: yield* Config.Boolean(Reserved.variables.development).pipe(Config.withDefault(false)) });
+                        const application: Layer.Layer<never, Err, Requirements | Access | HttpRouter.Request.From<'Requires', Access>> = routes(
+                            bound,
+                            Record.map<keyof S & string, string, Schedule>(app.schedules, (_, name) => (task) => schedule(name, task)),
+                        );
+                        const signed = application.pipe(HttpRouter.provideRequest(identity), Layer.provideMerge(identity));
+                        const scheduled = Layer.tap(signed, () => WebHostState.use(({ schedules }) => Ref.get(schedules)).pipe(Effect.flatMap((tasks) => Effect.forEach(Record.keys(app.schedules), (name) => task(tasks, name), { discard: true }))));
+                        return untracedProbes.pipe(Layer.provideMerge(Layer.merge(hosted, scheduled)), HttpRouter.provideRequest(provided), Layer.provide(provided), Layer.provide(router));
                     }),
                 ),
             };
         };
 
-    static readonly schedule = Effect.fnUntraced(function* <A, E, R>(name: string, task: Effect.Effect<A, E, R>) {
-        const [{ schedules }, services] = yield* Effect.all([WebHostState, Effect.context<Exclude<R, Scope.Scope>>()]);
-        yield* Ref.update(schedules, Record.set(name, task.pipe(Effect.scoped, Effect.provide(services), Effect.ignore({ log: 'Error' }), Effect.annotateLogs({ 'schedule.name': name }), Effect.withSpan(`schedule ${name}`))));
-    });
+    static readonly trigger = (names: Iterable<string>) => WebHostState.use(({ schedules }) => Ref.get(schedules)).pipe(Effect.flatMap((tasks) => Effect.forEach(names, (name) => Effect.flatten(task(tasks, name)), { concurrency: 'unbounded', discard: true })));
 
-    static readonly trigger = (names: Iterable<string>) =>
-        WebHostState.use(({ schedules }) => Ref.get(schedules)).pipe(Effect.flatMap((tasks) => Effect.forEach(names, (name) => Option.getOrElse(Record.get(tasks, name), () => HostingError.of({ _tag: 'Missing' }, `schedules.${name}`)), { concurrency: 'unbounded', discard: true })));
+    static readonly drain = WebHostState.use(({ draining }) => Ref.set(draining, true));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const task = (tasks: Record.ReadonlyRecord<string, Effect.Effect<void>>, name: string) => Effect.fromOption(Record.get(tasks, name), () => HostingError.of({ _tag: 'Missing' }, `schedules.${name}`));
+
+const schedule = Effect.fnUntraced(function* <A, E, R>(name: string, work: Effect.Effect<A, E, R>) {
+    const [{ schedules }, services] = yield* Effect.all([WebHostState, Effect.context<Exclude<R, Scope.Scope>>()]);
+    yield* Ref.update(schedules, Record.set(name, work.pipe(Effect.scoped, Effect.provide(services), Effect.ignore({ log: 'Error' }), Effect.annotateLogs({ 'schedule.name': name }), Effect.withSpan(`schedule ${name}`))));
+});
+
 const JsonString = Schema.fromJsonString(Schema.Json);
+const BoundWebhook = Schema.Struct({ path: Schema.TemplateLiteral(['/', Schema.String]), secret: Schema.Redacted(Schema.String) });
 
 const layerOf = <A, E>() => Schema.declare((value): value is Layer.Layer<A, E> => Layer.isLayer(value));
 
@@ -130,7 +147,7 @@ const boundSchemas = <TImages>() =>
         Bucket: layerOf<ObjectStorage, Config.ConfigError | Schema.SchemaError>(),
         Kv: layerOf<KeyValueStore.KeyValueStore, StorageError>(),
         Secret: Schema.Redacted(Schema.String),
-        Webhook: Schema.Redacted(Schema.String),
+        Webhook: BoundWebhook,
         Text: Schema.String,
         Json: Schema.Json,
         Queue: layerOf<PersistedQueue.PersistedQueueFactory, StorageError>(),
@@ -151,4 +168,4 @@ const webCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Sign
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { WebHost, WebHostState };
+export { WebHost };

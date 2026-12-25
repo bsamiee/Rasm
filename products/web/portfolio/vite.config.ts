@@ -1,11 +1,9 @@
-import { cloudflare } from '@cloudflare/vite-plugin';
 import { DevToolsVite } from '@effect/ui-devtools/node';
 import { pdfViewerAssets } from '@rasm/pdf/viewer/vite.node';
 import { checks } from '@rasm/vite/checks';
 import { nxTask } from '@rasm/vite/nx-task';
 import { workspace } from '@rasm/vite/workspace';
-import { assetHeaders } from '@rasm/web-hosting/vite/asset-headers.node';
-import { nodeServer } from '@rasm/web-hosting/vite/node-server.node';
+import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
 import { siteIcons } from '@rasm/web-hosting/vite/site-icons.node';
 import { ingest } from '@rasm/web-media/ingest/vite.node';
 import { ThemePlugin } from '@rasm/web-ui/theme.node';
@@ -31,8 +29,6 @@ export default defineConfig({
         ingest,
         nxTask({ readySignal: true }),
         siteIcons({ fill: theme.color.colors['accent-text'], background: theme.color.colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
-        cloudflare({ types: { generate: false } }),
-        assetHeaders(hosting),
-        nodeServer('./server/main.ts'),
+        hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27', observability: { enabled: true, traces: { enabled: true } } } }),
     ],
 });

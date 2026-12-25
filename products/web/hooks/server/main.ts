@@ -16,7 +16,7 @@ const isTailscaleWarning = Tailscale.payload.value.isAnyOf(['KeyExpiry', 'Policy
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-export default serveApp(hosting, ({ QUEUE, TAILSCALE_WEBHOOK_SECRET }) =>
+export default serveApp(hosting, ({ QUEUE, TAILSCALE_WEBHOOK_SECRET: { path, secret } }, schedules) =>
     Effect.gen(function* () {
         const queue = yield* PersistedQueue.make({ name: 'tailscale', schema: Tailscale.payload });
         const drain = queue
@@ -34,7 +34,7 @@ export default serveApp(hosting, ({ QUEUE, TAILSCALE_WEBHOOK_SECRET }) =>
                 ).pipe(Effect.annotateLogs({ 'webhook.sender': 'tailscale', 'webhook.id': id, 'webhook.attempt': attempts }), Effect.withSpan('tailscale delivery')),
             )
             .pipe(Effect.timeoutOption(IDLE), Effect.repeat({ while: Option.isSome }));
-        yield* WebHost.schedule('drain', drain);
-        return Tailscale.layerReceiver({ path: hosting.env.TAILSCALE_WEBHOOK_SECRET.path, secrets: [TAILSCALE_WEBHOOK_SECRET], handle: ({ id, event }) => queue.offer(event, { id }).pipe(Effect.andThen(WebHost.use(({ waitUntil }) => waitUntil(drain)))) });
+        yield* schedules.drain(drain);
+        return Tailscale.layerReceiver({ path, secrets: [secret], handle: ({ id, event }) => queue.offer(event, { id }).pipe(Effect.andThen(WebHost.use(({ waitUntil }) => waitUntil(drain)))) });
     }).pipe(Layer.unwrap, Layer.provide(QUEUE)),
 );

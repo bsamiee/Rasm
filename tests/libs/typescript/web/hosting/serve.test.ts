@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import { cloudflare } from '@cloudflare/vite-plugin';
 import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
@@ -7,9 +6,9 @@ import { startApp } from '@rasm/testing/web/start-app';
 import { startWorker } from '@rasm/testing/web/start-worker';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { App } from '@rasm/web-hosting/app';
-import { assetHeaders } from '@rasm/web-hosting/vite/asset-headers.node';
-import { nodeServer } from '@rasm/web-hosting/vite/node-server.node';
-import { Context, Effect, FileSystem, Layer, Record, Schedule, String, Struct } from 'effect';
+import { Identity } from '@rasm/web-hosting/auth/identity';
+import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
+import { Context, DateTime, Effect, FileSystem, Layer, Record, Schedule, String, Struct } from 'effect';
 import { HttpClient, type HttpClientResponse } from 'effect/http';
 import { createBuilder, createServer } from 'vite';
 import { vi } from 'vitest';
@@ -29,16 +28,20 @@ class Bundle extends Context.Service<Bundle, string>()('@rasm/test-web-hosting/s
         Effect.gen(function* () {
             vi.stubEnv('NODE_ENV', 'production');
             const outDir = yield* FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped());
-            const builder = yield* Effect.promise(() => createBuilder({ root, configFile: false, logLevel: 'warn', build: { outDir }, plugins: [cloudflare({ types: { generate: false } }), assetHeaders(hosting), nodeServer('./server/main.ts')] }));
+            const builder = yield* Effect.promise(() => createBuilder({ root, configFile: false, logLevel: 'warn', build: { outDir, emptyOutDir: true }, plugins: [hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27' } })] }));
             yield* Effect.promise(() => builder.buildApp());
             return join(outDir, App.bundle.environment, `${App.bundle.entry}.js`);
         }),
     );
 }
 
-const hosts = { Node: (state: string) => Bundle.use((entry) => startApp({ entry, env: { LOG_LEVEL: 'warning', NOTES: join(state, 'notes.sqlite'), EXPORTS: join(state, 'exports.sqlite') } })), workerd: (state: string) => startWorker({ root, state, env: { LOG_LEVEL: 'warning' } }) };
+const hosts = {
+    Node: (state: string, identity: Readonly<Record<string, string>>) => Bundle.use((entry) => startApp({ entry, env: { LOG_LEVEL: 'warning', NOTES: join(state, 'notes.sqlite'), EXPORTS: join(state, 'exports.sqlite'), ...identity } })),
+    workerd: (state: string, identity: Readonly<Record<string, string>>) => startWorker({ root, state, env: { LOG_LEVEL: 'warning', ...identity } }),
+};
 const start = Effect.fnUntraced(function* (host: keyof typeof hosts, state: string) {
-    const { client } = yield* hosts[host](state);
+    const identity = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'x-forwarded-user', email: 'x-forwarded-email', logout: '/' });
+    const { client } = yield* hosts[host](state, identity);
     return client;
 });
 const folder = FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped());
@@ -91,6 +94,15 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
         }),
     );
 
+    methods.effect.each(['Node', 'workerd'] as const)(
+        'names who a proxy signed in, from the access the app declares, on %s',
+        Effect.fnUntraced(function* (host) {
+            const client = yield* Effect.flatMap(folder, (state) => start(host, state));
+            const sessions = yield* Effect.forEach([{}, { 'x-forwarded-user': 'guest', 'x-forwarded-email': 'guest@example.com' }, { 'x-forwarded-user': 'owner', 'x-forwarded-email': 'owner@example.com' }], (headers) => read(client.get('/session', { headers })));
+            assert.deepStrictEqual(sessions, ['signedOut', 'signedIn', 'allowed']);
+        }),
+    );
+
     methods.effect(
         'stops on Node only once work a response left behind is done',
         Effect.fnUntraced(function* () {
@@ -106,21 +118,37 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
 
 it.layer(Layer.merge(layerNodeHttp, layer), { excludeTestServices: true, timeout: '1 minute' })('development server', (methods) => {
     methods.effect(
-        'answers a secured page from the template and modules on disk',
+        'answers a secured page and its sign-in form, before and after an edit of a server file',
         Effect.fnUntraced(function* () {
             const state = yield* folder;
             const server = yield* Effect.acquireRelease(
                 Effect.promise(() =>
-                    createServer({ root, configFile: false, logLevel: 'warn', cacheDir: join(state, 'cache'), server: { host: '127.0.0.1', port: 0 }, plugins: [cloudflare({ persistState: { path: join(state, 'storage') }, inspectorPort: false, remoteBindings: false, types: { generate: false } })] }).then((created) =>
-                        created.listen(),
-                    ),
+                    createServer({
+                        root,
+                        configFile: false,
+                        logLevel: 'warn',
+                        cacheDir: join(state, 'cache'),
+                        server: { host: '127.0.0.1', port: 0 },
+                        plugins: [hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27', vite: { persistState: { path: join(state, 'storage') }, inspectorPort: false, remoteBindings: false } } })],
+                    }).then((created) => created.listen()),
                 ),
                 (held) => Effect.promise(() => held.close()),
             );
-            const [origin] = yield* Effect.fromNullishOr(server.resolvedUrls?.local);
-            const page = yield* HttpClient.get(`${origin}`);
-            const html = yield* page.text;
-            assert.deepStrictEqual({ status: page.status, heading: html.includes('<h1>Drawings</h1>') }, { status: 200, heading: true }, html);
+            const answers = Effect.forEach(['', 'signin'], (path) =>
+                Effect.suspend(() => HttpClient.get(`${server.resolvedUrls?.local[0]}${path}`)).pipe(
+                    Effect.retry({ schedule: Schedule.spaced('100 millis'), times: 50 }),
+                    Effect.flatMap(({ status, text }) => Effect.map(text, (html) => [status, /<h1>Drawings<\/h1>|<form method="post">/v.exec(html)?.[0]])),
+                ),
+            );
+            const expected = [
+                [200, '<h1>Drawings</h1>'],
+                [200, '<form method="post">'],
+            ];
+            assert.deepStrictEqual(yield* answers, expected);
+            const { resolvedUrls } = server;
+            yield* FileSystem.FileSystem.use((files) => Effect.flatMap(DateTime.now, (now) => files.utimes(join(root, 'server/main.ts'), DateTime.toDateUtc(now), DateTime.toDateUtc(now))));
+            yield* Effect.sync(() => server.resolvedUrls).pipe(Effect.repeat({ until: (urls) => urls !== null && urls !== resolvedUrls, schedule: Schedule.spaced('50 millis') }), Effect.timeout('20 seconds'));
+            assert.deepStrictEqual(yield* answers, expected);
         }),
     );
 });

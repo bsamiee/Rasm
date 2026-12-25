@@ -16,9 +16,10 @@
         "./app": "./app.ts",
         "./auth/current-user": "./auth/current-user.ts",
         "./auth/identity": "./auth/identity.ts",
+        "./auth/require-allowed": "./auth/require-allowed.ts",
+        "./auth/require-signed-in": "./auth/require-signed-in.ts",
         "./auth/session": "./auth/session.ts",
         "./cloudflare/worker": "./cloudflare/worker.ts",
-        "./cloudflare/config.node": "./cloudflare/config.node.ts",
         "./cloudflare/workers-kv": "./cloudflare/workers-kv.ts",
         "./deploy/cloudflare.node": "./deploy/cloudflare.node.ts",
         "./deploy/container-spec.node": "./deploy/container-spec.node.ts",
@@ -35,8 +36,7 @@
             "workerd": "./serve.worker.ts",
             "default": "./serve.node.ts"
         },
-        "./vite/asset-headers.node": "./vite/asset-headers.node.ts",
-        "./vite/node-server.node": "./vite/node-server.node.ts",
+        "./vite/hosted-app.node": "./vite/hosted-app.node.ts",
         "./vite/site-icons.node": "./vite/site-icons.node.ts",
         "./package.json": "./package.json"
     },
@@ -50,6 +50,7 @@
     "devDependencies": {
         "@cloudflare/build-output-utils": "catalog:",
         "@cloudflare/config": "catalog:",
+        "@cloudflare/vite-plugin": "catalog:",
         "@cloudflare/workers-types": "catalog:",
         "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
@@ -70,6 +71,7 @@
     "peerDependencies": {
         "@cloudflare/build-output-utils": "catalog:peers",
         "@cloudflare/config": "catalog:peers",
+        "@cloudflare/vite-plugin": "catalog:peers",
         "@cloudflare/workers-types": "catalog:peers",
         "@effect/platform-cloudflare": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
@@ -91,6 +93,9 @@
             "optional": true
         },
         "@cloudflare/config": {
+            "optional": true
+        },
+        "@cloudflare/vite-plugin": {
             "optional": true
         },
         "@cloudflare/workers-types": {

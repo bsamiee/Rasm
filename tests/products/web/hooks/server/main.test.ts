@@ -30,7 +30,7 @@ const query = Effect.fnUntraced(function* (file: string, statement: string) {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const queues = (folder: string) => Effect.sync(() => globSync(`.cloudflare/state/**/*${App.clusterObjects.queueNamespace}/!(metadata).sqlite`, { cwd: folder }).map((file) => join(folder, file)));
+const queues = (folder: string) => Effect.sync(() => globSync(`.cloudflare/state/**/*ClusterDurableQueue/!(metadata).sqlite`, { cwd: folder }).map((file) => join(folder, file)));
 
 const hosts = {
     Node: Effect.fnUntraced(function* (folder: string) {

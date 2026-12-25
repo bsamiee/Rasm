@@ -16,7 +16,7 @@ class PendingTasks extends Context.Service<PendingTasks, Set<Promise<unknown>>>(
 class FetchHandler extends Context.Service<FetchHandler, ReturnType<typeof HttpEffect.toWebHandler>>()('@rasm/web-hosting/cloudflare/worker/FetchHandler') {}
 
 class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContext>()('@rasm/web-hosting/cloudflare/worker/CloudflareWorker') {
-    static readonly make = <R, E, AF = never, EF = never, HE = never, HGE = never, ES = never, EQ = never, S extends Schema.Decoder<unknown, R> = Schema.Decoder<unknown, never>, ET = never, EE = never>(
+    static readonly handler = <R, E, AF = never, EF = never, HE = never, HGE = never, ES = never, EQ = never, S extends Schema.Decoder<unknown, R> = Schema.Decoder<unknown, never>, ET = never, EE = never>(
         services: Layer.Layer<R, E>,
         handlers: {
             readonly fetch?: Layer.Layer<AF, EF, R | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Requires', R | CloudflareWorker> | HttpRouter.Request<'GlobalRequires', R | CloudflareWorker> | HttpRouter.Request<'Error', HE> | HttpRouter.Request<'GlobalError', HGE>>;

@@ -39,15 +39,11 @@ const SiteRoute = Route.union({ Home: Route.make('/'), NotFound: Route.make('/*'
 
 const SitePage = Html.component({ name: 'SitePage', props: Schema.Struct({ route: SiteRoute }), model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: (h) => h.h1(SiteRoute.match(h.props.route, { Home: () => 'Drawings', NotFound: () => 'Page not found' })) });
 
-const renderer = (options?: Parameters<typeof HtmlRenderer.make>[1]) =>
-    Layer.effect(
-        HtmlRenderer,
-        HtmlRenderer.make(() => Effect.succeed(SHELL), { noncePlaceholder: NONCE_PLACEHOLDER, ...options }),
-    ).pipe(Layer.merge(SecureRandom.layerWebCrypto));
+const renderer = (options?: Parameters<typeof HtmlRenderer.make>[1]) => HtmlRenderer.layer(() => Effect.succeed(SHELL), { noncePlaceholder: NONCE_PLACEHOLDER, ...options }).pipe(Layer.merge(SecureRandom.layerWebCrypto));
 
 const renderPage = Effect.fn('renderPage')(
     function* (props: DrawingsProps, options: Parameters<typeof HtmlRenderer.render>[2] = {}) {
-        const response = HttpServerResponse.toWeb(yield* HtmlRenderer.render(DrawingsPage, props, { includeProps: true, ...options }));
+        const response = HttpServerResponse.toWeb(yield* HtmlRenderer.render(DrawingsPage, props, options));
         return { headers: response.headers, html: yield* Effect.promise(() => response.text()) };
     },
     Effect.scoped,
