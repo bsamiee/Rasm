@@ -124,7 +124,7 @@ public enum BlurEffect: DrawnEffect {
     internal static func backdrop(radius: CGFloat, saturation: CGFloat, falloff: CGFloat, brightness: CGFloat, budget: EffectBudget) -> BackdropBlurRecord {
         let gain = Float(brightness)
         return BackdropBlurRecord(
-            radius: reach(radius, budget), saturation: Float(min(max(0, saturation), 2)), brightness: gain.isFinite ? max(0, gain) : 1, falloff: Float(min(max(falloff, 0.1), 1)),
+            radius: reach(radius, budget), saturation: saturation.isFinite ? Float(max(0, saturation)) : 1, brightness: gain.isFinite ? max(0, gain) : 1, falloff: Float(min(max(falloff, 0.1), 1)),
             taps: Float(max(1, budget.maxBlurTaps)))
     }
 
