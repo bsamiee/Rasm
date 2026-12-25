@@ -22,6 +22,10 @@ const attributesByType = {
     'one-time-code': { type: 'text', autocomplete: 'one-time-code', ...identifierAttributes },
 } as const;
 
+const InputRef = Html.ref('InputTextInput', 'input');
+
+const AreaRef = Html.ref('InputTextArea', 'textarea');
+
 const digits = '[0-9]';
 
 const nextWord = /^\s*\S+/v;
@@ -114,7 +118,10 @@ const Draft = Html.component({
                 .emit(...($.model.edited ? [Events.Committed({ value: $.model.draft ?? $.props.value })] : []))
                 .run(...($.model.revealed ? [Command.map(HtmlCommand.WaitForPaint.make({}), () => Message.Concealed())] : [])),
         Concealed: ($) => $.evolve({ revealed: false }),
-        Cleared: ($) => $.evolve({ draft: null, edited: false }).emit(Events.Cleared()),
+        Cleared: ($) =>
+            $.evolve({ draft: null, edited: false })
+                .emit(Events.Cleared())
+                .run(...[InputRef, AreaRef].map((ref) => Command.asNoop(HtmlCommand.Focus.make({ ref })))),
         Accepted: ($, { text, complete }) => $.evolve({ draft: $.props.uncontrolled ? text : null, edited: true }).emit(Events.Accepted({ text, complete })),
         Dismissed: ($) => $.emit(Events.Dismissed()),
         ToggledReveal: ($) => $.evolve({ revealed: !$.model.revealed }),
@@ -139,14 +146,20 @@ const Draft = Html.component({
         };
         const handleInput = (payload: { readonly value: string }) => Message.Typed({ value: parse(payload.value) });
         const handleChange = (payload: { readonly value: string }) => Message.Changed({ value: parse(payload.value) });
-        const createButton = (message: typeof Message.Type) => p.part('button', (b) => b.attr('type', 'button').on('mousedown', () => undefined, { preventDefault: 'always' }).on('click', message));
+        const createButton = (message: typeof Message.Type) =>
+            p.part('button', (b) =>
+                b
+                    .attr('type', 'button')
+                    .on('mousedown', () => undefined, { preventDefault: 'always' })
+                    .on('click', message),
+            );
         return {
             text,
             revealed,
             copied,
             controls: p.part('span', (b) => b.on('focusout', ({ within }) => (within ? undefined : Message.Left()))),
-            input: p.part('input', (b) => b.value(text).on('input', handleInput).on('change', handleChange).on('keydown', handleKeyDown, { preventDefault: true })),
-            area: p.part('textarea', (b) => b.value(text).on('input', handleInput).on('change', handleChange).on('keydown', handleKeyDown, { preventDefault: true })),
+            input: p.part('input', (b) => b.ref(InputRef).value(text).on('input', handleInput).on('change', handleChange).on('keydown', handleKeyDown, { preventDefault: true })),
+            area: p.part('textarea', (b) => b.ref(AreaRef).value(text).on('input', handleInput).on('change', handleChange).on('keydown', handleKeyDown, { preventDefault: true })),
             suggestion: p.part('span', (b) => b.on('mousedown', () => undefined, { preventDefault: 'always' }).on('click', acceptSuggestion(suggestion ?? ''))),
             clear: createButton(Message.Cleared()),
             reveal: createButton(Message.ToggledReveal()),
@@ -170,13 +183,7 @@ const InputText = <Msg, R = never>(h: Localized<Msg>, field: InputText<Msg, R>) 
     return Draft(h, {
         ...(key !== undefined && { key }),
         props: { value: binding.value, uncontrolled: binding.onUpdate === undefined, clearable: type === 'search' && onClear !== undefined && !isReadOnly, suggestion: isReadOnly || completion?.text === '' ? undefined : completion?.text, code },
-        onEmit: {
-            Updated: ({ value }) => binding.onUpdate?.(value),
-            Committed: ({ value }) => binding.onCommit?.(value),
-            Cleared: () => onClear,
-            Accepted: ({ text, complete }) => completion?.onAccept({ text: Redacted.value(text), complete }),
-            Dismissed: () => completion?.onDismiss,
-        },
+        onEmit: { Updated: ({ value }) => binding.onUpdate?.(value), Committed: ({ value }) => binding.onCommit?.(value), Cleared: () => onClear, Accepted: ({ text, complete }) => completion?.onAccept({ text: Redacted.value(text), complete }), Dismissed: () => completion?.onDismiss },
         view: (draft) => {
             const { type: inputType, spellcheck: defaultSpellcheck, autocorrect: defaultAutocorrect, ...defaults } = { spellcheck: undefined, autocorrect: undefined, dir: draft.text === '' ? undefined : 'auto', ...attributesByType[type] };
             const attributes = {
@@ -193,7 +200,13 @@ const InputText = <Msg, R = never>(h: Localized<Msg>, field: InputText<Msg, R>) 
             const toolButton = (element: ReturnType<typeof draft.clear<Html.H<Msg>['button']>>, icon: Parameters<typeof Icon>[1], label: string, isVisible = true) =>
                 isVisible ? decorate(element, 'button', { size: 'xs', variant: 'ghost' }).attrs({ 'aria-label': label, 'data-shape': 'square' }).children(Icon(h, icon)) : undefined;
             return InputField(h, { ...field, key: undefined, named: 'label', framed: true, filled: draft.text !== '' }, (control) => {
-                const element = rows === undefined ? draft.input(control.control(h.input)).attrs({ ...attributes, type: draft.revealed ? 'text' : inputType }) : draft.area(control.control(h.textarea)).attrs({ ...attributes, rows: `${rows}` }).style({ '--rows': `${rows}` });
+                const element =
+                    rows === undefined
+                        ? draft.input(control.control(h.input)).attrs({ ...attributes, type: draft.revealed ? 'text' : inputType })
+                        : draft
+                              .area(control.control(h.textarea))
+                              .attrs({ ...attributes, rows: `${rows}` })
+                              .style({ '--rows': `${rows}` });
                 const suggestion = isReadOnly ? '' : (completion?.text ?? '');
                 return draft
                     .controls(h.span.key('controls'))
@@ -204,14 +217,10 @@ const InputText = <Msg, R = never>(h: Localized<Msg>, field: InputText<Msg, R>) 
                             : h.span
                                   .key('completion')
                                   .attr('part', 'completion')
-                                  .children(
-                                      element,
-                                      suggestion === '' ? undefined : draft.suggestion(h.span.key('suggestion')).attrs({ part: 'suggestion', 'aria-hidden': 'true' }).children(suggestion),
-                                      h.output.attr('data-visually-hidden', '').children(suggestion === '' ? undefined : labels.suggestion(suggestion)),
-                                  ),
-                    toolButton(draft.clear(h.button.key('clear')), X, type === 'search' ? labels.clearSearch : labels.clear, onClear !== undefined && draft.text !== '' && !isReadOnly),
-                    canReveal ? toolButton(draft.reveal(h.button.key('reveal').attr('aria-pressed', `${draft.revealed}`)), draft.revealed ? EyeOff : Eye, labels.show) : undefined,
-                    canCopy ? toolButton(draft.copy(h.button.key('copy')), draft.copied ? Check : Copy, draft.copied ? labels.copied : labels.copy) : undefined,
+                                  .children(element, suggestion === '' ? undefined : draft.suggestion(h.span.key('suggestion')).attrs({ part: 'suggestion', 'aria-hidden': 'true' }).children(suggestion), h.output.attr('data-visually-hidden', '').children(suggestion === '' ? undefined : labels.suggestion(suggestion))),
+                        toolButton(draft.clear(h.button.key('clear')), X, type === 'search' ? labels.clearSearch : labels.clear, onClear !== undefined && draft.text !== '' && !isReadOnly),
+                        canReveal ? toolButton(draft.reveal(h.button.key('reveal').attr('aria-pressed', `${draft.revealed}`)), draft.revealed ? EyeOff : Eye, labels.show) : undefined,
+                        canCopy ? toolButton(draft.copy(h.button.key('copy')), draft.copied ? Check : Copy, draft.copied ? labels.copied : labels.copy) : undefined,
                     );
             });
         },

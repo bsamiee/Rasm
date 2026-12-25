@@ -12,6 +12,11 @@ import { TextCases } from '#/input/text.cases';
 
 const field = () => page.getByLabelText('Title', { exact: true });
 
+const focusButton = (name: string) =>
+    Effect.sync(() => {
+        HTMLElement.prototype.focus.call(page.getByRole('button', { name }).element());
+    });
+
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
 
 const control = () => document.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea') ?? new HTMLInputElement();
@@ -64,6 +69,11 @@ it.live(
         yield* focused(field());
         yield* keys('roof{Escape}');
         yield* reads('Reports', 'cleared | cleared');
+        yield* keys('door');
+        yield* focusButton('پاک کردن جست‌وجو');
+        yield* keys('{Enter}');
+        yield* reads('Reports', 'cleared | cleared | cleared');
+        yield* focused(field());
         assert.strictEqual(control().value, '');
     }),
 );
