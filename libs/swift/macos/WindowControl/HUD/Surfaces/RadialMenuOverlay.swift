@@ -71,19 +71,15 @@ internal import SwiftUI
     private var placed: (origin: CGPoint, metrics: RadialMetrics, canAdvance: Bool)?
     private var label: (selection: WindowCommand?, slot: Int?, title: String, icon: RadialIcon)?
 
-    init(
-        configuration: RadialMenuConfiguration = RadialMenuConfiguration(), makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
-        spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, presenter: SurfacePanelPresenter = .live, onTap: @escaping @MainActor () -> Void
-    ) {
+    init(configuration: RadialMenuConfiguration = RadialMenuConfiguration(), host: PanelHost = .live, onTap: @escaping @MainActor () -> Void) {
         let clamped = configuration.clamped
         self.configuration = clamped
         self.onTap = onTap
         let model = RadialMenuModel()
         self.model = model
-        self.panel = SurfacePanel(
-            profile: .hudOverlay(level: .statusBar, glassStyle: .clear, cornerPolicy: .fixed(clamped.cornerRadius), interactive: true), makePanel: makePanel, spaceBinder: spaceBinder,
-            presenter: presenter
-        ) { ObservedRadialMenu(model: model) }
+        self.panel = SurfacePanel(profile: .hudOverlay(level: .statusBar, glassStyle: .clear, cornerPolicy: .fixed(clamped.cornerRadius), interactive: true), host: host) {
+            ObservedRadialMenu(model: model)
+        }
     }
 
     func show(_ state: RadialState, selection: WindowCommand?, metrics: RadialMetrics, canAdvance: Bool = false, accent: AdaptiveColor? = nil, commands: [Int: WindowCommand] = [:]) {

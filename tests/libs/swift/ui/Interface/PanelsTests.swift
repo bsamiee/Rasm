@@ -17,13 +17,13 @@ internal import Testing
     init(screen: WindowState = .detached) { self.screen = screen }
 
     func panel(_ profile: PanelProfile = .popover) -> SurfacePanel<SwiftUI.Color> {
-        let presenter = SurfacePanelPresenter(
+        let host = PanelHost(
             offscreen: screen,
             activateApplication: {
                 self.activations += 1
                 return nil
             }, present: { _, profile in self.shown.append(profile) }, dismiss: { _ in self.hidden += 1 })
-        return SurfacePanel(profile: profile, spaceBinder: { _ in Issue.record("A panel without a window was bound to a space") }, presenter: presenter, content: { SwiftUI.Color.black })
+        return SurfacePanel(profile: profile, host: host, content: { SwiftUI.Color.black })
     }
 }
 

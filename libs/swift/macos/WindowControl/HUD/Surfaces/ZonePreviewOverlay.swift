@@ -108,21 +108,14 @@ struct ZonePreviewEntrance {
 
 @MainActor public final class ZonePreviewOverlayController: SnapPreview {
     public var configuration: ZonePreviewConfiguration { didSet { refresh() } }
-    private let makePanel: @MainActor () -> SurfacePanelWindow
-    private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void
-    private let presenter: SurfacePanelPresenter
+    private let host: PanelHost
     private var panels: [Display.ID: SurfacePanel<ZonePreviewOverlayView>] = [:]
     private var preview: (snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor?)?
     private var entrance: ZonePreviewEntrance?
 
-    public init(
-        configuration: ZonePreviewConfiguration = ZonePreviewConfiguration(), makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
-        spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, presenter: SurfacePanelPresenter = .live
-    ) {
+    public init(configuration: ZonePreviewConfiguration = ZonePreviewConfiguration(), host: PanelHost = .live) {
         self.configuration = configuration
-        self.makePanel = makePanel
-        self.spaceBinder = spaceBinder
-        self.presenter = presenter
+        self.host = host
     }
 
     public var isVisible: Bool { panels.values.contains(where: \.isPresented) }
@@ -175,7 +168,7 @@ struct ZonePreviewEntrance {
             let visible = Set(surfaces.map(\.0))
             panels.filter { !visible.contains($0.key) }.values.forEach { panel in panel.dismiss(animated: false) }
             surfaces.forEach { id, canvas in
-                let panel = panels[id] ?? SurfacePanel(profile: .hudOverlay(), transitionConfiguration: .reduced, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter)
+                let panel = panels[id] ?? SurfacePanel(profile: .hudOverlay(), transitionConfiguration: .reduced, host: host)
                 panels[id] = panel
                 let screen = NSScreen.screens.first { $0.cgDirectDisplayID == id.rawValue }
                 let scale = screen?.backingScaleFactor ?? 1

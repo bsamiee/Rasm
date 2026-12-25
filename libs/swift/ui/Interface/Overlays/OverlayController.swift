@@ -80,13 +80,12 @@ extension Overlay {
     @ObservationIgnored private let broadcast = Broadcast<Overlay.Event>()
     @ObservationIgnored private let clock: AnyClock<Duration>
     @ObservationIgnored private let epoch: AnyClock<Duration>.Instant
-    @ObservationIgnored private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void
-    @ObservationIgnored let presenter: SurfacePanelPresenter
+    @ObservationIgnored let panelHost: PanelHost
 
-    public init(clock: any Clock<Duration> = ContinuousClock(), spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, presenter: SurfacePanelPresenter = .live) {
+    public init(clock: any Clock<Duration> = ContinuousClock(), host panelHost: PanelHost = .live) {
         self.clock = AnyClock(clock)
         epoch = self.clock.now
-        (self.spaceBinder, self.presenter) = (spaceBinder, presenter)
+        self.panelHost = panelHost
     }
 
     isolated deinit {
@@ -381,9 +380,9 @@ extension Overlay {
         switch (entry.overlay.placement, presentations[entry.id]) {
         case (.panel(let base, _, _), let presentation?):
             let id = entry.id
-            let nested = OverlayController(clock: clock, spaceBinder: spaceBinder, presenter: presenter)
+            let nested = OverlayController(clock: clock, host: panelHost)
             let transition: SurfaceTransitionConfiguration? = entry.isAnimated ? nil : .instant
-            let panel = SurfacePanel(profile: base.admitting(entry.overlay), transitionConfiguration: transition, overlays: nested, spaceBinder: spaceBinder, presenter: presenter) { [weak self] in
+            let panel = SurfacePanel(profile: base.admitting(entry.overlay), transitionConfiguration: transition, overlays: nested, host: panelHost) { [weak self] in
                 OverlayPanelContent(presentation: presentation, controller: self)
             }
             panel.inheritedScope = scope

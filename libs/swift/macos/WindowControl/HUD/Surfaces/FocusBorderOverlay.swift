@@ -191,15 +191,11 @@ internal import os
     private var target: (window: WindowSnapshot, connection: ServerConnection?, accent: PerceptualColor?)?
     private var appearanceObservers: [NotificationCenter.ObservationToken] = []
 
-    init(
-        configuration: FocusBorderConfiguration = FocusBorderConfiguration(), capabilities: Set<OverlayCapability> = OverlaySurface.capabilities,
-        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        presenter: SurfacePanelPresenter = .live
-    ) {
+    init(configuration: FocusBorderConfiguration = FocusBorderConfiguration(), capabilities: Set<OverlayCapability> = OverlaySurface.capabilities, host: PanelHost = .live) {
         self.configuration = configuration
         self.configuration.clamp()
         self.capabilities = capabilities
-        self.makeShaderPanel = { transition in SurfacePanel(profile: .hudOverlay(), transitionConfiguration: transition, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) }
+        self.makeShaderPanel = { transition in SurfacePanel(profile: .hudOverlay(), transitionConfiguration: transition, host: host) }
         let workspace = NSWorkspace.shared
         appearanceObservers = [
             workspace.notificationCenter.addObserver(of: workspace, for: .accessibilityDisplayOptionsDidChange) { [weak self] _ in self?.refreshAppearance() },

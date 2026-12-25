@@ -152,5 +152,5 @@ public enum KeyFocus: Hashable, Sendable {
         return profile
     }
 
-    var styleMask: NSWindow.StyleMask { isNonactivating ? [.borderless, .nonactivatingPanel] : [.borderless] }
+    public var styleMask: NSWindow.StyleMask { isNonactivating ? [.borderless, .nonactivatingPanel] : [.borderless] }
 }

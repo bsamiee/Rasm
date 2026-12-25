@@ -43,15 +43,12 @@ internal import Tagged
     private let send: @MainActor (DesktopEvent) -> Void
     private let panel: SurfacePanel<WorkspaceNavigationView>
 
-    init(
-        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        presenter: SurfacePanelPresenter = .live, send: @escaping @MainActor (DesktopEvent) -> Void
-    ) {
+    init(host: PanelHost = .live, send: @escaping @MainActor (DesktopEvent) -> Void) {
         self.send = send
         var profile = PanelProfile.hudOverlay(interactive: true)
         profile.keyFocus = .whenNeeded
         profile.collectionPolicy = profile.collectionPolicy.subtracting(.ignoresCycle).union(.participatesInCycle)
-        panel = SurfacePanel(profile: profile, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter)
+        panel = SurfacePanel(profile: profile, host: host)
     }
 
     func show(_ navigation: WorkspaceNavigation, configuration: WorkspaceNavigationConfiguration, accent: AdaptiveColor?) {

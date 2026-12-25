@@ -90,13 +90,10 @@ private struct ProxyScene {
     private let overlay: SurfacePanel<ProxyAnimationView>
     private var moving: (items: [ProxyAnimationItem], replaced: Set<CGWindowID>, connection: ServerConnection)?
 
-    init(
-        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        presenter: SurfacePanelPresenter = .live
-    ) {
+    init(host: PanelHost = .live) {
         let animation = ProxyAnimation()
         self.animation = animation
-        overlay = SurfacePanel(profile: .hudOverlay(), makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) { ProxyAnimationView(animation: animation) }
+        overlay = SurfacePanel(profile: .hudOverlay(), host: host) { ProxyAnimationView(animation: animation) }
     }
 
     @concurrent nonisolated static func capture(_ items: [ProxyAnimationItem], on connection: ServerConnection, pixelBudget: Int?) async -> [CGWindowID: any MTLTexture] {

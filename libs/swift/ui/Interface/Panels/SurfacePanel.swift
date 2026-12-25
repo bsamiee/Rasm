@@ -7,7 +7,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) @MainActor public struct SurfacePanelPresenter {
+@MemberwiseInit(.public) @MainActor public struct PanelHost {
     public static let live = Self(
         activateApplication: {
             let previous = NSWorkspace.shared.frontmostApplication
@@ -28,6 +28,8 @@ public import SwiftUI
     public static let headless = Self(offscreen: .detached)
 
     public var offscreen: WindowState? = nil
+    public var makeWindow: @MainActor (PanelProfile) -> SurfacePanelWindow = { SurfacePanelWindow(contentRect: .zero, styleMask: $0.styleMask, backing: .buffered, defer: false) }
+    public var bindSpace: @MainActor (SurfacePanelWindow) -> Void = { _ in }
     public var activateApplication: @MainActor () -> NSRunningApplication? = { nil }
     public var returnActivation: @MainActor (NSRunningApplication) -> Void = { _ in }
     public var present: @MainActor (SurfacePanelWindow?, PanelProfile) -> Void = { _, _ in }
@@ -217,9 +219,7 @@ private struct EditingRegionReader: ViewModifier {
     package var ignoresOutsideClick: (@MainActor (NSEvent) -> Bool)?
 
     private let contentBox: SurfacePanelContentBox<Content>
-    private let makePanel: (@MainActor () -> SurfacePanelWindow)?
-    private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void
-    private let presenter: SurfacePanelPresenter
+    private let host: PanelHost
     private let transitionAnimator = SurfaceTransitionAnimator()
     private var hostingView: RegionHostingView<SurfacePanelRootView<Content>>?
     private var dragOverlayView: DragInterceptingView?
@@ -243,15 +243,12 @@ private struct EditingRegionReader: ViewModifier {
 
     public init(
         profile: PanelProfile = .popover, theme: Theme = .system, transitionConfiguration: SurfaceTransitionConfiguration? = nil, notchBehavior: NotchBehavior? = nil,
-        overlays: OverlayController? = nil, makePanel: (@MainActor () -> SurfacePanelWindow)? = nil, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        presenter: SurfacePanelPresenter = .live, @ContentBuilder content: () -> Content? = { Content?.none }
+        overlays: OverlayController? = nil, host: PanelHost = .live, @ContentBuilder content: () -> Content? = { Content?.none }
     ) {
         sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(staysAboveLockScreen: profile.staysAboveLockScreen, isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
         self.notchBehavior = notchBehavior
-        self.makePanel = makePanel
-        self.overlays = overlays ?? OverlayController(spaceBinder: spaceBinder, presenter: presenter)
-        self.spaceBinder = spaceBinder
-        self.presenter = presenter
+        self.overlays = overlays ?? OverlayController(host: host)
+        self.host = host
         self.contentBox = SurfacePanelContentBox(content: content(), theme: theme, profile: profile, transition: transitionConfiguration)
     }
 
@@ -264,8 +261,8 @@ private struct EditingRegionReader: ViewModifier {
         case .presented, .leaving:
             let previous = panelWindow.flatMap { relinquishedActivation(of: $0, reason: .programmatic) }
             panelWindow?.attachedSheet.map { panelWindow?.endSheet($0, returnCode: .abort) }
-            presenter.dismiss(panelWindow)
-            previous.map(presenter.returnActivation)
+            host.dismiss(panelWindow)
+            previous.map(host.returnActivation)
         case .hidden: break
         }
         sleepGate.performTeardown()
@@ -319,12 +316,12 @@ private struct EditingRegionReader: ViewModifier {
     }
 
     private var motionPolicy: Motion.Policy {
-        let system: Motion.Policy = presenter.offscreen != nil ? .disabled : NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .reduced : .system
+        let system: Motion.Policy = host.offscreen != nil ? .disabled : NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .reduced : .system
         return max(system, profile.motionPolicy, inheritedScope?.motionPolicy ?? .system)
     }
 
     private var direction: LayoutDirection {
-        inheritedScope?.environment.layoutDirection ?? (presenter.offscreen == nil && NSApplication.shared.userInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
+        inheritedScope?.environment.layoutDirection ?? (host.offscreen == nil && NSApplication.shared.userInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
     }
 
     private var anchorsTransitionAtTop: Bool {
@@ -418,7 +415,7 @@ private struct EditingRegionReader: ViewModifier {
         let request: Source? =
             switch placement {
             case .frame(let frame): frame.isFiniteNonEmpty ? .placement(placement, size: frame.size, screen: referenceScreen) : nil
-            case .cursor(nil, let offset): presenter.offscreen == nil ? .placement(.cursor(at: NSEvent.mouseLocation, offset: offset), size: size, screen: referenceScreen) : nil
+            case .cursor(nil, let offset): host.offscreen == nil ? .placement(.cursor(at: NSEvent.mouseLocation, offset: offset), size: size, screen: referenceScreen) : nil
             case .beside(let view, let edge, let alignment, let margin, let flips):
                 .view({ [weak view] in view }, { .anchored(rect: $0, edge: edge, alignment: alignment, margin: margin, flipIfOverflow: flips) }, size: size)
             case .notch: .placement(placement, size: size, screen: referenceScreen ?? (isPresented ? source?.screen : nil))
@@ -473,7 +470,7 @@ private struct EditingRegionReader: ViewModifier {
 
     private func fitting(pressedAt point: CGPoint?) -> PanelPlacementResolver.Fitting? {
         switch (source, frame) {
-        case (_, let frame?) where isPinned && isPresented: return PanelPlacementResolver.detached(frame, availableSize: hostingView?.rootView.availableSize, offscreen: presenter.offscreen)
+        case (_, let frame?) where isPinned && isPresented: return PanelPlacementResolver.detached(frame, availableSize: hostingView?.rootView.availableSize, offscreen: host.offscreen)
         case (.control(let control, var anchor), _):
             let fitting = PanelPlacementResolver.below(control(), retaining: &anchor, pressedAt: point)
             source = .control(control, anchor: anchor)
@@ -483,11 +480,11 @@ private struct EditingRegionReader: ViewModifier {
                 (unsafe view.window).flatMap { window in
                     PanelPlacementResolver.fitting(
                         placement(window.convertToScreen(view.convert(view.bounds, to: nil))), referenceScreen: window.screen, direction: direction, constrained: profile.constrainToVisibleFrame,
-                        offscreen: presenter.offscreen)
+                        offscreen: host.offscreen)
                 }
             }
         case (.placement(let placement, _, let screen), _):
-            return PanelPlacementResolver.fitting(placement, referenceScreen: screen, direction: direction, constrained: profile.constrainToVisibleFrame, offscreen: presenter.offscreen)
+            return PanelPlacementResolver.fitting(placement, referenceScreen: screen, direction: direction, constrained: profile.constrainToVisibleFrame, offscreen: host.offscreen)
         case (nil, _): return nil
         }
     }
@@ -565,7 +562,7 @@ private struct EditingRegionReader: ViewModifier {
         panel.map { window in
             configure(window)
             (profile.keyFocus != .never && profile.installsEditMenu ? NSApplication.shared : nil)?.installEditMenu()
-            spaceBinder(window)
+            host.bindSpace(window)
             contentBox.notchBehavior?.startMonitoring(pointer: .owner)
         }
 
@@ -574,7 +571,7 @@ private struct EditingRegionReader: ViewModifier {
             pendingFocusRestore = FocusTarget(window: owner, responder: FocusRestoreStack.unwrapResponder(owner.firstResponder))
         default: break
         }
-        previousActiveApplication = previousActiveApplication ?? (profile.activatesApplication ? presenter.activateApplication() : nil)
+        previousActiveApplication = previousActiveApplication ?? (profile.activatesApplication ? host.activateApplication() : nil)
 
         let id = UUID()
         let transition = resolvedTransition
@@ -585,7 +582,7 @@ private struct EditingRegionReader: ViewModifier {
 
         var presentationProfile = activeProfile
         presentationProfile.keyFocus = profile.keyFocus == .whenNeeded && explicitKeyboardRequest ? .whenShown : profile.keyFocus
-        presenter.present(panel, presentationProfile)
+        host.present(panel, presentationProfile)
         panel?.refreshShadow()
         switch phase {
         case .presented(id):
@@ -701,7 +698,7 @@ private struct EditingRegionReader: ViewModifier {
             }
         default: break
         }
-        previous.map(presenter.returnActivation)
+        previous.map(host.returnActivation)
     }
 
     private func yieldKeyboard(of window: NSWindow) {
@@ -723,7 +720,7 @@ private struct EditingRegionReader: ViewModifier {
             sleepGate.setOccluded(true)
             sleepGate.stopMonitoring()
             panelWindow?.attachedSheet.map { panelWindow?.endSheet($0, returnCode: .abort) }
-            presenter.dismiss(panelWindow)
+            host.dismiss(panelWindow)
             switch reason {
             case .closed: releaseWindow()
             case .programmatic, .escape, .backdrop, .gesture, .outsideClick, .resignedKey: break
@@ -749,11 +746,11 @@ private struct EditingRegionReader: ViewModifier {
     // --- [WINDOW]
 
     private func ensureWindow(availableSize: CGSize? = nil) -> SurfacePanelWindow? {
-        presenter.offscreen != nil
+        host.offscreen != nil
             ? nil
             : panelWindow
                 ?? {
-                    let panel = makePanel?() ?? SurfacePanelWindow(contentRect: .zero, styleMask: profile.styleMask, backing: .buffered, defer: false)
+                    let panel = host.makeWindow(profile)
                     panel.isReleasedWhenClosed = false
                     panel.isOpaque = false
                     panel.backgroundColor = .clear
@@ -782,14 +779,14 @@ private struct EditingRegionReader: ViewModifier {
                             self?.isPinned = pinned
                         }, availableSize: availableSize, onChromeChange: { [weak self] chrome in self?.applyChrome(chrome) }, onDirectionChange: { [weak self] in self?.refit() },
                         onEditingRegionChange: { [weak self] region in self?.panelWindow?.editingRegion = region })
-                    let host = RegionHostingView(rootView: rootView)
-                    host.acceptsFirstMouseClick = profile.usesFirstMouse
-                    host.hitRegion = { [weak self] point, bounds in self?.allowsPointer(at: point, in: bounds) ?? false }
-                    host.sizingOptions = [.intrinsicContentSize]
-                    host.autoresizingMask = [.width, .height]
+                    let hosting = RegionHostingView(rootView: rootView)
+                    hosting.acceptsFirstMouseClick = profile.usesFirstMouse
+                    hosting.hitRegion = { [weak self] point, bounds in self?.allowsPointer(at: point, in: bounds) ?? false }
+                    hosting.sizingOptions = [.intrinsicContentSize]
+                    hosting.autoresizingMask = [.width, .height]
                     panelWindow = panel
-                    hostingView = host
-                    mount(host, in: panel, chrome: contentBox.chrome(reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency).native)
+                    hostingView = hosting
+                    mount(hosting, in: panel, chrome: contentBox.chrome(reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency).native)
                     windowObserver.synchronize()
                     panel.onLayout = { [weak self] in self?.fitContent() }
                     return panel
@@ -947,7 +944,7 @@ private struct EditingRegionReader: ViewModifier {
         case .screenParametersChanged where isPresented && contentBox.notchBehavior == nil: refit()
         case .changedBackingProperties where contentBox.notchBehavior == nil: admitPointer()
         case .activeSpaceChanged where isPresented, .changedScreen where isPresented:
-            panelWindow.map { spaceBinder($0) }
+            panelWindow.map { host.bindSpace($0) }
             admitPointer()
         case .willClose: dismiss(reason: .closed, animated: false)
         default: break
@@ -1082,7 +1079,7 @@ private struct EditingRegionReader: ViewModifier {
         behavior.onChange = { [weak self] in self?.frameNotch() }
         behavior.place(
             on: choice, reference: screen, size: size, bleed: bleed, presentation: profile.notchPresentation, ignoresPointer: profile.ignoresMouseEvents, theme: contentBox.panelTheme,
-            direction: direction, offscreen: presenter.offscreen)
+            direction: direction, offscreen: host.offscreen)
         frameNotch()
     }
 

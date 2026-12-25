@@ -11,8 +11,8 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-@MainActor private func attachedController(clock: any Clock<Duration> = ContinuousClock(), presenter: SurfacePanelPresenter = .headless) -> OverlayController {
-    let controller = OverlayController(clock: clock, presenter: presenter)
+@MainActor private func attachedController(clock: any Clock<Duration> = ContinuousClock(), host: PanelHost = .headless) -> OverlayController {
+    let controller = OverlayController(clock: clock, host: host)
     controller.enter { ($0.isAttached, $0.exposure) = (true, .visible(acceptsInput: true, activity: .active)) }
     return controller
 }
@@ -83,8 +83,8 @@ internal import Testing
 
 @MainActor @Test func panelOverlayOpensAPanelAndClosesIt() {
     let calls = Mutex<[String]>([])
-    let presenter = SurfacePanelPresenter(offscreen: .detached, present: { _, _ in calls.withLock { $0.append("present") } }, dismiss: { _ in calls.withLock { $0.append("dismiss") } })
-    let controller = attachedController(presenter: presenter)
+    let host = PanelHost(offscreen: .detached, present: { _, _ in calls.withLock { $0.append("present") } }, dismiss: { _ in calls.withLock { $0.append("dismiss") } })
+    let controller = attachedController(host: host)
     let presentation = controller.present(.hud) { Text("Volume") }
     presentation.dismiss(animated: false)
     expectNoDifference(calls.withLock(\.self), ["present", "dismiss"])
@@ -92,7 +92,7 @@ internal import Testing
 }
 
 @MainActor @Test(.timeLimit(.minutes(1))) func cardDrawnByItsReaderIsPresentedAndOpensNoPanel() async {
-    let controller = attachedController(presenter: SurfacePanelPresenter(offscreen: .detached, present: { _, _ in Issue.record("A panel opened") }))
+    let controller = attachedController(host: PanelHost(offscreen: .detached, present: { _, _ in Issue.record("A panel opened") }))
     let presentation = controller.present(.peek, animated: false) { Text("Volume") }
     await expectNoDifference(presentation.isPresented(), true)
     expectNoDifference(controller.cards, [])
@@ -111,7 +111,7 @@ internal import Testing
 }
 
 @MainActor @Test func eventsNameEachStepOnce() async {
-    let controller = OverlayController(presenter: .headless)
+    let controller = OverlayController(host: .headless)
     let events = controller.events()
     controller.enter { ($0.isAttached, $0.exposure) = (true, .visible(acceptsInput: true, activity: .active)) }
     let presentation = controller.present(.hud) { Text("Volume") }
@@ -142,13 +142,13 @@ internal import Testing
 @MainActor @Test func callbackThatAlwaysAsksAgainEndsItsTurn() {
     var shows = 0
     var controller: OverlayController?
-    let presenter = SurfacePanelPresenter(
+    let host = PanelHost(
         offscreen: .detached,
         present: { _, _ in
             shows += 1
             controller?.present(.hud) { Text("Again") }
         })
-    controller = attachedController(presenter: presenter)
+    controller = attachedController(host: host)
     controller?.present(.hud) { Text("First") }
     #expect(shows < 1000)
     controller?.invalidate()
@@ -166,14 +166,14 @@ internal import Testing
 @MainActor @Test func presenterMayDismissWhileItPresents() {
     let calls = Mutex<[String]>([])
     var controller: OverlayController?
-    let presenter = SurfacePanelPresenter(
+    let host = PanelHost(
         offscreen: .detached,
         present: { _, _ in
             calls.withLock { $0.append("present began") }
             controller?.dismiss(in: .hud, animated: false)
             calls.withLock { $0.append("present ended") }
         }, dismiss: { _ in calls.withLock { $0.append("dismiss") } })
-    controller = attachedController(presenter: presenter)
+    controller = attachedController(host: host)
     let presentation = controller?.present(.hud) { Text("Volume") }
     expectNoDifference(calls.withLock(\.self), ["present began", "present ended", "dismiss"])
     expectNoDifference(presentation?.phase, .finished(.dismissed(.programmatic)))
@@ -200,7 +200,7 @@ internal import Testing
 }
 
 @MainActor @Test(.timeLimit(.minutes(1))) func requestTakenBackBeforeItsTurnWasNeverPresented() async {
-    let controller = OverlayController(presenter: .headless)
+    let controller = OverlayController(host: .headless)
     let presentation = controller.present(.dialog) { Text("Pick") }
     presentation.dismiss()
     let wasPresented = await presentation.isPresented()

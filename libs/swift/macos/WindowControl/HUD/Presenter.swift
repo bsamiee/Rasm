@@ -72,10 +72,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private var lockScreen: LockScreenSpace?
     private var screenSaver: Task<Void, Never>?
     private lazy var managedPanels = NSHashTable<GlassVariantPanel>.weakObjects()
-    private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, makePanel: makePanel, spaceBinder: bindSpace, onTap: { [send] in send(.input(.radialCycleAdvance)) })
-    private lazy var zonePreview = ZonePreviewOverlayController(configuration: settings.zones, makePanel: makePanel, spaceBinder: bindSpace)
-    private lazy var focusBorder = FocusBorderOverlayController(configuration: settings.focusBorder, makePanel: makePanel, spaceBinder: bindSpace)
-    private lazy var proxies = ProxyAnimatorController(makePanel: makePanel, spaceBinder: bindSpace)
+    private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, host: host, onTap: { [send] in send(.input(.radialCycleAdvance)) })
+    private lazy var zonePreview = ZonePreviewOverlayController(configuration: settings.zones, host: host)
+    private lazy var focusBorder = FocusBorderOverlayController(configuration: settings.focusBorder, host: host)
+    private lazy var proxies = ProxyAnimatorController(host: host)
     private var navigation: [UUID: WorkspaceNavigationController] = [:]
     private lazy var switcher: SurfacePanel<SwitcherPanelView> = panel(SwitcherPanelView.profile)
     private var latestSwitcherSession: UInt64?
@@ -93,7 +93,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         profile.ignoresMouseEvents = true
         profile.prefersMouseMovedEvents = false
         profile.dismissal = .manual
-        return SurfacePanel(profile: profile, notchBehavior: notchBehavior, makePanel: makePanel, spaceBinder: bindSpace)
+        return SurfacePanel(profile: profile, notchBehavior: notchBehavior, host: host)
     }()
     private var toastDismissal: Task<Void, any Error>?
     private var toastSwitcherSession: UInt64?
@@ -104,8 +104,9 @@ final class ActiveGlassPanel: GlassVariantPanel {
         self.settings = settings
     }
 
-    private var makePanel: @MainActor () -> SurfacePanelWindow {
-        { [weak self] in
+    private var host: PanelHost {
+        var host = PanelHost.live
+        host.makeWindow = { [weak self] _ in
             let variant: @MainActor () -> Int? = { [weak self] in self?.settings.glassVariant }
             let panel =
                 ActiveGlassPanel.isSupported
@@ -113,10 +114,8 @@ final class ActiveGlassPanel: GlassVariantPanel {
             self?.managedPanels.add(panel)
             return panel
         }
-    }
-
-    private var bindSpace: @MainActor @Sendable (NSWindow) -> Void {
-        { [weak self] window in do throws(WindowServerError) { try self?.lockScreen?.bind(window) } catch { self?.logger.error("\(String(describing: error), privacy: .public)") } }
+        host.bindSpace = { [weak self] window in do throws(WindowServerError) { try self?.lockScreen?.bind(window) } catch { self?.logger.error("\(String(describing: error), privacy: .public)") } }
+        return host
     }
 
     private static var editorProfile: PanelProfile {
@@ -282,7 +281,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private func present(_ projection: WorkspaceNavigation?, on display: UUID, accent: AdaptiveColor?) {
         switch projection {
         case let projection?:
-            let overlay = navigation[display] ?? WorkspaceNavigationController(makePanel: makePanel, spaceBinder: bindSpace, send: send)
+            let overlay = navigation[display] ?? WorkspaceNavigationController(host: host, send: send)
             navigation[display] = overlay
             overlay.show(projection, configuration: settings.navigation, accent: accent)
         case nil: navigation.removeValue(forKey: display)?.hide()
@@ -403,7 +402,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     // --- [PANELS]
 
     private func panel<Content: View>(_ profile: PanelProfile, cancelling cancel: DesktopEvent? = nil) -> SurfacePanel<Content> {
-        let panel = SurfacePanel<Content>(profile: profile, makePanel: makePanel, spaceBinder: bindSpace)
+        let panel = SurfacePanel<Content>(profile: profile, host: host)
         panel.onInteractiveDismissRequest = cancel.map { [send] event in { @MainActor _ in send(event) } }
         return panel
     }

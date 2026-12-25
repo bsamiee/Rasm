@@ -125,12 +125,12 @@ extension OverlayController {
 
     private func response(to alert: NSAlert, on window: NSWindow?) async -> NSApplication.ModalResponse {
         let target: NSWindow? =
-            switch (window, presenter.answer) {
+            switch (window, panelHost.answer) {
             case (let window?, nil): window
             case (nil, nil): await attachedWindow()
             case (_, .some): nil
             }
-        switch (presenter.answer, target) {
+        switch (panelHost.answer, target) {
         case (let answer?, _): return await answer(alert)
         case (nil, let window?):
             switch await present(alert, on: window).outcome() {
