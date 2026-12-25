@@ -151,6 +151,7 @@ it.live(
         yield* openPalette;
         yield* keyboard('courtyard');
         yield* expectHighlighted('Courtyard');
+        assert.deepStrictEqual(getLabels(), ['Courtyard', 'Create room', 'Add room by area']);
         yield* pressShortcut('k');
         yield* expectHighlighted('Open room');
         yield* expectFocus(field);
@@ -291,9 +292,11 @@ it.live(
         yield* Effect.promise(() => expect.element(field).toHaveValue(''));
         yield* expectHighlighted('Save drawing');
         const popup = palette.element();
+        yield* Effect.promise(() => expect.poll(() => getComputedStyle(popup).opacity).toBe('1'));
+        const exit = Promise.withResolvers<unknown>();
+        popup.addEventListener('transitionrun', () => (Object.hasOwn(popup.dataset, 'endingStyle') ? exit.resolve(Promise.allSettled(popup.getAnimations().map(({ finished }) => finished))) : undefined));
         yield* keyboard('{Escape}');
-        yield* Effect.promise(() => expect.poll(() => popup.getAnimations().length).toBeGreaterThan(0));
-        yield* Effect.forEach(popup.getAnimations(), ({ finished }) => Effect.promise(() => finished), { concurrency: 'unbounded' });
+        yield* Effect.promise(() => exit.promise);
         ['keydown', 'keyup'].forEach((type) => {
             document.body.dispatchEvent(new KeyboardEvent(type, { key: 'k', code: 'KeyK', ctrlKey: mod === 'Control', metaKey: mod === 'Meta', bubbles: true, cancelable: true, composed: true }));
         });
