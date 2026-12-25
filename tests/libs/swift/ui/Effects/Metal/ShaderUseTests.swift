@@ -15,10 +15,10 @@ private let library = Mutex<PipelineLibrary?>(nil)
     @Test func theRunEndsWithTheFunctionsNoCaseMadeAPipelineOf() throws {
         let shared = try EffectLibrary.pipelineLibrary(on: GPU.current.device)
         library.withLock { held in held = shared }
-        let isRegistered = atexit {
+        let status = atexit {
             let unused = library.withLock { held in held?.unusedFunctionNames.sorted() ?? [] }
             print("shader functions no case made a pipeline of: \(unused.joined(separator: ", "))")
         }
-        #expect(isRegistered == 0)
+        #expect(status == 0)
     }
 }

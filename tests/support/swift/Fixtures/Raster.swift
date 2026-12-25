@@ -59,6 +59,8 @@ extension Raster where Value: SIMD, Value.Scalar: FloatingPoint {
 public struct RasterDifference: Equatable, Sendable {
     public let share: Double
     public let densestPatch: Double
+
+    public init(share: Double, densestPatch: Double) { (self.share, self.densestPatch) = (share, densestPatch) }
 }
 
 extension Raster where Value: SIMD, Value.Scalar: FixedWidthInteger & UnsignedInteger {
