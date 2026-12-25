@@ -175,20 +175,44 @@ struct LogOutputTests {
 }
 
 struct EditableCellTests {
+    private static let german = IntegerFormatStyle<Int>(locale: Locale(identifier: "de_DE"))
+
+    @MainActor private func committing(_ typed: [String], over stored: Int, changedTo synced: Int? = nil, commits: Int = 1, rule: FieldRule<Int>? = nil) -> (value: Int, text: String?, isInvalid: Bool)
+    {
+        var value = stored
+        var edit = CellEdit<Int>()
+        typed.forEach { text in edit.type(text, over: value, shown: Self.german.format(value)) }
+        value = synced ?? value
+        (0..<commits).forEach { _ in edit.commit(to: Binding(get: { value }, set: { value = $0 }), as: Self.german, rule: rule) }
+        return (value, edit.text, edit.validation.isInvalid)
+    }
+
     @MainActor
-    @Test(arguments: [("12", 12, nil), (" 1.200 ", 1_200, nil), ("12 apples", 5, "12 apples"), ("900", 5, "900"), ("twelve", 5, "twelve"), ("", 5, ""), (nil, 5, nil)] as [(String?, Int, String?)])
-    func keepsWhatWasTypedUntilItIsAValue(typed: String?, stored: Int, left: String?) {
-        var value = 5
-        var edit = CellEdit(text: typed)
-        edit.commit(to: Binding(get: { value }, set: { value = $0 }), as: IntegerFormatStyle<Int>(locale: Locale(identifier: "de_DE")), rule: FieldRule { $0 == 900 ? .invalid(nil) : .valid })
-        #expect(value == stored)
-        #expect(edit.text == left)
-        #expect(edit.validation.isInvalid == (left != nil))
+    @Test(
+        arguments: [(["12"], 12, nil), ([" 1.200 "], 1_200, nil), (["12 apples"], 5, "12 apples"), (["900"], 5, "900"), (["twelve"], 5, "twelve"), ([""], 5, ""), ([], 5, nil)]
+            as [([String], Int, String?)]) func keepsWhatWasTypedUntilItIsAValue(typed: [String], stored: Int, left: String?)
+    {
+        let cell = committing(typed, over: 5, rule: FieldRule { $0 == 900 ? .invalid(nil) : .valid })
+        #expect(cell == (stored, left, left != nil))
+    }
+
+    @MainActor @Test(arguments: [(1, 90, "6", true), (2, 6, nil, false)] as [(Int, Int, String?, Bool)]) func aNewerValueIsReplacedOnlyOnASecondReturn(
+        commits: Int, stored: Int, left: String?, isInvalid: Bool
+    ) { #expect(committing(["6"], over: 5, changedTo: 90, commits: commits) == (stored, left, isInvalid)) }
+
+    @MainActor @Test func textTypedBackToWhatWasShownStoresNothing() {
+        var writes: [Double] = []
+        let shown = FloatingPointFormatStyle<Double>(locale: Locale(identifier: "en_US")).precision(.fractionLength(2))
+        var edit = CellEdit<Double>()
+        ["3.1", "3.14"].forEach { text in edit.type(text, over: 3.14159, shown: shown.format(3.14159)) }
+        edit.commit(to: Binding(get: { 3.14159 }, set: { writes.append($0) }), as: shown, rule: nil)
+        #expect(writes == [])
     }
 
     @MainActor @Test func aValueItsOwnerRefusesStaysInTheCell() {
-        var edit = CellEdit(text: "12")
-        edit.commit(to: Binding(get: { 5 }, set: { _ in }), as: IntegerFormatStyle<Int>(locale: Locale(identifier: "en_US_POSIX")), rule: nil)
+        var edit = CellEdit<Int>()
+        edit.type("12", over: 5, shown: "5")
+        edit.commit(to: Binding(get: { 5 }, set: { _ in }), as: Self.german, rule: nil)
         #expect(edit.text == "12")
         #expect(edit.validation.isInvalid)
     }

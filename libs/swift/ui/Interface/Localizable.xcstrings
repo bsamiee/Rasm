@@ -6863,6 +6863,65 @@
       },
       "extractionState": "manual"
     },
+    "This changed to %@ while you typed. Press Return to replace it.": {
+      "comment": "Message below a table cell whose value changed elsewhere during an edit.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Wert wurde während der Eingabe zu %@ geändert. Drücke den Zeilenschalter, um ihn zu ersetzen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este valor cambió a %@ mientras escribías. Pulsa Retorno para reemplazarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette valeur est passée à %@ pendant la saisie. Appuyez sur Retour pour la remplacer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo valore è cambiato in %@ durante la digitazione. Premi Invio per sostituirlo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "入力中に値が%@に変わりました。置き換えるにはReturnキーを押してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "입력하는 동안 값이 %@(으)로 변경되었습니다. 대치하려면 Return 키를 누르십시오."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este valor mudou para %@ enquanto você digitava. Pressione Return para substituí-lo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Во время ввода значение изменилось на %@. Нажмите Return, чтобы заменить его."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入期间，此值已更改为%@。按下Return键以替换。"
+          }
+        }
+      }
+    },
     "This field is required.": {},
     "This shortcut is reserved by the system.": {},
     "True": {},
