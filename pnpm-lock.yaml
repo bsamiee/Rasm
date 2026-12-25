@@ -1097,7 +1097,9 @@ patchedDependencies:
   '@projectwallace/stylelint-plugin@1.1.1': 124def8d931bb38774d77496c7aa9e4f3b52643384bc13f5b8dd504abe35e90e
   '@types/node@26.6.12': e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854
   '@types/opentype.js@1.3.10': d395f22cf6e2a0400b4c6812cf0cc9b1438c73874d2ccc1ac4c008dc27cd8e1a
+  '@types/whatwg-mimetype@5.0.0': ced4634f115e2eef41afe53eb64b1d5620e8a334fe2943c1e2a9e020b4d96174
   '@vitest/browser@5.2.0-beta.3': 8a7d2a3c4e8962d245e6d35e35083062ac8cdfdfd96e043ee1fbe552e1760c71
+  avsc@6.0.0-alpha.15: 03303c8f13032ec27cfdc71398929d098ec36fc86b55f8e27bda875c6f1aa4e4
   axe-core@4.14.1: f7e0be3a6ebc8ca75576ebb078625937a5a364fe00be8d3e65a71e836d6ce49c
   clipper2-ts@3.0.1: fb1f2efa26018323252be519fbfe6f521272fab6f04ba1d3ee8b1dba348cf6dd
   colorjs.io@0.7.1: 52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d
@@ -2104,7 +2106,7 @@ importers:
         version: link:../../graphics/vector
       '@types/whatwg-mimetype':
         specifier: 'catalog:'
-        version: 5.0.0
+        version: 5.0.0(patch_hash=ced4634f115e2eef41afe53eb64b1d5620e8a334fe2943c1e2a9e020b4d96174)
       '@u1f992/gs-wasm':
         specifier: 'catalog:'
         version: 0.5.0
@@ -2281,7 +2283,7 @@ importers:
         version: 1.3.10(patch_hash=d395f22cf6e2a0400b4c6812cf0cc9b1438c73874d2ccc1ac4c008dc27cd8e1a)
       '@types/whatwg-mimetype':
         specifier: 'catalog:'
-        version: 5.0.0
+        version: 5.0.0(patch_hash=ced4634f115e2eef41afe53eb64b1d5620e8a334fe2943c1e2a9e020b4d96174)
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -2460,10 +2462,10 @@ importers:
     devDependencies:
       '@types/whatwg-mimetype':
         specifier: 'catalog:'
-        version: 5.0.0
+        version: 5.0.0(patch_hash=ced4634f115e2eef41afe53eb64b1d5620e8a334fe2943c1e2a9e020b4d96174)
       avsc:
         specifier: 'catalog:'
-        version: 6.0.0-alpha.15
+        version: 6.0.0-alpha.15(patch_hash=03303c8f13032ec27cfdc71398929d098ec36fc86b55f8e27bda875c6f1aa4e4)
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -2488,7 +2490,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       avsc:
         specifier: 'catalog:'
-        version: 6.0.0-alpha.15
+        version: 6.0.0-alpha.15(patch_hash=03303c8f13032ec27cfdc71398929d098ec36fc86b55f8e27bda875c6f1aa4e4)
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -2516,7 +2518,7 @@ importers:
         version: link:../cloudevents
       '@types/whatwg-mimetype':
         specifier: 'catalog:'
-        version: 5.0.0
+        version: 5.0.0(patch_hash=ced4634f115e2eef41afe53eb64b1d5620e8a334fe2943c1e2a9e020b4d96174)
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -2550,7 +2552,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/whatwg-mimetype':
         specifier: 'catalog:'
-        version: 5.0.0
+        version: 5.0.0(patch_hash=ced4634f115e2eef41afe53eb64b1d5620e8a334fe2943c1e2a9e020b4d96174)
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -5570,7 +5572,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/whatwg-mimetype':
         specifier: 'catalog:'
-        version: 5.0.0
+        version: 5.0.0(patch_hash=ced4634f115e2eef41afe53eb64b1d5620e8a334fe2943c1e2a9e020b4d96174)
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -5819,7 +5821,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       avsc:
         specifier: 'catalog:'
-        version: 6.0.0-alpha.15
+        version: 6.0.0-alpha.15(patch_hash=03303c8f13032ec27cfdc71398929d098ec36fc86b55f8e27bda875c6f1aa4e4)
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
@@ -21776,7 +21778,7 @@ snapshots:
 
   '@types/web@0.0.369': {}
 
-  '@types/whatwg-mimetype@5.0.0': {}
+  '@types/whatwg-mimetype@5.0.0(patch_hash=ced4634f115e2eef41afe53eb64b1d5620e8a334fe2943c1e2a9e020b4d96174)': {}
 
   '@types/which@3.0.5': {}
 
@@ -22245,7 +22247,7 @@ snapshots:
 
   avsc@5.7.9: {}
 
-  avsc@6.0.0-alpha.15: {}
+  avsc@6.0.0-alpha.15(patch_hash=03303c8f13032ec27cfdc71398929d098ec36fc86b55f8e27bda875c6f1aa4e4): {}
 
   aws4fetch@1.0.20: {}
 

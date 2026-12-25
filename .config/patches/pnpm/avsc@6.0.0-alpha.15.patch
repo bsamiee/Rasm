@@ -1,0 +1,38 @@
+diff --git a/lib/types.js b/lib/types.js
+index 7a8331e..1c0b68d 100644
+--- a/lib/types.js
++++ b/lib/types.js
+@@ -1865,7 +1865,7 @@ class MapType extends Type {
+     while ((n = readArraySize(tap))) {
+       while (n--) {
+         let key = tap.readString();
+-        val[key] = values._read(tap);
++        setOwnEntry(val, key, values._read(tap));
+       }
+     }
+     return val;
+@@ -1924,7 +1924,7 @@ class MapType extends Type {
+       let copy = {};
+       for (let i = 0, l = keys.length; i < l; i++) {
+         let key = keys[i];
+-        copy[key] = values._copy(val[key], opts);
++        setOwnEntry(copy, key, values._copy(val[key], opts));
+       }
+       return copy;
+     }
+@@ -3012,6 +3012,15 @@ function readArraySize(tap) {
+   return n;
+ }
+ 
++/** Set a map entry, `__proto__` too, which assignment would hand to a setter. */
++function setOwnEntry(map, key, value) {
++  if (key === '__proto__') {
++    Object.defineProperty(map, key, {value, writable: true, enumerable: true, configurable: true});
++  } else {
++    map[key] = value;
++  }
++}
++
+ /**
+  * Check whether a long can be represented without precision loss.
+  *

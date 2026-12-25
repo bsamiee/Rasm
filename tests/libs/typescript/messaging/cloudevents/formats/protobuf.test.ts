@@ -14,7 +14,6 @@ it.each([
     { label: 'absent data', hex: '', expected: Option.none() },
     { label: 'binary data field 6', hex: '320200ff', expected: Option.some(Uint8Array.of(0, 255)) },
     { label: 'text data field 7', hex: '3a077b2261223a317d', expected: Option.some('{"a":1}') },
-    { label: 'Any data field 8', hex: '42070a0178120200ff', expected: Option.some({ typeUrl: 'x', value: Uint8Array.of(0, 255) }) },
 ])('interchanges the io.cloudevents.v1.CloudEvent wire vector for $label', ({ hex, expected }) => {
     const bytes = Bytes.concat([requiredFields, Uint8Array.fromHex(hex)]);
     const event = Result.getOrThrow(ProtobufFormat.decode(bytes));
@@ -31,6 +30,17 @@ it.each([
     const event = Result.getOrThrow(ProtobufFormat.decode(bytes));
     assert.deepStrictEqual(event.data, Option.some(expected));
     assert.deepStrictEqual(Result.getOrThrow(ProtobufFormat.encode(event)).body, bytes);
+});
+
+it.each([
+    { label: 'no dataschema', attributes: '' },
+    { label: 'a dataschema naming another schema', attributes: '2a1e0a0a64617461736368656d6112102a0e68747470733a2f2f652e696f2f73' },
+])('exchanges a Protobuf message beside $label as bytes under the type URL of its Any', ({ attributes }) => {
+    const event = Result.getOrThrow(ProtobufFormat.decode(Bytes.concat([requiredFields, ...[attributes, '42070a0178120200ff'].map(Uint8Array.fromHex)])));
+    assert.deepStrictEqual([event.attributes(), event.data], [{ ...minimal, datacontenttype: 'application/protobuf', dataschema: 'https://x' }, Option.some(Uint8Array.of(0, 255))]);
+    const { body } = Result.getOrThrow(ProtobufFormat.encode(event));
+    assert.strictEqual(body.toHex().endsWith('42070a0178120200ff'), true);
+    assert.deepStrictEqual(ProtobufFormat.decode(body), Result.succeed(event));
 });
 
 it('declares the JSON it writes for a value without a media type', () => {

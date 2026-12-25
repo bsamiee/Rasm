@@ -27,6 +27,9 @@ const layer = Layer.merge(layerTest, layerWebSocketConstructor);
 
 it.each([
     { offered: ['other', 'cloudevents.proto', 'cloudevents.json'], agreed: Result.succeed(ProtobufFormat) },
+    { offered: 'other, cloudevents.proto', agreed: Result.succeed(ProtobufFormat) },
+    { offered: ['other,cloudevents.proto ', 'cloudevents.json'], agreed: Result.succeed(ProtobufFormat) },
+    { offered: new Set(['cloudevents.json', 'cloudevents.proto']), agreed: Result.succeed(JsonFormat) },
     { offered: ['cloudevents.avro', 'other'], agreed: Result.fail({ _tag: 'UnsupportedMediaType', received: Option.some('cloudevents.avro,other'), expected: ['cloudevents.json', 'cloudevents.proto'] }) },
 ])('agrees on the first supported subprotocol of $offered', ({ offered, agreed }) => {
     assert.deepStrictEqual<unknown>(Result.mapError(WebSocketBinding.negotiate(offered, [JsonFormat, ProtobufFormat]), Struct.get('reason')), agreed);

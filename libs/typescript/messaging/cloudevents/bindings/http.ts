@@ -13,7 +13,7 @@ class HttpBinding extends Data.Class<{ readonly formats?: ProtocolBinding['forma
     // --- [SENDING]
 
     request(request: HttpClientRequest.HttpClientRequest, content: CloudEvent | readonly CloudEvent[], format?: EventFormat): Result.Result<HttpClientRequest.HttpClientRequest, CloudEventError> {
-        return Result.map(this.#protocol.encode(content, format), ({ headers, body }) => request.pipe(HttpClientRequest.setBody(Option.match(body, { onNone: () => HttpBody.empty, onSome: (bytes) => HttpBody.uint8Array(bytes, headers['content-type']) })), HttpClientRequest.setHeaders(headers)));
+        return Result.map(this.#protocol.encode(content, format), ({ headers, contentType, body }) => request.pipe(HttpClientRequest.setBody(Option.match(body, { onNone: () => HttpBody.empty, onSome: (bytes) => HttpBody.uint8Array(bytes, Option.getOrUndefined(contentType)) })), HttpClientRequest.setHeaders(headers)));
     }
 
     response(content: CloudEvent | readonly CloudEvent[], format?: EventFormat): Result.Result<HttpServerResponse.HttpServerResponse, CloudEventError> {
@@ -36,7 +36,7 @@ class HttpBinding extends Data.Class<{ readonly formats?: ProtocolBinding['forma
                 Effect.mapError((error) => (limit !== undefined && HttpServerError.isHttpServerError(error) && error.reason._tag === 'RequestParseError' && error.reason.reason === 'BodyTooLarge' ? CloudEventError.of({ _tag: 'PayloadTooLarge', size: Option.none(), limit }, 'body', error) : error)),
             );
             yield* refuse(ByteSize.bytes(bytes.byteLength));
-            return yield* Effect.fromResult(this.#protocol.decode(message.headers, new Uint8Array(bytes)));
+            return yield* Effect.fromResult(this.#protocol.decode({ headers: message.headers, body: new Uint8Array(bytes) }));
         });
     }
 
