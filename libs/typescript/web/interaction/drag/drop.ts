@@ -219,7 +219,7 @@ const findHandle = (host: Host, id: string): HTMLElement | undefined => {
 const findPlaceElement = (host: Host, place: Place): HTMLElement | undefined => {
     const area = findArea(host, getContainer(place));
     const before = DragPlacement.Place.guards.Between(place) ? Option.fromNullishOr(place.before) : Option.none();
-    const last = DragPlacement.Place.guards.Between(place) && area !== undefined ? query(host, item, { root: area }).at(-1) : undefined;
+    const last = DragPlacement.Place.guards.Between(place) && area !== undefined ? host.rowsOf(area).at(-1) : undefined;
     return Option.match(before, { onNone: () => last, onSome: (id) => findElement(host, item, id) }) ?? area;
 };
 
@@ -860,7 +860,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                 zones: () => MutableRef.get(zones) ?? MutableRef.setAndGet(zones, query(host, zone)) ?? [],
             };
             const zones = MutableRef.make<readonly HTMLElement[] | undefined>(undefined);
-            const memoizeRows = () => Function.memoize((area: HTMLElement) => query(host, item, { root: area }).filter((element) => element.parentElement?.closest(`[${zone}]`) === area));
+            const memoizeRows = () => Function.memoize((area: HTMLElement) => query(host, item).filter((element) => element.parentElement?.closest(`[${zone}]`)?.getAttribute(zone) === area.getAttribute(zone)));
             const rowsByArea = MutableRef.make(memoizeRows());
             yield* Effect.acquireRelease(
                 Effect.sync(() => hosts.set(node, host)),

@@ -1,9 +1,10 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
+import { nextFrame } from '@rasm/testing/web/next-frame';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { Effect } from 'effect';
+import { Array, Effect } from 'effect';
 import { vi } from 'vitest';
 import { type Locator, page } from 'vitest/browser';
 import { CollectionCases } from '#/collection.cases';
@@ -22,7 +23,7 @@ const expectItems = (container: Element, expected: readonly string[]) => Effect.
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each([['selectable'], ['clickable'], ['linked'], ['plain'], ['grouped'], ['board'], ['table'], ['groupedTable'], ['tree'], ['persian'], ['movable'], ['movableBoard'], ['movableTree'], ['pair'], ['growing'], ['empty']] as const)(
+it.effect.each([['selectable'], ['clickable'], ['linked'], ['plain'], ['grouped'], ['board'], ['table'], ['groupedTable'], ['tree'], ['persian'], ['movable'], ['movableBoard'], ['movableTree'], ['movableTable'], ['pair'], ['growing'], ['empty']] as const)(
     'reads well to a screen reader: %s',
     Effect.fnUntraced(function* ([state]) {
         const { container } = yield* openCase(CollectionCases[state]);
@@ -463,5 +464,78 @@ it.live(
         yield* grow;
         yield* count(18);
         yield* isAtEnd;
+    }),
+);
+
+it.live.each([['longList'], ['longTree'], ['longTable']] as const)(
+    'lays out the rows near the window alone, keeps the height of the page as it scrolls, and measures no far row for a key: %s',
+    Effect.fnUntraced(function* ([state]) {
+        const { container, keyboard } = yield* openCase(CollectionCases[state]);
+        const rows = [...container.querySelectorAll<HTMLElement>(`[part~='Collection-row']`)];
+        const countSkipped = () => rows.filter((element) => !element.checkVisibility({ contentVisibilityAuto: true })).length;
+        const readFocusIndex = () => rows.findIndex((element) => element.matches(':focus'));
+        yield* Effect.promise(() => expect.poll(countSkipped).toBeGreaterThan(rows.length / 2));
+        const { height = 0 } = rows[0]?.getBoundingClientRect() ?? {};
+        const readPageHeight = () => document.documentElement.scrollHeight;
+        const initialHeight = readPageHeight();
+        const heights = yield* Effect.forEach(Array.range(1, 10), (step) => Effect.sync(() => window.scrollTo({ top: (readPageHeight() * step) / 10, behavior: 'instant' })).pipe(Effect.andThen(nextFrame), Effect.andThen(nextFrame), Effect.map(readPageHeight)));
+        assert.deepStrictEqual(
+            heights.filter((pageHeight) => Math.abs(pageHeight - initialHeight) > height),
+            [],
+        );
+        yield* Effect.sync(() => rows[0]?.focus());
+        const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+        yield* keyboard('{ArrowDown}');
+        const measured = new Set<unknown>(measure.mock.contexts);
+        assert.isBelow(rows.filter((element) => measured.has(element)).length, rows.length / 2);
+        assert.strictEqual(readFocusIndex(), 1);
+        yield* keyboard('{Control>}{End}{/Control}');
+        yield* Effect.promise(() => expect.poll(readFocusIndex).toBe(rows.length - 1));
+        const { top = 0, bottom = 0 } = rows[0]?.closest('[data-roving]')?.getBoundingClientRect() ?? {};
+        const pageRows = (Math.min(bottom, window.innerHeight) - Math.max(top, 0)) / height;
+        yield* keyboard('{PageUp}');
+        yield* Effect.promise(() => expect.poll(() => Math.abs(rows.length - 1 - pageRows - readFocusIndex())).toBeLessThanOrEqual(1));
+    }),
+);
+
+it.live(
+    'names a group of a table once, takes a row past the edge of a chunk to its end and into the next group by keys, and to its start over the heading by pointer',
+    Effect.fnUntraced(function* () {
+        const { container, keyboard, pointer } = yield* openCase(CollectionCases.movableTable);
+        assert.isAbove(container.querySelectorAll(`[part~='Collection-chunk']`).length, 1);
+        assert.lengthOf(page.getByRole('rowgroup', { name: 'Paid' }).elements(), 1);
+        assert.lengthOf(page.getByRole('row').elements(), 9);
+        const handle = page.getByRole('button', { name: 'Move Customer 14' });
+        yield* Effect.sync(() => {
+            const element = handle.element();
+            assert.instanceOf(element, HTMLElement);
+            element.focus();
+        });
+        yield* keyboard('{Enter}{End}{Enter}');
+        yield* expectLog('order-14 to paid, before nothing');
+        yield* expectItems(container, ['order-15', 'order-16', 'order-17', 'order-18', 'order-14', 'order-19']);
+        yield* Effect.promise(() => expect.element(handle).toHaveFocus());
+        const middle = (locator: Locator, down = 0) => {
+            const { left, top, width, height } = locator.element().getBoundingClientRect();
+            return { coords: { x: left + width / 2, y: top + height / 2 + down } };
+        };
+        const heading = page.getByRole('button', { name: 'Close Paid' });
+        yield* Effect.addFinalizer(() => pointer({ keys: '[/MouseLeft]' }));
+        yield* pointer({ ...middle(row('Customer 14')), keys: '[MouseLeft>]' });
+        yield* pointer(middle(row('Customer 14'), -12));
+        yield* pointer(middle(heading, 2));
+        yield* pointer(middle(heading, 4));
+        yield* pointer({ keys: '[/MouseLeft]' });
+        yield* expectLog('order-14 to paid, before order-15');
+        yield* expectItems(container, ['order-14', 'order-15', 'order-16', 'order-17', 'order-18', 'order-19']);
+        yield* Effect.sync(() => {
+            const element = handle.element();
+            assert.instanceOf(element, HTMLElement);
+            element.focus();
+        });
+        yield* keyboard('{Enter}{End}{ArrowDown}{Enter}');
+        yield* expectLog('order-14 to pending, before order-19');
+        yield* expectItems(container, ['order-15', 'order-16', 'order-17', 'order-18', 'order-14', 'order-19']);
+        yield* Effect.promise(() => expect.element(handle).toHaveFocus());
     }),
 );

@@ -2,7 +2,7 @@ import { Array, type Duration, Number, Option, Record, Schema, Stream, Undefined
 import { Mount, UiSchema } from 'effect/ui';
 import { HtmlMount } from 'effect/ui/html';
 import { Typeahead } from 'effect/ui/kit';
-import { Boxes } from '#/boxes';
+import { type Box, Boxes } from '#/boxes';
 import { scrollContainers } from '#/scroll/containers';
 import { track } from '#/track';
 
@@ -97,6 +97,12 @@ const focusTargetOf = (row: HTMLElement): HTMLElement => {
     return first === undefined || second !== undefined || first.matches(arrowKeyElements) ? row : first;
 };
 
+const findSameWidget = (row: HTMLElement, focused: HTMLElement): Option.Option<HTMLElement> =>
+    Option.fromNullishOr(focused.closest(`[${item}]`)).pipe(
+        Option.flatMap((previousRow) => Array.get(elementsWith(row, widget), elementsWith(previousRow, widget).indexOf(focused))),
+        Option.filter(isReachable),
+    );
+
 const stopOf = (node: Element, id: string | undefined): HTMLElement | undefined => {
     const rows = elementsWith(node, item);
     return rows.find((row) => idOf(row) === id && isReachable(row)) ?? rows.find(isReachable);
@@ -114,6 +120,21 @@ const updateTabStops = (node: HTMLElement, id: string | undefined): void => {
 };
 
 const viewOf = (node: HTMLElement) => Boxes.meet([node.getBoundingClientRect(), ...scrollContainers(node).map(({ visible }) => visible())]);
+
+const measureRows = (rows: readonly HTMLElement[], origin: Box, view: Box): readonly Box[] => {
+    const width = view.right - view.left;
+    const height = view.bottom - view.top;
+    const reach = { left: origin.left - width, top: origin.top - height, right: origin.right + width, bottom: origin.bottom + height };
+    const boxes = new Map<HTMLElement, Box>(
+        Array.fromIterable(Map.groupBy(rows, ({ parentElement }) => parentElement)).flatMap(([parent, siblings]) => {
+            const bounds = parent?.getBoundingClientRect() ?? new DOMRect();
+            const rowHeight = bounds.height / siblings.length;
+            const isNear = bounds.width * bounds.height === 0 || Boxes.intersects(bounds, reach);
+            return siblings.map((row, index) => [row, isNear ? row.getBoundingClientRect() : new DOMRect(bounds.left, bounds.top + index * rowHeight, bounds.width, rowHeight)] as const);
+        }),
+    );
+    return rows.map((row) => boxes.get(row) ?? row.getBoundingClientRect());
+};
 
 const reveal = (element: HTMLElement): void => {
     element.focus({ preventScroll: true });
@@ -156,12 +177,10 @@ const lineOf = (node: HTMLElement, from: string, { key, ctrlKey }: KeyboardEvent
         );
     return lineAt(from).pipe(
         Option.flatMap((line) => {
-            const { top, bottom } = viewOf(node);
-            const visibleRows = rowsOf(node).filter((row) => {
-                const box = row.getBoundingClientRect();
-                return Number.between((box.top + box.bottom) / 2, { minimum: top, maximum: bottom });
-            });
-            const page = Number.max(1, new Set(visibleRows.map((row) => Option.getOrUndefined(lineAt(idOf(row))))).size);
+            const view = viewOf(node);
+            const rows = rowsOf(node);
+            const visibleRows = Array.zip(rows, measureRows(rows, view, view)).filter(([, { top, bottom }]) => Number.between((top + bottom) / 2, { minimum: view.top, maximum: view.bottom }));
+            const page = Number.max(1, new Set(visibleRows.map(([row]) => Option.getOrUndefined(lineAt(idOf(row))))).size);
             const goals: Record.ReadonlyRecord<string, readonly [line: number, lane: number]> = {
                 ArrowUp: [line - 1, column],
                 ArrowDown: [line + 1, column],
@@ -189,7 +208,9 @@ const findAdjacent = ({ node, row, event: { ctrlKey }, key, args: { wrap = false
             const { left } = node.getBoundingClientRect();
             const { top, bottom } = row.getBoundingClientRect();
             const start = left - node.scrollLeft;
-            const reached = step({ boxes: rows.map((element) => element.getBoundingClientRect()), origin: { top, bottom, left: lane.left + start, right: lane.right + start }, view: viewOf(node), rtl: getComputedStyle(node).direction === 'rtl', wrap });
+            const origin = { top, bottom, left: lane.left + start, right: lane.right + start };
+            const view = viewOf(node);
+            const reached = step({ boxes: measureRows(rows, origin, view), origin, view, rtl: getComputedStyle(node).direction === 'rtl', wrap });
             return Option.flatMap(reached, (index) => Array.get(rows, index));
         }),
         Option.filter((reached) => reached !== row),
@@ -283,9 +304,12 @@ const restoreFocus = (node: HTMLElement, state: State, { current, focus }: typeo
     const removed = focusedItem !== undefined && (activeElement === body || focusedItem.focused.matches(':focus')) && !isReachable(focusedItem.focused) ? focusedItem : undefined;
     const rows = sought === undefined && removed === undefined ? [] : rowsOf(node);
     const requestedRow = rows.find((row) => idOf(row) === sought);
-    const replacement = removed && (rows.find((row) => idOf(row) === id) ?? rows[Number.min(removed.index, rows.length - 1)]);
+    const sameRow = removed && rows.find((row) => idOf(row) === id);
+    const sameWidget = Option.flatMap(Option.all([Option.fromUndefinedOr(removed), Option.fromUndefinedOr(sameRow)]), ([{ focused }, row]) => findSameWidget(row, focused));
+    const replacement = removed && (sameRow ?? rows[Number.min(removed.index, rows.length - 1)]);
+    const target = requestedRow === undefined ? Option.getOrElse(sameWidget, () => UndefinedOr.map(replacement, focusTargetOf)) : focusTargetOf(requestedRow);
     const next = { ...state, current, tabStop: current === state.current ? state.tabStop : current, request: focus?.request ?? state.request, pendingId: requestedRow === undefined ? sought : undefined };
-    return { state: next, act: () => UndefinedOr.map(requestedRow ?? replacement, (row) => reveal(focusTargetOf(row))) };
+    return { state: next, act: () => UndefinedOr.map(target, reveal) };
 };
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> =>

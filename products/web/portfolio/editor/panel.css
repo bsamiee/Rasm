@@ -58,9 +58,9 @@
     .entry-fields > div { padding-block: var(--space-xs); }
 
     .editor-sequence {
-        counter-reset: ordinal;
-
         [part~='Collection-row'] { counter-increment: ordinal; border-block-start: var(--line); border-radius: 0; }
+
+        [part~='Collection-row']:first-child { counter-set: ordinal var(--first-row, 1); }
 
         @media (width < 37.5rem) { :is([part~='Collection-row'], [part~='Collection-selection']) { padding-inline: 0; } }
 

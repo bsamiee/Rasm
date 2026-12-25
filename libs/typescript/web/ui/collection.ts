@@ -9,7 +9,7 @@ import { DragPlacement } from '@rasm/web-interaction/drag/placement';
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
 import { FollowEnd } from '@rasm/web-interaction/scroll/follow-end';
 import { ListSelection } from '@rasm/web-interaction/selection/list';
-import { Array, DateTime, Equal, Function, HashSet, MutableRef, Number, type Optic, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, UndefinedOr } from 'effect';
+import { Array, DateTime, Equal, Function, Hash, HashSet, MutableRef, Number, type Optic, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, UndefinedOr } from 'effect';
 import { Command, Mount, type Query, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
 import { CollectionQuery } from '#/collections/query';
@@ -26,6 +26,8 @@ const rowTags = ['article', 'div', 'li', 'tr'] as const;
 const triggerTags = ['a', 'button', 'div', 'th'] as const;
 
 const treeIndent = 24;
+
+const averageRowsPerChunk = 17;
 
 const choosableRoles: ReadonlySet<string> = new Set(['option', 'row']);
 
@@ -54,6 +56,11 @@ interface CollectionRow<Item> {
     readonly disabled: boolean | string;
 }
 
+interface CollectionChunk<Item> {
+    readonly id: string;
+    readonly rows: Array.NonEmptyReadonlyArray<CollectionRow<Item>>;
+}
+
 interface CollectionList<Item> {
     readonly id: string;
     readonly title: string | null;
@@ -74,6 +81,8 @@ interface CollectionParts<Item, Msg, R = never> {
     readonly isSelectable: boolean;
     readonly root: View.Part<(typeof containerTags)[number], []>;
     readonly list: View.Part<(typeof containerTags)[number], [id: string]>;
+    readonly chunks: (rows: readonly CollectionRow<Item>[]) => readonly CollectionChunk<Item>[];
+    readonly chunk: View.Part<(typeof containerTags)[number], [chunk: CollectionChunk<Item>]>;
     readonly row: View.Part<(typeof rowTags)[number], [id: string]>;
     readonly cell: View.Part<string, []>;
     readonly expandButton: View.Part<'button', [id: string]>;
@@ -331,6 +340,11 @@ const getCollator = Function.memoize((locale: Intl.Locale) => new Intl.Collator(
 const searchable: ReadonlySet<string> = new Set(['Choice', 'Choices', 'Instant', 'Number', 'Text']);
 
 const orderAbsentLast = <A>(order: Order.Order<A>, descending: boolean): Order.Order<Option.Option<A>> => Order.flip(Option.makeOrder(descending ? order : Order.flip(order)));
+
+const startsChunk = ({ id }: { readonly id: string }): boolean => Hash.string(id) % averageRowsPerChunk === 0;
+
+const chunkRows = <Item>(rows: readonly CollectionRow<Item>[]): readonly CollectionChunk<Item>[] =>
+    Array.match(rows, { onEmpty: () => [], onNonEmpty: (present) => Array.groupWith(present, (row) => !startsChunk(row)).map((chunk) => ({ id: startsChunk(chunk[0]) ? `row:${chunk[0].id}` : `list:${chunk[0].list}`, rows: chunk })) });
 
 const deriveRoles = (isInteractive: boolean, isTree: boolean): typeof Roles.Type => (isInteractive || isTree ? { root: isTree ? 'treegrid' : 'grid', list: 'rowgroup', row: 'row', cell: 'gridcell' } : { root: 'list', list: 'list', row: 'listitem' });
 
@@ -843,6 +857,8 @@ const Collection = {
                             ),
                     ),
                     list: p.part(containerTags, (b, id: string) => b.attrs({ role: props.roles.list, [DragDrop.zone]: props.isMovable ? id : undefined, 'data-drop': model.drag?.step === 'moved' && model.drag.list === id ? '' : undefined, 'aria-label': getLabel(id) === '' ? undefined : getLabel(id) })),
+                    chunks: chunkRows<Item>,
+                    chunk: p.part(containerTags, (b, { rows: chunkedRows }: CollectionChunk<Item>) => b.attrs({ role: 'presentation', 'aria-label': undefined }).style({ '--row-count': `${chunkedRows.length}`, '--first-row': `${chunkedRows[0].position}` })),
                     row: p.part(rowTags, (b, id: string) => {
                         const row = rows.get(id);
                         const isDisabled = UndefinedOr.map(row, ({ item }) => readDisabled(item)) ?? false;
@@ -961,6 +977,7 @@ const Collection = {
                     const collection: CollectionParts<Item, Msg, R> = { ...parts, fields, controls, item, text };
                     const button = (name: string) => decorate(h.button, 'button', { size: 's', variant: 'ghost' }).attrs({ type: 'button', 'data-collection': name });
                     const renderRow = (row: CollectionRow<Item>) => parts.row(h.div.key(row.id).style({ '--depth': `${row.depth}` }), row.id).children(parts.cell(h.div).children(controls(row.id), h.div.key('item').attr('part', 'Collection-item').children(item(row.id))));
+                    const renderChunks = (rows: readonly CollectionRow<Item>[]) => parts.chunks(rows).map((chunk) => parts.chunk(h.div.key(chunk.id), chunk).children(chunk.rows.map(renderRow)));
                     const renderList = (list: CollectionList<Item>) => {
                         const limit = Predicate.isNumber(capacity) ? capacity : capacity?.[list.id];
                         const count = limit === undefined ? format.number(list.count) : messages.full({ count: list.count, capacity: limit });
@@ -976,10 +993,11 @@ const Collection = {
                                           .attrs({ part: 'Collection-emptyList', role: parts.isInteractive ? 'row' : 'listitem' })
                                           .children(h.div.attr('role', parts.isInteractive ? 'gridcell' : undefined).children(empty?.label ?? messages.empty)),
                                   ]
-                                : list.rows.map(renderRow);
+                                : renderChunks(list.rows);
                         return parts.isInteractive ? parts.list(h.div.key(list.id).attr('part', 'Collection-group'), list.id).children(heading, body) : h.div.key(list.id).attr('part', 'Collection-group').children(heading, parts.list(h.div, list.id).children(body));
                     };
                     const isGrouped = parts.query.group !== null;
+                    const renderRows = lanes === undefined ? renderChunks : Array.map(renderRow);
                     const visibleLists = lists.filter(({ count }) => groups === 'beside' || count > 0);
                     const isEmpty = parts.rows.length === 0 && visibleLists.every(({ count }) => count === 0);
                     const emptyContent: readonly View.Input<Msg, R>[] = parts.isFiltered
@@ -1003,7 +1021,7 @@ const Collection = {
                                     .attrs({ 'data-groups': isGrouped ? groups : undefined, 'data-lanes': lanes === undefined ? undefined : `${lanes}` })
                                     .style(lanes === undefined ? {} : { '--lanes': `${lanes}` }),
                             )
-                            .children(isGrouped ? visibleLists.map(renderList) : parts.rows.map(renderRow));
+                            .children(isGrouped ? visibleLists.map(renderList) : renderRows(parts.rows));
                     const drawRows = (): View.Input<Msg, R> =>
                         anchor === 'end' ? [parts.scroller(h.div.key('scroller')).children(h.div.children(drawEntries())), parts.followsEnd ? undefined : parts.endButton(button('scroll-to-end').attr('part', 'Collection-scrollToEnd')).children(sharedMessages.scrollToEnd)] : drawEntries();
                     const count = selection.count ?? 0;
@@ -1080,4 +1098,4 @@ const Collection = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Collection, type CollectionLayout, type CollectionList, type CollectionParts, type CollectionRow };
+export { Collection, type CollectionChunk, type CollectionLayout, type CollectionList, type CollectionParts, type CollectionRow };

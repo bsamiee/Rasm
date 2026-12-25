@@ -201,16 +201,18 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                         .children(index === 0 ? h.div.attr('part', 'CollectionTable-lead').children(collection.controls(id), h.div.attr('part', 'Collection-item').children(content)) : content);
                 }),
             );
-        const group = (list: CollectionList<Item>) =>
-            collection.list(h.tbody.key(list.id), list.id).children(
-                list.title === null
-                    ? undefined
-                    : h.tr
-                          .key('heading')
-                          .attrs({ part: 'CollectionTable-heading', role: 'row' })
-                          .children(h.td.attrs({ role: 'gridcell', colspan: `${visible.length}` }).children(h.div.attr('part', 'CollectionTable-lead').children(collection.expandButton(h.button, list.id), h.span(list.title), h.span.attr('part', 'Collection-count').children(`${list.count}`)))),
-                list.rows.map(row),
-            );
+        const group = (list: CollectionList<Item>) => [
+            list.title === null
+                ? undefined
+                : collection
+                      .list(h.tbody.key(`heading:${list.id}`), list.id)
+                      .children(
+                          h.tr
+                              .attrs({ part: 'CollectionTable-heading', role: 'row' })
+                              .children(h.td.attrs({ role: 'gridcell', colspan: `${visible.length}` }).children(h.div.attr('part', 'CollectionTable-lead').children(collection.expandButton(h.button, list.id), h.span(list.title), h.span.attr('part', 'Collection-count').children(`${list.count}`)))),
+                      ),
+            ...collection.chunks(list.rows).map((chunk) => collection.chunk(collection.list(h.tbody.key(chunk.id), list.id), chunk).children(chunk.rows.map(row))),
+        ];
         const columnsId = h.id('columns', collection.label);
         const hasTotals = Record.keys(totalReaders).length > 0;
         return h.div.attr('part', 'CollectionTable-container').children(
@@ -238,7 +240,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                 .children(
                     collection.root(decorate(h.table, 'table').style({ '--columns': columnTracks.map(({ track }) => track).join(' '), '--columns-size': `calc(${columnTracks.map(({ minimum }) => minimum).join(' + ')})` })).children(
                         h.thead.attr('role', 'rowgroup').children(h.tr.attr('role', 'row').children(visible.map(header))),
-                        lists.filter(({ count }) => count > 0).map(group),
+                        lists.filter(({ count }) => count > 0).flatMap(group),
                         hasTotals
                             ? h.tfoot.attr('role', 'rowgroup').children(
                                   h.tr.attr('role', 'row').children(
