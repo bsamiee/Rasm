@@ -54,14 +54,14 @@ struct HTMLNode {
     fileprivate var isList: Bool { name == "ul" || name == "ol" }
 
     private var language: String? {
-        attributes["class"]?.split(separator: " ").first { name in name.hasPrefix("language-") }.map { name in String(name.dropFirst("language-".count)) } ?? children.lazy.compactMap(\.language).first
+        attributes["class"]?.split(separator: " ").first { name in name.hasPrefix("language-") }.map { name in String(name.dropFirst("language-".count)) } ?? children.firstNonNil(\.language)
     }
 
     fileprivate var isChecked: Bool? {
         switch name {
         case "ul", "ol": nil
         case "input" where attributes["type"] == "checkbox": attributes["checked"] != nil
-        default: children.lazy.compactMap(\.isChecked).first
+        default: children.firstNonNil(\.isChecked)
         }
     }
 
@@ -79,7 +79,8 @@ struct HTMLNode {
 
     fileprivate var markdownBlock: [String] {
         switch name {
-        case "h1", "h2", "h3", "h4", "h5", "h6": [String(repeating: "#", count: name.last?.wholeNumberValue ?? 1) + " " + children.markdownLine.trimmingCharacters(in: .whitespacesAndNewlines)]
+        case "h1", "h2", "h3", "h4", "h5", "h6":
+            [String(repeating: "#", count: name.last?.wholeNumberValue ?? 1) + " " + children.markdownLine.replacing("\\\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)]
         case "hr": ["---"]
         case "blockquote": [children.markdownBlocks.joined(separator: "\n\n").indented(by: "> ", then: "> ")]
         case "ul": [children.markdownList(from: nil)]
@@ -115,11 +116,11 @@ struct HTMLNode {
     // --- [TEXT]
 
     fileprivate var markdownText: String {
-        let content = children.markdownLine
+        let (content, description) = (children.markdownLine, attributes["alt"]?.escapingMarks ?? "")
         return switch name {
-        case "": unsafe text.replacing(MarkdownPattern.blank, with: " ").replacing(MarkdownPattern.special) { match in "\\\(match.0)" }
+        case "": text.escapingMarks
         case "br": "\\\n"
-        case "img": attributes["src"].flatMap { address in address.hasPrefix("data:") ? nil : "![\(attributes["alt"] ?? "")](\(address.markdownTarget))" } ?? attributes["alt"] ?? ""
+        case "img": attributes["src"].flatMap { address in address.hasPrefix("data:") ? nil : "![\(description)](\(address.markdownTarget))" } ?? description
         case "code", "kbd", "samp", "tt": plain.markdownCode
         case "a": attributes["href"].map { address in "[\(content)](\(address.markdownTarget))" } ?? content
         case "span": unsafe content.marked(isStyled(MarkdownPattern.slant) ? "*" : nil).marked(isStyled(MarkdownPattern.weight) ? "**" : nil)
@@ -131,9 +132,9 @@ struct HTMLNode {
 }
 
 private enum MarkdownPattern {
-    nonisolated(unsafe) static let opening = #/^(#{1,6}|[-+>]|\d{1,9}(?=[.)]))(?=[.)]?(\s|$))/#
+    nonisolated(unsafe) static let opening = #/(?m)^(>|[-=](?=[-= ]*$)|(?:#{1,6}|[-+]|\d{1,9}(?=[.)]))(?=[.)]?(?:\s|$)))/#
     nonisolated(unsafe) static let blank = /\s+/
-    nonisolated(unsafe) static let special = /[\\`*_\[\]<~]/
+    nonisolated(unsafe) static let special = /[\\`*_\[\]<~]|&(?=#?\w+;)/
     nonisolated(unsafe) static let ticks = /`+/
     nonisolated(unsafe) static let spaced = /[\s()]/
     nonisolated(unsafe) static let box = #/^\\\[([ xX])\\\]/#
@@ -174,6 +175,8 @@ extension [HTMLNode] {
 }
 
 extension String {
+    fileprivate var escapingMarks: String { unsafe replacing(MarkdownPattern.blank, with: " ").replacing(MarkdownPattern.special) { match in "\\\(match.0)" } }
+
     fileprivate var escapingOpening: String { unsafe replacing(MarkdownPattern.opening) { match in match.1.first?.isNumber == true ? "\(match.1)\\" : "\\\(match.1)" } }
 
     fileprivate var markdownTarget: String { unsafe contains(MarkdownPattern.spaced) ? "<\(self)>" : self }

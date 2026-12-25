@@ -17,7 +17,8 @@ private let clips: [(String, String)] = [
         "<table><thead><tr><th>a</th><th style=\"text-align: right\">b</th><th align=\"center\">c</th></tr></thead><tbody><tr><td>1|2</td><td>3<br>4</td></tr></tbody></table>",
         "| a | b | c |\n| --- | --: | :-: |\n| 1\\|2 | 3<br>4 |  |"
     ), ("<b style=\"font-weight:normal\"><p>a</p><ul><li><span style=\"font-weight: 700; font-style: italic\">b </span>c</li></ul></b>", "a\n\n- ***b*** c"),
-    ("<h1>a</h1><unknown-tag>1. b</unknown-tag><style>p{}</style><p># c</p><p>- d *e* [f]</p>", "# a\n\n1\\. b\n\n\\# c\n\n\\- d \\*e\\* \\[f\\]"), ("<h1>\u{1F680} é</h1>", "# \u{1F680} é")
+    ("<h1>a</h1><unknown-tag>1. b</unknown-tag><style>p{}</style><p># c</p><p>- d *e* [f]</p>", "# a\n\n1\\. b\n\n\\# c\n\n\\- d \\*e\\* \\[f\\]"), ("<h1>\u{1F680} é</h1>", "# \u{1F680} é"),
+    ("<h1>a<br>b</h1><p>c<br># d<br>---</p><p>&gt;e &amp;lt;</p>", "# a b\n\nc\\\n\\# d\\\n\\---\n\n\\>e \\&lt;")
 ]
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -28,6 +29,12 @@ struct HTMLNodeTests {
     @Test(arguments: ["", "plain", "<div>let a = 1</div><div>let b = 2</div>", "<meta charset=\"utf-8\"><span>word</span>", "<p>one paragraph</p>"]) func leavesTextWithoutStructureToThePlainPaste(
         html: String
     ) { expectNoDifference(HTMLNode.markdown(from: html), nil) }
+
+    @Test(.timeLimit(.minutes(1))) func readsAnAttributeUnderManyElementsOnce() {
+        let (opening, closing) = (String(repeating: "<span>", count: 30), String(repeating: "</span>", count: 30))
+        expectNoDifference(HTMLNode.markdown(from: "<pre>\(opening)<code class=\"language-swift\">a</code>\(closing)</pre>"), "```swift\na\n```")
+        expectNoDifference(HTMLNode.markdown(from: "<ul><li>\(opening)<input type=\"checkbox\" checked>\(closing) a</li></ul>"), "- [x] a")
+    }
 
     @Test(.timeLimit(.minutes(1))) func endsOnElementsNestedWithoutLimit() {
         _ = HTMLNode.markdown(from: "<h1>a</h1>" + String(repeating: "<div><b>", count: 50_000))
