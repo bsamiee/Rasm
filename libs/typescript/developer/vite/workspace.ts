@@ -10,7 +10,7 @@ const workspace = ({ cacheDir = process.env['CACHE_DIR'] ?? '.cache' }: { readon
     config({ root = '.', cacheDir: stated, experimental }) {
         const folder = resolve(root);
         const top = searchForWorkspaceRoot(folder);
-        return { cacheDir: stated ?? resolve(top, cacheDir, 'vite', relative(top, folder)), experimental: { importAttributes: experimental?.importAttributes ?? true } };
+        return { cacheDir: stated ?? resolve(top, cacheDir, 'vite', 'node_modules', relative(top, folder)), experimental: { importAttributes: experimental?.importAttributes ?? true } };
     },
     options: (options) => ({ ...options, experimental: { lazyBarrel: true, ...options.experimental } }),
     outputOptions(options) {
