@@ -280,7 +280,7 @@ Machines run linked names in sandboxes where their Forge host row states `sandbo
 - T3 Code's policy with its worktree scripts locked, read when T3 Code's server starts
 - Rows without `sandboxes` supply clients and key alone, and each linked name there runs its next program
 - `boatparty status` lists a project's sandboxes with their leases, base and start counts
-- `boatparty rm` deletes one sandbox, each stopped one no checkout needs (`--unused`), or the base (`--base`)
+- `boatparty rm` deletes one sandbox, or the base (`--base`)
 - Machine owners run `boatparty rm`, as a project's sandboxes and base serve every checkout of a machine
 
 [RESERVE]:
