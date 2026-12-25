@@ -35,18 +35,18 @@ class DarwinNotifications extends Context.Service<DarwinNotifications>()('@rasm/
                     }),
             );
         const register = Effect.fnUntraced(function* (method: string, name: string) {
-            const token = yield* acquireToken(call(method, functions.notify_register_check, name), (held) => functions.notify_register_check(name, held));
+            const token = yield* acquireToken(call(method, functions.notify_register_check, name), (slot) => functions.notify_register_check(name, slot));
             return {
                 token,
-                state: (asked: string) =>
+                state: (caller: string) =>
                     Effect.suspend(() => {
                         const current = new BigUint64Array(1);
-                        return checkNotify(call(asked, functions.notify_get_state, name), () => functions.notify_get_state(token, current)).pipe(Effect.map(() => current[0] ?? 0n));
+                        return checkNotify(call(caller, functions.notify_get_state, name), () => functions.notify_get_state(token, current)).pipe(Effect.map(() => current[0] ?? 0n));
                     }),
-                check: (asked: string) =>
+                check: (caller: string) =>
                     Effect.suspend(() => {
                         const changed = new Int32Array(1);
-                        return checkNotify(call(asked, functions.notify_check, name), () => functions.notify_check(token, changed)).pipe(Effect.map(() => changed[0] !== 0));
+                        return checkNotify(call(caller, functions.notify_check, name), () => functions.notify_check(token, changed)).pipe(Effect.map(() => changed[0] !== 0));
                     }),
             };
         });
@@ -101,14 +101,14 @@ class DarwinNotifications extends Context.Service<DarwinNotifications>()('@rasm/
             watch: Effect.fnUntraced(function* (names: Array.NonEmptyReadonlyArray<string>) {
                 const unique = Array.dedupe(names);
                 yield* Effect.forEach(unique, (name) => Effect.scoped(register('watch', name)));
-                const descriptor = Int32Array.of(-1);
-                const tokens = yield* Effect.forEach(unique, (name, index) => acquireToken(call('watch', functions.notify_register_file_descriptor, name), (held) => functions.notify_register_file_descriptor(name, descriptor, index === 0 ? 0 : sdk.constants.NOTIFY_REUSE, held)));
+                const descriptorSlot = Int32Array.of(-1);
+                const tokens = yield* Effect.forEach(unique, (name, index) => acquireToken(call('watch', functions.notify_register_file_descriptor, name), (slot) => functions.notify_register_file_descriptor(name, descriptorSlot, index === 0 ? 0 : sdk.constants.NOTIFY_REUSE, slot)));
                 const byToken: ReadonlyMap<number, string> = new Map(Array.zip(tokens, unique));
-                const [held = -1] = descriptor;
+                const [descriptor = -1] = descriptorSlot;
                 const { fd, socket } = yield* Effect.acquireRelease(
                     checkErrno(
-                        call('watch', functions.dup, held),
-                        () => functions.dup(held),
+                        call('watch', functions.dup, descriptor),
+                        () => functions.dup(descriptor),
                         (duplicate) => duplicate === -1,
                     ).pipe(
                         Effect.flatMap((duplicate) =>

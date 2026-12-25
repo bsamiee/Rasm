@@ -18,6 +18,7 @@ const decodeMemory = Ffi.decodeStruct({ ...vm_statistics64.fields, ...vm_statist
 const make = Effect.gen(function* () {
     const [{ ffi, functions, symbols, checkMach, sysctl }, processes] = yield* Effect.all([Ffi, Processes]);
     const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFALLDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT } = sdk.constants;
+    const call = Ffi.describeCall(SystemStatistics.key);
     const self = yield* processes.instance(process.pid);
     const { mach_task_self_ } = symbols;
     const task = ffi.getUint32(mach_task_self_());
@@ -30,7 +31,7 @@ const make = Effect.gen(function* () {
     );
     const mib = Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFALLDATA, 0, IFDATA_GENERAL);
     return {
-        interfaces: Ffi.readRows(ifmibdata.size, sysctl({ module: SystemStatistics.key, method: 'interfaces', pathOrDescriptor: mib.join('.') }, mib)).pipe(
+        interfaces: Ffi.readRows(ifmibdata.size, sysctl(call('interfaces', undefined, mib.join('.')), mib)).pipe(
             Effect.map((rows) =>
                 decodeInterfaces(rows)
                     .filter(({ ifmd_flags }) => (ifmd_flags & (IFF_UP | IFF_RUNNING)) === (IFF_UP | IFF_RUNNING))
@@ -38,17 +39,17 @@ const make = Effect.gen(function* () {
                         name: values.ifmd_name,
                         traffic: Record.map(
                             {
-                                [NETWORK_IO_DIRECTION_VALUE_RECEIVE]: { bytes: 'ifmd_data.ifi_ibytes', packets: 'ifmd_data.ifi_ipackets', errors: 'ifmd_data.ifi_ierrors', dropped: 'ifmd_data.ifi_iqdrops' },
-                                [NETWORK_IO_DIRECTION_VALUE_TRANSMIT]: { bytes: 'ifmd_data.ifi_obytes', packets: 'ifmd_data.ifi_opackets', errors: 'ifmd_data.ifi_oerrors', dropped: 'ifmd_snd_drops' },
+                                [NETWORK_IO_DIRECTION_VALUE_RECEIVE]: { bytes: 'ifmd_data.ifi_ibytes', packets: 'ifmd_data.ifi_ipackets', errors: 'ifmd_data.ifi_ierrors', drops: 'ifmd_data.ifi_iqdrops' },
+                                [NETWORK_IO_DIRECTION_VALUE_TRANSMIT]: { bytes: 'ifmd_data.ifi_obytes', packets: 'ifmd_data.ifi_opackets', errors: 'ifmd_data.ifi_oerrors', drops: 'ifmd_snd_drops' },
                             } as const,
-                            ({ bytes, packets, errors, dropped }) => ({ bytes: ByteSize.bytes(values[bytes]), packets: Number(values[packets]), errors: Number(values[errors]), dropped: Number(values[dropped]) }),
+                            ({ bytes, packets, errors, drops }) => ({ bytes: ByteSize.bytes(values[bytes]), packets: Number(values[packets]), errors: Number(values[errors]), drops: Number(values[drops]) }),
                         ),
                     })),
             ),
         ),
         memory: Effect.suspend(() => {
             const statistics = Buffer.alloc(vm_statistics64.size);
-            return checkMach({ module: SystemStatistics.key, method: 'memory', syscall: functions.host_statistics64.name }, () => functions.host_statistics64(host, HOST_VM_INFO64, statistics, Uint32Array.of(HOST_VM_INFO64_COUNT))).pipe(
+            return checkMach(call('memory', functions.host_statistics64), () => functions.host_statistics64(host, HOST_VM_INFO64, statistics, Uint32Array.of(HOST_VM_INFO64_COUNT))).pipe(
                 Effect.map(() => {
                     const values = decodeMemory(statistics);
                     return {

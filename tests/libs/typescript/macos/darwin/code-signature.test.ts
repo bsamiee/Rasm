@@ -71,7 +71,7 @@ layer(Layer.mergeAll(CodeSignature.layerNoDeps.pipe(Layer.provide([Layer.mock(Pr
                 kSecCodeInfoDigestAlgorithms: ['kSecCodeSignatureHashSHA1', 'kSecCodeSignatureHashSHA384'],
             });
             assert.deepStrictEqual(
-                copied.mock.calls.map(([held, flags]) => [held, flags]),
+                copied.mock.calls.map(([codeObject, flags]) => [codeObject, flags]),
                 [[code, 6]],
             );
         }),

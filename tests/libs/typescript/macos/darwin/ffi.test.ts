@@ -45,19 +45,19 @@ describe(Ffi, () => {
     });
 
     it.effect.each([
-        { rows: 'a table that keeps its size', sizes: [6, 6], reads: 2, held: 'abcdef' },
-        { rows: 'a table that grew past the room left for one row', sizes: [2, 6, 6, 6], reads: 4, held: 'abcdef' },
-        { rows: 'an empty table', sizes: [0, 0], reads: 2, held: '' },
+        { rows: 'a table that keeps its size', sizes: [6, 6], reads: 2, content: 'abcdef' },
+        { rows: 'a table that grew past the room left for one row', sizes: [2, 6, 6, 6], reads: 4, content: 'abcdef' },
+        { rows: 'an empty table', sizes: [0, 0], reads: 2, content: '' },
     ])(
         'reads $rows whole',
-        Effect.fnUntraced(function* ({ sizes, reads, held }) {
+        Effect.fnUntraced(function* ({ sizes, reads, content }) {
             const pending = sizes.values();
-            const asked = vi.fn<(area: Buffer | null) => number>((area) => {
+            const readTable = vi.fn<(area: Buffer | null) => number>((area) => {
                 const size = pending.next().value ?? 0;
                 return area === null ? size : area.write('abcdef'.slice(0, size));
             });
-            const rows = yield* Ffi.readRows(2, (area) => Effect.sync(() => asked(area)));
-            assert.deepStrictEqual({ held: rows.toString(), reads: asked.mock.calls.length }, { held, reads });
+            const rows = yield* Ffi.readRows(2, (area) => Effect.sync(() => readTable(area)));
+            assert.deepStrictEqual({ content: rows.toString(), reads: readTable.mock.calls.length }, { content, reads });
         }),
     );
 

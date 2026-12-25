@@ -28,13 +28,13 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const find = (pid: number, method: string) =>
             Effect.suspend(() => {
                 const record = Buffer.alloc(kinfo_proc.size);
-                return sysctl(call(method, undefined, pid), Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid))(record).pipe(Effect.map((written) => Array.head(decodeRecords(record.subarray(0, written)))));
+                return sysctl(call(method, undefined, pid), Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid))(record).pipe(Effect.map((length) => Array.head(decodeRecords(record.subarray(0, length)))));
             });
         const readTable = Ffi.readRows(kinfo_proc.size, sysctl(call('list'), Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_ALL))).pipe(Effect.map(decodeRecords));
         const toEntry = Effect.fnUntraced(function* (record: ReturnType<typeof decodeRecords>[number], method: string) {
             const pid = record['kp_proc.p_pid'];
             const path = Buffer.alloc(PROC_PIDPATHINFO_MAXSIZE);
-            const written = yield* checkErrno(
+            const pathLength = yield* checkErrno(
                 call(method, functions.proc_pidpath, pid),
                 () => functions.proc_pidpath(pid, path, path.length),
                 (length, errno) => length <= 0 && ![0, constants.errno.ENOENT, constants.errno.ESRCH].includes(errno),
@@ -50,7 +50,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 rgid: record['kp_eproc.e_pcred.p_rgid'],
                 stat: yield* Ffi.decodeEnum(sdk.enumerations.p_stat, record['kp_proc.p_stat'], call(method, functions.sysctl, pid)),
                 comm: record['kp_proc.p_comm'],
-                executable: Option.liftPredicate(path.toString('utf-8', 0, Math.max(written, 0)), String.isNonEmpty),
+                executable: Option.liftPredicate(path.toString('utf-8', 0, Math.max(pathLength, 0)), String.isNonEmpty),
             };
         });
         const verify = ({ pid, instance }: Instance, method: string) =>
@@ -74,8 +74,8 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 find(pid, 'instance'),
                 Effect.fromOption(() => Ffi.notFoundError(call('instance', functions.sysctl, pid), `no process ${pid}`)),
             );
-            const found = yield* toEntry(record, 'instance');
-            return yield* Effect.as(verify(found, 'instance'), found);
+            const entry = yield* toEntry(record, 'instance');
+            return yield* Effect.as(verify(entry, 'instance'), entry);
         });
 
         // --- [INFORMATION]
@@ -83,8 +83,8 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const readInfo = Effect.fnUntraced(function* (process: Instance, method: string, flavor: number, size: number) {
             const info = Buffer.alloc(size);
             const called = call(method, functions.proc_pidinfo, process.pid);
-            const written = yield* checkErrno(called, () => functions.proc_pidinfo(process.pid, flavor, 0n, info, size), isUnread).pipe(withVerifiedProcess(process, method));
-            return yield* written === size ? Effect.succeed(info) : Effect.fail(Ffi.invalidError(called, `wrote ${written} of ${size} bytes`));
+            const length = yield* checkErrno(called, () => functions.proc_pidinfo(process.pid, flavor, 0n, info, size), isUnread).pipe(withVerifiedProcess(process, method));
+            return yield* length === size ? Effect.succeed(info) : Effect.fail(Ffi.invalidError(called, `wrote ${length} of ${size} bytes`));
         });
         const listDescriptors = ({ pid }: Instance, method: string) => Ffi.readRows(proc_fdinfo.size, (area) => checkErrno(call(method, functions.proc_pidinfo, pid), () => functions.proc_pidinfo(pid, PROC_PIDLISTFDS, 0n, area, area?.length ?? 0), isUnread)).pipe(Effect.map(decodeDescriptors));
         const readFile = Effect.fnUntraced(
@@ -151,7 +151,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 );
             }),
             taskInfo: (process: Instance) => Effect.map(readInfo(process, 'taskInfo', PROC_PIDTASKINFO, proc_taskinfo.size), (info) => ({ ...Ffi.decodeStruct(proc_taskinfo.fields)(info), ...Record.map(Ffi.decodeStruct(proc_taskinfo.units.bytes)(info), ByteSize.bytes) })),
-            descriptorCount: (process: Instance) => listDescriptors(process, 'descriptors').pipe(withVerifiedProcess(process, 'descriptors'), Effect.map(Struct.get('length'))),
+            descriptorCount: (process: Instance) => listDescriptors(process, 'descriptorCount').pipe(withVerifiedProcess(process, 'descriptorCount'), Effect.map(Struct.get('length'))),
             openFiles: (process: Instance) =>
                 listDescriptors(process, 'openFiles').pipe(
                     Effect.flatMap((listed) =>
@@ -190,7 +190,7 @@ const decodeDescriptors = Ffi.decodeStructs(sdk.structs.proc_fdinfo);
 const decodeFile = Ffi.decodeStruct(sdk.structs.vnode_fdinfowithpath.fields);
 const instanceOf = (record: ReturnType<typeof decodeRecords>[number]) => `${record['kp_proc.p_starttime.tv_sec']}`;
 const startOf = (record: ReturnType<typeof decodeRecords>[number]) => Number(record['kp_proc.p_starttime.tv_sec']) * 1000 + Math.trunc(record['kp_proc.p_starttime.tv_usec'] / 1000);
-const isUnread = (written: number, errno: number) => written <= 0 && errno !== 0;
+const isUnread = (length: number, errno: number) => length <= 0 && errno !== 0;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

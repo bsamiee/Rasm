@@ -69,8 +69,8 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                 Effect.suspend(() => {
                     using stack = new DisposableStack();
                     return Result.all([createValue(domain, stack), createValue(key, stack), Result.transposeMapOption(value, (entry) => createValue(entry, stack))]).pipe(
-                        Result.flatMap(([application, name, held]) => {
-                            functions.CFPreferencesSetAppValue(name, Option.getOrNull(held), application);
+                        Result.flatMap(([application, name, entryRef]) => {
+                            functions.CFPreferencesSetAppValue(name, Option.getOrNull(entryRef), application);
                             return functions.CFPreferencesAppSynchronize(application) === 0 ? Result.fail(PlatformError.systemError({ _tag: 'Unknown', ...call('writePreference', functions.CFPreferencesAppSynchronize, `${domain} ${key}`) })) : Result.succeed(undefined);
                         }),
                         Effect.fromResult,
@@ -80,8 +80,8 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                 ConfigProvider.make(
                     Effect.fnUntraced(function* (path) {
                         const [keys, indices] = Array.span(path, Predicate.isString);
-                        const held = yield* Effect.findFirstFilter(
-                            keys.map((_, dropped) => Array.splitAt(keys, keys.length - dropped)),
+                        const foundNode = yield* Effect.findFirstFilter(
+                            keys.map((_, index) => Array.splitAt(keys, keys.length - index)),
                             ([name, nested]) =>
                                 readPreference(domain, name.join('.')).pipe(
                                     Effect.flatMap((value) => Effect.transposeOption(Option.map(value, (stored) => encodeJson(stored)))),
@@ -90,7 +90,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                                     Effect.map(Result.fromNullishOr(Function.constVoid)),
                                 ),
                         );
-                        const node = Option.getOrUndefined(held);
+                        const node = Option.getOrUndefined(foundNode);
                         const prefix = keys.map((key) => `${key}.`).join('');
                         const nested = (node === undefined && indices.length === 0) || node?._tag === 'Record' ? (yield* listPreferences(domain)).filter((name) => name.startsWith(prefix)) : [];
                         return nested.length === 0 ? node : ConfigProvider.makeRecord(new Set([...(node?._tag === 'Record' ? node.keys : []), ...nested.flatMap((name) => name.slice(prefix.length).split('.', 1))]), node?.value);

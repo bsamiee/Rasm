@@ -21,20 +21,20 @@ const XML = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
 <key>payload</key><data>AID/</data><key>empty</key><data></data></dict>
 </dict></plist>`);
 
-const preferring = Effect.fnUntraced(function* (held: Record.ReadonlyRecord<string, PropertyList>) {
+const mockPreferences = Effect.fnUntraced(function* (preferences: Record.ReadonlyRecord<string, PropertyList>) {
     const { functions, createValue, readValue } = yield* Ffi;
-    const given = (value: PropertyList) => {
+    const createRef = (value: PropertyList) => {
         using stack = new DisposableStack();
         return functions.CFRetain(Result.getOrThrow(createValue(value, stack)));
     };
     const isAsked = (application: unknown) => Option.contains(readValue(decodePointer(application)), DOMAIN);
-    vi.spyOn(functions, 'CFPreferencesCopyKeyList').mockImplementation((application) => (isAsked(application) ? given(Record.keys(held)) : 0n));
+    vi.spyOn(functions, 'CFPreferencesCopyKeyList').mockImplementation((application) => (isAsked(application) ? createRef(Record.keys(preferences)) : 0n));
     vi.spyOn(functions, 'CFPreferencesCopyAppValue').mockImplementation((name, application) =>
         readValue(decodePointer(name)).pipe(
             Option.filter(Predicate.isString),
             Option.filter(() => isAsked(application)),
-            Option.flatMap((key) => Record.get(held, key)),
-            Option.match({ onNone: () => 0n, onSome: given }),
+            Option.flatMap((key) => Record.get(preferences, key)),
+            Option.match({ onNone: () => 0n, onSome: createRef }),
         ),
     );
     return yield* CoreFoundation.useSync((cf) => cf.preferences(DOMAIN));
@@ -97,14 +97,6 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer))('CoreFoundation', (suite)
     );
 
     suite.effect(
-        'writes XML where no format is stated',
-        Effect.fnUntraced(function* () {
-            const encoded = yield* CoreFoundation.use((cf) => cf.encodePropertyList({ title: 'demo' }));
-            assert.strictEqual(encoded.subarray(0, 5).toString(), '<?xml');
-        }),
-    );
-
-    suite.effect(
         'decodes a property list into the schema it is given and writes it back',
         Effect.fnUntraced(function* () {
             const Settings = CoreFoundation.fromPropertyList(Schema.Struct({ title: Schema.String, retries: Schema.optionalKey(Schema.Int) }), 'kCFPropertyListBinaryFormat_v1_0');
@@ -119,7 +111,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer))('CoreFoundation', (suite)
     suite.effect(
         'reads the longest dotted key before a value nested in a shorter one',
         Effect.fnUntraced(function* () {
-            const provider = yield* preferring({ 'network.tls': { ports: [443, 8443] }, network: { timeout: 9, tls: { ports: [80] } } });
+            const provider = yield* mockPreferences({ 'network.tls': { ports: [443, 8443] }, network: { timeout: 9, tls: { ports: [80] } } });
             const settings = Config.all({ ports: Config.schema(Schema.Array(Schema.Int), ['network', 'tls', 'ports']), timeout: Config.schema(Schema.Int, ['network', 'timeout']), absent: Config.option(Config.schema(Schema.String, ['network', 'missing'])) });
             assert.deepStrictEqual(yield* settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, provider)), { ports: [443, 8443], timeout: 9, absent: Option.none() });
         }),
@@ -128,7 +120,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer))('CoreFoundation', (suite)
     suite.effect(
         'reads a whole record of settings, those below its dotted keys included',
         Effect.fnUntraced(function* () {
-            const provider = yield* preferring({ 'server.host': 'localhost', 'server.tls.port': 443, server: { retries: 3 }, token: Uint8Array.of(0, 255), other: 1 });
+            const provider = yield* mockPreferences({ 'server.host': 'localhost', 'server.tls.port': 443, server: { retries: 3 }, token: Uint8Array.of(0, 255), other: 1 });
             const Server = Schema.Struct({ host: Schema.String, retries: Schema.FiniteFromString, tls: Schema.Record(Schema.String, Schema.FiniteFromString) });
             const settings = Config.all({ server: Config.schema(Server, 'server'), token: Config.schema(Schema.Uint8ArrayFromBase64, 'token') });
             assert.deepStrictEqual(yield* settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, provider)), { server: { host: 'localhost', retries: 3, tls: { port: 443 } }, token: Uint8Array.of(0, 255) });

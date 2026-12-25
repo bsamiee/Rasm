@@ -35,7 +35,7 @@ const table = ProcessTable.driver(
                     Effect.map(unlessGone(kernel.openFiles(running)), (opened) =>
                         Option.getOrElse(opened, () => [])
                             .filter(({ writable, links, mode }) => writable && links > 0 && (mode & constants.S_IFMT) === constants.S_IFREG)
-                            .flatMap(({ path }) => Option.toArray(Option.filter(path, (at) => paths?.has(at) ?? true)).map((at) => ({ pid: running.pid, path: at }))),
+                            .flatMap(({ path }) => Option.toArray(Option.filter(path, (file) => paths?.has(file) ?? true)).map((file) => ({ pid: running.pid, path: file }))),
                     ),
                 ).pipe(Effect.map(Array.flatten)),
             signal: (processes, signal) =>
@@ -50,7 +50,7 @@ const table = ProcessTable.driver(
     }),
 );
 
-const KernelProcessTable = { layerNoDeps: table.layer, layer: table.layer.pipe(Layer.provide(Processes.layer)) };
+const DarwinProcessTable = { layerNoDeps: table.layer, layer: table.layer.pipe(Layer.provide(Processes.layer)) };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,4 +58,4 @@ const unlessGone = <A, R>(read: Effect.Effect<A, PlatformError.PlatformError, R>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { KernelProcessTable };
+export { DarwinProcessTable };

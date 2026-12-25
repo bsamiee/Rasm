@@ -40,11 +40,11 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
         const call = Ffi.describeCall(Launchd.key);
         const activate = Effect.fn('Launchd.activate')(
             function* (name: string) {
-                const listed = new BigUint64Array(1);
+                const descriptors = new BigUint64Array(1);
                 const count = new BigUint64Array(1);
-                yield* checkPosix(call('activate', functions.launch_activate_socket, name), () => functions.launch_activate_socket(name, listed, count));
+                yield* checkPosix(call('activate', functions.launch_activate_socket, name), () => functions.launch_activate_socket(name, descriptors, count));
                 using stack = new DisposableStack();
-                return Option.map(Option.liftPredicate(listed[0] ?? 0n, Predicate.isTruthy), (pointer): readonly number[] => [...new Int32Array(ffi.toArrayBuffer(stack.adopt(pointer, functions.free), Number(count[0]) * Int32Array.BYTES_PER_ELEMENT))]);
+                return Option.map(Option.liftPredicate(descriptors[0] ?? 0n, Predicate.isTruthy), (pointer): readonly number[] => [...new Int32Array(ffi.toArrayBuffer(stack.adopt(pointer, functions.free), Number(count[0]) * Int32Array.BYTES_PER_ELEMENT))]);
             },
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
@@ -57,7 +57,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                     const called = call('jobs', undefined, plist);
                     const job = yield* files.readFile(plist).pipe(
                         Effect.flatMap(cf.decodePropertyList),
-                        Effect.flatMap((held) => Effect.mapError(decodeLaunchdPlist(held), (cause) => Ffi.invalidError(called, cause))),
+                        Effect.flatMap((propertyList) => Effect.mapError(decodeLaunchdPlist(propertyList), (cause) => Ffi.invalidError(called, cause))),
                     );
                     const programs = yield* Option.firstSomeOf([
                         job.bundleProgram.pipe(
@@ -72,12 +72,12 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
         });
         const describe = Effect.fnUntraced(function* ({ bundle, label, exitTimeout, sockets }: Effect.Success<ReturnType<typeof jobs>>[number]) {
             const called = call('current', undefined, bundle);
-            const refused = Effect.mapError((cause: Error) => Ffi.invalidError(called, cause));
+            const toInvalidError = Effect.mapError((cause: Error) => Ffi.invalidError(called, cause));
             const contents = yield* Effect.flatMap(
                 cf.readBundle(bundle),
                 Effect.fromOption(() => Ffi.notFoundError(called, 'no bundle info')),
             );
-            const info = yield* refused(decodeInfoPlist(contents.info));
+            const info = yield* toInvalidError(decodeInfoPlist(contents.info));
             const listeners = Array.flatten(Record.values(sockets));
             return {
                 ...info,
@@ -87,7 +87,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                     Option.filter((seconds) => seconds > 0),
                     Option.map(Duration.seconds),
                 ),
-                address: yield* Array.findFirst(listeners, ({ host, port }) => Option.all({ host, port: Option.filter(port, Predicate.isNumber) })).pipe(Option.map(flow(Host.hostPortFromInput, Effect.fromResult, refused)), Effect.transposeOption),
+                address: yield* Array.findFirst(listeners, ({ host, port }) => Option.all({ host, port: Option.filter(port, Predicate.isNumber) })).pipe(Option.map(flow(Host.hostPortFromInput, Effect.fromResult, toInvalidError)), Effect.transposeOption),
                 socketPaths: Array.getSomes(listeners.map(Struct.get('path'))),
                 sockets: yield* Effect.map(Effect.all(Record.map(sockets, (_, name) => activate(name))), Record.getSomes),
                 preferences: cf.preferences(info.identifier),
@@ -100,7 +100,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                     .matchAll(/\//gv)
                     .map(({ index }) => resolve('/', execPath.slice(0, index)))
                     .toArray();
-                const found = yield* Effect.findFirstFilter(folders.toReversed(), (bundle) =>
+                const job = yield* Effect.findFirstFilter(folders.toReversed(), (bundle) =>
                     jobs(bundle).pipe(
                         Effect.flatMap(Effect.filter(({ programs }) => Effect.map(Effect.findFirstFilter(programs, flow(files.realPath, Effect.result)), Option.contains(execPath)))),
                         Effect.filterOrFail(
@@ -110,7 +110,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                         Effect.map((running) => Result.fromOption(Array.head(running), Function.constVoid)),
                     ),
                 );
-                return yield* Effect.transposeOption(Option.map(found, describe));
+                return yield* Effect.transposeOption(Option.map(job, describe));
             }),
         );
         return {

@@ -23,7 +23,7 @@ const launchJob = Effect.fnUntraced(function* (jobs: (executable: string) => Rec
     yield* Effect.forEach([dirname(executable), agents], (folder) => fs.makeDirectory(folder, { recursive: true }));
     yield* fs.writeFileString(executable, '', { mode: 0o755 });
     const plists = { [join(bundle, 'Contents', 'Info.plist')]: { CFBundleIdentifier: 'org.example.demo', CFBundleShortVersionString: '3.7', CFBundleExecutable: basename(executable) }, ...Record.mapKeys(jobs(executable), (name) => join(agents, name)) };
-    yield* Effect.forEach(Record.toEntries(plists), ([path, held]) => Effect.flatMap(encodePropertyList(held), (bytes) => fs.writeFile(path, bytes)));
+    yield* Effect.forEach(Record.toEntries(plists), ([path, propertyList]) => Effect.flatMap(encodePropertyList(propertyList), (bytes) => fs.writeFile(path, bytes)));
     vi.spyOn(process, 'execPath', 'get').mockReturnValue(executable);
     return { bundle, executable, agents, launchd: yield* Launchd.make.pipe(Effect.provide(Layer.mock(Processes, { watch }))) };
 });
@@ -37,12 +37,12 @@ const current = (jobs?: Parameters<typeof launchJob>[0]) =>
 const instance = (executable: string) => ({ pid: 700, instance: '0', started: DateTime.makeUnsafe(0), ppid: 1, pgid: 700, uid: 501, ruid: 501, rgid: 20, stat: 'SRUN' as const, comm: 'demo', executable: Option.some(executable) });
 
 const activate =
-    ({ ffi }: Ffi['Service'], held: Int32Array) =>
+    ({ ffi }: Ffi['Service'], sockets: Int32Array) =>
     (...[, descriptors, count]: Parameters<Ffi['Service']['functions']['launch_activate_socket']>) => {
         assertInstanceOf(descriptors, BigUint64Array);
         assertInstanceOf(count, BigUint64Array);
-        descriptors.set([ffi.getRawPointer(held)]);
-        count.set([BigInt(held.length)]);
+        descriptors.set([ffi.getRawPointer(sockets)]);
+        count.set([BigInt(sockets.length)]);
         return 0;
     };
 
@@ -169,7 +169,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
         Effect.fnUntraced(function* () {
             const native = yield* Ffi;
             vi.spyOn(native.functions, 'free').mockReturnValue(undefined);
-            const called = vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...given) => activate(native, name === 'Admin' ? Int32Array.of(19, 27) : Int32Array.of(31))(name, ...given));
+            const called = vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...rest) => activate(native, name === 'Admin' ? Int32Array.of(19, 27) : Int32Array.of(31))(name, ...rest));
             const { launchd } = yield* launchJob(() => ({ 'demo.plist': { ...JOB, Sockets: { Admin: { SockServiceName: '81' }, Web: { SockServiceName: '80' } } } }));
             const first = yield* launchd.current;
             const second = yield* launchd.current;
@@ -184,7 +184,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
         Effect.fnUntraced(function* () {
             const native = yield* Ffi;
             vi.spyOn(native.functions, 'free').mockReturnValue(undefined);
-            vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...given) => (name === 'Second' ? activate(native, Int32Array.of(19))(name, ...given) : constants.errno.ESRCH));
+            vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...rest) => (name === 'Second' ? activate(native, Int32Array.of(19))(name, ...rest) : constants.errno.ESRCH));
             const { sockets } = yield* current(() => ({ 'demo.plist': { ...JOB, Sockets: { First: { SockPathName: '/var/run/first' }, Second: { SockPathName: '/var/run/second' } } } }));
             assert.deepStrictEqual(sockets, { Second: [19] });
         }),

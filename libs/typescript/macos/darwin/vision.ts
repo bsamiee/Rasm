@@ -3,7 +3,7 @@ import { Locale } from '@rasm/intl/locale';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Context, type Duration, Effect, Layer, Option, PlatformError, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, Semaphore, Stream, Struct } from 'effect';
+import { Array, Context, type Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, Semaphore, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Ffi } from '#/ffi';
 import { DarwinNotifications } from '#/notifications';
@@ -95,42 +95,42 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
         const module: string = Vision.key;
         const describe = Ffi.describeCall(module);
         const { darwin_vision_status_pending, darwin_vision_status_ready } = sdk.enumerations.darwin_vision_status;
-        const recognize = <Options extends object, Found>(method: string, start: typeof functions.darwin_vision_text_start, { defaults, request: asked, found }: { readonly defaults: Options; readonly request: Schema.Codec<Options, unknown>; readonly found: Schema.Codec<Found, unknown> }) => {
+        const recognize = <Options extends object, Reply>(method: string, start: typeof functions.darwin_vision_text_start, { defaults, request: requestSchema, reply: replySchema }: { readonly defaults: Options; readonly request: Schema.Codec<Options, unknown>; readonly reply: Schema.Codec<Reply, unknown> }) => {
             const called = describe(method, start);
             const invalid = (cause: string | Error) => Ffi.invalidError(called, cause);
-            const refused = (reason: { readonly description?: string; readonly cause?: unknown }) => PlatformError.badArgument({ module, method, ...reason });
+            const badArgument = (reason: { readonly description?: string; readonly cause?: unknown }) => PlatformError.badArgument({ module, method, ...reason });
             const refuse = (error: (typeof Failure.Type)['$error']) => {
                 const failure = { description: error.message, cause: error };
-                return {
-                    unsupported: Effect.fail(refused(failure)),
-                    malformed: Effect.fail(refused(failure)),
-                    encoding: Effect.fail(PlatformError.systemError({ _tag: 'InvalidData', ...called, ...failure })),
-                    vision: Effect.fail(PlatformError.systemError({ _tag: 'Unknown', ...called, ...failure })),
-                    cancelled: Effect.interrupt,
-                }[error.reason];
+                return Match.value(error.reason).pipe(
+                    Match.when('cancelled', () => Effect.interrupt),
+                    Match.when('encoding', () => Effect.fail(PlatformError.systemError({ _tag: 'InvalidData', ...called, ...failure }))),
+                    Match.when('vision', () => Effect.fail(PlatformError.systemError({ _tag: 'Unknown', ...called, ...failure }))),
+                    Match.whenOr('unsupported', 'malformed', () => Effect.fail(badArgument(failure))),
+                    Match.exhaustive,
+                );
             };
-            const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(asked));
-            const decodeReply = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Failure, found])));
+            const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(requestSchema));
+            const decodeReply = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Failure, replySchema])));
             return Effect.fn(`Vision.${method}`)(
                 function* ({ data, width, height }: { readonly data: Uint8ClampedArray; readonly width: number; readonly height: number }, { timeout = '1 minute', ...options }: Partial<Options> & { readonly timeout?: Duration.Input | undefined } = {}) {
-                    const payload = Buffer.from(yield* encodeRequest({ ...defaults, ...options }).pipe(Effect.mapError((cause) => refused({ cause }))));
+                    const payload = Buffer.from(yield* encodeRequest({ ...defaults, ...options }).pipe(Effect.mapError((cause) => badArgument({ cause }))));
                     const stack = yield* Ffi.scopedStack;
                     const space = yield* Effect.fromResult(create(stack, called, functions.CGColorSpaceCreateWithName, ffi.getUint64(symbols.kCGColorSpaceSRGB())));
                     const channels = Number(functions.CGColorSpaceGetNumberOfComponents(space)) + 1;
                     const isWhole = Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0 && data.length === width * height * channels;
-                    yield* isWhole ? Effect.void : Effect.fail(refused({ description: `${data.length} samples hold no ${width}x${height} image of ${channels} channels` }));
+                    yield* isWhole ? Effect.void : Effect.fail(badArgument({ description: `${data.length} samples hold no ${width}x${height} image of ${channels} channels` }));
                     const bits = sdk.constants.CHAR_BIT * data.BYTES_PER_ELEMENT;
                     const bytes = yield* Effect.fromResult(create(stack, called, functions.CFDataCreate, null, data, data.byteLength));
                     const provider = yield* Effect.fromResult(create(stack, called, functions.CGDataProviderCreateWithCFData, bytes));
                     const image = yield* Effect.fromResult(create(stack, called, functions.CGImageCreate, width, height, bits, bits * channels, data.byteLength / height, space, sdk.constants.kCGImageAlphaLast, provider, null, 0, sdk.constants.kCGRenderingIntentDefault));
                     const name = `${module}/${SecureRandom.uuidV7Unsafe()}`;
                     const posted = yield* notifications.watch([name]);
-                    const job = yield* Effect.acquireRelease(Effect.sync(() => start(image, payload, payload.byteLength, name)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...called, description: 'could not start recognition' }))), (held) =>
-                        Effect.sync(() => functions.darwin_vision_request_close(held)),
+                    const job = yield* Effect.acquireRelease(Effect.sync(() => start(image, payload, payload.byteLength, name)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...called, description: 'could not start recognition' }))), (started) =>
+                        Effect.sync(() => functions.darwin_vision_request_close(started)),
                     );
-                    const copied = new BigUint64Array(1);
+                    const result = new BigUint64Array(1);
                     const { status, text } = yield* posted.pipe(
-                        Stream.map(() => ({ status: functions.darwin_vision_request_copy_result(job, copied), text: readCopied(copied[0] ?? 0n, readString) })),
+                        Stream.map(() => ({ status: functions.darwin_vision_request_copy_result(job, result), text: readCopied(result[0] ?? 0n, readString) })),
                         Stream.filter((read) => read.status !== darwin_vision_status_pending),
                         Stream.runHead,
                         Effect.flatMap(Effect.fromOption(() => invalid('recognition notification stream ended'))),
@@ -147,8 +147,8 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
             );
         };
         return {
-            recognizeText: recognize('recognizeText', functions.darwin_vision_text_start, { defaults: { languages: [], words: [], level: 'Accurate' }, request: TextRequest, found: Schema.Array(Line) }),
-            recognizeDocument: recognize('recognizeDocument', functions.darwin_vision_document_start, { defaults: { languages: [], words: [] }, request: DocumentRequest, found: Schema.Struct({ documents: Schema.Array(Container) }) }),
+            recognizeText: recognize('recognizeText', functions.darwin_vision_text_start, { defaults: { languages: [], words: [], level: 'Accurate' }, request: TextRequest, reply: Schema.Array(Line) }),
+            recognizeDocument: recognize('recognizeDocument', functions.darwin_vision_document_start, { defaults: { languages: [], words: [] }, request: DocumentRequest, reply: Schema.Struct({ documents: Schema.Array(Container) }) }),
         };
     }),
 }) {
