@@ -344,14 +344,18 @@ public struct RasterSnapshot: Equatable, Sendable {
         let rebased = Dictionary(grouping: tileSlices, by: \.coordinate).mapValues { fragments in
             let length = fragments.lazy.map { (Int($0.destination.maxY) - 1) * rowStride + Int($0.destination.maxX) * bytesPerPixel }.max() ?? 0
             var data = Data(count: length)
-            fragments.forEach { fragment in
-                let sourceStart = fragment.data.startIndex + Int(fragment.source.minY) * rowStride + Int(fragment.source.minX) * bytesPerPixel
-                let targetStart = Int(fragment.destination.minY) * rowStride + Int(fragment.destination.minX) * bytesPerPixel
-                let byteCount = Int(fragment.source.width) * bytesPerPixel
-                (0..<Int(fragment.source.height)).forEach { row in
-                    let source = sourceStart + row * rowStride
-                    let target = targetStart + row * rowStride
-                    data.replaceSubrange(target..<(target + byteCount), with: fragment.data[source..<(source + byteCount)])
+            data.withUnsafeMutableBytes { target in
+                fragments.forEach { fragment in
+                    let (width, height) = (Int(fragment.source.width) * bytesPerPixel, Int(fragment.source.height))
+                    let sourceStart = Int(fragment.source.minY) * rowStride + Int(fragment.source.minX) * bytesPerPixel
+                    let targetStart = Int(fragment.destination.minY) * rowStride + Int(fragment.destination.minX) * bytesPerPixel
+                    let (runs, length) = width == rowStride ? (1, width * height) : (height, width)
+                    fragment.data.withUnsafeBytes { source in
+                        (0..<runs).forEach { run in
+                            let bytes = unsafe source[(sourceStart + run * rowStride)...].prefix(length)
+                            unsafe UnsafeMutableRawBufferPointer(rebasing: target[(targetStart + run * rowStride)...].prefix(length)).copyMemory(from: UnsafeRawBufferPointer(rebasing: bytes))
+                        }
+                    }
                 }
             }
             return Tile(data: data, topLeftCoverage: fragments.map(\.destination))
