@@ -46,4 +46,9 @@ struct WindowObservationTests {
         _ = state.reduce(.windowObserved(opened.with { window in window.frame.origin.x += 40 }))
         expectNoDifference(state.windows[1]?.isSticky, isSticky)
     }
+
+    @Test(arguments: [(WindowTags(), nil, true), (.minimized, nil, false), ([], "tabs", false)]) func aWindowItsAppClosedAndKeptStaysOutOfSight(tags: WindowTags, tabGroupID: String?, isHidden: Bool) {
+        let prior = DesktopFixtures.makeWindow(id: 1).with { window in window.tabGroupID = tabGroupID }
+        expectNoDifference(observe(WindowRecord(id: 1, ownerPID: 100, bounds: bounds, tags: tags), after: prior).isHidden, isHidden)
+    }
 }

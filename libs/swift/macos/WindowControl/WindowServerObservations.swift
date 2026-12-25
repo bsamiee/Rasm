@@ -109,7 +109,8 @@ extension WindowServerSession {
         let processName = filter.excludedProcessNames.isEmpty ? nil : application?.localizedName ?? ServerConnection.processDisplayName(of: record.ownerPID)
         let managed = record.ownerPID != ProcessInfo.processInfo.processIdentifier && filter.matches(record, processName: processName)
         let display = managed ? state.displays.display(holding: record.bounds) ?? state.activeDisplay : nil
-        return display.map { display in
+        let isUnseen = state.windows[.init(rawValue: record.id)] == nil && record.isClosed(whileOwnerIsHidden: application?.isHidden == true, tabGroupID: identity?.tabGroupID)
+        return (isUnseen ? nil : display).map { display in
             WindowSnapshot(record, owned: (application?.localizedName, application?.bundleIdentifier, application?.isHidden == true), known: identity, on: display, at: rank, in: state)
         }
     }
@@ -121,16 +122,17 @@ extension WindowSnapshot {
     ) {
         let id = ID(rawValue: record.id)
         let prior = state.windows[id].flatMap { known in known.pid == record.ownerPID && (known.process == nil || identity?.process == nil || known.process == identity?.process) ? known : nil }
+        let tabGroupID = identity.map(\.tabGroupID) ?? prior?.tabGroupID
         self.init(
             id: id, pid: record.ownerPID, bundleID: application.bundleID ?? prior?.bundleID ?? "", appName: application.name ?? prior?.appName ?? "",
             title: identity?.title ?? record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id,
             spaceID: record.spaceIDs.first.map(Tagged<Space, UInt64>.init(rawValue:)) ?? prior?.spaceID ?? state.activeSpaceByDisplay[display.uuid] ?? 0,
             nativeMembershipConfirmed: !record.spaceIDs.isEmpty, role: identity?.role?.rawValue ?? prior?.role, subrole: identity?.subrole?.rawValue ?? prior?.subrole,
             cornerRadii: record.cornerRadii ?? prior?.cornerRadii ?? state.policy.fallbackWindowCornerRadii, isMinimized: record.isMinimized ?? (!record.isOrderedIn && prior?.isMinimized == true),
-            isHidden: application.isHidden || record.isHidden ?? (!record.isOrderedIn && prior?.isHidden == true), isFullscreen: record.isFullscreen ?? prior?.isFullscreen ?? false,
-            isSticky: record.isSticky ?? prior?.isSticky ?? false, opacity: record.alpha, mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max,
-            creationRank: prior?.creationRank ?? state.nextCreationRank, tabGroupID: identity.map(\.tabGroupID) ?? prior?.tabGroupID, process: identity?.process ?? prior?.process,
-            documentURL: identity.map(\.documentURL) ?? prior?.documentURL)
+            isHidden: application.isHidden || record.isClosed(whileOwnerIsHidden: application.isHidden, tabGroupID: tabGroupID) || record.isHidden ?? (!record.isOrderedIn && prior?.isHidden == true),
+            isFullscreen: record.isFullscreen ?? prior?.isFullscreen ?? false, isSticky: record.isSticky ?? prior?.isSticky ?? false, opacity: record.alpha,
+            mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max, creationRank: prior?.creationRank ?? state.nextCreationRank,
+            tabGroupID: tabGroupID, process: identity?.process ?? prior?.process, documentURL: identity.map(\.documentURL) ?? prior?.documentURL)
     }
 
     fileprivate var identity: WindowIdentity {
@@ -140,4 +142,8 @@ extension WindowSnapshot {
     }
 }
 
-extension WindowRecord { func matches(visibleSpaces spaces: some Collection<UInt64>) -> Bool { spaces.isEmpty || spaceIDs.isEmpty || spaceIDs.contains(where: spaces.contains) || isSticky == true } }
+extension WindowRecord {
+    func isClosed(whileOwnerIsHidden isOwnerHidden: Bool, tabGroupID: String?) -> Bool { !isOrderedIn && isMinimized == false && !isOwnerHidden && tabGroupID == nil }
+
+    func matches(visibleSpaces spaces: some Collection<UInt64>) -> Bool { spaces.isEmpty || spaceIDs.isEmpty || spaceIDs.contains(where: spaces.contains) || isSticky == true }
+}
