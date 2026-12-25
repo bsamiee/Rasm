@@ -18,7 +18,6 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/object-model": "workspace:*",
-        "@rasm/process": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@swc/wasm": "catalog:",

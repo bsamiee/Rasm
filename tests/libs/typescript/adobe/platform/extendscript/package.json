@@ -12,6 +12,7 @@
         "@types/node": "catalog:",
         "@vscode/debugprotocol": "catalog:",
         "effect": "catalog:",
+        "types-for-adobe": "catalog:",
         "vitest": "catalog:"
     }
 }

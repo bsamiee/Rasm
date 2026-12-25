@@ -1,7 +1,12 @@
-import { assert, layer } from '@effect/vitest';
+import { findPackageJSON } from 'node:module';
+import { dirname, join } from 'node:path';
+import process from 'node:process';
+import { layer as platform } from '@effect/platform-node/NodeServices';
+import { assert, it as test, layer } from '@effect/vitest';
 import { Declaration } from '@rasm/object-model/declaration';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
-import { Context, Effect, Layer, Option, Struct } from 'effect';
+import { temporaryFolder } from '@rasm/testing/temporary-folder';
+import { Context, Effect, FileSystem, Layer, Option, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -163,3 +168,51 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
         }),
     );
 });
+
+test.effect(
+    'reads global declarations as classes: a constructor interface as the static side of its class, and an object of its own type as static members alone',
+    Effect.fnUntraced(function* () {
+        const { load } = yield* TypeScriptDeclarations.open(import.meta.dirname);
+        const { index, definition } = yield* Effect.flatMap(load({ root: 'globals', lib: [], types: ['globals/index'] }), Struct.get('catalog'));
+        assert.deepStrictEqual(index.classes, ['BaseFile', 'File', 'Math']);
+        const declared = yield* Effect.forEach(['File', 'Math'], (name) => Effect.filterOrFail(definition(name), Declaration.guards.Class));
+        assert.deepStrictEqual(
+            declared.map(({ parents, constructible, fields, methods }) => ({ parents, constructible, members: [...fields, ...methods].map(({ name, static: shared }) => [name, shared]) })),
+            [
+                {
+                    parents: ['BaseFile'],
+                    constructible: true,
+                    members: [
+                        ['opener', false],
+                        ['exists', false],
+                        ['separator', true],
+                        ['write', false],
+                        ['open', true],
+                    ],
+                },
+                {
+                    parents: [],
+                    constructible: false,
+                    members: [
+                        ['PI', true],
+                        ['abs', true],
+                    ],
+                },
+            ],
+        );
+    }),
+);
+
+test.effect(
+    'reads declarations and libraries through this process when it starts another compiler executable',
+    Effect.fnUntraced(function* () {
+        const manifest = yield* Effect.fromNullishOr(findPackageJSON(`@typescript/typescript-${process.platform}-${process.arch}`, import.meta.resolve('@typescript/native/package.json')));
+        const library = join(dirname(manifest), 'lib');
+        const executable = join(yield* temporaryFolder({ 'lib.d.ts': '' }), 'tsc');
+        yield* FileSystem.FileSystem.use((files) => files.copyFile(join(library, 'tsc.original'), executable));
+        const { load } = yield* TypeScriptDeclarations.open(import.meta.dirname, Option.some({ executable, library }));
+        const { check, catalog } = yield* load({ root: 'press', lib: ['es2024'], enumeration: 'Enumeration', preamble: "declare const press: typeof import('press').Press;" });
+        assert.include((yield* catalog).index.classes, 'Document');
+        assert.deepStrictEqual((yield* check('press.app.activeDocument.tint = [1].at(0);\npress.settings.margin;')).map(Struct.pick(['code', 'line'])), [{ code: 2339, line: Option.some(2) }]);
+    }, Effect.provide(platform)),
+);

@@ -34,6 +34,7 @@ catalog:
     core-js: 3.52.0 # Web APIs UXP lacks, URL.canParse that Effect's URL schemas call
     es5-shim: 4.6.7 # ECMAScript 5 built-ins for the ES3 ExtendScript engine that swc helpers call
     indesign-uxp-types: 2.0.0
+    types-for-adobe: 7.2.6 # ExtendScript core, ScriptUI, and XMPScript globals
 
     # --- [BROWSER_EXTENSIONS]
 

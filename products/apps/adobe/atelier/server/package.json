@@ -36,6 +36,7 @@
         "@types/node": "catalog:",
         "@types/photoshop": "catalog:",
         "indesign-uxp-types": "catalog:",
+        "types-for-adobe": "catalog:",
         "vite": "catalog:"
     },
     "nx": {

@@ -4,7 +4,7 @@ import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { emitFiles } from '@rasm/vite/emit-files';
-import { Effect, FileSystem } from 'effect';
+import { Effect, FileSystem, Record } from 'effect';
 import { normalizePath, type Plugin, type Rolldown } from 'vite';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -13,7 +13,7 @@ const compiler = () => Effect.fromNullishOr(findPackageJSON(`@typescript/typescr
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const typeScriptDeclarations = (packages: readonly string[], { from }: { readonly from?: string | URL | undefined } = {}): Plugin => ({
+const typeScriptDeclarations = (packages: Record.ReadonlyRecord<string, readonly string[]>, { from }: { readonly from?: string | URL | undefined } = {}): Plugin => ({
     name: '@rasm/object-model/vite.node',
     apply: 'build',
     sharedDuringBuild: true,
@@ -22,10 +22,10 @@ const typeScriptDeclarations = (packages: readonly string[], { from }: { readonl
         const base = from ?? pathToFileURL(join(directory, 'package.json'));
         return Effect.forEach(
             [
-                ...packages.map((name) =>
+                ...Record.collect(packages, (name, declarations) =>
                     Effect.fromNullishOr(findPackageJSON(name, base)).pipe(
                         Effect.map(dirname),
-                        Effect.map((root) => ({ root, include: ['**/*.d.ts', '**/package.json'], dest: normalizePath(relative(directory, root)) })),
+                        Effect.map((root) => ({ root, include: [...declarations, 'package.json'], dest: normalizePath(relative(directory, root)) })),
                     ),
                 ),
                 compiler().pipe(Effect.map((root) => ({ root, include: ['**/*.d.ts'], dest: 'typescript' }))),

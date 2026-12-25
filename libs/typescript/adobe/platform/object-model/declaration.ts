@@ -36,6 +36,8 @@ const Declaration = Object.assign(Declared, {
     catalog: <C extends typeof Declared.cases.Class.Type = never, E extends typeof Declared.cases.Enumeration.Type = never>(classes: Record.ReadonlyRecord<string, C | Function.LazyArg<C>>, enumerations: Record.ReadonlyRecord<string, E | Function.LazyArg<E>> = Record.empty()) => {
         const entries = [...Record.toEntries(classes), ...Record.toEntries(enumerations)];
         return {
+            classes,
+            enumerations,
             index: Declared.cases.Index.make(Record.map({ classes: Record.keys(classes), enumerations: Record.keys(enumerations) }, Array.sort(Order.String))),
             definition: (name: string) => SearchError.single(entries, { subject: 'class or enumeration', query: Option.some(name), names: ([key]) => [key] }).pipe(Effect.map(([, found]) => (Predicate.isFunction(found) ? found() : found))),
         };
