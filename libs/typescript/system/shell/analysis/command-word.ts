@@ -1,4 +1,4 @@
-import { Array, Data, Equal, Option } from 'effect';
+import { Array, Data, Equal, Hash, Option } from 'effect';
 import type { Word } from 'sh-syntax';
 import type { Expansion } from '#/evaluation/expansion';
 import { Field } from '#/evaluation/field';
@@ -22,6 +22,14 @@ class CommandWord extends Data.Class<{ readonly field: Field; readonly exact: bo
 
     static positional(words: readonly CommandWord[]): Scope['positional'] {
         return words.every(({ exact }) => exact) ? Option.some(words.map(({ parameter }) => parameter)) : Option.none();
+    }
+
+    [Hash.symbol](): number {
+        return Hash.hash(this.field);
+    }
+
+    [Equal.symbol](that: Equal.Equal): boolean {
+        return that instanceof CommandWord && this.exact === that.exact && Equal.equals(this.field, that.field) && Equal.equals(this.node, that.node);
     }
 
     get text(): Option.Option<string> {

@@ -5,7 +5,7 @@ import { Flow } from '#/analysis/flow';
 import type { Invocation } from '#/analysis/invocation';
 import { Origin } from '#/evaluation/origin';
 import { Parameter } from '#/evaluation/parameter';
-import type { Scope } from '#/evaluation/scope';
+import { Scope } from '#/evaluation/scope';
 import { Dialect } from '#/syntax/dialect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -46,21 +46,26 @@ const declares: Builtin = ({ name: variant, words: [, ...words] }, from, _, assi
     const flags = Array.zip(words, named).flatMap(([{ text }, assignment]) => (Option.isNone(assignment) ? [Option.getOrElse(text, () => '')] : []));
     const has = (letters: RegExp) => flags.some((flag) => letters.test(flag));
     const isExported = Option.contains(variant, 'export') || has(/^-[^\-]*x/v);
+    const isReadonly = Option.contains(variant, 'readonly') || has(/^-[^\-]*r/v);
     const isLocal = Option.isSome(from.locals) && !Option.exists(variant, (name) => name === 'export' || name === 'readonly') && !has(/g/v);
     const isTyped = has(/^[+\-].*[^FGHafghprtx]/v);
     const empty = dialect.isZsh ? Parameter.of('') : Parameter.unset;
     const blank = has(/a/v) ? Parameter.listed([]) : empty;
-    return Flow.succeed(
+    const listed = Array.zip(words, named).reduce((scope, [{ exact }, assignment]) => Option.match(exact ? Option.none() : assignment, { onNone: () => scope, onSome: ({ name, apply }) => scope.set(name, apply(scope.get(name))) }), from);
+    const outside = dialect.isPosix ? Flow.of('exits', from.exited(Scope.failed)) : Flow.fail(listed);
+    const declared = Flow.succeed(
         Array.getSomes(named).reduce(
             (scope, { name, naked, apply }) => {
                 const current = scope.get(name);
-                const isBlank = isLocal ? !dialect.isPosix : has(/a/v) && Option.contains(current.isEmpty(false, dialect), true);
-                const kept = naked && isBlank ? blank : apply(isLocal && !naked ? blank : current);
-                return (isLocal ? scope.localize(name) : scope).set(name, isTyped ? Parameter.unknown(kept.origins, has(/A/v)) : kept, isExported || scope.variables.get(name).exported);
+                const isBlank = isLocal && !scope.owns(name) ? !naked || !dialect.isPosix : has(/a/v) && Option.contains(current.isEmpty(false, dialect), true);
+                const kept = apply(isBlank ? blank : current);
+                const written = (isLocal ? scope.localize(name) : scope).set(name, isTyped ? Parameter.unknown(kept.origins, has(/A/v)) : kept, isExported || scope.variables.get(name).exported);
+                return isReadonly ? written.protect(name) : written;
             },
             has(/^[^+\-]|^$|[Tn]/v) ? from.havoc() : from,
         ),
     );
+    return Option.contains(variant, 'local') && Option.isNone(from.locals) && !dialect.isZsh ? outside : declared;
 };
 const store = (scope: Scope, { arguments: args }: Invocation, value: Parameter, implied: readonly string[] = []): Scope => {
     const names = Option.all(args.collect('variable').flatMap(({ words }) => words.map(Struct.get('text'))));
@@ -93,10 +98,14 @@ const setPositional = (scope: Scope, { words: [, ...given] }: Invocation): Scope
 // --- [CONTROL]
 
 const leave =
-    (channel: 'breaks' | 'continues'): Builtin =>
-    (_, scope, { breakable }) => {
-        const outside = scope.dialect.isZsh ? Flow.of(channel, scope.exited(Parameter.unknown())) : Flow.succeed(scope);
-        return breakable ? Flow.of(channel, scope.exited(Parameter.of('0'))) : outside;
+    (end: 'breaks' | 'continues'): Builtin =>
+    ({ args }, scope, { loops }) => {
+        const levels = Option.flatMap(args, ([written = '1']) => Option.liftPredicate(Number.Number(written), (level) => Number.Number.isSafeInteger(level) && level > 0));
+        const left = Option.match(levels, { onNone: () => Array.makeBy(loops, Number.increment), onSome: (level) => [Math.max(loops - level + 1, 1)] });
+        const stray = Flow.fail(scope).route({ nonzero: (failed) => Flow.join([Flow.of('returns', failed), Flow.of('exits', failed)]) });
+        const ended = Flow.succeed(scope);
+        const outside = scope.dialect.isZsh ? stray : ended;
+        return loops === 0 ? outside : ended.route({ zero: (next) => Flow.join(left.map((loop) => Flow.of(`${end} ${loop}`, next))) });
     };
 const finish =
     (channel: 'returns' | 'exits'): Builtin =>
@@ -109,8 +118,7 @@ const shift: Builtin = (invocation, scope) => {
     const places = Option.flatMap(invocation.args, ([written = '1']) => Option.liftPredicate(Number.Number(written), (count) => /^\d+$/v.test(written) && Number.Number.isSafeInteger(count)));
     const isShifted = Option.zipWith(scope.positional, places, (given, count) => count <= given.length);
     const shifted = scope.position(Option.zipWith(scope.positional, places, (given, count) => given.slice(count)));
-    const { zero, nonzero } = Flow.decide(isShifted, scope);
-    return new Flow({ ...Flow.none, zero: Option.map(zero, ({ status }) => shifted.exited(status)), nonzero });
+    return Flow.decide(isShifted, scope).route({ zero: () => Flow.succeed(shifted), nonzero: (failed) => Flow.of(scope.dialect.isPosix ? 'exits' : 'nonzero', failed) });
 };
 const test: Builtin = (invocation, scope, context) => {
     const words = Option.map(invocation.args, (args) => (invocation.runs('[') ? args.slice(0, -1) : args));
@@ -131,7 +139,7 @@ const receives =
 const effects: Record.ReadonlyRecord<string, Builtin> = {
     ':': succeeds(),
     true: succeeds(),
-    false: (_, scope) => Flow.of('nonzero', scope.exited(Parameter.of('1'))),
+    false: (_, scope) => Flow.succeed(scope).negate(),
     test,
     '[': test,
     break: leave('breaks'),

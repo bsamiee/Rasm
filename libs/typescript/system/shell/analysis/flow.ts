@@ -1,33 +1,30 @@
-import { Array, Combiner, Data, Effect, Option, Record, Struct } from 'effect';
-import { Origin } from '#/evaluation/origin';
+import { Combiner, Data, Effect, Option, Struct } from 'effect';
 import { Parameter } from '#/evaluation/parameter';
-import type { Scope } from '#/evaluation/scope';
+import { Scope } from '#/evaluation/scope';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const reached = Option.makeReducer(Combiner.make((left: Scope, right: Scope) => left.join(right)));
-const channels = Struct.Record(['zero', 'nonzero', 'breaks', 'continues', 'returns', 'exits'], reached);
-const { initialValue, combineAll } = Struct.makeReducer(channels);
+const joined = Option.makeReducer(Combiner.make((left: Scope, right: Scope) => left.join(right)));
 const succeeded = Parameter.of('0');
-const failed = Parameter.unknown([Origin.Failure()]);
+const failed = Parameter.of('1');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Channel = keyof typeof channels;
+type End = 'zero' | 'nonzero' | 'returns' | 'exits' | `${'breaks' | 'continues'} ${number}`;
 
-class Flow extends Data.Class<Record.ReadonlyRecord<Channel, Option.Option<Scope>>> {
-    static readonly none = new Flow(initialValue);
+class Flow extends Data.Class<{ readonly ends: ReadonlyMap<End, Scope> }> {
+    static readonly none = new Flow({ ends: new Map() });
 
-    static of(channel: Channel, scope: Scope): Flow {
-        return new Flow({ ...initialValue, [channel]: Option.some(scope) });
+    static of(end: End, scope: Scope): Flow {
+        return new Flow({ ends: new Map([[end, scope]]) });
     }
 
     static succeed(scope: Scope): Flow {
         return Flow.of('zero', scope.exited(succeeded));
     }
 
-    static fail(scope: Scope): Flow {
-        return Flow.of('nonzero', scope.exited(failed));
+    static fail(scope: Scope, status = Scope.failed): Flow {
+        return Flow.of('nonzero', scope.exited(status));
     }
 
     static decide(truth: Option.Option<boolean>, scope: Scope): Flow {
@@ -39,41 +36,59 @@ class Flow extends Data.Class<Record.ReadonlyRecord<Channel, Option.Option<Scope
     }
 
     static join(flows: readonly Flow[]): Flow {
-        return new Flow(combineAll(flows));
+        const [only = Flow.none, ...others] = flows.filter(({ ends }) => ends.size > 0);
+        const merged = () =>
+            Map.groupBy(
+                [only, ...others].flatMap(({ ends }) => [...ends]),
+                ([end]) => end,
+            )
+                .entries()
+                .map(([end, reached]) => [end, reached.map(([, scope]) => scope).reduce((left, right) => left.join(right))] as const);
+        return others.length === 0 ? only : new Flow({ ends: new Map(merged()) });
     }
 
-    reach(...from: readonly Channel[]): Option.Option<Scope> {
-        return reached.combineAll(from.map((channel) => this[channel]));
-    }
-
-    route<C extends Channel>(sources: Record.ReadonlyRecord<C, readonly Channel[]>): Flow {
-        return new Flow({ ...this, ...Record.map(sources, (from) => this.reach(...from)) });
-    }
-
-    branch<C extends Channel, E, R>(arms: Record.ReadonlyRecord<C, (scope: Scope) => Effect.Effect<Flow, E, R>>): Effect.Effect<Flow, E, R> {
-        const ran = Effect.forEach(Record.toEntries(arms), ([channel, arm]) => Option.match(this[channel], { onNone: () => Effect.succeed(Flow.none), onSome: arm }));
-        return Effect.map(ran, (flows) => Flow.join([this.route(Record.map(arms, Array.empty<Channel>)), ...flows]));
+    reach(...ends: readonly End[]): Option.Option<Scope> {
+        return joined.combineAll(ends.map((end) => Option.fromUndefinedOr(this.ends.get(end))));
     }
 
     map(change: (scope: Scope) => Scope): Flow {
-        return new Flow(Record.map(channels, (_, channel) => Option.map(this[channel], change)));
+        return new Flow({ ends: new Map(this.ends.entries().map(([end, scope]) => [end, change(scope)])) });
+    }
+
+    // --- [ENDS]
+
+    route(arms: Readonly<Partial<Record<End, (scope: Scope) => Flow>>>): Flow {
+        return Flow.join([...this.ends].map(([end, scope]) => arms[end]?.(scope) ?? Flow.of(end, scope)));
+    }
+
+    follow<E, R>(next: (scope: Scope) => Effect.Effect<Flow, E, R>, ...ends: readonly End[]): Effect.Effect<Flow, E, R> {
+        const others = [...this.ends].filter(([end]) => !ends.includes(end));
+        const left = new Flow({ ends: new Map(others) });
+        return Option.match(this.reach(...ends), { onNone: () => Effect.succeed(this), onSome: (scope) => (others.length === 0 ? next(scope) : Effect.map(next(scope), (flow) => Flow.join([left, flow]))) });
+    }
+
+    branch<E, R>(zero: (scope: Scope) => Effect.Effect<Flow, E, R>, nonzero: (scope: Scope) => Effect.Effect<Flow, E, R>): Effect.Effect<Flow, E, R> {
+        const unmet = Option.match(this.reach('nonzero'), { onNone: () => Effect.succeed(Flow.none), onSome: nonzero });
+        const met = this.route({ nonzero: () => Flow.none }).follow(zero, 'zero');
+        return this.ends.has('nonzero') ? Effect.zipWith(met, unmet, (first, second) => Flow.join([first, second])) : met;
     }
 
     negate(): Flow {
-        return Flow.join([this.route({ zero: [], nonzero: [] }), ...Option.toArray(this.nonzero).map(Flow.succeed), ...Option.toArray(this.zero).map(Flow.fail)]);
+        return this.route({ zero: (scope) => Flow.fail(scope, failed), nonzero: Flow.succeed });
     }
 
-    land(...ends: readonly Channel[]): Flow {
-        const landed = ends.flatMap((channel) => Option.toArray(this[channel])).map((scope) => Option.match(scope.succeeded, { onNone: () => Flow.either(scope), onSome: (holds) => Flow.of(holds ? 'zero' : 'nonzero', scope) }));
-        return Flow.join([new Flow({ ...this, ...Struct.Record(ends, Option.none<Scope>()) }), ...landed]);
+    land(...ends: readonly End[]): Flow {
+        return this.route(Struct.Record(ends, settle));
     }
 
     contain(outer: Scope): Flow {
-        const { zero, nonzero } = this.land('exits', 'returns', 'breaks', 'continues');
-        const left = Option.map(({ status }: Scope) => outer.exited(status));
-        return new Flow({ ...initialValue, zero: left(zero), nonzero: left(nonzero) });
+        return Flow.join([...this.ends.values()].map((scope) => settle(scope).map(({ status }) => outer.exited(status))));
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const settle = (scope: Scope): Flow => Option.match(scope.succeeded, { onNone: () => Flow.either(scope), onSome: (holds) => Flow.of(holds ? 'zero' : 'nonzero', scope) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

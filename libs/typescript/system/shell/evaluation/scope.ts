@@ -1,7 +1,7 @@
-import { Array, Data, Equal, HashMap, HashSet, Option } from 'effect';
+import { Array, Data, Equal, Equivalence, HashMap, HashSet, Option, Struct } from 'effect';
 import type { Stmt } from 'sh-syntax';
 import { Field } from '#/evaluation/field';
-import type { Origin } from '#/evaluation/origin';
+import { Origin } from '#/evaluation/origin';
 import { Parameter } from '#/evaluation/parameter';
 import type { Dialect } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';
@@ -9,31 +9,52 @@ import type { Script } from '#/syntax/script';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MAX_ALTERNATIVES = 16;
+const writable = Option.some(false);
+const kept = Option.some(true);
 const lists = new Set(['array', 'association']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Callee = Option.Option<{ readonly body: Stmt; readonly script: Script }>;
 
-class Variable extends Data.Class<{ readonly values: readonly Parameter[]; readonly exported: boolean }> {
-    static of(value: Parameter, exported = false): Variable {
-        return new Variable({ values: [value], exported });
+class Variable extends Data.Class<{ readonly values: readonly Parameter[]; readonly exported: boolean; readonly readonly: Option.Option<boolean> }> {
+    static of(value: Parameter, exported = false, readonly = writable): Variable {
+        return new Variable({ values: [value], exported, readonly });
+    }
+
+    write(value: Parameter, exported: boolean): Variable {
+        const written = Variable.of(value, exported);
+        return Option.match(this.readonly, { onNone: () => this.join(written), onSome: (isKept) => (isKept ? this.#with({ exported }) : written) });
+    }
+
+    mark(readonly: Variable['readonly']): Variable {
+        return this.#with({ readonly });
     }
 
     read(): Parameter {
         const [first = Parameter.unset, ...others] = this.values;
-        const origins = this.values.reduce((joined, value) => HashSet.union(joined, value.origins), HashSet.empty<Origin>());
         return others.length === 0
             ? first
             : Parameter.unknown(
-                  origins,
+                  this.values.flatMap(({ origins }) => Array.fromIterable(origins)),
                   this.values.some(({ list }) => list),
               );
     }
 
     join(that: Variable): Variable {
-        const joined = new Variable({ values: Array.union(this.values, that.values), exported: this.exported || that.exported });
-        return this === that || joined.values.every(({ items }) => Option.isSome(items)) ? joined : Variable.of(joined.read(), joined.exported);
+        const readonly = Equal.equals(this.readonly, that.readonly) ? this.readonly : Option.none();
+        const joined = this.#with({ values: include(this.values, that.values), exported: this.exported || that.exported, readonly });
+        return joined.values.every(({ items }) => Option.isSome(items)) ? joined : this.#with({ ...joined, values: [joined.read()] });
+    }
+
+    widen(that: Variable, thresholds: ReadonlySet<string>): Variable {
+        const joined = this.join(that);
+        const isBounded = Array.differenceWith(Equal.equals<Parameter, Parameter>)(joined.values, this.values).every(({ items }) => Option.exists(items, (known) => known.length <= MAX_ALTERNATIVES && known.every((item) => thresholds.has(item))));
+        return isBounded ? joined : this.#with({ ...joined, values: [Parameter.unknown(flatten(joined.read().origins))] });
+    }
+
+    #with({ values = this.values, exported = this.exported, readonly = this.readonly }: Partial<Pick<Variable, 'values' | 'exported' | 'readonly'>>): Variable {
+        return exported === this.exported && Equal.equals(readonly, this.readonly) && Equal.equals(values, this.values) ? this : new Variable({ values, exported, readonly });
     }
 }
 
@@ -46,9 +67,15 @@ class Table<A> extends Data.Class<{ readonly listed: HashMap.HashMap<string, A>;
         return new Table({ ...this, listed: HashMap.set(this.listed, name, value) });
     }
 
-    join(that: Table<A>, joined: (self: A, that: A) => A): Table<A> {
-        const names = HashMap.union(this.listed, that.listed);
-        return this === that ? this : new Table({ listed: HashMap.map(names, (_, name) => joined(this.get(name), that.get(name))), unlisted: joined(this.unlisted, that.unlisted) });
+    join(that: Table<A>, merge: (own: A, other: A) => A): Table<A> {
+        const add = (joined: Table<A>['listed'], _: A, name: string) => {
+            const own = this.get(name);
+            const other = that.get(name);
+            return own === other ? joined : HashMap.set(joined, name, merge(own, other));
+        };
+        const listed = this.listed === that.listed ? this.listed : HashMap.reduce(that.listed, HashMap.reduce(this.listed, this.listed, add), add);
+        const unlisted = merge(this.unlisted, that.unlisted);
+        return listed === this.listed && unlisted === this.unlisted ? this : new Table({ listed, unlisted });
     }
 }
 
@@ -56,7 +83,7 @@ class Scope extends Data.Class<{
     readonly dialects: Array.NonEmptyReadonlyArray<Dialect>;
     readonly variables: Table<Variable>;
     readonly functions: Table<readonly Callee[]>;
-    readonly locals: Option.Option<HashMap.HashMap<string, Variable>>;
+    readonly locals: Option.Option<Table<Variable>>;
     readonly positional: Option.Option<readonly Parameter[]>;
     readonly name: string;
     readonly status: Parameter;
@@ -64,9 +91,10 @@ class Scope extends Data.Class<{
 }> {
     static readonly identifier = /^[A-Z_a-z]\w*$/v;
     static readonly assignment = /^[A-Z_a-z]\w*=/v;
+    static readonly failed = Parameter.unknown([Origin.Failure()]);
 
     static start({ dialect, operands = [], pwd = Option.none() }: { readonly dialect: Dialect; readonly operands?: readonly string[]; readonly pwd?: Option.Option<string> }): Scope {
-        const stated = dialect.variables.entries().map(([name, { value, attributes }]) => [name, Variable.of(attributes.isDisjointFrom(lists) ? Parameter.from(value) : Parameter.unknown([], true), attributes.has('export'))] as const);
+        const stated = dialect.variables.entries().map(([name, { value, attributes }]) => [name, Variable.of(attributes.isDisjointFrom(lists) ? Parameter.from(value) : Parameter.unknown([], true), attributes.has('export'), attributes.has('readonly') ? kept : writable)] as const);
         return new Scope({
             dialects: [dialect],
             variables: new Table({ listed: HashMap.fromIterable([...stated, ['PWD', Variable.of(Parameter.from(pwd), true)]]), unlisted: dialect.complete ? Variable.of(Parameter.unset) : unknown }),
@@ -106,8 +134,7 @@ class Scope extends Data.Class<{
     }
 
     get succeeded(): Option.Option<boolean> {
-        const isFailed = HashSet.some(this.status.origins, ({ _tag }) => _tag === 'Failure');
-        return isFailed ? Option.some(false) : Option.map(this.status.text, (code) => code === '0');
+        return this.status === Scope.failed ? Option.some(false) : Option.map(this.status.text, (code) => code === '0');
     }
 
     get texts(): readonly string[] {
@@ -115,29 +142,39 @@ class Scope extends Data.Class<{
     }
 
     split(names: Iterable<string>): readonly Scope[] {
-        return Array.dedupe(names).reduce<readonly Scope[]>(
+        return new Set(names).values().reduce<readonly Scope[]>(
             (scopes, name) => {
                 const { values } = this.variables.get(name);
                 return values.length > 1 && scopes.length * values.length <= MAX_ALTERNATIVES ? Array.cartesianWith(scopes, values, (scope, value) => scope.set(name, value)) : scopes;
             },
-            this.dialects.map((dialect) => this.#with({ dialects: [dialect] })),
+            this.dialects.length === 1 ? [this] : this.dialects.map((dialect) => this.#with({ dialects: [dialect] })),
         );
     }
 
     // --- [WRITING]
 
     #with(change: Partial<Scope>): Scope {
-        return new Scope({ ...this, ...change });
+        return Struct.keys(change).every((key) => change[key] === this[key]) ? this : new Scope({ ...this, ...change });
     }
 
     set(name: string, value: Parameter, exported = this.variables.get(name).exported): Scope {
         const settled = Option.isSome(value.items) ? new Parameter({ ...Parameter.unset, items: value.items, list: value.list }) : value;
         const written = Option.isNone(value.items) && mentions(value.origins, name) ? value.toUnknown({ origins: flatten(value.origins) }) : settled;
-        return this.#with({ variables: this.variables.set(name, Variable.of(written, exported)) });
+        return this.#with({ variables: this.variables.set(name, this.variables.get(name).write(written, exported)) });
+    }
+
+    owns(name: string): boolean {
+        return Option.exists(this.locals, ({ listed }) => HashMap.has(listed, name));
     }
 
     localize(name: string): Scope {
-        return this.#with({ locals: Option.map(this.locals, (locals) => (HashMap.has(locals, name) ? locals : HashMap.set(locals, name, this.variables.get(name)))) });
+        const outer = this.variables.get(name);
+        const inner = this.dialect.isZsh ? outer.mark(writable) : outer;
+        return this.owns(name) ? this : this.#with({ locals: Option.map(this.locals, (locals) => locals.set(name, outer)), variables: outer === inner ? this.variables : this.variables.set(name, inner) });
+    }
+
+    protect(name: string): Scope {
+        return this.#with({ variables: this.variables.set(name, this.variables.get(name).mark(kept)) });
     }
 
     configure(changes: Parameters<Dialect['configure']>[0]): Scope {
@@ -171,13 +208,18 @@ class Scope extends Data.Class<{
 
     // --- [CALLING]
 
-    call(positional: Scope['positional']): Scope {
-        return this.#with({ positional, locals: Option.some(HashMap.empty()) });
+    call(positional: Scope['positional'], owned: readonly string[]): Scope {
+        const locals = new Table({ listed: HashMap.empty<string, Variable>(), unlisted: unknown });
+        return owned.reduce((scope, name) => scope.localize(name), this.#with({ positional, locals: Option.some(locals) }));
     }
 
     return({ positional, locals }: Scope): Scope {
-        const saved = Option.getOrElse(this.locals, () => HashMap.empty<string, Variable>());
-        return this.#with({ positional, locals, variables: HashMap.reduce(saved, this.variables, (variables, outer, name) => variables.set(name, outer)) });
+        const saved = Option.match(this.locals, { onNone: () => [], onSome: ({ listed }) => HashMap.toEntries(listed) });
+        return this.#with({ positional, locals, variables: saved.reduce((variables, [name, outer]) => variables.set(name, outer), this.variables) });
+    }
+
+    restore(names: readonly string[], { variables: before }: Scope): Scope {
+        return this.#with({ variables: names.reduce((variables, name) => variables.set(name, before.get(name)), this.variables) });
     }
 
     enter(started: Scope, positional: Scope['positional'], name: string): Scope {
@@ -197,30 +239,35 @@ class Scope extends Data.Class<{
 
     // --- [JOINING]
 
-    join(that: Scope): Scope {
-        const locals = Option.zipWith(this.locals, that.locals, (own, other) => HashMap.map(HashMap.union(own, other), (_, name) => Option.match(Option.all([HashMap.get(own, name), HashMap.get(other, name)]), { onNone: () => unknown, onSome: ([left, right]) => left.join(right) })));
-        return this === that
-            ? this
-            : this.#with({
-                  dialects: Array.union(this.dialects, that.dialects),
-                  variables: this.variables.join(that.variables, (own, other) => own.join(other)),
-                  functions: this.functions.join(that.functions, (own, other) => (own === other ? own : Array.union(own, other))),
-                  locals,
-                  positional: Equal.equals(this.positional, that.positional) ? this.positional : Option.none(),
-                  status: this.status === that.status ? this.status : Parameter.unknown(),
-              });
+    covers(that: Scope): boolean {
+        return this.join(that) === this;
     }
 
-    widen(next: Scope, thresholds: ReadonlySet<string>): Scope {
-        const isFinite = ({ items }: Parameter) => Option.exists(items, (known) => known.length <= MAX_ALTERNATIVES && known.every((item) => thresholds.has(item)));
-        const listed = HashMap.map(next.variables.listed, (variable, name) => (Array.difference(variable.values, this.variables.get(name).values).every(isFinite) ? variable : Variable.of(Parameter.unknown(flatten(variable.read().origins)), variable.exported)));
-        return next.#with({ variables: new Table({ ...next.variables, listed }), positional: Equal.equals(next.positional, this.positional) ? next.positional : Option.none() });
+    join(that: Scope, merge = (own: Variable, other: Variable): Variable => own.join(other)): Scope {
+        const locals = Option.zipWith(this.locals, that.locals, (own, other) => own.join(other, merge));
+        const ended = [this, that].every(({ succeeded }) => Option.contains(succeeded, false)) ? Scope.failed : undecided;
+        const joined = () => ({
+            dialects: include(this.dialects, that.dialects),
+            variables: this.variables.join(that.variables, merge),
+            functions: this.functions.join(that.functions, include),
+            locals: isSame(this.locals, locals) ? this.locals : locals,
+            positional: Equal.equals(this.positional, that.positional) ? this.positional : Option.none(),
+            status: Equal.equals(this.status, that.status) ? this.status : ended,
+        });
+        return this === that ? this : this.#with(joined());
+    }
+
+    widen(that: Scope, thresholds: ReadonlySet<string>): Scope {
+        return this.join(that, (own, other) => own.widen(other, thresholds));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const unknown = Variable.of(Parameter.unknown(), true);
+const isSame = Option.makeEquivalence(Equivalence.strictEqual<Table<Variable>>());
+const undecided = Parameter.unknown();
+const unknown = Variable.of(undecided, true);
+const include = <Own extends readonly unknown[]>(own: Own, other: Own) => Array.match(Array.differenceWith(Equal.equals)(other, own), { onEmpty: () => own, onNonEmpty: (added): Array.NonEmptyReadonlyArray<Own[number]> => Array.appendAll(own, added) });
 const mentions = (origins: HashSet.HashSet<Origin>, name: string): boolean => HashSet.some(origins, (origin) => origin._tag === 'Variable' && (origin.name === name || mentions(origin.origins, name)));
 const flatten = (origins: HashSet.HashSet<Origin>): HashSet.HashSet<Origin> => HashSet.reduce(origins, HashSet.empty<Origin>(), (flat, origin) => (origin._tag === 'Variable' ? HashSet.union(flat, flatten(origin.origins)) : HashSet.add(flat, origin)));
 const listPositional = ({ positional }: Scope): Parameter => Parameter.collect(Option.getOrElse(positional, () => [Parameter.unknown()]));

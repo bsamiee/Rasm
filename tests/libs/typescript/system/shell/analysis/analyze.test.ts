@@ -46,6 +46,13 @@ const statement = Arbitrary.schema(
         'cd ..',
         'break',
         'continue',
+        'break 2',
+        'continue 2',
+        'x=p h "$x"',
+        `x=m eval 'rec "$x"; y=$x'`,
+        'rec "$?" "$y"',
+        'readonly i',
+        'local y=k',
         'return 1',
         'return',
         'exit 3',
@@ -132,6 +139,15 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         { shell: 'zsh', source: 'for a b in 1 2 3; do rec "$a" "$b"; done; rec "$a" "$b"' },
         { shell: 'bash', source: 'for n in first second; do rec "$n"; break; rec no; done; rec done' },
         { shell: 'bash', source: 'for n in first second; do rec "$n"; continue; rec no; done; rec done' },
+        ...['bash', 'zsh', 'dash'].flatMap((shell) => [
+            { shell, source: 'x=1; for a in 1 2; do for b in 1 2; do break 2; done; x=2; done; rec "$x$a$b"; for a in 1 2; do while :; do continue 5; done; x=3; done; rec "$x$a"; for a in 1 2; do while break 2; do :; done; rec no; done; rec "$a"' },
+            { shell, source: 'f() { rec "$x"; x=3; }; x=9; x=1 f; rec "$x"; unset y; y=2 f; rec "${y-unset}"; x=1 true; x=4 cd dir; rec "$x"; f() { x=5 g; rec "$x"; }; g() { rec "$x"; x=6; }; f' },
+            { shell, source: 'false; for q in 1 2; do rec "$?"; false; done; case a in a) rec "$?"; esac; false; case a in b) ;; esac; rec "$?"; ! true; rec "$?"; f() { return; }; false; f; rec "$?"' },
+            { shell, source: 'readonly r=1; (r=2; rec no); rec "$r"; r=2; rec no' },
+            { shell, source: 'f() { local x=$1 y=~; export X=$1; readonly z=$1; rec "$x" "$X" "$z"; [ "$y" = "~" ] || rec home; }; f "b c"; [ a = b ] || if false; then rec no; else rec "$?"; fi' },
+        ]),
+        { shell: 'dash', source: 'x=9; x=1 eval \'rec "$x"; x=2\'; rec "$x"; x=3 :; rec "$x"; for x in 1 2; do ( break; rec no ); rec "$x"; done; ( shift 9; rec no ) || rec shifted; local x=5; rec no' },
+        { shell: 'bash', source: 'x=9; x=1 eval \'rec "$x"; x=2\'; rec "$x"; local x=3 || rec "$x"; local -a l=(z); rec "${l[0]}"; f() { local x=4; local x; rec "$x"; }; f; readonly r=1; r=2 true; f() { local r=3; rec "$r"; }; f; ((r++)) || rec "$r"' },
         { shell: 'bash', source: 'f() { break; rec in; }; for x in 1 2; do f; ( break; rec sub ); rec "$x"; done; break; rec end' },
         { shell: 'zsh', source: 'f() { break; rec no; }; for x in 1 2; do rec "$x"; f; rec no; done; true; ( continue ) || rec end' },
         { shell: 'bash', source: 'case a in a) rec first ;& b) rec second ;; esac' },
@@ -268,7 +284,12 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         }),
     );
 
-    it.effect.each([{ source: 'for a in {1..40}; do for b in {1..40}; do for c in {1..40}; do cd /w; done; done; done' }, { source: 'x=$(date); y=$(date); while true; do x="$x$y"; y="$y$x"; cd /w; done' }, { source: 'while true; do i=$((i+1)); cd /w; done' }])(
+    it.effect.each([
+        { source: 'for a in {1..40}; do for b in {1..40}; do for c in {1..40}; do cd /w; done; done; done' },
+        { source: 'x=$(date); y=$(date); while true; do x="$x$y"; y="$y$x"; cd /w; done' },
+        { source: 'while true; do i=$((i+1)); cd /w; done' },
+        { source: 'f() { for x; do local y=$x; cd "$y"; done; }; f $(ls) a' },
+    ])(
         'reads $source within 2,048 folder lookups, and within the bound a caller sets',
         Effect.fnUntraced(function* ({ source }) {
             const [lookups, { named }] = yield* Effect.all([Ref.make(0), InstalledDialects]);
@@ -299,7 +320,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         { shell: Schema.Literals(['bash', 'zsh']), source: scripts },
         Effect.fnUntraced(function* ({ shell, source }) {
             const [{ parse }, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
-            const written = `i=0; j=0; n=0; h() { rec h "$1"; x=h$i; return "$i"; }; ${source}`;
+            const written = `i=0; j=0; n=0; h() { rec h "$1" "$x"; x=h$i; return "$i"; }; ${source}`;
             const script = yield* parse(written, { dialect: named[shell], cwd: installedShell.workspace });
             const [invocations, { records }] = yield* Effect.all([script.invocations, installedShell.run(script.argv(), {}, installedShell.workspace)]);
             assert.deepStrictEqual(installedShell.findUnmatched(records, { candidates: invocations, invocations, files: new Map() }), [], written);
