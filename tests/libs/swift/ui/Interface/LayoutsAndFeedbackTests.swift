@@ -49,6 +49,17 @@ struct LayoutsAndFeedbackTests {
 
     // --- [FEEDBACK]
 
+    @Test func aFinishedMarqueeStartsAgainWhenAskedAndRestsWhenThePointerLeaves() {
+        let run = MarqueeLaps.Run(distance: 120, travelTime: .seconds(4), pause: .seconds(1), returns: false)
+        var laps = MarqueeLaps()
+        expectNoDifference(laps.current(run), run)
+        laps.finish(run)
+        laps.ask(false)
+        expectNoDifference(laps.current(run), nil)
+        laps.ask(true)
+        expectNoDifference(laps.current(run), run)
+    }
+
     @Test(
         arguments: [([25, 50], 100, 0.75, [50, 150]), ([60, 80], 100, 1, [86, 200]), ([25, 50], nil, 1, [67, 200]), ([.nan, -5, .infinity, 10], 0, 0, [0, 0, 0, 0]), ([], 100, 0, [])]
             as [([Double], Double?, Double, [CGFloat])]) func segmentsShareTheFilledPixelsOfAMeter(values: [Double], capacity: Double?, fill: Double, boundaries: [CGFloat])

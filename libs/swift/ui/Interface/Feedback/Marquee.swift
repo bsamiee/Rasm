@@ -38,8 +38,8 @@ struct MarqueeRow<Content: View>: View {
     }
 }
 
-private struct MarqueeModifier: ViewModifier {
-    private struct Run: Hashable {
+struct MarqueeLaps: Equatable {
+    struct Run: Hashable {
         let distance: CGFloat
         let travelTime: Duration
         let pause: Duration
@@ -48,6 +48,16 @@ private struct MarqueeModifier: ViewModifier {
         var lap: Duration { (pause + travelTime) * (returns ? 2 : 1) }
     }
 
+    private var finished: Run?
+
+    func current(_ run: Run?) -> Run? { run == finished ? nil : run }
+
+    mutating func finish(_ run: Run) { finished = run }
+
+    mutating func ask(_ isWanted: Bool) { finished = isWanted ? nil : finished }
+}
+
+private struct MarqueeModifier: ViewModifier {
     @Environment(\.theme.marquee) private var marquee
     @Environment(\.theme.spacing) private var spacing
     @Environment(\.continuousClock) private var clock
@@ -61,7 +71,7 @@ private struct MarqueeModifier: ViewModifier {
     @State private var containerWidth: CGFloat = 0
     @State private var contentWidth: CGFloat = 0
     @State private var isHovered = false
-    @State private var finished: Run?
+    @State private var laps = MarqueeLaps()
 
     let trigger: Marquee.Trigger
     let travel: Marquee.Travel
@@ -90,8 +100,8 @@ private struct MarqueeModifier: ViewModifier {
         let mayMove = isEnabled && motionPolicy.permitsMotion && !renderActivity.isPaused && !isVoiceOverEnabled
         let isCutOff = containerWidth > 0 && overflow > pixelLength
         let run =
-            isTriggered && mayMove && isCutOff && marquee.speed > 0 ? Run(distance: distance, travelTime: .seconds(distance / marquee.speed), pause: marquee.pause, returns: travel == .bounce) : nil
-        let current = run == finished ? nil : run
+            isTriggered && mayMove && isCutOff && marquee.speed > 0 ? MarqueeLaps.Run(distance: distance, travelTime: .seconds(distance / marquee.speed), pause: marquee.pause, returns: travel == .bounce) : nil
+        let current = laps.current(run)
         let fade = min(marquee.maximumFadeFraction, (marquee.fadeWidth ?? spacing.md) / max(containerWidth, 1))
 
         content.lineLimit(1).truncationMode(.tail).opacity(current == nil ? 1 : 0).frame(minWidth: 0, maxWidth: .infinity, alignment: alignment).overlay(alignment: .leading) {
@@ -108,11 +118,11 @@ private struct MarqueeModifier: ViewModifier {
             }
         }.background { content.lineLimit(1).fixedSize().hidden().onGeometryChange(for: CGFloat.self, of: \.size.width) { contentWidth = $0 } }.onGeometryChange(for: CGFloat.self, of: \.size.width) {
             containerWidth = $0
-        }.onRestFilteredHover(suppress: !isEnabled) { isHovered = $0 != .ended }.onChange(of: isHovered || trigger == .active(true)) { finished = nil }.task(id: current) {
+        }.onRestFilteredHover(suppress: !isEnabled) { isHovered = $0 != .ended }.onChange(of: isHovered || trigger == .active(true)) { _, isWanted in laps.ask(isWanted) }.task(id: current) {
             switch (current, marquee.repeats) {
             case (let run?, let repeats?):
                 switch await Result(catching: { () async throws(any Error) in try await clock.sleep(for: run.lap * repeats) }) {
-                case .success: finished = run
+                case .success: laps.finish(run)
                 case .failure: ()
                 }
             case (nil, _), (_, nil): ()
