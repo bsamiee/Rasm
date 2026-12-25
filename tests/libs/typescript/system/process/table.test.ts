@@ -87,7 +87,7 @@ describe(ProcessTable, () => {
         'counts a process that ends between the opening and the read of its record as nothing, and fails on a record it cannot read',
         Effect.fnUntraced(function* () {
             const reading = (cause: NodeJS.ErrnoException) =>
-                Effect.flatMap(answering({}, { access: () => Effect.void, readFile: (path) => (path === BOOT_ID ? Effect.succeed(new TextEncoder().encode('boot\n')) : failing('Unknown', cause)) }), ({ layer }) => ProcessTable.use(({ cpuTime }) => cpuTime([row(1)])).pipe(Effect.provide(layer)));
+                Effect.flatMap(answering({}, { access: () => Effect.void, readFile: (path) => (path === BOOT_ID || path === '/proc/self/stat' ? Effect.succeed(new TextEncoder().encode('boot\n')) : failing('Unknown', cause)) }), ({ layer }) => ProcessTable.use(({ cpuTime }) => cpuTime([row(1)])).pipe(Effect.provide(layer)));
             assert.deepStrictEqual(yield* reading(Object.assign(new Error('read'), { code: 'ESRCH' })), Duration.zero);
             assert.strictEqual((yield* Effect.flip(reading(Object.assign(new Error('read'), { code: 'EMFILE' }))))._tag, 'PlatformError');
         }),
@@ -132,6 +132,15 @@ describe(ProcessTable, () => {
                 yield* signal(before, 'SIGTERM');
                 assert.deepStrictEqual(yield* Effect.timeout(child.exitStatus, '5 seconds'), { _tag: 'Signaled', signal: 'SIGTERM' });
             }).pipe(Effect.provide(Layer.provideMerge(table, nodeServices)));
+        }),
+    );
+
+    it.effect(
+        'asks ps where a program may read every record but its own, as in Claude Code, so that it finds itself too',
+        Effect.fnUntraced(function* () {
+            const { layer } = yield* answering({ ps: ps(process.pid) }, { access: () => Effect.void, readFile: (path) => (path.startsWith('/proc/self/') ? failing('Unknown') : Effect.succeed(new TextEncoder().encode('boot\n'))) });
+            const listed = yield* ProcessTable.use(({ processes }) => processes).pipe(Effect.provide(layer));
+            assert.deepStrictEqual(listed.map(Struct.get('pid')), [process.pid]);
         }),
     );
 

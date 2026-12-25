@@ -59,9 +59,9 @@ class ProcessTable extends Context.Service<
         ),
     });
 
-    static readonly layer = FileSystem.FileSystem.use((fs) => fs.exists(BOOT_ID)).pipe(
-        Effect.orElseSucceed(() => false),
-        Effect.map((isLinux) => ProcessTable.driver(isLinux ? readProc : runCommands).layer),
+    static readonly layer = FileSystem.FileSystem.use((fs) => Effect.all([fs.readFileString(BOOT_ID), fs.readFileString(`${PROC}/self/stat`)])).pipe(
+        Effect.isSuccess,
+        Effect.map((readsItself) => ProcessTable.driver(readsItself ? readProc : runCommands).layer),
         Layer.unwrap,
     );
 }
