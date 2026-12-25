@@ -12,7 +12,7 @@ import { describe, expect, vi } from 'vitest';
 const test = Workspace.it
     .extend('printed', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend(
-        'cleaned',
+        'runClean',
         ({ workspace, printed }) =>
             async ({ targets = {}, files = {}, options = () => ({}) }: { readonly targets?: object | undefined; readonly files?: Readonly<Record<string, string>> | undefined; readonly options?: ((recorded: (file: string, ...words: readonly string[]) => readonly [string, ...string[]]) => object) | undefined }) => {
                 workspace
@@ -74,8 +74,8 @@ describe('clean executor', () => {
             kept: ['lib/a.out', 'lib/packed/lib.out'],
             printed: ['would remove: lib/a.out', 'would remove: lib/packed'],
         },
-    ])('keeps $kept after cleaning $case, naming what it did', async ({ kept, printed, ...row }, { cleaned }) => {
-        await expect(cleaned(row)).resolves.toStrictEqual({ failure: undefined, kept, printed });
+    ])('keeps $kept after cleaning $case, naming what it did', async ({ kept, printed, ...row }, { runClean }) => {
+        await expect(runClean(row)).resolves.toStrictEqual({ failure: undefined, kept, printed });
     });
 
     test.for([
@@ -83,16 +83,16 @@ describe('clean executor', () => {
         { output: '{projectRoot}/..cache/out', files: { 'lib/..cache/out/lib.out': '' }, present: ['lib'] },
         { output: '{projectRoot}/packed/lib.out', files: { 'lib/packed/lib.out': '', 'lib/packed/notes.txt': '' }, present: ['lib', 'lib/packed'] },
         { output: '{workspaceRoot}/.artifacts/lib/lib.out', files: { '.artifacts/lib/lib.out': '' }, present: ['lib', '.artifacts/lib'] },
-    ])('leaves $present of the folders holding $output', async ({ output, files, present }, { workspace, cleaned }) => {
-        await cleaned({ targets: { emit: { executor: 'nx:noop', outputs: [output] } }, files });
+    ])('leaves $present of the folders holding $output', async ({ output, files, present }, { workspace, runClean }) => {
+        await runClean({ targets: { emit: { executor: 'nx:noop', outputs: [output] } }, files });
 
         expect(['lib', 'lib/packed', 'lib/packed/deep', 'lib/..cache', '.artifacts/lib'].filter((folder) => existsSync(join(workspace.root, folder)))).toStrictEqual(present);
     });
 
-    test('runs its commands in their folders with the words of the run appended, then removes outputs', async ({ workspace, cleaned }) => {
+    test('runs its commands in their folders with the words of the run appended, then removes outputs', async ({ workspace, runClean }) => {
         workspace.write({ 'other/kept.txt': '' });
 
-        const { failure, kept } = await cleaned({
+        const { failure, kept } = await runClean({
             targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed'] } },
             files: { 'lib/packed/lib.out': '' },
             options: (recorded) => ({
@@ -107,8 +107,8 @@ describe('clean executor', () => {
         expect([failure, kept, readFileSync(join(workspace.root, 'lib/first.out'), 'utf-8'), readFileSync(join(workspace.root, 'other/second.out'), 'utf-8')]).toStrictEqual([undefined, ['lib/first.out', 'other/kept.txt', 'other/second.out'], 'swept,--verbose', 'scoped,--verbose']);
     });
 
-    test('removes nothing and runs no later command where a command fails', async ({ cleaned }) => {
-        const { failure, kept } = await cleaned({ targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed'] } }, files: { 'lib/packed/lib.out': '' }, options: (recorded) => ({ commands: [[execPath, '--eval', 'process.exit(3)'], recorded('after.out')] }) });
+    test('removes nothing and runs no later command where a command fails', async ({ runClean }) => {
+        const { failure, kept } = await runClean({ targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed'] } }, files: { 'lib/packed/lib.out': '' }, options: (recorded) => ({ commands: [[execPath, '--eval', 'process.exit(3)'], recorded('after.out')] }) });
 
         expect(failure).toSatisfy(matchError(/ exited 3$/v));
         expect(kept).toStrictEqual(['lib/packed/lib.out']);
@@ -117,15 +117,15 @@ describe('clean executor', () => {
     test.for([
         { cache: false, kept: [] },
         { cache: true, kept: ['pruned.out'] },
-    ])('runs cache commands only where cache is $cache', async ({ cache, kept }, { cleaned }) => {
-        await expect(cleaned({ options: (recorded) => ({ cache, cacheCommands: [recorded('pruned.out')] }) })).resolves.toStrictEqual({ failure: undefined, kept, printed: [] });
+    ])('runs cache commands only where cache is $cache', async ({ cache, kept }, { runClean }) => {
+        await expect(runClean({ options: (recorded) => ({ cache, cacheCommands: [recorded('pruned.out')] }) })).resolves.toStrictEqual({ failure: undefined, kept, printed: [] });
     });
 
-    test('removes every output it can and fails naming each it could not remove', async ({ workspace, cleaned }) => {
+    test('removes every output it can and fails naming each it could not remove', async ({ workspace, runClean }) => {
         const sealed = join(workspace.write({ 'lib/sealed/lib.out': '' }).root, 'lib/sealed');
         chmodSync(sealed, 0o500);
 
-        const { failure, kept } = await cleaned({ targets: { seal: { executor: 'nx:noop', outputs: ['{projectRoot}/sealed/lib.out'] }, pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed'] } }, files: { 'lib/packed/lib.out': '' } });
+        const { failure, kept } = await runClean({ targets: { seal: { executor: 'nx:noop', outputs: ['{projectRoot}/sealed/lib.out'] }, pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed'] } }, files: { 'lib/packed/lib.out': '' } });
         chmodSync(sealed, 0o755);
 
         expect(failure).toSatisfy(matchError(/lib\/sealed\/lib\.out/v));

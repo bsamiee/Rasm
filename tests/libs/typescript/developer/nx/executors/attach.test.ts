@@ -16,7 +16,7 @@ const holding = (...pages: readonly (readonly { readonly name: string; readonly 
 const test = Workspace.it
     .extend('printed', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('graph', { scope: 'file' }, ({ fileWorkspace }) => fileWorkspace.write(packed).graph({}))
-    .extend('attached', ({ workspace, graph, printed }) => async ({ files = packed, tags = ['marker@1.2.4'], lookup = holding([]), options = {} }: { readonly files?: Readonly<Record<string, string>>; readonly tags?: readonly string[]; readonly lookup?: string; readonly options?: object }) => {
+    .extend('runAttach', ({ workspace, graph, printed }) => async ({ files = packed, tags = ['marker@1.2.4'], lookup = holding([]), options = {} }: { readonly files?: Readonly<Record<string, string>>; readonly tags?: readonly string[]; readonly lookup?: string; readonly options?: object }) => {
         const sent = join(workspace.root, 'sent.txt');
         workspace
             .commands({ gh: `[ "$1 $2" = 'api graphql' ] && { ${lookup}; exit; }; printf '%s\\n' "$@" > '${sent}'` })
@@ -42,8 +42,8 @@ describe('attach executor', () => {
         { case: 'matches a file by its exact name on a later release page', stated: { lookup: holding([{ name: `old-${matching.name}`, digest: null }], [matching]) }, sent: [], printed: ['skipped marker-mac.yak on marker@1.2.4: digest matches'] },
         { case: 'creates the release from the packed files where the tag has none', stated: { lookup: answered(null) }, sent: ['release', 'create', 'marker@1.2.4', '--verify-tag', 'marker/marker-mac.yak'], printed: [] },
         { case: 'uploads nothing where HEAD holds no tag of the project', stated: { tags: ['other@2.0.0'] }, sent: [], printed: ['skipped marker: no tag at HEAD'] },
-    ])('$case', async ({ stated, sent, printed }, { attached }) => {
-        await expect(attached(stated)).resolves.toStrictEqual({ failure: undefined, sent, printed });
+    ])('$case', async ({ stated, sent, printed }, { runAttach }) => {
+        await expect(runAttach(stated)).resolves.toStrictEqual({ failure: undefined, sent, printed });
     });
 
     test.for([
@@ -51,15 +51,15 @@ describe('attach executor', () => {
         { case: 'the release holds the file without a digest', stated: { lookup: holding([{ ...matching, digest: null }]) }, reason: /at \["marker-mac\.yak"\]$/v },
         { case: 'gh cannot read the release', stated: { lookup: "echo 'HTTP 401: Bad credentials' >&2; exit 1" }, reason: / exited 1: HTTP 401: Bad credentials$/v },
         { case: 'the pack it depends on wrote no file', stated: { files: manifest }, reason: /marker:pack/v },
-    ])('fails without sending a file where $case', async ({ stated, reason }, { attached }) => {
-        const { failure, sent, printed } = await attached(stated);
+    ])('fails without sending a file where $case', async ({ stated, reason }, { runAttach }) => {
+        const { failure, sent, printed } = await runAttach(stated);
 
         expect(failure).toSatisfy(matchError(reason));
         expect({ sent, printed }).toStrictEqual({ sent: [], printed: [] });
     });
 
-    test('previews the upload and the release it would create without a tag, forwarding every word but dry-run', async ({ attached }) => {
-        const { failure, sent, printed } = await attached({ tags: [], options: { dryRun: true, __unparsed__: ['--dry-run=true', '--repo', 'owner/marker'] } });
+    test('previews the upload and the release it would create without a tag, forwarding every word but dry-run', async ({ runAttach }) => {
+        const { failure, sent, printed } = await runAttach({ tags: [], options: { dryRun: true, __unparsed__: ['--dry-run=true', '--repo', 'owner/marker'] } });
 
         expect([failure, sent]).toStrictEqual([undefined, []]);
         expect(printed).toStrictEqual([expect.stringMatching(/ gh release upload .+ marker\/marker-mac\.yak --repo owner\/marker\n.+ gh release create .+ --verify-tag marker\/marker-mac\.yak --repo owner\/marker$/v)]);

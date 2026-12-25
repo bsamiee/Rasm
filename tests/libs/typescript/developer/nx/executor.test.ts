@@ -7,7 +7,7 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const test = Workspace.it.extend('decoded', ({ workspace }) => async (raw: object) => {
+const test = Workspace.it.extend('decode', ({ workspace }) => async (raw: object) => {
     const seen = MutableRef.make(Option.none<{ readonly dryRun: boolean; readonly __unparsed__: readonly string[]; readonly outputMode?: string; readonly strictMode?: boolean }>());
     const read = executor(Schema.Struct({ dryRun: executor.dryRun, outputMode: Schema.optionalKey(Schema.String), strictMode: Schema.optionalKey(Schema.Boolean) }), function* (options) {
         yield* Effect.sync(() => MutableRef.set(seen, Option.some(options)));
@@ -24,10 +24,10 @@ describe('executor', () => {
         { case: 'a flag, its negation, and a camel-cased name', words: ['--dry-run', '--no-strict-mode', '--strictMode'], forwarded: [] },
         { case: 'a value beside or within its option', words: ['--output-mode', 'json', '--output-mode=text', '--strict-mode=true'], forwarded: [] },
         { case: 'words of the tool among its own options', words: ['--fix', '--strict-mode', 'src/a.ts', '--reporter', 'json', '--output-mode-extra=plain'], forwarded: ['--fix', 'src/a.ts', '--reporter', 'json', '--output-mode-extra=plain'] },
-    ])('forwards only $forwarded given $case and preserves decoded Nx options', async ({ words, forwarded }, { decoded }) => {
+    ])('forwards only $forwarded given $case and preserves decoded Nx options', async ({ words, forwarded }, { decode }) => {
         const options = { dryRun: true, outputMode: 'xml', strictMode: false };
 
-        await expect(decoded({ ...options, __unparsed__: words })).resolves.toStrictEqual({ ...options, __unparsed__: forwarded });
+        await expect(decode({ ...options, __unparsed__: words })).resolves.toStrictEqual({ ...options, __unparsed__: forwarded });
     });
 
     test.for([
@@ -35,10 +35,10 @@ describe('executor', () => {
         { variable: 'true', stated: { dryRun: false }, dryRun: false },
         { variable: 'false', stated: { dryRun: true }, dryRun: true },
         { variable: undefined, stated: {}, dryRun: false },
-    ])('previews ($dryRun) where NX_DRY_RUN is $variable and options state $stated', async ({ variable, stated, dryRun }, { decoded }) => {
+    ])('previews ($dryRun) where NX_DRY_RUN is $variable and options state $stated', async ({ variable, stated, dryRun }, { decode }) => {
         vi.stubEnv('NX_DRY_RUN', variable);
 
-        await expect(decoded(stated)).resolves.toHaveProperty('dryRun', dryRun);
+        await expect(decode(stated)).resolves.toHaveProperty('dryRun', dryRun);
     });
 });
 

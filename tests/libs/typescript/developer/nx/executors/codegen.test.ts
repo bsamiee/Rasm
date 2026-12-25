@@ -18,7 +18,7 @@ jq -Rn '[inputs | { outputs: { out: . } }]' < nix.outputs`;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const test = Workspace.it.extend('generated', ({ workspace }) => async (modules: Readonly<Record<string, { readonly module: string; readonly outputs: readonly string[]; readonly after?: string }>>, files: Readonly<Record<string, string>> = {}) => {
+const test = Workspace.it.extend('runCodegen', ({ workspace }) => async (modules: Readonly<Record<string, { readonly module: string; readonly outputs: readonly string[]; readonly after?: string }>>, files: Readonly<Record<string, string>> = {}) => {
     const sources = Record.map(
         Record.mapKeys(modules, (name) => `libs/${name}/codegen.ts`),
         ({ module }) => module,
@@ -35,14 +35,14 @@ const test = Workspace.it.extend('generated', ({ workspace }) => async (modules:
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test('publishes text, bytes, a folder in place of its earlier files, and what a generator staged', async ({ workspace, generated }) => {
+test('publishes text, bytes, a folder in place of its earlier files, and what a generator staged', async ({ workspace, runCodegen }) => {
     const module = `import { Effect, FileSystem } from 'effect';
 const read = ({ names }) => FileSystem.FileSystem.use((fs) => Effect.map(fs.readFileString(names), (text) => Object.fromEntries(text.trim().split(' ').map((name) => ['tables/' + name + '.txt', name]))));
 const stage = (_, folder) => FileSystem.FileSystem.use((fs) => Effect.andThen(fs.makeDirectory(folder + '/staged'), fs.writeFileString(folder + '/staged/tool.txt', 'tool')));
 export default { 'note.txt': { make: () => Effect.succeed('note') }, 'mask.bin': { make: () => Effect.succeed(new Uint8Array([0, 255, 10])) }, languages: { sources: { names: { file: 'names.txt' } }, make: read }, staged: { make: stage } };
 `;
 
-    const results = await generated({ lib: { module, outputs: ['note.txt', 'mask.bin', 'languages', 'staged'] } }, { 'libs/lib/names.txt': 'fa de\n', 'libs/lib/languages/tables/retired.txt': 'retired' });
+    const results = await runCodegen({ lib: { module, outputs: ['note.txt', 'mask.bin', 'languages', 'staged'] } }, { 'libs/lib/names.txt': 'fa de\n', 'libs/lib/languages/tables/retired.txt': 'retired' });
 
     const at = (path: string) => join(workspace.root, 'libs/lib', path);
 
@@ -57,8 +57,8 @@ test.for([
     { fault: 'fails', second: "Effect.fail(new Cause.UnknownError(undefined, 'no layout of second'))", message: 'no layout of second' },
     { fault: 'stages no file', second: 'Effect.void', message: 'second.txt' },
     { fault: 'does not load', second: 'missing(', message: 'Unexpected' },
-])('leaves every output of a task as it was once a generator $fault, and publishes the task beside it', async ({ second, message }, { workspace, generated }) => {
-    const results = await generated(
+])('leaves every output of a task as it was once a generator $fault, and publishes the task beside it', async ({ second, message }, { workspace, runCodegen }) => {
+    const results = await runCodegen(
         {
             broken: { module: `import { Cause, Effect } from 'effect';\nexport default { 'first.txt': { make: () => Effect.succeed('new') }, 'second.txt': { make: () => ${second} } };\n`, outputs: ['first.txt', 'second.txt'] },
             whole: { module: "import { Effect } from 'effect';\nexport default { 'first.txt': { make: () => Effect.succeed('new') } };\n", outputs: ['first.txt'] },
@@ -73,10 +73,10 @@ test.for([
     expect(existsSync(join(workspace.root, 'libs/broken/second.txt'))).toBe(false);
 });
 
-test('builds the flake packages of a batch in one evaluation', async ({ workspace, generated }) => {
+test('builds the flake packages of a batch in one evaluation', async ({ workspace, runCodegen }) => {
     workspace.commands({ nix: NIX });
 
-    const results = await generated(
+    const results = await runCodegen(
         {
             ada: { module: "export default { dist: { source: { package: 'tables', inputs: ['flake'] } } };\n", outputs: ['dist'] },
             bo: { module: "export default { dist: { source: { package: 'glyphs', inputs: ['flake'], system: 'x86_64-linux' } }, copy: { source: { package: 'tables', inputs: ['flake'] } } };\n", outputs: ['dist', 'copy'] },
@@ -89,10 +89,10 @@ test('builds the flake packages of a batch in one evaluation', async ({ workspac
     expect(readFileSync(join(workspace.root, 'nix.log'), 'utf-8').trim().split('\n')).toHaveLength(1);
 });
 
-test('fails the tasks of a broken package alone, with the message of its build', async ({ workspace, generated }) => {
+test('fails the tasks of a broken package alone, with the message of its build', async ({ workspace, runCodegen }) => {
     workspace.commands({ nix: NIX });
 
-    const results = await generated({ ada: { module: "export default { dist: { source: { package: 'tables', inputs: ['flake'] } } };\n", outputs: ['dist'] }, bo: { module: "export default { dist: { source: { package: 'broken', inputs: ['flake'] } } };\n", outputs: ['dist'] } }, { 'store/tables/dist/a.txt': 'tables' });
+    const results = await runCodegen({ ada: { module: "export default { dist: { source: { package: 'tables', inputs: ['flake'] } } };\n", outputs: ['dist'] }, bo: { module: "export default { dist: { source: { package: 'broken', inputs: ['flake'] } } };\n", outputs: ['dist'] } }, { 'store/tables/dist/a.txt': 'tables' });
 
     const reported: unknown = expect.stringContaining('recipe of broken failed');
 
@@ -100,8 +100,8 @@ test('fails the tasks of a broken package alone, with the message of its build',
     expect(readFileSync(join(workspace.root, 'libs/ada/dist/a.txt'), 'utf-8')).toBe('tables');
 });
 
-test.for(['libs/lib/node_modules', 'node_modules'])('runs tools on a private copy of their tree, with the packages of %s beside it', async (packages, { workspace, generated }) => {
-    const results = await generated(
+test.for(['libs/lib/node_modules', 'node_modules'])('runs tools on a private copy of their tree, with the packages of %s beside it', async (packages, { workspace, runCodegen }) => {
+    const results = await runCodegen(
         { lib: { module: "export default { dist: { source: { file: 'tree' }, commands: [['node', 'build.mjs', 'a'], ['node', 'build.mjs', 'b']] } };\n", outputs: ['dist'] } },
         {
             [`${packages}/dep/package.json`]: '{ "name": "dep", "type": "module", "exports": "./index.js" }',
@@ -118,8 +118,8 @@ test.for(['libs/lib/node_modules', 'node_modules'])('runs tools on a private cop
 test.for([
     { made: { project: 'maker', target: 'codegen' }, written: ['made.txt'] },
     { made: { project: 'maker', target: 'codegen', output: 'made.txt' }, written: ['made.txt', 'notes.txt'] },
-])('reads $made of $written in the same batch once it is published', async ({ made, written }, { workspace, generated }) => {
-    await generated(
+])('reads $made of $written in the same batch once it is published', async ({ made, written }, { workspace, runCodegen }) => {
+    await runCodegen(
         {
             reader: { module: `import { Effect, FileSystem } from 'effect';\nexport default { 'copy.txt': { sources: { made: ${Formatter.formatJson(made)} }, make: ({ made }) => FileSystem.FileSystem.use((fs) => fs.readFileString(made)) } };\n`, outputs: ['copy.txt'], after: 'maker' },
             maker: { module: `import { Effect } from 'effect';\nexport default { 'made.txt': { make: () => Effect.delay(Effect.succeed('new'), '100 millis') }, ...(${written.length > 1} && { 'notes.txt': { make: () => Effect.succeed('notes') } }) };\n`, outputs: written },
@@ -130,14 +130,14 @@ test.for([
     expect(readFileSync(join(workspace.root, 'libs/reader/copy.txt'), 'utf-8')).toBe('new');
 });
 
-test('makes no more outputs at once than the run has slots, over every task of a batch', async ({ workspace, generated }) => {
+test('makes no more outputs at once than the run has slots, over every task of a batch', async ({ workspace, runCodegen }) => {
     const log = join(workspace.root, 'made.log');
     const command = ['sh', '-c', `echo + >> '${log}'; sleep 1; echo made > made; echo - >> '${log}'`];
     const outputs = ['a/made', 'b/made'];
     const module = `export default Object.fromEntries(${Formatter.formatJson(outputs)}.map((output) => [output, { source: { file: 'tree' }, commands: [${Formatter.formatJson(['mkdir', '-p', 'a', 'b'])}, ${Formatter.formatJson(command)}, ['cp', 'made', output]] }]));\n`;
     vi.stubEnv('NX_PARALLEL', '2');
 
-    const results = await generated({ one: { module, outputs }, two: { module, outputs } }, { 'libs/one/tree/kept': '', 'libs/two/tree/kept': '' });
+    const results = await runCodegen({ one: { module, outputs }, two: { module, outputs } }, { 'libs/one/tree/kept': '', 'libs/two/tree/kept': '' });
     const running = Array.scan(readFileSync(log, 'utf-8').trim().split('\n'), 0, (held, mark) => held + (mark === '+' ? 1 : -1));
 
     expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'one:codegen': true, 'two:codegen': true });

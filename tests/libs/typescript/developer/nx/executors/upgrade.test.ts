@@ -9,7 +9,7 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const test = Workspace.it.extend('upgraded', ({ workspace }) => async (stated: (recorded: (file: string, ...words: readonly string[]) => readonly [string, ...string[]]) => object) => {
+const test = Workspace.it.extend('runUpgrade', ({ workspace }) => async (stated: (recorded: (file: string, ...words: readonly string[]) => readonly [string, ...string[]]) => object) => {
     const graph = await workspace.write({ 'package.json': '{ "name": "repo", "nx": {} }', 'sub/kept.txt': '', 'record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], `${process.env.SCOPE ?? 'unset'}|${process.argv.slice(3).join(',')}`);\n" }).graph({});
     const options = stated((file, ...words) => [execPath, join(workspace.root, 'record.mjs'), file, ...words]);
     return upgrade(options, workspace.context({ graph, project: 'repo', target: 'upgrade' }))
@@ -20,25 +20,25 @@ const test = Workspace.it.extend('upgraded', ({ workspace }) => async (stated: (
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('upgrade executor', () => {
-    test('uses each command’s own folder and variables and forwards no argument', async ({ workspace, upgraded }) => {
-        const failure = await upgraded((recorded) => ({ commands: [{ apply: recorded('moved.txt'), cwd: 'sub', env: { SCOPE: '{root}/{projectName}-%p' } }, { apply: recorded('locked.txt', 'lock') }], __unparsed__: ['--flag'] }));
+    test('uses each command’s own folder and variables and forwards no argument', async ({ workspace, runUpgrade }) => {
+        const failure = await runUpgrade((recorded) => ({ commands: [{ apply: recorded('moved.txt'), cwd: 'sub', env: { SCOPE: '{root}/{projectName}-%p' } }, { apply: recorded('locked.txt', 'lock') }], __unparsed__: ['--flag'] }));
 
         expect([failure, readFileSync(join(workspace.root, 'sub/moved.txt'), 'utf-8'), readFileSync(join(workspace.root, 'locked.txt'), 'utf-8')]).toStrictEqual([undefined, '{root}/{projectName}-%p|', 'unset|lock']);
     });
 
-    test('runs only previews in a dry run, naming the command that has none', async ({ workspace, upgraded }) => {
+    test('runs only previews in a dry run, naming the command that has none', async ({ workspace, runUpgrade }) => {
         const printed = vi.spyOn(console, 'log').mockReturnValue(undefined);
-        const failure = await upgraded((recorded) => ({ dryRun: true, commands: [{ apply: recorded('unpreviewed.txt') }, { apply: recorded('applied.txt'), preview: recorded('previewed.txt') }] }));
+        const failure = await runUpgrade((recorded) => ({ dryRun: true, commands: [{ apply: recorded('unpreviewed.txt') }, { apply: recorded('applied.txt'), preview: recorded('previewed.txt') }] }));
 
         expect([failure, ...['unpreviewed.txt', 'applied.txt', 'previewed.txt'].filter((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, 'previewed.txt']);
         expect(printed.mock.calls).toStrictEqual([[`would run: ${CommandLine.display([execPath, join(workspace.root, 'record.mjs'), 'unpreviewed.txt'])}`]]);
     });
 
-    test('names a step in a dry run whose executor states no preview, without running it', async ({ workspace, upgraded }) => {
+    test('names a step in a dry run whose executor states no preview, without running it', async ({ workspace, runUpgrade }) => {
         const logged = vi.spyOn(console, 'log').mockReturnValue(undefined);
         workspace.install(import.meta.resolve('@rasm/nx/package.json'));
 
-        const failure = await upgraded((recorded) => ({ dryRun: true, commands: [{ executor: '@rasm/nx:run', options: { commands: [recorded('stepped.txt')] } }] }));
+        const failure = await runUpgrade((recorded) => ({ dryRun: true, commands: [{ executor: '@rasm/nx:run', options: { commands: [recorded('stepped.txt')] } }] }));
 
         expect([failure, existsSync(join(workspace.root, 'stepped.txt')), logged.mock.calls]).toStrictEqual([undefined, false, [['would run: @rasm/nx:run']]]);
     });
@@ -46,7 +46,7 @@ describe('upgrade executor', () => {
     test.for([
         { success: true, failed: false },
         { success: false, failed: true },
-    ])('runs an executor step with the defaults of its schema and fails ($failed) with its outcome', async ({ success, failed }, { workspace, upgraded }) => {
+    ])('runs an executor step with the defaults of its schema and fails ($failed) with its outcome', async ({ success, failed }, { workspace, runUpgrade }) => {
         workspace.write({
             'node_modules/stamper/package.json': '{ "name": "stamper", "version": "1.0.0", "executors": "./executors.json" }',
             'node_modules/stamper/executors.json': '{ "executors": { "stamp": { "implementation": "./stamp.cjs", "schema": "./schema.json" } } }',
@@ -54,13 +54,13 @@ describe('upgrade executor', () => {
             'node_modules/stamper/stamp.cjs': "const { writeFileSync } = require('node:fs');\nconst { join } = require('node:path');\n\nmodule.exports = async ({ success, label }, { root, projectName }) => {\n    writeFileSync(join(root, 'stamp.txt'), [projectName, label].join(' '));\n    return { success };\n};\n",
         });
 
-        const failure = await upgraded(() => ({ commands: [{ executor: 'stamper:stamp', options: { success } }] }));
+        const failure = await runUpgrade(() => ({ commands: [{ executor: 'stamper:stamp', options: { success } }] }));
 
         expect([matchError(/stamper:stamp failed for repo/v)(failure), readFileSync(join(workspace.root, 'stamp.txt'), 'utf-8')]).toStrictEqual([failed, 'repo draft']);
     });
 
-    test('runs no later command where a command fails', async ({ workspace, upgraded }) => {
-        const failure = await upgraded((recorded) => ({ commands: [{ apply: [execPath, '--eval', 'process.exit(3)'] }, { apply: recorded('moved.txt') }] }));
+    test('runs no later command where a command fails', async ({ workspace, runUpgrade }) => {
+        const failure = await runUpgrade((recorded) => ({ commands: [{ apply: [execPath, '--eval', 'process.exit(3)'] }, { apply: recorded('moved.txt') }] }));
 
         expect(failure).toSatisfy(matchError(/ exited 3$/v));
         expect(existsSync(join(workspace.root, 'moved.txt'))).toBe(false);
