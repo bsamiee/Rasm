@@ -14,7 +14,7 @@ const store = Effect.fnUntraced(function* (url: string, image: Blob) {
 }, Effect.scoped);
 
 const photograph = Effect.fnUntraced(function* (tabId: number, windowId: number) {
-    const image = yield* ExtensionError.call('tab capture', () => browser.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 80 }), { _tag: 'Unreadable' });
+    const image = yield* Effect.uninterruptible(ExtensionError.call('tab capture', () => browser.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 80 }), { _tag: 'Unreadable' }));
     const [tab, { state }] = yield* ExtensionError.call('captured tab', () => Promise.all([browser.tabs.get(tabId), browser.windows.get(windowId)]));
     yield* tab.active && tab.windowId === windowId && tab.status === 'complete' && state !== 'minimized' && tab.url !== undefined ? store(tab.url, new Blob([Uint8Array.fromBase64(image.slice(image.indexOf(',') + 1))], { type: 'image/jpeg' })) : Effect.void;
 });

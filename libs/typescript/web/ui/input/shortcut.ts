@@ -1,7 +1,7 @@
 import { translate } from '@rasm/intl/translate';
 import { ReservedKeys } from '@rasm/web-interaction/keyboard/reserved';
 import { areHotkeysEqual, checkHotkey, detectPlatform, findHotkeyConflicts, formatForDisplay, getKeyStateTracker, type Hotkey, HotkeyRecorder, type HotkeyRecorderValidationContext } from '@tanstack/hotkeys';
-import { Array, Effect, Formatter, Option, Predicate, Queue, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Formatter, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { Command, Subscription, UiSchema, View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { X } from 'lucide';
@@ -93,38 +93,28 @@ const isModifier = Schema.is(Modifier);
 
 const isBare = (context: HotkeyRecorderValidationContext) => context.kind === 'chord' && !(context.parsedChord.ctrl || context.parsedChord.alt || context.parsedChord.meta || functionKey.test(context.parsedChord.key ?? ''));
 
-const record = ({ maxSteps = 1, requiresModifier = true, reserved = [], platform = detectPlatform(), registrationId }: Schema.Struct.Type<typeof Options> & { readonly registrationId?: string | undefined }) =>
-    Stream.callback<typeof Message.Type>((queue) =>
-        Effect.gen(function* () {
-            const offer = (message: typeof Message.Type) => {
-                Queue.offerUnsafe(queue, message);
-            };
-            const validate = (keys: Hotkey, context: HotkeyRecorderValidationContext) => {
-                const isRejected = reserved.some((other) => areHotkeysEqual(other, keys, platform));
-                return (requiresModifier && isBare(context) ? 'unmodified' : undefined) ?? (isRejected ? 'rejected' : true);
-            };
-            const report = (keys: Hotkey, context: HotkeyRecorderValidationContext) => {
-                const conflicts = findHotkeyConflicts(keys, { platform, scope: 'all', excludeIds: Array.fromNullishOr(registrationId), events: context.kind === 'chord' ? [context.event] : context.events });
-                offer(Message.Recorded({ keys, conflictingActions: Array.dedupe(conflicts.flatMap(({ registration }) => Array.fromNullishOr(registration.options.meta?.name))), isBrowserShortcut: ReservedKeys.has(keys, { platform }) }));
-            };
-            const recorder = yield* Effect.acquireRelease(
-                Effect.sync(
-                    () =>
-                        new HotkeyRecorder({ maxSteps, platform, ignoreInputs: false, validate, onRecord: report, onReject: ({ message }) => offer(Message.Rejected({ rejection: isRefusal(message) ? message : 'unreadable' })), onCancel: () => offer(Message.StoppedRecording()), onClear: () => offer(Message.Cleared()) }),
-                ),
-                (instance) => Effect.sync(() => instance.destroy()),
-            );
-            const subscriptions = [recorder.store.subscribe(({ steps }) => offer(Message.ChangedSteps({ steps }))), getKeyStateTracker().store.subscribe(({ heldKeys }) => offer(Message.ChangedModifiers({ modifiers: heldKeys.filter(isModifier) })))];
-            yield* Effect.addFinalizer(() =>
-                Effect.sync(() =>
-                    subscriptions.forEach((subscription) => {
-                        subscription.unsubscribe();
-                    }),
-                ),
-            );
-            recorder.start();
-        }),
-    );
+const record = (options: Schema.Struct.Type<typeof Options> & { readonly registrationId?: string | undefined }) => {
+    const { maxSteps = 1, requiresModifier = true, reserved = [], platform = detectPlatform(), registrationId } = options;
+    return Subscription.direct<null, typeof Message.Type>('record', [Formatter.formatJson(options)], null, (_context, { emit }) => {
+        const validate = (keys: Hotkey, context: HotkeyRecorderValidationContext) => {
+            const isRejected = reserved.some((other) => areHotkeysEqual(other, keys, platform));
+            return (requiresModifier && isBare(context) ? 'unmodified' : undefined) ?? (isRejected ? 'rejected' : true);
+        };
+        const report = (keys: Hotkey, context: HotkeyRecorderValidationContext) => {
+            const conflicts = findHotkeyConflicts(keys, { platform, scope: 'all', excludeIds: Array.fromNullishOr(registrationId), events: context.kind === 'chord' ? [context.event] : context.events });
+            emit(Message.Recorded({ keys, conflictingActions: Array.dedupe(conflicts.flatMap(({ registration }) => Array.fromNullishOr(registration.options.meta?.name))), isBrowserShortcut: ReservedKeys.has(keys, { platform }) }));
+        };
+        const recorder = new HotkeyRecorder({ maxSteps, platform, ignoreInputs: false, validate, onRecord: report, onReject: ({ message }) => emit(Message.Rejected({ rejection: isRefusal(message) ? message : 'unreadable' })), onCancel: () => emit(Message.StoppedRecording()), onClear: () => emit(Message.Cleared()) });
+        const subscriptions = [recorder.store.subscribe(({ steps }) => emit(Message.ChangedSteps({ steps }))), getKeyStateTracker().store.subscribe(({ heldKeys }) => emit(Message.ChangedModifiers({ modifiers: heldKeys.filter(isModifier) })))];
+        recorder.start();
+        return () => {
+            subscriptions.forEach((subscription) => {
+                subscription.unsubscribe();
+            });
+            recorder.destroy();
+        };
+    });
+};
 
 const idle = { modifiers: [], steps: [], rejection: null } as const;
 
@@ -148,7 +138,7 @@ const Recorder = decorate(
             Rejected: ($, { rejection }) => $.evolve({ rejection }),
             Recorded: ($, { keys, conflictingActions, isBrowserShortcut }) => $.set({ ...idle, isRecording: false, conflictingActions, isBrowserShortcut }).emit(Events.Recorded({ keys })),
         },
-        subscriptions: ({ model, props }) => [model.isRecording && Subscription.make('record', [Formatter.formatJson(Struct.omit(props, ['disabled']))], () => record(props))],
+        subscriptions: ({ model, props }) => [model.isRecording && record(Struct.omit(props, ['disabled']))],
         parts: (p, model) => ({
             ...model,
             control: p.part('button', (b) =>

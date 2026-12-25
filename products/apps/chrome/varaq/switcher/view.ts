@@ -293,17 +293,8 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
                     ),
                 ),
             ),
-            isModifierHeld &&
-                Subscription.make(
-                    'modifierRelease',
-                    Stream.suspend(() => Stream.map(SwitcherSession.modifierRelease(document), () => Msg.Released())),
-                ),
-            isModifierHeld &&
-                !isSheetOpen &&
-                Subscription.make(
-                    'letters',
-                    Stream.suspend(() => Stream.map(SwitcherSession.letters(document), (text) => Msg.Typed({ text }))),
-                ),
+            isModifierHeld && SwitcherSession.modifierRelease(() => Msg.Released()),
+            isModifierHeld && !isSheetOpen && SwitcherSession.letters((text) => Msg.Typed({ text })),
         ];
     },
     update: ($, message) => {

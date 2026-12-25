@@ -5,7 +5,7 @@ import { Move } from '@rasm/web-interaction/pointer/move';
 import { Array, DateTime, Duration, Effect, Equal, Match, Number, Order, Predicate, Record, Schedule, Schema, Stream, Tuple, UndefinedOr } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlMount } from 'effect/ui/html';
-import type { CollectionLayout, CollectionParts } from '#/collection';
+import type { Collection } from '#/collection';
 import { decorate } from '#/decorate';
 import type { Localized } from '#/localization';
 
@@ -224,7 +224,7 @@ const CalendarState = Html.component({
     },
 });
 
-const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlledView, onView, hours = { start: 8, end: 18 }, slotDuration = '30 minutes', onSpan, onCreate }: CollectionCalendar<Item, Msg>, collection: CollectionParts<Item, Msg, R>) => {
+const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlledView, onView, hours = { start: 8, end: 18 }, slotDuration = '30 minutes', onSpan, onCreate }: CollectionCalendar<Item, Msg>, collection: Collection<Item, Msg, R>) => {
     const messages = texts(h.reads.locale);
     const locale = h.reads.locale ?? messages.locale;
     const format = Format.of(locale);
@@ -269,7 +269,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                     const hiddenCount = segments.filter(({ start, end, lane }) => lane >= visibleLanes && start <= index && index < end).length;
                     return collection
                         .list(h.ol.class('part-CollectionCalendar-list'), formatIsoDate(value))
-                        .attrs({ role: undefined, 'aria-label': formatDate(value) })
+                        .attr('aria-label', formatDate(value))
                         .children(
                             segments
                                 .filter(({ start, lane }) => start === index && lane < visibleLanes)
@@ -378,7 +378,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
                 .attrs({ class: 'part-CollectionCalendar-grid', 'data-period': period })
                 .style({ '--day-count': `${days.length / weeks.length}`, '--hour-count': `${lastHour - firstHour}` });
             const openingTime = date.toZonedDateTime({ timeZone, plainTime: new Temporal.PlainTime(hours.start) });
-            return collection.root(h.div.class('part-CollectionCalendar-root')).children(
+            return collection.root(h.div.attrs({ class: 'part-CollectionCalendar-root', role: 'group' })).children(
                 toolbar(h.div.key('toolbar').class('part-CollectionCalendar-toolbar')).children(
                     drawViewButton('CollectionCalendar-previous', period, date.subtract(periodDurations[period])).attr('aria-label', messages.previous),
                     drawViewButton('CollectionCalendar-today', period, today).children(messages.today),
@@ -402,10 +402,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { span, timeZone, view: controlle
     });
 };
 
-const CollectionCalendar = Object.assign(<Item, Msg, R = never>(options: CollectionCalendar<Item, Msg>): CollectionLayout<Item, Msg, R> => ({ roles: { root: 'group', list: 'list', row: 'listitem' }, isEmptyVisible: true, labelList: labelTarget, draw: (h, collection) => draw(h, options, collection) }), {
-    View,
-    moveSpan,
-});
+const CollectionCalendar = Object.assign(<Item, Msg, R = never>(options: CollectionCalendar<Item, Msg>) => ({ labelList: labelTarget, draw: (h: Localized<Msg>, collection: Collection<Item, Msg, R>) => draw(h, options, collection) }), { View, moveSpan });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

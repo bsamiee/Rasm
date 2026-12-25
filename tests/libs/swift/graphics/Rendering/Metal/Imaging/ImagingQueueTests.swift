@@ -56,7 +56,9 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
 
     @Test(arguments: frames) func everyPlaneOfASurfaceIsATexture(format: OSType, planes: [MTLPixelFormat], widths: [Int]) throws {
         let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
-        let surface = try #require(unsafe CVPixelBufferGetIOSurface(frame(format))?.takeUnretainedValue())
+        let buffer = try frame(format)
+        let held = withExtendedLifetime(buffer) { unsafe CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() }
+        let surface = try #require(held)
         let textures = try planes.indices.map { plane in try queue.makeTexture(from: surface, planeIndex: plane, usage: .shaderRead) }
         expectNoDifference(textures.map(\.pixelFormat), planes)
         expectNoDifference(textures.map(\.width), widths)

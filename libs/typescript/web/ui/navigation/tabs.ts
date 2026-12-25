@@ -19,14 +19,12 @@ interface NavigationTab<Msg, R = never> extends ListItem<Msg, R> {
     readonly children: () => View.Input<Msg, R>;
 }
 
-interface NavigationTabs<Msg, R = never> extends StyleOptions {
+interface NavigationTabs<Msg, R = never> extends StyleOptions<'tabs'> {
     readonly key?: string | undefined;
     readonly label: string;
     readonly tabs: Array.NonEmptyReadonlyArray<NavigationTab<Msg, R>>;
     readonly current?: string | undefined;
     readonly onCurrent?: ((id: string) => Msg) | undefined;
-    readonly presentation?: 'tray' | 'line' | undefined;
-    readonly height?: 'current' | 'longest' | undefined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -62,13 +60,13 @@ const TabsState = decorate(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const NavigationTabs = <Msg, R = never>(h: Html.H<Msg>, { key, label, tabs, current, onCurrent, presentation = 'line', height = 'current', size, tone, variant, density, scheme }: NavigationTabs<Msg, R>) =>
+const NavigationTabs = <Msg, R = never>(h: Html.H<Msg>, { key, label, tabs, current, onCurrent, presentation = 'line', height = 'current', ...styles }: NavigationTabs<Msg, R>) =>
     TabsState(h, {
         ...(key !== undefined && { key }),
         props: { tabs: Array.map(tabs, ({ id, disabled }) => ({ value: id, disabled: disabled !== undefined && disabled !== false })), current, keepMounted: height === 'longest' },
         onEmit: { ChangedCurrent: ({ value }) => onCurrent?.(value) },
         view: (parts) =>
-            parts.root(decorate(h.div, 'tabs', { size, tone, variant, density, scheme, presentation, height })).children(
+            parts.root(decorate(h.div, 'tabs', { ...styles, presentation, height })).children(
                 parts
                     .list(h.div.key('list'))
                     .attr('aria-label', label)

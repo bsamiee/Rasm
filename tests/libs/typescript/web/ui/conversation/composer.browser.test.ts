@@ -1,6 +1,6 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
-import { expect, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
@@ -218,6 +218,23 @@ it.live(
 
         yield* expectEvent('ended true');
         yield* pointer(up);
+    }, Effect.scoped),
+);
+
+it.live(
+    'takes the whole name typed, however soon Enter follows its last letter',
+    Effect.fnUntraced(function* () {
+        const { field, keyboard, expectDraft } = yield* open(ComposerCases.idle);
+        yield* keyboard('@Zo');
+        yield* expectOptions(['Zoe*']);
+        const caret = getSelection();
+        const text = caret?.anchorNode;
+        assert.instanceOf(text, Text);
+        text.insertData(caret?.anchorOffset ?? 0, 'e');
+        caret?.collapse(text, text.length);
+        field.element().dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'e', bubbles: true, composed: true }));
+        field.element().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, composed: true }));
+        yield* expectDraft('<@Zoe>| ');
     }, Effect.scoped),
 );
 

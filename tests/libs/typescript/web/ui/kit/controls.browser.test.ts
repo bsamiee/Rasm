@@ -1,5 +1,6 @@
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { Clipboard } from '@rasm/testing/web/clipboard';
 import { openCase } from '@rasm/testing/web/open-case';
 import { Array, Effect } from 'effect';
 import { page, userEvent } from 'vitest/browser';
@@ -30,9 +31,9 @@ it.live(
     Effect.fnUntraced(function* () {
         const { expectStatus } = yield* openCase(ControlsCases.copied);
         getSelection()?.selectAllChildren(page.getByText('1,234.56').element());
-        yield* Effect.promise(() => userEvent.copy());
+        yield* Clipboard.copy;
         yield* Effect.promise(() => userEvent.click(amount));
-        yield* Effect.promise(() => userEvent.paste());
+        yield* Clipboard.paste;
         yield* expectStatus('Value', '1234.56');
     }),
 );

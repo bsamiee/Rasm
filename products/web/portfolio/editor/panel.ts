@@ -230,7 +230,7 @@ const EditorPanel = Component.provide(
                 EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null
                     ? $.evolve({ busy: 'saving' as const, pendingPublish: false, saveError: null }).run(saveDraftCommand({ ...Struct.pick($.model.document.draft, ['portfolio', 'assets', 'revision']), publish: $.model.pendingPublish && !$.model.uploads.some(EditorState.isPendingUpload) }))
                     : $.model,
-            RequestedConfirmation: ($, { prompt, action }) => $.run(Question.command({ ...prompt, answers: [{ label: 'Keep' }, { label: prompt.title, tone: 'danger', message: action }] })),
+            RequestedConfirmation: ($, { prompt, action }) => $.run(Question.command({ ...prompt, answers: [{ label: 'Keep' }, { label: prompt.title, tone: 'danger', value: action }] })),
             ConfirmedReplaceDraft: ($, { revision }) =>
                 EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null ? $.evolve({ busy: 'saving' as const, saveError: null }).run(saveDraftCommand({ ...Struct.pick($.model.document.draft, ['portfolio', 'assets']), revision, publish: false })) : $.model,
             ConfirmedReloadDraft: ($) => ($.model.busy !== null || $.model.uploads.some(EditorState.isPendingUpload) ? $.model : $.evolve({ busy: 'reloading' as const, reloadError: null }).run(Command.map(EditorState.LoadDraft.make({}), (outcome) => EditorMessage.CompletedReloadDraft({ outcome })))),
@@ -663,7 +663,7 @@ const EditorPanel = Component.provide(
                                                                             ...ProfileFields(h, {
                                                                                 portfolio: draft.portfolio,
                                                                                 assets: draft.assets,
-                                                                                issue: Option.fromNullOr(model.saveError).pipe(Option.map(Struct.get('error')), Option.filter(EditorState.RequestError.guards.SchemaError), Option.map(Struct.get('issue'))),
+                                                                                issues: model.saveError !== null && EditorState.RequestError.guards.SchemaError(model.saveError.error) ? model.saveError.error.issues : [],
                                                                                 heroHeadingRef: HeroHeadingRef,
                                                                                 onField: (name, value) => EditorMessage.UpdatedProfileField({ name, value }),
                                                                                 onHero: (placement) => EditorMessage.SetHero({ placement: placement ?? null }),

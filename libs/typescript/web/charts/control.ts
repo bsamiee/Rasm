@@ -1,5 +1,6 @@
 import { CoordinateSpace } from '@rasm/web-interaction/coordinate-space';
 import { Move } from '@rasm/web-interaction/pointer/move';
+import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { PanZoom } from '@rasm/web-motion/gestures/pan-zoom';
 import { Predicate, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
@@ -60,35 +61,32 @@ const ChartControl = Object.assign(
         const space = new CoordinateSpace(node);
         const move = ({ axes, zoom }: typeof Args.Type) => ({ hover: true, pinch: zoom === null, axis: ({ x: 'inline', y: 'block', xy: undefined } as const)[axes] });
         const dismissal = (insideSelector: string) => ({ insideSelector, reasons: ['escape-key', 'outside-press'] as const });
-        return Stream.mergeAll<typeof Message.Type, never, never>(
-            [
-                Stream.zipLatestWith(HtmlMount.size(node), Stream.fromEventListener(document.fonts, 'loadingdone').pipe(Stream.prepend([null])), (size) => ({ ...size, font: fontOf(node) })).pipe(
-                    Stream.filter(({ width, height }) => width > 0 && height > 0),
-                    Stream.map((layout) => Message.Measured(layout)),
-                ),
-                HtmlMount.onScreen(node, {}).pipe(Stream.map((isOnScreen) => Message.Shown({ isOnScreen }))),
-                Move.stream(node, move(args), Stream.map(changes, move)).pipe(Stream.map((event) => Message.Moved({ event }))),
-                Stream.fromEventListener<PointerEvent>(node, 'click').pipe(
-                    Stream.map(({ clientX, clientY }) => {
-                        const { x, y } = space.fromClient().transformPoint({ x: clientX, y: clientY });
-                        return Message.Pressed({ position: { x, y } });
-                    }),
-                ),
-                Stream.fromEventListener(node, 'blur').pipe(
-                    Stream.filter(() => node.ownerDocument.activeElement !== node),
-                    Stream.map(() => Message.Unfocused()),
-                ),
-                whileGiven(
-                    Stream.map(changes, ({ zoom }) => zoom),
-                    (zoom, next) => zooms(node.parentElement ?? node, zoom, next),
-                ),
-                whileGiven(
-                    Stream.map(changes, ({ inside }) => inside),
-                    (inside, next) => Dismissal.trackDismissal(node, dismissal(inside), Stream.map(next, dismissal)).pipe(Stream.map(() => Message.Dismissed())),
-                ),
-            ],
-            { concurrency: 'unbounded' },
-        );
+        return SynchronousStream.merge<typeof Message.Type, never, never>([
+            Stream.zipLatestWith(HtmlMount.size(node), Stream.fromEventListener(document.fonts, 'loadingdone').pipe(Stream.prepend([null])), (size) => ({ ...size, font: fontOf(node) })).pipe(
+                Stream.filter(({ width, height }) => width > 0 && height > 0),
+                Stream.map((layout) => Message.Measured(layout)),
+            ),
+            HtmlMount.onScreen(node, {}).pipe(Stream.map((isOnScreen) => Message.Shown({ isOnScreen }))),
+            Move.stream(node, move(args), Stream.map(changes, move)).pipe(Stream.map((event) => Message.Moved({ event }))),
+            Stream.fromEventListener<PointerEvent>(node, 'click').pipe(
+                Stream.map(({ clientX, clientY }) => {
+                    const { x, y } = space.fromClient().transformPoint({ x: clientX, y: clientY });
+                    return Message.Pressed({ position: { x, y } });
+                }),
+            ),
+            Stream.fromEventListener(node, 'blur').pipe(
+                Stream.filter(() => node.ownerDocument.activeElement !== node),
+                Stream.map(() => Message.Unfocused()),
+            ),
+            whileGiven(
+                Stream.map(changes, ({ zoom }) => zoom),
+                (zoom, next) => zooms(node.parentElement ?? node, zoom, next),
+            ),
+            whileGiven(
+                Stream.map(changes, ({ inside }) => inside),
+                (inside, next) => Dismissal.trackDismissal(node, dismissal(inside), Stream.map(next, dismissal)).pipe(Stream.map(() => Message.Dismissed())),
+            ),
+        ]);
     }),
     { messages },
 );

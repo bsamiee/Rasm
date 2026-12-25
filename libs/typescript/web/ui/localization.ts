@@ -7,18 +7,20 @@ import type { Component, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { DirectionProvider } from 'effect/ui/kit';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const reads = { locale: { provider: LocaleKey, optional: true } } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Localized<Msg> extends Html.H<Msg> {
-    readonly reads: { readonly locale: Component.Props<typeof LocaleProvider>['locale'] | undefined };
-}
+interface Localized<Msg> extends Html.H<Msg>, Component.SharedHelpers<typeof reads> {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 function localize<H extends object>(h: H, locale: Intl.Locale): H & { readonly reads: { readonly locale: Intl.Locale } };
 function localize(h: object, locale: Intl.Locale): object {
-    const reads = { ...(Predicate.hasProperty(h, 'reads') && Predicate.isObject(h.reads) && h.reads), locale };
-    return new Proxy(h, { get: (target, key): unknown => (key === 'reads' ? reads : Reflect.get(target, key)) });
+    const localizedReads = { ...(Predicate.hasProperty(h, 'reads') && Predicate.isObject(h.reads) && h.reads), locale };
+    return new Proxy(h, { get: (target, key): unknown => (key === 'reads' ? localizedReads : Reflect.get(target, key)) });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -30,6 +32,7 @@ const Provider = Html.component({ name: 'Locale', props: Schema.Struct({ locale:
 });
 
 const LocaleProvider = Object.assign(Provider, {
+    reads,
     region: <Msg, H extends Html.H<Msg>, R = never>(h: H & Html.H<Msg>, { key, locale, view }: { readonly key?: string; readonly locale: Intl.Locale; readonly view: (region: H & Localized<Msg>, attributes: { readonly lang: string; readonly dir: 'ltr' | 'rtl' }) => View.Content<Msg, R> }) =>
         Provider(h, { ...(key !== undefined && { key }), props: { locale }, view: (attributes) => view(localize(h, locale), attributes) }),
     text: translate(

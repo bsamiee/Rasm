@@ -1,7 +1,7 @@
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { SwitcherSession } from '@rasm/web-interaction/keyboard/switcher-session';
-import { Effect, Schema, Stream } from 'effect';
-import { Command, Subscription, UiSchema } from 'effect/ui';
+import { Effect, Schema } from 'effect';
+import { Command, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
@@ -23,26 +23,14 @@ const SheetSwitcher = Html.component({ name: 'SheetSwitcher', props: Schema.Stru
     init: ($) => ({ session: SwitcherSession.initial, at: 0, open: $.props.sheets[0] ?? '' }),
     subscriptions: ({ model: { session } }) => {
         const held = SwitcherSession.isHeld(session);
-        return [
-            Shortcuts({ next: { hotkey: 'Alt+Q' } }, () => Message.Stepped()),
-            held &&
-                Subscription.make(
-                    'released',
-                    Stream.suspend(() => Stream.map(SwitcherSession.modifierRelease(document), () => Message.Happened({ event: Event.Released() }))),
-                ),
-            held &&
-                Subscription.make(
-                    'typed',
-                    Stream.suspend(() => Stream.map(SwitcherSession.letters(document), (text) => Message.Happened({ event: Event.Typed({ text }) }))),
-                ),
-        ];
+        return [Shortcuts({ next: { hotkey: 'Alt+Q' } }, () => Message.Stepped()), held && SwitcherSession.modifierRelease(() => Message.Happened({ event: Event.Released() })), held && SwitcherSession.letters((text) => Message.Happened({ event: Event.Typed({ text }) }))];
     },
     update: {
         Stepped: ($) => $.evolve({ session: SwitcherSession.transition($.model.session, Event.Invoked()), at: (at) => at + 1 }).run(reveal.make({})),
         Happened: ($, { event }) => {
             const session = SwitcherSession.transition($.model.session, event);
             const sheet = $.props.sheets[$.model.at % $.props.sheets.length] ?? $.model.open;
-            return State.guards.Committed(session) ? $.set({ session, at: 0, open: sheet }) : $.evolve({ session });
+            return State.guards.Committed(session) && !State.guards.Committed($.model.session) ? $.set({ session, at: 0, open: sheet }) : $.evolve({ session });
         },
     },
     view: (h, { session, at, open }) => {

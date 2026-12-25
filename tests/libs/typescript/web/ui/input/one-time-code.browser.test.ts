@@ -2,6 +2,7 @@ import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { Clipboard } from '@rasm/testing/web/clipboard';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Array, Effect, Schema, Struct } from 'effect';
@@ -40,9 +41,9 @@ const pasteAt = Effect.fnUntraced(function* (text: string, position: number) {
         textarea.setRangeText(text);
         textarea.select();
     });
-    yield* Effect.promise(() => userEvent.copy());
+    yield* Clipboard.copy;
     yield* clickSlot(position);
-    yield* Effect.promise(() => userEvent.paste());
+    yield* Clipboard.paste;
 });
 
 const writeValue = (field: HTMLInputElement, text: string) => {
@@ -90,19 +91,21 @@ const pressKey = (line: TextLine, key: keyof typeof keyEffects): TextLine => {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.live.prop(
-    'edits as one line of text does, under any run of keys however quick',
-    { pressedKeys: Schema.NonEmptyArray(Schema.Literals(Struct.keys(keyEffects))) },
-    Effect.fnUntraced(function* ({ pressedKeys }) {
-        const { mod, keyboard, expectStatus, expectFocus } = yield* openCase(OneTimeCodeCases.partial);
-        const { text, caret } = pressedKeys.reduce(pressKey, { text: '12', caret: 2 });
-        yield* clickSlot(3);
-        yield* keyboard(pressedKeys.join('').replaceAll('Mod', mod));
-        yield* expectStatus('Code', text);
-        yield* expectFocus(slot(caret + 1));
-    }),
-    { arbitrary: { runs: 20, size: 60 } },
-);
+[1, 2, 3, 4].forEach((part) => {
+    it.live.prop(
+        `edits as one line of text does, under any run of keys however quick, part ${part}`,
+        { pressedKeys: Schema.NonEmptyArray(Schema.Literals(Struct.keys(keyEffects))) },
+        Effect.fnUntraced(function* ({ pressedKeys }) {
+            const { mod, keyboard, expectStatus, expectFocus } = yield* openCase(OneTimeCodeCases.partial);
+            const { text, caret } = pressedKeys.reduce(pressKey, { text: '12', caret: 2 });
+            yield* clickSlot(3);
+            yield* keyboard(pressedKeys.join('').replaceAll('Mod', mod));
+            yield* expectStatus('Code', text);
+            yield* expectFocus(slot(caret + 1));
+        }),
+        { arbitrary: { runs: 5, size: 60 } },
+    );
+});
 
 it.live.each([
     { source: 'Your 2FA code is 482913.', description: 'a sentence with another digit' },
@@ -152,10 +155,10 @@ it.live(
         yield* clickSlot(2);
         yield* pressShortcut('a');
         assert.notStrictEqual(getComputedStyle(assertPresent(getSlots()[5])).backgroundColor, backgroundColor);
-        yield* Effect.promise(() => userEvent.cut());
+        yield* Clipboard.cut;
         yield* expectStatus('Code', '');
         yield* Effect.sync(() => textarea.focus());
-        yield* Effect.promise(() => userEvent.paste());
+        yield* Clipboard.paste;
         yield* Effect.promise(() => expect.poll(() => textarea.value).toBe('123456'));
     }),
 );

@@ -25,6 +25,13 @@ const press = (locator: Locator) => Effect.promise(() => userEvent.click(locator
 
 const shows = (locator: Locator) => Effect.promise(() => expect.element(locator).toBeVisible());
 
+const isUnderPointer = (locator: Locator) => {
+    const { left, top, width, height } = locator.element().getBoundingClientRect();
+    return locator.element().contains(document.elementFromPoint(left + width / 2, top + height / 2));
+};
+
+const takesPointer = (locator: Locator) => Effect.promise(() => expect.poll(() => isUnderPointer(locator)).toBe(true));
+
 const hides = (locator: Locator) => Effect.promise(() => expect.element(locator).not.toBeInTheDocument());
 
 const expands = (locator: Locator) => Effect.promise(() => expect.element(locator).toHaveAttribute('aria-expanded', 'true'));
@@ -130,7 +137,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { pointer, expectStatus, coordsIn } = yield* openCase(MenusCases.share);
         yield* press(edit);
-        yield* shows(item('Share'));
+        yield* takesPointer(item('Share'));
         const toPoint = coordsIn(item('Share'));
         yield* pointer(toPoint(70, 14), toPoint(72, 16));
         yield* shows(item('Mail'));
@@ -146,7 +153,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { pointer, coordsIn } = yield* openCase(MenusCases.slowShare);
         yield* press(edit);
-        yield* shows(item('Share'));
+        yield* takesPointer(item('Share'));
         const toPoint = coordsIn(item('Share'));
         yield* pointer(toPoint(70, 14), toPoint(72, 16));
         yield* highlights('Share');

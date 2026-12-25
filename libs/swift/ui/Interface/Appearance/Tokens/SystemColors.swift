@@ -7,6 +7,11 @@ private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+@objc private protocol AccessibilityAppearances {
+    @objc(_aquaAppearanceWithAccessibility:) optional func aqua(accessibility: Bool) -> NSAppearance?
+    @objc(_darkAquaAppearanceWithAccessibility:) optional func darkAqua(accessibility: Bool) -> NSAppearance?
+}
+
 final class SystemColors: Hashable, Sendable {
     private let samples: Mutex<[ThemeDocument.Appearance: [SolvedColorScheme.Role: PerceptualColor]]>
     let choosesAccent = UserDefaults.standard.object(forKey: "AppleAccentColor") != nil
@@ -78,15 +83,14 @@ private struct SystemColorHost: ViewModifier { func body(content: Content) -> so
 
 extension NSAppearance {
     static func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> NSAppearance? {
-        let name: NSAppearance.Name =
-            switch (colorScheme, contrast) {
-            case (.dark, .increased): .accessibilityHighContrastDarkAqua
-            case (.dark, _): .darkAqua
-            case (.light, .increased): .accessibilityHighContrastAqua
-            case (.light, _): .aqua
-            @unknown default: .aqua
-            }
-        return NSAppearance(named: name)
+        let appearances = NSAppearance.self as AnyObject
+        return switch (colorScheme, contrast) {
+        case (.dark, .increased): appearances.darkAqua?(accessibility: true) ?? NSAppearance(named: .accessibilityHighContrastDarkAqua)
+        case (.dark, _): NSAppearance(named: .darkAqua)
+        case (.light, .increased): appearances.aqua?(accessibility: true) ?? NSAppearance(named: .accessibilityHighContrastAqua)
+        case (.light, _): NSAppearance(named: .aqua)
+        @unknown default: NSAppearance(named: .aqua)
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 import { expect, it } from '@effect/vitest';
+import { actWhenDrawn } from '@rasm/testing/web/act-when-drawn';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
@@ -56,5 +57,15 @@ it.live(
         yield* Effect.promise(() => expect.element(grid).not.toBeChecked());
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
+    }),
+);
+
+it.live(
+    'shows a mix as it appears',
+    Effect.fnUntraced(function* () {
+        const { answer } = yield* actWhenDrawn('input[type="checkbox"]', (element) => element instanceof HTMLInputElement && element.indeterminate);
+        yield* openCase(CheckboxCases.ltr);
+
+        expect(yield* answer).toBe(true);
     }),
 );

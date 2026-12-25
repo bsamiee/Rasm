@@ -10,7 +10,6 @@ import { QueryKey } from '#/collections/query-key';
 import { decorate } from '#/decorate';
 import { InputChoice } from '#/input/choice';
 import { SchemaInput } from '#/input/schema-input';
-import { schemaOptions } from '#/input/schema-options';
 import { InputSelect } from '#/input/select';
 import { type Localized, LocaleProvider } from '#/localization';
 
@@ -180,7 +179,7 @@ class ConditionField {
             { value: true, label: text.yes },
             { value: false, label: text.no },
         ];
-        return this.definition.control._tag === 'Flag' ? answers : (schemaOptions(this.definition) ?? []);
+        return this.definition.control._tag === 'Flag' ? answers : this.definition.options;
     }
 
     createDraft(index: number | null, rule?: Condition['rule']): typeof Draft.Type {

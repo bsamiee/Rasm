@@ -9,7 +9,7 @@ import { attachElement } from '#/web/attach-element';
 
 const openCase = Effect.fnUntraced(function* (state: Parameters<typeof BrowserCase.mount<Case.AnyComponent, never>>[0], { width = 900, height = 700, style = '', tag = 'main' }: { readonly width?: number; readonly height?: number; readonly style?: string; readonly tag?: 'main' | 'div' } = {}) {
     yield* Effect.promise(() => page.viewport(width, height));
-    yield* Effect.promise(() => userEvent.pointer([{ keys: '[/MouseLeft]' }]));
+    yield* Effect.promise(() => userEvent.pointer([{ keys: '[/MouseLeft]' }, { coords: { x: width - 1, y: height - 1 } }]));
     const container = yield* attachElement(tag);
     container.style.cssText = style;
     yield* BrowserCase.mount<Case.AnyComponent, never>(state, container);

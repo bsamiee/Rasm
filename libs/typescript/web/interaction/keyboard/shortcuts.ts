@@ -3,7 +3,7 @@ import { createHotkeyBindings, prepareHotkeyDefinitions, subscribePublishedAppHo
 import { Array, Effect, Formatter, MutableRef, Record, Result, type Scope, Stream, Struct } from 'effect';
 import { Subscription } from 'effect/ui';
 import { isForeground } from '#/focus/is-foreground';
-import { listenSynchronously } from '#/synchronous-stream';
+import { SynchronousStream } from '#/synchronous-stream';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -101,7 +101,7 @@ const bindHeldKeys = (rows: HeldKeys, options: Options, emit: (change: { readonl
 };
 
 const listen = <const Rows extends Keys>(keys: Rows, options: Options = {}, changes: Stream.Stream<Keys> = Stream.empty): Effect.Effect<Stream.Stream<{ readonly id: keyof Rows & string; readonly repeat: boolean }>, never, Scope.Scope> =>
-    listenSynchronously<{ readonly id: string; readonly repeat: boolean }>((emit) =>
+    SynchronousStream.listen<{ readonly id: string; readonly repeat: boolean }>((emit) =>
         Effect.acquireRelease(
             Effect.sync(() => bindKeys(keys, options, (id, { repeat }) => emit({ id, repeat }))),
             ({ close }) => Effect.sync(close),
@@ -114,7 +114,7 @@ const subscribe = <Rows extends Record.ReadonlyRecord<string, object>, Change, M
 const Shortcuts = Object.assign(<const Rows extends Keys, Message>(keys: Rows, toMessage: (id: keyof Rows & string) => Message, options: Options = {}): Subscription.Subscription<Message> => subscribe<Rows, string, Message>('Shortcuts', keys, toMessage, options, (emit) => bindKeys(keys, options, emit).close), {
     editsText,
     listen,
-    stream: <const Rows extends Keys>(keys: Rows, options?: Options, changes?: Stream.Stream<Keys>) => Stream.unwrap(listen(keys, options, changes)),
+    stream: <const Rows extends Keys>(keys: Rows, options?: Options, changes?: Stream.Stream<Keys>) => SynchronousStream.unwrap(listen(keys, options, changes)),
     hold: <const Rows extends HeldKeys, Message>(rows: Rows, toMessage: (change: { readonly id: keyof Rows & string; readonly isHeld: boolean }) => Message, options: Options = {}): Subscription.Subscription<Message> =>
         subscribe<Rows, { readonly id: string; readonly isHeld: boolean }, Message>('Shortcuts.hold', rows, toMessage, options, (emit) => bindHeldKeys(rows, options, emit)),
 });

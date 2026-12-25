@@ -1,7 +1,6 @@
 import { translate } from '@rasm/intl/translate';
 import { SearchMatcher } from '@rasm/search/matcher';
-import { Array, Match, Option, Predicate, Schema, Struct } from 'effect';
-import { AsyncResult } from 'effect/reactivity';
+import { Array, Schema, Struct, UndefinedOr } from 'effect';
 import { UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Autocomplete, AutocompleteProps, Combobox, ComboboxItem, ComboboxProps } from 'effect/ui/kit';
@@ -9,7 +8,7 @@ import { decorate } from '#/decorate';
 import { ListItem } from '#/display/list-item';
 import { InputField } from '#/input/field';
 import { joinSlots } from '#/input/join-slots';
-import { type OptionInput, type Options, OptionSelection } from '#/input/option-selection';
+import { OptionSelection } from '#/input/option-selection';
 import { LocaleProvider, type Localized } from '#/localization';
 import { popup } from '#/popup';
 
@@ -17,32 +16,23 @@ import { popup } from '#/popup';
 
 const texts = translate(
     'en',
-    { create: (text: string) => `Create “${text}”`, remove: (label: string) => `Remove ${label}`, removed: 'removed', loading: 'Loading', failed: 'The options could not be loaded' },
-    {
-        ar: { create: (text) => `إنشاء «${text}»`, remove: (label) => `إزالة ${label}`, removed: 'أُزيل', loading: 'جارٍ التحميل', failed: 'تعذّر تحميل الخيارات' },
-        fa: { create: (text) => `ساختن «${text}»`, remove: (label) => `برداشتن ${label}`, removed: 'برداشته شد', loading: 'در حال بارگذاری', failed: 'گزینه‌ها بارگذاری نشدند' },
-    },
+    { create: (text: string) => `Create “${text}”`, remove: (label: string) => `Remove ${label}`, removed: 'removed' },
+    { ar: { create: (text) => `إنشاء «${text}»`, remove: (label) => `إزالة ${label}`, removed: 'أُزيل' }, fa: { create: (text) => `ساختن «${text}»`, remove: (label) => `برداشتن ${label}`, removed: 'برداشته شد' } },
 );
 
 const NEW_OPTION = '';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface OptionSearch<Value, Msg, R> {
-    readonly result: AsyncResult.AsyncResult<Options<Value, Msg, R>, unknown>;
-    readonly onSearch: (text: string) => Msg;
-}
-
-interface ComboboxOptions<Value, Msg, R> {
+type ComboboxInput<Value, Msg, R> = OptionSelection<Value, Msg, R> & {
     readonly allowsCustomValue?: false | undefined;
-    readonly options: Options<Value, Msg, R> | OptionSearch<Value, Msg, R>;
-    readonly selectedOptions?: Options<Value, Msg, R> | undefined;
     readonly placeholder?: string | undefined;
     readonly creatable?: ((text: string) => Msg) | undefined;
+    readonly onSearch?: ((text: string) => Msg) | undefined;
     readonly onHighlight?: ((value: Value | null) => Msg) | undefined;
-}
+};
 
-type SuggestedInput<Msg, R> = InputField<string, Msg, R> & { readonly allowsCustomValue: true; readonly options: Options<string, Msg, R> | OptionSearch<string, Msg, R>; readonly placeholder?: string | undefined; readonly autocomplete?: 'list' | 'both' | undefined };
+type AutocompleteInput<Msg, R> = OptionSelection<string, Msg, R> & { readonly allowsCustomValue: true; readonly multiple?: false | undefined; readonly placeholder?: string | undefined; readonly autocomplete?: 'list' | 'both' | undefined; readonly onSearch?: ((text: string) => Msg) | undefined };
 
 const Item = Schema.Struct({ ...ComboboxItem.fields, keywords: Schema.String.pipe(Schema.Array, Schema.optional) });
 
@@ -54,6 +44,8 @@ const SearchedEvents = Schema.Union([Combobox.events, Created]);
 
 const rank = SearchMatcher.default.rank({ fields: { label: { value: ({ label }: typeof Item.Type) => label }, keywords: { value: ({ keywords = [] }: typeof Item.Type) => keywords, weight: 0.5 } } });
 
+const search = (items: readonly (typeof Item.Type)[], query: string) => (query === '' ? items : rank(items, query).map(Struct.get('item')));
+
 const ComboboxPopup = popup(Combobox, Schema.Struct({ ...Struct.omit(ComboboxProps.fields, ['open']), ...popup.fields }));
 
 const Suggested = decorate(popup(Autocomplete, Schema.Struct({ ...Struct.omit(AutocompleteProps.fields, ['open']), ...popup.fields })));
@@ -61,7 +53,7 @@ const Suggested = decorate(popup(Autocomplete, Schema.Struct({ ...Struct.omit(Au
 const Searched = decorate(
     Html.component({
         name: 'Combobox',
-        props: Schema.Struct({ ...Struct.omit(ComboboxProps.fields, ['open', 'inputValue', 'items', 'filter', 'filteredItems']), ...popup.fields, items: Schema.Array(Item), selectedLabel: Schema.String, remote: Schema.Boolean, creatable: Schema.Boolean }),
+        props: Schema.Struct({ ...Struct.omit(ComboboxProps.fields, ['open', 'inputValue', 'items', 'filteredItems']), ...popup.fields, items: Schema.Array(Item), loadedItems: Schema.Array(Item), selectedLabel: Schema.String, creatable: Schema.Boolean }),
         model: Schema.Struct({ text: Schema.NullOr(Schema.String) }),
         message: Combobox.events,
         events: SearchedEvents,
@@ -77,10 +69,10 @@ const Searched = decorate(
             return $.evolve({ text: isClosed ? null : next }).emit(isNewOption ? Created.Created({ text: (text ?? '').trim() }) : event);
         },
         parts: (p, { text }) => {
-            const { selectedLabel, remote, creatable, items, ...props } = p.props;
+            const { selectedLabel, filter, creatable, items, loadedItems, ...props } = p.props;
             const inputValue = text ?? selectedLabel;
             const query = inputValue.trim();
-            const matchingItems = remote || query === '' ? items : rank(items, query).map(Struct.get('item'));
+            const matchingItems = filter === 'none' ? loadedItems : search(items, query);
             const isNew = creatable && query !== '' && !items.some(({ label }) => label.toLocaleLowerCase() === query.toLocaleLowerCase());
             const newItems = isNew ? [{ value: NEW_OPTION, label: query }] : [];
             return p.child(ComboboxPopup, { props: { ...props, items: [...items, ...newItems], filteredItems: [...matchingItems, ...newItems], inputValue }, onEmit: (event) => event, parts: (parts) => ({ ...parts, query }) });
@@ -88,48 +80,29 @@ const Searched = decorate(
     }),
 );
 
-const isSearch = <Value, Msg, R>(options: Options<Value, Msg, R> | OptionSearch<Value, Msg, R>): options is OptionSearch<Value, Msg, R> => Predicate.hasProperty(options, 'result') && AsyncResult.isAsyncResult(options.result);
-
-const readOptions = <Value, Msg, R>(options: Options<Value, Msg, R> | OptionSearch<Value, Msg, R>) => {
-    const empty: Options<Value, Msg, R> = [];
-    return isSearch(options) ? { available: Option.getOrElse(AsyncResult.value(options.result), () => empty), search: options } : { available: options, search: undefined };
-};
-
-const describeStatus = (locale: Intl.Locale | undefined, result: AsyncResult.AsyncResult<unknown, unknown> | undefined, count: number) => {
-    const text = texts(locale);
-    const commonText = LocaleProvider.text(locale);
-    const summary = count === 0 ? commonText.noResults : commonText.results(count);
-    return Match.value(result).pipe(
-        Match.when(Match.undefined, () => summary),
-        Match.when(AsyncResult.isWaiting, () => text.loading),
-        Match.when(AsyncResult.isFailure, () => text.failed),
-        Match.orElse(() => summary),
-    );
-};
-
-const drawAutocomplete = <Msg, R>(h: Localized<Msg>, { allowsCustomValue: _allowsCustomValue, options, placeholder, autocomplete = 'list', value, onUpdate, onCommit, onClear, key, size, tone, variant, density, scheme, ...frame }: SuggestedInput<Msg, R>) => {
-    const { available, search } = readOptions(options);
-    const selection = new OptionSelection<string, Msg, R>({ label: frame.label, disabled: frame.disabled, busy: frame.busy, value: value === '' ? null : value, onClear }, available, h.reads.locale);
+const drawAutocomplete = <Msg, R>(h: Localized<Msg>, input: AutocompleteInput<Msg, R>, filter: 'none' | undefined) => {
+    const { key, value, placeholder, autocomplete = 'list', onSearch, onUpdate, onCommit } = input;
     const text = value ?? '';
+    const selection = OptionSelection<string, Msg, R>(h, { ...input, value: text === '' ? null : text });
     return Suggested(h, {
         ...(key !== undefined && { key }),
-        props: { value: text, items: selection.items, mode: autocomplete, autoHighlight: autocomplete === 'both', filter: search === undefined ? 'contains' : 'none', locale: h.reads.locale?.baseName, disabled: (frame.disabled ?? false) !== false, readOnly: frame.busy, required: frame.required, openOnInputClick: true },
-        onEmit: (event) => (event._tag === 'Updated' ? (search?.onSearch(event.value) ?? onUpdate?.(event.value)) : undefined),
-        view: (field) =>
-            InputField(h, { ...frame, labelElement: 'label', filled: text !== '', onBlur: value === null ? undefined : onCommit?.(value) }, (parts) =>
+        props: { ...selection.states, value: text, items: selection.toItems(selection.rows), mode: autocomplete, autoHighlight: autocomplete === 'both', filter, locale: h.reads.locale?.baseName, openOnInputClick: true },
+        onEmit: (event) => (event._tag === 'Updated' ? (onSearch ?? onUpdate)?.(event.value) : undefined),
+        view: (combobox) =>
+            InputField(h, { ...input, labelElement: 'label', filled: text !== '', onBlur: value === null ? undefined : onCommit?.(value) }, (field, styleOptions) =>
                 h.div
                     .class('part-choice')
                     .children(
-                        decorate(field.inputGroup(h.div), 'inputGroup', { size, tone, variant, density, scheme }).children(field.input(parts.control(h.input.attr('type', 'text'))).attr('placeholder', placeholder), selection.drawClearButton(h)),
-                        field.mounted
-                            ? field
+                        decorate(combobox.inputGroup(h.div), 'inputGroup', styleOptions).children(combobox.input(field.control(h.input.attr('type', 'text'))).attr('placeholder', placeholder), selection.clearButton),
+                        combobox.mounted
+                            ? combobox
                                   .positioner(h.div)
                                   .children(
-                                      field
+                                      combobox
                                           .popup(h.div)
                                           .children(
-                                              field.status(h.div).children(describeStatus(h.reads.locale, search?.result, field.items.length)),
-                                              field.list(h.div).children(field.items.flatMap(({ value: id }) => Array.fromOption(selection.get(id)).map((row) => ListItem(h, row, field.item({ element: h.div, value: id }))))),
+                                              combobox.status(h.div).children(selection.describeStatus(combobox.items.length)),
+                                              combobox.list(h.div).children(combobox.items.map(({ value: id }) => UndefinedOr.map(selection.rowsById.get(id), (row) => ListItem(h, row, combobox.item({ element: h.div, value: id }))))),
                                           ),
                                   )
                             : undefined,
@@ -138,50 +111,53 @@ const drawAutocomplete = <Msg, R>(h: Localized<Msg>, { allowsCustomValue: _allow
     });
 };
 
-const drawCombobox = <Value, Msg, R>(h: Localized<Msg>, input: OptionInput<Value, Msg, R> & ComboboxOptions<Value, Msg, R>) => {
-    const { allowsCustomValue: _allowsCustomValue, options, selectedOptions, placeholder, creatable, onHighlight, key, value: _value, onUpdate: _onUpdate, onCommit: _onCommit, onClear: _onClear, multiple, size, tone, variant, density, scheme, ...frame } = input;
-    const { available, search } = readOptions(options);
-    const selection = new OptionSelection(input, available, h.reads.locale, selectedOptions);
-    const { selectedRows, selectedIds, rows } = selection;
+const drawCombobox = <Value, Msg, R>(h: Localized<Msg>, input: ComboboxInput<Value, Msg, R>, filter: 'none' | undefined) => {
+    const { key, multiple = false, placeholder, creatable, onSearch, onHighlight } = input;
+    const selection = OptionSelection<Value, Msg, R>(h, input);
+    const { rowsById, selectedRows } = selection;
     const text = texts(h.reads.locale);
-    const isMultiple = multiple === true;
-    const items = [...rows, ...selectedRows.filter(({ id }) => !rows.some((row) => row.id === id))].map(({ id, label, group, keywords, disabled = false }) => ({ value: id, label, group, keywords, disabled: disabled !== false }));
-    const notifySearch = (event: typeof SearchedEvents.Type) => (event._tag === 'RequestedInputValue' && ['input-change', 'input-clear'].includes(event.reason) ? search?.onSearch(event.inputValue) : undefined);
     return Searched(h, {
         ...(key !== undefined && { key }),
         props: {
-            items,
-            value: isMultiple ? selectedIds : (selectedIds[0] ?? null),
-            multiple: isMultiple,
-            selectedLabel: isMultiple ? '' : (selectedRows[0]?.label ?? ''),
-            remote: search !== undefined,
+            ...selection.states,
+            items: selection.toItems(rowsById.values()),
+            loadedItems: selection.toItems(selection.rows),
+            value: selection.value,
+            multiple,
+            selectedLabel: multiple ? '' : (selectedRows[0]?.label ?? ''),
+            filter,
             creatable: creatable !== undefined,
             autoHighlight: true,
-            disabled: (frame.disabled ?? false) !== false,
-            readOnly: frame.busy,
-            required: frame.required,
             removedLabel: text.removed,
             dismissLabel: LocaleProvider.text(h.reads.locale).close,
         },
-        onEmit: (event) => (event._tag === 'Created' ? creatable?.(event.text) : (notifySearch(event) ?? selection.respond(event, onHighlight))),
+        onEmit: {
+            Created: ({ text: label }) => creatable?.(label),
+            RequestedInputValue: ({ inputValue, reason }) => (reason === 'input-change' || reason === 'input-clear' ? onSearch?.(inputValue) : undefined),
+            Picked: ({ value }) => selection.select(value),
+            Highlighted: ({ value }) => onHighlight?.(rowsById.get(value ?? '')?.value ?? null),
+            RequestedOpen: () => undefined,
+            RequestedClose: () => undefined,
+            Settled: () => undefined,
+        },
         view: (combobox) =>
-            InputField(h, { ...frame, labelElement: 'label', filled: selectedRows.length > 0 }, (field) => {
-                const control = combobox.input(field.control(h.input.attr('type', 'text'))).attr('placeholder', selectedRows.length === 0 || !isMultiple ? placeholder : undefined);
+            InputField(h, { ...input, labelElement: 'label', filled: selectedRows.length > 0 }, (field, styleOptions) => {
+                const control = combobox.input(field.control(h.input.attr('type', 'text'))).attr('placeholder', selectedRows.length === 0 || !multiple ? placeholder : undefined);
                 const chip = ({ id, label, leading, disabled = false }: (typeof selectedRows)[number]) =>
                     decorate(combobox.chip({ element: h.div, value: id }), 'badge').children(leading, h.span(label), disabled === false ? combobox.chipRemove({ element: h.button.attr('aria-label', text.remove(label)), value: id }).children(h.span.attrs({ class: 'part-cross', 'aria-hidden': 'true' })) : undefined);
                 const visibleIds = combobox.items.map(({ value }) => value).filter((id) => id !== NEW_OPTION);
                 return h.div.class('part-choice').children(
-                    decorate(combobox.inputGroup(h.div), 'inputGroup', { size, tone, variant, density, scheme }).children(isMultiple ? combobox.chips(h.div).children(selectedRows.map(chip), control) : control, selection.drawClearButton(h)),
+                    decorate(combobox.inputGroup(h.div), 'inputGroup', styleOptions).children(multiple ? combobox.chips(h.div).children(selectedRows.map(chip), control) : control, selection.clearButton),
                     combobox.mounted
                         ? combobox.positioner(h.div).children(
                               combobox.popup(h.div).children(
-                                  h.div.class('part-status-row').children(combobox.status(h.div).children(describeStatus(h.reads.locale, search?.result, visibleIds.length)), combobox.query === '' ? undefined : selection.drawSelectAll(h, visibleIds)),
+                                  h.div.class('part-status-row').children(combobox.status(h.div).children(selection.describeStatus(visibleIds.length)), combobox.query === '' ? undefined : selection.drawSelectAll(visibleIds)),
                                   combobox.list(h.div).children(
-                                      combobox.groups.flatMap(({ key: group, items: groupItems }) => {
-                                          const groupOptions = groupItems.map(({ value }) =>
+                                      combobox.groups.flatMap(({ key: group, items }) => {
+                                          const groupOptions = items.map(({ value }) =>
                                               value === NEW_OPTION
                                                   ? combobox.item({ element: h.div, value }).class('part-item').children(text.create(combobox.query))
-                                                  : Option.match(selection.get(value), { onNone: () => undefined, onSome: (row) => ListItem(h, { ...row, trailing: joinSlots(h, row.trailing, combobox.itemIndicator({ element: h.span, value })) }, combobox.item({ element: h.div, value })) }),
+                                                  : UndefinedOr.map(rowsById.get(value), (row) => ListItem(h, { ...row, trailing: joinSlots(h, row.trailing, combobox.itemIndicator({ element: h.span, value })) }, combobox.item({ element: h.div, value }))),
                                           );
                                           return group === undefined ? groupOptions : combobox.group({ element: h.div.key(group), group }).children(combobox.groupLabel({ element: h.div, group }).children(group), groupOptions);
                                       }),
@@ -194,12 +170,13 @@ const drawCombobox = <Value, Msg, R>(h: Localized<Msg>, input: OptionInput<Value
     });
 };
 
-function InputCombobox<Msg, R = never>(h: Localized<Msg>, input: SuggestedInput<Msg, R>): View.Child<Msg, R>;
-function InputCombobox<Value, Msg, R = never>(h: Localized<Msg>, input: OptionInput<Value, Msg, R> & ComboboxOptions<Value, Msg, R>): View.Child<Msg, R>;
-function InputCombobox<Value, Msg, R>(h: Localized<Msg>, input: (OptionInput<Value, Msg, R> & ComboboxOptions<Value, Msg, R>) | SuggestedInput<Msg, R>): View.Child<Msg, R> {
-    return input.allowsCustomValue === true ? drawAutocomplete(h, input) : drawCombobox(h, input);
+function InputCombobox<Msg, R = never>(h: Localized<Msg>, input: AutocompleteInput<Msg, R>): View.Child<Msg, R>;
+function InputCombobox<Value, Msg, R = never>(h: Localized<Msg>, input: ComboboxInput<Value, Msg, R>): View.Child<Msg, R>;
+function InputCombobox<Value, Msg, R>(h: Localized<Msg>, input: ComboboxInput<Value, Msg, R> | AutocompleteInput<Msg, R>): View.Child<Msg, R> {
+    const filter = input.onSearch === undefined ? undefined : 'none';
+    return input.allowsCustomValue === true ? drawAutocomplete(h, input, filter) : drawCombobox(h, input, filter);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { InputCombobox, type OptionSearch };
+export { InputCombobox };

@@ -1,7 +1,15 @@
+import 'virtual:@rasm/web-ui/theme.css';
+import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
+import { animationsOf } from '@rasm/testing/web/animations-of';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { DeviceInput } from '@rasm/testing/web/device-input';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect } from 'effect';
+import { LocaleProvider } from '@rasm/web-ui/localization';
+import { OverlayDrawer } from '@rasm/web-ui/overlays/drawer';
+import { Effect, Schema } from 'effect';
+import { UiSchema } from 'effect/ui';
+import { BrowserHost, Html } from 'effect/ui/html';
 import { type Locator, page, userEvent } from 'vitest/browser';
 import { DialogCases } from '#/kit/dialogs.cases';
 
@@ -21,7 +29,28 @@ const openDrawer = Effect.fnUntraced(function* (state: Parameters<typeof openCas
     yield* enters(layers);
 });
 
+const Message = UiSchema.TaggedEnum({ Closed: { reason: Schema.String } });
+
+const Sheet = Html.component({ name: 'Sheet', model: Schema.String, message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+    init: () => '',
+    update: { Closed: (_, { reason }) => reason },
+    view: (h, report) => h.main.children(h.output.attr('aria-label', 'Reports').children(report), OverlayDrawer(h, { title: 'Layers', side: 'end', trigger: h.button.children('Open layers'), onOpen: (open, reason) => (open ? undefined : Message.Closed({ reason })), children: () => h.p('Walls and doors') })),
+});
+
 // --- [TESTS] ---------------------------------------------------------------------------
+
+it.live(
+    'closes a drawer of the library under a finger that swipes from its text to its edge',
+    Effect.fnUntraced(function* () {
+        yield* BrowserHost.mountEffect(Sheet, {}, yield* attachElement('div'), { head: false });
+        yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Open layers' })));
+        const popup = page.getByRole('dialog', { name: 'Layers' });
+        yield* animationsOf(yield* Effect.promise(() => popup.findElement())).settle;
+        yield* DeviceInput.touch(popup.getByText('Walls and doors')).swipe({ x: 300, y: 0 });
+        yield* Effect.promise(() => expect.element(page.getByLabelText('Reports')).toHaveTextContent('swipe'));
+        yield* Effect.promise(() => expect.element(popup).not.toBeInTheDocument());
+    }),
+);
 
 it.live(
     'keeps a dialog open under a finger that slides over its backdrop, and closes it on a tap that presses nothing behind',

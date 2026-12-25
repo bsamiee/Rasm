@@ -210,7 +210,7 @@ const FloatingPanel = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, 
                                                 .frame(h.div)
                                                 .children(
                                                     panel
-                                                        .popup(decorate(h.div, 'popup', Struct.pick(options, ['size', 'tone', 'variant', 'density', 'scheme'])))
+                                                        .popup(decorate(h.div, 'popup', Struct.pick(options, decorate.options)))
                                                         .children(
                                                             panel
                                                                 .header(h.div)

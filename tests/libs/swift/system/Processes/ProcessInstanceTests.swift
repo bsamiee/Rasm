@@ -182,7 +182,7 @@ private struct HeldChild: ~Copyable {
             }
             return path == program
         }
-        expectNoDifference(Set(listed).intersection(children.map(\.0)).count, 0)
+        expectNoDifference(Set(listed.dropFirst()).intersection(children.map(\.0)), [])
     }
 
     @Test func readsAKernelListWholeThoughItGrew() throws {

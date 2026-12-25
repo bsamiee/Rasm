@@ -1,6 +1,5 @@
-import { Schema, Stream } from 'effect';
+import { Effect, Function, MutableRef, Queue, Schema, Stream } from 'effect';
 import { Mount } from 'effect/ui';
-import { HtmlMount } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,30 +19,35 @@ const FollowEnd = Mount.makeStream('FollowEnd', { args: { followsEnd: Schema.Boo
     };
     const isFollowing = ({ followsEnd, top }: ScrollState) => followsEnd && (node.scrollTop >= top - 1 || distanceToEnd() <= 1);
     const updateFollowing = (state: ScrollState, followsEnd: boolean): ScrollState => ({ followsEnd, top: isFollowing(state) ? node.scrollTop : state.top });
-    const resizes = Stream.mergeAll([node, ...node.children].map(HtmlMount.size), { concurrency: 'unbounded' });
-    return Stream.mergeAll<(state: ScrollState) => ScrollState, never, never>(
-        [
-            Stream.map(resizes, () => (state) => scrollTo(isFollowing(state) || distanceToEnd() < 1)),
-            Stream.map(Stream.fromEventListener(node, 'scroll', { passive: true }), () => (state) => updateFollowing(state, isFollowing(state))),
-            Stream.map(Stream.fromEventListener(node, 'scrollend', { passive: true }), () => (state) => updateFollowing(state, isFollowing(state) || isNear())),
-            Stream.map(
-                changes,
-                ({ followsEnd }) =>
-                    () =>
-                        scrollTo(followsEnd),
-            ),
-        ],
-        { concurrency: 'unbounded' },
-    ).pipe(
-        Stream.mapAccum(
-            () => scrollTo(args.followsEnd || distanceToEnd() < 1),
-            (state, transition) => {
-                const next = transition(state);
-                return [next, [next.followsEnd]];
-            },
-        ),
-        Stream.changes,
-    );
+    return Stream.callback<boolean>(
+        Effect.fnUntraced(function* (queue) {
+            const signal = yield* Effect.abortSignal;
+            const state = MutableRef.make(scrollTo(args.followsEnd || distanceToEnd() < 1));
+            const report = (next: ScrollState) => {
+                MutableRef.set(state, next);
+                Queue.offerUnsafe(queue, next.followsEnd);
+            };
+            const followScroll = (hasArrived: () => boolean) => {
+                const last = MutableRef.get(state);
+                report(updateFollowing(last, isFollowing(last) || hasArrived()));
+            };
+            const sizes = yield* Effect.acquireRelease(
+                Effect.sync(() => new ResizeObserver(() => report(scrollTo(isFollowing(MutableRef.get(state)) || distanceToEnd() < 1)))),
+                (observer) => Effect.sync(() => observer.disconnect()),
+            );
+            [node, ...node.children].forEach((element) => {
+                sizes.observe(element);
+            });
+            node.addEventListener('scroll', () => followScroll(Function.constFalse), { passive: true, signal });
+            node.addEventListener('scrollend', () => followScroll(isNear), { passive: true, signal });
+            report(MutableRef.get(state));
+            yield* changes.pipe(
+                Stream.drop(1),
+                Stream.runForEach(({ followsEnd }) => Effect.sync(() => report(scrollTo(followsEnd)))),
+                Effect.forkScoped({ startImmediately: true }),
+            );
+        }),
+    ).pipe(Stream.changes);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

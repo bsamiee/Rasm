@@ -74,7 +74,13 @@ private func resigned(_ tool: FilePath, as identifier: String) async throws -> F
     @Test func anUnsignedFileIsNotValidCode() async throws {
         let unsigned = try TemporaryFolder.current.path.appending("notes.txt")
         try Data("notes".utf8).write(to: URL(filePath: unsigned.string))
-        await #expect(throws: ApplicationError.security(SecurityStatus(errSecCSUnsigned), nil)) { try await CodeSignature.validate(unsigned) }
+        let refusal = await #expect(throws: ApplicationError.self) { try await CodeSignature.validate(unsigned) }
+        let cause: NSError? =
+            switch refusal {
+            case .security(SecurityStatus(errSecCSUnsigned), let cause)?: cause
+            default: nil
+            }
+        expectNoDifference(cause.map { cause in NSError(domain: cause.domain, code: cause.code) }, NSError(domain: NSOSStatusErrorDomain, code: Int(errSecCSUnsigned)))
     }
 
     // --- [FIELDS]

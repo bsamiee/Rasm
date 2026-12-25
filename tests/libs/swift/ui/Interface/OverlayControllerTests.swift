@@ -11,7 +11,9 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-@MainActor private func attachedController(clock: any Clock<Duration> = ContinuousClock(), host: PanelHost = .headless) -> OverlayController {
+private let desk = WindowState(screenVisibleFrame: CGRect(x: 0, y: 0, width: 1_000, height: 800))
+
+@MainActor private func attachedController(clock: any Clock<Duration> = ContinuousClock(), host: PanelHost = PanelHost(offscreen: desk)) -> OverlayController {
     let controller = OverlayController(clock: clock, host: host)
     controller.enter { ($0.isAttached, $0.exposure) = (true, .visible(acceptsInput: true, activity: .active)) }
     return controller
@@ -83,7 +85,7 @@ internal import Testing
 
 @MainActor @Test func panelOverlayOpensAPanelAndClosesIt() {
     let calls = Mutex<[String]>([])
-    let host = PanelHost(offscreen: .detached, present: { _, _ in calls.withLock { $0.append("present") } }, dismiss: { _ in calls.withLock { $0.append("dismiss") } })
+    let host = PanelHost(offscreen: desk, present: { _, _ in calls.withLock { $0.append("present") } }, dismiss: { _ in calls.withLock { $0.append("dismiss") } })
     let controller = attachedController(host: host)
     let presentation = controller.present(.hud) { Text("Volume") }
     presentation.dismiss(animated: false)
@@ -93,7 +95,7 @@ internal import Testing
 
 @MainActor @Test(arguments: [(Overlay.Lane.Panels.shared, 1), (.separate(), 2)]) func laneOpensAPanelForAllItsCardsOrForEach(_ panels: Overlay.Lane.Panels, count: Int) {
     let calls = Mutex<[String]>([])
-    let host = PanelHost(offscreen: .detached, present: { _, _ in calls.withLock { $0.append("present") } }, dismiss: { _ in calls.withLock { $0.append("dismiss") } })
+    let host = PanelHost(offscreen: desk, present: { _, _ in calls.withLock { $0.append("present") } }, dismiss: { _ in calls.withLock { $0.append("dismiss") } })
     let controller = attachedController(host: host)
     let notice = Overlay(.toast) { ($0.placement, $0.lane.panels) = (.panel(.hud, at: .screen(.top)), panels) }
     let shown = (0..<2).map { _ in controller.present(notice, animated: false) { Text("Saved") } }
@@ -103,7 +105,7 @@ internal import Testing
 }
 
 @MainActor @Test func sharedPanelTakesClicksWhereItsCardsAre() {
-    let controller = attachedController(host: PanelHost(offscreen: .detached, present: { _, _ in }, dismiss: { _ in }))
+    let controller = attachedController(host: PanelHost(offscreen: desk, present: { _, _ in }, dismiss: { _ in }))
     let notice = Overlay(.toast) { ($0.placement, $0.lane.panels) = (.panel(.hud, at: .screen(.top)), .shared) }
     let card = controller.present(notice, animated: false) { Text("Saved") }
     controller.place(card.id, at: CGRect(x: 0, y: 0, width: 100, height: 40))
@@ -113,7 +115,7 @@ internal import Testing
 }
 
 @MainActor @Test(.timeLimit(.minutes(1))) func cardDrawnByItsReaderIsPresentedAndOpensNoPanel() async {
-    let controller = attachedController(host: PanelHost(offscreen: .detached, present: { _, _ in Issue.record("A panel opened") }))
+    let controller = attachedController(host: PanelHost(offscreen: desk, present: { _, _ in Issue.record("A panel opened") }))
     let presentation = controller.present(.peek, animated: false) { Text("Volume") }
     let isPresented = await presentation.isPresented()
     expectNoDifference(isPresented, true)
@@ -133,7 +135,7 @@ internal import Testing
 }
 
 @MainActor @Test func eventsNameEachStepOnce() async {
-    let controller = OverlayController(host: .headless)
+    let controller = OverlayController(host: PanelHost(offscreen: desk))
     let events = controller.events()
     controller.enter { ($0.isAttached, $0.exposure) = (true, .visible(acceptsInput: true, activity: .active)) }
     let presentation = controller.present(.hud) { Text("Volume") }
@@ -165,7 +167,7 @@ internal import Testing
     var shows = 0
     var controller: OverlayController?
     let host = PanelHost(
-        offscreen: .detached,
+        offscreen: desk,
         present: { _, _ in
             shows += 1
             controller?.present(.hud) { Text("Again") }
@@ -189,7 +191,7 @@ internal import Testing
     let calls = Mutex<[String]>([])
     var controller: OverlayController?
     let host = PanelHost(
-        offscreen: .detached,
+        offscreen: desk,
         present: { _, _ in
             calls.withLock { $0.append("present began") }
             controller?.dismiss(in: .hud, animated: false)
@@ -222,7 +224,7 @@ internal import Testing
 }
 
 @MainActor @Test(.timeLimit(.minutes(1))) func requestTakenBackBeforeItsTurnWasNeverPresented() async {
-    let controller = OverlayController(host: .headless)
+    let controller = OverlayController(host: PanelHost(offscreen: desk))
     let presentation = controller.present(.dialog) { Text("Pick") }
     presentation.dismiss()
     let wasPresented = await presentation.isPresented()

@@ -1,4 +1,5 @@
 import { expect, it } from '@effect/vitest';
+import { animationsOf } from '@rasm/testing/web/animations-of';
 import { openCase } from '@rasm/testing/web/open-case';
 import { Effect } from 'effect';
 import { page, userEvent } from 'vitest/browser';
@@ -25,15 +26,18 @@ it.live(
         const presses = yield* recordEvents('contextmenu');
         yield* Effect.promise(() => area.click({ button: 'right', position: { x: 420, y: 160 } }));
         yield* Effect.promise(() => expect.element(row('North')).toBeVisible());
-        yield* Effect.sleep('400 millis');
+        const [press] = presses();
+        const findCenter = () => {
+            const east = middle('East');
+            const west = middle('West');
+            return { x: (east.x + west.x) / 2, y: (east.y + west.y) / 2 };
+        };
+        yield* animationsOf(document.body).settle;
+        yield* Effect.promise(() => expect.poll(() => Math.hypot(findCenter().x - (press?.clientX ?? 0), findCenter().y - (press?.clientY ?? 0))).toBeLessThan(3));
+        const center = findCenter();
         const north = middle('North');
         const east = middle('East');
-        const west = middle('West');
-        const center = { x: (east.x + west.x) / 2, y: (east.y + west.y) / 2 };
-        const [press] = presses();
 
-        expect(Math.abs(center.x - (press?.clientX ?? 0))).toBeLessThan(3);
-        expect(Math.abs(center.y - (press?.clientY ?? 0))).toBeLessThan(3);
         expect(Math.abs(north.x - center.x)).toBeLessThan(2);
         expect(center.y - north.y).toBeCloseTo(east.x - center.x, 0);
 

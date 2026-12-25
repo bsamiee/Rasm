@@ -186,9 +186,9 @@
         select { flex: 1; min-inline-size: 0; min-block-size: var(--target); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     }
 
-    :is(.part-Dialog-popup, .part-Drawer-content) > .part-title { font: var(--text-1) / var(--leading-1) var(--font-body); letter-spacing: var(--tracking-1); }
+    :is(.part-Dialog-popup, .part-Drawer-popup) > .part-title { font: var(--text-1) / var(--leading-1) var(--font-body); letter-spacing: var(--tracking-1); }
 
-    :is(.part-Dialog-popup, .part-Drawer-content) > .part-close { border: 1px solid var(--color-neutral-border); }
+    :is(.part-Dialog-popup, .part-Drawer-popup) > .part-close { border: 1px solid var(--color-neutral-border); }
 
     .part-Drawer-popup { --measure: 42rem; }
 

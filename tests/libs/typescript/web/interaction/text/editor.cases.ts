@@ -22,7 +22,9 @@ const Model = Schema.Struct({ value: TokenText, selection: TokenText.Span, query
 
 const spend = (work: number) => Number.sumAll(Array.makeBy(work, Math.sqrt));
 
-const offered = ({ query }: typeof Model.Type) => (query === null ? [] : people.filter(({ value }) => value.startsWith(query.text)));
+const findPeople = (query: string) => people.filter(({ value }) => value.startsWith(query));
+
+const offered = ({ query }: typeof Model.Type) => (query === null ? [] : findPeople(query.text));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -38,10 +40,10 @@ const MessageDraft = Html.component({ name: 'MessageDraft', props: Schema.Struct
                 Selected: ({ selection }) => $.evolve({ selection }),
                 Matched: ({ match }) => $.evolve({ index: 0, query: Option.match(match, { onNone: () => null, onSome: ({ query, start, end, place }) => ({ text: query, start, end, below: place.y >= 0 && place.height > 0 }) }) }),
                 Stepped: ({ by }) => $.evolve({ index: ($.model.index + by + offered($.model).length) % offered($.model).length }),
-                Chosen: ({ keepQuery }) => {
-                    const { index, query, value } = $.model;
-                    const person = offered($.model)[index];
-                    return person === undefined || query === null ? $.model : $.evolve({ value: value.replace(query, TokenText.of(person, keepQuery ? ` @${query.text}` : ' ')) });
+                Chosen: ({ match, keepQuery }) => {
+                    const { index, value } = $.model;
+                    const person = findPeople(match.query)[index];
+                    return person === undefined ? $.model : $.evolve({ value: value.replace(match, TokenText.of(person, keepQuery ? ` @${match.query}` : ' ')) });
                 },
                 Submitted: () => $.evolve({ sent: [...$.model.sent, $.model.value.label], value: TokenText.of() }),
                 Received: ({ files, items, selection }) =>

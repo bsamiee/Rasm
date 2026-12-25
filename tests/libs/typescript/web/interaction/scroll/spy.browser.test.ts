@@ -1,7 +1,7 @@
 import { it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect, Stream } from 'effect';
+import { Effect } from 'effect';
 import { page } from 'vitest/browser';
 import { ScrollSpyCases } from '#/scroll/spy.cases';
 
@@ -20,7 +20,13 @@ it.live.each([
         const opened = yield* openCase(ScrollSpyCases[state]);
         yield* opened.expectStatus('Reports', / at rest$/v);
         const scroller = page.getByTestId('scroller').element();
-        yield* Effect.forEach(to, (place) => Effect.all([Stream.runHead(Stream.fromEventListener(scroller, 'scrollend')), Effect.sync(() => scroller.scrollTo({ ...place, behavior: 'instant' }))], { concurrency: 'unbounded', discard: true }));
+        yield* Effect.callback<void>((resume) => {
+            const scrollThrough = ([place, ...rest]: readonly ScrollToOptions[]) => {
+                scroller.addEventListener('scrollend', () => (rest.length === 0 ? resume(Effect.void) : scrollThrough(rest)), { once: true });
+                scroller.scrollTo({ ...place, behavior: 'instant' });
+            };
+            scrollThrough(to);
+        });
         yield* opened.expectStatus('Reports', reads);
     }),
 );

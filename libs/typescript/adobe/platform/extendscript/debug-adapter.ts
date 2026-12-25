@@ -207,7 +207,12 @@ class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/exte
         // --- [REQUESTS]
 
         const connect = Effect.fnUntraced(function* ({ specifier: requested, engine }: typeof Target.Type, program: Option.Option<string>) {
-            const specifier = yield* Effect.try({ try: () => core.ResolveApplicationSpecifier(requested), catch: (cause) => SearchError.from({ _tag: 'Missing' }, 'application', { query: requested, candidates: core.GetInstalledApplications().map(Struct.get('specifier')) })(cause) });
+            const { specifier } = yield* Effect.try({ try: () => ({ specifier: core.ResolveApplicationSpecifier(requested), candidates: core.GetInstalledApplications().map(Struct.get('specifier')) }), catch: ObjectModelError.refused(`application ${requested}`) }).pipe(
+                Effect.filterOrFail(
+                    (found) => found.candidates.includes(found.specifier),
+                    (found) => SearchError.from({ _tag: 'Missing' }, 'application', { query: requested, candidates: found.candidates })(),
+                ),
+            );
             yield* Effect.try({ try: () => core.IsApplicationRunning(specifier), catch: ObjectModelError.refused(`running status of ${specifier}`) }).pipe(Effect.filterOrFail(Function.identity, ObjectModelError.unavailable(`running instance of ${specifier}`)));
             const engines = Option.toArray(yield* request(specifier, 'connect', {}, '', 60)).flatMap(Xml.children('engine'));
             const name = yield* lookup(

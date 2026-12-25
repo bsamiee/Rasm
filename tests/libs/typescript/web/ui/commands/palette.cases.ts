@@ -21,6 +21,8 @@ const RoomAreaForm = CommandRegistry.makeForm(Schema.Struct({ name: Schema.NonEm
 
 const RoomNameForm = CommandRegistry.makeForm(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^\D/v, { message: 'Start with a letter' })) }), ({ name }) => toLogMessage(`create ${name}`));
 
+const DraftNameForm = CommandRegistry.makeForm(Schema.Struct({ name: Schema.NonEmptyString }), ({ name }) => toLogMessage(`publish ${name}`));
+
 const joineryStandard = { id: 'din', label: 'DIN 919 joinery', message: toLogMessage('standard din') };
 
 const buildRoom = (id: string, label: string) => ({
@@ -36,7 +38,7 @@ const buildRoom = (id: string, label: string) => ({
     ],
 });
 
-const rooms = ['Entrance hall', 'Reading room', 'Courtyard', 'Archive', 'Workshop', 'Plant room'].map((title) => buildRoom(title.toLowerCase().replace(' ', '-'), title));
+const rooms = ['Entrance hall', 'Reading room', 'Courtyard', 'Archive', 'Workshop', 'Plant room'].map((title, index) => ({ ...buildRoom(title.toLowerCase().replace(' ', '-'), title), ...(index === 0 && { shortcut: 'Mod+Shift+H' as const }) }));
 
 const manyRooms = Array.makeBy(10_000, (index) => buildRoom(`${index}`, `Room ${index}`));
 
@@ -44,7 +46,7 @@ const exportDrawing = { id: 'export', label: 'Export drawing', group: { label: '
 
 const clearDrawing = { id: 'clear', label: 'Clear drawing', hold: { for: '1 second', instead: toLogMessage('ask before clearing') }, message: toLogMessage('clear') } as const;
 
-const shareMenu = { id: 'share', label: 'Share drawing', message: toLogMessage('share'), actions: [{ id: 'link', label: 'Copy a link', message: toLogMessage('copy') }, null] };
+const shareMenu = { id: 'share', label: 'Share drawing', message: toLogMessage('share'), actions: [{ id: 'link', label: 'Copy a link', message: toLogMessage('copy') }, null, { id: 'send', label: 'Send to…', actions: [{ id: 'joiner', label: 'Joiner', message: toLogMessage('send to the joiner') }] }] };
 
 const Drawing = Html.component({
     name: 'Drawing',
@@ -65,12 +67,23 @@ const Drawing = Html.component({
         const { busy = false, loading = false, failed = false, many = false, preview = false, inline = false, files = false } = h.props;
         const sheet = [
             { id: 'save', label: 'Save drawing', group: 'Drawing', shortcut: 'Mod+S' as const, keywords: ['store'], message: toLogMessage('save') },
-            { id: 'publish', label: 'Publish set', group: 'Drawing', keywords: ['release', 'issue'], shortcut: 'Mod+Shift+P' as const, disabled: busy ? 'Wait for the upload' : false, message: toLogMessage('publish') },
+            {
+                id: 'publish',
+                label: 'Publish set',
+                group: 'Drawing',
+                keywords: ['release', 'issue'],
+                shortcut: 'Mod+Shift+P' as const,
+                disabled: busy ? 'Wait for the upload' : false,
+                result: AsyncResult.initial(loading),
+                message: toLogMessage('publish'),
+                actions: [{ id: 'draft', label: 'Publish as a draft', form: DraftNameForm }],
+            },
             { id: 'grid', label: 'Show grid', group: 'View', shortcut: 'G' as const, checked: grid, message: Message.Toggled() },
             {
                 id: 'scale',
                 label: 'Change scale…',
                 group: 'View',
+                shortcut: 'Mod+Shift+L' as const,
                 actions: [
                     { id: 'half', label: '1:50', message: toLogMessage('1:50') },
                     { id: 'full', label: '1:100', message: toLogMessage('1:100') },

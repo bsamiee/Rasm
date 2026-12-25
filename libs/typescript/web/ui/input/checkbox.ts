@@ -1,4 +1,5 @@
-import { Effect, Schema, Stream } from 'effect';
+import { track } from '@rasm/web-interaction/track';
+import { Schema } from 'effect';
 import { Mount } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { InputField } from '#/input/field';
@@ -12,11 +13,17 @@ interface Options<Msg, R> extends Omit<InputField<boolean, Msg, R>, 'value' | 'o
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Indeterminate = Mount.makeStream('InputCheckboxIndeterminate', { args: { indeterminate: Schema.Boolean } }, (node: HTMLInputElement, _args, changes) =>
-    changes.pipe(
-        Stream.switchMap(({ indeterminate }) => Stream.make(indeterminate).pipe(Stream.concat(Stream.map(Stream.fromEventListener(node, 'change'), () => indeterminate)))),
-        Stream.tap((indeterminate) => Effect.sync(() => Object.assign(node, { indeterminate }))),
-        Stream.drain,
+const Indeterminate = Mount.makeStream('InputCheckboxIndeterminate', { args: { indeterminate: Schema.Boolean } }, (node: HTMLInputElement, args, changes) =>
+    track<typeof args, null, never>(
+        {
+            initial: null,
+            listeners: [[node, { change: (state) => ({ state }) }]],
+            draw: (_state, _before, { indeterminate }) => {
+                Object.assign(node, { indeterminate });
+            },
+        },
+        args,
+        changes,
     ),
 );
 

@@ -48,6 +48,7 @@
         "./scrubbing/scrub": "./scrubbing/scrub.ts",
         "./selection/list": "./selection/list.ts",
         "./selection/marquee": "./selection/marquee.ts",
+        "./synchronous-stream": "./synchronous-stream.ts",
         "./text/editor": "./text/editor.ts",
         "./text/token-text": "./text/token-text.ts",
         "./text/trigger": "./text/trigger.ts",

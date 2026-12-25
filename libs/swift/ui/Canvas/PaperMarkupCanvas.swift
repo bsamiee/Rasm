@@ -407,7 +407,7 @@ private struct PaperMarkupSurface: NSViewControllerRepresentable {
 extension PaperMarkup {
     public init(drawing: PKDrawing, bounds: CGRect) {
         self.init(bounds: bounds)
-        append(contentsOf: drawing)
+        subelements.append(contentsOf: drawing.strokes.map { stroke in stroke as any Markup })
     }
 }
 

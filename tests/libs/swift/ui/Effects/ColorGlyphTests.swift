@@ -13,7 +13,7 @@ struct ColorGlyphTests {
     @Test(arguments: ["🎱", "🕶️", "🖤"]) func aDarkEmojiKeepsTheTonesItsFontDraws(_ emoji: String) throws {
         let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 16, nil)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: emoji, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
-        let scale: CGFloat = 4
+        let scale: CGFloat = 16
         let instances = try GlyphVisualization.instances(in: [(line: line, clipTransform: matrix_identity_float4x4)], source: emoji, color: .one, rasterScale: scale)
         let glyph = try #require(instances.first?.bitmap)
         let (width, height) = (Int(glyph.size.x), Int(glyph.size.y))
@@ -36,7 +36,7 @@ struct ColorGlyphTests {
         let errors = codes.indices.filter(isEven).flatMap { index -> [Float] in
             (0..<3).map { channel in abs(code(Float(glyph.pixels[index][channel])) - Float(codes[index][channel])) }
         }
-        let largest = try #require(errors.max())
+        let largest = try #require(errors.max(), "No area of the emoji is even")
         #expect(largest < 2)
     }
 

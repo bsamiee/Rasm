@@ -21,8 +21,8 @@ const formatCount = ({ count, maximum = 99 }: Count, locale = english): string =
 };
 
 const Badge = Object.assign(
-    <Msg>(h: Localized<Msg>, { count, maximum, formatLabel, ...styleOptions }: StyleOptions & Count & { readonly formatLabel: (count: number) => string }) =>
-        decorate(h.span, 'badge', styleOptions).children(h.span.attr('aria-hidden', 'true').children(formatCount({ count, maximum }, h.reads.locale)), h.span.attr('data-visually-hidden', '').children(formatLabel(count))),
+    <Msg>(h: Localized<Msg>, { count, maximum, formatLabel, ...styles }: StyleOptions<'badge'> & Count & { readonly formatLabel: (count: number) => string }) =>
+        decorate(h.span, 'badge', styles).children(h.span.attr('aria-hidden', 'true').children(formatCount({ count, maximum }, h.reads.locale)), h.span.attr('data-visually-hidden', '').children(formatLabel(count))),
     { formatCount },
 );
 

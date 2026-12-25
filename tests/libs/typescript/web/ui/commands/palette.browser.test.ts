@@ -68,7 +68,7 @@ it.live(
 it.live(
     'runs an action from the palette as its button and its menu do',
     Effect.fnUntraced(function* () {
-        const { keyboard, openPalette, expectStatus } = yield* openDrawing(PaletteCases.files);
+        const { pressShortcut, keyboard, openPalette, expectStatus } = yield* openDrawing(PaletteCases.files);
         yield* openPalette;
         yield* keyboard('Export');
         yield* expectHighlighted('Export drawing');
@@ -80,6 +80,14 @@ it.live(
         yield* openPalette;
         yield* keyboard('Share drawing{Enter}');
         yield* expectStatus('Log', 'ask before clearing, share');
+        yield* openPalette;
+        yield* keyboard('Share drawing');
+        yield* pressShortcut('k');
+        yield* expectHighlighted('Copy a link');
+        yield* keyboard('{ArrowDown}{Enter}');
+        yield* expectHighlighted('Joiner');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Log', 'ask before clearing, share, send to the joiner');
     }),
 );
 
@@ -115,9 +123,9 @@ it.live(
 );
 
 it.live(
-    'opens a page of commands, keeps it under a held Backspace, and goes back to the row it left',
+    'opens a page of commands, by its row or its key, keeps it under a held Backspace, and goes back to the row it left',
     Effect.fnUntraced(function* () {
-        const { keyboard, expectStatus, openPalette } = yield* openDrawing(PaletteCases.page);
+        const { pressShortcut, keyboard, expectStatus, openPalette } = yield* openDrawing(PaletteCases.page);
         yield* openPalette;
         yield* keyboard('change{Enter}');
         yield* expectHighlighted('1:50');
@@ -129,16 +137,21 @@ it.live(
         yield* keyboard('{Enter}{ArrowDown}{Enter}');
         yield* expectClosed();
         yield* expectStatus('Log', '1:100');
+        yield* pressShortcut('{Shift>}l{/Shift}');
+        yield* expectHighlighted('1:50');
     }),
 );
 
 it.live(
-    'shows what one can do with the highlighted room, and runs it by its key from the field',
+    'shows what one can do with the highlighted room, and runs it by its key from the field alone',
     Effect.fnUntraced(function* () {
         const { pressShortcut, expectFocus, keyboard, expectStatus, openPalette } = yield* openDrawing(PaletteCases.page);
+        yield* pressShortcut('e');
+        yield* pressShortcut('{Shift>}h{/Shift}');
         yield* openPalette;
         yield* keyboard('courtyard');
         yield* expectHighlighted('Courtyard');
+        assert.deepStrictEqual(getLabels(), ['Courtyard', 'Create room', 'Add room by area']);
         yield* pressShortcut('k');
         yield* expectHighlighted('Open room');
         yield* expectFocus(field);
@@ -147,10 +160,10 @@ it.live(
         yield* expectHighlighted('Courtyard');
         yield* pressShortcut('e');
         yield* expectClosed();
-        yield* expectStatus('Log', 'rename courtyard');
+        yield* expectStatus('Log', 'open entrance-hall, rename courtyard');
         yield* openPalette;
         yield* keyboard('{Enter}');
-        yield* expectStatus('Log', 'rename courtyard, open courtyard');
+        yield* expectStatus('Log', 'open entrance-hall, rename courtyard, open courtyard');
     }),
 );
 
@@ -181,6 +194,10 @@ it.live(
         yield* keyboard('publish');
         yield* expectHighlighted('Publish set');
         yield* Effect.promise(() => expect.element(getOption('Publish set')).toHaveAccessibleDescription('Wait for the upload'));
+        yield* keyboard('{Enter}');
+        yield* pressShortcut('k');
+        yield* expectHighlighted('Publish as a draft');
+        yield* Effect.promise(() => expect.element(getOption('Publish as a draft')).toHaveAccessibleDescription('Wait for the upload'));
         yield* keyboard('{Enter}');
         yield* Effect.promise(() => expect.element(palette).toBeVisible());
         yield* expectStatus('Log', '');
@@ -264,16 +281,44 @@ it.live(
 );
 
 it.live(
-    'opens again while it is still leaving',
+    'opens again at any moment of its exit, and leaves the keys of the page to the page',
     Effect.fnUntraced(function* () {
-        const { pressShortcut, expectFocus, keyboard } = yield* openDrawing(PaletteCases.page);
-        yield* pressShortcut('k');
-        yield* expectFocus(field);
+        const { mod, pressShortcut, expectFocus, expectStatus, keyboard, openPalette } = yield* openDrawing(PaletteCases.page);
+        yield* openPalette;
         yield* keyboard('save{Escape}{Escape}');
-        yield* pressShortcut('k');
-        yield* expectFocus(field);
+        yield* pressShortcut('s');
+        yield* expectStatus('Log', 'save');
+        yield* openPalette;
         yield* Effect.promise(() => expect.element(field).toHaveValue(''));
         yield* expectHighlighted('Save drawing');
+        const popup = palette.element();
+        yield* Effect.promise(() => expect.poll(() => getComputedStyle(popup).opacity).toBe('1'));
+        const exit = Promise.withResolvers<unknown>();
+        popup.addEventListener('transitionrun', () => (Object.hasOwn(popup.dataset, 'endingStyle') ? exit.resolve(Promise.allSettled(popup.getAnimations().map(({ finished }) => finished))) : undefined));
+        yield* keyboard('{Escape}');
+        yield* Effect.promise(() => exit.promise);
+        ['keydown', 'keyup'].forEach((type) => {
+            document.body.dispatchEvent(new KeyboardEvent(type, { key: 'k', code: 'KeyK', ctrlKey: mod === 'Control', metaKey: mod === 'Meta', bubbles: true, cancelable: true, composed: true }));
+        });
+        yield* expectFocus(field);
+        yield* expectHighlighted('Save drawing');
+    }),
+);
+
+it.live(
+    'stays closed where Escape comes in the moment it appears',
+    Effect.fnUntraced(function* () {
+        const { pressShortcut } = yield* openDrawing(PaletteCases.page);
+        const observer = new MutationObserver(() => {
+            const [input] = field.elements();
+            (input === document.activeElement ? observer : undefined)?.disconnect();
+            (input === document.activeElement ? input : undefined)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true, composed: true }));
+        });
+        observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+        yield* pressShortcut('k');
+        yield* expectClosed();
+        yield* Effect.promise(() => document.body.animate([], 300).finished);
+        assert.deepStrictEqual(palette.elements(), []);
     }),
 );
 
@@ -326,8 +371,15 @@ it.live(
 it.live(
     'asks whoever holds the rows for what is typed, and says so while they load',
     Effect.fnUntraced(function* () {
-        const { keyboard, expectStatus, openPalette } = yield* openDrawing(PaletteCases.loading);
+        const { pressShortcut, keyboard, expectStatus, openPalette } = yield* openDrawing(PaletteCases.loading);
         yield* openPalette;
+        yield* keyboard('publish');
+        yield* pressShortcut('k');
+        yield* expectHighlighted('Publish as a draft');
+        yield* keyboard('{Enter}');
+        yield* pressShortcut('k');
+        yield* expectHighlighted('Publish set');
+        yield* keyboard('{Escape}');
         yield* keyboard('standards{Enter}');
         yield* Effect.promise(() => expect.element(palette.getByRole('status')).toHaveTextContent('Search standards…, Loading'));
         yield* keyboard('919');

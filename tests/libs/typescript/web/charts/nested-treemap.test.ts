@@ -1,4 +1,5 @@
 import { assert, it } from '@effect/vitest';
+import { Hierarchy } from '@rasm/web-charts/hierarchy';
 import { nestedTreemap } from '@rasm/web-charts/nested-treemap';
 import { findNearestPoint } from '@tanstack/charts/scene';
 import { Array, Schema } from 'effect';
@@ -8,7 +9,7 @@ import { compileScene, theme } from '#/fixtures/compile-scene';
 
 const Leaf = Schema.Struct({ folder: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 })), letters: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 18 })), size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })) });
 
-const tree = (rows: readonly { readonly path: string; readonly size: number }[], options: Partial<Parameters<typeof nestedTreemap<(typeof rows)[number]>>[1]> = {}) => nestedTreemap(rows, { ...options, theme, path: ({ path }) => path, value: ({ size }) => size });
+const tree = (rows: readonly { readonly path: string; readonly size: number }[], { root, levels = Infinity }: { readonly root?: string; readonly levels?: number } = {}) => nestedTreemap(Hierarchy.of(rows, { path: ({ path }) => path, value: 'size' }).open(root), { theme, levels });
 
 const boxesOf = ({ leaves }: ReturnType<typeof compileScene>) => new Map(leaves.flatMap(({ node }) => (node.kind === 'rect' ? [[node.key, node] as const] : [])));
 
@@ -32,7 +33,7 @@ it.prop('keeps each box in its branch and each name whole in its own box', { row
         .filter(({ key }) => boxes.has(key))
         .forEach(({ key, datum }) => {
             const own = boxes.get(key);
-            const [parent] = datum.ancestorIds.flatMap((id) => Array.fromNullishOr(boxes.get(`treemap-0:${id}`)));
+            const parent = boxes.get(`treemap-0:${datum.parent?.data.id}`);
             assert.isTrue(own !== undefined && (parent === undefined || (own.x >= parent.x && own.y >= parent.y && own.x + own.width <= parent.x + parent.width && own.y + own.height <= parent.y + parent.height)));
         });
     labels.forEach(({ key, x, y, right, bottom }) => {
@@ -61,7 +62,7 @@ it('opens a branch over the whole plot in the color it had among the others', ()
     const size = { width: 640, height: 400 };
     const closed = compileScene(tree(files, { levels: 1 }), size);
     const opened = compileScene(tree(files, { root: '/vendor', levels: 1 }), size);
-    const colorOf = (id: string) => closed.scene.points.find(({ datum }) => datum.id === id)?.color;
+    const colorOf = (id: string) => closed.scene.points.find(({ datum }) => datum.data.id === id)?.color;
 
     assert.deepStrictEqual(
         Array.map(closed.scene.points, ({ xValue }) => xValue),

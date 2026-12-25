@@ -63,7 +63,7 @@ const moveOrders = ({ ids, list, before, items }: { readonly ids: readonly strin
 const OrdersPage = Html.component({
     name: 'OrdersPage',
     props: Schema.Struct({
-        variant: Schema.optionalKey(Schema.Literals(['selectable', 'clickable', 'linked', 'plain', 'table', 'tree', 'movable', 'movableTree', 'movableTable', 'pair', 'growing', 'longList', 'longTree', 'longTable'])),
+        variant: Schema.optionalKey(Schema.Literals(['selectable', 'clickable', 'linked', 'plain', 'table', 'tree', 'treeTable', 'movable', 'movableTree', 'movableTable', 'pair', 'growing', 'longList', 'longTree', 'longTable'])),
         query: Schema.optionalKey(CollectionQuery),
         locale: Schema.optionalKey(Schema.String),
         groups: Schema.optionalKey(Schema.Literals(['stacked', 'beside'])),
@@ -116,7 +116,7 @@ const OrdersPage = Html.component({
 const OrdersList = Html.component({
     name: 'OrdersList',
     props: Schema.Struct({
-        variant: Schema.Literals(['selectable', 'clickable', 'linked', 'plain', 'table', 'tree', 'movable', 'movableTree', 'movableTable', 'pair', 'growing', 'longList', 'longTree', 'longTable']),
+        variant: Schema.Literals(['selectable', 'clickable', 'linked', 'plain', 'table', 'tree', 'treeTable', 'movable', 'movableTree', 'movableTable', 'pair', 'growing', 'longList', 'longTree', 'longTable']),
         groups: Schema.Literals(['stacked', 'beside']),
         items: Schema.Array(Order),
         tree: Schema.Array(Folder),
@@ -135,6 +135,7 @@ const OrdersList = Html.component({
     view: (h) => {
         const { groups, items, tree, variant, query, current, basket, count } = h.props;
         const common = { label: 'Orders', items, groups, query, search: 'Search orders', capacity: 3, onQuery: (next: CollectionQuery) => Message.Queried({ query: next }) } as const;
+        const commonTree = { label: 'Folders', items: tree, query, search: 'Search folders', onQuery: (next: CollectionQuery) => Message.Queried({ query: next }), itemAction: ({ id }: Folder) => ({ message: Message.Logged({ text: `opened ${id}` }) }) } as const;
         return {
             selectable: () =>
                 Orders(h, {
@@ -181,7 +182,8 @@ const OrdersList = Html.component({
             movableTable: () => Orders(h, { ...common, layout: CollectionTable(), onMove: moveOrders }),
             movable: () => Orders(h, { ...common, canDrop: ({ id }, { list }) => (id === 'a' && list === 'refunded' ? 'Ann keeps her order' : true), onMove: moveOrders }),
             movableTree: () => Folders(h, { label: 'Folders', items: tree, query, onQuery: (next) => Message.Queried({ query: next }), onMove: ({ items: moved }) => Message.MovedFolders({ folders: moved }) }),
-            tree: () => Folders(h, { label: 'Folders', items: tree, query, ...(current !== undefined && { current }), search: 'Search folders', onQuery: (next) => Message.Queried({ query: next }), itemAction: ({ id }) => ({ message: Message.Logged({ text: `opened ${id}` }) }) }),
+            tree: () => Folders(h, { ...commonTree, ...(current !== undefined && { current }) }),
+            treeTable: () => Folders(h, { ...commonTree, layout: CollectionTable() }),
         }[variant]();
     },
 });
@@ -200,9 +202,11 @@ const CollectionCases = Case.make(OrdersPage, {
     table: { props: { variant: 'table' } },
     groupedTable: { props: { variant: 'table', query: grouped } },
     tree: { props: { variant: 'tree' } },
+    treeTable: { props: { variant: 'treeTable', query: CollectionQuery.empty.withColumn(['id', 'name'], 'id', { before: null }) } },
     persian: { props: { variant: 'tree', locale: 'fa' } },
     movable: { props: { variant: 'movable' } },
     pair: { props: { variant: 'pair' } },
+    emptyBasket: { props: { variant: 'pair', removedIds: ['c', 'd'] } },
     growing: { props: { variant: 'growing' } },
     movableBoard: { props: { variant: 'movable', query: grouped, groups: 'beside' } },
     movableTree: { props: { variant: 'movableTree' } },

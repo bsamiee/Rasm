@@ -1,5 +1,5 @@
 import type { RecordFields } from '@rasm/records/fields';
-import { Array, Effect, Formatter, Option, Predicate, type Record, Schema } from 'effect';
+import { Array, Effect, Formatter, Option, Predicate, Schema } from 'effect';
 import { Command, Component, Renderer, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Field, FieldProps } from 'effect/ui/kit';
@@ -23,7 +23,7 @@ interface InputField<Value, Msg, R = never> extends ListItem<Msg, R>, StyleOptio
     readonly onCommit?: ((value: Value) => Msg) | undefined;
     readonly onClear?: Msg | undefined;
     readonly onBlur?: Msg | undefined;
-    readonly definition?: RecordFields<Record.ReadonlyRecord<string, unknown>>[string] | undefined;
+    readonly definition?: RecordFields[string] | undefined;
 }
 
 interface Frame<Msg, R> extends Omit<InputField<unknown, Msg, R>, 'value' | 'onUpdate' | 'onCommit' | 'onClear'> {
@@ -73,8 +73,9 @@ const Control = decorate(
 const renderField = <Msg, R = never>(
     h: Html.H<Msg>,
     { key, path, label, labelHidden = false, description, errors = [], warnings = [], required = false, busy = false, disabled = false, leading, trailing, above, below, size, tone, variant, density, scheme, labelElement, hasFrame = false, filled, onBlur }: Frame<Msg, R>,
-    control: (field: Component.Headless.Parts<typeof Control>) => View.Content<Msg, R>,
+    control: (field: Component.Headless.Parts<typeof Control>, styleOptions: StyleOptions) => View.Content<Msg, R>,
 ) => {
+    const styleOptions = { size, tone, variant, density, scheme };
     const descriptions = [description, disabled].filter(Predicate.isString);
     const described = descriptions.length + warnings.length > 0;
     return Control(h, {
@@ -86,7 +87,7 @@ const renderField = <Msg, R = never>(
                 labelElement === 'label' && Predicate.isString(content) ? field.unit(h.label.key(part)).attr('class', `part-${part} part-unit`).children(content) : Array.match(View.children([content]), { onEmpty: () => undefined, onNonEmpty: (nodes) => View.withContent(h.span.key(part).class(`part-${part}`), nodes) });
             const units = labelElement === 'label' ? [leading, trailing].filter(Predicate.isString) : [];
             const name = Predicate.isFunction(labelElement) ? labelElement(h.div) : { label: () => field.label(h.label), legend: () => field.legend(h.span), control: () => undefined }[labelElement]();
-            const controlContent = [renderAffix('above', above), renderAffix('leading', leading), control(field), renderAffix('trailing', trailing), renderAffix('below', below)];
+            const controlContent = [renderAffix('above', above), renderAffix('leading', leading), control(field, styleOptions), renderAffix('trailing', trailing), renderAffix('below', below)];
             return field.root(h.div.attr('data-path', path === undefined ? undefined : encodePath(path))).children(
                 name?.attrs({ 'data-visually-hidden': labelHidden ? '' : undefined }).children(label, units.length === 0 ? undefined : h.span.attr('data-visually-hidden', '').children(` ${units.join(' ')}`), required ? h.span.attrs({ class: 'part-required', 'aria-hidden': 'true' }).children('*') : undefined),
                 described
@@ -99,7 +100,7 @@ const renderField = <Msg, R = never>(
                           )
                     : undefined,
                 hasFrame
-                    ? decorate(h.div.key('frame'), 'inputGroup', { size, tone, variant, density, scheme })
+                    ? decorate(h.div.key('frame'), 'inputGroup', styleOptions)
                           .attr('aria-busy', busy ? 'true' : undefined)
                           .children(controlContent)
                     : controlContent,

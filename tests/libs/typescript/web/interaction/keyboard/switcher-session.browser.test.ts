@@ -102,3 +102,17 @@ it.live(
         yield* expectStatus('Open sheet', 'Section');
     }),
 );
+
+it.live(
+    'opens the next sheet at a tap so quick that Alt is up before the next task',
+    Effect.fnUntraced(function* () {
+        const { expectStatus } = yield* open;
+        const press = (type: string, init: KeyboardEventInit) => document.body.dispatchEvent(new KeyboardEvent(type, { ...init, bubbles: true, cancelable: true, composed: true }));
+        press('keydown', { key: 'Alt', code: 'AltLeft', altKey: true });
+        press('keydown', { key: 'q', code: 'KeyQ', altKey: true });
+        press('keyup', { key: 'q', code: 'KeyQ', altKey: true });
+        press('keyup', { key: 'Alt', code: 'AltLeft' });
+        yield* expectStatus('Session', 'Committed');
+        yield* expectStatus('Open sheet', 'Section');
+    }),
+);

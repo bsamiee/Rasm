@@ -109,3 +109,17 @@ it.live(
         expect(yield* Effect.promise(() => scanAccessibility(document.body))).toStrictEqual([]);
     }),
 );
+
+it.live(
+    'records keys pressed at once with the press that asks for them',
+    Effect.fnUntraced(function* () {
+        const { expectStatus } = yield* openCase(ShortcutCases.empty);
+        const press = (type: string, init: KeyboardEventInit) => control.element().dispatchEvent(new KeyboardEvent(type, { ...init, bubbles: true, cancelable: true, composed: true }));
+        control.element().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        press('keydown', { key: 'Control', code: 'ControlLeft', ctrlKey: true });
+        press('keydown', { key: 'e', code: 'KeyE', ctrlKey: true });
+        press('keyup', { key: 'e', code: 'KeyE', ctrlKey: true });
+        press('keyup', { key: 'Control', code: 'ControlLeft' });
+        yield* expectStatus('Reports', 'Mod+E');
+    }),
+);

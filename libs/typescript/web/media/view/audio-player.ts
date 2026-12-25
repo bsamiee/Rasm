@@ -1,5 +1,6 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
+import { SynchronousStream } from '@rasm/web-interaction/synchronous-stream';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Array, Duration, Effect, Function, Number, Option, Schema, Stream, Struct } from 'effect';
 import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
@@ -56,20 +57,17 @@ const WaveformDrag = Mount.makeStream('WaveformDrag', { args: { isDragging: Sche
 );
 
 const AudioPlayback = Mount.makeStream('AudioPlayback', { args: { active: Schema.Boolean } }, (node: HTMLAudioElement, _args, changes) =>
-    Stream.mergeAll<typeof Message.Type | Component.Noop, never, never>(
-        [
-            HtmlMount.onScreen(node, {}).pipe(Stream.filter(Function.identity), Stream.take(1), Stream.as(Message.Revealed())),
-            Stream.sync(() => Message.Progressed({ time: node.currentTime })),
-            Stream.map(Playback.stream(node), (event) => Message.Heard({ event })),
-            changes.pipe(
-                Stream.filter(({ active }) => !active),
-                Stream.tap(() => Effect.sync(() => node.pause())),
-                Stream.as(Component.noop),
-            ),
-            Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(Message.FailedLoad())),
-        ],
-        { concurrency: 'unbounded' },
-    ),
+    SynchronousStream.merge<typeof Message.Type | Component.Noop, never, never>([
+        HtmlMount.onScreen(node, {}).pipe(Stream.filter(Function.identity), Stream.take(1), Stream.as(Message.Revealed())),
+        Stream.sync(() => Message.Progressed({ time: node.currentTime })),
+        Stream.map(Playback.stream(node), (event) => Message.Heard({ event })),
+        changes.pipe(
+            Stream.filter(({ active }) => !active),
+            Stream.tap(() => Effect.sync(() => node.pause())),
+            Stream.as(Component.noop),
+        ),
+        Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(Message.FailedLoad())),
+    ]),
 );
 
 const AudioPlayer = Html.component({

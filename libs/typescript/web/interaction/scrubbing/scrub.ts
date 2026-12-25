@@ -3,6 +3,7 @@ import { Mount, UiSchema } from 'effect/ui';
 import { Move } from '#/pointer/move';
 import { Wheel } from '#/scroll/wheel';
 import { NumericScale } from '#/scrubbing/numeric-scale';
+import { SynchronousStream } from '#/synchronous-stream';
 import { track } from '#/track';
 import { withLatest } from '#/with-latest';
 
@@ -191,7 +192,7 @@ const scrub = <Now extends typeof Feel.Type, Key extends string, Out>(node: HTML
     );
 
     const presses = track<Now, undefined, Step>({ initial: undefined, listeners: [[node, { keydown: (_, event, now) => handleKey(event, now) }, { capture: true }]] }, args, changes);
-    return withLatest(args, changes, Stream.mergeAll<Step, never, never>([drags, turns, presses], { concurrency: 'unbounded' })).pipe(
+    return withLatest(args, changes, SynchronousStream.merge<Step>([drags, turns, presses])).pipe(
         Stream.mapAccum(
             () => begin(args, -Infinity),
             (session, [apply, now]) => apply(session, now),

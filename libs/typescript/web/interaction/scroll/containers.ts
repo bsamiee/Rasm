@@ -1,6 +1,6 @@
 import { Array, Option } from 'effect';
 import { ancestors } from '#/ancestors';
-import { Boxes } from '#/boxes';
+import { Box } from '#/box';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ const scrollContainers = (node: Element) =>
         const isPage = element === element.ownerDocument.scrollingElement;
         const free = freedom(element);
         const snapport = () => snapportOf(element, isPage ? screenOf(element) : element.getBoundingClientRect());
-        return isPage || free.x || free.y ? [{ element, free, snapport, visible: (): Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'> => Boxes.meet([snapport(), screenOf(element)]) }] : [];
+        return isPage || free.x || free.y ? [{ element, free, snapport, visible: (): Box => Box.intersect([snapport(), screenOf(element)]) }] : [];
     });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

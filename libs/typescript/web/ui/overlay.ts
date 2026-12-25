@@ -61,16 +61,7 @@ const awaitFrame =
         : Effect.void;
 
 const open = <Answer>(
-    draw: (
-        h: Localized<typeof Message.Type>,
-        overlay: {
-            readonly open: boolean;
-            readonly complete: (value: Answer) => Effect.Effect<void>;
-            readonly answer: (value: Answer) => typeof Message.Type;
-            readonly onOpen: (open: boolean, reason: DrawerDismissReason | PopoverDismissReason) => typeof Message.Type;
-            readonly onSettled: (open: boolean) => typeof Message.Type;
-        },
-    ) => Drawing,
+    draw: (h: Localized<typeof Message.Type>, overlay: { readonly open: boolean; readonly answer: (value: Answer) => typeof Message.Type; readonly onOpen: (open: boolean, reason: DrawerDismissReason | PopoverDismissReason) => typeof Message.Type; readonly onSettled: (open: boolean) => typeof Message.Type }) => Drawing,
     { dismiss = () => Effect.fail(UiError.of({ _tag: 'Rejected' }, 'overlay')), semaphore }: { readonly dismiss?: ((reason: DrawerDismissReason | PopoverDismissReason) => Effect.Effect<Option.Option<Answer>, UiError>) | undefined; readonly semaphore?: Semaphore.Semaphore | undefined } = {},
 ): Effect.Effect<Answer, UiError, AtomRegistry.AtomRegistry> => {
     const present = Effect.gen(function* () {
@@ -94,7 +85,6 @@ const open = <Answer>(
             draw: (h, isOpen) =>
                 draw(h, {
                     open: isOpen,
-                    complete,
                     answer: (value) => Message.Requested({ effect: complete(value) }),
                     onOpen: (isOpening, reason) => (isOpening ? Message.Opened() : Message.Requested({ effect: requestDismissal(reason) })),
                     onSettled: (hasOpened) => (hasOpened ? Message.Opened() : Message.Requested({ effect: remove })),

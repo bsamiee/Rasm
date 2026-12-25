@@ -96,29 +96,33 @@ const UnsavedChangesGuard = Object.assign(
         view: (h) => h.span.attr('hidden', ''),
     }),
     {
-        register: Effect.fnUntraced(function* ({ id, title, status = 'saved' }: { readonly id: string; readonly title?: string | undefined; readonly status?: typeof Status.Type }) {
-            const registry = yield* AtomRegistry.AtomRegistry;
-            const requests = yield* Queue.unbounded<Request>();
-            const draft: Draft = {
-                id,
-                title,
-                status,
-                request: (request) => {
-                    Queue.offerUnsafe(requests, request);
-                },
-            };
-            yield* Effect.acquireRelease(
-                Effect.sync(() => registry.set(drafts, Array.append(draft))),
-                () =>
-                    Effect.sync(() =>
-                        registry.set(
-                            drafts,
-                            Array.filter((current) => current.id !== id),
-                        ),
-                    ),
-            );
-            return Stream.fromQueue(requests);
-        }),
+        Status,
+        register: ({ id, title, status = 'saved' }: { readonly id: string; readonly title?: string | undefined; readonly status?: typeof Status.Type }): Stream.Stream<Request, never, AtomRegistry.AtomRegistry> =>
+            Stream.unwrap(
+                Effect.gen(function* () {
+                    const registry = yield* AtomRegistry.AtomRegistry;
+                    const requests = yield* Queue.unbounded<Request>();
+                    const draft: Draft = {
+                        id,
+                        title,
+                        status,
+                        request: (request) => {
+                            Queue.offerUnsafe(requests, request);
+                        },
+                    };
+                    yield* Effect.acquireRelease(
+                        Effect.sync(() => registry.set(drafts, Array.append(draft))),
+                        () =>
+                            Effect.sync(() =>
+                                registry.set(
+                                    drafts,
+                                    Array.filter((current) => current.id !== id),
+                                ),
+                            ),
+                    );
+                    return Stream.fromQueue(requests);
+                }),
+            ),
         setStatus: (id: string, status: typeof Status.Type) => Drafts.set((current) => current.map((draft) => (draft.id === id ? { ...draft, status } : draft))),
     },
 );

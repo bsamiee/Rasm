@@ -46,7 +46,7 @@ const travelled = Effect.map(running, (played) =>
 
 const laidOut = Effect.gen(function* () {
     const properties = yield* animated;
-    const layouts = yield* countLayouts(Effect.repeat(nextFrame, { times: FRAMES - 1 }));
+    const layouts = properties.length === 0 ? 0 : yield* countLayouts(Effect.repeat(nextFrame, { times: FRAMES - 1 }));
     return layouts < FRAMES ? [] : properties;
 });
 
@@ -89,8 +89,8 @@ const NamedStates = {
         const first = yield* countListeners;
         const reduced = yield* emulateMedia({ reducedMotion: 'reduce' }).pipe(Effect.andThen(opened), Effect.andThen(pressEach(travelled)), Effect.scoped);
         const second = yield* countListeners;
-        yield* opened.pipe(Effect.andThen(pressEach(Effect.succeed([]))), Effect.scoped);
-        const third = yield* countListeners;
+        const openedAgain = opened.pipe(Effect.andThen(pressEach(Effect.succeed([]))), Effect.scoped, Effect.andThen(countListeners));
+        const third = yield* first < second ? openedAgain : Effect.succeed(second);
         return [
             ...scanned.filter(({ outcome }) => outcome === 'violations').map(({ rule, target }) => `${rule}: ${target}`),
             ...layout.map((property) => `lays out each frame: ${property}`),

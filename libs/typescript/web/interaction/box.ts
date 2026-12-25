@@ -16,9 +16,9 @@ interface Box {
 interface Search {
     readonly boxes: readonly Box[];
     readonly origin: Box;
-    readonly view: Box;
-    readonly rtl: boolean;
-    readonly wrap: boolean;
+    readonly view?: Box;
+    readonly rtl?: boolean;
+    readonly wrap?: boolean;
 }
 
 interface Extent {
@@ -39,7 +39,7 @@ const follows = (one: Extent, other: Extent): boolean => one.near - other.far >=
 
 const gapBetween = (one: Extent, other: Extent): number => Number.max(one.near, other.near) - Number.min(one.far, other.far);
 
-const sameRow = (one: Box, other: Box): boolean => {
+const isSameRow = (one: Box, other: Box): boolean => {
     const here = extentOf(one, 'block');
     const there = extentOf(other, 'block');
     return gapBetween(here, there) < -half(here, there);
@@ -47,17 +47,17 @@ const sameRow = (one: Box, other: Box): boolean => {
 
 const least = <A>(places: readonly A[], ...measures: readonly ((place: A) => number)[]): Option.Option<A> => Option.map(Option.liftPredicate(places, Array.isReadonlyArrayNonEmpty), Array.min(Order.combineAll(measures.map((measure) => Order.mapInput(Number.Order, measure)))));
 
-const listEnd =
+const findListEnd =
     (end: 'start' | 'end') =>
     ({ boxes }: Search): Option.Option<number> =>
         Option.liftPredicate(end === 'start' ? 0 : boxes.length - 1, (index) => index in boxes);
 
-const toward =
+const findToward =
     (axis: keyof typeof sides, sign: 1 | -1) =>
-    ({ boxes, origin, wrap }: Search): Option.Option<number> => {
+    ({ boxes, origin, wrap = false }: Search): Option.Option<number> => {
         const crossAxis = axis === 'block' ? 'inline' : 'block';
         const from = extentOf(origin, axis, sign);
-        const places = boxes.flatMap((box, index) => (axis === 'block' || sameRow(box, origin) ? [{ index, extent: extentOf(box, axis, sign), crossGap: gapBetween(extentOf(box, crossAxis), extentOf(origin, crossAxis)) }] : []));
+        const places = boxes.flatMap((box, index) => (axis === 'block' || isSameRow(box, origin) ? [{ index, extent: extentOf(box, axis, sign), crossGap: gapBetween(extentOf(box, crossAxis), extentOf(origin, crossAxis)) }] : []));
         const nearest = (ahead: typeof places) =>
             Option.flatMap(
                 least(ahead, ({ extent }) => extent.far),
@@ -74,39 +74,39 @@ const toward =
         );
     };
 
-const Boxes = {
-    sameRow,
+const Box = {
+    isSameRow,
     intersects: (one: Box, other: Box): boolean => Math.round(one.left) < other.right && Math.round(one.right) > other.left && Math.round(one.top) < other.bottom && Math.round(one.bottom) > other.top,
-    meet: Struct.makeReducer<Box>({ left: Number.ReducerMax, top: Number.ReducerMax, right: Number.ReducerMin, bottom: Number.ReducerMin }).combineAll,
-    toward,
-    listEnd,
-    rowEnd: (end: 'start' | 'end') => (search: Search) => {
-        const { boxes, origin, rtl } = search;
-        const isColumn = !Array.zip(boxes, boxes.slice(1)).some(([one, next]) => sameRow(one, next));
-        const row = boxes.flatMap((box, index) => (sameRow(box, origin) ? [{ index, outward: (end === 'start') === rtl ? -box.right : box.left }] : []));
+    intersect: Struct.makeReducer<Box>({ left: Number.ReducerMax, top: Number.ReducerMax, right: Number.ReducerMin, bottom: Number.ReducerMin }).combineAll,
+    findToward,
+    findListEnd,
+    findRowEnd: (end: 'start' | 'end') => (search: Search) => {
+        const { boxes, origin, rtl = false } = search;
+        const isColumn = !Array.zip(boxes, boxes.slice(1)).some(([one, next]) => isSameRow(one, next));
+        const row = boxes.flatMap((box, index) => (isSameRow(box, origin) ? [{ index, outward: (end === 'start') === rtl ? -box.right : box.left }] : []));
         return isColumn
-            ? listEnd(end)(search)
+            ? findListEnd(end)(search)
             : Option.map(
                   least(row, ({ outward }) => outward),
                   ({ index }) => index,
               );
     },
-    page: (sign: 1 | -1) => (search: Search) => {
-        const { boxes, origin, view } = search;
-        const candidates = boxes.map((box, index) => ({ index, box, crossGap: gapBetween(extentOf(box, 'inline'), extentOf(origin, 'inline')), distance: sign * (box.top - origin.top) })).filter(({ box, distance }) => distance > 0 && distance <= view.bottom - view.top && !sameRow(box, origin));
+    findPage: (sign: 1 | -1) => (search: Search) => {
+        const { boxes, origin, view = origin } = search;
+        const candidates = boxes.map((box, index) => ({ index, box, crossGap: gapBetween(extentOf(box, 'inline'), extentOf(origin, 'inline')), distance: sign * (box.top - origin.top) })).filter(({ box, distance }) => distance > 0 && distance <= view.bottom - view.top && !isSameRow(box, origin));
         return least(candidates, ({ distance }) => -distance).pipe(
             Option.flatMap((last) =>
                 least(
-                    candidates.filter(({ box }) => sameRow(box, last.box)),
+                    candidates.filter(({ box }) => isSameRow(box, last.box)),
                     ({ crossGap }) => crossGap,
                 ),
             ),
             Option.map(({ index }) => index),
-            Option.orElse(() => toward('block', sign)({ ...search, wrap: false })),
+            Option.orElse(() => findToward('block', sign)({ ...search, wrap: false })),
         );
     },
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Box, Boxes };
+export { Box };
