@@ -1,12 +1,12 @@
 import type { CommandWord } from '@rasm/shell/analysis/arguments';
 import { Invocation } from '@rasm/shell/analysis/invocation';
 import type { Field } from '@rasm/shell/evaluation/field';
-import { Array, Cause, Config, Context, Effect, FileSystem, Function, Option, Path, Redacted, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, Context, Effect, FileSystem, Function, Layer, Option, Path, Redacted, Schema, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shell/RealShell', {
+class InstalledShell extends Context.Service<InstalledShell>()('@rasm/test-shell/installed-shell/InstalledShell', {
     make: Effect.gen(function* () {
         const [fs, path, spawner, searched] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Config.String('PATH')]);
         const folder = yield* fs.makeTempDirectoryScoped();
@@ -20,10 +20,10 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
                 Effect.flatMap(Effect.fromOption),
                 Effect.mapError((cause) => new Cause.UnknownError(cause, `${program} is on no PATH directory`)),
             );
-        yield* Effect.forEach(['cat', 'find', 'mktemp'], (name) => Effect.flatMap(locate(name), (file) => fs.symlink(file, path.join(bin, name))), { concurrency: 'unbounded', discard: true });
+        yield* Effect.forEach(['cat', 'find'], (name) => Effect.flatMap(locate(name), (file) => fs.symlink(file, path.join(bin, name))), { concurrency: 'unbounded', discard: true });
         yield* Effect.forEach(
             [
-                ['rec', `#!/bin/sh\nt=$(mktemp "$RECORD.XXXXXXXX") || exit 1\n{ printf '%s\\0' "$#" "$PWD" "\${0##*/}" "$@"; cat; printf '\\0'; } > "$t"\ncat "$t" >> "$RECORD"\n`],
+                ['rec', `#!${yield* locate('bash')} -p\nIFS= read -rd '' input\nprintf '%s\\0' "$#" "$PWD" "\${0##*/}" "$@" "$input" >> "$RECORD"\n`],
                 ['ssh', '#!/bin/sh\nshift\nexec /bin/sh -c "$*"\n'],
             ] as const,
             ([name, body]) => Effect.andThen(fs.writeFileString(path.join(bin, name), body), fs.chmod(path.join(bin, name), 0o755)),
@@ -74,7 +74,7 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
                                 (invocation) =>
                                     invocation.program._tag === 'External' &&
                                     invocation.program.name === record.program &&
-                                    Invocation.Place.$match(invocation.place, { Remote: () => true, Local: ({ cwd }) => Option.isSome(cwd.text) && (covers(cwd, record.cwd) || covers(cwd, record.cwd.replace(/^\/private(?=\/(?:tmp|var)\b)/v, ''))) }) &&
+                                    Invocation.Host.$match(invocation.host, { Remote: () => true, Local: ({ cwd }) => covers(cwd, record.cwd) || covers(cwd, record.cwd.replace(/^\/private(?=\/(?:tmp|var)\b)/v, '')) }) &&
                                     invocation.words.every(({ node, text }) => !Option.exists(node, ({ parts: [part, ...others] }) => part?.type === 'Lit' && others.length === 0 && /^[\w\-.\/]+$/v.test(part.value) && !Option.contains(text, part.value))) &&
                                     fits(invocation.words.slice(1), record.args) &&
                                     !Option.exists(
@@ -99,6 +99,7 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
     }),
 }) {
     static readonly charsets = { ascii: { LC_ALL: 'C' }, utf8: { LC_ALL: 'C.UTF-8' } } as const;
+    static readonly layer = Layer.effect(this, this.make);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -112,11 +113,11 @@ const covers = (field: Field, value: string) =>
             value.startsWith(field.prefix) &&
             value.endsWith(field.suffix) &&
             value.length >= field.prefix.length + field.suffix.length &&
-            (Option.getOrElse(field.matches(value), Function.constTrue) || (Option.exists(field.matching, (matching) => matching._tag === 'Paths' && matching.unmatched === 'Kept') && field.pieces.map((piece) => (piece._tag === 'Text' || piece._tag === 'Wild' ? piece.text : '')).join('') === value)),
+            (Option.getOrElse(field.matches(value), Function.constTrue) || (Option.exists(field.matching, (matching) => matching._tag === 'Paths' && matching.unmatched === 'Kept') && field.pieces.map((piece) => (piece._tag === 'Text' || piece._tag === 'Glob' ? piece.text : '')).join('') === value)),
     });
 const fits = (words: readonly Pick<CommandWord, 'field' | 'exact'>[], args: readonly string[]): boolean =>
     Array.match(words, { onEmpty: () => args.length === 0, onNonEmpty: ([{ field, exact }, ...rest]) => (exact ? [1] : Array.range(0, args.length)).some((count) => count <= args.length && args.slice(0, count).every((arg) => covers(field, arg)) && fits(rest, args.slice(count))) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { RealShell };
+export { InstalledShell };

@@ -32,7 +32,7 @@ const sessionOf = Effect.fnUntraced(function* ({
     return yield* Effect.gen(function* () {
         const shell = yield* Shell.make({ processor });
         const { service } = yield* FakeEngine.engine(host);
-        const bash = yield* Bash.make({ read: shell.read, dialect: probe }).pipe(Effect.provideService(Engine, service));
+        const bash = yield* Bash.make({ parse: shell.parse, dialect: probe }).pipe(Effect.provideService(Engine, service));
         return { opened, shell, context: yield* bash.shell(Option.none()) };
     }).pipe(Effect.provide(makePlatform(host)));
 });

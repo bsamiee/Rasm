@@ -55,7 +55,7 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                                                   programs: Array.getSomes(Array.map(invocations, (invocation) => invocation.name.pipe(Option.map((program) => ({ program, path: invocation.path, operands: Array.getSomes(Array.map(invocation.arguments.operands, ({ word }) => word.text)), cwd: invocation.cwd }))))),
                                                   changes: invocations.flatMap((invocation) => [
                                                       ...Array.getSomes(Array.map(invocation.writes, ({ text }) => text)).map((written) => ({ path: written, removed: false })),
-                                                      ...Array.getSomes(Array.map(invocation.arguments.effects.deletes, ({ text }) => text)).map((deleted) => ({ path: deleted, removed: true })),
+                                                      ...Array.getSomes(Array.map(invocation.deletes, ({ text }) => text)).map((deleted) => ({ path: deleted, removed: true })),
                                                   ]),
                                               };
                                           },

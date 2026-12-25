@@ -61,22 +61,23 @@ class Runner extends Context.Service<Runner>()('@rasm/delegate/hooks/register/Ru
 const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<string>) {
     const opened = yield* Bash.use((bash) => bash.shell(agent));
     const script = yield* opened.read(command);
-    const top = (yield* script.invocations).filter(({ within }) => Array.isReadonlyArrayEmpty(within));
+    const top = (yield* script.invocations).filter(({ contexts }) => Array.isReadonlyArrayEmpty(contexts));
+    const commands = top.filter(({ program }) => program._tag !== 'Shell');
     const { stmts } = script.tree.syntax;
-    const isSimpleCall = Predicate.isTupleOf(stmts, 1) && !stmts[0].background && !stmts[0].negated && stmts[0].cmd?.type === 'CallExpr';
+    const isSimpleCall = Predicate.isTupleOf(stmts, 1) && !stmts[0].negated && stmts[0].cmd?.type === 'CallExpr';
     const pipeline = top.some(({ stage }) => Option.isSome(stage));
     const background = top.some((call) => call.background);
     const refused = [
-        { reason: 'no command', holds: Array.isReadonlyArrayEmpty(top) },
-        { reason: 'more than one command', holds: top.length > 1 && top.some(({ stage }) => Option.isNone(stage)) },
+        { reason: 'no command', holds: Array.isReadonlyArrayEmpty(commands) },
+        { reason: 'more than one command', holds: commands.length > 1 && commands.some(({ stage }) => Option.isNone(stage)) },
         { reason: 'pipeline', holds: pipeline },
         { reason: 'background command', holds: background },
         { reason: 'leading assignment in place of env', holds: top.some(({ assigns }) => Array.isReadonlyArrayNonEmpty(assigns)) },
-        { reason: 'compound or multi-statement command', holds: Array.isReadonlyArrayNonEmpty(top) && !isSimpleCall && !pipeline && !background },
-        { reason: 'program named at run time', holds: top.some(({ name }) => Option.isNone(name)) },
+        { reason: 'compound or multi-statement command', holds: Array.isReadonlyArrayNonEmpty(commands) && !isSimpleCall && !pipeline && !background },
+        { reason: 'program named at run time', holds: commands.some(({ name }) => Option.isNone(name)) },
     ].flatMap(({ reason, holds }) => (holds ? [reason] : []));
     const files = Array.dedupe(top.flatMap((invocation) => [...invocation.writes, ...invocation.words.map(Struct.get('field'))].flatMap(({ text }) => text.pipe(Option.map(opened.path.resolve), Option.toArray))));
-    const invoked = (Array.isReadonlyArrayEmpty(refused) ? Array.head(top) : Option.none()).pipe(
+    const invoked = (Array.isReadonlyArrayEmpty(refused) ? Array.head(commands) : Option.none()).pipe(
         Option.flatMap(({ name, words }) =>
             name.pipe(
                 Option.map((program) => {

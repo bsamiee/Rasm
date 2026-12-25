@@ -4,15 +4,15 @@ import type { Field } from '@rasm/shell/evaluation/field';
 import { manifest } from '@rasm/shell/programs/catalog/manifest';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
-import { Array, Effect, FileSystem, Formatter, Layer, Match, Option, Order, Path, Result, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Match, Option, Order, Path, Result, Struct, UndefinedOr } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
-import { installedDialects } from '#/installed-dialects';
-import { RealShell } from '#/real-shell';
+import { InstalledDialects } from '#/installed-dialects';
+import { InstalledShell } from '#/installed-shell';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spell = (field: Field) => field.pieces.map((piece) => Match.valueTags(piece, { Text: ({ text }) => text, Wild: ({ text }) => text, Secret: () => '<Secret>', Unknown: ({ origin }) => `<${origin._tag}>` })).join('');
+const spell = (field: Field) => field.pieces.map((piece) => Match.valueTags(piece, { Text: ({ text }) => text, Glob: ({ text }) => text, Secret: () => '<Secret>', Unknown: ({ origins }) => `<${[...origins].map(Struct.get('_tag')).join('|')}>` })).join('');
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ const readBeside = Effect.fnUntraced(function* (source: string, carapace?: { rea
     });
     const placed = ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.isStandardCommand(command) ? ChildProcess.setEnv(command, { PATH: folder, HOME: folder }) : command));
     const shell = yield* Effect.provideService(Shell.make({ processor }), ChildProcessSpawner.ChildProcessSpawner, placed);
-    const found = yield* shell.read(source, { dialect: Dialect.posix('sh', {}), cwd: '/' }).pipe(Effect.flatMap(Struct.get('invocations')), Effect.result);
+    const found = yield* shell.parse(source, { dialect: Dialect.posix('sh', {}), cwd: '/' }).pipe(Effect.flatMap(Struct.get('invocations')), Effect.result);
     const calls = yield* fs.readFileString(path.join(folder, 'calls')).pipe(Effect.orElseSucceed(() => ''));
     return { found, calls: calls.split('\n').slice(0, -1).toSorted() };
 }, Effect.scoped);
@@ -69,10 +69,10 @@ it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
             calls: ['--list', '--version', 'rm export'],
         },
         { name: 'keeps the built-in signature under an empty export', carapace: { program: 'rm', body: 'echo' }, source: 'rm -r x', expected: Result.succeed([[['--recursive', '-R', '-r']], ['x']]), calls: ['--list', '--version', 'rm export'] },
-        { name: 'fails naming an export that exits nonzero', carapace: { program: 'rm', body: 'echo refused >&2; exit 3' }, source: 'rm x', expected: Result.fail('Host carapace rm export'), calls: ['--list', '--version', 'rm export'] },
-        { name: 'fails naming an export of malformed JSON', carapace: { program: 'rm', body: "echo '{not json'" }, source: 'rm x', expected: Result.fail('Host carapace rm export'), calls: ['--list', '--version', 'rm export'] },
-        { name: 'fails naming an export of a flag without spellings', carapace: { program: 'rm', body: `echo '{"Name":"rm","LocalFlags":[{"Type":"bool"}]}'` }, source: 'rm x', expected: Result.fail('Host carapace rm export'), calls: ['--list', '--version', 'rm export'] },
-        { name: 'fails on a carapace it may not execute', carapace: { program: 'rm', mode: 0o644, body: ':' }, source: 'rm x', expected: Result.fail('Host carapace --version --list'), calls: [] },
+        { name: 'fails naming an export that exits nonzero', carapace: { program: 'rm', body: 'echo refused >&2; exit 3' }, source: 'rm x', expected: Result.fail('Unavailable carapace rm export'), calls: ['--list', '--version', 'rm export'] },
+        { name: 'fails naming an export of malformed JSON', carapace: { program: 'rm', body: "echo '{not json'" }, source: 'rm x', expected: Result.fail('Unavailable carapace rm export'), calls: ['--list', '--version', 'rm export'] },
+        { name: 'fails naming an export of a flag without spellings', carapace: { program: 'rm', body: `echo '{"Name":"rm","LocalFlags":[{"Type":"bool"}]}'` }, source: 'rm x', expected: Result.fail('Unavailable carapace rm export'), calls: ['--list', '--version', 'rm export'] },
+        { name: 'fails on a carapace it may not execute', carapace: { program: 'rm', mode: 0o644, body: ':' }, source: 'rm x', expected: Result.fail('Unavailable carapace --version --list'), calls: [] },
         {
             name: 'replaces the BSD xargs -J token',
             carapace: { program: 'xargs', body: `echo '{"Name":"xargs","LocalFlags":[{"Shorthand":"J","Type":"string"}]}'` },
@@ -123,8 +123,8 @@ it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
     );
 });
 
-it.layer(installedDialects.layer, { excludeTestServices: true })('signatures', (suite) => {
-    suite.layer(Layer.effect(Shell, Shell.make({ processor, programs: [{ name: 'nx', flags: [['one', '--outputs']], values: { '--outputs': { roles: ['write'] } } }] })))('with a caller row', (extended) => {
+it.layer(InstalledDialects.layer, { excludeTestServices: true })('signatures', (suite) => {
+    suite.layer(Shell.layer({ processor, programs: [{ name: 'nx', flags: [['one', '--outputs']], values: { '--outputs': { roles: ['write'] } } }] }))('with a caller row', (extended) => {
         extended.effect.each([
             { source: 'rm -r a', reads: [], writes: [], deletes: ['/a', '/a/**'] },
             { source: 'cp -t d a', reads: ['/a'], writes: ['/d'], deletes: [] },
@@ -132,15 +132,15 @@ it.layer(installedDialects.layer, { excludeTestServices: true })('signatures', (
             { source: 'git rm --cached x', reads: ['/x'], writes: [], deletes: [] },
             { source: 'git -C /r rm x', reads: [], writes: [], deletes: ['/x'] },
             { source: 'nx run a --outputs o', reads: [], writes: ['/o'], deletes: [] },
+            { source: '{ :; } > o', reads: [], writes: ['/o'], deletes: [] },
+            { source: '> o', reads: [], writes: ['/o'], deletes: [] },
+            { source: 'while :; do break; done < i', reads: ['/i'], writes: [], deletes: [] },
         ])(
             '$source reads $reads, writes $writes, deletes $deletes',
             Effect.fnUntraced(function* ({ source, reads, writes, deletes }) {
-                const [shell, { named }] = yield* Effect.all([Shell, installedDialects.service]);
-                const invocations = yield* Effect.flatMap(shell.read(source, { dialect: named.bash, cwd: '/' }), Struct.get('invocations'));
-                assert.deepStrictEqual(
-                    invocations.map((invocation) => [invocation.reads.map(spell), invocation.writes.map(spell), invocation.arguments.effects.deletes.map(spell)]),
-                    [[reads, writes, deletes]],
-                );
+                const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
+                const invocations = yield* Effect.flatMap(shell.parse(source, { dialect: named.bash, cwd: '/' }), Struct.get('invocations'));
+                assert.deepStrictEqual({ reads: invocations.flatMap((invocation) => invocation.reads.map(spell)), writes: invocations.flatMap((invocation) => invocation.writes.map(spell)), deletes: invocations.flatMap((invocation) => invocation.deletes.map(spell)) }, { reads, writes, deletes });
             }),
         );
     });
@@ -168,8 +168,8 @@ it.layer(installedDialects.layer, { excludeTestServices: true })('signatures', (
     ])(
         '$source runs $commands',
         Effect.fnUntraced(function* ({ source, commands }) {
-            const [shell, { named }] = yield* Effect.all([Shell, installedDialects.service]);
-            const invocations = yield* Effect.flatMap(shell.read(source, { dialect: named.bash, cwd: '/' }), Struct.get('invocations'));
+            const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
+            const invocations = yield* Effect.flatMap(shell.parse(source, { dialect: named.bash, cwd: '/' }), Struct.get('invocations'));
             assert.deepStrictEqual(
                 invocations.flatMap(({ inner }) => inner.map(({ words }) => words.map(({ field }) => spell(field)))),
                 commands,
@@ -180,9 +180,9 @@ it.layer(installedDialects.layer, { excludeTestServices: true })('signatures', (
     suite.effect.each(['', '-s', '-e', '--version', '--help', '-c :', 'x.sh'])(
         'bash %s reads its script from stdin exactly when the real shell does',
         Effect.fnUntraced(function* (given) {
-            const [{ read }, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
-            const source = `${yield* realShell.locate('bash')} ${given}`;
-            const [invocations, { records }] = yield* Effect.all([Effect.flatMap(read(source, { dialect: named.bash, cwd: '/' }), Struct.get('invocations')), realShell.run(['/bin/sh', '-c', `echo rec | ${source}`])]);
+            const [shell, installedShell, { named }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
+            const source = `${yield* installedShell.locate('bash')} ${given}`;
+            const [invocations, { records }] = yield* Effect.all([Effect.flatMap(shell.parse(source, { dialect: named.bash, cwd: '/' }), Struct.get('invocations')), installedShell.run(['/bin/sh', '-c', `echo rec | ${source}`])]);
             assert.strictEqual(
                 invocations.some(({ arguments: bound }) => Option.isSome(bound.input)),
                 Array.isReadonlyArrayNonEmpty(records),

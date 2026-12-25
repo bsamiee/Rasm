@@ -1,14 +1,12 @@
-import { Array, Cache, Combiner, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Match, Option, pipe, Record, Schema, Tuple, UndefinedOr } from 'effect';
-import { ChildProcessSpawner, type CommandLine } from 'effect/process';
-import { createSourceIndex, type DblQuoted, ErrorCode, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
+import { Cache, Cause, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Function, Layer, Match, Option, UndefinedOr } from 'effect';
+import { ChildProcessSpawner } from 'effect/process';
+import { createSourceIndex, type DblQuoted, ErrorCode, ParseError, type ShParserOptions, type ShPrinterOptions, type Word } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
 import { analyze } from '#/analysis/analyze';
 import { ShellError } from '#/errors';
 import { Scope } from '#/evaluation/scope';
-import { Carapace } from '#/programs/carapace';
-import { manifest } from '#/programs/catalog/manifest';
-import { signatures } from '#/programs/signatures';
-import { Usage } from '#/programs/usage';
+import { lookup } from '#/programs/lookup';
+import type { Usage } from '#/programs/usage';
 import { Dialect } from '#/syntax/dialect';
 import { Editor } from '#/syntax/editor';
 import { Script } from '#/syntax/script';
@@ -17,145 +15,80 @@ import { Tree } from '#/syntax/tree';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
-    make: Effect.fnUntraced(function* (facts: { readonly processor: Processor; readonly programs?: readonly (typeof Usage.Encoded)[] }) {
-        const [fs, spawner] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
-        const named = pipe(
-            (yield* Effect.forEach([...signatures, ...(facts.programs ?? [])], (row) => decodeUsage(row))).flatMap((row) => Array.cartesian([row.name, ...row.aliases], [row])),
-            Array.groupBy(Tuple.get(0)),
-            Record.map(flow(Array.map(Tuple.get(1)), (group) => group.reduce(merging.combine))),
-        );
-        const installed = yield* Carapace.installed.pipe(
-            Effect.map((found) => Option.map(found, (release) => ({ completers: release.completers, isBundled: release.version === manifest.version && Equal.equals(Carapace.groups(release), manifest.groups) }))),
-            Effect.cachedWithTTL(cacheOnSuccess),
-        );
-        const bundled = (program: string) =>
-            Record.get(manifest.programs, program).pipe(
-                Option.flatMap((chunk) => Record.get(manifest.chunks[chunk], program)),
-                Option.map(decodeUsage),
-                Effect.transposeOption,
-                Effect.orDie,
+    make: Effect.fnUntraced(function* ({ processor, programs: rows = [] }: { readonly processor: Processor; readonly programs?: readonly (typeof Usage.Encoded)[] }) {
+        const [fs, spawner, programs] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, lookup(rows)]);
+        const classify = (dialect: Dialect, source: string) => (cause: unknown) =>
+            Match.value(cause).pipe(
+                Match.when(Match.instanceOf(ParseError), (error) => ShellError.of({ _tag: 'Syntax', offset: Option.map(Option.fromUndefinedOr(error.pos), ({ offset }) => createSourceIndex(source)(offset)), incomplete: error.incomplete }, dialect.binary, error)),
+                Match.when({ code: ErrorCode.Language }, (error) => ShellError.of({ _tag: 'Dialect' }, dialect.binary, error)),
+                Match.orElse((error) => ShellError.of({ _tag: 'Unavailable' }, dialect.binary, error)),
             );
-        const usages = yield* Cache.makeWith(
-            Effect.fnUntraced(
-                function* (program: string) {
-                    const known = yield* Option.match(yield* installed, {
-                        onNone: () => Effect.map(bundled(program), Array.of),
-                        onSome: ({ completers, isBundled }) =>
-                            Option.match(Record.get(completers, program), {
-                                onNone: () => Effect.succeed([]),
-                                onSome: (variants) => Effect.zipWith(isBundled || variants.every(({ group }) => group === 'bridge') ? bundled(program) : Carapace.describe(program), Carapace.personal(variants), (builtin, added) => [builtin, ...added.map(Option.some)]),
-                            }),
-                    });
-                    return Option.makeReducer(merging).combineAll([...known, Record.get(named, program)]);
-                },
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Effect.provideService(FileSystem.FileSystem, fs),
-            ),
-            { capacity: Number.POSITIVE_INFINITY, timeToLive: cacheOnSuccess },
-        );
-        const programs = (program: string) => Cache.get(usages, program);
-        const parse = (source: string, dialect: Dialect) =>
-            Effect.try({
-                try: () => facts.processor(source, { variant: dialect.variant }),
-                catch: (cause) =>
-                    Match.value(cause).pipe(
-                        Match.when(Match.instanceOf(ParseError), (error) => ShellError.of({ _tag: 'Syntax', offset: Option.map(Option.fromUndefinedOr(error.pos), ({ offset }) => createSourceIndex(source)(offset)), incomplete: error.incomplete }, dialect.binary, error)),
-                        Match.when(
-                            (error: unknown) => error instanceof ShSyntaxError && error.code === ErrorCode.Language,
-                            (error) => ShellError.of({ _tag: 'Dialect' }, dialect.binary, error),
-                        ),
-                        Match.orElse((error) => ShellError.of({ _tag: 'Host' }, dialect.binary, error)),
+        const read = (source: string, dialect: Dialect, options: ShParserOptions = {}) => Effect.try({ try: () => processor(source, { ...options, variant: dialect.variant }), catch: classify(dialect, source) });
+        const split = (node: Word | DblQuoted): Option.Option<Word> => {
+            const braced = node.parts.some((part) => part.type === 'Lit' && part.value.includes('{'));
+            const { changed = false, word } = braced ? processor.splitBraces({ type: 'Word', start: node.start, end: node.end, parts: node.parts }) : {};
+            return changed ? Option.fromUndefinedOr(word) : Option.none();
+        };
+        const detect = flow(Dialect.probe(read), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const dialects = yield* Cache.makeWith(detect, { capacity: Infinity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
+        const services = {
+            programs,
+            parse: (source: string, dialect: Dialect) => assemble({ source, redacted: [] }, Scope.start({ dialect })),
+            probe: (shell: string, environment: Dialect['environment']) => dialects.pipe(Cache.get({ shell, environment }), Effect.option),
+            read: (path: string) =>
+                fs.readFileString(path).pipe(
+                    Effect.map(Option.liftPredicate((body) => !body.includes('\0'))),
+                    Effect.catchReason(
+                        'PlatformError',
+                        'NotFound',
+                        () => Effect.fail(new Cause.NoSuchElementError()),
+                        () => Effect.succeedNone,
                     ),
-            });
-        const detect = flow(Dialect.probe(parse), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-        const dialects = yield* Cache.makeWith(detect, { capacity: Number.POSITIVE_INFINITY, timeToLive: cacheOnSuccess });
-        const assemble = Effect.fnUntraced(function* (text: Pick<Script, 'source' | 'redacted'>, dialect: Dialect, scope: Scope): Effect.fn.Return<Script, ShellError> {
-            const tree = Tree.index(text.source, yield* parse(text.source, dialect));
-            const words = dialect.options.braceexpand ? tree.nodes('Word') : [];
-            const braces = yield* Effect.try({
-                try: () => {
-                    const top = new Map(words.flatMap((word) => split(facts.processor, word, word)));
-                    return new Map([...top, ...words.flatMap((word) => dialect.exposed((top.get(word) ?? word).parts)).flatMap(({ quoted }) => split(facts.processor, quoted, { type: 'Word', start: quoted.start, end: quoted.end, parts: quoted.parts }))]);
-                },
-                catch: ShellError.from({ _tag: 'Host' }, dialect.binary),
-            });
-            const invocations = yield* Effect.cachedWithTTL(
-                Effect.suspend(() =>
-                    analyze(script, {
-                        parse: (source, held) => assemble({ source, redacted: [] }, held, Scope.start({ dialect: held, operands: [], pwd: Option.none() })),
-                        programs,
-                        probe: (shell, environment) => Cache.get(dialects, { shell, environment }).pipe(Effect.option),
-                        read: (path) =>
-                            fs.readFileString(path).pipe(
-                                Effect.map((body) => (body.includes('\0') ? analyze.Reading.Opaque() : analyze.Reading.Text({ text: body }))),
-                                Effect.catchReason(
-                                    'PlatformError',
-                                    'NotFound',
-                                    () => Effect.succeed(analyze.Reading.Missing()),
-                                    () => Effect.succeed(analyze.Reading.Opaque()),
-                                ),
-                            ),
-                        directory: (path) =>
-                            fs.stat(path).pipe(
-                                Effect.map(({ type }) => type === 'Directory'),
-                                Effect.orElseSucceed(() => false),
-                            ),
-                    }),
                 ),
-                cacheOnSuccess,
+            directory: (path: string) =>
+                fs.stat(path).pipe(
+                    Effect.map(({ type }) => type === 'Directory'),
+                    Effect.orElseSucceed(Function.constFalse),
+                ),
+        };
+        const assemble = Effect.fnUntraced(function* (text: Pick<Script, 'source' | 'redacted'>, scope: Scope, options?: ShParserOptions): Effect.fn.Return<Script, ShellError> {
+            const tree = Tree.index(text.source, yield* read(text.source, scope.dialect, options));
+            const invocations = yield* Effect.cachedWithTTL(
+                Effect.suspend(() => analyze(script, services)),
+                (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
             );
-            const script: Script = new Script({ source: text.source, redacted: text.redacted, dialect, scope, tree, braces, invocations });
+            const script: Script = Equal.byReferenceUnsafe(new Script({ source: text.source, redacted: text.redacted, scope, tree, split: Function.memoize(split), invocations }));
             return script;
         });
         return {
             dialect: Effect.fn('Shell.dialect')(detect),
-            read: Effect.fn('Shell.read')(function* (source: string, at: { readonly dialect: Dialect; readonly cwd?: string; readonly operands?: readonly string[] }) {
-                const pwd = yield* UndefinedOr.match(at.cwd, {
-                    onUndefined: () => Effect.succeedNone,
-                    onDefined: Effect.fnUntraced(function* (cwd: string) {
-                        const logical = Record.get(at.dialect.environment, 'PWD');
-                        const [physical, resolved] = yield* Effect.all(
-                            [
-                                Effect.option(fs.realPath(cwd)),
-                                logical.pipe(
-                                    Option.map((path) => Effect.option(fs.realPath(path))),
-                                    Effect.transposeOption,
-                                    Effect.map(Option.flatten),
-                                ),
-                            ],
-                            { concurrency: 'unbounded' },
-                        );
-                        return Option.isSome(physical) && Equal.equals(physical, resolved) && Option.isSome(logical) ? logical : physical;
-                    }),
-                });
-                return yield* assemble({ source, redacted: [] }, at.dialect, Scope.start({ dialect: at.dialect, operands: at.operands ?? [], pwd }));
+            parse: Effect.fn('Shell.parse')(function* (source: string, { dialect, cwd, operands, recoverErrors = 0 }: { readonly dialect: Dialect; readonly cwd?: string; readonly operands?: readonly string[]; readonly recoverErrors?: number }) {
+                const resolve = (path: string | undefined) => UndefinedOr.match(path, { onUndefined: () => Effect.succeedNone, onDefined: (held) => Effect.option(fs.realPath(held)) });
+                const logical = dialect.environment['PWD'];
+                const [physical, linked] = yield* Effect.all([resolve(cwd), cwd === undefined ? Effect.succeedNone : resolve(logical)], { concurrency: 'unbounded' });
+                const pwd = Option.isSome(physical) && Equal.equals(physical, linked) ? Option.fromUndefinedOr(logical) : physical;
+                return yield* assemble({ source, redacted: [] }, Scope.start({ dialect, pwd, ...(operands !== undefined && { operands }) }), { recoverErrors });
             }),
+            script: (at: Dialect | Script) => {
+                const [dialect, origin] = at instanceof Script ? [at.dialect, Option.some(at)] : [at, Option.none<Script>()];
+                return Effect.fn('Shell.script')(function* (strings: TemplateStringsArray, ...expressions: Parameters<typeof Editor.interpolate>[2]) {
+                    return yield* assemble(yield* Editor.interpolate({ read: (source) => services.parse(source, dialect), programs, origin }, strings, expressions), Scope.start({ dialect }));
+                });
+            },
             edit: Effect.fn('Shell.edit')(function* (script: Script, edits: (editor: Editor, within: (nested: Script) => Editor) => readonly ReturnType<Editor['replace']>[]) {
                 const editor = new Editor(script, programs);
-                return yield* assemble(yield* editor.apply(...edits(editor, (nested) => new Editor(nested, programs))), script.dialect, script.scope);
+                return yield* assemble(yield* editor.apply(...edits(editor, (nested) => new Editor(nested, programs))), script.scope);
             }),
-            script: (at: Dialect | Script) =>
-                Effect.fn('Shell.script')(function* (strings: TemplateStringsArray, ...holes: readonly (CommandLine.TemplateExpression | Word | WordPart)[]) {
-                    const [dialect, origin] = at instanceof Script ? [at.dialect, Option.some(at)] : [at, Option.none<Script>()];
-                    return yield* assemble(yield* Editor.interpolate({ parse: (source) => parse(source, dialect), programs, dialect, origin }, strings, holes), dialect, Scope.start({ dialect, operands: [], pwd: Option.none() }));
-                }),
+            format: Effect.fn('Shell.format')(function* (script: Script, options: ShPrinterOptions = {}) {
+                const { source, redacted, dialect, scope } = script;
+                const printed = yield* Effect.try({ try: () => processor(source, { ...options, variant: dialect.variant, print: true }), catch: classify(dialect, source) });
+                return yield* assemble({ source: printed, redacted: redacted.slice(0, 1).map(({ shown }) => ({ start: 0, end: printed.length, shown })) }, scope);
+            }),
         } as const;
     }),
-}) {}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeUsage = Schema.decodeUnknownEffect(Usage);
-const cacheOnSuccess = <A, E>(exit: Exit.Exit<A, E>): Duration.Input => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
-const merging = Combiner.make((base: Usage, over: Usage) => base.merge(over));
-
-const split = (processor: Processor, node: Word | DblQuoted, word: Word): readonly (readonly [Word | DblQuoted, Word])[] =>
-    Option.liftPredicate(word, ({ parts }) => parts.some((part) => part.type === 'Lit' && part.value.includes('{'))).pipe(
-        Option.map((target) => processor.splitBraces(target)),
-        Option.filter(({ changed }) => changed),
-        Option.map((expanded) => [node, expanded.word] as const),
-        Option.toArray,
-    );
+}) {
+    static readonly layer = (options: Parameters<typeof Shell.make>[0]) => Layer.effect(Shell, Shell.make(options));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

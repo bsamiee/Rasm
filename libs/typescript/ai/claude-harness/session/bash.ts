@@ -1,6 +1,7 @@
 import { run } from '@rasm/process/child/run';
 import { Shell } from '@rasm/shell/shell';
 import type { Script } from '@rasm/shell/syntax/script';
+import { Tree } from '@rasm/shell/syntax/tree';
 import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Filter, Glob, Option, Order, Path, PlatformError, Predicate, Record, Redacted, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
@@ -17,7 +18,7 @@ const COLLATOR = new Intl.Collator(undefined, { numeric: true });
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', {
-    make: Effect.fnUntraced(function* (parser?: Pick<Shell['Service'], 'dialect' | 'read'>) {
+    make: Effect.fnUntraced(function* (parser?: Pick<Shell['Service'], 'dialect' | 'parse'>) {
         const [engine, fs, processes, path, random] = yield* Effect.all([Engine, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path, SecureRandom.SecureRandom]);
         const [{ stdout }, plugin, sessionId, shell] = yield* Effect.all(
             [
@@ -90,7 +91,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
                     const stmt = yield* Effect.fromOption(
                         Option.liftPredicate(stmts, Predicate.isTupleOf(1)).pipe(
                             Option.map(([first]) => first),
-                            Option.filter((first) => !first.background && !first.negated && first.cmd?.type === 'CallExpr' && Array.isReadonlyArrayEmpty(first.cmd.assigns) && Array.isReadonlyArrayNonEmpty(first.cmd.args)),
+                            Option.filter((first) => !Tree.isAsynchronous(first) && !first.negated && first.cmd?.type === 'CallExpr' && Array.isReadonlyArrayEmpty(first.cmd.assigns) && Array.isReadonlyArrayNonEmpty(first.cmd.args)),
                         ),
                         () => PlatformError.badArgument({ module: 'Bash', method: 'command', description: 'unsupported list, pipeline, assignment, or compound command' }),
                     );
@@ -101,7 +102,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
                 });
                 return {
                     environment,
-                    read: (source: string) => Effect.flatMap(environment, (at) => shell.read(source, at)),
+                    read: (source: string) => Effect.flatMap(environment, (at) => shell.parse(source, at)),
                     path: Path.make({ ...path, resolve: (...segments) => path.resolve(cwd, ...segments), relative: (from, to) => path.relative(path.resolve(cwd, from), path.resolve(cwd, to)), toFileUrl: (file) => path.toFileUrl(path.isAbsolute(file) ? file : path.join(cwd, file)) }),
                     command,
                     exec: Effect.fnUntraced(function* (script: Script) {

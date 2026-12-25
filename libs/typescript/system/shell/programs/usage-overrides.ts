@@ -38,32 +38,31 @@ const replacements = /\{\d*(?:\/{1,2}|\/?\.)\}|\{\d+\}|\{[#%]\}|\{\d*=[\s\S]*?=\
 const placeholders = {
     fd: new RegExp(globalThis.String.raw`(?<literal>${paths.source}(?=\})|\{(?=\{)|\}(?=\}))[{}]|${paths.source}`, 'u'),
     parallel: new RegExp(globalThis.String.raw`\{\}|${replacements.source}`, 'u'),
-    plus: /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|agrp|choose_k|hgrp|host|seq-1|slot|slot-1|sshlogin|uniq)\}|\{(?::-|:\d|[#%,\/^])[^\}]+\}/v,
+    plus: /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|agrp|argument|argument-1|choose_k|hgrp|host|seq-1|sshlogin|uniq)\}|\{(?::-|:\d|[#%,\/^])[^\}]+\}/v,
 } as const;
 const wrapper = { operands: [command], interspersed: false } as const;
-const findExec = { roles: ['command'], ends: [';', '+'], holes: /\{\}/v } as const;
+const findExec = { roles: ['command'], ends: [';', '+'], placeholders: /\{\}/v } as const;
 const findOk = { ...findExec, ends: [';'] } as const;
-const fdExec = { ...findOk, holes: placeholders.fd, appends: true } as const;
+const fdExec = { ...findOk, placeholders: placeholders.fd, appends: true } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Row = typeof Usage.Encoded;
-type Slot = NonNullable<Row['input']>;
+type Argument = NonNullable<(typeof Usage.Encoded)['input']>;
 type Arity = UsageFlag['arity'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const optional = (slot: Slot) => ({ ...slot, count: 'optional' }) as const;
-const when = (slot: Slot, ...flags: readonly string[]) => ({ ...slot, when: flags }) as const;
-const unless = (slot: Slot, ...flags: readonly string[]) => ({ ...slot, unless: flags }) as const;
-const toggle = (slot: Slot, change: Slot, ...flags: readonly string[]) => [unless(slot, ...flags), when({ ...slot, ...change }, ...flags)];
+const optional = (argument: Argument) => ({ ...argument, count: 'optional' }) as const;
+const when = (argument: Argument, ...flags: readonly string[]) => ({ ...argument, when: flags }) as const;
+const unless = (argument: Argument, ...flags: readonly string[]) => ({ ...argument, unless: flags }) as const;
+const toggle = (argument: Argument, change: Argument, ...flags: readonly string[]) => [unless(argument, ...flags), when({ ...argument, ...change }, ...flags)];
 const launch = (...names: readonly string[]) => names.map((name) => ({ name, ...wrapper }));
 const flag = <A extends Arity>(spellings: Record.ReadonlyRecord<A, string>, spell: (name: string) => readonly [string, ...string[]] = String.split('|')) => Record.toEntries(spellings).flatMap(([arity, names]) => names.split(' ').map((name) => [arity, ...spell(name)] as const));
 const dash = <A extends Arity>(names: Record.ReadonlyRecord<A, string>) => flag(names, (name) => [`--${name}`, `-${name}`]);
-const interpret = (codes: readonly string[], ...rest: readonly Slot[]) => ({ operands: [unless(optional(program), ...codes), ...rest], input: unless(code, ...codes), interspersed: false }) as const;
+const interpret = (codes: readonly string[], ...rest: readonly Argument[]) => ({ operands: [unless(optional(program), ...codes), ...rest], input: unless(code, ...codes), interspersed: false }) as const;
 const cargoFmt = { flags: flag({ none: '--check --all', one: '-p|--package --manifest-path --message-format' }), values: { '--manifest-path': file } } as const;
 const swiftLint = { flags: flag({ none: '--fix|--autocorrect' }), operands: toggle(trees, edits, '--fix') } as const;
-const signatures: readonly Row[] = [
+const usageOverrides: readonly (typeof Usage.Encoded)[] = [
     { name: 'cat', operands: [files], input: copy, output: stdout, abbreviates: true },
     { name: 'cp', flags: flag({ none: '-R|-r|--recursive', one: '-t|--target-directory' }), values: { '-t': target }, operands: [...toggle(files, trees, '-R'), unless(target, '-t')], abbreviates: true },
     { name: 'mv', flags: flag({ one: '-t|--target-directory' }), values: { '-t': target }, operands: [moves, unless(target, '-t')], abbreviates: true },
@@ -120,6 +119,12 @@ const signatures: readonly Row[] = [
     { name: 'integer', aliases: ['float'], operands: [variables] },
     { name: 'echo', operands: [words], output: stdout },
     { name: 'read', flags: flag({ one: '-t -p -d -n -u -a', none: '-r' }), values: { '-a': variable }, operands: [variables], input: file },
+    { name: 'mapfile', aliases: ['readarray'], flags: flag({ one: '-d -n -O -s -u -C -c', none: '-t' }), operands: [optional(variable)], input: file },
+    { name: 'getopts', operands: [word, variable, words] },
+    { name: 'wait', flags: flag({ one: '-p', none: '-f -n' }), values: { '-p': variable }, operands: [words] },
+    { name: 'vared', operands: [variable] },
+    { name: 'strftime', flags: flag({ one: '-s', none: '-n -q -r' }), values: { '-s': variable }, operands: [words] },
+    { name: 'zparseopts', flags: flag({ one: '-a -A', none: '-D -E -F -K -M' }), values: { '-a': variable, '-A': variable }, operands: [words] },
     { name: 'sleep', operands: [words] },
     { name: 'eval', operands: [scripts] },
     { name: 'source', aliases: ['.'], operands: [program, words], interspersed: false },
@@ -152,8 +157,8 @@ const signatures: readonly Row[] = [
     {
         name: 'parallel',
         flags: flag({ one: '-j|--jobs|-P|--max-procs -I', none: '--plus' }),
-        values: { '-I': placeholder, '--plus': { ...placeholder, holes: placeholders.plus } },
-        operands: toggle({ ...command, holes: placeholders.parallel, appends: true }, { holes: replacements }, '-I'),
+        values: { '-I': placeholder, '--plus': { ...placeholder, placeholders: placeholders.plus } },
+        operands: toggle({ ...command, placeholders: placeholders.parallel, appends: true }, { placeholders: replacements }, '-I'),
         interspersed: false,
         input: { roles: ['command'] },
     },
@@ -247,4 +252,4 @@ const signatures: readonly Row[] = [
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { signatures };
+export { usageOverrides };

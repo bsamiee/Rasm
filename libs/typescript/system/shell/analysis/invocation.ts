@@ -1,44 +1,47 @@
-import { Array, Data, Equal, Match, Option } from 'effect';
-import type { Stmt, Word } from 'sh-syntax';
+import { Array, Data, Equal, Option } from 'effect';
+import type { Node, Stmt, Word } from 'sh-syntax';
 import type { Arguments, CommandWord } from '#/analysis/arguments';
 import type { Field } from '#/evaluation/field';
 import type { Origin } from '#/evaluation/origin';
+import type { Script } from '#/syntax/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Place = Data.TaggedEnum<{ Local: { readonly cwd: Field }; Remote: { readonly host: Field } }>;
-type Program = Data.TaggedEnum<{ Builtin: { readonly name: string }; Function: { readonly name: string }; External: { readonly name: string }; Unknown: { readonly origin: Origin } }>;
-type Within = Data.TaggedEnum<{ Function: { readonly name: string }; Substitution: object; Subshell: object; Eval: object; Wrapper: { readonly name: string }; File: { readonly path: string } }>;
+type Host = Data.TaggedEnum<{ Local: { readonly cwd: Field }; Remote: { readonly name: Field } }>;
+type Program = Data.TaggedEnum<{ Builtin: { readonly name: string }; Function: { readonly name: string }; External: { readonly name: string }; Shell: object; Unknown: { readonly origin: Origin } }>;
+type EvaluationContext = Data.TaggedEnum<{ Function: { readonly name: string }; Substitution: object; Subshell: object; Eval: object; Wrapper: { readonly name: string }; File: { readonly path: string } }>;
 type Stdin = Data.TaggedEnum<{ Inherited: object; Piped: { readonly pipeline: number; readonly index: number }; File: { readonly path: Field }; Text: { readonly text: Option.Option<string> }; Closed: object }>;
 
 class Invocation extends Data.Class<{
+    readonly script: Script;
+    readonly stmt: Stmt;
     readonly program: Program;
-    readonly source: string;
-    readonly start: number;
-    readonly end: number;
     readonly words: readonly CommandWord[];
-    readonly node: Option.Option<Stmt>;
     readonly assigns: readonly { readonly name: string; readonly value: CommandWord }[];
     readonly arguments: Arguments;
     readonly redirections: readonly { readonly modes: readonly ('read' | 'write' | 'append' | 'print' | 'feed' | 'duplicate')[]; readonly descriptor: Option.Option<string>; readonly target: Option.Option<Field>; readonly text: Option.Option<string> }[];
     readonly opaque: boolean;
     readonly inner: readonly Invocation[];
-    readonly place: Place;
-    readonly within: readonly Within[];
+    readonly host: Host;
+    readonly contexts: readonly EvaluationContext[];
     readonly stage: Option.Option<{ readonly pipeline: number; readonly index: number; readonly count: number }>;
     readonly stdin: Stdin;
     readonly background: boolean;
-    readonly repeated: Option.Option<{ readonly source: string; readonly start: number; readonly end: number; readonly condition: boolean }>;
+    readonly loop: Option.Option<{ readonly script: Script; readonly clause: Node; readonly condition: boolean }>;
 }> {
-    static readonly Place = Data.taggedEnum<Place>();
+    static readonly Host = Data.taggedEnum<Host>();
     static readonly Program = Data.taggedEnum<Program>();
-    static readonly Within = Data.taggedEnum<Within>();
+    static readonly EvaluationContext = Data.taggedEnum<EvaluationContext>();
     static readonly Stdin = Data.taggedEnum<Stdin>();
 
     // --- [IDENTITY]
 
     get name(): Option.Option<string> {
-        return this.program._tag === 'Unknown' ? Option.none() : Option.some(this.program.name);
+        return 'name' in this.program ? Option.some(this.program.name) : Option.none();
+    }
+
+    get path(): readonly string[] {
+        return this.arguments.subcommands.flatMap(({ text }) => Option.toArray(text));
     }
 
     get label(): string {
@@ -46,7 +49,7 @@ class Invocation extends Data.Class<{
     }
 
     get cwd(): Option.Option<string> {
-        return Match.valueTags(this.place, { Local: ({ cwd }) => cwd.text, Remote: () => Option.none() });
+        return this.host._tag === 'Local' ? this.host.cwd.text : Option.none();
     }
 
     get leaves(): readonly Invocation[] {
@@ -59,27 +62,23 @@ class Invocation extends Data.Class<{
 
     // --- [WORDS]
 
-    get head(): Option.Option<Word> {
-        return Option.flatMap(Array.head(this.words), ({ node }) => node);
-    }
-
     get span(): Option.Option<readonly [Word, Word]> {
-        return Option.all([this.head, Option.flatMap(Array.last(this.words), ({ node }) => node)]);
+        return Option.all([Option.flatMap(Array.head(this.words), ({ node }) => node), Option.flatMap(Array.last(this.words), ({ node }) => node)]);
     }
 
     get argv(): Option.Option<readonly string[]> {
         return Option.all(this.words.map(({ text }) => text));
     }
 
-    // --- [ARGUMENTS]
-
-    get path(): readonly string[] {
-        return Array.getSomes(Array.map(this.arguments.subcommands, ({ text }) => text));
+    get args(): Option.Option<readonly string[]> {
+        return Option.all(this.words.slice(1).map(({ text }) => text));
     }
 
     operand(at = 0): Option.Option<string> {
         return Option.flatMap(Array.get(this.arguments.operands, at), ({ word }) => word.text);
     }
+
+    // --- [FLAGS]
 
     has(...spellings: readonly string[]): boolean {
         return this.arguments.flags.some((bound) => bound.spells(...spellings));
@@ -90,21 +89,29 @@ class Invocation extends Data.Class<{
     }
 
     values(...spellings: readonly string[]): readonly CommandWord[] {
-        return this.arguments.flags.filter((bound) => bound.spells(...spellings)).flatMap(({ values }) => values);
+        return this.arguments.flags.flatMap((bound) => (bound.spells(...spellings) ? bound.values : []));
     }
 
     // --- [EFFECTS]
 
     get reads(): readonly Field[] {
-        return [...this.arguments.effects.reads, ...this.redirections.flatMap((redirection) => (redirection.modes.includes('read') ? Option.toArray(redirection.target) : []))];
+        return [...this.arguments.effects.reads, ...this.#targets('read')];
     }
 
     get writes(): readonly Field[] {
-        return [...this.arguments.effects.writes, ...this.redirections.flatMap((redirection) => (redirection.modes.includes('write') ? Option.toArray(redirection.target) : []))];
+        return [...this.arguments.effects.writes, ...this.#targets('write')];
+    }
+
+    get deletes(): readonly Field[] {
+        return this.arguments.effects.deletes;
+    }
+
+    #targets(mode: 'read' | 'write'): readonly Field[] {
+        return this.redirections.flatMap(({ modes, target }) => (modes.includes(mode) ? Option.toArray(target) : []));
     }
 
     feeds(that: Invocation): boolean {
-        return this.source === that.source && Option.exists(this.stage, ({ pipeline, index }) => Equal.equals(that.stdin, Invocation.Stdin.Piped({ pipeline, index })));
+        return this.script === that.script && Option.exists(this.stage, ({ pipeline, index }) => Equal.equals(that.stdin, Invocation.Stdin.Piped({ pipeline, index })));
     }
 }
 

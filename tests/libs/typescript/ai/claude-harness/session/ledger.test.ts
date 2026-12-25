@@ -87,7 +87,7 @@ describe(Ledger, () => {
                 const session: Bash['Service'] = {
                     shell: () => {
                         const at = { dialect: Dialect.posix('/bin/sh', {}), cwd: '/sample' };
-                        return Effect.succeed({ path, environment: Effect.succeed(at), read: (source) => shell.read(source, at), command: () => Effect.die('sample must never build a command'), exec: () => Effect.die('sample must never execute a command') });
+                        return Effect.succeed({ path, environment: Effect.succeed(at), read: (source) => shell.parse(source, at), command: () => Effect.die('sample must never build a command'), exec: () => Effect.die('sample must never execute a command') });
                     },
                 };
                 yield* ledger.track({ tool: 'Bash', tool_use_id: 'parse-1', command: 'touch /sample/new.txt; rm /sample/old.txt' }, Effect.succeed({ result: {} })).pipe(Effect.provideService(Bash, session));

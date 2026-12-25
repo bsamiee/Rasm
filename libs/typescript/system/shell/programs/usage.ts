@@ -9,13 +9,13 @@ const Default = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema
 const List = <S extends Schema.Top>(item: S) => Default(Schema.Array(item), []);
 const Optional = <S extends Schema.Top>(schema: S) => Schema.OptionFromOptionalKey(schema).pipe(Schema.withConstructorDefault(Effect.succeedNone));
 const Arity = Schema.Literals(['none', 'one', 'optional', 'rest']);
-class UsageSlot extends Schema.Opaque<UsageSlot>()(
+class UsageArgument extends Schema.Opaque<UsageArgument>()(
     Schema.Struct({
         roles: List(Schema.Literals(['read', 'write', 'create', 'delete', 'execute', 'copy', 'directory', 'host', 'user', 'container', 'assignment', 'variable', 'unset', 'command', 'shell', 'script', 'code', 'placeholder'])),
         count: Default(Arity.pick(['one', 'optional', 'rest']), 'one'),
         ...Struct.Record(['tree', 'appends'], Default(Schema.Boolean, false)),
         ...Struct.Record(['ends', 'when', 'unless'], List(Schema.String)),
-        holes: Optional(Schema.RegExp),
+        placeholders: Optional(Schema.RegExp),
     }),
 ) {}
 class UsageFlag extends Schema.Opaque<UsageFlag>()(Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Arity })) {}
@@ -26,9 +26,9 @@ const fields = {
     name: Schema.String,
     aliases: List(Schema.String),
     ...Struct.Record(['flags', 'inherited'], List(FlagFromTuple)),
-    values: Default(Schema.Record(Schema.String, UsageSlot), {}),
-    operands: UsageSlot.pipe(Schema.Array, Optional),
-    ...Struct.Record(['input', 'output'], Optional(UsageSlot)),
+    values: Default(Schema.Record(Schema.String, UsageArgument), {}),
+    operands: UsageArgument.pipe(Schema.Array, Optional),
+    ...Struct.Record(['input', 'output'], Optional(UsageArgument)),
     ...Struct.Record(['abbreviates', 'interspersed'], Optional(Schema.Boolean)),
 };
 
@@ -70,7 +70,7 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
         return commands.pipe(HashMap.get(word), Option.map(descend));
     }
 
-    value(flag: Pick<UsageFlag, 'spellings'>): Option.Option<UsageSlot> {
+    value(flag: Pick<UsageFlag, 'spellings'>): Option.Option<UsageArgument> {
         return Array.findFirst(flag.spellings, (spelling) => Record.get(this.values, spelling));
     }
 
@@ -118,4 +118,4 @@ const index = Function.memoize((usage: Usage) => ({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Usage, UsageFlag, UsageSlot };
+export { Usage, UsageFlag, UsageArgument };
