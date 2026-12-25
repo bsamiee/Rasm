@@ -140,7 +140,7 @@ local configured: Mapping<String, Step> = new {
   local cFamily = "c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp"
 
   for (name, step in dependent) {
-    [name] = (step) { step_condition = installed }
+    [name] = (step) { condition = installed }
   }
 
   // --- [FILES]
@@ -160,11 +160,19 @@ local configured: Mapping<String, Step> = new {
   }
 
   ["check-case-conflict"] = Builtins.check_case_conflict
-  ["check-executables-have-shebangs"] = Builtins.check_executables_have_shebangs
+  ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
+    types = List("executable")
+  }
+
   ["check-merge-conflict"] = Builtins.check_merge_conflict
   ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
-  ["check-symlinks"] = Builtins.check_symlinks
-  ["destroyed-symlinks"] = Builtins.destroyed_symlinks
+  ["check-symlinks"] = (Builtins.check_symlinks) {
+    types = List("symlink")
+  }
+
+  ["destroyed-symlinks"] = (Builtins.destroyed_symlinks) {
+    condition = "git.staged_files != []"
+  }
 
   // --- [WORKFLOWS]
 
@@ -373,9 +381,12 @@ local configured: Mapping<String, Step> = new {
         .values
         .flatMap((step) -> if (step.glob is List) step.glob else List(step.glob))
         .distinct
-    step_condition = "!\(installed)"
+    condition = "!\(installed)"
     exclusive = true
-    check = writes("boatparty run hk check {{files}}")
+    check =
+      writes(
+        "boatparty run hk check \(dependent.toMap().keys.map((name) -> "--step \(name)").join(" ")) {{files}}",
+      )
   }
 }
 
