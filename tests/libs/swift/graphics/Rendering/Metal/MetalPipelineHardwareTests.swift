@@ -423,9 +423,21 @@ private struct GrownColor: BitwiseCopyable {
         await #expect(throws: RenderingError.functionNotFound(["missing_kernel"])) { _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel") }
         await #expect(throws: RenderingError.functionNotFound(["missing_ml"])) { _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml") }
 
+        _ = try await pipelineLibrary.computePipeline(functionName: "signal_color")
         let archiveURL = try TemporaryFolder.current.url.appending(path: "captured.metallib")
         try await pipelineLibrary.serializeArchive(to: archiveURL)
-        #expect(throws: Never.self) { try device.makeArchive(url: archiveURL) }
+        let archive = try device.makeArchive(url: archiveURL)
+        func stored(_ name: String) throws -> any MTLComputePipelineState {
+            let function = MTL4LibraryFunctionDescriptor()
+            function.library = pipelineLibrary.library
+            function.name = name
+            let descriptor = MTL4ComputePipelineDescriptor()
+            descriptor.computeFunctionDescriptor = function
+            descriptor.options = MTL4PipelineOptions(reflection: [])
+            return try archive.makeComputePipelineState(descriptor: descriptor)
+        }
+        #expect(throws: Never.self) { try stored("signal_color") }
+        #expect(throws: (any Error).self, "A pipeline nobody asked for came out of the archive") { try stored(TimestampPrimer.functionName) }
     }
 
     @Test(.temporaryFolder) func drawsWhenItsPipelineArchiveCannotBeRead() async throws {
