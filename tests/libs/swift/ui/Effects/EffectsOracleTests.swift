@@ -78,7 +78,10 @@ struct EffectsOracleTests {
         expectNoDifference(FieldSimulation.Wave(speed: speed).pace(over: 540, deltaTime: deltaTime).steps, steps)
     }
 
-    @Test(arguments: [EffectChain.buildExpression(Lightning()), .buildExpression(MediaEffect.blockGlitch()), .buildExpression(Lightning().limited(mix: 0.5))])
+    @Test(
+        arguments: [
+            EffectChain.buildExpression(Lightning()), .buildExpression(MediaEffect.BlockGlitch()), .buildExpression(MediaEffect.Damage()), .buildExpression(Lightning().limited(mix: 0.5))
+        ])
     func nothingFlashesForAPersonWhoAskedForNoFlashes(_ effect: EffectChain) {
         #expect(effect.withoutFlashes != effect)
         expectNoDifference(effect.withoutFlashes.withoutFlashes, effect.withoutFlashes)
@@ -93,7 +96,7 @@ struct EffectsOracleTests {
     @Test(
         arguments: [
             BlurEffect.Gaussian(), BlurEffect.Backdrop(), OpticsEffect.VelocityMotionBlur(), LightingEffect.LayerStyles(stroke: .init(width: 4)), FinishingEffect.deband(FinishingDeband()),
-            MediaEffect.blockGlitch()
+            MediaEffect.BlockGlitch()
         ] as [any DrawnEffect]) func anEffectKeepsItsLengthsOnBattery(_ effect: any DrawnEffect)
     {
         let size = CGSize(width: 100, height: 100)

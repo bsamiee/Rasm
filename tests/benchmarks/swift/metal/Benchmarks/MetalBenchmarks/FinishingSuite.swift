@@ -34,9 +34,9 @@ private let finishingEffects: KeyValuePairs<String, FinishingEffect> = [
     "lineEngraving": .lineEngraving(engraving)
 ]
 
-private let mediaCatalog: KeyValuePairs<String, MediaEffect> = [
-    "grain": .grain(), "damage": .damage(), "crtRaster": .crtRaster(), "vhsStatic": .vhsStatic(), "blockGlitch": .blockGlitch(), "jpegDegrade": .jpegDegrade(), "halftone": .halftone(),
-    "mosaic": .mosaic(), "asciiMosaic": .asciiMosaic()
+private let mediaCatalog: KeyValuePairs<String, any DrawnEffect> = [
+    "grain": MediaEffect.Grain(), "damage": MediaEffect.Damage(), "crtRaster": MediaEffect.CRTRaster(), "vhsStatic": MediaEffect.VHSStatic(), "blockGlitch": MediaEffect.BlockGlitch(),
+    "jpegDegrade": MediaEffect.JPEGDegrade(), "halftone": MediaEffect.Halftone(), "mosaic": MediaEffect.Mosaic(), "asciiMosaic": MediaEffect.ASCIIMosaic()
 ]
 
 private let ditherModes: KeyValuePairs<String, MediaEffect.DitherMode> = ["bayer4x4": .bayer4x4, "interleavedGradientNoise": .interleavedGradientNoise, "pcgWhiteNoise": .pcgWhiteNoise]
@@ -72,7 +72,7 @@ internal enum FinishingSuite {
 
         mediaCatalog.forEach { name, media in registerEffect("MediaEffect.encode", tags: ["variant": name]) { _ in media } }
 
-        ditherModes.forEach { name, mode in registerEffect("MediaEffect.encode", tags: ["variant": "dither", "mode": name]) { _ in MediaEffect.dither(mode: mode) } }
+        ditherModes.forEach { name, mode in registerEffect("MediaEffect.encode", tags: ["variant": "dither", "mode": name]) { _ in MediaEffect.Dither(mode: mode) } }
 
         [2, 8].forEach { count in
             registerEffect("FinishingRelight.encode", tags: ["lights": "\(count)"]) { surfaces throws(RenderingError) in

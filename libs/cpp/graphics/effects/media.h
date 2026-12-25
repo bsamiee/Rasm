@@ -62,6 +62,7 @@ typedef struct shader_mosaic {
 typedef struct shader_glyph_mosaic {
     float pitch;
     float follow;
+    uint32_t tinted;
 } shader_glyph_mosaic;
 
 static_assert(sizeof(shader_film_damage) == 1408U && alignof(shader_film_damage) == 16U);
@@ -70,4 +71,4 @@ static_assert(sizeof(shader_tape_static) == 176U && alignof(shader_tape_static) 
 static_assert(sizeof(shader_block_glitch) == 304U && alignof(shader_block_glitch) == 16U);
 static_assert(sizeof(shader_dither) == 12U && alignof(shader_dither) == 4U);
 static_assert(sizeof(shader_mosaic) == 20U && alignof(shader_mosaic) == 4U);
-static_assert(sizeof(shader_glyph_mosaic) == 8U && alignof(shader_glyph_mosaic) == 4U);
+static_assert(sizeof(shader_glyph_mosaic) == 12U && alignof(shader_glyph_mosaic) == 4U);

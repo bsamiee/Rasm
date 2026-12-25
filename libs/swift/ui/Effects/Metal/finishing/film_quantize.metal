@@ -350,8 +350,8 @@ struct Glyph_mosaic {
             const float4 paper = unpremultiply(site.linear(site.colors[1]));
             const float4 original = unpremultiply(site.linear(at.center()));
             const float3 under = metal::mix(original.rgb, paper.rgb, paper.a);
-            const float3 ink = metal::mix(unpremultiply(mean).rgb, tint.rgb, tint.a);
-            return site.shown(premultiply(float4(metal::mix(under, ink, mark), original.a)));
+            const float3 ink = record.tinted != 0U ? tint.rgb : unpremultiply(mean).rgb;
+            return site.shown(premultiply(float4(metal::mix(under, ink, mark * tint.a), original.a)));
         };
         return !metal::is_null_texture(site.image) && site.image.get_height() > 1U && site.image.get_width() >= site.image.get_height() ? printed() : at.center();
     }
