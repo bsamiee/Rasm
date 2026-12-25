@@ -13,7 +13,7 @@ import { hostPlatform } from '#/host-platform';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeComparison = Schema.decodeSync(Schema.fromJsonString(Comparison));
+const decodeComparison = Schema.decodeSync(Comparison.Json);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

@@ -3,13 +3,18 @@ import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { areHotkeysEqual, getHotkeyManager, type Hotkey } from '@tanstack/hotkeys';
 import { Array, Effect, Equal, Function, MutableRef, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Stream, String, Struct, UndefinedOr } from 'effect';
-import type { AsyncResult } from 'effect/reactivity';
+import { AsyncResult } from 'effect/reactivity';
 import { type Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
+import { Preference } from '#/preference';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const OFFER_ATTRIBUTE = 'data-command-offer';
+
+const MAX_RECENT_COMMANDS = 20;
+
+const recentCommands = Preference.of('RecentCommands', { schema: Schema.Array(Schema.String), initial: [] });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,7 +62,7 @@ const HotkeySchema = Schema.declare((value): value is Hotkey => Predicate.isStri
 const CommandProperties = Schema.Struct({
     ...Struct.Record(['id', 'label', 'parentId'], Schema.String),
     ...Struct.Record(['description', 'disabledReason', 'group', 'tone', 'parentLabel', 'defaultActionId'], Schema.optional(Schema.String)),
-    ...Struct.Record(['disabled', 'busy', 'repeats', 'isMenu', 'handlesQuery', 'isQueryResult'], Schema.Boolean),
+    ...Struct.Record(['disabled', 'busy', 'hasFailed', 'repeats', 'isMenu', 'handlesQuery', 'isQueryResult'], Schema.Boolean),
     checked: Schema.optional(Schema.Boolean),
     keywords: Schema.optional(Schema.Array(Schema.String)),
     shortcut: Schema.optional(HotkeySchema),
@@ -103,6 +108,7 @@ const toCommands = (actions: readonly ActionProperties[], parent: Pick<Registere
             disabled: disabled !== false,
             disabledReason: Predicate.isString(disabled) ? disabled : undefined,
             busy: result?.waiting === true,
+            hasFailed: result !== undefined && AsyncResult.isFailure(result),
             parentId: parent?.id ?? '',
             parentLabel: parent?.label,
             isQueryResult: parent?.handlesQuery === true,
@@ -178,23 +184,29 @@ const ClickFirstChild = Mount.make('ClickFirstChild', {}, (node: HTMLElement) =>
 
 const Registry = Html.component({
     name: 'CommandRegistry',
-    model: Schema.Struct({ runs: Schema.Array(Run), nextRunId: Schema.Int, recentIds: Schema.Array(Schema.String), incompleteCommandId: Schema.NullOr(Schema.String) }),
+    model: Schema.Struct({ runs: Schema.Array(Run), nextRunId: Schema.Int, incompleteCommandId: Schema.NullOr(Schema.String) }),
     message: Message,
-    shares: { value: ({ model: { runs, recentIds, incompleteCommandId }, collected }) => ({ runs, recentIds, incompleteCommandId, offers: collected }), receives: ['RequestedRun', 'ChangedQuery', 'CompletedRun'], collects: { schema: Schema.Struct({ id: Schema.String, commands: Schema.Array(RegisteredCommand) }) } },
+    reads: { recentIds: recentCommands },
+    shares: {
+        value: ({ model: { runs, incompleteCommandId }, reads: { recentIds }, collected }) => ({ runs, recentIds, incompleteCommandId, offers: collected }),
+        receives: ['RequestedRun', 'ChangedQuery', 'CompletedRun'],
+        collects: { schema: Schema.Struct({ id: Schema.String, commands: Schema.Array(RegisteredCommand) }) },
+    },
     restore: false,
 }).make({
-    init: () => ({ runs: [], nextRunId: 0, recentIds: [], incompleteCommandId: null }),
+    init: () => ({ runs: [], nextRunId: 0, incompleteCommandId: null }),
     update: {
         RequestedRun: ($, { offerId, commandId, values }) => {
-            const { runs, nextRunId, recentIds } = $.model;
+            const { runs, nextRunId } = $.model;
             const commands = $.collected.filter(({ id }) => id === offerId).flatMap((offer) => offer.commands);
             const parent = commands.find(({ actions }) => actions.some(({ id }) => id === commandId));
             const command = commands.find(({ id }) => id === commandId) ?? parent?.actions.find(({ id }) => id === commandId);
             const isUnavailable = command === undefined || [command, parent].some((entry) => entry?.disabled === true || entry?.busy === true);
             const isIncomplete = command?.form?.fields.some(({ name }) => !Record.has(values, name)) === true;
             const activeRuns = runs.filter((run) => $.collected.some(({ id }) => id === run.offerId));
-            const change = isIncomplete ? { incompleteCommandId: commandId } : { runs: [...activeRuns, { runId: nextRunId, offerId, commandId, values }], nextRunId: nextRunId + 1, recentIds: Array.dedupe([parent?.id ?? commandId, ...recentIds]), incompleteCommandId: null };
-            return $.evolve(isUnavailable ? {} : change);
+            const start = () => $.evolve({ runs: [...activeRuns, { runId: nextRunId, offerId, commandId, values }], nextRunId: nextRunId + 1, incompleteCommandId: null }).run(recentCommands.set((recentIds) => Array.take(Array.dedupe([parent?.id ?? commandId, ...recentIds]), MAX_RECENT_COMMANDS)));
+            const startOrAsk = () => (isIncomplete ? $.evolve({ incompleteCommandId: commandId }) : start());
+            return isUnavailable ? $.set($.model) : startOrAsk();
         },
         ChangedQuery: ($, { offerIds, query }) => {
             const { runs, nextRunId } = $.model;

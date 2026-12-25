@@ -33,14 +33,7 @@ const Remote = <F extends Schema.Struct.Fields>(loaded: F) => UiSchema.TaggedEnu
 
 const UploadDestination = Schema.TaggedUnion({ Library: {}, Hero: {}, Entry: { id: Portfolio.Entry.fields.id } });
 
-const UploadStatus = Schema.TaggedUnion({
-    Queued: {},
-    Reading: {},
-    Uploading: { asset: Asset.Id, uploaded: Schema.ByteSize, total: Schema.ByteSize },
-    Saving: { asset: Asset.Id },
-    Done: { asset: Asset.Id, compositions: Schema.Array(Portfolio.Composition.fields.id) },
-    Failed: { message: Schema.String, asset: Schema.NullOr(Asset.Id) },
-});
+const UploadStatus = Schema.TaggedUnion({ Queued: {}, Waiting: {}, Reading: {}, Uploading: { uploaded: Schema.ByteSize, total: Schema.ByteSize }, Saving: {}, Done: { asset: Asset.Id, compositions: Schema.Array(Portfolio.Composition.fields.id) }, Failed: { message: Schema.String } });
 
 const UploadItem = Schema.Struct({ id: Asset.Id, file: Schema.declare((input): input is File => input instanceof File), destination: UploadDestination, status: UploadStatus });
 
@@ -198,7 +191,6 @@ const EditorState = {
     updateHero: (placement: typeof Placement.Type | undefined) => updatePortfolio(Optic.replace(Optic.id<Portfolio>().optionalKey('hero'), placement)),
     destinationKey: UploadDestination.match({ Library: () => 'library', Hero: () => 'hero', Entry: ({ id }) => id }),
     isPendingUpload,
-    pendingAsset: UploadStatus.matchOrElse({ Uploading: ({ asset }) => Option.some(asset), Saving: ({ asset }) => Option.some(asset), Failed: ({ asset }) => Option.fromNullOr(asset) }, Option.none),
     isPendingHero: (uploads: readonly (typeof UploadItem.Type)[], excludeId?: string): boolean => uploads.some((item) => item.id !== excludeId && isPendingUpload(item) && item.destination._tag === 'Hero'),
 } as const;
 

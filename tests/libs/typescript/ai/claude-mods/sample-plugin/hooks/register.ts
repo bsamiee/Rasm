@@ -43,7 +43,7 @@ const tools = doubles.toLayer({
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-function register(on: On, options: PluginOptions) {
+const register = (on: On, options: PluginOptions) => {
     const mod = new Mod({
         toolkit: Toolkit.merge(doubles, swatches.toolkit),
         layer: Layer.mergeAll(Label.layer, ToolCalls.layer, lifetime, tools, swatches.layer),
@@ -114,7 +114,7 @@ function register(on: On, options: PluginOptions) {
         ),
     );
     hookTurnStep(on, { agentId: 'caller' }, mod, (e, { proceed }) => Effect.succeedSome(proceed(e).pipe(Channel.map((chunk) => (chunk.kind === 'text' ? { ...chunk, text: chunk.text.toUpperCase() } : chunk)))));
-}
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

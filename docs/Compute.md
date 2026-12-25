@@ -177,7 +177,9 @@ Files cross by Git's rules:
 [LIFETIME]:
 - Each checkout keeps one sandbox of its project and returns to it, so installed dependencies and build outputs stay between commands
 - Released sandboxes and sandboxes of deleted worktrees pass to the next checkout that asks
-- One detached helper starts every sandbox, and keeps a spare for each active checkout up to `spares`, with its steps already run
+- Pool sandboxes Boat lists without a record become free ones, as a project's records sit in the runtime folder a reboot empties
+- One detached helper at a time plans a project's starts and ends with the sandboxes it started, so each reads the default branch again
+- Helpers keep a spare for each active checkout up to `spares`, with its steps already run
 - Spares follow the steps, key files and base of the default branch
 - Commands take the free sandbox their checkout used last, then the one holding most of its steps
 - Commands take an idle sandbox of another checkout once Boat refuses a start
@@ -190,7 +192,7 @@ Files cross by Git's rules:
 - Stopped sandboxes are gone with their build outputs, and a checkout's next command takes a spare or a new sandbox from its base
 - `boatparty` waits for a whole restore before setup, as a mount made during one is lost once it ends
 - Processes started during a restore keep a retired path as their folder once it ends
-- `boatparty` replaces a sandbox with a stalled restore, failing steps of an older base, or no command started in 5 minutes
+- `boatparty` replaces a sandbox with a stalled restore, failing steps of an older base, no free disk, or no command started in 5 minutes
 - Sandboxes failing together, at least 2 and half of a machine's running ones, end their commands as `outage`, and none is replaced
 - Boat counts a start for each create, within windows per minute, hour and day
 - `boatparty` keeps no count of its own and holds no start back, as Boat counts its whole account and answers each start at once

@@ -165,6 +165,7 @@ Measurement rules:
 - `--suite` selects one suite, every suite running by default
 - `--mode` names an exported profile mode, which runs each suite once with no verdict
 - `--base` names the checkout to compare with, which the executor fills with the merge base. Without one each suite runs once
+- `--min-pairs` raises the pair count of a comparison
 - `nx`, `commands` and `typecheck` export `profile`, writing Nx task profiles, Python import times or the checker's CPU profile under `.artifacts/bench/<ecosystem>/profiles`
 
 Raw samples reach the gate through one path:
@@ -172,7 +173,7 @@ Raw samples reach the gate through one path:
 - `@rasm/nx-vitest:bench` reads each `TestCase`, converts tinybench latency from milliseconds to nanoseconds, and merges provider metrics by name
 - `Suite.regime` names throughput, rate and ratio metrics `context`, which comparisons leave out
 - `Comparison.measure` keeps each round's series per metric, refusing rounds with different coverage, digest or unit
-- Vitest reports go to `outputDir`, and harness reports to `.artifacts/bench/<ecosystem>/<suite>.json`
+- Vitest reports go to `outputPath`, and harness reports to `.artifacts/bench/<ecosystem>/<suite>.json`
 - Vitest's `writeResult` and `bench.from()` baselines stay unused, as the merge base is the one reference
 - Harnesses outside Vitest hand `runBenchmarks` one function per suite returning `Suite` rows, which the gate merges by round
 - Suites start each program with `environment`, the variables of the run with paths below head pointing into the measured checkout

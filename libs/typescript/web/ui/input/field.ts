@@ -27,7 +27,7 @@ interface InputField<Value, Msg, R = never> extends ListItem<Msg, R>, StyleOptio
 }
 
 interface Frame<Msg, R> extends Omit<InputField<unknown, Msg, R>, 'value' | 'onUpdate' | 'onCommit' | 'onClear'> {
-    readonly named: 'label' | 'legend' | 'control';
+    readonly named: 'label' | 'legend' | 'control' | ((element: Html.H<Msg>['div']) => ReturnType<Html.H<Msg>['div']['attr']>);
     readonly framed?: boolean | undefined;
     readonly filled: boolean;
 }
@@ -85,7 +85,7 @@ const draw = <Msg, R = never>(
             const slot = (part: 'above' | 'leading' | 'trailing' | 'below', content: View.Input<Msg, R>) =>
                 named === 'label' && Predicate.isString(content) ? field.unit(h.label.key(part)).attr('part', `${part} unit`).children(content) : Array.match(View.children([content]), { onEmpty: () => undefined, onNonEmpty: (nodes) => View.withContent(h.span.key(part).attr('part', part), nodes) });
             const units = named === 'label' ? [leading, trailing].filter(Predicate.isString) : [];
-            const name = { label: () => field.label(h.label), legend: () => field.legend(h.span), control: () => undefined }[named]();
+            const name = Predicate.isFunction(named) ? named(h.div) : { label: () => field.label(h.label), legend: () => field.legend(h.span), control: () => undefined }[named]();
             const drawn = [slot('above', above), slot('leading', leading), control(field), slot('trailing', trailing), slot('below', below)];
             return field.root(h.div.attr('data-path', path === undefined ? undefined : encodePath(path))).children(
                 name?.attrs({ 'data-visually-hidden': labelHidden ? '' : undefined }).children(label, units.length === 0 ? undefined : h.span.attr('data-visually-hidden', '').children(` ${units.join(' ')}`), required ? h.span.attrs({ part: 'required', 'aria-hidden': 'true' }).children('*') : undefined),

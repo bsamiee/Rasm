@@ -220,7 +220,8 @@ const assign = (pdf: PDFDocument, field: typeof Fields.Type, widgets: Array.NonE
 const drawChoices = (widget: PDFWidget, options: typeof Choices.Type, chosen: ReadonlySet<unknown>, { ColorSpace: spaces, DisplayList, DisplayListDevice, Font, Matrix, Path, StrokeState, Text }: Mupdf['library'], own: Parameters<Parameters<Document['use']>[1]>[2]): void => {
     const object = widget.getObject();
     const [left = 0, bottom = 0, right = 0, top = 0] = PdfObject.elements(object.get('Rect')).map((edge) => edge.asNumber());
-    const [width, height] = [Math.abs(right - left), Math.abs(top - bottom)];
+    const width = Math.abs(right - left);
+    const height = Math.abs(top - bottom);
     const { size, color } = widget.getDefaultAppearance();
     const em = size === 0 ? AUTOMATIC_SIZE : size;
     const inks = new Map<number, (parts: readonly number[]) => readonly [ColorSpace, Color]>([
@@ -230,7 +231,7 @@ const drawChoices = (widget: PDFWidget, options: typeof Choices.Type, chosen: Re
     ]);
     const first = options.findIndex(({ value }) => chosen.has(value));
     const visible = Math.max(1, Math.floor(height / (em * LEADING)));
-    const start = Math.max(0, Math.min(Math.max(first, 0), options.length - visible));
+    const start = Number.clamp(first, { minimum: 0, maximum: Math.max(0, options.length - visible) });
     const list = own(new DisplayList([0, 0, width, height]));
     const device = own(new DisplayListDevice(list));
     const area = (from: number, to: number) => {

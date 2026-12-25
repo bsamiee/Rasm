@@ -391,6 +391,8 @@ Rhino host harness:
 - Rhino on Linux opens headless documents alone, so every configuration runs it headless there and suites default to `Headless`
 - Rhino on Linux runs in-process suites that reference no plug-in, licensed by `RHINO_TOKEN`, and benchmarks stay on macOS
 - Suites on Linux filter out tests with trait `UnsupportedOSPlatformAttribute=Linux`, which marks what Rhino cannot run there
+- Rhino on Linux has no Eto application and no main-thread dispatch, so library code reaches the main thread through `OnMainThread` alone
+- Marks name what Rhino on Linux lacks: C++ SDK, `Skin`, Eto application and fonts, named state saves, `.rimage` writes, `Mesh.QuadRemesh`
 - Builds on Linux keep no runtime identifier, so locks hold no Linux target
 - `Interface`, `Headless`, and `guard-malloc` build workspace libraries as `Release`, and host modes share one build of each library
 - `Headless` suites filter out tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`

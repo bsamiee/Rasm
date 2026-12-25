@@ -1,15 +1,13 @@
 import { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { Array, Number, Order } from 'effect';
-import { Button, Progress } from 'effect/ui/kit';
+import { Button } from 'effect/ui/kit';
 import { decorate, type StyleOptions } from '#/decorate';
 import type { Localized } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const texts = translate('en', { cancel: 'Cancel', cancelNamed: ({ label }: { readonly label: string }) => `Cancel ${label}` }, { ar: { cancel: 'إلغاء', cancelNamed: ({ label }) => `إلغاء ${label}` }, fa: { cancel: 'لغو', cancelNamed: ({ label }) => `لغو ${label}` } });
-
-const LabelledProgress = decorate(Progress, 'FeedbackProgress');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,7 +22,6 @@ interface Segment {
 }
 
 interface Options<Msg> extends StyleOptions {
-    readonly key?: string | undefined;
     readonly label: string;
     readonly value: number | null | readonly Segment[];
     readonly maximum?: number | undefined;
@@ -58,7 +55,7 @@ const toRanges = (segments: readonly Segment[], limit: number, maximum: number) 
 };
 
 const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
-    const { label, key = label, value, presentation = 'bar', labels = 'stacked', status, thresholds = [], secondaryValues = [], divisions, stale = false, cancel, size, tone: defaultTone = 'accent', variant, density, scheme } = options;
+    const { label, value, presentation = 'bar', labels = 'stacked', status, thresholds = [], secondaryValues = [], divisions, stale = false, cancel, size, tone: defaultTone = 'accent', variant, density, scheme } = options;
     const text = texts(h.reads.locale);
     const format = Format.of(h.reads.locale ?? text.locale);
     const segments = isSegments(value) ? value : [{ id: 'value', label, value: value ?? 0 }];
@@ -90,27 +87,17 @@ const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
                 .attrs({ part: `FeedbackProgress-${part}`, 'data-tone': rangeTone })
                 .style({ '--start': `${start}`, '--end': `${Math.min(1, end)}` }),
         );
+    const valueText = options.text ?? (isDeterminate ? formatPercent(fraction) : undefined);
     const isLabelHidden = labels === 'hidden' || labels === 'value';
     return h.div.attrs({ part: 'FeedbackProgress', 'data-tone': tone, 'data-size': size, 'data-variant': variant, 'data-density': density, 'data-scheme': scheme, 'data-presentation': presentation, 'data-labels': labels, 'data-stale': stale ? '' : undefined }).children(
-        LabelledProgress(h, {
-            key,
-            props: { value: isDeterminate ? Math.min(1, fraction) : null, max: 1, valueText: options.text ?? (isDeterminate ? formatPercent(fraction) : undefined) },
-            view: (parts) =>
-                parts
-                    .root(h.div)
-                    .attr('role', role)
-                    .children(
-                        parts
-                            .label(h.span)
-                            .attr('data-visually-hidden', isLabelHidden ? '' : undefined)
-                            .children(label),
-                        labels === 'hidden' ? undefined : parts.value(h.span),
-                        parts
-                            .track(h.div)
-                            .style({ '--divisions': divisions === undefined ? undefined : `${divisions}` })
-                            .children(presentation === 'ring' ? renderRing() : renderBar()),
-                    ),
-        }),
+        h.div.attrs({ part: 'FeedbackProgress-root', role, 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': `${maximum}`, 'aria-valuenow': isDeterminate ? `${Math.min(total, maximum)}` : undefined, 'aria-valuetext': valueText }).children(
+            h.span.attrs({ part: 'FeedbackProgress-label', 'data-visually-hidden': isLabelHidden ? '' : undefined }).children(label),
+            labels === 'hidden' ? undefined : h.span.attr('part', 'FeedbackProgress-value').children(valueText),
+            h.div
+                .attrs({ part: 'FeedbackProgress-track', 'data-indeterminate': isDeterminate ? undefined : '' })
+                .style({ '--divisions': divisions === undefined ? undefined : `${divisions}` })
+                .children(presentation === 'ring' ? renderRing() : renderBar()),
+        ),
         cancel === undefined ? undefined : Button(h, { element: decorate(h.button.attr('aria-label', text.cancelNamed({ label })), 'button', { size: 's', variant: 'ghost', tone: 'neutral' }), onPress: cancel }).children(text.cancel),
         legendRanges.length === 0
             ? undefined

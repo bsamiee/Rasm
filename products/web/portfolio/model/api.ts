@@ -10,7 +10,7 @@ import { Portfolio } from '#/model/portfolio';
 const IncompleteUpload = Schema.Struct({ id: Asset.Id, name: Schema.NonEmptyString, status: Schema.Literals(['incomplete', 'leftover', 'removing']) });
 const Revision = Schema.TemplateLiteralParser(['"', Schema.Natural, '"']).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: ([, revision]) => revision, encode: (revision) => ['"', revision, '"'] as const })));
 const draftEtag = { 'draft-etag': Revision };
-const Attempt = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int) })) });
+const Attempt = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int), uploadId: Schema.optionalKey(Schema.String) })) });
 
 const Refusal = Schema.TaggedUnion({
     PreconditionFailed: { revision: Schema.Natural },

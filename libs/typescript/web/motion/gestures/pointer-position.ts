@@ -35,7 +35,7 @@ const stream = attach<typeof Args.Type, never>(
         const drawing = MutableRef.make(Option.none<() => void>());
         const pace = MutableRef.make(MotionToken.transition(node, 'spatial'));
         const region = () => UndefinedOr.map(latest().area, (selector) => node.closest<HTMLElement>(selector)) ?? node;
-        const over = ({ to }: MotionValue, name: string) => {
+        const over = (to: number, name: string) => {
             const { transition = MutableRef.get(pace), leave = transition } = latest();
             return to === 0 && (name === 'near' || name === 'present') ? leave : transition;
         };
@@ -51,7 +51,7 @@ const stream = attach<typeof Args.Type, never>(
                 Option.filter(() => MotionToken.hasTravel(node)),
             );
             Option.map(since, (start) => wander(now, start));
-            const { x, y, near, present } = Record.map(MutableRef.get(values), (value, name) => value.sample(now, over(value, name)));
+            const { x, y, near, present } = Record.map(MutableRef.get(values), (value) => value.sample(now));
             const rests = Option.isNone(since) && [x, y, near, present].every(({ settled }) => settled);
             const next = rests ? stop : Function.constVoid;
             Object.entries({ x: x.value, y: y.value, near: near.value, present: present.value, 'velocity-x': x.velocity, 'velocity-y': y.velocity }).forEach(([name, value]) => {
@@ -62,7 +62,10 @@ const stream = attach<typeof Args.Type, never>(
         const aim = (now: number, target: Partial<Readonly<Record<'x' | 'y' | 'near' | 'present', number>>>) => {
             MutableRef.update(
                 values,
-                Record.map((value, name) => value.retarget(target[name] ?? value.to, now, over(value, name))),
+                Record.map((value, name) => {
+                    const { [name]: to = value.to } = target;
+                    return value.retarget(to, now, over(to, name));
+                }),
             );
             MutableRef.update(
                 drawing,
@@ -94,7 +97,7 @@ const stream = attach<typeof Args.Type, never>(
             const { range = Math.hypot(width, height) / 2, wander: wanders } = latest();
             const place = { x: (2 * (clientX - left)) / width - 1, y: (2 * (clientY - top)) / height - 1 };
             const { present } = MutableRef.get(values);
-            const appears = wanders === undefined && present.sample(now, over(present, 'present')).value === 0;
+            const appears = wanders === undefined && present.sample(now).value === 0;
             MutableRef.update(pace, (held) => (Option.isNone(MutableRef.get(drawing)) ? MotionToken.transition(node, 'spatial') : held));
             MutableRef.update(values, (held) => (appears ? { ...held, ...Record.map(place, MotionValue.rest) } : held));
             aim(now, { ...place, near: Math.max(0, 1 - Math.hypot(place.x * width, place.y * height) / (2 * range)), present: 1 });

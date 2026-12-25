@@ -2,6 +2,7 @@ import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
+import type { SearchError } from '@rasm/search/errors';
 import { UxpApplication } from '@rasm/uxp/application';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
@@ -103,7 +104,7 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
         yield* started ? start : Effect.void;
         return { job: Specifier.root.child('renderJobGroup', { id: jobGroupId }).child('renderJob', { batchItemID: jobId }), outputPath };
     });
-    static readonly progress = flow(
+    static readonly progress: (target: Specifier) => Stream.Stream<{ readonly status: keyof typeof STATUS_ENDS; readonly message: string; readonly completed: number }, ObjectModelError | Schema.SchemaError | SearchError, MediaEncoder> = flow(
         Effect.fnUntraced(function* (target: Specifier) {
             const { containment, ProgressCategoryContainer, ProgressItem, RenderQueue } = yield* MediaEncoder;
             const job = yield* Effect.flatMap(containment.resolve(target), decodeJob);

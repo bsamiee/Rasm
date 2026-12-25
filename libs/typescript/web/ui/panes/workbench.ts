@@ -250,7 +250,7 @@ const Workbench = Object.assign(
         return Frame<Msg, R>(h, {
             ...(key !== undefined && { key }),
             props: { tree, active, selectedTab: layout.selected()?.id ?? null, limits: Record.map(panes, ({ minimum, maximum, collapsible, priority }) => Record.filter({ minimum, maximum, collapsible, priority }, (value) => value !== undefined)) },
-            onEmit: { Resized: ({ changes, divider, time }) => report(layout.resize(changes), { step: { kind: `resize ${divider}`, at: time } }), Equalized: ({ divider }) => report(layout.equalize(divider), {}), Activated: ({ pane }) => report(layout.activate(pane)) },
+            onEmit: { Resized: ({ changes, divider, time }) => report(layout.resize(changes), { step: { kind: `resize ${divider}`, time } }), Equalized: ({ divider }) => report(layout.equalize(divider), {}), Activated: ({ pane }) => report(layout.activate(pane)) },
             view: (frame) =>
                 frame.root(h.div.attrs({ role: 'group', 'aria-label': label ?? messages.workbench })).children(
                     tree.panes.map((pane) => frame.pane(h.section.key(pane).attr('aria-label', titleOf(pane)), pane).children(pane in groups ? renderTabs(pane) : h.div.attr('part', 'Workbench-body').children(panes[pane]?.content()))),

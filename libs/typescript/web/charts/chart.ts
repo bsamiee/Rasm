@@ -185,7 +185,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                 const layout = { width, height, ...(font !== undefined && { measureText: measureText(font) }) };
                 return Function.memoize((live: Option.Option<typeof LiveWindow.State.Type>) => {
                     const frame = Option.getOrElse(
-                        Option.zipWith(liveOf(rows), live, (window, state) => window.frame(state, environment.transition)),
+                        Option.zipWith(liveOf(rows), live, (window, state) => window.frame(state)),
                         () => STILL,
                     );
                     const draw = (hidden: readonly string[]) => {

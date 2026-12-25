@@ -12,15 +12,17 @@ const bench = benchmarkExecutor(
         description: 'Runs Vitest 5 benchmarks in alternating merge-base and head rounds and compares the two sides with @rasm/benchmark statistics',
         options: { ...Struct.omit(run.options.fields, ['benchmark']), ecosystem: executor.defaulted(Schema.NonEmptyString, 'typescript', 'Ecosystem the report names (typescript or metadata.host such as adobe)') },
     },
-    ({ config, projects, attachmentsDir, ecosystem, __unparsed__: words }, { project }) => ({
-        ecosystem,
-        prepare: (checkout) => Effect.succeed(checkout),
-        measure: ({ root, environment }, { scratch }) =>
-            run.fork({ root, words, maxWorkers: 1, config, projects, benchmark: true, ...(attachmentsDir !== undefined && { attachmentsDir }) }, { ...environment, BENCH_BATCHES: join(scratch, 'batches.json') }).pipe(
-                Effect.filterOrFail(Struct.get('success'), ({ terminalOutput }) => BenchmarkError.of({ _tag: 'Refused', detail: terminalOutput || 'Vitest benchmark failed' }, project.name)),
-                Effect.map(({ benchmarks = [], host }) => ({ benchmarks, ...(host !== undefined && { host }) })),
-            ),
-    }),
+    ({ config, projects, attachmentsDir, ecosystem, __unparsed__: words }, { project }) =>
+        Effect.succeed({
+            ecosystem,
+            prepare: ({ root, environment }) =>
+                Effect.succeed(({ scratch }) =>
+                    run.fork({ root, words, maxWorkers: 1, config, projects, benchmark: true, ...(attachmentsDir !== undefined && { attachmentsDir }) }, { ...environment, BENCH_BATCHES: join(scratch, 'batches.json') }).pipe(
+                        Effect.filterOrFail(Struct.get('success'), ({ terminalOutput }) => BenchmarkError.of({ _tag: 'Refused', detail: terminalOutput || 'Vitest benchmark failed' }, project.name)),
+                        Effect.map(({ benchmarks = [], host }) => ({ benchmarks, ...(host !== undefined && { host }) })),
+                    ),
+                ),
+        }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -98,6 +98,20 @@ it.effect(
 );
 
 it.effect(
+    'moves the marker from the tile that stays while a tile that leaves still draws one of its own',
+    Effect.fnUntraced(function* () {
+        const { box, list, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
+        const copy = Object.assign(document.createElement('li'), { innerHTML: tile('Plan').innerHTML });
+        copy.toggleAttribute('data-ending-style', true);
+        list.append(copy);
+        yield* press('Detail');
+        yield* moves.seek({ elapsed: 0 });
+
+        assert.deepStrictEqual(box(tile('Detail').querySelector('[role="img"]') ?? list), [0, 56, 100, 4]);
+    }),
+);
+
+it.effect(
     'holds a leaving tile where it stood while the others close the gap',
     Effect.fnUntraced(function* () {
         const { list, box, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
@@ -210,6 +224,23 @@ it.effect(
 
         assert.deepStrictEqual(list.getAnimations({ subtree: true }), []);
         assert.strictEqual(box(tile('Plan'))[0], 360);
+    }),
+);
+
+it.effect(
+    'puts tiles in their new places at once while the list is busy, and lets them travel once it is not',
+    Effect.fnUntraced(function* () {
+        const { list, box, tile, moves } = yield* open(LayoutTransitionCases.idle, 'system');
+        list.setAttribute('aria-busy', 'true');
+        yield* press('Reverse');
+        const [busy] = box(tile('Plan'));
+        list.setAttribute('aria-busy', 'false');
+        yield* press('Reverse');
+        yield* moves.seek({ elapsed: 0 });
+        const [idle] = box(tile('Plan'));
+        yield* moves.finish;
+
+        assert.deepStrictEqual([busy, idle, box(tile('Plan'))[0]], [360, 360, 0]);
     }),
 );
 

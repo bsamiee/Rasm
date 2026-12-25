@@ -112,7 +112,7 @@ const content = {
     },
 } as const;
 
-const portfolio = appTest(serve).extend<{ readonly owner: Page; readonly restored: void; readonly work: 'blank' | 'published' }>({
+const it = appTest(serve).extend<{ readonly owner: Page; readonly restored: void; readonly work: 'blank' | 'published' }>({
     work: ['published', { option: true }],
     restored: [
         ({ app, work }, use) => {
@@ -129,4 +129,4 @@ const portfolio = appTest(serve).extend<{ readonly owner: Page; readonly restore
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { portfolio };
+export { it };

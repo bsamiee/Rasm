@@ -86,7 +86,7 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
                 'breaks on blue exited 3 after T\nlast stderr line: boom at the end',
                 'codex exec on gold exited 0 after T',
                 'git commit exited 128 after T\nlast stderr line: fatal: not a git repository (or any of the parent directories): .git',
-                'stalls ended quiet after T\n2 processes held unchanged at T of cpu time over 2s\nlast write to stdout at T',
+                'stalls ended quiet after T\n1 process held unchanged at T of cpu time over 2s\nlast write to stdout at T',
                 'waits ended at its limit after T',
             ]);
             expect(yield* commands('sleep 450')).toStrictEqual([]);
@@ -100,7 +100,7 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
             const fs = yield* FileSystem.FileSystem;
             const session = yield* open({ builds: 'until [ -e go ]; do sleep 0.2; done; echo built >"$1"' });
             yield* session.start({ command: './builds out', limit: '20 seconds' });
-            const watching = yield* commands('exec cat "$1/status"').pipe(Effect.repeat({ until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.spaced('50 millis') }));
+            const watching = yield* commands('[ ! -p "$1/exit" ]').pipe(Effect.repeat({ until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.spaced('50 millis') }));
             yield* runProcess(['pkill', '-KILL', '-g', watching.map(({ pid }) => `${pid}`).join(',')]);
             yield* fs.writeFileString(join(session.folder, 'go'), '');
 

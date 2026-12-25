@@ -241,7 +241,7 @@ const plugin = Plugin({
             const suites = (built ? [] : targets).flatMap((target): readonly ProjectPart[] => {
                 const { suite } = target;
                 const inputs = Array.dedupe(hashed([target], []));
-                const output = options.outputPath === undefined ? {} : { outputDir: resolveOutput(options.outputPath, target.at, target.name) };
+                const output = options.outputPath === undefined ? {} : { outputPath: resolveOutput(options.outputPath, target.at, target.name) };
                 const row = { technology, toolchain: SwiftPackage.home, ...compilation, inputs };
                 return suite === undefined
                     ? []

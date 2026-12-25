@@ -21,7 +21,7 @@
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
-        "./executors/bench/decode": "./executors/bench/decode.ts",
+        "./executors/bench/decode-benchmark-dotnet": "./executors/bench/decode-benchmark-dotnet.ts",
         "./msbuild": "./msbuild.ts",
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"

@@ -23,7 +23,7 @@ const selected = (container: HTMLElement) => {
     return getSelection()?.toString().replace(/\n$/v, '');
 };
 
-const rested = ({ scrollTop, scrollHeight, clientHeight }: HTMLElement) => scrollHeight - clientHeight - scrollTop <= 2;
+const isAtEnd = ({ scrollTop, scrollHeight, clientHeight }: HTMLElement) => scrollHeight - clientHeight - scrollTop <= 2;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -47,26 +47,26 @@ it.live(
 );
 
 it.live.each([
-    { rule: 'of one line each', code: 'a // [!code --]\nb // [!code ++]', shown: 'a\nb', marked: ['deleted a', 'inserted b'] },
-    { rule: 'on a line of its own, for the lines below it', code: '// [!code highlight:2]\na\nb\nc', shown: 'a\nb\nc', marked: ['highlighted a', 'highlighted b'] },
-    { rule: 'from a start to an end, two kinds crossing', code: '// [!code hl:start]\na\n// [!code focus:start]\nb\n// [!code hl:end]\nc\n// [!code focus:end]\nd', shown: 'a\nb\nc\nd', marked: ['highlighted a', 'highlighted focused b', 'focused c'] },
-    { rule: 'from a start to the end of the text', code: 'a\nb // [!code error:start]\nc', shown: 'a\nb\nc', marked: ['error b', 'error c'] },
-    { rule: 'in the comments of four languages', code: '<a> {/* [!code ++] */}\n<b> <!-- [!code --] -->\nc: d; /* [!code hl] */\ne # [!code warning]', shown: '<a>\n<b>\nc: d;\ne', marked: ['inserted <a>', 'deleted <b>', 'highlighted c: d;', 'warning e'] },
-    { rule: 'for a word, on so many lines', code: '// [!code word:foo:1]\nfoo(foo)\nfoo', shown: 'foo(foo)\nfoo', marked: ['highlighted foo', 'highlighted foo'] },
-    { rule: 'after words of a comment, which stay', code: 'a // why [!code ++] [!code focus]', shown: 'a // why', marked: ['inserted focused a // why'] },
-    { rule: 'written to be read, and of no known name', code: `${String.raw`a // [\!code hl]`}\nb // [!code constructor]`, shown: 'a // [!code hl]\nb', marked: [] },
-    { rule: 'past the end and without a start', code: 'a // [!code hl:end]\nb // [!code hl:99]', shown: 'a\nb', marked: ['highlighted b'] },
-    { rule: 'in the options of a fence', code: 'a\nb+\nc\nd', meta: '{1,3-4,9} add={2} /b+/ title="x y.ts"', shown: 'a\nb+\nc\nd', marked: ['highlighted a', 'inserted highlighted b+', 'highlighted c', 'highlighted d'] },
+    { rule: 'of one line each', code: 'a // [!code --]\nb // [!code ++]', visibleCode: 'a\nb', expectedMarks: ['deleted a', 'inserted b'] },
+    { rule: 'on a line of its own, for the lines below it', code: '// [!code highlight:2]\na\nb\nc', visibleCode: 'a\nb\nc', expectedMarks: ['highlighted a', 'highlighted b'] },
+    { rule: 'from a start to an end, two kinds crossing', code: '// [!code hl:start]\na\n// [!code focus:start]\nb\n// [!code hl:end]\nc\n// [!code focus:end]\nd', visibleCode: 'a\nb\nc\nd', expectedMarks: ['highlighted a', 'highlighted focused b', 'focused c'] },
+    { rule: 'from a start to the end of the text', code: 'a\nb // [!code error:start]\nc', visibleCode: 'a\nb\nc', expectedMarks: ['error b', 'error c'] },
+    { rule: 'in the comments of four languages', code: '<a> {/* [!code ++] */}\n<b> <!-- [!code --] -->\nc: d; /* [!code hl] */\ne # [!code warning]', visibleCode: '<a>\n<b>\nc: d;\ne', expectedMarks: ['inserted <a>', 'deleted <b>', 'highlighted c: d;', 'warning e'] },
+    { rule: 'for a word, on so many lines', code: '// [!code word:foo:1]\nfoo(foo)\nfoo', visibleCode: 'foo(foo)\nfoo', expectedMarks: ['highlighted foo', 'highlighted foo'] },
+    { rule: 'after words of a comment, which stay', code: 'a // why [!code ++] [!code focus]', visibleCode: 'a // why', expectedMarks: ['inserted focused a // why'] },
+    { rule: 'written to be read, and of no known name', code: `${String.raw`a // [\!code hl]`}\nb // [!code constructor]`, visibleCode: 'a // [!code hl]\nb', expectedMarks: [] },
+    { rule: 'past the end and without a start', code: 'a // [!code hl:end]\nb // [!code hl:99]', visibleCode: 'a\nb', expectedMarks: ['highlighted b'] },
+    { rule: 'in the options of a fence', code: 'a\nb+\nc\nd', meta: '{1,3-4,9} add={2} /b+/ title="x y.ts"', visibleCode: 'a\nb+\nc\nd', expectedMarks: ['highlighted a', 'inserted highlighted b+', 'highlighted c', 'highlighted d'] },
 ])(
     'takes notes $rule',
-    Effect.fnUntraced(function* ({ code, meta = 'title="x y.ts"', shown, marked }) {
+    Effect.fnUntraced(function* ({ code, meta = 'title="x y.ts"', visibleCode, expectedMarks }) {
         const { container } = yield* openCase({ ...BlockCases.source, props: { code, pieces: [], language: '', meta } });
         const lines = parts(container, 'CodeBlock-line');
 
-        assert.strictEqual(lines.map(({ textContent }) => textContent).join(''), shown);
+        assert.strictEqual(lines.map(({ textContent }) => textContent).join(''), visibleCode);
         assert.deepStrictEqual(
             lines.flatMap((line) => [line, ...line.querySelectorAll<HTMLElement>('[data-mark]')]).flatMap(({ dataset: { mark }, textContent }) => (mark === undefined ? [] : [`${mark} ${textContent.trimEnd()}`])),
-            marked,
+            expectedMarks,
         );
         assert.strictEqual(container.querySelector('figcaption')?.textContent, 'x y.ts');
     }),
@@ -115,9 +115,9 @@ it.live(
         const { container } = yield* openCase(BlockCases.streaming);
         const code = parts(container, 'CodeBlock-code')[0] ?? container;
         code.style.blockSize = '240px';
-        yield* until(() => rested(code), true);
+        yield* until(() => isAtEnd(code), true);
         yield* click('Add');
-        yield* until(() => [code.textContent.includes('step 220'), rested(code)], [true, true]);
+        yield* until(() => [code.textContent.includes('step 220'), isAtEnd(code)], [true, true]);
         yield* Effect.promise(() => userEvent.wheel(code, { delta: { y: -600 } }));
         yield* until(() => page.getByRole('button', { name: 'Go to the end' }).elements().length, 1);
         const restingTop = yield* Effect.sync(() => code.scrollTop).pipe(Effect.repeat({ until: (top) => Effect.map(Effect.sleep('150 millis'), () => code.scrollTop === top) }));
@@ -127,9 +127,9 @@ it.live(
         assert.approximately(code.scrollTop, restingTop, 1);
 
         yield* click('Go to the end');
-        yield* until(() => rested(code), true);
+        yield* until(() => isAtEnd(code), true);
         yield* click('Add');
-        yield* until(() => [code.textContent.includes('step 260'), rested(code)], [true, true]);
+        yield* until(() => [code.textContent.includes('step 260'), isAtEnd(code)], [true, true]);
     }),
 );
 

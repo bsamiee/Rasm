@@ -10,9 +10,15 @@ import { PanZoomCases } from '#/gestures/pan-zoom.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const open = Effect.fnUntraced(function* (state: (typeof PanZoomCases)[keyof typeof PanZoomCases]) {
+const placings = [
+    { way: 'at half its size', style: { scale: '0.5' } },
+    { way: 'turned', style: { rotate: '20deg' } },
+] as const;
+
+const open = Effect.fnUntraced(function* (state: (typeof PanZoomCases)[keyof typeof PanZoomCases], style: Partial<CSSStyleDeclaration> = {}) {
     yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
     const container = yield* attachElement('main');
+    Object.assign(container.style, style);
     yield* BrowserCase.mount(state, container);
     const sheet = page.getByRole('application', { name: 'Sheet' }).element();
     const corner = sheet.getBoundingClientRect();
@@ -31,6 +37,8 @@ const open = Effect.fnUntraced(function* (state: (typeof PanZoomCases)[keyof typ
 const touch = (sheet: Element, type: string, finger: number, at: { readonly clientX: number; readonly clientY: number }) => sheet.dispatchEvent(new PointerEvent(type, { ...at, pointerId: finger + 10, pointerType: 'touch', isPrimary: finger === 1, bubbles: true, cancelable: true }));
 
 const settles = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
+
+const nears = (read: () => readonly number[], place: readonly number[]) => Effect.promise(() => expect.poll(() => Number.ReducerMax.combineAll(Array.zipWith(read(), place, (shown, expected) => Math.abs(shown - expected)))).toBeLessThan(2));
 
 const tapped = () => page.getByRole('note').element().textContent;
 
@@ -188,6 +196,27 @@ it.effect(
     }),
 );
 
+it.effect(
+    'leaves every press of a button beside it to that button, a click no pointer made included',
+    Effect.fnUntraced(function* () {
+        const { sheet } = yield* open(PanZoomCases.moving);
+        const button = yield* attachElement('button', { textContent: 'Beside' });
+        const pressed = MutableRef.make(0);
+        button.addEventListener('click', () => {
+            MutableRef.increment(pressed);
+        });
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        button.click();
+        assert.strictEqual(MutableRef.get(pressed), 2);
+        yield* Effect.promise(() => userEvent.dragAndDrop(sheet, sheet, { sourcePosition: { x: 20, y: 20 }, targetPosition: { x: 60, y: 40 }, steps: 4 }));
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        button.click();
+        yield* Effect.promise(() => userEvent.click(button));
+
+        assert.strictEqual(MutableRef.get(pressed), 5);
+    }),
+);
+
 it.effect.each([{ key: 'ctrlKey' }, { key: 'metaKey' }])(
     'zooms by one step for a notch of the wheel under $key',
     Effect.fnUntraced(function* ({ key }) {
@@ -224,5 +253,20 @@ it.effect(
 
         yield* settles(committed, '1');
         assert.isAbove(shown()[0] ?? 0, 100);
+    }),
+);
+
+it.effect.each(placings)(
+    'keeps the drawing under the finger and under the cursor inside a parent drawn $way',
+    Effect.fnUntraced(function* ({ style }) {
+        const { sheet, shown, at } = yield* open(PanZoomCases.moving, style);
+        touch(sheet, 'pointerdown', 1, at([100, 100]));
+        touch(sheet, 'pointermove', 1, at([150, 120]));
+        yield* nears(shown, [50, 20, 1]);
+        touch(sheet, 'pointercancel', 1, at([150, 120]));
+        yield* nears(shown, [0, 0, 1]);
+        Array.makeBy(2, () => sheet.dispatchEvent(new WheelEvent('wheel', { ...at([120, 80]), ctrlKey: true, deltaY: -50 * Math.LN2, bubbles: true, cancelable: true })));
+
+        yield* nears(shown, [-120, -80, 2]);
     }),
 );

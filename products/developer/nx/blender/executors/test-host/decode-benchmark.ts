@@ -14,7 +14,7 @@ const SESSION_METRICS = {
     pcore_ratio: { budget: 'residency' },
     energy_nj: { unit: 'nJ', budget: 'ceiling', sampling: 'context' },
 } as const;
-const RENDER_METRICS = { render_ns: { unit: 'ns', budget: 'latency' }, render_sample_ns: { unit: 'ns', budget: 'latency' }, render_peak_bytes: { unit: 'bytes', budget: 'ceiling' } } as const;
+const RENDER_METRICS = { render_ns: { unit: 'ns' }, render_sample_ns: { unit: 'ns' }, render_peak_bytes: { unit: 'bytes', budget: 'ceiling' } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

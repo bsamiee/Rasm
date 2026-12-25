@@ -17,9 +17,9 @@ const mod = new Mod({ layer: Layer.mergeAll(Layer.provide(Bash.layer, programs),
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-function register(on: On, options: PluginOptions) {
+const register = (on: On, options: PluginOptions) => {
     registerMod(on, options, mod);
-}
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

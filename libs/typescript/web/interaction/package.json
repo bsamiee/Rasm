@@ -14,11 +14,11 @@
     "exports": {
         "./clipboard": "./clipboard.ts",
         "./coordinate-space": "./coordinate-space.ts",
-        "./drag/file-drop-target": "./drag/file-drop-target.ts",
+        "./drag/drop": "./drag/drop.ts",
+        "./drag/external": "./drag/external.ts",
         "./drag/file-promise": "./drag/file-promise.ts",
         "./drag/image": "./drag/image.ts",
         "./drag/placement": "./drag/placement.ts",
-        "./drag/transfer": "./drag/transfer.ts",
         "./errors": "./errors.ts",
         "./feedback/haptic": "./feedback/haptic.ts",
         "./feedback/sound-player": "./feedback/sound-player.ts",

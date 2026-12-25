@@ -124,6 +124,10 @@ class OverlayChoose extends Command.Service<OverlayChoose>()('@rasm/web-ui/overl
 class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: Spec<A, P, E>) => Effect.Effect<Option.Option<A>>; readonly resolve: (outcome: (typeof Outcome)['Type']) => Effect.Effect<void> }>()('@rasm/web-ui/overlay/host/Overlay') {
     static readonly Kind = Kind;
     static readonly Outcome = Outcome;
+    static readonly Complete = OverlayComplete;
+    static readonly Confirm = OverlayConfirm;
+    static readonly Prompt = OverlayPrompt;
+    static readonly Choose = OverlayChoose;
     static readonly command = <Args, A, P, E, Out>(options: { readonly spec: (args: Args) => Spec<A, P, E>; readonly finish: (result: Option.Option<A>) => Out }) => overlayCommand(options);
     static readonly stack = Atom.make<readonly LayerEntry[]>([]).pipe(Atom.keepAlive);
     static readonly atom = UiAtom.share(Overlay.stack, { name: 'Overlay' });
@@ -232,4 +236,4 @@ const overlayCommand =
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Overlay, OverlayChoose, OverlayComplete, OverlayConfirm, OverlayPrompt };
+export { Overlay };

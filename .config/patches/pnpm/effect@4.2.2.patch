@@ -4759,7 +4759,7 @@ index dda26ad..77a6837 100644
  //# sourceMappingURL=Tooltip.d.ts.map
 \ No newline at end of file
 diff --git a/dist/ui/kit/Tooltip.js b/dist/ui/kit/Tooltip.js
-index c08f3e6..5239f1f 100644
+index c08f3e6..28d627e 100644
 --- a/dist/ui/kit/Tooltip.js
 +++ b/dist/ui/kit/Tooltip.js
 @@ -39,7 +39,7 @@
@@ -5187,10 +5187,11 @@ index c08f3e6..5239f1f 100644
      }),
      // Only a pointer that was in the area leaves it: the mount's first
      // report that the pointer is elsewhere doesn't close a tooltip the
-@@ -785,6 +918,18 @@ export const Tooltip = /*#__PURE__*/Html.component({
+@@ -785,7 +918,20 @@ export const Tooltip = /*#__PURE__*/Html.component({
      ShowedPositioner: $ => $.evolve({
        inArea: false
      }),
+-    ReturnedToHoverArea: $ => hoverableBy($.props) ? $.evolve({
 +    ShowedPopup: $ => $.evolve({
 +      mounted: true
 +    }),
@@ -5203,10 +5204,12 @@ index c08f3e6..5239f1f 100644
 +      mounted: false,
 +      started: false
 +    }),
-     ReturnedToHoverArea: $ => hoverableBy($.props) ? $.evolve({
++    // A trigger nested in this one lies in the area too, and has the pointer to itself.
++    ReturnedToHoverArea: $ => hoverableBy($.props) && !($.model.onTrigger && $.model.nested) ? $.evolve({
        inArea: true
      }).run(Command.interrupt(WaitBeforeClosing)) : $.model,
-@@ -814,13 +959,16 @@ export const Tooltip = /*#__PURE__*/Html.component({
+     FocusedTrigger: ($, {
+@@ -814,13 +960,16 @@ export const Tooltip = /*#__PURE__*/Html.component({
      },
      // A mouse press stops a pending open. The click that follows, or the
      // native click a key fires, closes an open tooltip.
@@ -5226,7 +5229,7 @@ index c08f3e6..5239f1f 100644
      }).emit(requestedOpenFor($.model.hoverTrigger)) : $.model,
      CompletedWaitBeforeClosing: $ => shownBy($.props) && !hoveredBy($.model, $.props) && !heldByFocus($.model, $.props) ? $.evolve({
        instant: null
-@@ -870,6 +1018,10 @@ export const Tooltip = /*#__PURE__*/Html.component({
+@@ -870,6 +1019,10 @@ export const Tooltip = /*#__PURE__*/Html.component({
    },
    parts: (p, model) => {
      const shown = shownBy(p.props);
@@ -5237,7 +5240,7 @@ index c08f3e6..5239f1f 100644
      const placement = model.placement;
      const triggerId = p.id("trigger");
      const triggers = attrSelector("data-tooltip-trigger", triggerId);
-@@ -906,13 +1058,16 @@ export const Tooltip = /*#__PURE__*/Html.component({
+@@ -906,13 +1059,16 @@ export const Tooltip = /*#__PURE__*/Html.component({
        // An omitted triggerId preserves the single-trigger behavior. An
        // explicit null means that no trigger is active.
        const isActive = controlled ? active !== null && active === id : active === null || active === id;
@@ -5258,7 +5261,7 @@ index c08f3e6..5239f1f 100644
          focusVisible
        }) => TooltipMessage.FocusedTrigger({
          triggerId: id,
-@@ -925,18 +1080,33 @@ export const Tooltip = /*#__PURE__*/Html.component({
+@@ -925,18 +1081,33 @@ export const Tooltip = /*#__PURE__*/Html.component({
      const positioner = p.part("div", b => {
        const decorated = placed(b).attrs({
          role: "presentation",
@@ -5299,7 +5302,7 @@ index c08f3e6..5239f1f 100644
      const arrowStyle = Positioning.arrowStyle(side);
      const arrow = p.part("div", b => instant(b).attrs({
        id: arrowId,
-@@ -945,6 +1115,8 @@ export const Tooltip = /*#__PURE__*/Html.component({
+@@ -945,6 +1116,8 @@ export const Tooltip = /*#__PURE__*/Html.component({
      }).forward(node => node.attr("style", withStyle(node.elementAttrs.style, arrowStyle))));
      return {
        open: shown,
@@ -6881,10 +6884,16 @@ index 03e4f81..60c573f 100644
      readonly time: number;
  }
 diff --git a/dist/ui/kit/internal/swipe.js b/dist/ui/kit/internal/swipe.js
-index 351ff64..d36c94c 100644
+index 351ff64..8a0e72d 100644
 --- a/dist/ui/kit/internal/swipe.js
 +++ b/dist/ui/kit/internal/swipe.js
-@@ -32,13 +32,35 @@ export const isHorizontal = direction => direction === "left" || direction === "
+@@ -27,18 +27,40 @@ const maxSampleAge = 80;
+ const minSampleDistance = 1;
+ export const ignoreAttribute = "data-swipe-ignore";
+ // What a swipe can't start from.
+-export const noSwipe = "[" + ignoreAttribute + "],button,a,input,select,textarea,label,[role=button],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option]";
++export const noSwipe = "[" + ignoreAttribute + "],button,a,input,select,textarea,label,summary,[role=button],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option]";
+ export const isHorizontal = direction => direction === "left" || direction === "right";
  export const displacement = (direction, x, y) => direction === "up" ? -y : direction === "down" ? y : direction === "left" ? -x : x;
  // Movement in a direction that isn't allowed resists.
  export const damp = (delta, allowed) => allowed ? delta : Math.sign(delta) * Math.abs(delta) ** 0.5;

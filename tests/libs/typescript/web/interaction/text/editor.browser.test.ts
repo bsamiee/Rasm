@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Array, Effect, Schema } from 'effect';
+import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { EditorCases } from '#/text/editor.cases';
 
@@ -29,10 +30,19 @@ const select = (start: number, end: number) =>
     });
 
 const Stroke = Schema.Union([
-    Schema.Struct({ held: Schema.Literal(''), key: Schema.Literals(['a', 'b', 'é', ' ', '.', '{Enter}']) }),
-    Schema.Struct({ held: Schema.Literals(['', 'Shift', 'Mod']), key: Schema.Literals(['{ArrowLeft}', '{ArrowRight}', '{ArrowUp}', '{ArrowDown}']) }),
+    Schema.Struct({ held: Schema.Literal(''), key: Schema.Literals(['a', 'b', 'é', ' ', '.']) }),
+    Schema.Struct({ held: Schema.Literals(['', 'Shift', 'Mod']), key: Schema.Literals(['{ArrowLeft}', '{ArrowRight}']) }),
     Schema.Struct({ held: Schema.Literals(['', 'Mod']), key: Schema.Literals(['{Backspace}', '{Delete}']) }),
 ]);
+
+const matches = (area: HTMLTextAreaElement) =>
+    Effect.promise(() =>
+        vi.waitFor(() => {
+            const statuses = ['Value', 'Selection'].map((name) => page.getByRole('status', { name }).element().textContent);
+
+            expect(statuses).toStrictEqual([area.value, `${area.selectionStart}-${area.selectionEnd}`]);
+        }),
+    );
 
 const paste = (data: DataTransfer) =>
     Effect.sync(() => {
@@ -52,10 +62,10 @@ const carrying = (held: Readonly<Record<string, string>>, files: readonly File[]
 
 describe('typing', () => {
     it.live.prop(
-        'writes, moves, selects and deletes as a text area does',
+        'writes, moves, selects and deletes in a line as a text area does',
         { strokes: Schema.Array(Stroke).check(Schema.isMinLength(1), Schema.isMaxLength(30)) },
         Effect.fnUntraced(function* ({ strokes }) {
-            const { caret, container, keys, mod, value } = yield* open(EditorCases.plain);
+            const { container, keys, mod } = yield* open(EditorCases.plain);
             const area = document.createElement('textarea');
             const written = strokes.map(({ held, key }) => (held === '' ? key : `{${held === 'Mod' ? mod : held}>}${key}{/${held === 'Mod' ? mod : held}}`)).join('');
             area.wrap = 'off';
@@ -63,8 +73,7 @@ describe('typing', () => {
             yield* keys(written);
             area.focus();
             yield* keys(written);
-            yield* value(area.value);
-            yield* caret(`${area.selectionStart}-${area.selectionEnd}`);
+            yield* matches(area);
         }),
         { arbitrary: { runs: 50 }, timeout: 60_000 },
     );

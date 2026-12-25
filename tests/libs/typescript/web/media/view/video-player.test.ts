@@ -45,7 +45,7 @@ it.each([
 });
 
 it('allows ambient motion only when enabled, reverses on a user toggle and respects reduced-motion changes', () => {
-    const props = { ...videoProps, presentation: VideoPlayer.Presentation.cases.Ambient.make({}) };
+    const props = { ...videoProps, presentation: VideoPlayer.Presentation.cases.Background.make({}) };
     const state = Story.start(VideoPlayer, props)
         .send({ _tag: 'Revealed', extent: { width: 200, density: 1 } })
         .send({ _tag: 'PreferredMotion', reduced: true });

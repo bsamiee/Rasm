@@ -73,7 +73,7 @@ test.for([
     { variable: 'NODE_EXTRA_CA_CERTS', server: "{ command: 'nx run app1:serve', url: 'https://localhost:4200', reuseExistingServer: true }", changes: true },
     { variable: 'HTTPS_PROXY', server: 'undefined', changes: false },
 ])('hashes test apart after a change to $variable under webServer $server: $changes', async ({ variable, server, changes }, { workspace }) => {
-    const graph = await workspace.write({ 'apps/e2e/playwright.config.js': `module.exports = { webServer: ${server} };\n` }).graph(plugin);
+    const graph = await workspace.write({ 'apps/app1/project.json': '{ "name": "app1", "targets": { "serve": { "executor": "nx:noop", "continuous": true } } }', 'apps/e2e/playwright.config.js': `module.exports = { webServer: ${server} };\n` }).graph(plugin);
 
     const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, { CI: 'true', [variable]: '/etc/ssl/custom.pem' })]);
 

@@ -1,0 +1,214 @@
+import { assert, expect, it } from '@effect/vitest';
+import { animationsOf } from '@rasm/testing/web/animations-of';
+import { attachElement } from '@rasm/testing/web/attach-element';
+import { nextFrame } from '@rasm/testing/web/next-frame';
+import { openCase } from '@rasm/testing/web/open-case';
+import { type Duration, Effect } from 'effect';
+import { TestClock } from 'effect/testing';
+import { page, userEvent } from 'vitest/browser';
+import { AnchoredCases } from '#/kit/anchored.cases';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const SIZES = `
+    .positioner { width: var(--positioner-width); height: var(--positioner-height); transition: linear var(--pace, 0s); transition-property: left, right, top, bottom }
+    .popup { width: var(--popup-width, auto); height: var(--popup-height, auto); transition: linear var(--pace, 0s); transition-property: width, height }
+`;
+
+const button = (name: string) => page.getByRole('button', { name, exact: true });
+
+const press = (name: string) => Effect.promise(() => userEvent.click(button(name)));
+
+const at = (x: number, y: number) => ({ coords: { x, y } });
+
+const pass = (time: Duration.Input) => Effect.all([nextFrame, TestClock.adjust(time), nextFrame], { discard: true });
+
+const open = Effect.fnUntraced(function* (state: keyof typeof AnchoredCases, style?: string) {
+    const opened = yield* openCase(AnchoredCases[state]);
+    yield* attachElement('style', { textContent: style ?? '' });
+    yield* opened.point(at(700, 20));
+    const popup = () => opened.container.querySelector<HTMLElement>('.popup');
+    const has = (name: string) => popup()?.hasAttribute(name) ?? false;
+    const settles = <Value>(read: () => Value, value: Value) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
+    const edges = () => {
+        const { left, top, bottom } = popup()?.getBoundingClientRect() ?? new DOMRect();
+        return { left: Math.round(left), top: Math.round(top), bottom: Math.round(bottom) };
+    };
+    return { ...opened, popup, has, settles, edges, shows: (name: string) => settles(() => has(name), true) };
+});
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+it.effect(
+    'keeps a popover opened by hover for a pointer that leaves its button sideways on a straight way to it',
+    Effect.fnUntraced(function* () {
+        const { point, shows, settles, popup } = yield* open('hoverPopover');
+        yield* point(at(370, 217));
+        yield* pass('5 seconds');
+        yield* shows('data-open');
+        yield* point(at(385, 224), at(394, 228), at(440, 250));
+        yield* pass(0);
+        yield* shows('data-open');
+        yield* press('Load drawing');
+        yield* settles(() => popup()?.textContent.includes('Drawing A-102'), true);
+    }),
+);
+
+it.effect.each(['wideTooltip', 'wideHoverPopover'] as const)('opens nothing for a pointer on its way across a button, and opens once it rests there (%s)', (state) =>
+    Effect.gen(function* () {
+        const { point, shows, has } = yield* open(state);
+        yield* Effect.forEach([320, 420, 520, 620, 720], (x) => Effect.andThen(point(at(x, 215)), pass('3 seconds')), { discard: true });
+        assert.isFalse(has('data-open'));
+        yield* pass('2 seconds');
+        yield* shows('data-open');
+    }),
+);
+
+it.effect.each(['tooltip', 'card', 'hoverPopover'] as const)('opens a popup that still fades at once for a pointer that comes back (%s)', (state) =>
+    Effect.gen(function* () {
+        const { point, shows } = yield* open(state, '.popup { transition: opacity 60s } .popup[data-ending-style] { opacity: 0 }');
+        yield* point(at(340, 215));
+        yield* pass('5 seconds');
+        yield* shows('data-open');
+        yield* point(at(700, 20));
+        yield* pass('1 second');
+        yield* shows('data-ending-style');
+        yield* point(at(350, 220));
+        yield* shows('data-open');
+    }),
+);
+
+it.effect(
+    'closes a tooltip whose button has left the page',
+    Effect.fnUntraced(function* () {
+        const { point, keys, shows, has, settles } = yield* open('tooltip');
+        yield* point(at(340, 215));
+        yield* pass('5 seconds');
+        yield* shows('data-open');
+        button('Remove row').element().focus();
+        yield* keys('{Enter}');
+        yield* settles(() => has('data-open'), false);
+    }),
+);
+
+it.effect(
+    'fades a tooltip out before it goes',
+    Effect.fnUntraced(function* () {
+        const { container, keys, shows, popup, settles } = yield* open('tooltip', '.popup { transition: opacity 60s } .popup[data-ending-style] { opacity: 0 }');
+        yield* keys('{Tab}');
+        yield* shows('data-open');
+        yield* keys('{Escape}');
+        yield* settles(() => [popup()?.dataset['closed'], popup()?.checkVisibility(), popup()?.getAnimations().length], ['', true, 1]);
+        yield* animationsOf(container).finish;
+        yield* settles(() => popup()?.checkVisibility(), false);
+    }),
+);
+
+it.effect(
+    'shows the tooltip of a button in a row alone, and that of the row again once the pointer is back on it',
+    Effect.fnUntraced(function* () {
+        const { point, reads } = yield* open('nestedTooltip');
+        yield* point(at(340, 215));
+        yield* pass('5 seconds');
+        yield* reads('Shown', 'row');
+        yield* point(at(440, 225));
+        yield* pass('5 seconds');
+        yield* pass('1 second');
+        yield* reads('Shown', 'action');
+        yield* point(at(340, 225));
+        yield* pass('5 seconds');
+        yield* reads('Shown', 'row');
+    }),
+);
+
+it.effect(
+    'opens no tooltip where a dialog closes over a pointer at rest, and opens it once the pointer moves',
+    Effect.fnUntraced(function* () {
+        const { point, shows, has, settles } = yield* open('wideTooltip');
+        const row = page.getByRole('link', { name: 'row' }).element();
+        const cover = yield* attachElement('dialog');
+        cover.style.cssText = 'inline-size:600px;block-size:500px';
+        const rests = (element: Element) =>
+            Effect.andThen(
+                point(at(340, 215)),
+                settles(() => element.matches(':hover'), true),
+            );
+        yield* rests(row);
+        cover.showModal();
+        yield* rests(cover);
+        cover.close();
+        yield* rests(row);
+        yield* pass('10 seconds');
+        assert.isFalse(has('data-open'));
+        yield* point(at(380, 215));
+        yield* pass('5 seconds');
+        yield* shows('data-open');
+    }),
+);
+
+it.effect(
+    'keeps a popover where it is when the row that opened it goes',
+    Effect.fnUntraced(function* () {
+        const { edges, settles } = yield* open('popover');
+        const placed = { left: 265, top: 230, bottom: 290 };
+        yield* press('Walls');
+        yield* settles(edges, placed);
+        yield* press('Remove row');
+        yield* Effect.promise(() => expect.element(button('Walls')).not.toBeInTheDocument());
+        globalThis.dispatchEvent(new Event('resize'));
+        yield* nextFrame;
+        assert.deepStrictEqual(edges(), placed);
+    }),
+);
+
+it.effect(
+    'keeps the lower edge of a popover above its buttons on them as it moves from one to the other and grows',
+    Effect.fnUntraced(function* () {
+        const { container, edges, popup, settles } = yield* open('movingPopover', SIZES);
+        const place = () => [popup()?.parentElement?.offsetHeight, edges().bottom];
+        container.style.setProperty('--pace', '1ms');
+        yield* press('Walls');
+        yield* settles(place, [60, 500]);
+        container.style.setProperty('--pace', '60s');
+        yield* press('Roof');
+        yield* settles(place, [220, 500]);
+    }),
+);
+
+it.effect(
+    'moves a popover whose content loads late to where it fits in the window',
+    Effect.fnUntraced(function* () {
+        const { edges, settles } = yield* open('loadingPopover', SIZES);
+        yield* press('Walls');
+        yield* settles(() => edges().top, 510);
+        yield* press('Load drawing');
+        yield* settles(() => [edges().top, edges().bottom], [220, 480]);
+    }),
+);
+
+it.effect(
+    'brings a popover that opened above its button in from the button',
+    Effect.fnUntraced(function* () {
+        const { popup, settles } = yield* open('lowPopover', '.popup { transition: translate 60s } .popup[data-side="bottom"] { --from: -20px } .popup[data-side="top"] { --from: 20px } .popup[data-starting-style] { translate: 0 var(--from) }');
+        const from = () =>
+            popup()
+                ?.getAnimations()
+                .flatMap(({ effect }) => (effect instanceof KeyframeEffect ? effect.getKeyframes().slice(0, 1) : []))
+                .map((frame) => `${frame['translate']}`);
+        yield* press('Walls');
+        yield* settles(from, ['0px 20px']);
+    }),
+);
+
+it.effect(
+    'leaves the button of an open modal popover to the pointer',
+    Effect.fnUntraced(function* () {
+        const { point, settles, shows } = yield* open('modalPopover');
+        const trigger = button('Walls').element();
+        yield* press('Walls');
+        yield* shows('data-open');
+        yield* pass(0);
+        yield* point(at(700, 20), at(340, 215));
+        yield* settles(() => trigger.matches(':hover'), true);
+    }),
+);

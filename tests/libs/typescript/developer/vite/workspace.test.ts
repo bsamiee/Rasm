@@ -83,11 +83,25 @@ test('leaves the query off an import its resolver made external', async ({ proje
     expect(imports).toStrictEqual(['library']);
 });
 
+test('serves a prebundled package without a warning of an import that package leaves open', async ({ project: { root, add }, onTestFinished }) => {
+    await add({ 'entry.js': "import { load } from 'library'; console.log(load);", 'node_modules/library/package.json': '{"name":"library","type":"module","exports":"./index.js"}', 'node_modules/library/index.js': 'export const load = (name) => import(name);' });
+    const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+    const server = await createServer({ configFile: false, root, logLevel: 'warn', plugins: [workspace({ cacheDir: join(root, 'cache') })], optimizeDeps: { include: ['library'], noDiscovery: true }, server: { middlewareMode: true, ws: false, watch: null } });
+    onTestFinished(() => server.close());
+    const { client } = server.environments;
+    await client.transformRequest('/entry.js');
+    const entry = await client.moduleGraph.getModuleByUrl('/entry.js');
+    const served = await Promise.all(Array.from(entry?.importedModules ?? [], ({ url }) => client.transformRequest(url)));
+
+    expect(served.map((library) => library?.code)).toStrictEqual([expect.stringMatching(/\bimport\(/v)]);
+    expect(warned.mock.calls).toStrictEqual([]);
+});
+
 test.for([
-    { source: 'the folder the project names', variable: '/shared', options: { cacheDir: '/named' }, config: {}, expected: '/named/vite/packages/page' },
-    { source: 'the folder CACHE_DIR names', variable: '/shared', options: {}, config: {}, expected: '/shared/vite/packages/page' },
-    { source: 'a folder CACHE_DIR names from the workspace root', variable: '.cache/builds', options: {}, config: {}, expected: '.cache/builds/vite/packages/page' },
-    { source: 'the workspace when CACHE_DIR is unset', variable: undefined, options: {}, config: {}, expected: '.cache/vite/packages/page' },
+    { source: 'the folder the project names', variable: '/shared', options: { cacheDir: '/named' }, config: {}, expected: '/named/vite/node_modules/packages/page' },
+    { source: 'the folder CACHE_DIR names', variable: '/shared', options: {}, config: {}, expected: '/shared/vite/node_modules/packages/page' },
+    { source: 'a folder CACHE_DIR names from the workspace root', variable: '.cache/builds', options: {}, config: {}, expected: '.cache/builds/vite/node_modules/packages/page' },
+    { source: 'the workspace when CACHE_DIR is unset', variable: undefined, options: {}, config: {}, expected: '.cache/vite/node_modules/packages/page' },
     { source: 'the folder the build sets itself', variable: '/shared', options: {}, config: { cacheDir: 'own' }, expected: 'packages/page/own' },
 ])('caches a package in $source', async ({ variable, options, config, expected }, { project: { top, root } }) => {
     vi.stubEnv('CACHE_DIR', variable);

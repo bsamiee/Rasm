@@ -134,7 +134,7 @@ const centerOf = ({ left, top, width, height }: DOMRect): Point => ({ x: left + 
 
 const subtract = (from: Point, to: Point): Point => ({ x: from.x - to.x, y: from.y - to.y });
 
-const translateRect = ({ x, y, width, height }: DOMRect, by: Point) => new DOMRect(x + by.x, y + by.y, width, height);
+const translateRect = ({ x, y, width, height }: DOMRect, delta: Point) => new DOMRect(x + delta.x, y + delta.y, width, height);
 
 const unionOf = (rects: readonly DOMRect[]) => {
     const left = Number.ReducerMin.combineAll(rects.map((rect) => rect.left));
@@ -280,14 +280,14 @@ const read = (session: Session, snapshot: Snapshot) => {
     const { node } = session;
     const { transition = 'spatial', enter = {}, exit = enter, ...matching } = MutableRef.get(session.options);
     const style = getComputedStyle(node);
-    const travels = MotionToken.hasTravel(node);
+    const hasTravel = MotionToken.hasTravel(node);
     const before = snapshot.layout;
     const plane = planeOf(node);
     const { place, view } = plane;
     const next = layoutOf(session, before, plane);
     const elementShift = subtract(centerOf(place(snapshot.screen)), centerOf(before.box));
     const longestLine = Number.ReducerMax.combineAll([...before.lines, ...next.lines].map(({ text }) => text.length));
-    const { after, left } = before.segmentation.match(next.segmentation, { ...matching, ...(!travels && { numerals: 'text' }), maximumLetters: longestLine });
+    const { after, left } = before.segmentation.match(next.segmentation, { ...matching, ...(!hasTravel && { numerals: 'text' }), maximumLetters: longestLine });
     const units = after.flatMap(({ from, ...unit }) => {
         const line = next.lineAt(unit);
         const rect = next.wordAt(unit) ?? next.passage.rectOf(unit, place);
@@ -309,9 +309,9 @@ const read = (session: Session, snapshot: Snapshot) => {
         left,
         origin: place(snapshot.origin),
         poses: { enter, exit, direction: style.direction === 'rtl' ? -1 : 1 },
-        pace: {
+        timings: {
             now: globalThis.Number(document.timeline.currentTime),
-            travels,
+            hasTravel,
             slide: MotionToken.timing(node, transition),
             fade: MotionToken.timing(node, 'effects'),
             leave: MotionToken.timing(node, 'effects-fast'),
@@ -345,13 +345,13 @@ const nearest = <A extends { readonly unit: Span; readonly line: Line | undefine
     return sides[first] ?? sides.earlier ?? sides.later;
 };
 
-const compose = ({ session, before, next, place, elementShift, units, left, origin, poses, pace, previousLines, currentLines }: ReturnType<typeof read>) => {
-    const { now, slide, fade, leave, travels, stagger } = pace;
+const compose = ({ session, before, next, place, elementShift, units, left, origin, poses, timings, previousLines, currentLines }: ReturnType<typeof read>) => {
+    const { now, slide, fade, leave, hasTravel, stagger } = timings;
     const layerCenter = centerOf(place(session.layer.getBoundingClientRect()));
-    const measureCopies = (copies: typeof previousLines, by: Point) =>
+    const measureCopies = (copies: typeof previousLines, delta: Point) =>
         new Map(
             Iterable.map(copies, ([line, { element, passage }]) => {
-                const shift = UndefinedOr.match(passage.rectOf(line.words[0], place), { onUndefined: () => by, onDefined: (rect) => subtract(centerOf(translateRect(line.words[0].rect, by)), centerOf(rect)) });
+                const shift = UndefinedOr.match(passage.rectOf(line.words[0], place), { onUndefined: () => delta, onDefined: (rect) => subtract(centerOf(translateRect(line.words[0].rect, delta)), centerOf(rect)) });
                 return [line, { element, passage, shift, box: translateRect(place(element.getBoundingClientRect()), shift) }] as const;
             }),
         );
@@ -366,13 +366,13 @@ const compose = ({ session, before, next, place, elementShift, units, left, orig
     const toRunningMotion = ({ slides, rolls, entries, colors }: Motion): Motion => ({ slides: filterRunning(slides, slide.duration), rolls: filterRunning(rolls, slide.duration), entries: filterRunning(entries, Math.max(slide.duration, fade.duration)), colors: filterRunning(colors, fade.duration) });
     const matched = units.flatMap(({ source, ...unit }) => {
         const from = unit.isStill ? unit.rect : UndefinedOr.map(source, rectBefore);
-        return source === undefined || from === undefined ? [] : [{ ...unit, source, from, by: unit.isStill ? STILL : subtract(centerOf(from), centerOf(unit.rect)) }];
+        return source === undefined || from === undefined ? [] : [{ ...unit, source, from, delta: unit.isStill ? STILL : subtract(centerOf(from), centerOf(unit.rect)) }];
     });
     const motions = new Map(
-        matched.map(({ start, steps, color, source, by, isStill }): readonly [number, Motion] => {
+        matched.map(({ start, steps, color, source, delta, isStill }): readonly [number, Motion] => {
             const { slides, rolls, entries, colors } = isStill ? RESTING : toRunningMotion(before.motionAt(source));
             const from = before.passage.colorOf(source);
-            return [start, isStill ? RESTING : { slides: travels && isApart(by) ? [...slides, { ...by, startTime: now }] : slides, rolls: steps === 0 ? rolls : [...rolls, { steps, startTime: now }], entries, colors: from === color ? colors : [...colors, { from, to: color, startTime: now }] }];
+            return [start, isStill ? RESTING : { slides: hasTravel && isApart(delta) ? [...slides, { ...delta, startTime: now }] : slides, rolls: steps === 0 ? rolls : [...rolls, { steps, startTime: now }], entries, colors: from === color ? colors : [...colors, { from, to: color, startTime: now }] }];
         }),
     );
     const arrivals = units.filter(({ start, line }) => currentCopies.has(line) && !motions.has(start));
@@ -385,14 +385,14 @@ const compose = ({ session, before, next, place, elementShift, units, left, orig
         exitOffset: undefined,
         motion: motions.get(unit.start) ?? { slides: UndefinedOr.map(nearest(anchors, unit, unit.line, 'earlier'), ({ unit: neighbor }) => motions.get(neighbor.start))?.slides ?? [], rolls: steps === 0 ? [] : [{ steps, startTime: now }], entries: Array.fromNullishOr(entryMoments.get(unit.start)), colors: [] },
     }));
-    const sources = matched.flatMap(({ source, from, by }) => Array.fromNullishOr(before.lineAt(source)).map((line) => ({ unit: source, line, rect: from, by })));
+    const sources = matched.flatMap(({ source, from, delta }) => Array.fromNullishOr(before.lineAt(source)).map((line) => ({ unit: source, line, rect: from, delta })));
     const leavingUnits = left.flatMap(({ steps, ...unit }): readonly PlacedUnit[] => {
         const rect = rectBefore(unit);
         const line = before.lineAt(unit);
         const { slides, rolls, entries } = toRunningMotion(before.motionAt(unit));
         return rect === undefined || line === undefined
             ? []
-            : [{ ...unit, rect, line, color: before.passage.colorOf(unit), exitOffset: travels ? subtract(STILL, nearest(sources, unit, line, 'later')?.by ?? STILL) : STILL, motion: { slides, rolls: steps === 0 ? rolls : [...rolls, { steps, startTime: now }], entries, colors: [] } }];
+            : [{ ...unit, rect, line, color: before.passage.colorOf(unit), exitOffset: hasTravel ? subtract(STILL, nearest(sources, unit, line, 'later')?.delta ?? STILL) : STILL, motion: { slides, rolls: steps === 0 ? rolls : [...rolls, { steps, startTime: now }], entries, colors: [] } }];
     });
     const movingUnits = present.filter(({ line, motion: { slides, rolls, entries, colors } }) => currentCopies.has(line) && slides.length + rolls.length + entries.length + colors.length > 0);
     const runsOf = (pieces: readonly PlacedUnit[], all: readonly { readonly line: Line; readonly rect: DOMRect }[], copies: typeof previousCopies) => {
@@ -409,10 +409,10 @@ const compose = ({ session, before, next, place, elementShift, units, left, orig
     };
     const layerShift = subtract(centerOf(origin), layerCenter);
     const remainingPieces = MutableRef.get(session.leavingPieces).filter(({ piece }) => piece.getAnimations().some(({ playState }) => playState === 'running' || playState === 'paused'));
-    return { session, next, layerCenter, pace, poses, movingUnits, runs: [...runsOf(movingUnits, present, currentCopies), ...runsOf(leavingUnits, [...sources, ...leavingUnits], previousCopies)], remainingPieces: remainingPieces.map(({ piece, x, y }) => ({ piece, x: x + layerShift.x, y: y + layerShift.y })) };
+    return { session, next, layerCenter, timings, poses, movingUnits, runs: [...runsOf(movingUnits, present, currentCopies), ...runsOf(leavingUnits, [...sources, ...leavingUnits], previousCopies)], remainingPieces: remainingPieces.map(({ piece, x, y }) => ({ piece, x: x + layerShift.x, y: y + layerShift.y })) };
 };
 
-const draw = ({ session, next, layerCenter, pace: { now, slide, fade, leave, travels }, poses: { enter, exit, direction }, movingUnits, runs, remainingPieces }: ReturnType<typeof compose>): void => {
+const draw = ({ session, next, layerCenter, timings: { now, slide, fade, leave, hasTravel }, poses: { enter, exit, direction }, movingUnits, runs, remainingPieces }: ReturnType<typeof compose>): void => {
     const drawnPieces = runs.map(({ unit, rect, neighbors, copy }) => {
         const { motion, color, exitOffset } = unit;
         const isWheel = motion.rolls.length > 0;
@@ -422,7 +422,7 @@ const draw = ({ session, next, layerCenter, pace: { now, slide, fade, leave, tra
         Object.assign(piece.style, { color, transformOrigin: `${center.x - corner.left}px ${center.y - corner.top}px` });
         const poses = ({ opacity = 0, filter = 'none', x = '0px', y = '0px', scale = 1, rotate = '0deg' }: typeof Presence.Keyframe.Type) => [
             { frames: { opacity, filter }, timing: exitOffset === undefined ? fade : leave },
-            ...(travels && !isWheel ? [{ frames: { translate: `calc(${x} * ${direction}) ${y}`, scale, rotate }, timing: slide }] : []),
+            ...(hasTravel && !isWheel ? [{ frames: { translate: `calc(${x} * ${direction}) ${y}`, scale, rotate }, timing: slide }] : []),
         ];
         const leaves = Array.fromNullishOr(exitOffset);
         const animations = [

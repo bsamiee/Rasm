@@ -3,6 +3,7 @@ import { Bash } from '@rasm/claude-mods/session/bash';
 import { DetachedProcesses } from '@rasm/claude-mods/session/detached-processes';
 import { Store } from '@rasm/claude-mods/session/store';
 import { ToolCalls } from '@rasm/claude-mods/session/tool-calls';
+import { ProcessTable } from '@rasm/process/table';
 import { Script } from '@rasm/shell/syntax/script';
 import type { ToolCallResult } from 'claude-code';
 import { Config, ConfigProvider, Effect, HashMap, Number, Redacted, Ref, Stream, Struct, SubscriptionRef } from 'effect';
@@ -66,12 +67,12 @@ const operations = {
     Programs: DetachedProcesses.useSync(({ claim, find, loadId, start, stop, wait }) => {
         const held = (key: string) => Effect.flatMap(find(key), Effect.fromOption);
         return {
-            start: (key: string, script: string) => Effect.map(start(program(key, script)), (child) => ({ ...child, ...Struct.pick(child, ['stdout', 'stderr']) })),
+            start: (key: string, script: string) => Effect.map(start(program(key, script)), (child): object => ({ ...child, stdout: child.stdout, stderr: child.stderr })),
             startFor: Effect.fnUntraced(function* (owner: number, script: string) {
                 const [store, data] = yield* Effect.all([Store, Config.String('CLAUDE_PLUGIN_DATA')]);
                 const refusing = Store.of({ ...store, set: (key) => ModError.of({ _tag: 'Denied', event: 'store.set' }, key) });
-                const detached = yield* DetachedProcesses.make.pipe(Effect.provideService(Store, refusing));
-                return yield* detached.start(program('worker', script)).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CLAUDE_PLUGIN_DATA: data, CLAUDE_PID: `${owner}` })));
+                const detached = yield* DetachedProcesses.make.pipe(Effect.provideService(Store, refusing), Effect.provide(ProcessTable.layer));
+                return yield* detached.start(program('worker', script)).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CLAUDE_PLUGIN_DATA: data, CLAUDE_PID: `${owner}` })), Effect.asVoid);
             }),
             claim: (key: string) =>
                 held(key).pipe(

@@ -92,6 +92,9 @@ class Workspace {
     get #scope() {
         return CaseScope.at(this.root, this.#environment);
     }
+    capture<A>(operation: () => Promise<A>): Promise<A> {
+        return CaseScope.print(this.#scope, operation);
+    }
     get printed() {
         return Option.getOrThrowWith(CaseScope.printed(this.#scope), () => new Cause.NoSuchElementError('No executor ran in this case'));
     }
@@ -321,7 +324,7 @@ class Workspace {
     execute<O, R>(executor: (options: O, context: ExecutorContext) => AsyncIterable<R>, task: Task, overrides?: object): Promise<R>;
     execute<O>(executor: (options: O, context: ExecutorContext) => Promise<{ readonly success: boolean }> | AsyncIterable<{ readonly success: boolean }>, task: Task, overrides?: object): Promise<{ readonly success: boolean }>;
     execute<O, R>(executor: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, task: Task, overrides: object = {}): Promise<R | { readonly success: boolean }> {
-        return CaseScope.print(this.#scope, async () => {
+        return this.capture(async () => {
             const { tasks, rows } = scheduled(task);
             const stamped = await this.#stamp(task.graph, tasks, rows);
             const running = Array.map(rows, (row): Promise<R | { readonly success: boolean }> => {
@@ -357,7 +360,7 @@ class Workspace {
             const left = removeTasksFromTaskGraph(stamped, [...passed, ...Reach.from(failed, (task) => dependents[task] ?? [])]);
             return results.length === 0 || Record.isEmptyRecord(left.tasks) ? results : [...results, ...(await complete(left))];
         };
-        return CaseScope.print(this.#scope, () => complete(taskGraph)).then(Record.fromEntries);
+        return this.capture(() => complete(taskGraph)).then(Record.fromEntries);
     }
 
     // --- [RELEASE]

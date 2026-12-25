@@ -14,7 +14,7 @@ const replacedBy = (answer: string, entry: string): string => `\`${answer.replac
 export default defineConfig({
     plugins: ['typescript', 'unicorn', 'oxc', 'import', 'promise', 'node', 'effecttsgo'],
     jsPlugins: ['@e18e/eslint-plugin', 'eslint-plugin-regexp'],
-    settings: { playwright: { globalAliases: { test: ['it', 'portfolio'] } } },
+    settings: { playwright: { globalAliases: { test: ['it'] } } },
     extends: [taraz],
     categories: { correctness: 'error', suspicious: 'error', pedantic: 'error', perf: 'error', style: 'error', restriction: 'error', nursery: 'error' },
     options: { typeAware: true, denyWarnings: true, reportUnusedDisableDirectives: 'error', respectEslintDisableDirectives: false },
@@ -124,6 +124,10 @@ export default defineConfig({
         ],
         'import/no-duplicates': ['error', { considerQueryString: true }],
         'import/no-unassigned-import': ['error', { allow: ['**/*.css', 'core-js/**', 'sh-syntax/vendors/wasm_exec', 'effect/schema/SchemaJITCompiler/enable'] }],
+
+        // --- [NODE]
+
+        'node/callback-return': ['error', ['callback', 'cb']],
 
         // --- [REGEXP]
 
@@ -353,7 +357,7 @@ export default defineConfig({
         },
         { files: ['**/*.worker.ts'], rules: { 'taraz/no-reexport': 'off', 'unicorn/prefer-blob-reading-methods': 'off' } },
         { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off' } },
-        { files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-mods/**/*.ts'], rules: { 'func-style': 'off', 'node/callback-return': 'off', 'unicorn/catch-error-name': 'off' } },
+        { files: ['**/claude-mods/{hooks,host}/**/*.ts'], rules: { 'func-style': 'off' } },
         { files: ['tests/**/*.ts'], rules: { 'taraz/no-async-function': 'off' } },
         { files: ['**/*.{config.ts,js}', '**/developer/**', 'tests/**'], rules: { 'effecttsgo/process-env-in-effect': 'off' } },
         {

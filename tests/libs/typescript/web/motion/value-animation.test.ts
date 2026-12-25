@@ -37,6 +37,13 @@ it('carries its speed past a target that moves back', () => {
     assert.isAbove(shown(advance(story, 1)).value, reached);
 });
 
+it('keeps its place when its pace changes on the way', () => {
+    const story = advance(Story.start(ValueAnimation, props), 6);
+    const reached = shown(story).value;
+
+    assert.strictEqual(shown(story.props({ ...props, transition: Transition.spring('4 seconds') })).value, reached);
+});
+
 it('shows a number given without a start at rest', () => {
     const { from: _, ...arrived } = props;
 

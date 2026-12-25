@@ -1,5 +1,5 @@
-import type { OverlayConfirm } from '@rasm/web-ui/overlay/host';
-import { Array } from 'effect';
+import type { Overlay } from '@rasm/web-ui/overlay/host';
+import { Array, Struct } from 'effect';
 import type { Command } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
@@ -26,11 +26,11 @@ const UploadRecovery = <Msg>(
         readonly discardError: typeof EditorState.DiscardUploadOutcome.cases.Failed.Type | null;
         readonly queued: readonly (typeof EditorState.UploadItem.Type)[];
         readonly onRefresh: Msg;
-        readonly onDiscard: (prompt: Command.ArgsOf<typeof OverlayConfirm.args>, upload: typeof Api.IncompleteUpload.Type) => Msg;
+        readonly onDiscard: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, upload: typeof Api.IncompleteUpload.Type) => Msg;
     },
 ) => {
     const { recovery, discarding, discardError, queued, onRefresh, onDiscard } = options;
-    const queuedAssetIds = new Set(Array.getSomes(Array.map(queued, (item) => EditorState.pendingAsset(item.status))));
+    const queuedAssetIds = new Set(queued.filter(EditorState.isPendingUpload).map(Struct.get('id')));
     return h.section
         .class('upload-recovery')
         .attr('data-stack', 'xs')

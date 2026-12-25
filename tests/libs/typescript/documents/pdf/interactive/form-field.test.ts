@@ -141,9 +141,8 @@ describe('form fields', () => {
             const page = yield* document.page(0);
             const { data, width } = yield* Raster.render(page, { resolution: 72 });
             const { words } = yield* TextLayout.of(page);
-            const shade = (x: number, y: number) => data.at((Math.round(y) * width + Math.round(x)) * 4);
             assert.deepStrictEqual(
-                words.map(({ text, quads: [quad] }) => [text, shade(160, quad.center.y) !== 255]),
+                words.map(({ text, quads: [quad] }) => [text, data.at((Math.round(quad.center.y) * width + 160) * 4) !== 255]),
                 [
                     ['Timber', true],
                     ['Stone', false],

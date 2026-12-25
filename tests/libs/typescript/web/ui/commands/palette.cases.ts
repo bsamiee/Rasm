@@ -1,8 +1,8 @@
 import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { CommandPalette } from '@rasm/web-ui/commands/palette';
 import { CommandRegistry } from '@rasm/web-ui/commands/registry';
-import { Array, Schema } from 'effect';
-import { AsyncResult } from 'effect/reactivity';
+import { Array, Record, Schema } from 'effect';
+import { AsyncResult, AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Dialog } from 'effect/ui/kit';
@@ -41,7 +41,7 @@ const manyRooms = Array.makeBy(10_000, (index) => buildRoom(`${index}`, `Room ${
 
 const Drawing = Html.component({
     name: 'Drawing',
-    props: Schema.Struct(Schema.optionalKey(Schema.Boolean).pipe((flag) => ({ busy: flag, loading: flag, many: flag, preview: flag, inline: flag }))),
+    props: Schema.Struct(Schema.optionalKey(Schema.Boolean).pipe((flag) => ({ busy: flag, loading: flag, failed: flag, many: flag, preview: flag, inline: flag }))),
     model: Schema.Struct({ log: Schema.Array(Schema.String), grid: Schema.Boolean, query: Schema.String, dialog: Schema.Boolean, open: Schema.Boolean, left: Schema.Boolean }),
     message: Message,
 }).make({
@@ -55,7 +55,7 @@ const Drawing = Html.component({
         Left: ($) => $.evolve({ left: !$.model.left }),
     },
     view: (h, { log, grid, query, dialog, open, left }) => {
-        const { busy = false, loading = false, many = false, preview = false, inline = false } = h.props;
+        const { busy = false, loading = false, failed = false, many = false, preview = false, inline = false } = h.props;
         const sheet = [
             { id: 'save', label: 'Save drawing', group: 'Drawing', shortcut: 'Mod+S' as const, keywords: ['store'], message: toLogMessage('save') },
             { id: 'publish', label: 'Publish set', group: 'Drawing', keywords: ['release', 'issue'], shortcut: 'Mod+Shift+P' as const, disabled: busy ? 'Wait for the upload' : false, message: toLogMessage('publish') },
@@ -71,7 +71,7 @@ const Drawing = Html.component({
             },
             { id: 'nudge', label: 'Nudge right', group: 'View', shortcut: 'ArrowRight' as const, repeats: true, message: toLogMessage('nudge') },
             { id: 'rooms', label: 'Find room…', group: 'Go to', actions: many ? manyRooms : rooms },
-            { id: 'standards', label: 'Search standards…', group: 'Go to', result: AsyncResult.initial(loading), onQuery: (text: string) => Message.Searched({ query: text }), actions: query !== '' && joineryStandard.label.includes(query) ? [joineryStandard] : [] },
+            { id: 'standards', label: 'Search standards…', group: 'Go to', result: failed ? AsyncResult.fail('offline') : AsyncResult.initial(loading), onQuery: (text: string) => Message.Searched({ query: text }), actions: query !== '' && joineryStandard.label.includes(query) ? [joineryStandard] : [] },
             { id: 'help', label: 'Read the handbook', group: 'Go to', href: '#handbook' },
             { id: 'create', label: 'Create room', form: RoomNameForm },
             { id: 'add', label: 'Add room by area', shortcut: 'Mod+Shift+A' as const, form: RoomAreaForm },
@@ -120,7 +120,10 @@ const Drawing = Html.component({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const PaletteCases = Case.make(Drawing, { page: { props: {} }, busy: { props: { busy: true } }, loading: { props: { loading: true } }, many: { props: { many: true } }, preview: { props: { preview: true } }, inline: { props: { inline: true } } });
+const PaletteCases = Case.make(
+    Drawing,
+    Record.map({ page: {}, busy: { busy: true }, loading: { loading: true }, failed: { failed: true }, many: { many: true }, preview: { preview: true }, inline: { inline: true } }, (props) => ({ props, layer: AtomRegistry.layer })),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

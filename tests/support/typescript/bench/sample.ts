@@ -31,7 +31,7 @@ const REST = {
 declare module 'vitest' {
     interface TaskMeta {
         host?: Partial<Suite['host']>;
-        benchmarks?: Readonly<Record<string, Pick<typeof Suite.Case.Type, 'digest' | 'metrics'>>>;
+        benchmarks?: Readonly<Record<string, Pick<(typeof Suite.Case)['Encoded'], 'digest' | 'metrics'>>>;
     }
 }
 
@@ -73,7 +73,7 @@ const sample = async <Cost extends string>(
             readonly cold: boolean;
             readonly isolated: boolean;
             readonly measure: () => Promise<{ readonly result: BenchResult; readonly costs: readonly [Readonly<Record<Cost, number>>, ...Readonly<Record<Cost, number>>[]]; readonly allocation: number }>;
-        }) => Promise<{ readonly result: BenchResult; readonly metrics: (typeof Suite.Case.Type)['metrics'] }>;
+        }) => Promise<{ readonly result: BenchResult; readonly metrics: (typeof Suite.Case)['Encoded']['metrics'] }>;
     },
 ) => {
     const measured = await Array.fromAsync(registrations, async ({ name, fn, fnOpts }) => {
@@ -120,16 +120,17 @@ const sample = async <Cost extends string>(
                 ended.abort();
             }
         };
-        const calibrate = async (ops: number): Promise<number> => {
+        const isLong = ({ latency }: BenchResult, ops: number): boolean => latency.p50 * ops >= batchMs * 100;
+        const calibrate = async (ops: number, wasLong: boolean): Promise<number> => {
             const { result } = await observe(ONCE, ops);
-            const { p50 } = result.latency;
-            return p50 * ops < batchMs * 100 ? calibrate(ops * 10) : 10 ** Math.max(0, Math.ceil(Math.log10(batchMs / p50)));
+            const settled = isLong(result, ops);
+            return settled && wasLong ? 10 ** Math.max(0, Math.ceil(Math.log10(batchMs / result.latency.p50))) : calibrate(settled ? ops : ops * 10, settled);
         };
         try {
             const first = await observe(ONCE, 1);
             const digest = await digestOf(Workload.stableOutput(fn, first.output));
             const cold = isColdStart(first.output);
-            const batch = isolated || cold ? 1 : (batches[key] ?? (await calibrate(1)));
+            const batch = isolated || cold ? 1 : (batches[key] ?? (await calibrate(1, isLong(first.result, 1))));
             const { result, metrics } = await probe({
                 cold,
                 isolated,

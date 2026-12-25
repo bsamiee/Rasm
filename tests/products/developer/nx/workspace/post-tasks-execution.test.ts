@@ -36,7 +36,7 @@ const it = Workspace.it
             });
     })
     .extend('finish', ({ workspace }) => async (tasks: readonly TaskResult[], context: { readonly argv?: string[] } = {}, options = {}) => {
-        await plugin.postTasksExecution?.(options, { id: 'run-7f3a', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 61_000, taskResults: Record.fromIterableWith(tasks, (entry) => [entry.task.id, entry]), ...context });
+        await workspace.capture(async () => plugin.postTasksExecution?.(options, { id: 'run-7f3a', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 61_000, taskResults: Record.fromIterableWith(tasks, (entry) => [entry.task.id, entry]), ...context }));
     })
     .extend('collector', async ({}, { onCleanup }) => {
         const requests = new Map<string | undefined, readonly unknown[]>();

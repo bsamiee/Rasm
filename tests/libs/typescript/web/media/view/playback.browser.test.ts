@@ -1,4 +1,5 @@
 import { assert, expect, it } from '@effect/vitest';
+import { Locale } from '@rasm/intl/locale';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MediaAsset } from '@rasm/web-media/asset';
 import { ingestFile } from '@rasm/web-media/ingest/file';
@@ -7,6 +8,7 @@ import { AudioPlayer } from '@rasm/web-media/view/audio-player';
 import { Playback } from '@rasm/web-media/view/playback';
 import { VideoPlayer } from '@rasm/web-media/view/video-player';
 import { MotionPolicy } from '@rasm/web-motion/policy';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Array, Duration, Effect, Fiber, Option, Schema } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
@@ -61,7 +63,19 @@ const Background = Html.component({ name: 'Background', props: Schema.Struct({ p
     update: ($) => $.model,
     view: (h) => {
         const { policy, video, src } = h.props;
-        return MotionPolicy(h, { props: { policy }, view: ({ region }) => region(h.div).children(VideoPlayer(h, { props: { video, source: VideoPlayer.Source.cases.Progressive.make({ src }), presentation: VideoPlayer.Presentation.cases.Ambient.make({}), active: true, tracks: [] } })) });
+        return MotionPolicy(h, { props: { policy }, view: ({ region }) => region(h.div).children(VideoPlayer(h, { props: { video, source: VideoPlayer.Source.cases.Progressive.make({ src }), presentation: VideoPlayer.Presentation.cases.Background.make({}), active: true, tracks: [] } })) });
+    },
+});
+
+const Skinned = Html.component({ name: 'Skinned', props: Schema.Struct({ video: MediaAsset.cases.video, src: Schema.String, locale: Locale }), model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => {
+        const { video, src, locale } = h.props;
+        return LocaleProvider(h, {
+            props: { locale },
+            view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(VideoPlayer(h, { key: 'film', props: { video, source: VideoPlayer.Source.cases.Progressive.make({ src }), presentation: VideoPlayer.Presentation.cases.Inline.make({ label: 'Walk', controls: 'skin' }), active: true, tracks: [] } })),
+        });
     },
 });
 
@@ -114,7 +128,7 @@ it.live.each([
         yield* Effect.promise(() => page.getByRole('button', { name: 'Play the second half of the film' }).click());
         yield* Fiber.join(sounding);
 
-        assert.deepStrictEqual([!film.paused, !interview.paused], playing);
+        yield* Effect.promise(() => expect.poll(() => [!film.paused, !interview.paused]).toStrictEqual(playing));
     }),
 );
 
@@ -174,5 +188,16 @@ it.live.each([
             Effect.succeed(played === 0),
         );
         yield* Effect.promise(() => expect.poll(() => player.played.length, { timeout: 20_000 }).toBe(1));
+    }),
+);
+
+it.live(
+    'names the controls of its skin in the language of the page',
+    Effect.fnUntraced(function* () {
+        const container = yield* attachElement('main');
+        const { asset, src } = yield* recorded(new WebMOutputFormat());
+        const video = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.video));
+        yield* BrowserHost.mountEffect(Skinned, { video, src, locale: new Intl.Locale('fa') }, container, { head: false });
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'پخش', exact: true })).toBeInTheDocument());
     }),
 );

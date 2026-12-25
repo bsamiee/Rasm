@@ -1,34 +1,48 @@
+import type { Format } from '@rasm/intl/format';
+import { translate } from '@rasm/intl/translate';
 import { LocaleProvider } from '@rasm/web-ui/localization';
-import { Array, Duration, Function, Number, Option, Schema, Stream, Struct } from 'effect';
-import { Mount, UiSchema } from 'effect/ui';
+import { Array, Duration, Effect, Function, Number, Option, Schema, Stream, Struct } from 'effect';
+import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
+import { DirectionProvider, Slider } from 'effect/ui/kit';
 import { MediaAsset } from '#/asset';
-import { Load } from '#/view/media-load';
+import { LoadState } from '#/view/load-state';
+import { Playback } from '#/view/playback';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const loudest = 2 ** (8 * Uint8Array.BYTES_PER_ELEMENT) - 1;
 
+const Track = Html.ref('AudioTrack', 'audio');
+
+const spoken = (seconds: number, format: Format) => format.duration(Duration.seconds(Math.trunc(seconds)), { style: 'long', fractionalDigits: 0 });
+
+const localization = translate(
+    'en',
+    { position: 'Playback position', reached: ({ time, total }: { readonly time: number; readonly total: number }, format: Format) => `${spoken(time, format)} of ${spoken(total, format)}` },
+    { fa: { position: 'موقعیت پخش', reached: ({ time, total }, format) => `${spoken(time, format)} از ${spoken(total, format)}` }, ar: { position: 'موضع التشغيل', reached: ({ time, total }, format) => `${spoken(time, format)} من ${spoken(total, format)}` } },
+);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ ...Load.cases, Revealed: {}, Progressed: { time: Schema.Finite } });
+const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Revealed: {}, Heard: { event: Playback }, Progressed: { time: Schema.Finite }, Dragged: { time: Schema.Finite }, Sought: { time: Schema.Finite } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const outline = (levels: readonly number[]) =>
-    Option.map(Option.liftPredicate(levels, Array.isReadonlyArrayNonEmpty), (present) => {
-        const edge = (sign: 1 | -1) => present.map((level, index) => `${index + 0.5} ${(loudest - sign * level) / 2}`);
-        return `M${[...edge(1), ...edge(-1).toReversed()].join('L')}Z`;
-    });
+const outline = Function.memoize((peaks: Uint8Array) => {
+    const edge = (sign: 1 | -1) => Array.fromIterable(peaks).map((level, index) => `${index + 0.5} ${(loudest - sign * level) / 2}`);
+    return `M${[...edge(1), ...edge(-1).toReversed()].join('L')}Z`;
+});
 
-const Listening = Mount.makeStream('AudioListening', {}, (node: HTMLAudioElement) =>
-    Stream.mergeAll<typeof Message.Type, never, never>(
+const Seek = Command.make('AudioSeek', { args: { time: Schema.Finite } }, ({ time }) => Renderer.Refs.use((refs) => refs.lookup(Track)).pipe(Effect.map(Option.map((track) => Object.assign(track, { currentTime: time }))), Effect.as(Component.noop)));
+
+const AudioPlayback = Mount.makeStream('AudioPlayback', { args: { active: Schema.Boolean } }, (node: HTMLAudioElement, _args, changes) =>
+    Stream.mergeAll<typeof Message.Type | Component.Noop, never, never>(
         [
             HtmlMount.onScreen(node, {}).pipe(Stream.filter(Function.identity), Stream.take(1), Stream.as(Message.Revealed())),
-            Stream.fromEventListener(node, 'timeupdate').pipe(
-                Stream.prepend([undefined]),
-                Stream.map(() => Message.Progressed({ time: node.currentTime })),
-            ),
+            Stream.sync(() => Message.Progressed({ time: node.currentTime })),
+            Stream.map(Playback.stream(node), (event) => Message.Heard({ event })),
+            changes.pipe(Stream.filter(({ active }) => !active), Stream.tap(() => Effect.sync(() => node.pause())), Stream.as(Component.noop)),
             Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(Message.FailedLoad())),
         ],
         { concurrency: 'unbounded' },
@@ -37,37 +51,53 @@ const Listening = Mount.makeStream('AudioListening', {}, (node: HTMLAudioElement
 
 const AudioPlayer = Html.component({
     name: 'AudioPlayer',
-    props: Schema.Struct({ audio: MediaAsset.cases.audio, src: Schema.String, label: Schema.NonEmptyString }),
-    model: Schema.Struct({ ...Load.fields, revealed: Schema.Boolean, time: Schema.Finite }),
+    props: Schema.Struct({ id: Schema.optionalKey(Schema.NonEmptyString), audio: Schema.Struct(Struct.pick(MediaAsset.cases.audio.fields, ['duration', 'peaks'])), src: Schema.String, label: Schema.NonEmptyString, active: Schema.optionalKey(Schema.Boolean) }),
+    model: Schema.Struct({ ...LoadState.fields, revealed: Schema.Boolean, time: Schema.Finite, dragged: Schema.Option(Schema.Finite) }),
     message: Message,
+    events: Playback,
     reads: { locale: { provider: LocaleProvider, optional: true } },
 }).make({
-    init: () => ({ ...Load.initial, revealed: false, time: 0 }),
-    onPropsChange: Load.reload(Struct.get('src')),
-    update: ($, message) => Message.matchOrElse(message, { Revealed: () => $.evolve({ revealed: true }), Progressed: ({ time }) => $.evolve({ time }) }, (loading) => $.evolve(Load.next($.model, loading))),
+    init: () => ({ ...LoadState.initial, revealed: false, time: 0, dragged: Option.none() }),
+    onPropsChange: LoadState.reload(Struct.get('src')),
+    update: ($, message) =>
+        Message.matchOrElse(message, { Revealed: () => $.evolve({ revealed: true }), Heard: ({ event }) => $.evolve(Playback.guards.Progressed(event) ? { time: event.time } : {}).emit(event), Progressed: ({ time }) => $.evolve({ time }), Dragged: ({ time }) => $.evolve({ dragged: Option.some(time) }), Sought: ({ time }) => $.evolve({ time, dragged: Option.none() }).run(Seek.make({ time })) }, (loading) =>
+            $.evolve(LoadState.next($.model, loading)),
+        ),
     view: (h, model) => {
-        const { audio, src, label } = h.props;
-        const levels = Array.fromIterable(audio.peaks);
-        const played = Math.round(Number.clamp(model.time / Duration.toSeconds(audio.duration), { minimum: 0, maximum: 1 }) * levels.length);
-        return model.status === 'failed'
-            ? Load.failure(h, { kind: 'audio', href: src, extent: undefined, locale: h.reads.locale })
-            : h.div.attr('data-audio-player', '').children(
-                  outline(levels).pipe(
-                      Option.map((peaks) =>
-                          h.svg.attrs({ viewBox: `0 0 ${levels.length} ${loudest}`, preserveAspectRatio: 'none', 'aria-hidden': 'true', 'data-audio-waveform': '' }).children(
-                              h.path.attrs({ d: peaks, 'data-audio-peaks': '' }),
-                              outline(Array.take(levels, played)).pipe(
-                                  Option.map((d) => h.path.attrs({ d, 'data-audio-played': '' })),
-                                  Option.getOrUndefined,
-                              ),
-                          ),
-                      ),
-                      Option.getOrUndefined,
-                  ),
+        const { id, audio, src, label, active = true } = h.props;
+        const text = localization(h.reads.locale);
+        const total = Duration.toSeconds(audio.duration);
+        const time = Number.clamp(
+            Option.getOrElse(model.dragged, () => model.time),
+            { minimum: 0, maximum: total },
+        );
+        const step = Number.min(1, total / 100);
+        const waveform = () =>
+            Slider(h, {
+                key: 'position',
+                props: { value: time, max: total, step, largeStep: step * 10 },
+                onEmit: { Moved: ({ value }) => (typeof value === 'number' ? Message.Dragged({ time: value }) : undefined), Committed: ({ value }) => (typeof value === 'number' ? Message.Sought({ time: value }) : undefined) },
+                view: (slider) =>
+                    slider
+                        .root(h.div.attrs({ dir: 'ltr', part: 'waveform AudioPlayer-waveform' }))
+                        .children(
+                            slider
+                                .control(slider.track(h.div))
+                                .children(
+                                    h.svg.attrs({ viewBox: `0 0 ${audio.peaks.length} ${loudest}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' }).children(h.path.attrs({ d: outline(audio.peaks), 'data-audio-peaks': '' }), slider.indicator(h.path.attrs({ d: outline(audio.peaks), 'data-audio-played': '' }))),
+                                    slider.thumb({ element: h.div.attr('part', 'playhead AudioPlayer-playhead'), input: h.input.attrs({ 'aria-label': text.position, 'aria-valuetext': text.reached({ time, total }) }) }),
+                                ),
+                        ),
+            });
+        return model.status === 'error'
+            ? LoadState.failure(h, { kind: 'audio', name: label, href: src, extent: undefined, locale: h.reads.locale })
+            : h.div.attr('part', 'root AudioPlayer-root').children(
+                  audio.peaks.length > 0 ? DirectionProvider(h, { key: 'timeline', props: { direction: 'ltr' }, view: waveform }) : undefined,
                   h.audio
                       .key(`${model.attempt}`)
-                      .attrs({ src, controls: '', preload: model.revealed ? 'metadata' : 'none', 'aria-label': label })
-                      .onMount(Listening()),
+                      .ref(Track)
+                      .attrs({ id, src, controls: '', preload: model.revealed ? 'metadata' : 'none', 'aria-label': label })
+                      .onMount(AudioPlayback({ active })),
               );
     },
 });

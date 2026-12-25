@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { chmod, copyFile, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { execPath } from 'node:process';
+import { arch, execPath, platform, version } from 'node:process';
 import { text } from 'node:stream/consumers';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { singleExecutable } from '@rasm/vite/single-executable';
@@ -21,7 +21,7 @@ const FILES = {
     'assets/icon2.bin': Uint8Array.of(1, 2),
     'assets/unreferenced.txt': 'not packaged',
 };
-const decodeApi = Schema.decodeUnknownSync(Schema.Struct({ nx: Schema.Struct({ inputs: Schema.Array(Schema.Struct({ runtime: Schema.String })) }) }));
+const decodeApi = Schema.decodeUnknownSync(Schema.Struct({ nx: Schema.Struct({ inputs: Schema.Array(Schema.Record(Schema.String, Schema.String)) }) }));
 
 const PROGRAM = { entry: 'main.js', name: 'greeting' };
 const ASSETS = emitFiles({ files: { include: ['assets/message.txt', Glob.escape('assets/icon[2].bin')] }, consumer: 'server' });
@@ -47,13 +47,19 @@ test.for([
     expect(paths).toStrictEqual(packed);
 });
 
-test('keys a cached build by the version of the Node its path names', async ({ project: { top, add } }) => {
+test.for([
+    { packed: 'a Node its path names', option: (node: string) => ({ node }), variables: () => ({}), identity: 'v99.1.0' },
+    { packed: 'a Node a variable names', option: () => ({ node: { env: 'PACKAGED_NODE' } }), variables: (node: string) => ({ PACKAGED_NODE: node }), identity: 'v99.1.0' },
+    { packed: 'the running Node where that variable is unset', option: () => ({ node: { env: 'PACKAGED_NODE' } }), variables: () => ({}), identity: `${version}${platform}${arch}` },
+    { packed: 'the running Node', option: () => ({}), variables: () => ({}), identity: `${version}${platform}${arch}` },
+])('keys a cached build by the version of $packed, and starts no other Node', async ({ option, variables, identity }, { project: { top, add } }) => {
     await add({ '../../other node/node': '#!/bin/sh\necho v99.1.0\n' });
     const node = join(top, 'other node', 'node');
     await chmod(node, 0o755);
-    const { nx } = decodeApi(singleExecutable({ ...PROGRAM, node }).api);
+    const { nx } = decodeApi(singleExecutable({ ...PROGRAM, ...option(node) }).api);
+    const printed = nx.inputs.flatMap(({ runtime = [] }) => runtime).map((command) => execFileSync('/bin/sh', ['-c', command], { env: { PATH: '', ...variables(node) }, encoding: 'utf-8' }));
 
-    expect(nx.inputs.map(({ runtime }) => execFileSync('sh', ['-c', runtime], { encoding: 'utf-8' }))).toStrictEqual(['v99.1.0\n']);
+    expect(printed).toStrictEqual([`${identity}\n`]);
 });
 
 test('refuses hidden source maps', async ({ project: { bundle } }) => {

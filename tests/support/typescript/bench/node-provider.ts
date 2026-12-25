@@ -17,7 +17,7 @@ const Batches = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Int.ch
 
 const decodeBatches = Schema.decodeEffect(Batches);
 
-const nodeProvider = (instructions: Option.Option<() => number | Promise<number>>, probe = async ({ measure }: Pass): Promise<Awaited<ReturnType<Pass['measure']>> & { readonly metrics: (typeof Suite.Case.Type)['metrics'] }> => ({ ...(await measure()), metrics: {} })) => {
+const nodeProvider = (instructions: Option.Option<() => number | Promise<number>>, probe = async ({ measure }: Pass): Promise<Awaited<ReturnType<Pass['measure']>> & { readonly metrics: (typeof Suite.Case)['Encoded']['metrics'] }> => ({ ...(await measure()), metrics: {} })) => {
     const retired = Option.getOrElse(instructions, () => () => 0);
     return {
         run: (group: Parameters<typeof sample>[0]) =>
@@ -46,8 +46,8 @@ const nodeProvider = (instructions: Option.Option<() => number | Promise<number>
                                 result,
                                 metrics: {
                                     ...metrics,
-                                    ...(Option.isSome(instructions) && { instructions: { samples: Array.map(costs, Struct.get('instructions')), unit: 'count', polarity: 'lower', budget: 'instructions' } }),
-                                    ...(!(pass.cold || pass.isolated) && { alloc_bytes: { samples: [allocation], unit: 'bytes', polarity: 'lower', budget: 'ceiling' } }),
+                                    ...(Option.isSome(instructions) && { instructions: { samples: Array.map(costs, Struct.get('instructions')), unit: 'count', budget: 'instructions' } }),
+                                    ...(!(pass.cold || pass.isolated) && { alloc_bytes: { samples: [allocation], unit: 'bytes', budget: 'ceiling' } }),
                                 },
                             };
                         },

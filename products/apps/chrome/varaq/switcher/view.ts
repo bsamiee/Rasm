@@ -271,6 +271,15 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
             HtmlSubscription.onDocument('keydown', sheet ? sheetKeys : keys, { capture: true, preventDefault: true }),
             Shortcuts({ sheet: { hotkey: sheetHotkey } }, () => Msg.ActionsToggled()),
             !sheet && Shortcuts(commands, (id) => commands[id].message),
+            Subscription.make(
+                'keyReleased',
+                Stream.suspend(() =>
+                    Stream.fromEventListener<KeyboardEvent>(document, 'keyup', { capture: true }).pipe(
+                        Stream.filter(({ altKey, ctrlKey, metaKey }) => !(altKey || ctrlKey || metaKey)),
+                        Stream.map(() => Msg.Released()),
+                    ),
+                ),
+            ),
             held &&
                 Subscription.make(
                     'released',
@@ -328,7 +337,7 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
                 const strip = moveStrip(mode, model, action, false);
                 return $.evolve({ strip }).run(...reveal(mode, strip));
             },
-            Released: release,
+            Released: () => (SwitcherSession.isHeld(model.session) ? release() : model),
             Queried: ({ query }) => search(query),
             Typed: ({ text }) => search(`${model.query}${text}`, focusQuery),
             Committed: ({ key }) => commit(key === undefined ? selected : entryOf(key)),

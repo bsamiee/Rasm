@@ -13,7 +13,7 @@ const ENGINE = { _tag: 'Engine', engine: 'vision' } as const satisfies PdfError[
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Word = { readonly text: string; readonly quad: Quad; readonly confidence: number };
+type Word = { readonly text: string; readonly quad: Quad; readonly confidence: number; readonly joined?: boolean };
 type Line = { readonly words: Array.NonEmptyReadonlyArray<Word>; readonly confidence: number };
 type Block = typeof Recognition.Block.Encoded;
 type PlacedBlock = { readonly block: Block; readonly bounds: Box | undefined; readonly words: readonly Word[] };
@@ -21,6 +21,13 @@ type PlacedBlock = { readonly block: Block; readonly bounds: Box | undefined; re
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeRecognition = Schema.decodeEffect(Recognition);
+
+const joinWords = (line: string, words: Array.NonEmptyReadonlyArray<Word>): Array.NonEmptyReadonlyArray<Word> =>
+    Array.mapAccum(words, 0, (from, word, at) => {
+        const end = Math.max(line.indexOf(word.text, from), from) + word.text.length;
+        const next = words[at + 1];
+        return [end, next !== undefined && line.startsWith(next.text, end) ? { ...word, joined: true } : word];
+    })[1];
 
 const toLines = (lines: readonly Effect.Success<ReturnType<Vision['Service']['recognizeText']>>[number][]): readonly Line[] =>
     lines.flatMap(({ text, words, quad, confidence }) =>
@@ -32,6 +39,7 @@ const toLines = (lines: readonly Effect.Success<ReturnType<Vision['Service']['re
                     Array.isArrayNonEmpty,
                 ).pipe(
                     Option.filter((tokens) => tokens.length === words.length),
+                    Option.map((tokens) => joinWords(text, tokens)),
                     Option.orElse(() => (String.hasNonWhitespace(text) ? Option.map(Option.fromUndefinedOr(quad), (at) => Array.of({ text, quad: at, confidence: score })) : Option.none())),
                     Option.map((kept): Line => ({ words: kept, confidence: score })),
                 ),

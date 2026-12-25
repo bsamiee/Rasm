@@ -128,7 +128,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         const clauses = [type, ...Option.toArray(formatGenerated(entry)).map((expression) => ddl.generatedClause(sql, expression)), ...(entry.nullable ? [] : ['NOT NULL']), ...Option.toArray(defaultSql).map((value) => `DEFAULT ${value}`)];
                         const [definitionSql] = sql`${sql.join(' ', false)([...clauses, ...Option.toArray(buildCheck(entry, sql.literal('subject'))).map(Struct.get('text'))])}`.compile(true);
                         const digest = yield* Reconciliation.digest(definitionSql);
-                        const constraints = Option.toArray(check).flatMap((namesWhere) => ddl.constraint?.(sql, namesWhere.name, namesWhere.text) ?? []);
+                        const constraints = Option.toArray(check).flatMap(({ name: label, text }) => ddl.constraint?.(sql, label, text) ?? []);
                         const identity = { origin: Option.getOrElse(entry.renamedFrom, () => entry.name), generation: entry.generation };
                         const comment = ddl.comment(sql, entry.name, { ...identity, digest });
                         const render = ({ inline = sql.literal(''), trailing = [] }: typeof comment) => sql.join(' ', false)([sql`${name}${inline}`, ...clauses, ...constraints, ...trailing]);
@@ -206,12 +206,14 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
     readonly populated: Effect.Effect<readonly string[], SqlError.SqlError>;
     readonly #sql: SqlClient.SqlClient;
     readonly #ddl: DdlCompiler;
+    readonly #identifier: (parts: readonly string[]) => string;
     readonly #undeclaredTables: readonly L[];
     readonly #byLiveName: ReadonlyMap<string, MatchedTable<L>>;
 
     private constructor({ sql, ddl, database, tables, identifier }: { readonly sql: SqlClient.SqlClient; readonly ddl: DdlCompiler; readonly database: ReturnType<Database['define']>; readonly tables: readonly CompiledTable[]; readonly identifier: (parts: readonly string[]) => string }, observed: readonly L[]) {
         this.#sql = sql;
         this.#ddl = ddl;
+        this.#identifier = identifier;
         const tableMatches = matchLive(observed, { retired: database.retired, declared: tables, nameOf: ({ declared }) => declared.name });
         const [matched, created] = Array.partition(tableMatches.found, ({ item, found, ...claim }) => Option.match(found, { onNone: () => Result.fail(item), onSome: (live) => Result.succeed(diffTable({ ...claim, table: item, live }, identifier)) }));
         this.created = orderCreated(created);
@@ -259,8 +261,11 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
             statements: [
                 ...opening,
                 ...this.removed.map((name) => this.#sql`DROP TABLE ${this.#sql(name)}`),
-                ...orderRenames(this.matched.filter(({ live, declared }) => live.name !== declared.name).map(({ live, declared }) => ({ from: live.name, to: declared.name }))).map(({ from, to }) => this.#ddl.rename(this.#sql, from, this.#sql`${this.#sql(to)}`)),
-                ...this.matched.flatMap(({ live, table, renames }) => (replacedSet.has(live.name) ? [] : orderRenames(renames).map(({ from, to }) => this.#sql`ALTER TABLE ${table} RENAME COLUMN ${this.#sql(from)} TO ${this.#sql(to)}`))),
+                ...orderRenames(
+                    this.matched.filter(({ live, declared }) => live.name !== declared.name).map(({ live, declared }) => ({ from: live.name, to: declared.name })),
+                    this.#identifier,
+                ).map(({ from, to }) => this.#ddl.rename(this.#sql, from, this.#sql`${this.#sql(to)}`)),
+                ...this.matched.flatMap(({ live, table, renames }) => (replacedSet.has(live.name) ? [] : orderRenames(renames, this.#identifier).map(({ from, to }) => this.#sql`ALTER TABLE ${table} RENAME COLUMN ${this.#sql(from)} TO ${this.#sql(to)}`))),
                 ...statements,
             ],
             concurrent,
@@ -331,13 +336,23 @@ const matchLive = <R extends ObservedTable['columns'][number], D extends { reado
     }));
     return { found, claimed, retiring: superseded.map(Struct.get('row')).filter(({ name }) => !HashSet.has(claimed, name)) };
 };
-const orderRenames = (renames: readonly { readonly from: string; readonly to: string }[]): readonly { readonly from: string; readonly to: string }[] => {
+const orderRenames = (renames: readonly { readonly from: string; readonly to: string }[], identifier: (parts: readonly string[]) => string): readonly { readonly from: string; readonly to: string }[] => {
     const held = new Set(renames.map(Struct.get('from')));
     const [blocked, ready] = Array.partition(
         renames,
         Filter.fromPredicate(({ to }) => held.has(to)),
     );
-    return Array.match(ready, { onNonEmpty: (free) => [...free, ...orderRenames(blocked)], onEmpty: () => Array.match(blocked, { onEmpty: Array.empty, onNonEmpty: ([{ from, to }, ...rest]) => [{ from, to: `${to}__renamed` }, ...orderRenames([...rest, { from: `${to}__renamed`, to }])] }) });
+    return Array.match(ready, {
+        onNonEmpty: (free) => [...free, ...orderRenames(blocked, identifier)],
+        onEmpty: () =>
+            Array.match(blocked, {
+                onEmpty: Array.empty,
+                onNonEmpty: ([{ from, to }, ...rest]) => {
+                    const interim = identifier(['', to, '_renamed']);
+                    return [{ from, to: interim }, ...orderRenames([...rest, { from: interim, to }], identifier)];
+                },
+            }),
+    });
 };
 const diffTable = <L extends ObservedTable>({ table, live, owned, identity, recorded }: { readonly table: CompiledTable; readonly live: L; readonly owned: boolean; readonly identity: ObjectIdentity; readonly recorded: Option.Option<ObjectIdentity> }, identifier: (parts: readonly string[]) => string) => {
     const columns: readonly L['columns'][number][] = live.columns;
@@ -345,7 +360,7 @@ const diffTable = <L extends ObservedTable>({ table, live, owned, identity, reco
     const fields = found.map(({ item, ...match }) => ({ ...match, definition: item, declaredIdentity: { ...match.identity, digest: item.digest }, recordedDigest: Option.flatMapNullishOr(match.recorded, Struct.get('digest')) }));
     const moves = fields.flatMap(({ definition: { column }, found: row }) => Option.toArray(row).flatMap(({ name }) => (name === column.name ? [] : [{ from: name, to: column.name }])));
     const targets = new Set(moves.map(Struct.get('to')));
-    const renames = [...retiring.filter(({ name }) => targets.has(name)).map(({ name }) => ({ from: name, to: `${name}__retired` })), ...moves];
+    const renames = [...retiring.filter(({ name }) => targets.has(name)).map(({ name }) => ({ from: name, to: identifier(['', name, '_retired']) })), ...moves];
     const current = new Map(renames.map(({ from, to }) => [from, to]));
     const original = new Map(renames.map(({ from, to }) => [to, from]));
     const renamed = (name: string) => current.get(name) ?? name;
@@ -372,9 +387,9 @@ const diffTable = <L extends ObservedTable>({ table, live, owned, identity, reco
         added,
         required: added.filter(({ column }) => !column.nullable && Option.isNone(column.default) && Option.isNone(column.generated)),
         align: <D extends { readonly name: string; readonly parts: readonly string[] }, O extends { readonly name: string }>(desired: readonly D[], objects: readonly O[], { fits, severed = Function.constFalse }: { readonly fits: (row: O, item: D) => boolean; readonly severed?: Predicate.Predicate<O> }) => {
-            const namesWhere = new Map(objects.map((row) => [row.name, row]));
+            const byName = new Map(objects.map((row) => [row.name, row]));
             const claims = desired.map((item) => {
-                const held = Array.dedupe([item.name, previousIdentifier(item.parts)]).flatMap((name) => Array.fromNullishOr(namesWhere.get(name)));
+                const held = Array.dedupe([item.name, previousIdentifier(item.parts)]).flatMap((name) => Array.fromNullishOr(byName.get(name)));
                 return { item, held, row: Array.findFirst(held, (row) => !severed(row) && fits(row, item)) };
             });
             const kept = claims.flatMap(({ item, row }) => Option.toArray(row).map((held) => ({ item, row: held })));
@@ -384,7 +399,16 @@ const diffTable = <L extends ObservedTable>({ table, live, owned, identity, reco
                 objects.filter((row) => !keptRows.has(row)),
                 Filter.fromPredicate((row) => claimedRows.has(row) || retiredNames.has(row.name) || severed(row)),
             );
-            return { kept, undeclared, dropped: doomed, missing: claims.filter(({ row }) => Option.isNone(row)).map(Struct.get('item')), renames: orderRenames(kept.filter(({ item, row }) => item.name !== row.name).map(({ item, row }) => ({ from: row.name, to: item.name }))) };
+            return {
+                kept,
+                undeclared,
+                dropped: doomed,
+                missing: claims.filter(({ row }) => Option.isNone(row)).map(Struct.get('item')),
+                renames: orderRenames(
+                    kept.filter(({ item, row }) => item.name !== row.name).map(({ item, row }) => ({ from: row.name, to: item.name })),
+                    identifier,
+                ),
+            };
         },
     };
 };

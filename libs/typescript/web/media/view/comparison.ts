@@ -15,7 +15,7 @@ const wholes = { before: 100, after: 0 };
 
 const proportions = (shares: readonly { readonly label: string; readonly share: number }[], format: Format) => format.list(shares.map(({ label, share }) => `${label} ${format.number(share / 100, { style: 'percent' })}`));
 
-const messages = translate('en', { divider: 'Divider', proportions }, { fa: { divider: 'خط جداکننده', proportions }, ar: { divider: 'الخط الفاصل', proportions } });
+const localization = translate('en', { divider: 'Divider', proportions }, { fa: { divider: 'خط جداکننده', proportions }, ar: { divider: 'الخط الفاصل', proportions } });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -48,7 +48,7 @@ const Comparison = Html.component({
     view: (h, model) => {
         const { label, sizes, priority, mode = 'split', start = 50, ...sides } = h.props;
         const { width, height } = sides.before.still.image;
-        const text = messages(h.reads.locale);
+        const text = localization(h.reads.locale);
         const form = Record.some(model.failed, Boolean) ? 'stacked' : mode;
         const slides = form === 'split' || form === 'blend';
         const share = form === 'blink' ? Math.round(model.share / wholes.before) * wholes.before : model.share;
@@ -58,13 +58,13 @@ const Comparison = Html.component({
             onEmit: { Moved: ({ value }) => (Predicate.isNumber(value) ? Message.Moved({ share: value }) : undefined), Committed: () => undefined },
             view: (slider) =>
                 slider
-                    .root(h.div.attrs({ 'data-comparison': form, 'data-moving': model.drag === 'moving' ? '' : undefined, 'aria-label': label }))
-                    .style({ '--media-ratio': `${width / height}` })
+                    .root(h.div.attrs({ part: 'root Comparison-root', 'data-mode': form, 'data-moving': model.drag === 'moving' ? '' : undefined, 'aria-label': label }))
+                    .style({ '--media-aspect-ratio': `${width / height}` })
                     .children(
                         ...Struct.keys(wholes).map((name) => {
                             const { still, label: caption } = sides[name];
                             const whole = share === wholes[name];
-                            return slider.indicator(h.figure.key(name).attrs({ 'data-comparison-side': name, 'data-whole': whole ? '' : undefined })).children(
+                            return slider.indicator(h.figure.key(name).attrs({ part: 'side Comparison-side', 'data-side': name, 'data-whole': whole ? '' : undefined })).children(
                                 Picture(h, { key: name, props: { ...still, sizes, priority }, onEmit: ({ _tag }) => Message.Reported({ name, failed: _tag === 'FailedLoad' }) }),
                                 h.figcaption.children(
                                     slides
@@ -78,7 +78,7 @@ const Comparison = Html.component({
                         }),
                         slides &&
                             slider
-                                .control(h.div.attr('data-comparison-control', ''))
+                                .control(h.div.attr('part', 'control Comparison-control'))
                                 .on('pointerdown', ({ pointerType, x, y }) => Message.Pressed({ touch: pointerType === 'touch' ? Option.some({ x, y }) : Option.none() }))
                                 .on('pointermove', ({ x, y }) => (model.drag === 'pressed' && !Option.exists(model.touch, (from) => Math.abs(x - from.x) <= Math.abs(y - from.y)) ? Message.Settled({ drag: 'moving' }) : undefined))
                                 .on('pointerup', Message.Settled({ drag: 'none' }))
@@ -86,7 +86,7 @@ const Comparison = Html.component({
                                 .children(
                                     slider
                                         .thumb({
-                                            element: h.div.attr('data-comparison-divider', ''),
+                                            element: h.div.attr('part', 'divider Comparison-divider'),
                                             input: h.input.attrs({
                                                 'aria-label': text.divider,
                                                 'aria-valuetext': text.proportions([
@@ -95,9 +95,9 @@ const Comparison = Html.component({
                                                 ]),
                                             }),
                                         })
-                                        .children(h.span.attrs({ 'data-comparison-grip': '', 'data-surface': 'elevated' }).children(Icon(h, MoveHorizontal))),
+                                        .children(h.span.attrs({ part: 'grip Comparison-grip', 'data-surface': 'elevated' }).children(Icon(h, MoveHorizontal))),
                                 ),
-                        form === 'blink' && h.button.attrs({ type: 'button', 'aria-label': sides.after.label, 'aria-pressed': `${share === wholes.after}`, 'data-comparison-control': '' }).on('click', Message.Moved({ share: wholes.before - share })),
+                        form === 'blink' && h.button.attrs({ type: 'button', 'aria-label': sides.after.label, 'aria-pressed': `${share === wholes.after}`, part: 'control Comparison-control' }).on('click', Message.Moved({ share: wholes.before - share })),
                     ),
         });
     },

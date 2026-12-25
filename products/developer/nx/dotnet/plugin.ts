@@ -288,7 +288,7 @@ const plugin = Plugin({
                                             options: {
                                                 project: node.file,
                                                 ...configured(benchmarks.find(({ configuration }) => configuration === node.evaluated.configuration) ?? Array.headNonEmpty(benchmarks)),
-                                                outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),
+                                                outputPath: context.resolveOutput(options.benchOutputPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),
                                                 ...(node.benchHost !== null && { benchHost: node.benchHost }),
                                             },
                                             configurations: {

@@ -3,6 +3,7 @@ import { validateHtml } from '@rasm/testing/web/validate-html';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
 import { Effect } from 'effect';
+import { TestConsole } from 'effect/testing';
 import { HtmlServer } from 'effect/ui/html';
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Story, TestHost } from 'effect/ui/testing';
@@ -24,9 +25,9 @@ it('announces a described canvas as a named image and hides a decorative one', (
 
 it.each([
     { change: 'alternative text', patch: { alt: decorative }, status: 'loaded' },
-    { change: 'blob contents at the same size', patch: { source: new Blob(['drawing']) }, status: 'pending' },
-    { change: 'buffer reference with identical bytes', source: buffer, patch: { source: buffer.slice(0) }, status: 'pending' },
-    { change: 'subject', patch: { subject: 'other' }, status: 'pending' },
+    { change: 'blob contents at the same size', patch: { source: new Blob(['drawing']) }, status: 'loading' },
+    { change: 'buffer reference with identical bytes', source: buffer, patch: { source: buffer.slice(0) }, status: 'loading' },
+    { change: 'subject', patch: { subject: 'other' }, status: 'loading' },
 ])('renders $status after a change to $change', ({ source = props.source, patch, status }) => {
     const original = { ...props, source: source.slice(0) };
     const loaded = Story.start(BitmapCanvas, original).send({ _tag: 'Loaded' });
@@ -36,8 +37,9 @@ it.each([
 });
 
 it.live(
-    'server-renders into a valid HTML document',
+    'server-renders into a valid HTML document, and says nothing in the log of the server',
     Effect.fnUntraced(function* () {
         yield* validateHtml(HtmlServer.document('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Canvas</title></head><body><!--app-html--></body></html>', yield* HtmlServer.renderToHtml(BitmapCanvas, props)));
-    }, Effect.provide(TestHost.layer())),
+        assert.deepStrictEqual(yield* TestConsole.logLines, []);
+    }, Effect.provide([TestHost.layer(), TestConsole.layer])),
 );

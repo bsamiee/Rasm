@@ -1,29 +1,27 @@
 import { it } from '@effect/vitest';
-import { Report } from '@rasm/nx-cpp/executors/bench/report';
+import { GoogleBenchmark } from '@rasm/nx-cpp/executors/bench/google-benchmark';
 import { Array, Effect, Formatter, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const read = (benchmarks: readonly object[], context: object = {}) => Schema.decodeEffect(Report.Json)(Formatter.formatJson({ context, benchmarks }));
+const read = (benchmarks: readonly object[], context: object = {}) => Schema.decodeEffect(GoogleBenchmark.Json)(Formatter.formatJson({ context, benchmarks }));
 const decode = (benchmarks: readonly object[], context: object = {}) => Effect.map(read(benchmarks, context), ({ measurement }) => measurement);
-const samples = ({ benchmarks }: Report['measurement']) => benchmarks.map(({ name, metrics }) => [name, Record.map(metrics, (reading) => ('samples' in reading ? reading.samples : reading.rounds))]);
-const errors = ({ benchmarks }: Report['measurement']) => benchmarks.flatMap(({ name, error }) => Array.fromNullishOr(error).map((message) => [name, message]));
+const samples = ({ benchmarks }: GoogleBenchmark['measurement']) => benchmarks.map(({ name, metrics }) => [name, Record.map(metrics, (reading) => ('samples' in reading ? reading.samples : reading.rounds))]);
+const errors = ({ benchmarks }: GoogleBenchmark['measurement']) => benchmarks.flatMap(({ name, error }) => Array.fromNullishOr(error).map((message) => [name, message]));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Google Benchmark report', () => {
-    it.effect('scales every time unit to nanoseconds, in the order of the repetitions', () =>
+    it.effect('reads the time of each repetition in the unit its case states, in the order they ran', () =>
         Effect.gen(function* () {
-            const measurement = yield* decode([
-                { name: 'BM_Op/repeats:4', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1.5, real_time: 2, time_unit: 'us' },
-                { name: 'BM_Op/repeats:4', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1600, real_time: 2100, time_unit: 'ns' },
-                { name: 'BM_Op/repeats:4', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 0.25, real_time: 0.5, time_unit: 'ms' },
-                { name: 'BM_Op/repeats:4', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 0.5, real_time: 2, time_unit: 's' },
+            const { benchmarks } = yield* decode([
+                { name: 'BM_Op/repeats:2', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1.5, real_time: 2, time_unit: 'us' },
+                { name: 'BM_Op/repeats:2', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1.25, real_time: 2.1, time_unit: 'us' },
                 { name: 'BM_Op_mean', run_name: 'BM_Op', run_type: 'aggregate', cpu_time: 999, time_unit: 'us' },
             ]);
 
-            expect(samples(measurement)).toStrictEqual([['BM_Op', { cpu_ns: [1500, 1600, 250_000, 500_000_000], wall_ns: [2000, 2100, 500_000, 2_000_000_000] }]]);
+            expect(benchmarks).toStrictEqual([{ name: 'BM_Op', metrics: { cpu_ns: { samples: [1.5, 1.25], unit: 'us' }, wall_ns: { samples: [2, 2.1], unit: 'us' } } }]);
         }),
     );
 
@@ -31,7 +29,7 @@ describe('Google Benchmark report', () => {
         Effect.gen(function* () {
             const measurement = yield* decode([{ name: 'BM_Dispatch/manual_time', real_time: 0.5, cpu_time: 1, time_unit: 'ms' }]);
 
-            expect(samples(measurement)).toStrictEqual([['BM_Dispatch/manual_time', { cpu_ns: [1_000_000], gpu_ns: [500_000] }]]);
+            expect(samples(measurement)).toStrictEqual([['BM_Dispatch/manual_time', { cpu_ns: [1], gpu_ns: [0.5] }]]);
         }),
     );
 
@@ -65,24 +63,26 @@ describe('Google Benchmark report', () => {
                 ),
             ]);
 
-            expect(samples(timed.beside(counted))).toStrictEqual([
+            expect(samples(timed.withCounts(counted))).toStrictEqual([
                 ['Settled', { cpu_ns: [100], wall_ns: [110], alloc_count: [0] }],
                 ['Interrupted', { alloc_count: [3], invalid: [1] }],
             ]);
         }),
     );
 
-    it.effect('refuses cases skipped independently by the counting process', () =>
+    it.effect('refuses cases the counting process skipped or counted nothing in', () =>
         Effect.gen(function* () {
             const timed = yield* read([
                 { name: 'OnlyTimed', real_time: 100 },
                 { name: 'Skipped', real_time: 3 },
+                { name: 'Uncounted', real_time: 5 },
             ]);
-            const counted = yield* read([{ name: 'Skipped', skipped: true, skip_message: 'fixture unavailable' }]);
+            const counted = yield* read([{ name: 'Skipped', skipped: true, skip_message: 'fixture unavailable' }, { name: 'Uncounted' }]);
 
-            expect(errors(timed.beside(counted))).toStrictEqual([
+            expect(errors(timed.withCounts(counted))).toStrictEqual([
                 ['OnlyTimed', 'the counting process skipped it'],
                 ['Skipped', 'fixture unavailable'],
+                ['Uncounted', 'the counting process recorded no metrics'],
             ]);
         }),
     );
@@ -93,7 +93,7 @@ describe('Google Benchmark report', () => {
             const timed = yield* read([{ name: 'Alternating', real_time: 100, oracle: 14 }], classes);
             const counted = yield* read([{ name: 'Alternating', alloc_count: 0, oracle: 15 }], classes);
 
-            expect(errors(timed.beside(counted))).toStrictEqual([['Alternating', 'workload digest differs between timing and counting processes']]);
+            expect(errors(timed.withCounts(counted))).toStrictEqual([['Alternating', 'workload digest differs between timing and counting processes']]);
         }),
     );
 
@@ -114,7 +114,7 @@ describe('Google Benchmark report', () => {
                 },
             ]);
 
-            expect(timed.beside(counted).benchmarks[0]?.notes).toStrictEqual(['0.75 allocations, 48 bytes per iteration in reserve < build', '0.25 allocations, 20 bytes per iteration in unattributed call sites']);
+            expect(timed.withCounts(counted).benchmarks[0]?.notes).toStrictEqual(['0.75 allocations, 48 bytes per iteration in reserve < build', '0.25 allocations, 20 bytes per iteration in unattributed call sites']);
         }),
     );
 

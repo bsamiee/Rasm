@@ -4,11 +4,11 @@ import { TokenText } from '#/text/token-text';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const anchor = '\u2060';
+const caretAnchor = '\u2060';
 
-const marked = 'data-token';
+const tokenAttribute = 'data-token';
 
-const fragment = 'data-token-text';
+const textAttribute = 'data-token-text';
 
 const deletion = /^delete(?<unit>Content|HardLine|SoftLine|Word)(?<direction>Backward|Forward)$/v;
 
@@ -28,26 +28,26 @@ const encode = Schema.encodeSync(Marked);
 
 const decode = Schema.decodeOption(Marked);
 
-const bare = (node: Node): string => (node.textContent ?? '').replaceAll(anchor, '');
+const textOf = (node: Node): string => (node.textContent ?? '').replaceAll(caretAnchor, '');
 
 // --- [READING]
 
 const contentOf = (node: Node, index: number, { length }: { readonly length: number }): readonly Part[] => {
-    const token = node instanceof Element ? Option.flatMap(Option.fromNullOr(node.getAttribute(marked)), decode) : Option.none();
-    const breaks = { BR: index < length - 1, DIV: index > 0, P: index > 0 }[node.nodeName] ?? false;
-    return Option.match(token, { onSome: Array.of, onNone: () => [breaks ? '\n' : '', ...(node instanceof Text ? [bare(node)] : partsOf(node))] });
+    const token = node instanceof Element ? Option.flatMap(Option.fromNullOr(node.getAttribute(tokenAttribute)), decode) : Option.none();
+    const isLineBreak = { BR: index < length - 1, DIV: index > 0, P: index > 0 }[node.nodeName] ?? false;
+    return Option.match(token, { onSome: Array.of, onNone: () => [isLineBreak ? '\n' : '', ...(node instanceof Text ? [textOf(node)] : partsOf(node))] });
 };
 
 const partsOf = (parent: Node): readonly Part[] => Array.fromIterable(parent.childNodes).flatMap(contentOf);
 
 const read = (parent: Node): TokenText => TokenText.of(...partsOf(parent));
 
-const tokenAround = (node: Node): Option.Option<Element> => Option.fromNullishOr((node instanceof Element ? node : node.parentElement)?.closest(`[${marked}]`));
+const tokenAround = (node: Node): Option.Option<Element> => Option.fromNullishOr((node instanceof Element ? node : node.parentElement)?.closest(`[${tokenAttribute}]`));
 
-const offsetOf = (root: Element, container: Node, at: number, edge: 'start' | 'end'): number => {
+const offsetOf = (root: Element, container: Node, offset: number, edge: 'start' | 'end'): number => {
     const range = root.ownerDocument.createRange();
     range.setStart(root, 0);
-    Option.match(edge === 'start' ? tokenAround(container) : Option.none(), { onNone: () => range.setEnd(container, at), onSome: (token) => range.setEndBefore(token) });
+    Option.match(edge === 'start' ? tokenAround(container) : Option.none(), { onNone: () => range.setEnd(container, offset), onSome: (token) => range.setEndBefore(token) });
     return read(range.cloneContents()).length;
 };
 
@@ -60,7 +60,7 @@ const treeOf = (root: Element) => {
 
 const drawLabel = (document: Document, token: typeof TokenText.Token.Type): Element => {
     const element = document.createElement('span');
-    element.setAttribute(marked, encode(token));
+    element.setAttribute(tokenAttribute, encode(token));
     element.textContent = token.label;
     return element;
 };
@@ -68,26 +68,26 @@ const drawLabel = (document: Document, token: typeof TokenText.Token.Type): Elem
 const drawToken = (document: Document, token: typeof TokenText.Token.Type): Element => {
     const { type, description = '', data = {} } = token;
     const element = drawLabel(document, token);
-    const said = document.createElement('span');
+    const descriptionElement = document.createElement('span');
     Record.toEntries({ ...Record.mapKeys(data, (key) => `data-${key}`), 'data-type': type, part: 'token', contenteditable: 'false', dir: 'auto' }).forEach(([name, value]) => element.setAttribute(name, value));
-    said.style.cssText = 'position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;';
-    said.textContent = ` ${description}`;
-    element.append(...(description === '' ? [] : [said]));
+    descriptionElement.style.cssText = 'position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;';
+    descriptionElement.textContent = ` ${description}`;
+    element.append(...(description === '' ? [] : [descriptionElement]));
     return element;
 };
 
-const holds = (node: Node, part: Part): boolean => (typeof part === 'string' ? node instanceof Text && bare(node) === part.replaceAll(anchor, '') && (node.data.endsWith(anchor) || !part.endsWith(anchor)) : node instanceof Element && node.getAttribute(marked) === encode(part));
+const isSamePart = (node: Node, part: Part): boolean => (typeof part === 'string' ? node instanceof Text && textOf(node) === part.replaceAll(caretAnchor, '') && (node.data.endsWith(caretAnchor) || !part.endsWith(caretAnchor)) : node instanceof Element && node.getAttribute(tokenAttribute) === encode(part));
 
 // --- [PLACES]
 
-const placed = (root: Element) => {
+const nodeOffsets = (root: Element) => {
     const nodes = Array.fromIterable(root.childNodes);
-    const starts = Array.scan(nodes, 0, (start, node) => start + (node instanceof Text ? bare(node).length : 1));
+    const starts = Array.scan(nodes, 0, (start, node) => start + (node instanceof Text ? textOf(node).length : 1));
     return Array.zip(nodes, starts);
 };
 
-const pointOf = (root: Element, offset: number): readonly [node: Node, at: number] =>
-    Array.findFirst(placed(root), ([node, start]) => (node instanceof Text && offset - start <= bare(node).length ? Option.some([node, offset - start + (node.data.startsWith(anchor) ? 1 : 0)] as const) : Option.none())).pipe(Option.getOrElse(() => [root, root.childNodes.length] as const));
+const pointOf = (root: Element, offset: number): readonly [node: Node, offset: number] =>
+    Array.findFirst(nodeOffsets(root), ([node, start]) => (node instanceof Text && offset - start <= textOf(node).length ? Option.some([node, offset - start + (node.data.startsWith(caretAnchor) ? 1 : 0)] as const) : Option.none())).pipe(Option.getOrElse(() => [root, root.childNodes.length] as const));
 
 const boxOf = (root: Element, { start, end }: Span): DOMRect => {
     const range = root.ownerDocument.createRange();
@@ -96,21 +96,21 @@ const boxOf = (root: Element, { start, end }: Span): DOMRect => {
     return range.getBoundingClientRect();
 };
 
-const isPastLine = (node: Node, at: number): boolean => node instanceof Text && node.length > anchor.length && node.data.endsWith(anchor) && at === node.length;
+const isAfterAnchor = (node: Node, offset: number): boolean => node instanceof Text && node.length > caretAnchor.length && node.data.endsWith(caretAnchor) && offset === node.length;
 
 const spanOf = (root: Element, range: AbstractRange | undefined): Option.Option<Span> =>
     range !== undefined && root.contains(range.startContainer) && root.contains(range.endContainer) ? Option.some({ start: offsetOf(root, range.startContainer, range.startOffset, range.collapsed ? 'end' : 'start'), end: offsetOf(root, range.endContainer, range.endOffset, 'end') }) : Option.none();
 
-const reachOf = (root: Element, inputType: string): Option.Option<Span> => {
+const deletionSpanOf = (root: Element, inputType: string): Option.Option<Span> => {
     const selection = root.ownerDocument.getSelection();
     const caret = selection?.getComposedRanges(treeOf(root))[0];
     const { unit = '', direction = '' } = deletion.exec(inputType)?.groups ?? {};
     return Option.fromNullishOr(caret?.collapsed === true && direction !== '' ? caret : null).pipe(
         Option.flatMap(({ startContainer, startOffset }) => {
             selection?.modify('extend', direction.toLowerCase(), granularities[unit]);
-            const reached = Editable.selectionOf(root).span;
+            const { span } = Editable.selectionOf(root);
             selection?.collapse(startContainer, startOffset);
-            return reached;
+            return span;
         }),
     );
 };
@@ -118,16 +118,16 @@ const reachOf = (root: Element, inputType: string): Option.Option<Span> => {
 const Editable = {
     boxOf,
     read,
-    targetOf: (root: Element, event: InputEvent): Option.Option<Span> => Option.orElse(spanOf(root, event.getTargetRanges()[0]), () => reachOf(root, event.inputType)),
+    targetOf: (root: Element, event: InputEvent): Option.Option<Span> => Option.orElse(spanOf(root, event.getTargetRanges()[0]), () => deletionSpanOf(root, event.inputType)),
     toHtml: ({ parts }: TokenText): string => {
         const element = document.createElement('span');
-        element.setAttribute(fragment, '');
+        element.setAttribute(textAttribute, '');
         element.style.whiteSpace = 'pre-wrap';
         element.append(...parts.map((part) => (typeof part === 'string' ? part : drawLabel(document, part))));
         return element.outerHTML;
     },
-    fromHtml: (html: string): Option.Option<TokenText> => Option.map(Option.fromNullOr(new DOMParser().parseFromString(html, 'text/html').querySelector(`[${fragment}]`)), read),
-    selectionOf: (root: Element): { readonly span: Option.Option<Span>; readonly splits: boolean; readonly backward: boolean } => {
+    fromHtml: (html: string): Option.Option<TokenText> => Option.map(Option.fromNullOr(new DOMParser().parseFromString(html, 'text/html').querySelector(`[${textAttribute}]`)), read),
+    selectionOf: (root: Element): { readonly span: Option.Option<Span>; readonly needsCorrection: boolean; readonly isBackward: boolean } => {
         const selection = root.ownerDocument.getSelection();
         const range = selection?.getComposedRanges(treeOf(root))[0];
         const ends =
@@ -137,7 +137,7 @@ const Editable = {
                       [range.startContainer, range.startOffset],
                       [range.endContainer, range.endOffset],
                   ] as const);
-        return { span: spanOf(root, range), splits: ends.some(([container, at]) => Option.isSome(tokenAround(container)) || isPastLine(container, at)), backward: selection?.direction === 'backward' };
+        return { span: spanOf(root, range), needsCorrection: ends.some(([container, offset]) => Option.isSome(tokenAround(container)) || isAfterAnchor(container, offset)), isBackward: selection?.direction === 'backward' };
     },
     offsetAt: (root: Element, x: number, y: number): Option.Option<number> =>
         Option.fromNullOr(root.ownerDocument.caretPositionFromPoint(x, y, treeOf(root))).pipe(
@@ -146,20 +146,20 @@ const Editable = {
         ),
     render: (root: Element, { parts, tokens }: TokenText): boolean => {
         const nodes = Array.fromIterable(root.childNodes);
-        const wanted = parts.map((part, index) => (typeof part === 'string' && ((part === '' && tokens.length > 0) || (part.endsWith('\n') && index === parts.length - 1)) ? `${part}${anchor}` : part)).filter((part) => part !== '');
-        const { start, end, until } = replacedRange(nodes.length, wanted.length, (at, shift, length) => Array.zip(nodes.slice(at, at + length), wanted.slice(at + shift, at + shift + length)).every(([node, part]) => holds(node, part)));
-        const place = root.ownerDocument.createRange();
-        const drawn = root.ownerDocument.createDocumentFragment();
-        drawn.append(...wanted.slice(start, until).map((part) => (typeof part === 'string' ? part : drawToken(root.ownerDocument, part))));
-        place.setStart(root, start);
-        place.setEnd(root, end);
-        place.deleteContents();
-        place.insertNode(drawn);
+        const expectedParts = parts.map((part, index) => (typeof part === 'string' && ((part === '' && tokens.length > 0) || (part.endsWith('\n') && index === parts.length - 1)) ? `${part}${caretAnchor}` : part)).filter((part) => part !== '');
+        const { start, end, until } = replacedRange(nodes.length, expectedParts.length, (offset, shift, length) => Array.zip(nodes.slice(offset, offset + length), expectedParts.slice(offset + shift, offset + shift + length)).every(([node, part]) => isSamePart(node, part)));
+        const replacedNodes = root.ownerDocument.createRange();
+        const content = root.ownerDocument.createDocumentFragment();
+        content.append(...expectedParts.slice(start, until).map((part) => (typeof part === 'string' ? part : drawToken(root.ownerDocument, part))));
+        replacedNodes.setStart(root, start);
+        replacedNodes.setEnd(root, end);
+        replacedNodes.deleteContents();
+        replacedNodes.insertNode(content);
         return end > start || until > start;
     },
     mark: (root: Element, { start, end }: Span): void => {
-        placed(root).forEach(([node, at]) => {
-            (node instanceof Element ? node : undefined)?.toggleAttribute('data-selected', at >= start && at < end);
+        nodeOffsets(root).forEach(([node, offset]) => {
+            (node instanceof Element ? node : undefined)?.toggleAttribute('data-selected', offset >= start && offset < end);
         });
     },
     select: (root: Element, [from, to]: readonly [from: number, to: number]): void => {

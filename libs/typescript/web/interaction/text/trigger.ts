@@ -24,17 +24,17 @@ const TextTrigger = {
     match: (text: string, caret: number, rules: readonly (typeof Rule.Type)[]): Option.Option<typeof Match.Type> => {
         const before = halfWidth(text.slice(0, caret));
         const after = halfWidth(text.slice(caret));
-        const found = rules.map(compile).flatMap(({ sign, ...patterns }) => {
+        const matches = rules.map(compile).flatMap(({ sign, ...patterns }) => {
             const { all = '', query = '' } = patterns.before.exec(before)?.groups ?? {};
             const rest = query === '' ? '' : (patterns.after.exec(after)?.[0] ?? '');
             return all === '' ? [] : [{ sign, query: query + rest, start: caret - all.length, end: caret + rest.length }];
         });
-        return Array.match(found, {
+        return Array.match(matches, {
             onEmpty: () => Option.none(),
-            onNonEmpty: (matches) =>
+            onNonEmpty: (candidates) =>
                 Option.some(
                     Array.max(
-                        matches,
+                        candidates,
                         Order.mapInput(Order.Number, ({ start }: typeof Match.Type) => start),
                     ),
                 ),

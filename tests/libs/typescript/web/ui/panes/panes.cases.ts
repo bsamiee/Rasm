@@ -11,7 +11,7 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Commit = Schema.Struct({ step: Schema.optional(Schema.Struct({ kind: Schema.String, at: Schema.Finite })) });
+const Commit = Schema.Struct({ step: Schema.optional(Schema.Struct({ kind: Schema.String, time: Schema.Finite })) });
 
 const Message = UiSchema.TaggedEnum({ Arranged: { layout: WorkbenchLayout, commit: Schema.UndefinedOr(Commit) }, Closing: { id: Schema.String }, Undone: {} });
 

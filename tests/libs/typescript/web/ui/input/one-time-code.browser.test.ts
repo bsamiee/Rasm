@@ -110,6 +110,7 @@ it.live.each([
     { source: 'G-482913 is your code', description: 'a prefix and a dash' },
     { source: '2026-12-25, code:482-913', description: 'a date before the code' },
     { source: 'کد شما ۴۸۲۹۱۳ است', description: 'Persian digits' },
+    { source: 'Code: 𝟰𝟴𝟮𝟵𝟭𝟯', description: 'digits of a bold font' },
 ])('finds the code in $description', ({ source }) =>
     Effect.gen(function* () {
         const { reads } = yield* openCase(OneTimeCodeCases.empty);

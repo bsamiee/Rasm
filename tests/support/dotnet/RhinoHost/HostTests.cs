@@ -133,12 +133,9 @@ public sealed class HostTests(Fixtures fixtures) {
             from other in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             from point in IO.lift(() => doc.Objects.AddPoint(position))
             from saved in Calls.Accepted(() => doc.NamedSelections.Save(Name, [point]))
-            from original in IO.lift(() => {
-                doc.Modified = true;
-                return doc.Path;
-            })
+            from original in IO.lift(() => (doc.Path, doc.Modified))
             from written in RhinoHost.Write(doc, path.To())
-            from unchanged in IO.lift(() => Assert.Equal((original, true), (doc.Path, doc.Modified))).OnMainThread
+            from unchanged in IO.lift(() => Assert.Equal(original, (doc.Path, doc.Modified))).OnMainThread
             from restored in new DocumentSource.Read(path).Use(open => (
                 from members in Scopes.Acquired(Calls.Many(() => open.NamedSelections.Objects(Name)))
                 from selection in IO.lift(() => {

@@ -50,6 +50,6 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { adopted } = yield* Ssr.ssr(Picture, props);
 
-        assert.include(adopted, '/MediaPicture');
+        assert.include(adopted, '/Picture');
     }, Effect.provide(TestHost.layer())),
 );

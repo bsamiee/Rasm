@@ -39,17 +39,28 @@ const getTexts = translate(
         commands: 'Commands',
         recent: 'Recent',
         loading: 'Loading',
+        loadFailed: 'Could not load results',
         backTo: ({ page }: { readonly page: string }) => `Back to ${page}`,
         noResultsFor: (query: string) => `No results for “${query}”`,
         useQueryWith: (query: string) => `Use “${query}” with`,
         moreResults: (count: number, format: Format) => `${format.number(count)} more. Keep typing to narrow the list`,
     },
     {
-        ar: { commands: 'الأوامر', recent: 'الأخيرة', loading: 'جارٍ التحميل', backTo: ({ page }) => `العودة إلى ${page}`, noResultsFor: (query) => `لا توجد نتائج لـ «${query}»`, useQueryWith: (query) => `استخدام «${query}» مع`, moreResults: (count, format) => `${format.number(count)} أخرى. تابع الكتابة لتضييق القائمة` },
+        ar: {
+            commands: 'الأوامر',
+            recent: 'الأخيرة',
+            loading: 'جارٍ التحميل',
+            loadFailed: 'تعذّر تحميل النتائج',
+            backTo: ({ page }) => `العودة إلى ${page}`,
+            noResultsFor: (query) => `لا توجد نتائج لـ «${query}»`,
+            useQueryWith: (query) => `استخدام «${query}» مع`,
+            moreResults: (count, format) => `${format.number(count)} أخرى. تابع الكتابة لتضييق القائمة`,
+        },
         fa: {
             commands: 'فرمان‌ها',
             recent: 'اخیر',
             loading: 'در حال بارگیری',
+            loadFailed: 'بارگیری نتیجه‌ها ناموفق بود',
             backTo: ({ page }) => `بازگشت به ${page}`,
             noResultsFor: (query) => `نتیجه‌ای برای «${query}» یافت نشد`,
             useQueryWith: (query) => `استفاده از «${query}» با`,
@@ -143,7 +154,8 @@ const buildIndex = Function.memoize(({ offers, recentIds }: RegistryValue) =>
         const recentCommands = recentIds.flatMap((id) => Array.fromNullishOr(commandsById.get(id)));
         const searchableCommands = [...new Set([...recentCommands, ...commands])].filter(({ isQueryResult }) => !isQueryResult);
         const queryResults = commands.filter(({ isQueryResult }) => isQueryResult);
-        const loadingIds = commands.filter(({ handlesQuery, busy }) => handlesQuery && busy).map(({ id }) => id);
+        const sources = commands.filter(({ handlesQuery }) => handlesQuery);
+        const collectIds = (members: readonly OfferedCommand[]) => new Set([...members.map(({ id }) => id), ...members.slice(0, 1).map(() => '')]);
         return {
             commandsById,
             recentCommands,
@@ -153,7 +165,8 @@ const buildIndex = Function.memoize(({ offers, recentIds }: RegistryValue) =>
             childrenById: Map.groupBy(commands, ({ parentId }) => parentId),
             searchableById: Map.groupBy(searchableCommands, ({ parentId }) => parentId).set('', searchableCommands),
             queryResultsById: Map.groupBy(queryResults, ({ parentId }) => parentId).set('', queryResults),
-            loadingIds: new Set([...loadingIds, ...loadingIds.slice(0, 1).map(() => '')]),
+            loadingIds: collectIds(sources.filter(({ busy }) => busy)),
+            failedIds: collectIds(sources.filter(({ busy, hasFailed }) => hasFailed && !busy)),
         };
     }),
 );
@@ -187,7 +200,8 @@ const buildListing = (registry: RegistryValue, reachableOffers: typeof Reachable
     const resultCount = isSearching ? matches.length + results.length - visibleMatches.length : Number.sumAll(defaultSections.map((section) => section.commands.length));
     const hasNoMatch = isSearching && resultCount === 0;
     const candidates = hasNoMatch ? commands : commands.filter((command) => !fallbackCommands.includes(command));
-    const isLoading = actions === undefined && index.loadingIds.has(id) && (id !== '' || isSearching);
+    const asksSources = actions === undefined && (id !== '' || isSearching);
+    const isLoading = asksSources && index.loadingIds.has(id);
     return {
         highlightedCommand: commands.find((command) => command.id === highlightedId) ?? candidates.find(isEnabled) ?? candidates[0],
         pageCommand,
@@ -198,6 +212,7 @@ const buildListing = (registry: RegistryValue, reachableOffers: typeof Reachable
         hasNoMatch,
         isLoading,
         isLoadingFirstResults: isLoading && commands.length === 0,
+        hasFailed: asksSources && index.failedIds.has(id),
         isFallback: (command: OfferedCommand) => fallbackCommands.includes(command),
         getMatchRanges: (command: OfferedCommand) => rangesByCommand.get(command)?.('label') ?? [],
     };
@@ -418,7 +433,7 @@ const Palette = decorate(
             };
             const list = buildList(page);
             const lists = [...(page.kind === 'list' ? [] : pages.slice(-2, -1).map(buildList)), list];
-            const { highlightedCommand, commands, hiddenCount, resultCount, isLoading, hasNoMatch, isLoadingFirstResults, pageCommand } = list;
+            const { highlightedCommand, commands, hiddenCount, resultCount, isLoading, hasFailed, hasNoMatch, isLoadingFirstResults, pageCommand } = list;
             const field = page.kind === 'form' ? pageCommand?.form?.fields.find(({ name }) => !Record.has(page.values, name)) : undefined;
             const actions = page.kind === 'list' ? (highlightedCommand?.actions ?? []) : [];
             const defaultCommand = [field && pageCommand, highlightedCommand?.isMenu === true ? highlightedCommand : undefined, highlightedCommand && findRunnable(highlightedCommand)].find(Predicate.isNotUndefined);
@@ -433,8 +448,14 @@ const Palette = decorate(
             const getPartId = ({ key }: { readonly key: string }, part: string, id = '') => p.id(part, `${key}/${id}`);
             const noResults = hasNoMatch ? texts.noResultsFor(page.query.trim()) : sharedTexts.noResults;
             const isEmpty = page.kind !== 'form' && (hasNoMatch || commands.length === 0);
-            const statusText = [page.error ?? undefined, isLoadingFirstResults ? texts.loading : undefined, isEmpty ? noResults : undefined, hiddenCount > 0 ? texts.moreResults(hiddenCount) : undefined].find(Predicate.isNotUndefined);
-            const listAnnouncement = [pages.length > 1 ? list.title : undefined, isLoading ? texts.loading : undefined, isLoadingFirstResults ? undefined : sharedTexts.results(resultCount), hasNoMatch && !isLoadingFirstResults ? noResults : undefined];
+            const statusText = [page.error ?? undefined, isLoadingFirstResults ? texts.loading : undefined, hasFailed ? texts.loadFailed : undefined, isEmpty ? noResults : undefined, hiddenCount > 0 ? texts.moreResults(hiddenCount) : undefined].find(Predicate.isNotUndefined);
+            const listAnnouncement = [
+                pages.length > 1 ? list.title : undefined,
+                isLoading ? texts.loading : undefined,
+                hasFailed ? texts.loadFailed : undefined,
+                isLoadingFirstResults || (hasFailed && resultCount === 0) ? undefined : sharedTexts.results(resultCount),
+                hasNoMatch && !isLoadingFirstResults && !hasFailed ? noResults : undefined,
+            ];
             const announcement = page.kind === 'form' ? [pageCommand?.label, field?.title, page.error ?? undefined] : listAnnouncement;
             return p.child(Dialog, {
                 props: { open: isDialogOpen },

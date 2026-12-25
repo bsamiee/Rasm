@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-benchmark",
     "private": true,
-    "description": "@rasm/benchmark suites over rank statistics, thresholds, metric regimes, and interleaved comparisons",
+    "description": "@rasm/benchmark suites over rank statistics, thresholds, metric regimes, interleaved comparisons, and the Nx executor",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
@@ -10,6 +10,7 @@
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/benchmark": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

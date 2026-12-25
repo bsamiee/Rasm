@@ -4,9 +4,9 @@ import { assertInstanceOf, assertUndefined } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
 import { DarwinNotifications } from '@rasm/darwin/notifications';
 import { sdk } from '@rasm/darwin/sdk';
-import { Raster } from '@rasm/pdf/content/raster';
 import { Vision } from '@rasm/darwin/vision';
 import { VisionRecognizer } from '@rasm/darwin/vision-recognizer';
+import { Raster } from '@rasm/pdf/content/raster';
 import { PdfError } from '@rasm/pdf/errors';
 import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
@@ -285,6 +285,15 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
             const paragraphs = [written(line('left', 0, 2), line('one', 0, 4)), written(line('right', 10, 2), line('two', 10, 4), line('three', 10, 6))];
             const { text } = yield* recognizing({ request: 'Documents' }, { documents: [{ ...CONTAINER, title, paragraphs, text: written(...[title, ...paragraphs].flatMap(({ lines }) => lines)) }] });
             assert.deepStrictEqual(text.split(/\s+/v).filter(Boolean), ['Title', 'left', 'one', 'right', 'two', 'three']);
+        }),
+    );
+
+    suite.effect(
+        'writes a space between two words only where their line holds one',
+        Effect.fnUntraced(function* () {
+            const words = ['Tokyo', ',', '東京', 'タワー', '入口'].map((text, at) => ({ text, quad: { upperLeft: [at * 5, 0], upperRight: [at * 5 + 4, 0], lowerLeft: [at * 5, 4], lowerRight: [at * 5 + 4, 4] } }));
+            const { text } = yield* recognizing({ request: 'Text', level: 'Accurate' }, [{ text: 'Tokyo, 東京タワー 入口', quad: QUAD, words, confidence: 0.9, languages: ['ja'] }]);
+            assert.strictEqual(text.trim(), 'Tokyo, 東京タワー 入口');
         }),
     );
 

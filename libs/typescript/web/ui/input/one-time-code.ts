@@ -1,3 +1,4 @@
+import { Digits } from '@rasm/intl/digits';
 import { matchesKeyboardEvent } from '@tanstack/hotkeys';
 import { Array, Effect, Function, MutableRef, Redacted, Stream } from 'effect';
 import { Mount, Renderer } from 'effect/ui';
@@ -9,8 +10,6 @@ import { LocaleProvider, type Localized } from '#/localization';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const digitPattern = '[0-9]';
-
-const decimalDigit = /\p{Nd}/v;
 
 const OneTimeCodeField = decorate(OTPField);
 
@@ -39,14 +38,9 @@ interface EditingResult {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toAsciiDigit = (character: string): string => {
-    const codePoint = character.codePointAt(0) ?? 0;
-    return decimalDigit.test(character) ? `${Array.makeBy(10, (index) => String.fromCodePoint(codePoint - index - 1)).findIndex((lower) => !decimalDigit.test(lower))}` : character;
-};
-
 const parseCode = (source: string, { pattern }: HTMLInputElement, length: number): string => {
     const acceptedCharacter = new RegExp(`^${pattern}$`, 'v');
-    const text = [...source].map((character) => [character, toAsciiDigit(character), character.toUpperCase(), character.toLowerCase()].find((form) => acceptedCharacter.test(form)) ?? character).join('');
+    const text = [...source].map((character) => [character, Digits.fold(character), character.toUpperCase(), character.toLowerCase()].find((form) => acceptedCharacter.test(form)) ?? character).join('');
     const candidates = [String.raw`\p{P}*`, String.raw`[^\p{L}\p{N}]*`].flatMap((separator) => text.match(new RegExp(String.raw`(?<!\p{L}|\p{N}\p{P}?)${pattern}(?:${separator}${pattern}){${length - 1}}(?!\p{L}|\p{P}?\p{N})`, 'gv')) ?? []);
     return [...(candidates.find((candidate) => /\p{N}/v.test(candidate)) ?? candidates[0] ?? text)]
         .filter((character) => acceptedCharacter.test(character))

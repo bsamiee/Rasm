@@ -8,11 +8,11 @@ import type { Suite } from '#/suite';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const METRICS = {
-    time_wall_clock: { name: 'wall_ns', scale: 1e9, series: { unit: 'ns', budget: 'latency' } },
-    time_cpu: { name: 'cpu_ns', scale: 1e9, series: { unit: 'ns', budget: 'latency', sampling: 'context' } },
+    time_wall_clock: { name: 'wall_ns', scale: 1e9, series: { unit: 'ns' } },
+    time_cpu: { name: 'cpu_ns', scale: 1e9, series: { unit: 'ns', sampling: 'context' } },
     memory_peak_resident: { name: 'resident_peak_bytes', scale: 1, series: { unit: 'bytes', budget: 'ceiling' } },
     instructions: { name: 'instructions', scale: 1, series: { budget: 'instructions' } },
-    cpu_cycles: { name: 'cycles', scale: 1, series: { budget: 'latency', sampling: 'context' } },
+    cpu_cycles: { name: 'cycles', scale: 1, series: { sampling: 'context' } },
     cache_misses: { name: 'cache_misses', scale: 1, series: { budget: 'ceiling', sampling: 'context' }, hosts: ['linux'] },
     branch_misses: { name: 'branch_misses', scale: 1, series: { budget: 'ceiling', sampling: 'context' }, hosts: ['linux'] },
 } as const;

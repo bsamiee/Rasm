@@ -10,7 +10,7 @@ import { grammars } from '#/code/grammars';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Edit = Schema.Struct({
-    at: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+    position: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
     removed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })),
     inserted: Schema.Array(Schema.Literals(['const a = 1;', '\n', '\r\n', '/*', '*/', '`', '${', '}', '(', ')', '"', '// ', 'x', ' ', 'type T = A<B>;'])).check(Schema.isMaxLength(4)),
 });
@@ -18,8 +18,8 @@ const Edit = Schema.Struct({
 const Edits = Schema.Array(Edit).check(Schema.isMaxLength(12));
 
 const texts = (edits: typeof Edits.Type) =>
-    Array.scan(edits, 'const a = `b ${c}`;\n/* d */\nlet e = [f];\n', (text, { at, removed, inserted }) => {
-        const start = Math.floor(at * text.length);
+    Array.scan(edits, 'const a = `b ${c}`;\n/* d */\nlet e = [f];\n', (text, { position, removed, inserted }) => {
+        const start = Math.floor(position * text.length);
         return `${text.slice(0, start)}${inserted.join('')}${text.slice(start + removed)}`;
     });
 
@@ -87,11 +87,11 @@ describe('loading', () => {
         Effect.fnUntraced(
             function* () {
                 const { highlight } = yield* CodeHighlighter;
-                const lost = yield* Effect.flip(highlight('typescript', 'let a;'));
-                const found = yield* highlight('typescript', 'let a;');
+                const error = yield* Effect.flip(highlight('typescript', 'let a;'));
+                const lines = yield* highlight('typescript', 'let a;');
 
-                assert.deepStrictEqual([lost.reason._tag, lost.subject], ['Missing', 'typescript']);
-                assert.deepStrictEqual(found[0]?.[0], ['let ', 'keyword']);
+                assert.deepStrictEqual([error.reason._tag, error.subject], ['Missing', 'typescript']);
+                assert.deepStrictEqual(lines[0]?.[0], ['let ', 'keyword']);
             },
             (effect) => {
                 const loads = [() => Promise.reject(new Error('offline')), grammars.typescript].values();
@@ -129,7 +129,7 @@ it.effect.each([
 it.effect.prop(
     'reads terminal output as a terminal shows it',
     {
-        written: Schema.Array(
+        sequences: Schema.Array(
             Schema.Literals([
                 'ab',
                 'cde',
@@ -160,25 +160,25 @@ it.effect.prop(
             ]),
         ).check(Schema.isMaxLength(14)),
     },
-    Effect.fnUntraced(function* ({ written }) {
-        const [line = []] = yield* fresh(written.join(''), {}, 'ansi');
-        const cells = line.flatMap(([text, look]) => [...text].map((letter) => ({ letter, isColored: typeof look === 'object' && look.color !== undefined, isBold: typeof look === 'object' && look.decorations?.includes('bold') === true })));
+    Effect.fnUntraced(function* ({ sequences }) {
+        const [line = []] = yield* fresh(sequences.join(''), {}, 'ansi');
+        const cells = line.flatMap(([text, style]) => [...text].map((letter) => ({ letter, isColored: typeof style === 'object' && style.color !== undefined, isBold: typeof style === 'object' && style.decorations?.includes('bold') === true })));
         const terminal = new Terminal({ cols: 120, rows: 2, allowProposedApi: true });
-        yield* Effect.callback<void>((resume) => terminal.write(written.join(''), () => resume(Effect.void)));
-        const shown = terminal.buffer.active.getLine(0);
+        yield* Effect.callback<void>((resume) => terminal.write(sequences.join(''), () => resume(Effect.void)));
+        const terminalLine = terminal.buffer.active.getLine(0);
 
         cells
             .filter(({ letter }) => letter !== ' ')
             .forEach((cell) => {
-                const at = shown?.getCell(cells.indexOf(cell));
-                assert.deepStrictEqual(cell, { letter: at?.getChars(), isColored: at?.isFgDefault() === false, isBold: at?.isBold() !== 0 });
+                const terminalCell = terminalLine?.getCell(cells.indexOf(cell));
+                assert.deepStrictEqual(cell, { letter: terminalCell?.getChars(), isColored: terminalCell?.isFgDefault() === false, isBold: terminalCell?.isBold() !== 0 });
             });
         assert.strictEqual(
             cells
                 .map(({ letter }) => letter)
                 .join('')
                 .trimEnd(),
-            shown?.translateToString(true).trimEnd(),
+            terminalLine?.translateToString(true).trimEnd(),
         );
     }),
     { arbitrary: { runs: 200 } },
