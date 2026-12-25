@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CustomDump
 internal import Foundation
 internal import Interface

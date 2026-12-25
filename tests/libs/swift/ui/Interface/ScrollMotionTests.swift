@@ -12,16 +12,18 @@ internal import Testing
 
 struct ScrollMotionTests {
     @Test func rubberBandStaysInsideItsLengthAndReturnsTheDistanceThatStretchedIt() async {
-        await propertyCheck(input: Gen.double(in: -5_000...5_000), Gen.double(in: 1...4_000), Gen.double(in: 0.05...1)) { distance, length, resistance in
-            let band = RubberBand(resistance: resistance)
-            let offset = band.offset(for: distance, dimension: length)
-            #expect(abs(offset) < length)
-            expectNoDifference(band.offset(for: -distance, dimension: length), -offset)
-            #expect(abs(band.inverseOffset(for: offset, dimension: length) - distance) < 1e-6 * max(1, abs(distance)))
-            let step = 1e-3
-            let slope = (band.offset(for: distance + step, dimension: length) - band.offset(for: distance - step, dimension: length)) / (2 * step)
-            #expect(abs(distance) < 2 * step || abs(band.derivative(at: distance, dimension: length) - slope) < 1e-4)
-        }
+        await propertyCheck(
+            input: Gen.double(in: -5_000...5_000), Gen.double(in: 1...4_000), Gen.double(in: 0.05...1),
+            perform: { distance, length, resistance in
+                let band = RubberBand(resistance: resistance)
+                let offset = band.offset(for: distance, dimension: length)
+                #expect(abs(offset) < length)
+                expectNoDifference(band.offset(for: -distance, dimension: length), -offset)
+                #expect(abs(band.inverseOffset(for: offset, dimension: length) - distance) < 1e-6 * max(1, abs(distance)))
+                let step = 1e-3
+                let slope = (band.offset(for: distance + step, dimension: length) - band.offset(for: distance - step, dimension: length)) / (2 * step)
+                #expect(abs(distance) < 2 * step || abs(band.derivative(at: distance, dimension: length) - slope) < 1e-4)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test(arguments: [(CGPoint(x: 110, y: 60), CGPoint(x: 110, y: 60)), (CGPoint(x: 410, y: -60), CGPoint(x: 310, y: -20)), (CGPoint(x: -190, y: 180), CGPoint(x: -90, y: 140))])
@@ -71,17 +73,19 @@ struct ScrollMotionTests {
     @Test(arguments: [0, -1, CGFloat.nan, .infinity]) func pixelStepsRefuseASizeThatCountsNothing(size: CGFloat) { expectNoDifference(PixelStepAccumulator(stepSize: size), nil) }
 
     @Test func pixelStepsAndRemainderAddUpToTheDistanceSinceTheLastTurn() async {
-        await propertyCheck(input: Gen.double(in: -40...40).array(of: 1...30), Gen.double(in: 1...25)) { deltas, size in
-            var accumulator = PixelStepAccumulator(stepSize: CGFloat(size))
-            _ = deltas.reduce((distance: CGFloat.zero, counted: CGFloat.zero)) { run, delta in
-                let turned = delta * Double(run.distance - run.counted) < 0
-                let steps = accumulator?.accumulate(CGFloat(delta)) ?? 0
-                let start = turned ? (distance: 0, counted: 0) : run
-                let next = (distance: start.distance + CGFloat(delta), counted: start.counted + CGFloat(steps) * CGFloat(size))
-                #expect(abs(next.distance - next.counted - (accumulator?.remainder ?? .nan)) < 1e-6)
-                return next
-            }
-        }
+        await propertyCheck(
+            input: Gen.double(in: -40...40).array(of: 1...30), Gen.double(in: 1...25),
+            perform: { deltas, size in
+                var accumulator = PixelStepAccumulator(stepSize: CGFloat(size))
+                _ = deltas.reduce((distance: CGFloat.zero, counted: CGFloat.zero)) { run, delta in
+                    let turned = delta * Double(run.distance - run.counted) < 0
+                    let steps = accumulator?.accumulate(CGFloat(delta)) ?? 0
+                    let start = turned ? (distance: 0, counted: 0) : run
+                    let next = (distance: start.distance + CGFloat(delta), counted: start.counted + CGFloat(steps) * CGFloat(size))
+                    #expect(abs(next.distance - next.counted - (accumulator?.remainder ?? .nan)) < 1e-6)
+                    return next
+                }
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func framePacerCountsActiveTimeAloneAtTheRateItsActivityAllows() throws {

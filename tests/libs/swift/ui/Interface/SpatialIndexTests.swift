@@ -20,31 +20,33 @@ private func distance(_ rect: CGRect, _ point: CGPoint) -> CGFloat { hypot(max(r
 
 struct SpatialIndexTests {
     @Test func queriesAnswerWhatAPassOverEveryRectangleAnswers() async {
-        await propertyCheck(input: coordinates, coordinates, Gen.double(in: -600...600), Gen.double(in: 0...300)) { placed, moved, x, reach in
-            var model = items(placed)
-            var index = SpatialIndex(model)
-            let changes = items(moved).filter { change in change.id % 3 != 0 }
-            let removed = Set(model.map(\.id).filter { id in id % 5 == 1 })
-            changes.forEach { change in
-                switch model.firstIndex(where: { $0.id == change.id }) {
-                case let position?: model[position].bounds = change.bounds
-                case nil: model.append(change)
+        await propertyCheck(
+            input: coordinates, coordinates, Gen.double(in: -600...600), Gen.double(in: 0...300),
+            perform: { placed, moved, x, reach in
+                var model = items(placed)
+                var index = SpatialIndex(model)
+                let changes = items(moved).filter { change in change.id % 3 != 0 }
+                let removed = Set(model.map(\.id).filter { id in id % 5 == 1 })
+                changes.forEach { change in
+                    switch model.firstIndex(where: { $0.id == change.id }) {
+                    case let position?: model[position].bounds = change.bounds
+                    case nil: model.append(change)
+                    }
                 }
-            }
-            index.update(changes)
-            model.removeAll { removed.contains($0.id) }
-            index.remove(removed)
+                index.update(changes)
+                model.removeAll { removed.contains($0.id) }
+                index.remove(removed)
 
-            let point = CGPoint(x: x, y: -x / 2)
-            let query = CGRect(x: point.x, y: point.y, width: reach, height: reach / 2)
-            let ranked = model.enumerated().map { (distance: distance($0.element.bounds, point), order: $0.offset, id: $0.element.id) }.sorted { ($0.distance, $0.order) < ($1.distance, $1.order) }
-            expectNoDifference(index.entries.map(\.id), model.map(\.id))
-            expectNoDifference(
-                index.entries(intersecting: query).map(\.id),
-                model.filter { $0.bounds.minX <= query.maxX && $0.bounds.maxX >= query.minX && $0.bounds.minY <= query.maxY && $0.bounds.maxY >= query.minY }.map(\.id))
-            expectNoDifference(index.matches(within: reach, of: point).map(\.entry.id), ranked.filter { $0.distance <= reach }.map(\.id))
-            expectNoDifference(index.nearest(to: point) { $0.id % 8 != 0 }?.entry.id, ranked.first { $0.id % 8 != 0 }?.id)
-        }
+                let point = CGPoint(x: x, y: -x / 2)
+                let query = CGRect(x: point.x, y: point.y, width: reach, height: reach / 2)
+                let ranked = model.enumerated().map { (distance: distance($0.element.bounds, point), order: $0.offset, id: $0.element.id) }.sorted { ($0.distance, $0.order) < ($1.distance, $1.order) }
+                expectNoDifference(index.entries.map(\.id), model.map(\.id))
+                expectNoDifference(
+                    index.entries(intersecting: query).map(\.id),
+                    model.filter { $0.bounds.minX <= query.maxX && $0.bounds.maxX >= query.minX && $0.bounds.minY <= query.maxY && $0.bounds.maxY >= query.minY }.map(\.id))
+                expectNoDifference(index.matches(within: reach, of: point).map(\.entry.id), ranked.filter { $0.distance <= reach }.map(\.id))
+                expectNoDifference(index.nearest(to: point) { $0.id % 8 != 0 }?.entry.id, ranked.first { $0.id % 8 != 0 }?.id)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func theNearestEntryIsFoundWithoutAskingEveryEntry() {

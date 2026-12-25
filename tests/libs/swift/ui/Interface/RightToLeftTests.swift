@@ -19,7 +19,7 @@ extension Raster { fileprivate var mirrored: Self { Self(width: width, height: h
         let leftToRight = try Offscreen().raster(of: mark, size: size)
         let rightToLeft = try Offscreen(layoutDirection: .rightToLeft).raster(of: mark, size: size)
         #expect(leftToRight != leftToRight.mirrored)
-        #expect(rightToLeft == leftToRight.mirrored)
+        try rightToLeft.expect(matches: leftToRight.mirrored)
     }
 
     @Test(arguments: [0, 0.25, 1]) func aMarqueeAndARunningMeterTravelTheOtherWay(progress: Double) throws {
@@ -30,7 +30,7 @@ extension Raster { fileprivate var mirrored: Self { Self(width: width, height: h
             let row = mark.frame(maxWidth: .infinity, alignment: .leading)
             let leftToRight = try Offscreen().raster(of: row, size: size)
             #expect(leftToRight != leftToRight.mirrored)
-            #expect(try Offscreen(layoutDirection: .rightToLeft).raster(of: row, size: size) == leftToRight.mirrored)
+            try Offscreen(layoutDirection: .rightToLeft).raster(of: row, size: size).expect(matches: leftToRight.mirrored)
         }
     }
 
@@ -40,7 +40,7 @@ extension Raster { fileprivate var mirrored: Self { Self(width: width, height: h
         let drawn = try stage.raster(of: RadialMenu(items: [nil, item, nil, nil]) { _, _ in })
         let empty = try stage.raster(of: RadialMenu<Int>(items: [nil, nil, nil, nil]) { _, _ in })
         let columns = drawn.values.indices.filter { drawn.values[$0] != empty.values[$0] }.map { $0 % drawn.width }
-        let (first, last) = try (#require(columns.min()), #require(columns.max()))
-        #expect((first < drawn.width / 2, last < drawn.width / 2) == (direction == .rightToLeft, direction == .rightToLeft), "\(first) to \(last) of \(drawn.width)")
+        let ends = try [#require(columns.min()), #require(columns.max())]
+        expectNoDifference(ends.map { end in end < drawn.width / 2 ? LayoutDirection.rightToLeft : .leftToRight }, [direction, direction], "\(ends) of \(drawn.width)")
     }
 }
