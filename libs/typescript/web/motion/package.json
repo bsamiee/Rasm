@@ -15,7 +15,10 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./gestures/drag": "./gestures/drag.ts",
         "./gestures/pan-zoom": "./gestures/pan-zoom.ts",
+        "./gestures/pointer-position": "./gestures/pointer-position.ts",
+        "./layout-transition": "./layout-transition.ts",
         "./policy": "./policy.ts",
         "./presence": "./presence.ts",
         "./scheme": "./scheme.ts",
@@ -23,6 +26,7 @@
         "./styles/motion.css": "./styles/motion.css",
         "./styles/presence.css": "./styles/presence.css",
         "./styles/scroll.css": "./styles/scroll.css",
+        "./styles/signal.css": "./styles/signal.css",
         "./styles/view-transition.css": "./styles/view-transition.css",
         "./token": "./token.ts",
         "./transition": "./transition.ts",

@@ -1,0 +1,29 @@
+@property --drag-x { inherits: true; initial-value: 0; syntax: '<length>'; }
+
+@property --drag-y { inherits: true; initial-value: 0; syntax: '<length>'; }
+
+@property --phase { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-x { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-y { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-near { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@layer motion {
+    [data-phase] {
+        --phase-length: var(--phase-duration, var(--motion-cycle, 4s));
+
+        animation: phase var(--phase-length) var(--phase-easing, linear) infinite var(--motion-ambient, running);
+
+        &[data-phase='alternate'] { animation-duration: calc(var(--phase-length) / 2); animation-direction: alternate; }
+
+        &[data-phase='once'] { animation: phase var(--phase-duration, var(--motion-spatial-slow-duration, 0s)) var(--phase-easing, linear) both; }
+
+        &[data-phase='progress'] { animation: phase linear both; animation-timeline: view(); animation-range: var(--reveal-range, cover 0% cover 100%); }
+    }
+
+    @keyframes phase { 100% { --phase: 1; } }
+}

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import wallace from '@projectwallace/stylelint-plugin';
@@ -9,7 +9,7 @@ import webMotion from '@rasm/web-motion/package.json' with { type: 'json' };
 import webUi from '@rasm/web-ui/package.json' with { type: 'json' };
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
-import { Array, Match, Result, Schema, String, Struct } from 'effect';
+import { Array, Match, Predicate, Result, Schema, String, Struct } from 'effect';
 import type { Config } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
 import defensive from 'stylelint-plugin-defensive-css';
@@ -46,7 +46,9 @@ const systemColors = keywords('system-color');
 
 // --- [STYLESHEET_REFERENCES]
 
-const decodeManifest = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String))), name: Schema.optionalKey(Schema.String) })));
+const decodeManifest = Schema.decodeSync(
+    Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String))), exports: Schema.optionalKey(Schema.Unknown), name: Schema.optionalKey(Schema.String) })),
+);
 
 const themeCss = (theme: Theme) => Result.getOrThrow(theme.toCss());
 const defaultThemes = {
@@ -60,14 +62,21 @@ const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '-
     .filter(existsSync);
 
 const packages = [...Map.groupBy(sheets, (file) => findPackageJSON(pathToFileURL(file)))].map(([manifest = join(WORKSPACE_ROOT, 'package.json'), files]) => {
-    const { name, ...declared } = decodeManifest(readFileSync(manifest, 'utf-8'));
-    return { config: join(dirname(manifest), 'theme.config.ts'), files, name, reads: new Set([...Array.fromNullishOr(name), ...Object.values(declared).flatMap(Struct.keys)]) };
+    const { name, exports, ...declared } = decodeManifest(readFileSync(manifest, 'utf-8'));
+    const published = Predicate.isObject(exports) ? new Set(Struct.keys(exports)) : new Set<string>();
+    return { published: (file: string) => published.has(`./${relative(dirname(manifest), file)}`), config: join(dirname(manifest), 'theme.config.ts'), files, name, reads: new Set([...Array.fromNullishOr(name), ...Object.values(declared).flatMap(Struct.keys)]) };
 });
 
-const overrides = packages.flatMap(({ config, files, name, reads }) => {
+const REGISTRATION = /@property\s+(?<name>--[\w\-]+)/gv;
+
+const overrides = packages.flatMap(({ config, files, name, published, reads }) => {
     const imported = packages.flatMap((peer) => (peer.name !== undefined && peer.name !== name && reads.has(peer.name) ? peer.files : []));
     const themes = existsSync(config) ? [themeReference(config, (target) => import(pathToFileURL(target).href).then((module: { readonly default: Theme }) => themeCss(module.default)))] : Object.entries(defaultThemes).flatMap(([owner, theme]) => (reads.has(owner) ? [theme] : []));
-    return files.map((file) => ({ files: file, referenceFiles: [...files.filter((peer) => peer !== file), ...imported, ...themes] }));
+    return files.map((file) => ({
+        files: file,
+        referenceFiles: [...files.filter((peer) => peer !== file), ...imported, ...themes],
+        rules: published(file) ? { 'projectwallace/no-unused-custom-properties': [true, { ignore: [...readFileSync(file, 'utf-8').matchAll(REGISTRATION)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])) }] } : {},
+    }));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
