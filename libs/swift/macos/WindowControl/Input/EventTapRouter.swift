@@ -272,7 +272,7 @@ private struct SystemGestureHandoff: Sendable {
 }
 
 struct TapRouterState: Sendable {
-    @CasePathable fileprivate enum ModifierTrigger: Sendable {
+    @CasePathable @dynamicMemberLookup fileprivate enum ModifierTrigger: Sendable {
         case released(lastAt: Duration?)
         case pending(Modifier, isDoubleTap: Bool, active: Set<Modifier>, until: Duration)
         case held(Modifier, until: Duration?)
@@ -353,7 +353,7 @@ struct TapRouterState: Sendable {
 
     var isCutOff: Bool { holds.recovery != nil }
     var admitsKeys: Bool { !isCutOff && !context.secureInputActive }
-    private var isTriggered: Bool { modifier.is(\.held) || button != nil }
+    private var isTriggered: Bool { modifier.held != nil || button != nil }
 
     fileprivate var deadline: Duration? {
         let trigger: Duration? =
@@ -446,7 +446,7 @@ struct TapRouterState: Sendable {
             case (.flagsChanged, _) where trigger != .function || !sample.synthesizesFunctionModifier: (trigger.map { trackModifier($0, in: sample) } ?? [], unclaimed, [])
             case (.leftMouseDown, _) where isTriggered: ([.radialCycleAdvance], .swallow, [])
             case _ where isTriggerButton: trackButton(change, in: sample, unclaimed: unclaimed)
-            case (.keyDown, _) where policy.bypassTriggerKey && modifier.is(\.pending): (enter(.blockedUntilRelease), unclaimed, [])
+            case (.keyDown, _) where policy.bypassTriggerKey && modifier.pending != nil: (enter(.blockedUntilRelease), unclaimed, [])
             case (.keyDown, _) where isEscape && isTriggered: (cancel(at: sample.location), .swallow, [])
             case (.keyDown, _) where policy.interceptKeyChordsWhileTriggered && isTriggered && sample.keyCode != Key.unmappedCode:
                 (sample.isAutoRepeat ? [] : [.keyChord(SystemShortcut(keyCode: sample.keyCode, flags: sample.flags, functionHeld: functionHeld))], .swallow, [])
