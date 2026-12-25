@@ -1,10 +1,10 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { Schema } from 'effect';
-import { Color } from '#/color';
+import { Predicate, Schema } from 'effect';
+import type { Color } from '#/color';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Closest = Schema.suspend((): typeof Color => Color);
+const Closest = Schema.declare((value): value is Color => Predicate.hasProperty(value, 'toCss') && Predicate.isFunction(value.toCss), { expected: 'Color' });
 
 const isColor = Schema.is(Closest);
 
