@@ -24,6 +24,12 @@ const DISJUNCTION = new Intl.ListFormat('en', { type: 'disjunction' });
 const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], option: [] } as const;
 const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
 const PAGES = { keyFrames: 6, rows: 20 } as const;
+const REQUESTS = {
+    open: { by: 'action:"open"', reads: ['application', 'documents', 'arguments', 'environment', 'new', 'activate', 'opening'] },
+    close: { by: 'action:"close"', reads: ['application', 'mode', 'wait'] },
+    list: { by: 'action:"list" without application', reads: ['documents', 'installed'] },
+    describe: { by: 'application alone', reads: ['application'] },
+} as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,7 +40,7 @@ type ShownElement = { readonly [Tag in keyof typeof HIDDEN]: Omit<(typeof Interf
 const At = Schema.Union([InterfaceElement.Ref, Schema.NonEmptyString]).annotate({ description: 'Reference number or label path (File > Export)' });
 const ActionTarget = Schema.Union([Action.Target, Schema.NonEmptyString]).annotate({ description: 'Reference number, label path (File > Export), or session reference from an Accessibility hit test' });
 const Image = Schema.String.check(Schema.isUUID());
-const Space = Schema.optionalKey(Schema.Union([Schema.Literal('screen'), Image])).annotate({ description: 'Image ID from view or act, or screen for absolute screen points. Omit to use the latest image of the selected window when available.' });
+const Space = Schema.optionalKey(Schema.Union([Schema.Literal('screen'), Image])).annotate({ description: 'Image ID from view or act, or screen for absolute screen points. Omit to use the last image of the whole window. Pixels of a rectangle or element need its image ID.' });
 const Sample = Schema.Array(Schema.Finite)
     .check(Schema.isMinLength(2), Schema.isMaxLength(5))
     .pipe(Schema.refine(Schema.is(Action.PointerInput.fields.pointer), { expected: '[x, y], [x, y, pressure], or [x, y, pressure, tiltX, tiltY]' }));
@@ -136,10 +142,12 @@ const shared = { failure: Schema.ErrorInstance(), dependencies: [Handle] };
 const isIdentified = Schema.is(Shown.pick(['document', 'object']));
 const isObject = Schema.is(Shown.pick(['object']));
 const isRectangle = Schema.is(Rectangle);
+const refusals = (issues: Record.ReadonlyRecord<string, string | false>) => Record.toEntries(issues).flatMap(([field, issue]) => (issue === false ? [] : [{ path: [field], issue }]));
 
 const parameters = (shown: Schema.Literals<readonly (typeof Shown.literals)[number][]>) => {
     const named = shown.literals.filter(isIdentified);
     const objects = named.some(isObject);
+    const identified = DISJUNCTION.format(named.map((each) => `of:"${each}"`));
     return Schema.Struct({
         of: Schema.optionalKey(Schema.Union([shown, At, Rectangle]).annotate({ description: `front when absent, all for every target window or the whole screen without a target, ${DISJUNCTION.format(named)} by id, window number, reference number, label path, or rectangle [x, y, width, height]` })),
         in: Schema.optionalKey(At.annotate({ description: 'Window number, reference, or label path of the window holding the rectangle, among several viewed' })),
@@ -151,12 +159,17 @@ const parameters = (shown: Schema.Literals<readonly (typeof Shown.literals)[numb
         frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(PAGES.keyFrames))),
         into: Schema.optionalKey(Movie.pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
-        Schema.makeFilter(({ of, id, space, annotations = false, text = false, duration, into }) => [
-            ...(duration !== undefined && (annotations || text || isObject(of)) ? [{ path: ['duration'], issue: `not taken with ${DISJUNCTION.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}` }] : []),
-            ...(into !== undefined && duration === undefined ? [{ path: ['into'], issue: 'takes duration' }] : []),
-            ...(id === undefined && isIdentified(of) ? [{ path: ['id'], issue: `required with ${DISJUNCTION.format(named.map((each) => `of:"${each}"`))}` }] : []),
-            ...(space !== undefined && !isRectangle(of) ? [{ path: ['space'], issue: 'takes a rectangle in of' }] : []),
-        ]),
+        Schema.makeFilter(({ of, id, in: within, space, annotations = false, text = false, duration, into }) =>
+            refusals({
+                annotations: annotations && isIdentified(of) && `not taken with ${identified}`,
+                text: text && isObject(of) && 'not taken with of:"object"',
+                duration: duration !== undefined && (annotations || text || isObject(of)) && `not taken with ${DISJUNCTION.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}`,
+                into: into !== undefined && duration === undefined && 'takes duration',
+                id: isIdentified(of) === (id === undefined) && `${id === undefined ? 'required with' : 'takes'} ${identified}`,
+                in: within !== undefined && !isRectangle(of) && 'takes a rectangle in of',
+                space: space !== undefined && !isRectangle(of) && 'takes a rectangle in of',
+            }),
+        ),
     );
 };
 const applications = Tool.make('applications', {
@@ -173,7 +186,14 @@ const applications = Tool.make('applications', {
         opening: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
         mode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
         wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds close waits' }))),
-    }),
+    }).check(
+        Schema.makeFilter(({ action = 'list', ...given }) => {
+            const { reads } = REQUESTS[action === 'list' && given.application !== undefined ? 'describe' : action];
+            const ignored = Struct.keys(given).filter((field) => given[field] !== false && !Array.contains<string>(reads, field));
+            const readersOf = (field: string) => Record.values(REQUESTS).flatMap((each) => (Array.contains<string>(each.reads, field) ? [each.by] : []));
+            return [...ignored.map((field) => ({ path: [field], issue: `takes ${DISJUNCTION.format(readersOf(field))}` })), ...refusals({ application: action === 'open' && given.application === undefined && Array.isReadonlyArrayEmpty(given.documents ?? []) && 'required without documents' })];
+        }),
+    ),
     success: Schema.Struct({
         target: Schema.optionalKey(Instance.fields.instance),
         applications: Schema.Struct({ ...Struct.pick(ApplicationCatalog.Application.fields, ['name', 'url', 'drivenBy']), instances: Schema.Array(ListedInstance.mapFields(Struct.omit(['url', 'name']))), opens: omitDefault.optional(Schema.Array(Schema.URL), []) }).pipe(Schema.Array, Schema.optionalKey),
@@ -216,9 +236,9 @@ const inspect = Tool.make('inspect', {
         from: Schema.optionalKey(InterfaceTree.Scope.cases.rows.fields.from.annotate({ description: 'First row of a collection read, 0 when absent' })),
         wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for a change since the last read' }))),
     }).check(
-        Schema.makeFilter(({ at, space, find, kind, unopened, from, wait }) => (at === undefined ? space === undefined : find === undefined && kind === undefined && unopened !== true && from === undefined && wait === undefined), {
-            expected: 'point with optional image space and window, or interface search and wait parameters',
-        }),
+        Schema.makeFilter(({ at, in: within, space, find, kind, unopened = false, from, wait }) =>
+            refusals({ ...Record.map({ find, kind, unopened: unopened || undefined, from, wait }, (value) => value !== undefined && at !== undefined && 'not taken with at'), ...(at === undefined && { space: space !== undefined && 'takes at', from: from !== undefined && within === undefined && 'takes in' }) }),
+        ),
     ),
     success: Schema.Struct({
         tree,
@@ -288,9 +308,9 @@ const executeScript = Tool.make('execute_script', {
     ...shared,
 }).annotate(Tool.OpenWorld, false);
 const diagnostics = Tool.make('diagnostics', {
-    description: 'Reads newest log lines of this client, or of an application beside its crash and hang reports, samples, and unified log entries',
+    description: 'Reads newest log lines of this server, or of an application beside its crash and hang reports, samples, and unified log entries',
     parameters: Schema.Struct({
-        application: Schema.optionalKey(Schema.String.annotate({ description: 'This client when absent' })),
+        application: Schema.optionalKey(Schema.String.annotate({ description: 'This server when absent' })),
         since: Schema.optionalKey(AutomationRpcs.Diagnostics.payloadSchema.fields.since.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds back, at most to instance launch' }))),
         limit: AutomationRpcs.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(50))),
         find: AutomationRpcs.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),

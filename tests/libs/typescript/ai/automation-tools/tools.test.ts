@@ -1,14 +1,14 @@
 import { assert, it } from '@effect/vitest';
 import { AutomationTools } from '@rasm/automation-tools/tools';
 import { Action } from '@rasm/macos-automation/action';
-import { Duration, Effect, Result, Schema, Struct } from 'effect';
+import { Duration, Effect, Record, Result, Schema, Struct } from 'effect';
+import { TestSchema } from 'effect/testing';
 import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeView = Schema.decodeUnknownEffect(AutomationTools.tools.view.parametersSchema);
 const decodeAct = Schema.decodeUnknownEffect(AutomationTools.tools.act.parametersSchema);
-const decodeInspect = Schema.decodeUnknownEffect(AutomationTools.tools.inspect.parametersSchema);
+const { view, act, inspect, applications } = Record.map(Struct.pick(AutomationTools.tools, ['view', 'act', 'inspect', 'applications']), ({ parametersSchema }) => new TestSchema.Asserts(parametersSchema).decoding());
 const encodeApplications = Schema.encodeEffect(AutomationTools.tools.applications.successSchema);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -32,45 +32,47 @@ const drawing = Effect.fnUntraced(function* (client: NonNullable<Parameters<type
 // --- [DECODING]
 
 it.effect.each([
-    { given: { duration: 300, annotations: true }, field: 'duration', reason: 'not taken with' },
-    { given: { duration: 300, text: true }, field: 'duration', reason: 'not taken with' },
-    { given: { duration: 300, of: 'object', id: 'rectangle' }, field: 'duration', reason: 'not taken with' },
-    { given: { into: 'file:///synthetic/recording.mov' }, field: 'into', reason: 'takes duration' },
-    { given: { of: 'document' }, field: 'id', reason: 'required with' },
-    { given: { of: 'object' }, field: 'id', reason: 'required with' },
-])('refuses a view with $given for the specific cross-field reason', ({ given, field, reason }) =>
-    Effect.gen(function* () {
-        const error = yield* Effect.flip(decodeView(given));
-        assert.include(error.message, `["${field}"]`);
-        assert.include(error.message, reason);
-    }),
-);
-
-it.effect('refuses to record to a location that is no file', () =>
-    Effect.gen(function* () {
-        const error = yield* Effect.flip(decodeView({ duration: 300, into: 'https://example.com/clip.mov' }));
-        assert.include(error.message, 'file URL');
-    }),
-);
+    { given: { duration: 300, annotations: true }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
+    { given: { duration: 300, text: true }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
+    { given: { duration: 300, of: 'object', id: 'rectangle' }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
+    { given: { text: true, of: 'object', id: 'rectangle' }, refusal: 'not taken with of:"object"\n  at ["text"]' },
+    { given: { annotations: true, of: 'document', id: 'file:///synthetic/board.sketch' }, refusal: 'not taken with of:"document" or of:"object"\n  at ["annotations"]' },
+    { given: { into: 'file:///synthetic/recording.mov' }, refusal: 'takes duration\n  at ["into"]' },
+    { given: { of: 'document' }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' },
+    { given: { of: 'object' }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' },
+    { given: { id: 'file:///synthetic/board.sketch' }, refusal: 'takes of:"document" or of:"object"\n  at ["id"]' },
+    { given: { in: 7 }, refusal: 'takes a rectangle in of\n  at ["in"]' },
+    { given: { of: 'front', space: 'screen' }, refusal: 'takes a rectangle in of\n  at ["space"]' },
+    { given: { duration: 300, into: 'https://example.com/clip.mov' }, refusal: 'Expected absolute file path or file URL\n  at ["into"]' },
+    { given: { of: [0, 0, 0, 12] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
+    { given: { of: [0, 0, 11, 0] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
+    { given: { of: [0, 0, -5, 12] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
+])('refuses a view of $given, naming the field it leaves unread or lacks', ({ given, refusal }) => view.failEffect(given, refusal));
 
 it.effect.each([
-    [0, 0, 0, 12],
-    [0, 0, 11, 0],
-    [0, 0, -5, 12],
-])('rejects each invalid rectangle dimension: %j', (of) =>
-    Effect.gen(function* () {
-        const error = yield* Effect.flip(decodeView({ of }));
-        assert.include(error.message, 'rectangle');
-        assert.include(error.message, 'positive size');
-    }),
-);
+    { given: { application: 'Sketchbook', documents: ['/synthetic/draft.sketch'] }, refusal: 'takes action:"open" or action:"list" without application\n  at ["documents"]' },
+    { given: { action: 'close', documents: ['/synthetic/draft.sketch'] }, refusal: 'takes action:"open" or action:"list" without application\n  at ["documents"]' },
+    { given: { arguments: ['--safe'], mode: 'saving' }, refusal: 'takes action:"open"\n  at ["arguments"]\ntakes action:"close"\n  at ["mode"]' },
+    { given: { action: 'open', application: 'Sketchbook', wait: 300 }, refusal: 'takes action:"close"\n  at ["wait"]' },
+    { given: { action: 'open', documents: [] }, refusal: 'required without documents\n  at ["application"]' },
+])('refuses applications given $given, naming the requests that read the field', ({ given, refusal }) => applications.failEffect(given, refusal));
 
-it.effect('allows zero rectangle origin, positive dimensions and a timed recording with a file destination', () =>
-    Effect.gen(function* () {
-        const given = { of: [0, 0, 11, 12] as const, duration: 750, frames: 3, into: 'file:///synthetic/drawing.mov', annotations: false, text: false };
-        const value = yield* decodeView(given);
-        assert.deepStrictEqual(value, { ...given, duration: Duration.millis(750), into: new URL(given.into) });
-    }),
+it.effect('lets a request state a switch it does not read as off', () => applications.succeedEffect({ action: 'close', application: 'Sketchbook', activate: false, installed: false }));
+
+it.effect.each([
+    { given: { at: [10, 20], find: 'Brush', from: 20 }, refusal: 'not taken with at\n  at ["find"]\nnot taken with at\n  at ["from"]' },
+    { given: { space: 'screen' }, refusal: 'takes at\n  at ["space"]' },
+    { given: { from: 20 }, refusal: 'takes in\n  at ["from"]' },
+    { given: { wait: 0 }, refusal: 'Expected a value greater than 0\n  at ["wait"]' },
+])('refuses an inspect of $given, naming the field', ({ given, refusal }) => inspect.failEffect(given, refusal));
+
+it.effect.each([
+    { given: { at: [10, 20], in: 7, space: 'screen' }, expected: { at: [10, 20], in: 7, space: 'screen' } },
+    { given: { in: 5, from: 20, wait: 1 }, expected: { in: 5, from: 20, wait: Duration.millis(1) } },
+] as const)('takes an inspect of $given', ({ given, expected }) => inspect.succeedEffect(given, expected));
+
+it.effect('takes a recording of a rectangle left of the main display into a file', () =>
+    view.succeedEffect({ of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: 750, frames: 3, into: '/synthetic/drawing.mov', annotations: false, text: false }, { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: Duration.millis(750), frames: 3, into: new URL('file:///synthetic/drawing.mov'), annotations: false, text: false }),
 );
 
 it.effect.each([
@@ -86,21 +88,7 @@ it.effect.each([
     }),
 );
 
-it.effect.each([[1, 2] as const, [1, 2, 0.5] as const, [1, 2, 0.5, 0.1, -0.2] as const])('accepts valid pointer sample length: %j', (pointer) =>
-    Effect.gen(function* () {
-        const decoded = yield* decodeAct({ steps: [{ pointer }] });
-        assert.deepStrictEqual(decoded.steps[0], { _tag: 'pointer', pointer, modifiers: [] });
-    }),
-);
-
-it.effect('rejects non-positive wait bounds and decodes positive wait milliseconds into Duration', () =>
-    Effect.gen(function* () {
-        yield* Effect.flip(decodeInspect({ wait: 0 }));
-        yield* Effect.flip(decodeInspect({ wait: -10 }));
-        const accepted = yield* decodeInspect({ wait: 1 });
-        assert.deepStrictEqual(accepted.wait, Duration.millis(1));
-    }),
-);
+it.effect.each([[1, 2] as const, [1, 2, 0.5] as const, [1, 2, 0.5, 0.1, -0.2] as const])('accepts valid pointer sample length: %j', (pointer) => act.succeedEffect({ steps: [{ pointer }] }, { steps: [{ _tag: 'pointer', pointer, modifiers: [] }] }));
 
 // --- [ENCODING]
 
