@@ -10,7 +10,7 @@ description: "Use when writing, reviewing, profiling, or debugging Metal shaders
 - [02]-[PIPELINES](references/pipelines.md): Pipeline states, archives, reflection, and forward progress
 - [03]-[TENSORS](references/tensors.md): Tensor kernels and machine learning passes
 - [04]-[FRAMEWORKS](references/frameworks.md): MPS, MPSGraph, MetalFX, Core Image, and SwiftUI shaders
-- [05]-[APPEARANCE](references/appearance.md): Effect controls, distributions, filter support, lighting, color, and motion
+- [05]-[APPEARANCE](references/appearance.md): Effect controls, distributions, materials, filter support, lighting, color, and motion
 
 Use `cpp:interoperability` for host language bindings and `cpp:testing` for GPU test oracles.
 
@@ -94,6 +94,14 @@ Unqualified pointers and references can address `thread`, `threadgroup`, or `dev
 
 Choose the representation by what varies. A slider changes a uniform. Stable element identity selects its random draws. A coverage map changes a field across the image. A function constant can remove a resource binding or specialize a finite algorithm choice. Keep the function constant and its binding layout together when constructing the pipeline.
 
+Compose operations as values. A struct value works as a template argument, a callable record with a deduction guide nests layers without naming closure types, and a field written over a generic number returns its exact slope from a dual number.
+
+- Return height, normal, and slope variance from one evaluation of a field. Separate taps for a normal cost more and disagree with the height
+- Fold vector and matrix arithmetic into `constant constexpr` tables. Math functions (`sqrt`, `cos`, `min`) evaluate at run time alone
+- Replace inheritance, concepts, and template heads on lambdas, which the compiler refuses, with case overloads and function templates
+- Pack a unit normal and its tangent sign with `pack_float_to_snorm10a2`
+- Address tiles and cells in Morton order with `interleave`, which places neighbors in the same cache line
+
 Protect error-free transformations from reassociation at the start of the function body. TwoSum returns the rounded sum and its rounding error under round-to-nearest arithmetic with no overflow or flushing of subnormals.
 
 ```metal
@@ -130,7 +138,7 @@ Threads of different threadgroups exchange memory through `coherent(device)` and
 - Release and acquire operations fail to compile without `mem_flags`
 - `access::read_write` textures take `image.fence()` between one thread's write and its next read of the same texel
 
-Metal 4.1 sampler reads limit each offset component to `-8...7`. Add wider displacements to the signed coordinate before calling `read`, as in `image.read(edge, first + int2(tap))`. For a small stencil, fold over static tap offsets and let the sampler extend the edge. Dispatch one thread per destination texel across a destination that has the source dimensions and separate storage.
+Metal 4.1 sampler reads and texture atomics limit each offset component to `-8...7`. Add wider displacements to the signed coordinate before calling `read`, as in `image.read(edge, first + int2(tap))`. For a small stencil, fold over static tap offsets and let the sampler extend the edge. Dispatch one thread per destination texel across a destination that has the source dimensions and separate storage.
 
 ```metal
 template <int... Tap>

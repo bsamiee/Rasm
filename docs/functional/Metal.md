@@ -43,10 +43,33 @@ static inline auto dispersed(const Tap tap, const float2 at, const float2 spread
 
 - Capture the sampler or layer in the entry point. Return a configured callable when its coefficients serve repeated evaluations
 - Accept callable types through function templates. Generic lambda parameters and packs follow the supported C++17 forms
+- Pass an operation as `template <auto& Step>` and a field as `template <auto Member>` read through `value.*Member`
+- Group fixed choices in one struct and pass its value (`fractal<Spec{.octaves = 4U, .ridged = true}>`), as each value names one specialization
 - Keep private header operations `static inline` and qualify standard library calls and types with `metal::`
 - Derive cheap uniform expressions at their use. The compiler can hoist uniform work and may evaluate it per thread
 - Move an invariant to a preparatory operation when it determines resource shape, is reused across commands, or dominates repeated evaluation
 - Prefer a `constant` buffer for a statistic shared across lanes when the producer and consumer can use its layout
+
+Compose callables in a record that holds both and is itself callable. Its deduction guide spells the closure types, so a stack of layers nests as an expression.
+
+```metal
+template <typename Top, typename Base>
+struct Over {
+    Top top;
+    Base base;
+
+    auto operator()(const float2 at) const -> float4 {
+        const float4 source = top(at);
+        return source + (1.0F - source.a) * base(at);
+    }
+};
+
+template <typename Top, typename Base>
+Over(Top, Base) -> Over<Top, Base>;
+```
+
+- `Over{stain, Over{wear, ground}}` evaluates 3 layers, and a caller adds, removes or reorders one by changing the expression
+- Capture uniform fields by value (`[held = tint]`), as a record member cannot keep the address space of a `constant` reference
 
 ## [03]-[BRANCHING]
 
@@ -179,6 +202,28 @@ Express style choices through parameters with named units and valid ranges. Pres
 - Keep discrete records and layer textures explicit. Distinguish approximate baked coverage from coverage that defines exact candidate membership
 - Keep coverage, transmittance, and additive radiance distinct up to composition. Preserve the alpha convention at each entry point
 
+Write a field once over a generic number. `float` returns its value, and a dual number returns its value with an exact slope at no extra tap. Slope supplies the normal, the footprint, and the variance roughness gains with distance.
+
+```metal
+template <typename T, int N>
+struct Dual {
+    T value;
+    metal::vec<T, N> slope;
+
+    friend auto operator+(const Dual a, const Dual b) -> Dual { return {a.value + b.value, a.slope + b.slope}; }
+    friend auto operator*(const Dual a, const Dual b) -> Dual { return {a.value * b.value, a.slope * b.value + b.slope * a.value}; }
+};
+
+template <typename Height>
+static inline auto normal_of(const Height height, const float2 at) -> float3 {
+    const auto surface = height(Dual<float, 2>{at.x, float2(1.0F, 0.0F)}, Dual<float, 2>{at.y, float2(0.0F, 1.0F)});
+    return metal::normalize(float3(-surface.slope, 1.0F));
+}
+```
+
+- Overload each function a field calls (`sin`, `sqrt`, `mix`) for `Dual` by its chain rule
+- Take the slope of the chosen side at `min`, `max` and `select`, where a derivative jumps
+
 Use a composition of influence regions for sampling stages. Add a stencil radius to the maximum displacement when the stencil follows the displacement. Take the componentwise maximum when both stages sample independently from the same origin.
 
 ## [08]-[SPECIALIZATION]
@@ -208,7 +253,8 @@ INSTANTIATE_KERNEL("inverted", pass, inverted);
 - Use `inline` external linkage for template operations that appear in exported instantiations
 - Mark optional bindings and their reads with the same function constant. Specialize `masked` to remove both
 - Give a SwiftUI stitchable variant its own entry point when the operation requires a different static specialization
-- Derive static tables and transforms with constant expressions. Check an intrinsic's declaration before using it in compile-time math
+- Derive static tables and transforms with constant expressions. Vector and matrix arithmetic, `metal::plus` and its siblings evaluate at compile time
+- Math functions (`sqrt`, `cos`, `min`, `interleave`) evaluate at run time alone, so a table needing one fills on the host or in a preparatory kernel
 
 ## [09]-[SMELLS]
 
@@ -223,3 +269,7 @@ Use the expression that represents the operation's meaning.
 |  [05]   | Rounded-up grid for independent outputs                       | Exact threads where the kernel permits partial groups                 |
 |  [06]   | Duplicate logical count and physical capacity                 | One work domain with derived padding                                  |
 |  [07]   | Unconditional use of a device-specific intrinsic              | `metal::interleave` on supported GPUs, shared bit spreading elsewhere |
+|  [08]   | Derivative function or 3 taps beside a height                 | One field over `Dual`                                                 |
+|  [09]   | Struct or function per combination of layers                  | Callable record with a deduction guide                                |
+|  [10]   | Row of `bool` and `uint` template parameters                  | One struct value                                                      |
+|  [11]   | Base class, concept, template head on a lambda, `pack...[I]`  | Case overloads, `metal::enable_if_t`, function template over indices  |
