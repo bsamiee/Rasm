@@ -42,6 +42,8 @@ typedef struct shader_clear_glass {
     float index;
     float specular;
     float dome;
+    float rim_pull;
+    float rim_depth;
 } shader_clear_glass;
 
 typedef struct shader_liquid_lens {
@@ -125,7 +127,6 @@ typedef struct shader_liquid_drops {
     float radius;
     float orbit;
     float smoothness;
-    float refraction;
 } shader_liquid_drops;
 
 typedef struct shader_glass_drops {

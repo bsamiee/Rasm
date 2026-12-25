@@ -41,7 +41,12 @@ struct Clear_glass {
             const float index = optical_reference_ior(record.material, record.index);
             const Optical_refraction optics{packed_float3(normal), depth, index, dispersion, record.material};
             const auto tap = at.clamped_linear();
-            const float2 source = optical_refraction_position(site.position, optics, index);
+            const auto pulled = [&] {
+                const Field_contour contour = sdf_shape_contour(local, half_size, record.radii, record.continuous != 0U);
+                const float inward = metal::saturate(-distance / metal::max(metal::min(record.rim_depth, shorter), site.pixel));
+                return site.position - contour.slope * (metal::min(record.rim_pull, shorter) * (1.0F - metal::sqrt(inward * (2.0F - inward))));
+            };
+            const float2 source = record.rim_pull > 0.0F ? pulled() : optical_refraction_position(site.position, optics, index);
             const float4 refracted = dispersion != 0.0F && depth != 0.0F ? spectral_refraction(tap, site.position, optics) : tap(source);
             const auto frosted = [&] {
                 const float2 radius = float2(0.5F * site.pixel + record.frost * 0.75F, 0.0F);

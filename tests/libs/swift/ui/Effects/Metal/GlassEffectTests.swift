@@ -13,20 +13,17 @@ import Testing
 @Suite(.gpu) struct GlassEffectTests {
     private static let clear = GlassEffect.Transmission(transmittance: SIMD3(repeating: 1), recessOpacity: 0)
 
-    private static func pane(radius: Float = 0, bend: CGFloat = 0.12, refractiveIndex: CGFloat? = nil) -> GlassEffect {
-        .clearGlass(
-            cornerRadii: SIMD4(repeating: radius), tintOpacity: 0, rimOpacity: 0, bend: bend, dispersion: 0, frost: 0, refractiveIndex: refractiveIndex, specularStrength: 0, transmission: Self.clear)
+    private static func pane(radius: Float = 0, refraction: GlassEffect.Refraction = .dome(dispersion: 0)) -> GlassEffect.Clear {
+        .init(cornerRadii: SIMD4(repeating: radius), tintOpacity: 0, rimOpacity: 0, refraction: refraction, frost: 0, specularStrength: 0, transmission: Self.clear)
     }
 
-    private static func lens(radius: CGFloat, refractiveIndex: CGFloat? = nil) -> GlassEffect {
-        .liquidLens(
-            cornerRadius: radius, thickness: 10, refractiveIndex: refractiveIndex, dispersion: 0, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clear)
+    private static func lens(radius: CGFloat, refractiveIndex: CGFloat? = nil, dispersion: CGFloat = 0) -> GlassEffect.Lens {
+        .init(
+            cornerRadius: radius, thickness: 10, refractiveIndex: refractiveIndex, dispersion: dispersion, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clear)
     }
 
-    @Test(arguments: [
-        GlassEffect.clearGlass(cornerRadii: SIMD4(repeating: 24), tintOpacity: 0, rimOpacity: 0, bend: 0.18, dispersion: 4, frost: 0, specularStrength: 0, transmission: Self.clear),
-        .liquidLens(cornerRadius: 24, thickness: 10, refractiveIndex: 1.52, dispersion: 1.8, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clear)
-    ]) func refractsInteriorWhilePreservingCornersAndPremultipliedAlpha(_ effect: GlassEffect) async throws {
+    @Test(arguments: [Self.pane(radius: 24, refraction: .dome(bend: 0.18, dispersion: 4)), Self.lens(radius: 24, refractiveIndex: 1.52, dispersion: 1.8)] as [any DrawnEffect])
+    func refractsInteriorWhilePreservingCornersAndPremultipliedAlpha(_ effect: any DrawnEffect) async throws {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
         let side = 64
@@ -47,12 +44,14 @@ import Testing
         #expect(zip(input, output).contains { before, after in abs(Int(before.w) - Int(after.w)) > 2 })
     }
 
-    @Test(arguments: [Self.pane(refractiveIndex: 1), Self.lens(radius: 8, refractiveIndex: 1)]) func glassAsThinAsAirMovesNothing(_ effect: GlassEffect) async throws {
+    @Test(arguments: [Self.pane(refraction: .dome(index: 1, dispersion: 0)), Self.lens(radius: 8, refractiveIndex: 1)] as [any DrawnEffect])
+    func glassAsThinAsAirMovesNothing(_ effect: any DrawnEffect) async throws {
         let positions = try await effect.sampledPositions(width: 128, height: 64)
         #expect(positions.farthest { _, _ in true } < 0.5)
     }
 
-    @Test(arguments: [Self.pane(radius: 8), Self.lens(radius: 8)]) func mirroredPixelsLookAtMirroredPlaces(_ effect: GlassEffect) async throws {
+    @Test(arguments: [Self.pane(radius: 8), Self.pane(radius: 8, refraction: .rim()), Self.lens(radius: 8)] as [any DrawnEffect])
+    func mirroredPixelsLookAtMirroredPlaces(_ effect: any DrawnEffect) async throws {
         let positions = try await effect.sampledPositions(width: 128, height: 64)
         let (width, height) = (positions.width, positions.height)
         #expect(positions.farthest { _, _ in true } > 1)
@@ -66,12 +65,19 @@ import Testing
         #expect(uneven.isEmpty)
     }
 
-    @Test func aLongBarNeverShowsItsOtherHalf() async throws {
-        let positions = try await Self.pane().sampledPositions(width: 512, height: 16)
+    @Test(arguments: [GlassEffect.Refraction.dome(dispersion: 0), .rim()]) func aLongBarNeverShowsItsOtherHalf(_ refraction: GlassEffect.Refraction) async throws {
+        let positions = try await Self.pane(refraction: refraction).sampledPositions(width: 512, height: 16)
         let crossed = (0..<positions.height).flatMap { y in (0..<positions.width).map { x in (x: x, y: y) } }.filter { at in
             (Float(at.y) + 0.5 - 8) * (positions[at.x, at.y].y - 8) < 0
         }
         #expect(crossed.isEmpty)
+    }
+
+    @Test func glassBentAtItsRimLeavesTheMiddleWhereItIs() async throws {
+        let positions = try await Self.pane(refraction: .rim(pull: 12, depth: 10)).sampledPositions(width: 64, height: 64)
+        let isInside: (Int, Int) -> Bool = { x, y in 11..<53 ~= x && 11..<53 ~= y }
+        #expect(positions.farthest(where: isInside) < 0.5)
+        #expect(positions.farthest { x, y in !isInside(x, y) } > 4)
     }
 
     @Test func aLensMovesNothingOutsideItsOutline() async throws {

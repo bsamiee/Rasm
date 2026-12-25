@@ -46,22 +46,17 @@ private func blurScale(_ blur: BlurEffect) -> String {
     }
 }
 
-private let glasses: KeyValuePairs<String, GlassEffect> = [
-    "clearGlass": .clearGlass(frost: 0, material: .flint), "clearGlass": .clearGlass(frost: 12, material: .flint), "liquidLens": .liquidLens(thickness: 28, material: .crown),
-    "enclosureBevel": .enclosureBevel(), "reliefSurface": .reliefSurface()
+private let glasses: KeyValuePairs<[String: String], any DrawnEffect> = [
+    ["variant": "clearGlass", "frost": "0"]: GlassEffect.Clear(refraction: .dome(material: .flint), frost: 0),
+    ["variant": "clearGlass", "frost": "12"]: GlassEffect.Clear(refraction: .dome(material: .flint), frost: 12), ["variant": "liquidLens"]: GlassEffect.Lens(thickness: 28, material: .crown),
+    ["variant": "enclosureBevel"]: GlassEffect.Bevel(), ["variant": "reliefSurface"]: GlassEffect.Relief()
 ]
-
-private func glassWork(_ glass: GlassEffect) -> [String: String] {
-    switch glass {
-    case .clearGlass(_, _, _, _, _, _, _, _, _, let frost, _, _, _, _, _, _, _): ["frost": "\(Int(frost))"]
-    case .liquidLens, .enclosureBevel, .reliefSurface: [:]
-    }
-}
 
 private let ribProfiles: KeyValuePairs<String, RibProfile> = ["rounded": .rounded, "reeded": .reeded, "block": .block]
 
-private let liquids: KeyValuePairs<String, LiquidDynamicsEffect> = [
-    "organicLiquidGlass": .organicLiquidGlass(), "orbitingDrops": .orbitingDrops(), "droplets": .droplets(), "volumetricJelly": .volumetricJelly(), "waterCaustics": .waterCaustics()
+private let liquids: KeyValuePairs<String, any DrawnEffect> = [
+    "organicLiquidGlass": LiquidDynamicsEffect.OrganicGlass(), "orbitingDrops": LiquidDynamicsEffect.OrbitingDrops(), "droplets": LiquidDynamicsEffect.Droplets(),
+    "volumetricJelly": LiquidDynamicsEffect.Jelly(), "waterCaustics": LiquidDynamicsEffect.Caustics()
 ]
 
 private let lights: KeyValuePairs<String, LightingEffect> = [
@@ -129,7 +124,7 @@ internal enum CoreEffectsSuite {
 
         blurs.forEach { name, blur in registerEffect("BlurEffect.encode", tags: ["algorithm": name, "scale": blurScale(blur)]) { _ in blur } }
 
-        glasses.forEach { name, glass in registerEffect("GlassEffect.encode", tags: glassWork(glass).merging(["variant": name]) { _, newest in newest }) { _ in glass } }
+        glasses.forEach { tags, glass in registerEffect("GlassEffect.encode", tags: tags) { _ in glass } }
 
         ribProfiles.forEach { name, profile in registerEffect("FlutedGlassEffect.encode", tags: ["profile": name]) { _ in FlutedGlassEffect(profile: profile) } }
 

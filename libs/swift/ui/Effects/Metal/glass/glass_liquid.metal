@@ -91,7 +91,7 @@ struct Liquid_drops {
         const auto lit = [&] {
             const float rim = metal::saturate(1.0F + drops.z / metal::max(record.radius, at.site.pixel));
             const float3 normal = safe_normalize(float3(drops.xy * (2.0F * rim), 1.0F));
-            const float2 source = at.site.position - normal.xy * (record.radius * record.refraction);
+            const float2 source = at.site.position - normal.xy * record.radius;
             const float4 original = at.site.linear(base);
             const float4 refracted = at.clamped_linear()(source);
             const float edge = sdf_aa_stroke(drops.z, at.site.pixel, at.site.pixel);
@@ -150,7 +150,13 @@ struct Jelly {
         const float shadow = sdf_analytic_shadow(outer + 0.04F * metal::min(extent.x, extent.y), metal::max(record.edge * 1.4F, 6.0F * at.site.pixel));
         const float fill = sdf_aa_fill(outer, at.site.pixel);
         const half4 base = at.center();
-        const auto cast = [&] { return blend_normal_premul(at.site.linear(base), float4(0.0F, 0.0F, 0.0F, shadow * 0.22F * (1.0F - fill))); };
+        const float4 tint = unpremultiply(at.site.linear(at.site.colors[0]));
+        const auto cast = [&] {
+            const float3 passed = metal::fast::exp(-(1.0F - metal::saturate(tint.rgb)) * (record.absorption * record.thickness * tint.a));
+            const float3 shaded = metal::mix(float3(1.0F), 0.78F * passed, shadow * (1.0F - fill));
+            const float opacity = 1.0F - metal::min3(shaded.r, shaded.g, shaded.b);
+            return blend_normal_premul(at.site.linear(base), float4(shaded - (1.0F - opacity), opacity));
+        };
         const auto lit = [&] {
             const float span = metal::max(metal::min(extent.x, extent.y) * 0.55F + record.edge, at.site.pixel);
             const float cushion = metal::saturate(-outer / span);
@@ -164,7 +170,6 @@ struct Jelly {
             const float2 shoulder = edge.slope * inverse_stretch * (rim * 1.65F / metal::max(dome, 0.22F));
             const float2 ripple = swell * record.frequency * float2(cosine.x * cosine.y, -sine.x * sine.y);
             const float3 normal = safe_normalize(float3(shoulder + ripple, 1.0F));
-            const float4 tint = unpremultiply(at.site.linear(at.site.colors[0]));
             const float optical_depth = record.absorption * depth * tint.a;
             const float3 attenuation = metal::fast::exp(-(1.0F - metal::saturate(tint.rgb)) * optical_depth);
             const float index = optical_reference_ior(record.material, record.index);

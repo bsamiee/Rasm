@@ -263,10 +263,14 @@ static inline auto sdf_shape_contour(const float2 local, const float2 half_size,
 
 static inline auto sdf_continuous_squircle(const float2 point, const float2 half_size, const float radius) -> float { return sdf_shape_contour(point, half_size, radius, true).distance; }
 
-static inline auto sdf_shape_distance(const float2 local, const float2 half_size, const float4 radii, const bool continuous) -> float {
+static inline auto sdf_shape_contour(const float2 local, const float2 half_size, const float4 radii, const bool continuous) -> Field_contour {
     const float2 selected = metal::select(radii.xz, radii.yw, local.x > 0.0F);
     const float radius = metal::select(selected.x, selected.y, local.y > 0.0F);
-    return sdf_shape_contour(local, half_size, radius, continuous).distance;
+    return sdf_shape_contour(local, half_size, radius, continuous);
+}
+
+static inline auto sdf_shape_distance(const float2 local, const float2 half_size, const float4 radii, const bool continuous) -> float {
+    return sdf_shape_contour(local, half_size, radii, continuous).distance;
 }
 
 // --- [OPERATORS]

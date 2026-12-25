@@ -186,7 +186,7 @@ struct EffectsOracleTests {
         let output = try device.output(.rgba8, input.width, input.height)
         let chain = ImageEffectChain {
             ColorGradeEffect.blend(color: .black, opacity: 1)
-            GlassEffect.clearGlass(cornerRadii: .zero, tint: .white, tintOpacity: 1, rimOpacity: 0, frost: 0, specularStrength: 0)
+            GlassEffect.Clear(cornerRadii: .zero, tint: .white, tintOpacity: 1, rimOpacity: 0, frost: 0, specularStrength: 0)
             BlurEffect.backdrop(radius: 0, saturation: 1, brightness: 0.5)
         }
         let context = EffectContext(reduceTransparency: reduceTransparency)

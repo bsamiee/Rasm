@@ -98,7 +98,11 @@ Tags:
 
     - { Name: shader_rib_profile, SwiftName: RibProfile, EnumKind: CFClosedEnum }
     - { Name: shader_glass_lighting, SwiftName: GlassLightingRecord }
-    - { Name: shader_clear_glass, SwiftName: ClearGlassRecord }
+    - Name: shader_clear_glass
+      SwiftName: ClearGlassRecord
+      Fields:
+          - { Name: rim_pull, SwiftName: rimPull }
+          - { Name: rim_depth, SwiftName: rimDepth }
     - { Name: shader_liquid_lens, SwiftName: LiquidLensRecord }
     - { Name: shader_glass_bevel, SwiftName: GlassBevelRecord }
     - Name: shader_glass_relief

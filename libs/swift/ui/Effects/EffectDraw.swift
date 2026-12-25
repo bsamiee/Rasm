@@ -136,6 +136,10 @@ public struct EffectDraw: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension CGSize { internal static func square(_ points: Float) -> Self { Self(width: CGFloat(points), height: CGFloat(points)) } }
+
+extension Set<Color> { internal static func stated(_ colors: Color?...) -> Self { Self(colors.compactMap(\.self)) } }
+
 extension Data { internal init(elements: [some BitwiseCopyable]) { self = elements.withUnsafeBytes { bytes in unsafe Data(bytes) } } }
 
 extension EffectFrameRecord {
