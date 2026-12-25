@@ -1,0 +1,13 @@
+id: no-statement-control-flow-swift
+valid:
+    - 'func close() { switch isOpen { case true: panel.close(); case false: () } }'
+    - 'func close() { switch panel { case let panel?: panel.close(); case nil: () } }'
+    - 'func label() -> String { switch isOpen { case true: "Open"; case false: "Closed" } }'
+    - 'func run() async { do throws(Refused) { for page in pages { try await send(page) } } catch { log(error) } }'
+    - 'func total<each Value>(_ values: repeat each Value) { for value in repeat each values { add(value) } }'
+invalid:
+    - 'func close() { if isOpen { panel.close() } }'
+    - 'func close() { guard isOpen else { return }; panel.close() }'
+    - 'func close() { switch isOpen { case true: panel.close(); case false: panel.open() } }'
+    - 'func close() { for panel in panels { panel.close() } }'
+    - 'func run() async { do throws(Refused) { for case let page? in [page] { try await send(page) } } catch { log(error) } }'
