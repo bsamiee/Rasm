@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { Record } from 'effect';
 import { expect } from 'vitest';
 import { it } from '#/unpacked-extension';
@@ -5,7 +6,13 @@ import { it } from '#/unpacked-extension';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const OPTIONS = { tag: 'drawing-overlay', surface: 'div', mode: 'closed', css: '', zoom: 1.25 } as const;
+const SHARE = { ...OPTIONS, mode: 'open' } as const;
 const CSS = Record.map({ initial: 'dark', replacement: 'light' }, (scheme) => `@layer components { [popover] { color-scheme: ${scheme}; } }`);
+
+const pressCenter = async (page: Page) => {
+    const [x, y] = await page.evaluate(() => [innerWidth / 2, innerHeight / 2] as const);
+    await page.mouse.click(x, y);
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -25,14 +32,7 @@ it('updates the open surface when opened again', async ({ page }) => {
             const { ContentUi, Option } = globalThis.window.modules;
             const first = Option.getOrThrow(ContentUi.open({ ...options, css: initial }));
             const second = Option.getOrThrow(ContentUi.open({ ...options, css: replacement, zoom: 2, deferred: true }));
-            return {
-                hosts: document.querySelectorAll(options.tag).length,
-                sameSurface: second.surface === first.surface,
-                zoom: second.surface.style.getPropertyValue('--page-zoom'),
-                scheme: getComputedStyle(second.surface).colorScheme,
-                inert: second.surface.inert,
-                open: second.surface.matches(':popover-open'),
-            };
+            return { hosts: document.querySelectorAll(options.tag).length, sameSurface: second.surface === first.surface, zoom: second.surface.style.getPropertyValue('--page-zoom'), scheme: getComputedStyle(second.surface).colorScheme, inert: second.surface.inert, open: second.surface.matches(':popover-open') };
         },
         { options: OPTIONS, ...CSS },
     );
@@ -268,4 +268,86 @@ it('follows the zoom of its tab until it closes', async ({ page, website }) => {
     await website.locator('html[data-tab-zoom="1.25"]').waitFor({ state: 'attached' });
 
     await expect(website.evaluate(() => document.documentElement.dataset['surfaceZoom'])).resolves.toBe('1.5');
+});
+
+it.for([
+    { page: 'has a dialog open', html: '<dialog id="top">Terms</dialog>', order: ['top'] },
+    { page: 'has two dialogs open, the later one first in the document', html: '<dialog id="top">Terms</dialog><dialog id="first">Settings</dialog>', order: ['first', 'top'] },
+    { page: 'has a dialog open inside a shadow root', html: '<div><template shadowrootmode="closed"><dialog id="top">Terms</dialog></template></div>', order: ['top'] },
+])('takes a press over a page that $page', async ({ html, order }, { page }) => {
+    await page.evaluate(
+        ({ options, html: text, order: ids }) => {
+            const { drawShare, showDialogs } = globalThis.window.modules;
+            showDialogs(text, ids);
+            drawShare(options);
+        },
+        { options: SHARE, html, order },
+    );
+
+    await pressCenter(page);
+
+    await expect(page.title()).resolves.toBe('pressed');
+});
+
+it.for([
+    { change: 'opens', html: '<dialog id="top">Terms</dialog>', order: ['top'], steps: [] },
+    { change: 'opens inside a shadow root', html: '<div><template shadowrootmode="closed"><dialog id="top">Terms</dialog></template></div>', order: ['top'], steps: [] },
+    { change: 'opens and closes', html: '<dialog id="top">Terms</dialog>', order: ['top'], steps: ['close'] },
+    { change: 'opens and closes over another dialog', html: '<dialog id="top">Terms</dialog><dialog id="first">Settings</dialog>', order: ['first', 'top'], steps: ['close'] },
+    { change: 'opens and leaves the page', html: '<dialog id="top">Terms</dialog>', order: ['top'], steps: ['remove'] },
+] as const)('takes a press after a dialog $change under it', async ({ html, order, steps }, { page }) => {
+    await page.evaluate(
+        ({ options, html: text, order: ids }) => {
+            const { drawShare, showDialogs } = globalThis.window.modules;
+            drawShare(options);
+            showDialogs(text, ids);
+        },
+        { options: SHARE, html, order },
+    );
+    await page.evaluate((acts) => acts.forEach((act) => document.querySelector<HTMLDialogElement>('#top')?.[act]()), steps);
+
+    await pressCenter(page);
+
+    await expect(page.title()).resolves.toBe('pressed');
+});
+
+it('keeps a frame it holds loaded while a dialog opens, closes and leaves the page under it', async ({ page }) => {
+    await page.evaluate((options) => {
+        const { surface } = globalThis.window.modules.drawShare(options);
+        surface.append(Object.assign(document.createElement('iframe'), { srcdoc: '<title>Drawing</title><input>' }));
+    }, SHARE);
+    const field = page.frameLocator('iframe').getByRole('textbox');
+    await field.fill('kept');
+
+    await page.evaluate(() => globalThis.window.modules.showDialogs('<dialog id="top">Terms</dialog>', ['top']));
+
+    await expect(field.inputValue()).resolves.toBe('kept');
+
+    await page.evaluate(() => {
+        const dialog = document.querySelector('dialog');
+        dialog?.close();
+        dialog?.remove();
+    });
+
+    await expect(field.inputValue()).resolves.toBe('kept');
+    await expect(page.locator('iframe').isVisible()).resolves.toBe(true);
+});
+
+it('stays closed when the dialog it sits in leaves the page during its closing motion', async ({ page }) => {
+    const left = await page.evaluate(
+        async ({ options, css }) => {
+            const { drawShare, showDialogs } = globalThis.window.modules;
+            showDialogs('<dialog id="top">Terms</dialog>', ['top']);
+            const overlay = drawShare({ ...options, css });
+            const { promise, resolve } = Promise.withResolvers<void>();
+            overlay.signal.addEventListener('abort', () => resolve(), { once: true });
+            overlay.close();
+            document.querySelector('dialog')?.remove();
+            await promise;
+            return document.querySelector(options.tag);
+        },
+        { options: SHARE, css: '@layer motion { [popover] { transition: opacity 10s, display 10s allow-discrete, overlay 10s allow-discrete; &:not(:popover-open) { opacity: 0; } } }' },
+    );
+
+    expect(left).toBeNull();
 });

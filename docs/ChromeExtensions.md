@@ -18,6 +18,7 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - `ContentUi.open` draws content-script UI as a manual popover in a shadow root, closed to page scripts unless `mode` opens it
 - `ContentUi` returns page focus on close, gives a frame's keyboard back to the page, and leaves the page once its closing motion ends
 - `deferred` lays a surface out unseen and inert until `reveal`, so a frame inside it paints first
+- `ContentUi` sits inside the modal dialog on top of the page, which leaves everything outside it inert, and moves as dialogs open, close or leave
 - `ContentUi` sets `--page-zoom` and incognito `data-incognito` on its popover, which its base stylesheet reads for `zoom` and `color-scheme`
 - `forwardPageZoom` in the service worker sends each zoom change to that UI, which holds Chrome's own size under page zoom
 - `localize` sets `lang` and `dir` from the extension's UI language, fills `data-message` elements, and writes `data-message-<attribute>` attributes

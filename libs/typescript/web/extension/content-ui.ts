@@ -1,16 +1,23 @@
-import { MutableRef, Option, Predicate } from 'effect';
+import { MutableRef, Option, Predicate, UndefinedOr } from 'effect';
 import { localize } from '#/localize';
-
-// --- [VALUES] --------------------------------------------------------------------------
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isPageZoom = Predicate.compose(Predicate.hasProperty('pageZoom'), Predicate.Struct({ pageZoom: Predicate.isNumber }));
 
+const shadowOf = (element: Element | null): ShadowRoot | undefined => (element instanceof HTMLElement ? (browser.dom.openOrClosedShadowRoot(element) ?? undefined) : undefined);
+
 const activeElement = ({ activeElement: active }: DocumentOrShadowRoot): Element | null => {
-    const shadow = active instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(active) : null;
-    return shadow === null ? active : (activeElement(shadow) ?? active);
+    const shadow = shadowOf(active);
+    return shadow === undefined ? active : (activeElement(shadow) ?? active);
 };
+
+const modalDialog = (root: DocumentOrShadowRoot): HTMLDialogElement | undefined =>
+    root
+        .elementsFromPoint(0, 0)
+        .values()
+        .map((element) => (element instanceof HTMLDialogElement && element.matches(':modal') ? element : UndefinedOr.map(shadowOf(element), modalDialog)))
+        .find(Predicate.isNotUndefined);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,16 +26,19 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
     readonly signal: AbortSignal;
     readonly #host: HTMLElement;
     readonly #root: ShadowRoot;
+    readonly #observer: MutationObserver;
 
     private constructor(host: HTMLElement, root: ShadowRoot, surface: HTMLElementTagNameMap[K]) {
         const removed = new AbortController();
-        const observer = new MutationObserver(() => (host.isConnected ? undefined : removed.abort()));
-        [document, document.documentElement].forEach((parent) => observer.observe(parent, { childList: true }));
-        removed.signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+        const { signal } = removed;
         this.surface = surface;
-        this.signal = removed.signal;
+        this.signal = signal;
         this.#host = host;
         this.#root = root;
+        const follow = (): void => (host.parentElement instanceof HTMLDialogElement && !host.matches('[data-closing]') ? this.#place() : removed.abort());
+        this.#observer = new MutationObserver(() => (host.isConnected ? undefined : follow()));
+        ['toggle', 'focusin'].forEach((name) => document.addEventListener(name, () => (host.matches('[data-closing]') ? undefined : this.#place()), { capture: true, signal }));
+        signal.addEventListener('abort', () => this.#observer.disconnect(), { once: true });
     }
 
     static open<K extends keyof HTMLElementTagNameMap>({
@@ -48,8 +58,8 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
     }): Option.Option<ContentUi<K>> {
         return Option.map(
             Option.liftPredicate(document, (held) => held instanceof HTMLDocument),
-            ({ documentElement }) => {
-                const host = documentElement.querySelector<HTMLElement>(`:scope > ${tag}`) ?? document.createElement(tag);
+            () => {
+                const host = document.querySelector<HTMLElement>(tag) ?? modalDialog(document)?.querySelector<HTMLElement>(tag) ?? document.createElement(tag);
                 const root = browser.dom.openOrClosedShadowRoot(host) ?? host.attachShadow({ mode });
                 const held = root.querySelector(name);
                 const ui = held === null ? new ContentUi(host, root, document.createElement(name)).#connect() : new ContentUi(host, root, held);
@@ -57,7 +67,7 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
                 ui.style(css);
                 surface.style.setProperty('--page-zoom', `${zoom}`);
                 surface.inert = deferred && (surface.inert || !surface.matches(':popover-open'));
-                surface.togglePopover(true);
+                ui.#place();
                 return ui;
             },
         );
@@ -104,9 +114,27 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
         surface.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
         localize(surface);
         this.#root.append(surface);
-        document.documentElement.append(host);
         return this;
     }
+
+    #place(): void {
+        const { documentElement } = document;
+        const host = this.#host;
+        const surface: HTMLElement = this.surface;
+        const { isConnected, parentElement } = host;
+        const parent = modalDialog(document) ?? [...document.querySelectorAll<HTMLDialogElement>('dialog:modal')].at(-1) ?? documentElement;
+        const isMoving = !isConnected || parentElement !== parent;
+        (isMoving && isConnected ? parent : undefined)?.moveBefore(host, null);
+        (isConnected ? undefined : parent)?.append(host);
+        (isMoving && parent !== documentElement ? surface : undefined)?.hidePopover();
+        surface.togglePopover(true);
+        [document, documentElement, host.getRootNode()].forEach((node) => this.#observer.observe(node, { childList: true, subtree: parent !== documentElement }));
+        parent.addEventListener('beforetoggle', this.#leave, { signal: this.signal });
+    }
+
+    readonly #leave = ({ target, newState }: ToggleEvent): void => {
+        (newState === 'closed' && target === this.#host.parentElement ? document.documentElement : undefined)?.moveBefore(this.#host, null);
+    };
 
     #returnFocus(): void {
         const host = this.#host;
@@ -129,6 +157,7 @@ class ContentUi<K extends keyof HTMLElementTagNameMap> implements Disposable {
         surface.addEventListener(
             'beforetoggle',
             ({ newState }) => {
+                host.toggleAttribute('data-closing', newState === 'closed');
                 const { element } = MutableRef.get(prior);
                 const returning = newState === 'closed' && document.activeElement === host;
                 (returning && activeElement(document) instanceof HTMLIFrameElement ? globalThis : undefined)?.focus();

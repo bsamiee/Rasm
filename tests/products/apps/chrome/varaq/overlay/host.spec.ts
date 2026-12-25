@@ -36,6 +36,18 @@ it('returns focus to the field focused before the panel when Escape closes it', 
     await expect(page.getByRole('textbox', { name: 'Input' })).toBeFocused();
 });
 
+it('switches to a pressed tab over a page that has a modal dialog open', async ({ page, switcher }) => {
+    await switcher.site('https://alpha.test/', 'Alpha');
+    await switcher.site('https://beta.test/', 'Beta');
+    await switcher.open({ body: '<dialog>Terms</dialog>' });
+    await page.evaluate(() => document.querySelector('dialog')?.showModal());
+    const panel = await switcher.press();
+
+    await panel.locator('.card', { hasText: 'Alpha' }).click();
+
+    await expect.poll(() => switcher.activeUrl()).toBe('https://alpha.test/');
+});
+
 it('shifts no page content as the panel opens, steps, and closes', async ({ page, switcher }) => {
     await switcher.site('https://peer.test/', 'Peer');
     await switcher.open();
