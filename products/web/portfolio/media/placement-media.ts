@@ -76,6 +76,7 @@ const PlacementMedia = Object.assign(
                                             src: Asset.href(asset),
                                             width: `${asset.width}`,
                                         })
+                                        .style({ backgroundImage: asset.placeholder && `url("${asset.placeholder.dataUrl()}")`, backgroundSize: 'cover' })
                                         .on('error', PlacementMediaMessage.FailedLoad())
                                         .onMount(PauseInactive({ active })),
                           image: (image) => Picture(h, { key: image.asset.id, props: { ...pictured(image.asset), ...(shown.whole && { sources: [] }), ...readFocalPoint(image), alt, sizes: '100vw', priority: priority ? 'critical' : load } }),

@@ -7,8 +7,8 @@ import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { builtApp } from '@rasm/testing/built-app';
 import { appTest } from '@rasm/testing/playwright/app-test';
 import { startApp } from '@rasm/testing/web/start-app';
-import { App } from '@rasm/web-hosting/app';
 import { startBucket } from '@rasm/testing/web/start-bucket';
+import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Effect, FileSystem, Layer, Schema } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
@@ -47,9 +47,7 @@ const serve = Effect.gen(function* () {
     const state = yield* fs.makeTempDirectoryScoped({ prefix: 'portfolio-' });
     const [{ env }, identityEnv] = yield* Effect.all([startBucket({ name: 'portfolio', state }), Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [identities.owner[FORWARDED.email]])]);
     const database = join(state, 'portfolio.sqlite');
-    const { client, ...app } = yield* startApp({
-        outDir: builtApp(import.meta.resolve('@rasm/portfolio/package.json')).outDir,
-        bundle: App.bundle, env: { LOG_LEVEL: 'warning', DB: database, BUCKET: 'portfolio', ...env, ...identityEnv } });
+    const { client, ...app } = yield* startApp({ outDir: builtApp(import.meta.resolve('@rasm/portfolio/package.json')).outDir, bundle: App.bundle, env: { LOG_LEVEL: 'warning', DB: database, BUCKET: 'portfolio', ...env, ...identityEnv } });
     yield* publish(client, content);
     const rows = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));
     const published = join(state, 'published.sqlite');

@@ -51,7 +51,7 @@ const start = Effect.fnUntraced(function* (state: string) {
             const signed = yield* send('POST', `/api/assets/${id}/uploads/${attempt}/signatures`, { body: PresignedUrl.Upload.cases.PutObject.make({ key }) });
             return yield* signed.status === 200 ? Effect.flatMap(decodeSigned(signed.body), ({ url, headers }) => Effect.map(web.put(url, { headers, body: HttpBody.uint8Array(PIXEL, 'image/png') }), Struct.get('status'))) : Effect.succeed(signed.status);
         }),
-        store: Effect.fnUntraced(function* (file: { readonly mime: string }) {
+        store: Effect.fnUntraced(function* (file: { readonly mime: string; readonly placeholder?: unknown }) {
             const id = SecureRandom.uuidV7Unsafe();
             const { attempt, objects } = yield* begin({ id, ...file });
             yield* Effect.forEach(objects, ({ key }) => arrive(key, file.mime));
@@ -68,11 +68,13 @@ const decodeBody = Schema.decodeEffect(Schema.Union([Schema.fromJsonString(Schem
 const decodeAttempt = Schema.decodeUnknownEffect(Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String })) }));
 const decodeSigned = Schema.decodeUnknownEffect(PresignedUrl);
 const decodeText = Schema.decodeUnknownEffect(Schema.String);
+const decodeLibrary = Schema.decodeUnknownEffect(Schema.Struct({ assets: Schema.Record(Schema.String, Schema.Struct({ placeholder: Schema.optionalKey(Schema.Struct({ hash: Schema.String })) })) }));
 
 // --- [LIBRARY]
 
 const PIXEL = Uint8Array.fromBase64('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
 const files = { section: { kind: 'image', name: 'section.png', mime: 'image/png', size: PIXEL.length, width: 1600, height: 1000, renditions: [{ width: 320, size: PIXEL.length, mime: 'image/png' }] }, room: { kind: 'image', name: 'room.png', mime: 'image/png', size: PIXEL.length, width: 1200, height: 1800 } } as const;
+const placeholder = { hash: '1QcSHQRnh493V4dIh4eXh1h4kJUI' } as const;
 const drawings = {
     kind: 'pdf',
     name: 'set.pdf',
@@ -275,6 +277,20 @@ it.layer(Site.layer, { excludeTestServices: true, timeout: '1 minute' })('answer
     );
 
     methods.effect(
+        'takes up an upload whose first try said less of its file, and keeps what the second adds',
+        Effect.fnUntraced(function* () {
+            const { arrive, begin, complete, send } = yield* Site;
+            const id = SecureRandom.uuidV7Unsafe();
+            yield* begin({ id, ...files.room });
+            const { attempt } = yield* begin({ id, ...files.room, placeholder });
+            yield* arrive(attempt, 'image/png');
+            assert.strictEqual((yield* complete(id, attempt)).status, 204);
+            const { assets } = yield* Effect.flatMap(send('GET', '/api/draft'), ({ body }) => decodeLibrary(body));
+            assert.deepStrictEqual(assets[id]?.placeholder, placeholder);
+        }),
+    );
+
+    methods.effect(
         'signs no key an upload did not name',
         Effect.fnUntraced(function* () {
             const { begin, send } = yield* Site;
@@ -320,10 +336,10 @@ it.layer(Site.layer, { excludeTestServices: true, timeout: '1 minute' })('answer
     );
 
     methods.effect(
-        'shows a visitor what is published, its covers as pictures among it, and keeps an untitled entry a draft',
+        'shows a visitor what is published, its covers as pictures in their colors among it, and keeps an untitled entry a draft',
         Effect.fnUntraced(function* () {
             const { send, store } = yield* Site;
-            const assetId = yield* store(files.section);
+            const assetId = yield* store({ ...files.section, placeholder });
             const { etag = '"0"' } = yield* send('GET', '/api/draft');
             const cover = { kind: 'image', assetId, role: 'drawing' };
             const entries = [
@@ -339,6 +355,7 @@ it.layer(Site.layer, { excludeTestServices: true, timeout: '1 minute' })('answer
                 { titles: texts(/<title[^>]*>(?<text>[^<]*)<\/title>/gv), descriptions: texts(/<meta(?=[^>]* name="description")[^>]* content="(?<text>[^"]*)"/gv), entries: texts(/<h3[^>]*>(?<text>[^<]*)<\/h3>/gv), pictures: texts(/<img[^>]* src="(?<text>[^"]*)"/gv) },
                 { titles: ['Studio Rasm · Architecture'], descriptions: ['Housing and civic buildings'], entries: ['Harbour Library', 'Tide Archive'], pictures: [`/api/assets/${assetId}`] },
             );
+            assert.match(html, /<img[^>]* style="[^"]*--media-placeholder:\s*url\(/v);
         }),
     );
 });

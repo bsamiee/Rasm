@@ -276,6 +276,8 @@ portfolio('uploads a photograph dropped for an entry and shows it to visitors on
     await joints.scrollIntoViewIfNeeded();
     const shown = joints.getByRole('img', { name: 'joint.png' });
     await expect.poll(() => shown.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+    const served = await page.request.get('/').then((response) => response.text());
+    expect(served).toMatch(/"name":"joint\.png"[^<]*"placeholder":\{"hash":"/v);
 });
 
 portfolio('uploads photographs chosen from the device through one worker, each beside a smaller copy and without the place it was taken at', async ({ owner, request, app: { headers } }) => {
@@ -298,7 +300,12 @@ portfolio('uploads photographs chosen from the device through one worker, each b
     const stored = await request.get(`/api/assets/${id}`, { headers: headers.owner });
     const body = await stored.body();
     const tags = (file: Uint8Array<ArrayBuffer>) => parseMetadata(new File([file], 'site.jpg'), { args: ['-S', '-n', '-GPSLatitude', '-Copyright'] }).then(({ data }) => data);
-    expect({ chosen: await tags(new Uint8Array(tagged.data ?? new ArrayBuffer())), stored: await tags(new Uint8Array(body)), smaller: renditions.every(({ width }) => width < 1200), workers: owner.workers().filter((worker) => worker.url().includes('runner.worker')).length }).toStrictEqual({ chosen: 'GPSLatitude: 30\nCopyright: Studio\n', stored: 'Copyright: Studio\n', smaller: true, workers: 1 });
+    expect({ chosen: await tags(new Uint8Array(tagged.data ?? new ArrayBuffer())), stored: await tags(new Uint8Array(body)), smaller: renditions.every(({ width }) => width < 1200), workers: owner.workers().filter((worker) => worker.url().includes('runner.worker')).length }).toStrictEqual({
+        chosen: 'GPSLatitude: 30\nCopyright: Studio\n',
+        stored: 'Copyright: Studio\n',
+        smaller: true,
+        workers: 1,
+    });
 });
 
 portfolio('sends a failed upload again as the same file, and leaves nothing of the first try to discard', async ({ owner, problems, request, app: { headers } }) => {

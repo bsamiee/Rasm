@@ -51,6 +51,7 @@ const modify = <A, E, R>(id: typeof Asset.Id.Type, decide: (body: Body) => Effec
 
 // --- [UPLOADS]
 
+const withoutPreview = (file: Readonly<Record<string, unknown>>) => Struct.omit(file, ['dynamicRange', 'placeholder']);
 const filesOf = ({ renditions = [], size, mime }: { readonly size: ByteSize.ByteSize; readonly mime: string; readonly renditions?: readonly { readonly width: number; readonly size: ByteSize.ByteSize; readonly mime: string }[] }) => [...renditions, { width: undefined, size, mime }];
 const verify = Effect.fnUntraced(function* (body: Body, objects: Body['uploads'][number]['objects']) {
     const storage = yield* ObjectStorage;
@@ -108,7 +109,9 @@ const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
                 yield* assets.ensure([{ id, body: { ...file, uploads: [] } }]);
                 return yield* modify(id, (body) => {
                     const { uploads, objectKey, removing = false, ...stored } = body;
-                    return removing || !Equal.equals(stored, file) ? HttpApiError.Conflict.make() : Effect.succeed([{ attempt, objects: objectKey === undefined ? objects : [] }, Option.some(objectKey === undefined ? { ...body, uploads: [...uploads, { id: attempt, discard: false, objects }] } : body)]);
+                    return removing || !Equal.equals(withoutPreview(stored), withoutPreview(file))
+                        ? HttpApiError.Conflict.make()
+                        : Effect.succeed([{ attempt, objects: objectKey === undefined ? objects : [] }, Option.some(objectKey === undefined ? { ...body, ...file, uploads: [...uploads, { id: attempt, discard: false, objects }] } : body)]);
                 });
             },
             Effect.catchTag('NoSuchElementError', () => HttpApiError.Conflict.make()),

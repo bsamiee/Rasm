@@ -1,4 +1,5 @@
-import { Array, ByteSize, Context, type Record, Schema } from 'effect';
+import { MediaAsset } from '@rasm/web-media/asset';
+import { Array, ByteSize, Context, type Record, Schema, Struct } from 'effect';
 import { Labels } from '#/model/labels';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -23,10 +24,11 @@ class ImageAsset extends Schema.Opaque<ImageAsset>()(
         kind: Schema.tag('image'),
         mime: Schema.Literals(['image/jpeg', 'image/png', 'image/webp', 'image/avif']),
         ...dimensions,
+        ...Struct.pick(MediaAsset.cases.image.fields, ['dynamicRange', 'placeholder']),
         renditions: Rendition.pipe(Schema.NonEmptyArray, Schema.check(Schema.makeFilter((items) => new Set(items.map(({ width }) => width)).size === items.length, { expected: 'unique rendition widths' })), Schema.optionalKey),
     }),
 ) {}
-class VideoAsset extends Schema.Opaque<VideoAsset>()(Schema.Struct({ ...file, kind: Schema.tag('video'), mime: Schema.Literals(['video/mp4', 'video/webm']), ...dimensions })) {}
+class VideoAsset extends Schema.Opaque<VideoAsset>()(Schema.Struct({ ...file, kind: Schema.tag('video'), mime: Schema.Literals(['video/mp4', 'video/webm']), ...dimensions, ...Struct.pick(MediaAsset.cases.video.fields, ['placeholder']) })) {}
 class PdfAsset extends Schema.Opaque<PdfAsset>()(Schema.Struct({ ...file, kind: Schema.tag('pdf'), mime: Schema.Literals(['application/pdf']), pages: Schema.NonEmptyArray(Schema.Struct(page)) })) {}
 const kinds = Schema.Union([ImageAsset, VideoAsset, PdfAsset]).pipe(Schema.toTaggedUnion('kind'));
 

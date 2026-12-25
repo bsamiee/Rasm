@@ -60,7 +60,11 @@ const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model:
         });
         return h.div
             .class(expanded ? 'pdf-sheet' : 'pdf-sheet-preview')
-            .children(SheetState.match(model.state, { Loading: () => undefined, Ready: () => undefined, Failed: ({ reason }) => MediaStatus.failure(h, { asset, message: failureText(reason), onRetry: Predicate.isTagged(reason, 'Unavailable') ? PdfSheetMessage.ClickedRetry() : undefined }) }), reader, SheetState.guards.Loading(model.state) ? MediaStatus.loading(h) : undefined);
+            .children(
+                SheetState.match(model.state, { Loading: () => undefined, Ready: () => undefined, Failed: ({ reason }) => MediaStatus.failure(h, { asset, message: failureText(reason), onRetry: Predicate.isTagged(reason, 'Unavailable') ? PdfSheetMessage.ClickedRetry() : undefined }) }),
+                reader,
+                SheetState.guards.Loading(model.state) ? MediaStatus.loading(h) : undefined,
+            );
     },
 });
 
