@@ -26,7 +26,7 @@ const SEVERITY = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const stated = { message: Schema.String, recoverySuggestion: Schema.optionalKey(Schema.String), cause: Schema.optionalKey(Schema.suspend((): Schema.Codec<AutomationError | SearchError, unknown> => AutomationError.Thrown)) };
+const failureFields = { message: Schema.String, recoverySuggestion: Schema.optionalKey(Schema.String), cause: Schema.optionalKey(Schema.suspend((): Schema.Codec<AutomationError | SearchError, unknown> => AutomationError.Thrown)) };
 
 class AutomationError extends Schema.TaggedError<AutomationError, { readonly brand: unique symbol }>()('AutomationError', {
     domain: Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed('AutomationError'))),
@@ -56,14 +56,14 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
 
     static readonly toResult = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.mapError(AutomationError.classify), Effect.result);
 
-    static readonly refuses =
+    static readonly hasReason =
         (...tags: readonly AutomationError['reason']['_tag'][]) =>
         (failure: unknown): failure is AutomationError =>
             Schema.is(AutomationError)(failure) && tags.includes(failure.reason._tag);
 
     // --- [CODECS]
 
-    static readonly Json: Schema.Codec<AutomationError, unknown> = Schema.Union([Schema.Struct({ _tag: Schema.String, reason: Schema.String, values: Schema.Array(Schema.String), ...stated }), Schema.Struct({ name: Schema.String, ...stated })]).pipe(
+    static readonly Json: Schema.Codec<AutomationError, unknown> = Schema.Union([Schema.Struct({ _tag: Schema.String, reason: Schema.String, values: Schema.Array(Schema.String), ...failureFields }), Schema.Struct({ name: Schema.String, ...failureFields })]).pipe(
         Schema.decodeTo(
             Schema.toType(AutomationError),
             SchemaTransformation.transform({

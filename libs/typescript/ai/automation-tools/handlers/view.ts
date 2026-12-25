@@ -4,13 +4,12 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { ServerHandle } from '@rasm/mcp/server';
-import { Array, Effect, HashMap, Match, Number, Option, Predicate, Record, Result, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Effect, HashMap, Match, Number, Option, Predicate, Result, Struct, UndefinedOr } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
+import type { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
-import type { ApplicationInterface } from '#/handle/application-interface';
-import { InterfaceIndex } from '#/handle/interface-index';
-import { ShownImages } from '#/handle/shown-images';
 import { Integration } from '#/integration';
+import { ShownImages } from '#/shown-images';
 import { Target } from '#/target';
 import type { Tools } from '#/tools';
 
@@ -18,7 +17,7 @@ import type { Tools } from '#/tools';
 
 const { source: Source } = Capture.fields;
 const windowSource = (number: number): Capture['source'] => Source.cases.windows.make({ numbers: [number] });
-const isAimed = Predicate.or(Predicate.isNumber, Predicate.isString);
+const isElementTarget = Predicate.or(Predicate.isNumber, Predicate.isString);
 const addImage = (data: Uint8Array) => ToolCall.use(({ add }) => add(McpSchema.ImageContent.make({ data, mimeType: 'image/png' })));
 
 const windowsUnder = Effect.fnUntraced(function* ({ row, live: { state } }: ApplicationInterface, pick: (state: Instance['state']) => readonly number[]) {
@@ -30,17 +29,17 @@ const windowsUnder = Effect.fnUntraced(function* ({ row, live: { state } }: Appl
     return Source.cases.windows.make({ numbers });
 });
 
-const nodeSource = Effect.fnUntraced(function* (target: ApplicationInterface, at: number | string, node: Result.Result.Success<Effect.Success<ReturnType<ApplicationInterface['aim']>>>) {
+const nodeSource = Effect.fnUntraced(function* (target: ApplicationInterface, at: number | string, node: Result.Result.Success<Effect.Success<ReturnType<ApplicationInterface['resolveOrRef']>>>) {
     const { state } = target.live;
     const refusal = AutomationError.of(
         { _tag: 'notOpen' },
-        Option.getOrElse(Option.firstSomeOf([node.token, node.path]), () => `${at}`),
+        Option.getOrElse(Option.firstSomeOf([node.uniquePath, node.path]), () => `${at}`),
     );
     const { element, containers } = yield* node.live ? Effect.succeed(node) : refusal;
     const container = Array.lastNonEmpty(containers);
     const frame = element._tag === 'option' ? undefined : element.frame;
-    const isStatusItem = InterfaceIndex.Kinds.statusItem(container.kind);
-    const isLinked = Option.exists(yield* target.last(), ({ routes }) => HashMap.has(routes, element.ref));
+    const isStatusItem = container.kind === 'statusItem';
+    const isLinked = Option.exists(yield* target.last(), ({ sourcePaths }) => HashMap.has(sourcePaths, element.ref));
     const isOutOfView = element._tag === 'control' && frame === undefined && container.frame !== undefined;
     const source = Option.map(
         Array.findFirst(Instance.windows(state), (each) => each.container === element.ref),
@@ -51,11 +50,11 @@ const nodeSource = Effect.fnUntraced(function* (target: ApplicationInterface, at
         Option.orElse(() => Option.map(Option.firstSomeOf([Option.fromUndefinedOr(container.window), Option.map(Instance.frontWindow(state), Struct.get('number'))]), windowSource)),
     );
     const opened = element._tag === 'control' && element.opens !== undefined && !isStatusItem ? target.read({ _tag: 'menu', ref: element.ref }).pipe(Effect.map(({ tree }) => Array.take(tree.elements, 1))) : Effect.succeed([]);
-    return { source: yield* isOutOfView ? refusal : Effect.fromOption(source, () => refusal), opened: Effect.map(opened, (menus) => [...containers.filter(({ kind }) => InterfaceIndex.Kinds.menu(kind)), ...menus]) };
+    return { source: yield* isOutOfView ? refusal : Effect.fromOption(source, () => refusal), opened: Effect.map(opened, (menus) => [...containers.filter(({ kind }) => kind === 'menu'), ...menus]) };
 });
 
 const view = Effect.fnUntraced(function* ({ of = 'front', id, in: within, space, annotations = false, text = false, duration, frames, into }: Tool.Parameters<ReturnType<typeof Tools.view>>) {
-    const [server, longestSide, target] = yield* Effect.all([AutomationClient, ShownImages.LongestSide, Effect.cached(Target.current)]);
+    const [client, longestSide, target] = yield* Effect.all([AutomationClient, ShownImages.LongestSide, Effect.cached(Target.current)]);
     const labels = yield* annotations && of !== 'document' && of !== 'object'
         ? target.pipe(
               Effect.flatMap((held) => held.read()),
@@ -65,8 +64,8 @@ const view = Effect.fnUntraced(function* ({ of = 'front', id, in: within, space,
     const capture = Effect.fnUntraced(function* (snapshot: Instance, source: Capture['source'], index: number = 0) {
         const { instance } = snapshot;
         const mode: Capture['mode'] = duration === undefined ? { _tag: 'still', annotations: labels, text } : { _tag: 'recording', keyFrameLimit: frames, duration, ...UndefinedOr.map(into, (movie) => ({ movie: ShownImages.movie(movie, index) })) };
-        const { frames: taken, ...outcome } = yield* server.capture({ instance, source, longestSide: Option.some(longestSide), mode });
-        const { state } = Option.getOrElse(Record.get(Instance.byInstance(yield* SubscriptionRef.get(server.running)), instance), () => snapshot);
+        const { frames: taken, ...outcome } = yield* client.capture({ instance, source, longestSide: Option.some(longestSide), mode });
+        const { state } = Option.getOrElse((yield* client.instances.get).get(instance), () => snapshot);
         const images = yield* ShownImages.show(source, Array.getSuccesses(taken), { instance, state, before: snapshot.state });
         return { instance, frames: taken.map(Result.map((frame) => images.get(frame) ?? Struct.omit(frame, ['png']))), ...outcome, ...(mode._tag === 'recording' && Struct.pick(mode, ['movie'])) };
     });
@@ -76,28 +75,28 @@ const view = Effect.fnUntraced(function* ({ of = 'front', id, in: within, space,
 
     const screen = Effect.gen(function* () {
         yield* duration === undefined && !text ? Effect.void : McpSchema.InvalidParams.make({ message: 'of:"all" without a target takes no duration or text' });
-        const { frames: taken } = yield* server.screen({ longestSide: Option.some(longestSide) });
+        const { frames: taken } = yield* client.screen({ longestSide: Option.some(longestSide) });
         yield* Effect.forEach(Array.getSuccesses(taken), ({ png }) => addImage(png), { discard: true });
         return [{ frames: taken.map(Result.map(Struct.omit(['png']))) }];
     });
     const everything = Effect.gen(function* () {
-        const { held } = yield* ServerHandle.use((handle) => handle.get(Target));
-        return yield* Option.isSome(held) ? captureTarget((each) => windowsUnder(each, (state) => Instance.windows(state).flatMap(({ presented, number }) => (presented ? [number] : [])))) : screen;
+        const held = yield* ServerHandle.use((handle) => handle.get(Target));
+        return yield* Option.isSome(held.target) ? captureTarget((each) => windowsUnder(each, (state) => Instance.windows(state).flatMap(({ presented, number }) => (presented ? [number] : [])))) : screen;
     });
     const document = Effect.gen(function* () {
         const named = yield* Effect.fromNullishOr(id);
-        const showing = (yield* SubscriptionRef.get(server.running)).flatMap((each) => {
+        const showing = (yield* client.instances.get).rows.flatMap((each) => {
             const numbers = Instance.windows(each.state).flatMap((window) => (window.document === named ? [window.number] : []));
             return Array.isReadonlyArrayNonEmpty(numbers) ? [{ each, source: Source.cases.windows.make({ numbers }) }] : [];
         });
         const open = yield* Effect.fromOption(Option.liftPredicate(showing, Array.isReadonlyArrayNonEmpty), () => AutomationError.of({ _tag: 'notOpen' }, named));
-        yield* Target.hold(open.map(({ each: { instance } }) => Target.Hold.cases.using.make({ instance })));
+        yield* Target.lease(open.map(({ each: { instance } }) => Target.InstanceLease.cases.using.make({ instance })));
         return yield* Effect.forEach(open, ({ each, source }, index) => capture(each, source, index), { concurrency: 'unbounded' });
     });
     const object = Effect.gen(function* () {
         const [{ row }, { render }, named] = yield* Effect.all([target, Integration, Effect.fromNullishOr(id)]);
         const { image, title } = yield* render?.(row, named) ?? AutomationToolsError.of({ _tag: 'Unsupported', capability: 'renderer' }, `${row.name} object ${named}`);
-        const { png, ...size } = yield* server.scale({ image, longestSide });
+        const { png, ...size } = yield* client.scale({ image, longestSide });
         yield* addImage(png);
         return { title, ...size };
     });
@@ -106,14 +105,14 @@ const view = Effect.fnUntraced(function* ({ of = 'front', id, in: within, space,
         const window = Array.findFirst(Instance.windows(held.live.state), ({ number }) => number === at);
         const { source, opened } = yield* Option.match(window, {
             onSome: ({ number }) => Effect.succeed({ source: windowSource(number), opened: Effect.succeed([]) }),
-            onNone: () => Effect.flatMap(held.aim(at), Result.match({ onFailure: (ref) => Effect.succeed({ source: Source.cases.element.make({ ref }), opened: Effect.succeed([]) }), onSuccess: (node) => nodeSource(held, at, node) })),
+            onNone: () => Effect.flatMap(held.resolveOrRef(at), Result.match({ onFailure: (ref) => Effect.succeed({ source: Source.cases.element.make({ ref }), opened: Effect.succeed([]) }), onSuccess: (node) => nodeSource(held, at, node) })),
         });
         return { captures: [yield* capture(held.live, source)], elements: yield* opened };
     });
     const rectangle = Effect.fnUntraced(function* ([x, y, wide, high]: readonly [x: number, y: number, width: number, height: number]) {
         const held = yield* target;
-        const place = yield* held.place({ state: held.live.state, within, space });
-        const [origin, corner] = yield* Effect.fromResult(Result.all([place([x, y]), place([x + wide, y + high], Number.isLessThanOrEqualTo)]));
+        const toScreenPoint = yield* held.screenPointOf({ state: held.live.state, within, space });
+        const [origin, corner] = yield* Effect.fromResult(Result.all([toScreenPoint([x, y]), toScreenPoint([x + wide, y + high], Number.isLessThanOrEqualTo)]));
         return yield* capture(held.live, Source.cases.region.make({ frame: [origin.at, [corner.at[0] - origin.at[0], corner.at[1] - origin.at[1]]], ...origin.window.pipe(Option.bindTo('window'), Option.getOrUndefined) }));
     });
 
@@ -127,7 +126,7 @@ const view = Effect.fnUntraced(function* ({ of = 'front', id, in: within, space,
         Match.when('all', () => Effect.map(everything, (captures) => ({ captures }))),
         Match.when('document', () => Effect.map(document, (captures) => ({ captures }))),
         Match.when('object', () => Effect.map(object, (drawn) => ({ captures: [], object: drawn }))),
-        Match.when(isAimed, element),
+        Match.when(isElementTarget, element),
         Match.orElse((area: readonly [number, number, number, number]) => Effect.map(rectangle(area), (shown) => ({ captures: [shown] }))),
     );
     return { ...captured, ...(yield* Target.condition(Array.flatMapNullishOr(captured.captures, ({ instance }) => instance))) };

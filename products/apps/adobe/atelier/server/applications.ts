@@ -46,7 +46,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
                     Option.map((state) => state.get(Target)),
                     Effect.transposeOption,
                 );
-                const selected = Option.flatMap(targeted, Struct.get('held'));
+                const selected = Option.flatMap(targeted, Struct.get('target'));
                 const target = selected.pipe(
                     Option.flatMap(({ bundle }) => Record.get(known, bundle)),
                     Option.flatMap((row) => Array.findFirst(peers, UxpPeer.runsIn(row))),

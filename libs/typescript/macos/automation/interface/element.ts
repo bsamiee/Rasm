@@ -8,7 +8,7 @@ import { omitDefault } from '#/omit-default';
 
 const Point = Schema.Tuple([Schema.Finite, Schema.Finite]);
 const Frame = Schema.Tuple([Point, Point]);
-const Value = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame]);
+const Scalar = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame]);
 const scalars = [
     Schema.TaggedStruct('bool', { value: Schema.Boolean }),
     Schema.TaggedStruct('integer', { value: Schema.Finite }),
@@ -115,7 +115,7 @@ interface Branch<Tag extends string> {
 type InterfaceElement = (Schema.Struct.Type<typeof container> & Branch<'container'>) | (Schema.Struct.Type<typeof control> & Branch<'control'>) | (Schema.Struct.Type<typeof option> & Branch<'option'>);
 
 const children = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<InterfaceElement, Schema.Json> => InterfaceElement)), []);
-const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), { AttributeValue, Description: Schema.Struct(description), Frame, Locator, Point, Ref, TextRange, Value, WindowNumber });
+const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), { AttributeValue, Description: Schema.Struct(description), Frame, Locator, Point, Ref, Scalar, TextRange, WindowNumber });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

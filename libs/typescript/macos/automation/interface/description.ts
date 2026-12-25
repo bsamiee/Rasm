@@ -33,8 +33,8 @@ const Control = InterfaceElement.cases.control.mapFields((fields) => ({
 const Container = InterfaceElement.cases.container.mapFields((fields) => ({ ...Struct.pick(fields, ['kind', 'title']), locator: LocatorPath, parent: Schema.optionalKey(LocatorPath), controls: Schema.Array(Control) }));
 const Pointer = InterfaceTree.Pointer.mapFields(Struct.omit(['cursor', 'draggingFrame']));
 const Operation = Schema.TaggedUnion({
-    pointer: { locator: LocatorPath, input: Action.Gesture.check(Schema.makeFilter(({ button = 'left', by, edge, count = 1 }) => button === 'left' && by === undefined && edge === undefined && count === 1, { expected: 'left press or drag' })) },
-    press: { locator: LocatorPath, to: Schema.optionalKey(InterfaceElement.Value) },
+    pointer: { locator: LocatorPath, input: Action.PointerInput.check(Schema.makeFilter(({ button = 'left', by, edge, count = 1 }) => button === 'left' && by === undefined && edge === undefined && count === 1, { expected: 'left press or drag' })) },
+    press: { locator: LocatorPath, to: Schema.optionalKey(InterfaceElement.Scalar) },
 });
 class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     Schema.Struct({ containers: Schema.Array(Container), pointer: Schema.optionalKey(Pointer) }).check(
@@ -82,7 +82,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         readonly pointer?: Effect.Effect<Omit<typeof Pointer.Type, 'tool' | 'shortcut' | 'help'>, E, R>;
         readonly canvas?: {
             readonly view: Effect.Effect<Option.Option<{ readonly frame: typeof InterfaceElement.Frame.Type; readonly transform: readonly [a: number, b: number, c: number, d: number, tx: number, ty: number] }>, E, R>;
-            readonly apply: (input: typeof Action.Gesture.Type) => Effect.Effect<Omit<typeof Action.Route.cases.source.Type, '_tag'>, E | SearchError, R>;
+            readonly apply: (input: typeof Action.PointerInput.Type) => Effect.Effect<Omit<typeof Action.Route.cases.source.Type, '_tag'>, E | SearchError, R>;
         };
     }) => {
         const state = Effect.zipWith(current, pointer, (tool, held) => ({ tool, pointer: { ...held, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies typeof Pointer.Type }), { concurrent: true });
@@ -118,7 +118,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                         frame: [[left, top]],
                         transform: [a, b, c, d, tx, ty],
                     } = yield* Effect.fromOption(yield* active.view, () => new Cause.NoSuchElementError('no active document'));
-                    const place = ([x, y, ...rest]: (typeof Action.Gesture.Type)['pointer']): (typeof Action.Gesture.Type)['pointer'] => [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty, ...rest];
+                    const place = ([x, y, ...rest]: (typeof Action.PointerInput.Type)['pointer']): (typeof Action.PointerInput.Type)['pointer'] => [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty, ...rest];
                     return Action.Route.cases.source.make(yield* active.apply({ ...input, pointer: place(input.pointer), ...UndefinedOr.map(input.path, (path) => ({ path: Array.map(path, place) })) }));
                 }),
                 press: Effect.fnUntraced(function* ({ locator, to }: typeof Operation.cases.press.Type): Effect.fn.Return<void, E | SearchError | Cause.IllegalArgumentError, R> {
@@ -259,7 +259,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                     Function.identity,
                 ),
             );
-        return { model: { ...tree, elements: graft([...tree.elements, ...(sites.get(undefined) ?? []).map(place())]), ...UndefinedOr.map(overlay.combine(tree.pointer, pointer), (merged) => ({ pointer: merged })) } satisfies InterfaceTree, routes: HashMap.fromIterable(Array.zip(refs, paths)) };
+        return { model: { ...tree, elements: graft([...tree.elements, ...(sites.get(undefined) ?? []).map(place())]), ...UndefinedOr.map(overlay.combine(tree.pointer, pointer), (merged) => ({ pointer: merged })) } satisfies InterfaceTree, sourcePaths: HashMap.fromIterable(Array.zip(refs, paths)) };
     });
 }
 

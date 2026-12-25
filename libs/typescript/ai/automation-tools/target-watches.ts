@@ -1,9 +1,10 @@
-import { Instance } from '@rasm/macos-automation/application/instance';
+import type { Instance } from '@rasm/macos-automation/application/instance';
+import { Instances } from '@rasm/macos-automation/application/instances';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Server } from '@rasm/mcp/server';
-import { Context, Effect, Equal, Equivalence, FiberMap, Function, HashMap, HashSet, Option, PubSub, Record, Result, Stream, SubscriptionRef } from 'effect';
+import { Context, Effect, Equal, Equivalence, FiberMap, Function, HashMap, HashSet, Option, PubSub, Result, Stream, SubscriptionRef } from 'effect';
 import { AutomationToolsError } from '#/errors';
-import { TargetState } from '#/handle/target-state';
+import { TargetState } from '#/target-state';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,29 +15,28 @@ interface Watch {
     readonly attempt: number;
 }
 interface Plan {
-    readonly running: ReturnType<typeof Instance.running>;
+    readonly instances: Instances;
     readonly watches: HashMap.HashMap<Id, Watch & { readonly connection: number; readonly row: Instance }>;
 }
 
-class TargetWatches extends Context.Service<TargetWatches>()('@rasm/automation-tools/handle/target-watches/TargetWatches', {
+class TargetWatches extends Context.Service<TargetWatches>()('@rasm/automation-tools/target-watches/TargetWatches', {
     make: Effect.gen(function* () {
-        const [server, served] = yield* Effect.all([AutomationClient, Server]);
+        const [client, server] = yield* Effect.all([AutomationClient, Server]);
         const [plan, replies, attempts, failed, fibers] = yield* Effect.all([
-            SubscriptionRef.make<Plan>({ running: {}, watches: HashMap.empty() }),
+            SubscriptionRef.make<Plan>({ instances: new Instances({ rows: [] }), watches: HashMap.empty() }),
             SubscriptionRef.make(HashMap.empty<Id, Watch & { readonly read: Result.Result<typeof Instance.Watched.Type, Failure> }>()),
             SubscriptionRef.make(HashMap.empty<Id, number>()),
             PubSub.unbounded<{ readonly row: Instance; readonly failure: Failure }>(),
             FiberMap.make<Id>(),
         ]);
-        yield* served.events({
+        yield* server.events({
             stream: Stream.fromPubSub(failed),
-            route: ({ row, failure }, state) => (Context.get(state, TargetState.Handle).attaches(row) ? Option.some({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }) : Option.none()),
+            route: ({ row, failure }, state) => (Context.get(state, TargetState.Current).isAttached(row) ? Option.some({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }) : Option.none()),
         });
-        yield* Stream.zipLatestAll(served.states(TargetState.Handle), SubscriptionRef.changes(server.running), server.connected, SubscriptionRef.changes(attempts)).pipe(
-            Stream.map(([targets, listed, connection, counts]): Plan => {
-                const running = Instance.running(listed);
-                const attached = Record.values(running).filter((row) => targets.some((target) => target.attaches(row)));
-                return { running, watches: HashMap.fromIterable(attached.map((row) => [row.instance, { row, connection, attempt: attemptsOf(counts, row.instance), mode: targets.some(({ holding }) => HashSet.has(holding, row.instance)) ? 'active' : 'passive' }] as const)) };
+        yield* Stream.zipLatestAll(server.states(TargetState.Current), client.instances.changes, client.connections, SubscriptionRef.changes(attempts)).pipe(
+            Stream.map(([targets, instances, connection, counts]): Plan => {
+                const attached = instances.running.filter((row) => targets.some((target) => target.isAttached(row)));
+                return { instances, watches: HashMap.fromIterable(attached.map((row) => [row.instance, { row, connection, attempt: attemptsOf(counts, row.instance), mode: targets.some(({ leased }) => HashSet.has(leased, row.instance)) ? 'active' : 'passive' }] as const)) };
             }),
             Stream.tap((next) => SubscriptionRef.set(plan, next)),
             Stream.map(({ watches }) => HashMap.keys(watches)),
@@ -44,15 +44,15 @@ class TargetWatches extends Context.Service<TargetWatches>()('@rasm/automation-t
                 Effect.forEach(
                     (instance) =>
                         SubscriptionRef.changes(plan).pipe(
-                            Stream.takeWhile(({ running }) => Record.has(running, instance)),
+                            Stream.takeWhile(({ instances }) => instances.isRunning(instance)),
                             Stream.map((next) => HashMap.get(next.watches, instance)),
                             Stream.dropWhile(Option.isNone),
                             Stream.changesWith(sameWatch),
                             Stream.runForEach(
                                 Option.match({
-                                    onNone: () => server.release({ instance }).pipe(Effect.ignore({ log: 'Warn', message: `${instance}: release failed, observed until exit` }), Effect.andThen(SubscriptionRef.update(replies, HashMap.remove(instance)))),
+                                    onNone: () => client.release({ instance }).pipe(Effect.ignore({ log: 'Warn', message: `${instance}: release failed, observed until exit` }), Effect.andThen(SubscriptionRef.update(replies, HashMap.remove(instance)))),
                                     onSome: ({ row, mode, attempt }) =>
-                                        server.watch({ instance, mode }).pipe(
+                                        client.watch({ instance, mode }).pipe(
                                             Effect.result,
                                             Effect.tap((read) => SubscriptionRef.update(replies, HashMap.set(instance, { mode, attempt, read }))),
                                             Effect.flatMap(Result.match({ onSuccess: () => Effect.void, onFailure: (failure) => PubSub.publish(failed, { row, failure }) })),
@@ -83,7 +83,7 @@ class TargetWatches extends Context.Service<TargetWatches>()('@rasm/automation-t
                     Stream.filterMap(Result.fromOption(Function.constVoid)),
                     Stream.mapEffect(({ read }) => Effect.fromResult(read)),
                 );
-                const exits = Instance.exit(server.running, instance).pipe(Effect.andThen(ended), Stream.fromEffect);
+                const exits = client.exit(instance).pipe(Effect.andThen(ended), Stream.fromEffect);
                 return yield* Effect.fromOption(yield* answers.pipe(Stream.merge(exits), Stream.runHead), () => ended);
             }),
         };

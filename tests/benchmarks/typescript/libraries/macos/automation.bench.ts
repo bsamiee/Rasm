@@ -1,8 +1,8 @@
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Workload } from '@rasm/bench/workload';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
-import { InterfaceObservation } from '@rasm/macos-automation/interface/observation';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import { InterfaceSnapshot } from '@rasm/macos-automation/interface/snapshot';
 import { Array, DateTime, Formatter, Option, Record, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
@@ -15,8 +15,8 @@ const verify = ([changes, { application, containers }]: ReturnType<InterfaceMap[
         seen === 1 ? [CONTAINER, ...controls.map(Struct.get('locator'))].map((locator) => ['Appeared', locator]) : controls.flatMap(({ locator, before, label }) => (before === label ? [] : [[locator, `${before} of <private>`, `${label} of <private>`]])),
     );
     assert.deepStrictEqual(
-        Record.map(entry.controls, ({ label, retired, stats }) => ({ label: Option.getOrThrow(label).text, retired: Option.isSome(retired), seen: stats.seen, first: DateTime.formatIso(stats.first), since: Option.getOrThrow(stats.since), verified: Option.getOrThrow(stats.verified) })),
-        Record.fromIterableWith(controls, ({ locator, label }) => [locator, { label: `${label} of <private>`, retired: false, seen, first: FIRST.at, since: FIRST.build, verified: build }]),
+        Record.map(entry.controls, ({ label, retired, stats }) => ({ label: Option.getOrThrow(label).text, retired: Option.isSome(retired), seen: stats.seen, first: DateTime.formatIso(stats.first), firstBuild: Option.getOrThrow(stats.firstBuild), lastBuild: Option.getOrThrow(stats.lastBuild) })),
+        Record.fromIterableWith(controls, ({ locator, label }) => [locator, { label: `${label} of <private>`, retired: false, seen, first: FIRST.at, firstBuild: FIRST.build, lastBuild: build }]),
     );
     assert.deepStrictEqual([application.builds[0], Option.getOrThrow(entry.container.title)], [build, '<private> @ 100%']);
 };
@@ -49,7 +49,7 @@ const scan = (count: number, { build, at, relabeled, suffix, shift: [dx, dy] }: 
     return {
         build,
         controls,
-        observation: Schema.decodeSync(InterfaceObservation)({
+        observation: Schema.decodeSync(InterfaceSnapshot)({
             build,
             container: CONTAINER,
             kind: 'window',
@@ -71,7 +71,7 @@ const scan = (count: number, { build, at, relabeled, suffix, shift: [dx, dy] }: 
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-describe('@rasm/macos-automation/interface/map.node', () => {
+describe('@rasm/macos-automation/interface/map', () => {
     it('merges a window scan into the interface map', ({ bench }) =>
         Workload.measure(
             bench,

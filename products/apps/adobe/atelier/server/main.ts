@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
 import { ProductRegistry } from '@rasm/adobe-installation/product-registry';
-import { AutomationTools } from '@rasm/automation-tools/toolkit';
+import { AutomationToolkit } from '@rasm/automation-tools/toolkit';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Cli } from '@rasm/mcp/cli.node';
@@ -29,7 +29,7 @@ const decodeSpecifier = Schema.decodeEffect(Specifier.FromString);
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Cli.run(
-    AutomationTools.serve({
+    AutomationToolkit.serve({
         description: manifest.description,
         instructions: [
             'Atelier drives Adobe InDesign, Photoshop, Illustrator, After Effects, Premiere Pro, Media Encoder, and Acrobat on this Mac. Search for its tools for any task in one of them, and open a year release only for a file its Beta cannot serve.',
@@ -55,7 +55,7 @@ Cli.run(
                         <Sub extends Rpc.Any>(row: { readonly url: URL; readonly name: string }, group: RpcGroup.RpcGroup<Sub>) =>
                         (peer: Connected) =>
                             UxpPeer.runsIn(row)(peer.identity) && peer.serves(group);
-                    return AutomationTools.layer({
+                    return AutomationToolkit.layer({
                         descriptions: {
                             applications: 'a product code or name opens the Beta of an Adobe product, and a year release opens by its listed name',
                             view: 'object renders a document, page, spread, page item, artboard, layer, composition, or sequence through the linked plugin of the target, without a window',
@@ -84,7 +84,7 @@ Cli.run(
                     Declarations.make.pipe(
                         Layer.effect(Declarations),
                         Layer.merge(Layer.effect(Applications, Applications.make)),
-                        Layer.provideMerge(ApplicationCatalog.layer(ProductRegistry.fromInstallations)),
+                        Layer.provideMerge(ApplicationCatalog.layer({ identify: ProductRegistry.fromInstallations })),
                         Layer.provideMerge([
                             Layer.effect(ProductRegistry, Applications.Registry),
                             Path.Path.pipe(

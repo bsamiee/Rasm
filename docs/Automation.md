@@ -4,7 +4,7 @@ Rasad and Atelier read and drive macOS applications through Accessibility action
 
 ## [01]-[PARTS]
 
-Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, logs and interface descriptions to `AutomationTools.layer`.
+Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, logs and interface descriptions to `AutomationToolkit.layer`.
 
 Atelier claims the `com.adobe.` bundle prefix through `AutomationServerClaim` in `Info.plist` and drives matching applications alone. Rasad lists them with the server that owns them (`drivenBy`), refuses to open them and drives every other application.
 
@@ -82,7 +82,7 @@ Target and attachment decide what an agent hears.
 - Active observation sets `AXManualAccessibility` where an application accepts it, and passive observation clears it
 - Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog
-- `handle/target-watches.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
+- `target-watches.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
 - Failed watches reach every handle attaching the instance as a notice
 
 Notices reaching a handle depend on its target and attachments:
@@ -138,7 +138,7 @@ Input can stop before delivery when it would interfere with another action.
 Events pass from a running instance to each interested handle:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
 2. Swift pushes each event, and `client.ts` publishes it on `changes`
-3. `handle/notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
+3. `notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
 4. `server.ts` queues notices on the handle and drains them to the next shared-handle call that answers
 
 ## [08]-[CHANGES]
@@ -146,7 +146,7 @@ Events pass from a running instance to each interested handle:
 Changes go to the behavior's owner, and behavior both products share stays in `libs/`:
 - Reads, inputs, and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
-- Which events become notices -> `handle/notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
+- Which events become notices -> `notices.ts` in `libs/typescript/ai/automation-tools`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
 - New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `rpcs.ts`, and the tool, in one commit
 - Failure reasons pair a case in `AutomationError.swift` with a `SEVERITY` row of the same name in `errors.ts` and a next call in `tools.ts`
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`

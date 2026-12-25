@@ -127,7 +127,7 @@ describe('InterfaceDescription.compose', () => {
                 ],
             });
             const refs = HashMap.make([encodeLocator(TOOLBAR), 4_294_967_391], [encodeLocator(CHOICE), 4_294_967_406], [encodeLocator(PEN), 4_294_967_427], [encodeLocator(PANEL), 4_294_967_453]);
-            const { model, routes } = yield* InterfaceDescription.compose(accessible, description, interning(refs));
+            const { model, sourcePaths } = yield* InterfaceDescription.compose(accessible, description, interning(refs));
 
             assert.deepStrictEqual(encodeTree(model), {
                 sequence: 13,
@@ -151,7 +151,7 @@ describe('InterfaceDescription.compose', () => {
                     dialog,
                 ],
             });
-            assert.deepStrictEqual(HashMap.toEntries(routes).toSorted(Order.mapInput(Order.Number, ([ref]: readonly [number, unknown]) => ref)), [
+            assert.deepStrictEqual(HashMap.toEntries(sourcePaths).toSorted(Order.mapInput(Order.Number, ([ref]: readonly [number, unknown]) => ref)), [
                 [4_294_967_391, TOOLBAR],
                 [4_294_967_406, CHOICE],
                 [4_294_967_427, PEN],
@@ -198,12 +198,12 @@ describe('InterfaceDescription.compose', () => {
     );
 
     it.effect(
-        'routes a container a control opens though nothing describes it yet',
+        'sourcePaths a container a control opens though nothing describes it yet',
         Effect.fnUntraced(function* () {
             const described = InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [{ locator: CHOICE, kind: 'choice', opens: MENU }] }] });
-            const { model, routes } = yield* InterfaceDescription.compose(InterfaceTree.make({ sequence: 2 }), described, interning(HashMap.make([encodeLocator(TOOLBAR), 31], [encodeLocator(CHOICE), 37], [encodeLocator(MENU), 57])));
+            const { model, sourcePaths } = yield* InterfaceDescription.compose(InterfaceTree.make({ sequence: 2 }), described, interning(HashMap.make([encodeLocator(TOOLBAR), 31], [encodeLocator(CHOICE), 37], [encodeLocator(MENU), 57])));
             assert.deepStrictEqual(encodeTree(model).elements, [{ _tag: 'container', ref: 31, locator: encodeLocator(TOOLBAR), kind: 'toolbar', children: [{ _tag: 'control', ref: 37, locator: encodeLocator(CHOICE), kind: 'choice', opens: 57 }] }]);
-            assertSome(HashMap.get(routes, 57), MENU);
+            assertSome(HashMap.get(sourcePaths, 57), MENU);
         }),
     );
 
@@ -360,7 +360,7 @@ describe('InterfaceDescription.fromToolbar', () => {
                 [10, 20],
                 [100, 60],
             ] as const;
-            const apply = vi.fn<(input: typeof Action.Gesture.Type) => Effect.Effect<{ readonly member: string; readonly approximated: readonly ['pressure'] }>>(() => Effect.succeed({ member: 'draw', approximated: ['pressure'] }));
+            const apply = vi.fn<(input: typeof Action.PointerInput.Type) => Effect.Effect<{ readonly member: string; readonly approximated: readonly ['pressure'] }>>(() => Effect.succeed({ member: 'draw', approximated: ['pressure'] }));
             const source = InterfaceDescription.fromToolbar({ current: Effect.succeed(TOOLS[0]), select: () => Effect.void, canvas: { view: Effect.succeedSome({ frame, transform: [2, -1, 3, 4, 7, -9] }), apply } });
             assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls[1], { locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame });
             const route = yield* source.operate({

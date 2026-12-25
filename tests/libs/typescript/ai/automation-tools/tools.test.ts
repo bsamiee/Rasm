@@ -7,7 +7,7 @@ import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
 import { Action } from '@rasm/macos-automation/action';
 import { Duration, Effect, Result, Schema } from 'effect';
-import { SyntheticApplication } from '#/synthetic-application';
+import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ const displayed = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ ref: S
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, frame, installation, instance, open, window } = SyntheticApplication;
+const { container, control, frame, installation, instance, open, window } = FakeApplication;
 const drawing = Effect.fnUntraced(function* (client: NonNullable<Parameters<typeof open>[0]>['client'] = {}) {
     const main = container(1, '["AXWindow","Canvas"]', { title: 'Canvas', window: window.number, children: [control(2, '["AXWindow","Canvas","AXButton"]', { text: 'Fill', positional: true, frame: window.frame })] });
     const application = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'menus' ? { sequence: 0, elements: [] } : { sequence: 1, elements: [main] }), client });

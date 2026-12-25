@@ -1,28 +1,29 @@
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
+import { ApplicationInterface } from '@rasm/automation-tools/application-interface';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
-import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
 import { act } from '@rasm/automation-tools/handlers/act';
 import { inspect } from '@rasm/automation-tools/handlers/inspect';
 import { Target } from '@rasm/automation-tools/target';
 import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { InterfaceElement } from '@rasm/macos-automation/interface/element';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { ServerHandle } from '@rasm/mcp/server';
 import { Array, Effect, Match, Option, Predicate, Ref, Result } from 'effect';
-import { SyntheticApplication } from '#/synthetic-application';
+import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const locator = (element: ReturnType<InterfaceIndex['recall']>[number]['element']) => ('locator' in element ? element.locator : undefined);
-const resolved = (held: InterfaceIndex, at: number | string) => Effect.fromResult(held.resolve(at));
+const locator = (element: ReturnType<InterfaceOutline['recall']>[number]['element']) => ('locator' in element ? element.locator : undefined);
+const resolved = (held: InterfaceOutline, at: number | string) => Effect.fromResult(held.resolve(at));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, installation, instance, open, remembered, target } = SyntheticApplication;
-const index = (elements: readonly InterfaceElement[], map = InterfaceMap.empty) => InterfaceIndex.unread(instance.instance, map, elements);
+const { container, control, entry, installation, instance, open, remembered, target } = FakeApplication;
+const index = (elements: readonly InterfaceElement[], map = InterfaceMap.empty) => InterfaceOutline.make({ instance: instance.instance, tree: { sequence: 0, elements }, map });
 const mapOf = (containers: InterfaceMap['containers']) => new InterfaceMap({ application: InterfaceMap.empty.application, containers });
 const gallery = index([container(1, 'main', { title: 'Canvas', children: [control(12, 'shown', { text: 'Live' })] })], mapOf({ closed: entry('Gallery', { past: remembered('Past') }) }));
 
@@ -52,92 +53,6 @@ it.effect.each(['Inspect', 'Act refresh'] as const)('%s reads only the known con
         yield* Ref.set(scopes, []);
         yield* operation === 'Inspect' ? run(inspect({ in: draft.ref })) : run(act({ steps: [{ _tag: 'press', at: subject.ref, to: 'Hello' }] }));
         assert.deepStrictEqual(yield* Ref.get(scopes), [{ _tag: 'container', ref: draft.ref }]);
-    }),
-);
-
-it.effect('resolves a path by ordered ancestry and rejects the same leaf without its disambiguating parent', () =>
-    Effect.gen(function* () {
-        const held = index([container(1, 'main', { title: 'Sketchbook', children: [control(2, 'file', { text: 'File:', children: [control(3, 'save', { text: 'Export' })] }), control(4, 'edit', { text: 'Edit', children: [control(5, 'another', { text: 'Export' })] })] })]);
-        const chosen = yield* resolved(held, 'File > Export');
-        assert.deepStrictEqual([chosen.live, locator(chosen.element), chosen.path], [true, 'save', Option.some('Sketchbook > File > Export')]);
-        const error = yield* Effect.flip(resolved(held, 'Export'));
-        assertTrue(Predicate.isTagged(error, 'SearchError'));
-        assert.strictEqual(error.reason._tag, 'Ambiguous');
-        assert.deepStrictEqual(new Set(error.candidates), new Set(['3 Sketchbook > File > Export', '5 Sketchbook > Edit > Export']));
-    }),
-);
-
-it.effect('falls back to the owning container when resolving by a control section name', () =>
-    Effect.gen(function* () {
-        const held = index([container(1, 'main', { title: 'Canvas', children: [control(2, 'stroke', { text: 'Width', section: 'Stroke Options' })] })]);
-        const chosen = yield* resolved(held, 'Canvas > Stroke Options');
-        assert.deepStrictEqual([chosen.live, locator(chosen.element)], [true, 'main']);
-    }),
-);
-
-it.effect('uses exact reference numbers and ranks the live search result before remembered matches', () =>
-    Effect.gen(function* () {
-        const held = index([container(1, 'main', { title: 'Canvas', children: [control(71, 'live', { text: 'Paint', kind: 'action' }), control(72, 'checkbox', { text: 'Paint', kind: 'toggle' })] })], mapOf({ inactive: entry('Gallery', { past: remembered('Paint') }) }));
-        const chosen = yield* resolved(held, 72);
-        assert.strictEqual(locator(chosen.element), 'checkbox');
-        assert.deepStrictEqual(
-            held.find({ query: 'Paint', kind: Option.some('action'), among: Option.none() }).map(({ live, element }) => [live, locator(element)]),
-            [
-                [true, 'live'],
-                [false, 'past'],
-            ],
-        );
-    }),
-);
-
-it.effect('keeps the second remembered control with an otherwise identical label path addressable by suffix', () =>
-    Effect.gen(function* () {
-        const held = index([], mapOf({ closed: entry('Gallery', { first: remembered('Paint'), second: remembered('Paint', { first: '2026-01-02T00:00:00Z' }) }) }));
-        const first = yield* resolved(held, 'Gallery > Paint');
-        const second = yield* resolved(held, 'Gallery > Paint #2');
-        assert.deepStrictEqual([locator(first.element), locator(second.element), second.token], ['first', 'second', Option.some('Gallery > Paint #2')]);
-    }),
-);
-
-it.effect('returns the ordered live opener chain for a remembered item behind two dialogs', () =>
-    Effect.gen(function* () {
-        const main = entry('Canvas', { preferences: remembered('Preferences') });
-        const middle = entry('Preferences', { advanced: remembered('Advanced') }, { openers: [{ container: 'main', control: 'preferences' }] });
-        const last = entry('Advanced', { palette: remembered('Palette') }, { openers: [{ container: 'middle', control: 'advanced' }] });
-        const held = index([container(1, 'main', { title: 'Canvas', children: [control(11, 'preferences', { text: 'Preferences' })] })], mapOf({ main, middle, last }));
-        const wanted = yield* resolved(held, 'Palette');
-        const chain = yield* Effect.fromResult(held.openers(wanted));
-        assert.deepStrictEqual(
-            chain.map(({ element, live }) => [locator(element), live]),
-            [
-                ['preferences', true],
-                ['advanced', false],
-            ],
-        );
-    }),
-);
-
-it.effect('rejects a circular remembered opener chain with no live starting point', () =>
-    Effect.gen(function* () {
-        const held = index([], mapOf({ a: entry('A', { openB: remembered('Open B') }, { openers: [{ container: 'b', control: 'openA' }] }), b: entry('B', { openA: remembered('Open A') }, { openers: [{ container: 'a', control: 'openB' }] }) }));
-        const wanted = yield* resolved(held, 'Open A');
-        const refused = yield* held.openers(wanted).pipe(Effect.fromResult, Effect.flip);
-        assertInstanceOf(refused, AutomationError);
-        assert.strictEqual(refused.reason._tag, 'notOpen');
-    }),
-);
-
-it.effect('refuses a remembered opener when its locator identifies multiple live controls', () =>
-    Effect.gen(function* () {
-        const held = index(
-            [container(1, 'main', { title: 'Canvas', children: [control(11, 'open', { text: 'Tools' }), control(12, 'open', { text: 'More tools' })] })],
-            mapOf({ main: entry('Canvas', { open: remembered('Tools') }), next: entry('Tools', { pencil: remembered('Pencil') }, { openers: [{ container: 'main', control: 'open' }] }) }),
-        );
-        const wanted = yield* resolved(held, 'Pencil');
-        const error = yield* held.openers(wanted).pipe(Effect.fromResult, Effect.flip);
-        assertTrue(Predicate.isTagged(error, 'SearchError'));
-        assert.strictEqual(error.reason._tag, 'Ambiguous');
-        assert.deepStrictEqual(new Set(error.candidates), new Set(['Canvas > Tools', 'Canvas > More tools']));
     }),
 );
 
@@ -204,7 +119,7 @@ it.effect('follows a reference of a closed container to the same control once th
         const reads = yield* Ref.make({ sequence: 8, elements: [container(1, 'main', { title: 'Canvas', children: [control(2, 'draw', { text: 'Draw' })] })] });
         const { run } = yield* open({ read: (scope) => (scope._tag === 'menus' ? Effect.succeed({ sequence: 8, elements: [] }) : Ref.get(reads)) });
         const { value } = yield* run(target.read());
-        yield* run(ServerHandle.use((handle) => handle.set(InterfaceIndex.Last, Option.some(value.close({ sequence: 9, ref: 1, facts: ['closed'] })))));
+        yield* run(ServerHandle.use((handle) => handle.set(ApplicationInterface.Current, Option.some(value.close({ sequence: 9, ref: 1, facts: ['closed'] })))));
         yield* Ref.set(reads, { sequence: 10, elements: [container(11, 'main', { title: 'Canvas', children: [control(12, 'draw', { text: 'Draw' })] })] });
         const reopened = yield* run(target.read());
         const { live, element } = yield* resolved(reopened.value, 2);
@@ -270,8 +185,8 @@ it.effect('fills incomplete collections with at most 200 rows and skips already-
 it.effect('aims at a number no read printed as it stands, and refuses a label none carries', () =>
     Effect.gen(function* () {
         const { run } = yield* open({ read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [container(1, 'main', { title: 'Canvas', children: [] })] : [] }) });
-        assert.deepStrictEqual((yield* run(target.aim(999))).value, Result.fail(999));
-        const { value } = yield* run(Effect.flip(target.aim('Missing Control')));
+        assert.deepStrictEqual((yield* run(target.resolveOrRef(999))).value, Result.fail(999));
+        const { value } = yield* run(Effect.flip(target.resolveOrRef('Missing Control')));
         assertTrue(Predicate.isTagged(value, 'SearchError'));
     }),
 );
@@ -281,10 +196,10 @@ it.effect('registers remembered controls in one batch and keeps shown references
         const asked = yield* Ref.make<readonly (readonly string[])[]>([]);
         const { run } = yield* open({ client: { intern: ({ locators }) => Ref.update(asked, Array.append(locators)).pipe(Effect.as([88])) } });
         const [shown, past] = yield* Effect.all([resolved(gallery, 12), resolved(gallery, 'Gallery > Past')]);
-        yield* run(ServerHandle.use((handle) => handle.set(InterfaceIndex.Last, Option.some(gallery))));
+        yield* run(ServerHandle.use((handle) => handle.set(ApplicationInterface.Current, Option.some(gallery))));
         assert.deepStrictEqual([(yield* run(target.intern([shown]))).value, yield* Ref.get(asked)], [[12], []]);
         assert.deepStrictEqual([(yield* run(target.intern([past, shown, past]))).value, yield* Ref.get(asked)], [[88, 12, 88], [['past']]]);
-        const { value } = yield* run(ServerHandle.use((handle) => handle.get(InterfaceIndex.Last)));
+        const { value } = yield* run(ServerHandle.use((handle) => handle.get(ApplicationInterface.Current)));
         assert.deepStrictEqual(
             Option.map(value, (held) => held.resolve(88)),
             Option.some(Result.succeed(past)),
@@ -323,11 +238,11 @@ it.effect('expands unread menu bar items and submenus along a label path without
                 ),
         });
         yield* run(target.read());
-        const created = yield* run(target.reach('File > New'));
+        const created = yield* run(target.resolve('File > New'));
         assert.deepStrictEqual([created.value.live, locator(created.value.element), created.value.path], [true, 'new', Option.some('File > New')]);
-        const opener = yield* run(target.reach('File'));
+        const opener = yield* run(target.resolve('File'));
         assert.deepStrictEqual([opener.value.live, opener.value.element._tag, locator(opener.value.element)], [true, 'control', 'file']);
-        const bold = yield* run(target.reach('Format > Font > Bold'));
+        const bold = yield* run(target.resolve('Format > Font > Bold'));
         assert.deepStrictEqual([bold.value.live, locator(bold.value.element), bold.value.path], [true, 'bold', Option.some('Format > Font > Bold')]);
         const recalled = index([], mapOf({ bar: entry('', { file: remembered('File') }), menu: entry('File', { new: remembered('New') }, { openers: [{ container: 'bar', control: 'file' }] }) }));
         const rememberedNew = yield* resolved(recalled, 'File > New');
@@ -351,7 +266,7 @@ it.effect('expands a menu bar opener even when an empty menu container already e
                 ),
         });
         yield* run(target.read());
-        const created = yield* run(target.reach('File > New'));
+        const created = yield* run(target.resolve('File > New'));
         assert.deepStrictEqual([created.value.live, locator(created.value.element), created.value.path], [true, 'new', Option.some('File > New')]);
     }),
 );

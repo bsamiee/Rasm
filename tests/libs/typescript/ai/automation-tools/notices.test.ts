@@ -5,12 +5,12 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { ServerHandle } from '@rasm/mcp/server';
-import { DateTime, Deferred, Effect, Fiber, PubSub, Schema, Struct, SubscriptionRef } from 'effect';
-import { SyntheticApplication } from '#/synthetic-application';
+import { DateTime, Deferred, Effect, Fiber, Schema, Struct } from 'effect';
+import { FakeApplication } from '#/fake-application';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const { launching, quitting } = Target.Hold.cases;
+const { launching, quitting } = Target.InstanceLease.cases;
 const Notice = Schema.Struct({ application: Schema.String, ...Struct.pick(InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.optionalKey(Schema.DateTimeUtcFromString) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -22,25 +22,25 @@ const heard = ({ result }: { readonly result: { readonly structuredContent?: unk
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, installation, instance, open, supervised, target } = SyntheticApplication;
+const { container, installation, instance, open, supervised, target } = FakeApplication;
 const UNREAD: InterfaceTree = { sequence: 1, elements: [] };
 const notice = (change: (typeof Notice.Type)['change'], unresponsiveSince?: DateTime.Utc): typeof Notice.Type => ({ application: installation.name, instance: instance.instance, change, ...(unresponsiveSince !== undefined && { unresponsiveSince }) });
 const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, shown = UNREAD) {
-    const { run, events, running } = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'application' ? shown : { ...shown, elements: [] }) });
-    const happen = (sequence: number, change: typeof InstanceEvent.fields.change.Type) => PubSub.publish(events, InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change })).pipe(Effect.andThen(settle));
+    const { run, publish, list } = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'application' ? shown : { ...shown, elements: [] }) });
+    const happen = (sequence: number, change: typeof InstanceEvent.fields.change.Type) => publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change })).pipe(Effect.andThen(settle));
     yield* run(Target.set({ row: installation, instance: instance.instance }));
     yield* run(target.read());
     yield* happen(1, { _tag: 'started', name: installation.name, url: installation.url });
-    const holding = Effect.fnUntraced(function* <E>(holds: Parameters<typeof Target.hold>[0], meanwhile: Effect.Effect<unknown, E>) {
+    const holding = Effect.fnUntraced(function* <E>(holds: Parameters<typeof Target.lease>[0], meanwhile: Effect.Effect<unknown, E>) {
         const [entered, release] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-        const call = yield* Effect.forkChild(run(Target.hold(holds).pipe(Effect.andThen(Deferred.succeed(entered, undefined)), Effect.andThen(Deferred.await(release)), Effect.scoped)));
+        const call = yield* Effect.forkChild(run(Target.lease(holds).pipe(Effect.andThen(Deferred.succeed(entered, undefined)), Effect.andThen(Deferred.await(release)), Effect.scoped)));
         yield* Deferred.await(entered);
         yield* settle;
         yield* meanwhile;
         yield* Deferred.succeed(release, undefined);
         return yield* call.pipe(Fiber.join, Effect.flatMap(heard));
     });
-    return { run, running, happen, holding, next: Effect.flatMap(run(Effect.void), heard) };
+    return { run, list, happen, holding, next: Effect.flatMap(run(Effect.void), heard) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -114,7 +114,7 @@ it.effect('keeps the target of a process whose crash report is pending, and repo
             const exited = { _tag: 'exited', termination: { _tag: 'signal', signal: 11, reportPending: true } } as const;
             yield* happen(2, exited);
             assert.deepStrictEqual(yield* next, [notice(exited)]);
-            assertSome((yield* run(held)).value.held, { bundle: installation.url.href, instance: instance.instance });
+            assertSome((yield* run(held)).value.target, { bundle: installation.url.href, instance: instance.instance });
         }),
     ),
 );
@@ -125,11 +125,11 @@ it.effect.each([
 ])('clears the target of a process $ended (reports exit: $reported)', ({ holds, reported }) =>
     supervised(
         Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-            const { run, running, happen, holding } = yield* targeted(settle);
+            const { run, list, happen, holding } = yield* targeted(settle);
             const exited = { _tag: 'exited', termination: { _tag: 'status', status: 0 } } as const;
-            const notices = yield* holding(holds, running.pipe(SubscriptionRef.set<readonly Instance[]>([]), Effect.andThen(happen(2, exited))));
+            const notices = yield* holding(holds, list([]).pipe(Effect.andThen(happen(2, exited))));
             assert.deepStrictEqual(notices, reported ? [notice(exited)] : []);
-            assertNone((yield* run(held)).value.held);
+            assertNone((yield* run(held)).value.target);
         }),
     ),
 );

@@ -23,10 +23,10 @@ const Integration = Context.Reference<{
         script: {
             description: 'code is the direct parameter of the script command in the target dictionary',
             run: Effect.fnUntraced(function* ({ row, live }, code) {
-                const server = yield* AutomationClient;
-                const { script, command } = yield* server.dictionary({ url: row.url });
+                const client = yield* AutomationClient;
+                const { script, command } = yield* client.dictionary({ url: row.url });
                 yield* Effect.fromOption(script, () => SearchError.of({ subject: `script command in the dictionary of ${row.name}`, candidates: command.map(Struct.get('name')) }));
-                const { reply, ...ran } = yield* server.execute({ instance: live.instance, arguments: { direct: code } });
+                const { reply, ...ran } = yield* client.execute({ instance: live.instance, arguments: { direct: code } });
                 return { result: Option.some(reply), ...ran };
             }),
         },

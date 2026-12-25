@@ -6,7 +6,6 @@ import { ExtendScript } from '@rasm/extendscript/script';
 import { ScriptEngine } from '@rasm/extendscript/script-engine';
 import { AlertSuppression } from '@rasm/illustrator/alert-suppression.es5';
 import { InDesignScript } from '@rasm/indesign/script.node';
-import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { ObjectModelError } from '@rasm/object-model/errors';
@@ -15,7 +14,7 @@ import { SearchError } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Option, Order, Path, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Option, Order, Path, Record, Schema, Stream, Struct } from 'effect';
 import { Base64 } from 'effect/encoding';
 import type { RpcGroup } from 'effect/rpc';
 import { Declarations } from '#/declarations';
@@ -76,11 +75,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
         const script = yield* (found._tag === 'Script' ? found.engine : LINKED).compile(code);
         yield* declarations.check(row, script.program);
         const evaluate = (peer: EvaluationPeer) => Effect.catchTag(peer.client.evaluate({ code: script.source.text, label: script.label }), 'ObjectModelError', (error) => script.locate(error));
-        const exited = SubscriptionRef.changes(server.running).pipe(
-            Stream.filter((rows) => !Record.has(Instance.running(rows), live.instance)),
-            Stream.runHead,
-            Effect.andThen(ObjectModelError.unavailable(`linked plugin of ${row.name}`)()),
-        );
+        const exited = Effect.andThen(server.exit(live.instance), ObjectModelError.unavailable(`linked plugin of ${row.name}`)());
         const awaited = links.changes.pipe(Stream.flattenIterable, Stream.filter(serving), Stream.runHead, Effect.flatMap(Effect.fromOption(ObjectModelError.unavailable(`linked plugin of ${row.name}`))));
         return yield* Route.$match(found, {
             Linked: ({ peer }) => evaluate(peer),

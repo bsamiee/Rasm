@@ -1,13 +1,13 @@
 import { Target } from '@rasm/automation-tools/target';
 import { readPreferences } from '@rasm/illustrator/preferences.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { Instance } from '@rasm/macos-automation/application/instance';
+import type { Instances } from '@rasm/macos-automation/application/instances';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Upstream } from '@rasm/mcp/client/upstream';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { SearchError } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Array, Duration, Effect, Equivalence, Filter, Function, Option, Record, Result, Stream, SubscriptionRef, Tuple } from 'effect';
+import { Array, Duration, Effect, Equivalence, Filter, Function, Option, Record, Result, Stream, Tuple } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -47,13 +47,13 @@ const AppServers = {
     instruction: `A running application's own MCP server adds its tools under its prefix, one of ${new Intl.ListFormat('en', { style: 'narrow' }).format(Record.values(NATIVE).map(({ prefix }) => prefix))}.`,
     upstreams: Stream.unwrap(
         Effect.gen(function* () {
-            const [{ changes }, server] = yield* Effect.all([ApplicationCatalog, AutomationClient]);
+            const [{ changes }, client] = yield* Effect.all([ApplicationCatalog, AutomationClient]);
             return changes.pipe(
                 Stream.map(Array.filterMap(Filter.fromPredicateOption((row: Listed) => Option.map(Record.get(NATIVE, row.product), (served) => Tuple.make(row, served))))),
                 Stream.changesWith(Array.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Option.makeEquivalence(Equivalence.String) }), ([row]: readonly [Listed, (typeof NATIVE)[string]]) => row))),
                 Stream.map(
                     Array.map(([row, served]: readonly [Listed, (typeof NATIVE)[string]]) => {
-                        const ports = (instances: readonly Instance[]) => Result.transposeMapOption(Array.findFirst(instances, Instance.runs(row)), ({ listeningPorts }) => listeningPorts);
+                        const ports = (instances: Instances) => Result.transposeMapOption(Array.head(instances.of(row).here), ({ listeningPorts }) => listeningPorts);
                         const port = (open: Option.Option<readonly number[]>) => Option.flatMap(open, (held) => Array.head(Array.intersection(served.ports, held)));
                         return Upstream.fromHttp({
                             peer: { application: row.url },
@@ -62,19 +62,20 @@ const AppServers = {
                             prefix: served.prefix,
                             refresh: Duration.seconds(30),
                             endpoint: Effect.gen(function* () {
-                                const open = yield* Effect.fromResult(ports(yield* SubscriptionRef.get(server.running)));
+                                const instances = yield* client.instances.get;
+                                const open = yield* instances.pipe(ports, Effect.fromResult);
                                 const at = yield* Effect.fromOption(port(open), () => SearchError.of({ subject: `MCP server port ${row.name} listens on`, candidates: served.ports.map(String) }));
                                 const headers = yield* 'headers' in served ? served.headers(row) : Effect.succeed(Record.empty<string, string>());
                                 return { url: new URL(served.path, `http://${Host.formatHostPort(Host.hostPortUnsafe(served.server, at))}`), headers };
                             }),
-                            presence: SubscriptionRef.changes(server.running).pipe(
+                            presence: client.instances.changes.pipe(
                                 Stream.map(ports),
                                 Stream.changesWith(Result.makeEquivalence(Option.makeEquivalence(Array.makeEquivalence(Equivalence.Number)), Function.constTrue)),
                                 Stream.tap((read) => Result.match(read, { onSuccess: () => Effect.void, onFailure: (failure) => Effect.logWarning(`${row.name} listening ports unread, its MCP server kept as last seen`, failure) })),
                                 Stream.filterMap(Function.identity),
                                 Stream.map(Function.flow(port, Option.isSome)),
                             ),
-                            onCall: ToolCall.use(({ returnEarly }) => Target.blocking(row.name, Array.findFirst(Instance.runs(row))).pipe(Effect.provideService(AutomationClient, server), Effect.flatMap(returnEarly))),
+                            onCall: ToolCall.use(({ returnEarly }) => Target.blocking(row.name, (instances) => Array.head(instances.of(row).here)).pipe(Effect.provideService(AutomationClient, client), Effect.flatMap(returnEarly))),
                         });
                     }),
                 ),

@@ -12,11 +12,11 @@ import { AutomationToolsError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const NUMBERS = new Intl.ListFormat('en');
+const CONJUNCTION = new Intl.ListFormat('en');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Image extends Pick<Instance, 'instance'>, Pick<typeof Capture.Frame.Type, 'frame' | 'width' | 'height'> {
+interface Image extends Pick<Instance, 'instance'>, Pick<typeof Capture.Image.Type, 'frame' | 'width' | 'height'> {
     readonly image: string;
     readonly windows: Array.NonEmptyReadonlyArray<number>;
     readonly bounds: Option.Option<ReturnType<typeof boundsOf>>;
@@ -24,13 +24,13 @@ interface Image extends Pick<Instance, 'instance'>, Pick<typeof Capture.Frame.Ty
 }
 
 class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
-    static readonly Held = Context.Reference<ShownImages>('@rasm/automation-tools/handle/shown-images/Held', { defaultValue: () => new ShownImages({ images: [] }) });
+    static readonly Current = Context.Reference<ShownImages>('@rasm/automation-tools/shown-images/Current', { defaultValue: () => new ShownImages({ images: [] }) });
     static readonly LongestSide = GlobalFlag.Setting('longest-side')({
         flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')),
     });
     static readonly movie = (into: URL, index: number) => (index === 0 ? into : pipe(posix.parse(into.pathname), ({ name, ...path }) => Url.setPathname(into, posix.format({ ...Struct.pick(path, ['root', 'dir', 'ext']), name: `${name}-${index}` }))));
 
-    static readonly show = Effect.fnUntraced(function* (source: Capture['source'], taken: readonly (typeof Capture.Frame.Type)[], { instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }) {
+    static readonly show = Effect.fnUntraced(function* (source: Capture['source'], taken: readonly (typeof Capture.Image.Type)[], { instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }) {
         const [{ add }, handle, random] = yield* Effect.all([ToolCall, ServerHandle, SecureRandom.SecureRandom]);
         const final = boundsOf(state);
         const whole = source._tag === 'windows';
@@ -44,7 +44,7 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
                 Effect.transposeOption,
             ),
         );
-        yield* handle.update(ShownImages.Held, (held) => Array.getSomes(placed).reduce((images, image) => images.with(image), held));
+        yield* handle.update(ShownImages.Current, (held) => Array.getSomes(placed).reduce((images, image) => images.with(image), held));
         yield* Effect.forEach(taken, ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })), { discard: true });
         return new Map(Array.zipWith(taken, placed, (frame, shown) => [frame, { ...Struct.omit(frame, ['png']), ...Option.match(shown, { onNone: () => ({}), onSome: Struct.pick(['image']) }) }] as const));
     });
@@ -54,7 +54,7 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
         return new ShownImages({ images: [...kept, image] });
     }
 
-    place({ instance, state }: Pick<Instance, 'instance' | 'state'>, { window, space }: { readonly window: Option.Option<number>; readonly space?: string | undefined }) {
+    screenPointOf({ instance, state }: Pick<Instance, 'instance' | 'state'>, { window, space }: { readonly window: Option.Option<number>; readonly space?: string | undefined }) {
         const visible = new Set(
             Instance.windows(state)
                 .filter(({ onScreen }) => onScreen)
@@ -74,7 +74,7 @@ class ShownImages extends Data.Class<{ readonly images: readonly Image[] }> {
             ),
             Match.orElse(() =>
                 Result.transposeMapOption(Option.liftPredicate(latest, Array.isReadonlyArrayNonEmpty), (images) =>
-                    Result.liftPredicate(images, Predicate.isTupleOf(1), (several) => McpSchema.InvalidParams.make({ message: `in required among images of windows ${NUMBERS.format(several.map(({ windows }) => `${Array.headNonEmpty(windows)}`))}` })).pipe(Result.map(Array.headNonEmpty)),
+                    Result.liftPredicate(images, Predicate.isTupleOf(1), (several) => McpSchema.InvalidParams.make({ message: `in required among images of windows ${CONJUNCTION.format(several.map(({ windows }) => `${Array.headNonEmpty(windows)}`))}` })).pipe(Result.map(Array.headNonEmpty)),
                 ),
             ),
             Result.flatMap(

@@ -1,25 +1,25 @@
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
-import { ShownImages } from '@rasm/automation-tools/handle/shown-images';
 import { view } from '@rasm/automation-tools/handlers/view';
+import { ShownImages } from '@rasm/automation-tools/shown-images';
 import { Target } from '@rasm/automation-tools/target';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { Array, Duration, Effect, Number, Option, Ref, Result, Struct, SubscriptionRef } from 'effect';
+import { Array, Duration, Effect, Number, Option, Ref, Result, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
-import { SyntheticApplication } from '#/synthetic-application';
+import { FakeApplication } from '#/fake-application';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, frame, installation, instance, open, target, window } = SyntheticApplication;
+const { container, control, frame, installation, instance, open, target, window } = FakeApplication;
 const source = Capture.fields.source.cases.windows.make({ numbers: [window.number] });
 const panel = { ...window, number: 5, kind: 'panel' as const };
 const prompt = { ...window, number: 9, prompting: true, kind: 'dialog' as const };
 const sendFrame = ShownImages.show(source, [frame], { ...instance, before: instance.state });
-const sendCrop = (placed: (typeof Capture.Frame.Type)['frame']) =>
-    ShownImages.show(Capture.fields.source.cases.region.make({ frame: placed }), [Capture.Frame.make({ ...frame, frame: placed, width: 60, height: 40 })], { ...instance, before: instance.state }).pipe(
+const sendCrop = (placed: (typeof Capture.Image.Type)['frame']) =>
+    ShownImages.show(Capture.fields.source.cases.region.make({ frame: placed }), [Capture.Image.make({ ...frame, frame: placed, width: 60, height: 40 })], { ...instance, before: instance.state }).pipe(
         Effect.map((images) => Array.fromIterable(images.values())),
         Effect.flatMap(([shown]) => Effect.fromNullishOr(shown?.image)),
     );
@@ -36,7 +36,7 @@ it.effect('places a pixel of a shown window on the screen, its far corner only w
     Effect.gen(function* () {
         const { run } = yield* open();
         yield* run(sendFrame);
-        const { value } = yield* run(target.place({ state: instance.state, within: undefined }));
+        const { value } = yield* run(target.screenPointOf({ state: instance.state, within: undefined }));
         assert.deepStrictEqual(value([25, 60]), Result.succeed({ at: [150, 320], windows: [7], window: Option.some(7) }));
         assert.deepStrictEqual(value([120, 80], Number.isLessThanOrEqualTo), Result.succeed({ at: [340, 360], windows: [7], window: Option.some(7) }));
         const beyond = yield* Effect.forEach([[120, 0] as const, [0, 80] as const, [-1, 10] as const], (pixel) => value(pixel).pipe(Effect.fromResult, Effect.flip));
@@ -56,12 +56,12 @@ it.effect('asks which of several shown windows a pixel counts in, and takes the 
         const second = { ...window, number: 8, container: 2 };
         const state = shows(window, second);
         const { run } = yield* open();
-        yield* Effect.forEach([window, second], ({ number, frame: placed }) => run(ShownImages.show(Capture.fields.source.cases.windows.make({ numbers: [number] }), [Capture.Frame.make({ ...frame, frame: placed, windows: [number] })], { instance: instance.instance, state, before: state })));
-        const unnamed = yield* run(target.place({ state, within: undefined }));
+        yield* Effect.forEach([window, second], ({ number, frame: placed }) => run(ShownImages.show(Capture.fields.source.cases.windows.make({ numbers: [number] }), [Capture.Image.make({ ...frame, frame: placed, windows: [number] })], { instance: instance.instance, state, before: state })));
+        const unnamed = yield* run(target.screenPointOf({ state, within: undefined }));
         const refused = yield* unnamed.value([25, 60]).pipe(Effect.fromResult, Effect.flip);
         assertInstanceOf(refused, McpSchema.InvalidParams);
         assert.include(refused.message, 'in required among images of windows 7 and 8');
-        const named = yield* run(target.place({ state, within: 8 }));
+        const named = yield* run(target.screenPointOf({ state, within: 8 }));
         assert.deepStrictEqual(named.value([25, 60]), Result.succeed({ at: [150, 320], windows: [8], window: Option.some(8) }));
     }),
 );
@@ -76,9 +76,9 @@ it.effect('counts a pixel in the last whole window after a rectangle of it was s
                 [120, 80],
             ]),
         );
-        const whole = yield* run(target.place({ state: instance.state, within: undefined }));
+        const whole = yield* run(target.screenPointOf({ state: instance.state, within: undefined }));
         assert.deepStrictEqual(Result.getOrThrow(whole.value([25, 60])).at, [150, 320]);
-        const named = yield* run(target.place({ state: instance.state, within: undefined, space: crop.value }));
+        const named = yield* run(target.screenPointOf({ state: instance.state, within: undefined, space: crop.value }));
         assert.deepStrictEqual(Result.getOrThrow(named.value([25, 10])).at, [270, 300]);
     }),
 );
@@ -98,7 +98,7 @@ it.effect('counts a pixel in the newest of the rectangles shown of a window no i
                 [120, 80],
             ]),
         );
-        const { value } = yield* run(target.place({ state: instance.state, within: undefined }));
+        const { value } = yield* run(target.screenPointOf({ state: instance.state, within: undefined }));
         assert.deepStrictEqual(Result.getOrThrow(value([25, 10])).at, [270, 300]);
     }),
 );
@@ -110,7 +110,7 @@ it.effect.each([
     Effect.gen(function* () {
         const { run } = yield* open();
         yield* run(sendFrame);
-        const { value } = yield* run(target.place({ state, within: undefined }));
+        const { value } = yield* run(target.screenPointOf({ state, within: undefined }));
         const error = yield* value([25, 60]).pipe(Effect.fromResult, Effect.flip);
         assertInstanceOf(error, AutomationToolsError);
         assert.deepStrictEqual(error.reason, { _tag: 'StaleImage', windows: [7] });
@@ -188,10 +188,10 @@ it.effect.each([{ duration: Duration.millis(200) }, { text: true }])('refuses %j
 
 it.effect('shows the whole screen for all without a target, and only the presented windows of a target held', () =>
     Effect.gen(function* () {
-        const { run, running, sources } = yield* capturing({ screen: () => Effect.succeed({ frames: [Result.succeed(frame)] }) });
+        const { run, list, sources } = yield* capturing({ screen: () => Effect.succeed({ frames: [Result.succeed(frame)] }) });
         const { value } = yield* run(view({ of: 'all', frames: 6 }));
         assert.deepStrictEqual([value.captures.map(({ instance: owner }) => owner), yield* Ref.get(sources)], [[undefined], []]);
-        yield* SubscriptionRef.set(running, [showing(window, { ...window, number: 8, presented: false }, { ...window, number: 9 })]);
+        yield* list([showing(window, { ...window, number: 8, presented: false }, { ...window, number: 9 })]);
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         yield* run(view({ of: 'all', frames: 6 }));
         assert.deepStrictEqual(yield* Ref.get(sources), [{ _tag: 'windows', numbers: [7, 9] }]);
@@ -204,8 +204,8 @@ it.effect.each([
     { case: 'panels alone', stack: [panel], numbers: [5, 12] },
 ] as const)('shows as front the frontmost window or prompt past the panels above it, with the open menus, for $case', ({ stack, numbers }) =>
     Effect.gen(function* () {
-        const { run, running, sources } = yield* capturing();
-        yield* SubscriptionRef.set(running, [showing(...stack, { ...window, number: 12, kind: 'menu' })]);
+        const { run, list, sources } = yield* capturing();
+        yield* list([showing(...stack, { ...window, number: 12, kind: 'menu' })]);
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         yield* run(view({ of: 'front', frames: 6 }));
         assert.deepStrictEqual(yield* Ref.get(sources), [{ _tag: 'windows', numbers }]);
@@ -217,8 +217,8 @@ it.effect.each([
     { shown: 'a status item alone', state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [], statusItems: Result.succeed(1) }), values: ['no window', 'a status item inspect lists'] },
 ])('refuses front of a target that has $shown, naming what it has', ({ state, values }) =>
     Effect.gen(function* () {
-        const { run, running } = yield* open();
-        yield* SubscriptionRef.set(running, [Instance.Watched.make(Struct.assign(instance, { state }))]);
+        const { run, list } = yield* open();
+        yield* list([Instance.Watched.make(Struct.assign(instance, { state }))]);
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         const { value } = yield* run(Effect.flip(view({ of: 'front', frames: 6 })));
         assertInstanceOf(value, AutomationError);
@@ -229,8 +229,8 @@ it.effect.each([
 
 it.effect('shows the windows of a document in whatever application has it open, and refuses a document none has', () =>
     Effect.gen(function* () {
-        const { run, running, sources } = yield* capturing();
-        yield* SubscriptionRef.set(running, [showing({ ...window, document: 'file:///synthetic/board.sketch' }, { ...window, number: 8, document: 'file:///synthetic/other.sketch' })]);
+        const { run, list, sources } = yield* capturing();
+        yield* list([showing({ ...window, document: 'file:///synthetic/board.sketch' }, { ...window, number: 8, document: 'file:///synthetic/other.sketch' })]);
         yield* run(view({ of: 'document', id: 'file:///synthetic/board.sketch', frames: 6 }));
         assert.deepStrictEqual(yield* Ref.get(sources), [{ _tag: 'windows', numbers: [7] }]);
         const { value } = yield* run(Effect.flip(view({ of: 'document', id: 'file:///synthetic/none.sketch', frames: 6 })));

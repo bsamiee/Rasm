@@ -1,46 +1,19 @@
-import { Array, Effect, Filter, Function, Option, Predicate, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Option, Schema, Struct } from 'effect';
 import { AutomationError } from '#/errors';
 import { InterfaceElement } from '#/interface/element';
 import { omitDefault } from '#/omit-default';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const spent = {
+const usageFields = {
     ...Struct.Record(['user', 'system', 'runnable', 'pageWait', 'performanceUser', 'performanceSystem', 'secureSystem', 'performanceSecureSystem', 'billedSystem', 'servicedSystem', 'childUser', 'childSystem', 'childElapsed'], Schema.DurationFromMillis),
     cpuByQoS: Schema.Record(Schema.String, Schema.DurationFromMillis),
     diskBytesRead: Schema.ByteSizeFromNumber,
-    ...Struct.Record(
-        [
-            'diskBytesWritten',
-            'logicalBytesWritten',
-            'pageins',
-            'pageCacheHits',
-            'faults',
-            'copyOnWriteFaults',
-            'idleWakeups',
-            'interruptWakeups',
-            'contextSwitches',
-            'machSystemCalls',
-            'unixSystemCalls',
-            'messagesSent',
-            'messagesReceived',
-            'instructions',
-            'cycles',
-            'performanceInstructions',
-            'performanceCycles',
-            'energy',
-            'performanceEnergy',
-            'billedEnergy',
-            'servicedEnergy',
-            'childPageins',
-            'childIdleWakeups',
-            'childInterruptWakeups',
-        ],
-        Schema.Finite,
-    ),
+    ...Struct.Record(['pageins', 'pageCacheHits', 'faults', 'copyOnWriteFaults', 'idleWakeups', 'interruptWakeups', 'contextSwitches', 'machSystemCalls', 'unixSystemCalls', 'messagesSent', 'messagesReceived', 'childPageins', 'childIdleWakeups', 'childInterruptWakeups'], Schema.Finite),
+    ...Struct.Record(['diskBytesWritten', 'logicalBytesWritten', 'instructions', 'cycles', 'performanceInstructions', 'performanceCycles', 'energy', 'performanceEnergy', 'billedEnergy', 'servicedEnergy'], Schema.Finite),
 };
 const ResourceUsage = Schema.Struct({
-    ...spent,
+    ...usageFields,
     ...Struct.Record(['footprint', 'peakFootprint', 'intervalPeakFootprint', 'resident', 'wired', 'virtual', 'neuralFootprint', 'peakNeuralFootprint', 'intervalPeakNeuralFootprint', 'conclaveFootprint'], Schema.ByteSizeFromNumber),
     uptime: Schema.DurationFromMillis,
     executableUUID: Schema.String.check(Schema.isGUID()),
@@ -79,8 +52,8 @@ const Window = Schema.Struct({
     prompting: omitDefault(Schema.Boolean, false),
     presented: Schema.Boolean,
 });
-const ended = { detail: Schema.Literals(['memory', 'codeSigning', 'decryption']).pipe(Schema.Array, Schema.optionalKey), reportPending: Schema.optionalKey(Schema.Boolean), report: Schema.optionalKey(AutomationError.Result(CrashReport)) };
-const Termination = Schema.TaggedUnion({ status: { status: Schema.Int, ...ended }, signal: { signal: Schema.Int, ...ended }, unread: { failure: AutomationError.Json, ...ended } });
+const terminationFields = { detail: Schema.Literals(['memory', 'codeSigning', 'decryption']).pipe(Schema.Array, Schema.optionalKey), reportPending: Schema.optionalKey(Schema.Boolean), report: Schema.optionalKey(AutomationError.Result(CrashReport)) };
+const Termination = Schema.TaggedUnion({ status: { status: Schema.Int, ...terminationFields }, signal: { signal: Schema.Int, ...terminationFields }, unread: { failure: AutomationError.Json, ...terminationFields } });
 const Status = Schema.TaggedUnion({
     launching: {},
     responding: {},
@@ -91,7 +64,7 @@ const State = Object.assign(
         running: {
             active: Schema.Boolean,
             status: Status,
-            usage: Schema.optionalKey(AutomationError.Result(Schema.Struct({ cause: Schema.Literals(['running', 'runnable', 'paging', 'reading', 'writing', 'idle']), duration: Schema.DurationFromMillis, ...spent, end: ResourceUsage }))),
+            usage: Schema.optionalKey(AutomationError.Result(Schema.Struct({ cause: Schema.Literals(['running', 'runnable', 'paging', 'reading', 'writing', 'idle']), duration: Schema.DurationFromMillis, ...usageFields, end: ResourceUsage }))),
             windows: Schema.Array(Window),
             statusItems: Schema.optionalKey(AutomationError.Result(Schema.Natural)),
         },
@@ -128,34 +101,8 @@ class Instance extends Schema.Opaque<Instance>()(
             () => Array.head(shown),
         );
     };
-    static readonly byInstance = Function.memoize((rows: readonly Instance[]) => Record.fromIterableBy(rows, Struct.get('instance')));
     static readonly isAlive = ({ state }: Pick<Instance, 'state'>) => state._tag !== 'exited';
-    static readonly running = Function.memoize((rows: readonly Instance[]) => Record.filter(Instance.byInstance(rows), Instance.isAlive));
-    static readonly changes = (running: SubscriptionRef.SubscriptionRef<readonly Instance[]>, instance: Instance['instance']) =>
-        running.pipe(
-            SubscriptionRef.changes,
-            Stream.map((rows) => Record.get(Instance.byInstance(rows), instance)),
-        );
-    static readonly exit = (running: SubscriptionRef.SubscriptionRef<readonly Instance[]>, instance: Instance['instance']) => Instance.changes(running, instance).pipe(Stream.dropWhile(Option.isNone), Stream.filter(Predicate.not(Option.exists(Instance.isAlive))), Stream.runHead, Effect.asVoid);
-    static readonly runs =
-        ({ url }: Pick<Instance, 'url'>) =>
-        (instance: Instance) =>
-            instance.url.href === url.href && Instance.isAlive(instance);
-    static readonly forApplication =
-        (rows: readonly Instance[], isAttached: (instance: Instance) => boolean) =>
-        ({ url, identifier }: Pick<Instance, 'url' | 'identifier'>) => {
-            const [own, elsewhere] = Array.partition(
-                byIdentifier(rows).get(identifier) ?? [],
-                Filter.fromPredicate((each: Instance) => each.url.href === url.href),
-            );
-            const [held, foreign] = Array.partition(elsewhere, Filter.fromPredicate(isAttached));
-            return { matched: Array.isReadonlyArrayNonEmpty(own) ? own : held, foreign };
-        };
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const byIdentifier = Function.memoize((rows: readonly Instance[]) => Map.groupBy(Record.values(Instance.running(rows)), Struct.get('identifier')));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

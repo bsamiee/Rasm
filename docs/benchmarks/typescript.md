@@ -237,7 +237,7 @@ Pass a generic function to `work` through an arrow (`(program) => run(program)`)
 Each suite or case group names the production change that turns it red and the metric that change moves:
 
 - `bench-adobe` `@rasm/extendscript` lowering and bundling: pass added to `ScriptEngine.compile` or `bundleScript` (`wall_ns`, `alloc_bytes`)
-- `bench-ai` `@rasm/automation-tools` locate: `InterfaceIndex.locate` indexing every element (`wall_ns`, `alloc_bytes`)
+- `bench-ai` `@rasm/automation-tools` locate: `InterfaceOutline.locate` indexing every element (`wall_ns`, `alloc_bytes`)
 - `bench-ai` `@rasm/mcp` tool calls: decode, encode, or queueing added per call to server dispatch (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/database` index plans: `Catalog.plan` comparing more of each table than the new index reads (`wall_ns`)
 - `bench-data` `@rasm/database` insert and range select: `Table.insert` preparing per row, or `Table.select` decoding twice (`wall_ns`, `alloc_bytes`)

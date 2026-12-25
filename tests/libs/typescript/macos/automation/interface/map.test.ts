@@ -2,9 +2,9 @@ import { assert, describe, it } from '@effect/vitest';
 import { assertDefined } from '@effect/vitest/utils';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
-import type { InterfaceObservation } from '@rasm/macos-automation/interface/observation';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import type { Shortcut } from '@rasm/macos-automation/interface/shortcut';
+import type { InterfaceSnapshot } from '@rasm/macos-automation/interface/snapshot';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { Array, DateTime, Formatter, Option, Predicate, Record, Result, Struct } from 'effect';
 import { LayoutApplication } from '#/interface/layout-application';
@@ -26,7 +26,7 @@ const POSITIONAL = { ...BUTTON_SHAPE, positional: true } as const;
 const TOOLBAR: typeof InterfaceDescription.LocatorPath.Type = [['toolbar', 'tool']];
 const RECTANGLE: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'RECTANGLE_TOOL'] as const);
 const PEN: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'PEN_TOOL'] as const);
-const observedMap = (reads: readonly InterfaceObservation[], initial = InterfaceMap.empty) => reads.reduce((map, read) => map.observe(read, OWNER)[1], initial);
+const observedMap = (reads: readonly InterfaceSnapshot[], initial = InterfaceMap.empty) => reads.reduce((map, read) => map.observe(read, OWNER)[1], initial);
 const customPointer = (tool: string, digest: string): typeof InterfaceTree.Pointer.Type => ({ tool, cursor: { _tag: 'custom', digest, hotSpot: [2, 3], size: [12, 16] } });
 
 const toolbarDescription = (current: string, [rectangle, pen]: readonly [{ readonly label: string; readonly shortcut?: Shortcut; readonly help?: string }, { readonly label: string; readonly shortcut?: Shortcut; readonly help?: string }]) =>
@@ -160,7 +160,7 @@ describe('InterfaceMap.observe', () => {
         assert.deepStrictEqual(changes, []);
         assert.deepStrictEqual(Record.keys(entry.controls).toSorted(), ['renamedFirst', 'renamedSecond']);
         assert.deepStrictEqual(
-            Record.map(entry.controls, (control) => ({ frame: control.frame, ...Struct.pick(control.stats, ['seen', 'first', 'since', 'verified']) })),
+            Record.map(entry.controls, (control) => ({ frame: control.frame, ...Struct.pick(control.stats, ['seen', 'first', 'firstBuild', 'lastBuild']) })),
             {
                 renamedFirst: {
                     frame: Option.some([
@@ -169,8 +169,8 @@ describe('InterfaceMap.observe', () => {
                     ] as const),
                     seen: 3,
                     first: DateTime.makeUnsafe(START),
-                    since: Option.some(BUILDS[0]),
-                    verified: Option.some(BUILDS[1]),
+                    firstBuild: Option.some(BUILDS[0]),
+                    lastBuild: Option.some(BUILDS[1]),
                 },
                 renamedSecond: {
                     frame: Option.some([
@@ -179,8 +179,8 @@ describe('InterfaceMap.observe', () => {
                     ] as const),
                     seen: 2,
                     first: DateTime.makeUnsafe(START + 60_000),
-                    since: Option.some(BUILDS[0]),
-                    verified: Option.some(BUILDS[1]),
+                    firstBuild: Option.some(BUILDS[0]),
+                    lastBuild: Option.some(BUILDS[1]),
                 },
             },
         );
@@ -212,7 +212,7 @@ describe('InterfaceMap.observe', () => {
         assert.isTrue(Record.has(entry.controls, 'old'));
         const { renamed } = entry.controls;
         assertDefined(renamed);
-        assert.deepStrictEqual(Struct.pick(renamed.stats, ['seen', 'first', 'since']), { seen: 1, first: DateTime.makeUnsafe(START + 60_000), since: Option.some(build) });
+        assert.deepStrictEqual(Struct.pick(renamed.stats, ['seen', 'first', 'firstBuild']), { seen: 1, first: DateTime.makeUnsafe(START + 60_000), firstBuild: Option.some(build) });
     });
 
     it.each([
@@ -258,7 +258,7 @@ describe('InterfaceMap.observe', () => {
         const entry = read.containers[DOCUMENT];
         const control = entry?.controls[UNITS];
         assert.deepStrictEqual(entry?.container.title, Option.some('<private> — Preview'));
-        assert.deepStrictEqual(entry?.container.scopes.map(Struct.get('atoms')), [[{ _tag: 'value', at: UNITS, value: '<private>' }]]);
+        assert.deepStrictEqual(entry?.container.readings.map(Struct.get('conditions')), [[{ _tag: 'value', at: UNITS, value: '<private>' }]]);
         assert.deepStrictEqual(control?.label, Option.some({ text: 'Open <private>' }));
         assert.deepStrictEqual(control?.help, Option.some('Read <private>'));
         assert.deepStrictEqual(control?.options, Option.some(['<private>', 'drafts']));
