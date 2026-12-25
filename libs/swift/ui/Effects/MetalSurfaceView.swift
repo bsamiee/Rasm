@@ -260,8 +260,8 @@ private struct SurfaceHostState: Sendable {
         pipelines: Set<EffectLibrary.Pipeline> = []
     ) {
         let previousConfiguration = self.configuration
-        let isReconfigured = previousConfiguration != configuration || self.budget != budget || self.content.cadence != content.cadence
         let isRescheduled = !content.program.isScheduled(like: self.content.program)
+        let isReconfigured = isRescheduled || previousConfiguration != configuration || self.budget != budget || self.content.cadence != content.cadence
         let isPresentationStale = isRescheduled || self.pipelines != pipelines || self.content.cadence != content.cadence
         let isContextStale = self.context.contentIdentity != context.contentIdentity || self.context.interaction != context.interaction
         let isPolicyStale = self.budget != budget || self.renderActivity != renderActivity || previousConfiguration.emptyFrame != configuration.emptyFrame

@@ -66,7 +66,7 @@ public import Rendering
 
     func resolvedFrameLatency(for cadence: EffectPass.Cadence) -> FrameLatency { frameLatency ?? (cadence == .display && !presentsWithTransaction ? .twoFrames : .oneFrame) }
 
-    func resolution(for cadence: EffectPass.Cadence, budget: EffectBudget) -> Double { cadence == .display && contentsGravity == .resize ? min(1, max(minimumResolution, budget.sampleScale)) : 1 }
+    func resolution(for cadence: EffectPass.Cadence, budget: EffectBudget) -> Double { cadence == .display && contentsGravity == .resize ? min(1, max(.ulpOfOne, minimumResolution, budget.sampleScale)) : 1 }
 
     func resolvedFrameRateRange(renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
         let range = preferredFrameRateRange
