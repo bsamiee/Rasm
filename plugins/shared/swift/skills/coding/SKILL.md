@@ -26,7 +26,7 @@ Functional, expression-oriented Swift with algebraic value types, typed failures
 - [03]-[STREAMS](references/streams.md): `AsyncSequence` primitives, `Observations`, `AsyncChannel`, `AsyncAlgorithms`, replay to readers, fan-in
 - [04]-[MACROS](references/macros.md): `SwiftSyntaxMacros` roles, `SwiftDiagnostics`, case switches, tagged enum encoding, stored field tables
 - [05]-[SYSTEM](references/system.md): `FileDescriptor` locks, `Subprocess`, `kqueue` exits, `NetworkListener`, `Configuration`, `ServiceGroup`
-- [06]-[MACOS](references/macos.md): XPC peers, Keychain, post-quantum `CryptoKit`, `SMAppService`, `AppIntents`, `Sparkle`, `MetricKit`
+- [06]-[MACOS](references/macos.md): XPC peers, Keychain, `SMAppService`, `AppIntents`, `Sparkle`, `MetricKit`, capture, event taps, crash-safe state
 - [07]-[INTEROPERABILITY](references/interoperability.md): C++26, `@objc @implementation`, `@c`, `@section`, C arrays, `CFGetTypeID`, audit tokens
 
 Use `swift:build` for manifests, compiler features, and warning groups, `swift:testing` for suites, `code:benchmark` for benchmarks, and `swift:debugging` for runtime defects.
