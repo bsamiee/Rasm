@@ -1,5 +1,5 @@
 import { detectPlatform, getKeyboardLayoutStore, loadKeyboardLayout, matchesKeyboardEvent, parseKeyboardEvent } from '@tanstack/hotkeys';
-import { Array, Effect, Option, Queue, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, MutableRef, Option, Queue, Schema, Stream, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,6 +27,8 @@ const letter = (event: KeyboardEvent): Option.Option<string> => {
     );
 };
 
+const isRelease = (event: KeyboardEvent | PointerEvent): boolean => !(event.altKey || event.ctrlKey || event.metaKey) && (event.type === 'keyup' || ('movementX' in event && (event.movementX !== 0 || event.movementY !== 0)));
+
 const isHeld = (state: typeof State.Type): boolean => State.matchOrElse(state, { Arming: () => true, Holding: () => true, Latched: ({ isModifierHeld }) => isModifierHeld }, () => false);
 
 const SwitcherSession = {
@@ -43,20 +45,22 @@ const SwitcherSession = {
             Released: () => State.matchOrElse(state, { Arming: () => Committed.make({}), Holding: () => Committed.make({}), Latched: ({ query }) => Latched.make({ query, isModifierHeld: false }) }, () => state),
             Typed: ({ text }) => State.matchOrElse(state, { Arming: () => Latched.make({ query: text, isModifierHeld: true }), Holding: () => Latched.make({ query: text, isModifierHeld: true }), Latched: ({ query, isModifierHeld }) => Latched.make({ query: query + text, isModifierHeld }) }, () => state),
         }),
-    modifierRelease: (document: Document): Stream.Stream<KeyboardEvent | PointerEvent> =>
-        Stream.merge(Stream.fromEventListener<KeyboardEvent>(document, 'keyup', { capture: true }), Stream.fromEventListener<PointerEvent>(document, 'pointermove', { capture: true })).pipe(
-            Stream.filter((event) => !(event.altKey || event.ctrlKey || event.metaKey) && (event.type === 'keyup' || ('movementX' in event && (event.movementX !== 0 || event.movementY !== 0)))),
-            Stream.take(1),
-        ),
+    modifierRelease: (document: Document): Stream.Stream<KeyboardEvent | PointerEvent> => Stream.merge(Stream.fromEventListener<KeyboardEvent>(document, 'keyup', { capture: true }), Stream.fromEventListener<PointerEvent>(document, 'pointermove', { capture: true })).pipe(Stream.filter(isRelease), Stream.take(1)),
     letters: (document: Document): Stream.Stream<string> =>
         Stream.callback<string>((queue) =>
             Effect.gen(function* () {
                 yield* Effect.acquireRelease(Effect.sync(loadKeyboardLayout), (release) => Effect.sync(release));
                 const signal = yield* Effect.abortSignal;
+                const isReleased = MutableRef.make(false);
+                const stopAtRelease = (event: KeyboardEvent | PointerEvent) => {
+                    MutableRef.update(isReleased, (wasReleased) => wasReleased || isRelease(event));
+                };
+                document.addEventListener('keyup', stopAtRelease, { capture: true, signal });
+                document.addEventListener('pointermove', stopAtRelease, { capture: true, signal });
                 document.addEventListener(
                     'keydown',
                     (event) => {
-                        Option.map(letter(event), (text) => {
+                        Option.map(MutableRef.get(isReleased) ? Option.none() : letter(event), (text) => {
                             event.preventDefault();
                             return Queue.offerUnsafe(queue, text);
                         });

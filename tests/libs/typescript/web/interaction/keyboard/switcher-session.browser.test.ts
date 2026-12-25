@@ -71,6 +71,25 @@ it.live(
 );
 
 it.live(
+    'leaves a letter to the field the moment Alt goes up, before the session has drawn its release',
+    Effect.fnUntraced(function* () {
+        const { keyboard, expectStatus } = yield* open;
+        yield* keyboard('{Alt>}q');
+        yield* expectStatus('Session', 'Holding');
+        yield* keyboard('d');
+        yield* expectStatus('Session', 'Latched d');
+        const isLeft = yield* Effect.sync(() => {
+            const field = note.element();
+            field.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', code: 'AltLeft', bubbles: true }));
+            return field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ą', code: 'KeyA', altKey: true, bubbles: true, cancelable: true }));
+        });
+        yield* keyboard('{/Alt}');
+
+        expect(isLeft).toBe(true);
+    }),
+);
+
+it.live(
     'opens the sheet once the pointer shows Alt is up, where its release never arrived',
     Effect.fnUntraced(function* () {
         const { keyboard, pointer, expectStatus } = yield* open;
