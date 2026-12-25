@@ -51,9 +51,8 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
     public var body: some View {
         let rows = outline.visible(expanded: expanded)
         let reachable = rows.filter { row in row.isBranch || canActivate(row.item) }.map(\.id)
-        let sections = (section.map { title in outline.sections(of: rows, titled: title) } ?? [(nil, rows[...])]).enumerated().map { offset, section in
-            RowSection(id: .init(offset: offset), title: section.title, rows: section.rows)
-        }
+        let runs: [(title: LocalizedStringResource?, rows: ArraySlice<Outline<Item>.Row>)] = section.map { title in outline.sections(of: rows, titled: title) } ?? [(nil, rows[...])]
+        let sections = runs.enumerated().map { offset, run in RowSection(id: .init(offset: offset), title: run.title, rows: run.rows) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: theme.spacing.xxs) {
                 ForEach(sections) { section in
