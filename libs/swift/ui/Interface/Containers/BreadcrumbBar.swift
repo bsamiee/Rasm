@@ -1,4 +1,3 @@
-internal import Algorithms
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -21,13 +20,11 @@ public import SwiftUI
 public struct BreadcrumbMetrics: Equatable, Hashable, Sendable {
     public static let standard = Self()
 
-    public var minimumCrumbWidth: CGFloat
-    public var compressionExponent: Double
+    public var maximumCrumbs: Int
 
-    public init(minimumCrumbWidth: CGFloat = 24, compressionExponent: Double = 5) {
-        self.minimumCrumbWidth = minimumCrumbWidth.nonnegativeFinite ?? 24
-        self.compressionExponent = compressionExponent.positiveFinite ?? 5
-    }
+    public init(maximumCrumbs: Int = 12) { self.maximumCrumbs = max(2, maximumCrumbs) }
+
+    func hiddenCounts(for count: Int) -> ClosedRange<Int> { max(0, count - max(2, maximumCrumbs))...max(0, count - 2) }
 }
 
 public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
@@ -43,12 +40,36 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
     }
 
     public var body: some View {
-        let lastID = items.last?.id
-
-        BreadcrumbCompressionLayout(spacing: theme.spacing.xs, minimumCrumbWidth: metrics.minimumCrumbWidth, compressionExponent: metrics.compressionExponent) {
-            ForEach(items) { item in crumbView(item, isCurrent: item.id == lastID) }
-        }.accessibilityElement(children: .contain)
+        ViewThatFits(in: .horizontal) { ForEach(metrics.hiddenCounts(for: items.count), id: \.self) { hidden in row(hiding: hidden) } }.accessibilityElement(children: .contain)
     }
+
+    private func row(hiding count: Int) -> some View {
+        let lastID = items.last?.id
+        return HStack(spacing: theme.spacing.xs) {
+            ForEach(items.prefix(1)) { item in crumbView(item, isCurrent: item.id == lastID) }
+            count > 0 ? overflow(items.dropFirst().prefix(count)) : nil
+            ForEach(items.dropFirst(count + 1)) { item in crumbView(item, isCurrent: item.id == lastID) }
+        }
+    }
+
+    private func overflow(_ hidden: ArraySlice<BreadcrumbItem<ID>>) -> some View {
+        HStack(spacing: theme.spacing.xs) {
+            Menu {
+                ForEach(hidden) { item in
+                    Button {
+                        onSelect(item.id)
+                    } label: {
+                        crumbLabel(item)
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+            }.menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize().accessibilityLabel(Text("\(hidden.count) more", bundle: .module))
+            separator
+        }.font(theme.typography.callout).foregroundStyle(.theme(.secondary))
+    }
+
+    private var separator: some View { Image(systemName: "chevron.forward").font(theme.typography.caption2).foregroundStyle(.theme(.muted)).accessibilityHidden(true) }
 
     private func crumbView(_ item: BreadcrumbItem<ID>, isCurrent: Bool) -> some View {
         let siblings = item.siblings.contains { sibling in sibling.id == item.id } ? item.siblings : [BreadcrumbOption(id: item.id, title: item.title, systemImage: item.systemImage)] + item.siblings
@@ -85,65 +106,16 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
                 }.buttonStyle(.plain)
             }
 
-            isCurrent ? nil : Image(systemName: "chevron.forward").font(theme.typography.caption2).foregroundStyle(theme.colors.muted).accessibilityHidden(true)
+            isCurrent ? nil : separator
         }.font(isCurrent ? theme.typography.headline : theme.typography.callout).foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary).accessibilityAddTraits(
-            isCurrent ? .isSelected : [])
+            isCurrent ? .isSelected : []
+        ).help(Text(item.title))
     }
 
     private func crumbLabel(_ item: BreadcrumbItem<ID>) -> some View {
         HStack(spacing: theme.spacing.xxs) {
             item.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
             Text(item.title).lineLimit(1).truncationMode(.middle)
-        }
-    }
-}
-
-private struct BreadcrumbCompressionLayout: Layout {
-    let spacing: CGFloat
-    let minimumCrumbWidth: CGFloat
-    let compressionExponent: Double
-
-    func makeCache(subviews: Subviews) -> [CGSize] { subviews.map { subview in subview.sizeThatFits(.unspecified) } }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache: inout [CGSize]) -> CGSize {
-        let (widths, gap) = allocation(availableWidth: proposal.width, idealWidths: cache.map(\.width))
-        let totalWidth: CGFloat = widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * gap
-        let maxHeight: CGFloat = cache.map(\.height).max() ?? 0
-        return CGSize(width: totalWidth, height: maxHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {
-        let (widths, gap) = allocation(availableWidth: bounds.width, idealWidths: cache.map(\.width))
-        let xPositions = widths.reductions(bounds.minX) { x, width in x + width + gap }
-        zip(zip(subviews, widths), xPositions).forEach { child, x in
-            child.0.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: child.1, height: bounds.height))
-        }
-    }
-
-    private func allocation(availableWidth: CGFloat?, idealWidths: [CGFloat]) -> (widths: [CGFloat], gap: CGFloat) {
-        switch (availableWidth, idealWidths.count) {
-        case (let width?, 1...) where width.isFinite:
-            let gaps = CGFloat(max(0, idealWidths.count - 1))
-            let gap = gaps > 0 ? min(spacing, max(0, width) / gaps) : 0
-            let budget = max(0, width - gaps * gap)
-            let idealTotal = idealWidths.reduce(0, +)
-            let widths = idealTotal > budget ? compress(idealWidths, budget: budget, idealTotal: idealTotal) : idealWidths
-            return (widths, gap)
-        default: return (idealWidths, spacing)
-        }
-    }
-
-    private func compress(_ ideal: [CGFloat], budget: CGFloat, idealTotal: CGFloat) -> [CGFloat] {
-        let scale = budget / idealTotal
-        let compressed = ideal.enumerated().map { index, width in
-            let progress = ideal.count > 1 ? Double(index) / Double(ideal.count - 1) : 1
-            let weight = pow(Double(scale), compressionExponent * (1 - progress))
-            return max(min(minimumCrumbWidth, width), width * CGFloat(weight))
-        }
-        let total = compressed.reduce(0, +)
-        switch total {
-        case ...budget: return zip(compressed, ideal).map { width, ideal in width + (ideal - width) * (budget - total) / (idealTotal - total) }
-        default: return compressed.map { $0 * budget / total }
         }
     }
 }
