@@ -2,6 +2,7 @@ internal import AppKit
 internal import CustomDump
 internal import Desktop
 internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
@@ -145,7 +146,7 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
 
 // --- [PRESENTATION]
 
-@MainActor @Test func aPanelShownOffscreenHasAFrameAndNoWindow() {
+@MainActor @Test(.windowGuard) func aPanelShownOffscreenHasAFrameAndNoWindow() {
     let panel = Desk().panel()
     panel.show(at: .frame(place))
     #expect(panel.isPresented)
@@ -153,7 +154,7 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
     expectNoDifference(panel.panelWindow, nil)
 }
 
-@MainActor @Test func aPanelWithoutAScreenToStandOnStaysClosed() {
+@MainActor @Test(.windowGuard) func aPanelWithoutAScreenToStandOnStaysClosed() {
     let desk = Desk()
     let panel = desk.panel()
     panel.show(at: .screen())
@@ -161,16 +162,15 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
     expectNoDifference(desk.shown.count, 0)
 }
 
-@MainActor @Test(arguments: [(.launcher, 1), (.popover, 0)] as [(PanelProfile, Int)]) func aLauncherAloneBringsItsAppForward(profile: PanelProfile, activations: Int) {
+@MainActor @Test(.windowGuard, arguments: [(.launcher, 1), (.popover, 0)] as [(PanelProfile, Int)]) func aLauncherAloneBringsItsAppForward(profile: PanelProfile, activations: Int) {
     let desk = Desk()
     let panel = desk.panel(profile)
     panel.show(at: .frame(place))
     expectNoDifference(desk.activations, activations)
 }
 
-@MainActor @Test(arguments: [(.popover, 30, true), (.popover, 170, false), (.hud, 30, false)] as [(PanelProfile, CGFloat, Bool)]) func aPanelTakesClicksInItsRegionUnlessItsProfileIgnoresThem(
-    profile: PanelProfile, x: CGFloat, takes: Bool
-) {
+@MainActor @Test(.windowGuard, arguments: [(.popover, 30, true), (.popover, 170, false), (.hud, 30, false)] as [(PanelProfile, CGFloat, Bool)])
+func aPanelTakesClicksInItsRegionUnlessItsProfileIgnoresThem(profile: PanelProfile, x: CGFloat, takes: Bool) {
     let panel = Desk().panel()
     panel.setHitRegion { point, bounds in point.x <= bounds.width * 0.5 }
     panel.show(at: .frame(place))
@@ -178,7 +178,9 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
     expectNoDifference(panel.contains(CGPoint(x: x, y: 30)), takes)
 }
 
-@MainActor @Test(arguments: [(.programmatic, place), (.closed, nil)] as [(DismissReason, CGRect?)]) func aHiddenPanelKeepsItsPlaceAndAClosedOneForgetsIt(reason: DismissReason, frame: CGRect?) {
+@MainActor @Test(.windowGuard, arguments: [(.programmatic, place), (.closed, nil)] as [(DismissReason, CGRect?)]) func aHiddenPanelKeepsItsPlaceAndAClosedOneForgetsIt(
+    reason: DismissReason, frame: CGRect?
+) {
     let desk = Desk()
     let panel = desk.panel()
     var reasons: [DismissReason] = []
@@ -191,7 +193,7 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
     expectNoDifference(desk.hidden, 1)
 }
 
-@MainActor @Test func aPanelClosedWhileItLeavesEndsOnceWithItsFirstReason() {
+@MainActor @Test(.windowGuard) func aPanelClosedWhileItLeavesEndsOnceWithItsFirstReason() {
     let desk = Desk(screen: WindowState(screenVisibleFrame: CGRect(x: 0, y: 0, width: 500, height: 400)))
     let panel = desk.panel()
     var reasons: [DismissReason] = []
@@ -209,7 +211,7 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
     expectNoDifference(desk.hidden, 1)
 }
 
-@MainActor @Test func aCommandOfAPanelRunsOnceThePanelIsGone() {
+@MainActor @Test(.windowGuard) func aCommandOfAPanelRunsOnceThePanelIsGone() {
     let desk = Desk()
     let panel = desk.panel()
     var hiddenBefore: [Int] = []

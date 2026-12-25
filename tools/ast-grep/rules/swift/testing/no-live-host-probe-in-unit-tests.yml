@@ -13,6 +13,8 @@ rule:
     not:
         any:
             - inside: { kind: call_expression, stopBy: end, has: { nthChild: 1, regex: '^\.(enabled|disabled)$' } }
+            - inside: { kind: selector_expression, stopBy: end }
+            - { kind: navigation_expression, regex: '\.(?:makeKeyAndOrderFront|orderFront|orderFrontRegardless)$', inside: { stopBy: end, kind: function_declaration, has: { kind: modifiers, regex: '\.windowGuard\b' } } }
             - { kind: navigation_expression, regex: '\.sleep$', inside: { stopBy: end, kind: macro_invocation, has: { kind: call_suffix, has: { kind: value_arguments, regex: '^\([\t-\r ]*processExitsWith:' } } } }
     any:
         - kind: call_expression

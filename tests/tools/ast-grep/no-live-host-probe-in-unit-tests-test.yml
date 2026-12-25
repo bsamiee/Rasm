@@ -4,6 +4,8 @@ valid:
     - 'import Testing; @Test func stores() { let defaults = UserDefaults(suiteName: "fixture") }'
     - 'func screen() -> NSScreen? { NSScreen.main }'
     - 'import Testing; @Test func ends() async { await #expect(processExitsWith: .success) { try await Task.sleep(for: .milliseconds(20)) } }'
+    - 'import Testing; let shows = #selector(NSWindow.orderFront(_:))'
+    - 'import Testing; @Test(.windowGuard) func shows() { withKnownIssue { panel.orderFrontRegardless() } }'
 invalid:
     - 'import Testing; @Test func ends() async { await #expect(processExitsWith: .success) { NSApplication.shared.activate() } }'
     - 'import Testing; @Test func waits() async throws { try await Task.sleep(for: .seconds(1)) }'
