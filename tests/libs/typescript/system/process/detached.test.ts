@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, layer as suite } from '@effect/vitest';
 import { DetachedProcess } from '@rasm/process/detached';
@@ -105,6 +106,17 @@ suite(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: true
             yield* Fiber.interrupt(stopping);
             yield* until(folder, false);
             assert.deepStrictEqual(yield* left, []);
+        }),
+    );
+
+    it.effect(
+        'states the command that stops a program, for a host that runs commands its own way',
+        Effect.fnUntraced(function* () {
+            const { child, folder, left } = yield* start(`trap "" TERM; ${READY}; while :; do sleep 0.05; done`);
+            const [program, ...args] = child.stopArgv(GRACE);
+            yield* Effect.sync(() => execFileSync(program, args));
+            assert.deepStrictEqual(yield* left, []);
+            assert.isFalse(yield* FileSystem.FileSystem.use((fs) => fs.exists(folder)));
         }),
     );
 

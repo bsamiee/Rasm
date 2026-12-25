@@ -45,7 +45,7 @@ const launch = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
 });
 
 const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: string) {
-    const [engine, detached, path] = yield* Effect.all([Engine, DetachedProcesses, Path.Path]);
+    const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
     const command = yield* OutsideCommand.read(input.command, agentId);
     const recorded = yield* detached.find(agentId);
     const child = yield* Option.match(recorded, { onSome: detached.claim, onNone: () => detached.start({ key: agentId, name: command.label, command: command.process }) });
@@ -59,7 +59,7 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
         Lost: () => Effect.map(DateTime.now, (end) => report('failed', end, ['failure: the run ended with no exit status'])),
         Exited: Effect.fnUntraced(function* ({ code, end }) {
             const written = yield* command.written(child.start);
-            const last = code === 0 ? '' : (yield* engine.process.run(['sh', '-c', 'grep "[^[:space:]]" "$1" | tail -n 1', 'sh', path.join(child.folder, 'stderr')])).stdout.trim();
+            const last = code === 0 ? '' : (yield* engine.process.run(['sh', '-c', 'grep "[^[:space:]]" "$1" | tail -n 1', 'sh', child.stderr])).stdout.trim();
             return report(`exited ${code}`, end, [...written, ...(last === '' ? [] : [`last stderr line: ${last}`])]);
         }),
     });
@@ -67,7 +67,7 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
     const outcome = yield* Effect.raceAll([
         Effect.match(detached.wait(child), { onSuccess: reportExit, onFailure: ({ message }) => Effect.fail(`${command.label} runs on as pid ${child.pid}, watched again by the next call: ${message}`) }),
         Effect.flatMap(elapsed, (elapsedTime) => input.limit.pipe(Duration.subtract(elapsedTime), Duration.max(Duration.zero), Effect.sleep)).pipe(Effect.as(stopAndReport('ended at its limit'))),
-        Effect.map(OutsideCommand.quieted(child.supervisor, input.quiet), (lines) => stopAndReport('ended quiet', lines)),
+        Effect.map(OutsideCommand.quieted(child.pid, input.quiet), (lines) => stopAndReport('ended quiet', lines)),
     ]);
     return yield* outcome;
 });

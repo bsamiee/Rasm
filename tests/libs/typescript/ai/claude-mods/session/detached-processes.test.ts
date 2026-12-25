@@ -1,18 +1,26 @@
 import { expect, layer } from '@effect/vitest';
 import { runProcess } from '@rasm/process/run';
-import { Effect, Fiber, FileSystem, Number, Option, Path, Record, Schedule, Schema, Struct } from 'effect';
+import { ProcessTable } from '@rasm/process/table';
+import { Array, Effect, Fiber, FileSystem, Number, Option, Path, Record, Schedule, Schema, Struct } from 'effect';
 import { PluginSession } from '#/plugin-session';
 import { runsAfter } from '#/runs-after';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const when: unknown = expect.any(String);
+const STUBBORN = 'trap "" TERM; echo ready; while :; do sleep 0.05; done';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeStarted = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.StructWithRest(Schema.Struct({ session: Schema.String, key: Schema.String, pid: Schema.Int, supervisor: Schema.Int, folder: Schema.String, stdout: Schema.String, stderr: Schema.String }), [Schema.Record(Schema.String, Schema.Json)]) }));
+const decodeStarted = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.StructWithRest(Schema.Struct({ session: Schema.String, key: Schema.String, pid: Schema.Int, folder: Schema.String, stdout: Schema.String, stderr: Schema.String }), [Schema.Record(Schema.String, Schema.Json)]) }));
 const decodeStored = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Record(Schema.String, Schema.Json) }));
 const kill = (...targets: readonly string[]) => runProcess(['kill', '-s', 'KILL', '--', ...targets]);
+const findProcess = (pid: number) =>
+    ProcessTable.use(({ processes }) => processes).pipe(
+        Effect.flatMap((processes) => Effect.fromOption(Array.findFirst(processes, (process) => process.pid === pid))),
+        Effect.provide(ProcessTable.layer),
+    );
+const readPrinted = (file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(Effect.repeat({ while: (text) => text === '', schedule: Schedule.spaced('20 millis') }), Effect.timeout('10 seconds'));
 const start = Effect.fnUntraced(function* ({ evaluate }: PluginSession['Service'], key: string, script: string) {
     const { value } = yield* evaluate('Programs.start', key, script).pipe(Effect.flatMap(decodeStarted));
     return value;
@@ -34,7 +42,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
             yield* rewrite(session, child, (stored) => ({ ...stored, copy: 'earlier' }));
 
             expect(child).toMatchObject({ key: 'worker', owner: { pid: session.pid } });
-            expect(yield* session.evaluate('DetachedProcesses.find', 'worker')).toStrictEqual({ value: { _id: 'Option', _tag: 'Some', value: { ...child, loadId: 'earlier' } } });
+            expect(yield* session.evaluate('DetachedProcesses.find', 'worker')).toStrictEqual({ value: { _id: 'Option', _tag: 'Some', value: { ...Struct.omit(child, ['stdout', 'stderr']), loadId: 'earlier' } } });
             expect(yield* session.evaluate('Programs.claim', 'worker')).toStrictEqual({ value: true });
             expect(yield* session.evaluate('Programs.wait', 'worker')).toStrictEqual({ value: { _tag: 'Exited', code: 7, end: when } });
             expect([yield* fs.readFileString(child.stdout), yield* fs.readFileString(child.stderr)]).toStrictEqual(['blue\n', 'red\n']);
@@ -48,7 +56,8 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
             const killed = yield* start(session, 'killed', 'sleep 30');
             const lost = yield* start(session, 'lost', 'sleep 30');
             yield* kill(`-${killed.pid}`);
-            yield* kill(`${lost.supervisor}`, `-${lost.pid}`);
+            const { parent } = yield* findProcess(lost.pid);
+            yield* kill(`${parent}`, `-${lost.pid}`);
 
             expect([yield* session.evaluate('Programs.wait', 'killed'), yield* session.evaluate('Programs.wait', 'lost')]).toStrictEqual([{ value: { _tag: 'Exited', code: 137, end: when } }, { value: { _tag: 'Lost' } }]);
         }),
@@ -89,13 +98,12 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
         'stops a program that ignores its end signal, one with a child, one that ended and one an earlier version stored, and nothing of any is left',
         Effect.fnUntraced(function* () {
             const [fs, session] = yield* Effect.all([FileSystem.FileSystem, PluginSession]);
-            const stubborn = yield* start(session, 'stubborn', 'trap "" TERM; echo ready; while :; do sleep 0.05; done');
+            const stubborn = yield* start(session, 'stubborn', STUBBORN);
             const parent = yield* start(session, 'parent', 'sleep 30 & echo $!; wait');
             const ended = yield* start(session, 'ended', 'true');
             const earlier = yield* start(session, 'earlier', 'sleep 30');
             yield* session.evaluate('Programs.wait', 'ended');
             yield* rewrite(session, earlier, Record.remove('instance'));
-            const readPrinted = (file: string) => fs.readFileString(file).pipe(Effect.repeat({ while: (text) => text === '', schedule: Schedule.spaced('20 millis') }), Effect.timeout('10 seconds'));
             yield* readPrinted(stubborn.stdout);
             const child = Option.getOrThrow(Number.parse(yield* readPrinted(parent.stdout)));
             yield* session.evaluate('Programs.stop', 'stubborn', 1);
@@ -161,12 +169,17 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
             expect([listed, before, after]).toStrictEqual([{ value: [] }, [true, true], [false, true]]);
             expect([yield* running, yield* second.evaluate('DetachedProcesses.list')]).toStrictEqual([[false, false], { value: [] }]);
 
-            const own = yield* start(second, 'own', 'sleep 30');
-            const isStarted = yield* runsAfter(own.pid, 0);
+            const stubborn = yield* start(second, 'stubborn', STUBBORN);
+            const own = [yield* start(second, 'own', 'sleep 30'), stubborn];
+            yield* readPrinted(stubborn.stdout);
+            const areStarted = yield* Effect.forEach(own, ({ pid }) => runsAfter(pid, 0));
             yield* second.end;
             yield* second.exitStatus;
 
-            expect([isStarted, yield* runsAfter(own.pid, '10 seconds')]).toStrictEqual([true, false]);
+            expect([areStarted, yield* Effect.forEach(own, ({ pid }) => runsAfter(pid, '10 seconds'))]).toStrictEqual([
+                [true, true],
+                [false, false],
+            ]);
         }),
     );
 });

@@ -131,15 +131,19 @@ printf '%s\\n' "$launched"`,
     }
 
     signal(name: ChildProcess.Signal) {
-        return this.#attach(SIGNAL, encodeSignal(name)).pipe(Effect.withSpan('DetachedProcess.signal'));
+        return Effect.asVoid(runProcess(this.#attach(SIGNAL, encodeSignal(name)))).pipe(Effect.withSpan('DetachedProcess.signal'));
     }
 
-    stop({ forceKillAfter = '5 seconds' }: Pick<ChildProcess.KillOptions, 'forceKillAfter'> = {}) {
-        return this.#attach(STOP, `${Duration.toSeconds(Duration.min(Duration.fromInputUnsafe(forceKillAfter), LONGEST))}`).pipe(Effect.withSpan('DetachedProcess.stop'));
+    stopArgv({ forceKillAfter = '5 seconds' }: Pick<ChildProcess.KillOptions, 'forceKillAfter'> = {}) {
+        return this.#attach(STOP, `${Duration.toSeconds(Duration.min(Duration.fromInputUnsafe(forceKillAfter), LONGEST))}`);
+    }
+
+    stop(options?: Pick<ChildProcess.KillOptions, 'forceKillAfter'>) {
+        return Effect.asVoid(runProcess(this.stopArgv(options))).pipe(Effect.withSpan('DetachedProcess.stop'));
     }
 
     #attach(script: string, word: string) {
-        return Effect.asVoid(runProcess(['bash', '-c', script, 'bash', this.folder, `${this.pid}`, secondsOf(this.start), this.instance ?? '', word]));
+        return ['bash', '-c', script, 'bash', this.folder, `${this.pid}`, secondsOf(this.start), this.instance ?? '', word] as const;
     }
 }
 
