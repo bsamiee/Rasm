@@ -127,6 +127,7 @@ it.live(
     'takes the name typed in a dialog that an open menu holds',
     Effect.fnUntraced(function* () {
         const { keys } = yield* openCase(DialogCases.menu);
+        yield* click(page.getByRole('menuitem', { name: 'Rename' }));
         yield* click(field('Layer name'));
         yield* keys('Walls');
         yield* Effect.promise(() => expect.element(field('Layer name')).toHaveValue('Walls'));

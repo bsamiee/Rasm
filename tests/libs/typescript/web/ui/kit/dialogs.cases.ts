@@ -8,6 +8,8 @@ import { Case } from 'effect/ui/testing';
 
 const RowMessage = UiSchema.TaggedEnum({ Asked: { row: Schema.String }, Kept: {}, Deleted: {} });
 
+const LayerMessage = UiSchema.TaggedEnum({ Renaming: {} });
+
 const StepMessage = UiSchema.TaggedEnum({ Went: { step: Schema.NullOr(Schema.Literals(['size', 'name'])) } });
 
 const PanelMessage = UiSchema.TaggedEnum({ Opened: {}, Closed: { reason: Schema.String }, Saved: {}, Pressed: {} });
@@ -51,13 +53,13 @@ const SheetSteps = Html.component({ name: 'SheetSteps', model: Schema.Struct({ s
     },
 });
 
-const LayerMenu = Html.component({ name: 'LayerMenu', model: Schema.Null, message: Schema.Never }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) =>
+const LayerMenu = Html.component({ name: 'LayerMenu', model: Schema.Struct({ renaming: Schema.Boolean }), message: LayerMessage }).make({
+    init: () => ({ renaming: false }),
+    update: { Renaming: ($) => $.set({ renaming: true }) },
+    view: (h, { renaming }) =>
         Menu(h, {
-            props: { open: true, items: [{ value: 'archive', label: 'Archive' }] },
-            onEmit: () => undefined,
+            props: { open: true, items: [{ value: 'rename', label: 'Rename' }] },
+            onEmit: { Picked: () => LayerMessage.Renaming(), RequestedOpen: () => undefined, RequestedClose: () => undefined, Highlighted: () => undefined, RequestedQuery: () => undefined, Settled: () => undefined },
             view: (menu) =>
                 h.div.children(
                     menu.trigger({ element: h.button }).children('Layer'),
@@ -67,8 +69,8 @@ const LayerMenu = Html.component({ name: 'LayerMenu', model: Schema.Null, messag
                             menu
                                 .popup(h.div)
                                 .children(
-                                    menu.item({ element: h.div, value: 'archive' }).children('Archive'),
-                                    Dialog(h, { props: { open: true }, onEmit: () => undefined, view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children('Rename layer'), h.input.attr('aria-label', 'Layer name')))) }),
+                                    menu.item({ element: h.div, value: 'rename', closeOnClick: false }).children('Rename'),
+                                    Dialog(h, { props: { open: renaming }, onEmit: () => undefined, view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children('Rename layer'), h.input.attr('aria-label', 'Layer name')))) }),
                                 ),
                         ),
                 ),
