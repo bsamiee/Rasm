@@ -198,31 +198,15 @@ struct LayoutPersistence: Sendable {
 
 // --- [PLACEMENT]
 
-public struct WorkspacePlacementProgress: Codable, Equatable, Sendable {
-    private enum CodingKeys: String, CodingKey {
-        case revision
-        case layoutID
-        case total
-        case placed
-        case failed
-        case supersededBy
-        case expiredCount = "expired"
-    }
-
+@MemberwiseInit(.fileprivate) public struct WorkspacePlacementProgress: Codable, Equatable, Sendable {
     public let revision: UInt64
     public let layoutID: WorkspaceLayoutSnapshot.ID
     public let total: Int
     public let placed: Int
     public let failed: Int
+    public let expired: Int
     public let supersededBy: UInt64?
-    private let expiredCount: Int?
 
-    fileprivate init(revision: UInt64, layoutID: WorkspaceLayoutSnapshot.ID, total: Int, placed: Int, failed: Int, expired: Int, supersededBy: UInt64?) {
-        (self.revision, self.layoutID, self.total, self.placed, self.failed, self.supersededBy) = (revision, layoutID, total, placed, failed, supersededBy)
-        expiredCount = expired == 0 ? nil : expired
-    }
-
-    public var expired: Int { expiredCount ?? 0 }
     public var superseded: Int { supersededBy == nil ? 0 : total - placed - failed }
     public var pending: Int { total - placed - failed - superseded }
 }
