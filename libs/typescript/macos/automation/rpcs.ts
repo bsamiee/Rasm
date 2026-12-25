@@ -17,7 +17,6 @@ import { omitDefault } from '#/omit-default';
 const { instance } = Instance.fields;
 const Milliseconds = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const released = Schema.optionalKey(AutomationError.Json);
-const Milliseconds = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const LaunchEvent = Schema.TaggedUnion({ launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.Boolean }, state: { state: Instance.State }, opened: { reply: Schema.Json }, failed: { failure: AutomationError.Json } });
 const LoginSession = Schema.Struct({ onConsole: omitDefault(Schema.Boolean, true), ...Struct.Record(['locked', 'asleep', 'secureInput'], omitDefault(Schema.Boolean, false)) });
 

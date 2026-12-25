@@ -145,7 +145,7 @@ describe(SwiftVersionActions, () => {
             response: new Response('<rss version="2.0" xmlns:update="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><enclosure url="https://example.com/app-1.3.0.dmg" update:shortVersionString="1.3.0" /></item></channel></rss>'),
             version: { currentVersion: '1.3.0', logText: `Sparkle appcast at ${FEED}` },
         },
-        { case: 'no version from a feed answering 404', response: new Response(null, { status: 404 }), version: null },
+        { case: 'no version from a feed answering 404', response: new Response(null, { status: 404 }), version: { currentVersion: null, logText: `Sparkle appcast at ${FEED}` } },
     ])('reads $case', async ({ response, version }) => {
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
         const tree = createTreeWithEmptyWorkspace();
