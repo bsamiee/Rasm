@@ -132,7 +132,7 @@ public struct SearchField<Suggestions: View>: View {
 
     private var field: some View {
         TextField(text: $text, prompt: Text(prompt)) { Text(prompt) }.textFieldStyle(.plain).focused($isFocused).accessibilityAddTraits(.isSearchField).onSubmit(record).onChange(of: isFocused) {
-            _, isFocused in isFocused ? () : record()
+            record()
         }.onExitCommand(perform: clearsOnEscape && !text.isEmpty ? clear : nil)
     }
 

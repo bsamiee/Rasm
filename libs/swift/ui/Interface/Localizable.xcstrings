@@ -18054,6 +18054,7 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rec. 2020"
+<<<<<<< HEAD
           }
         }
       }
@@ -18172,6 +18173,68 @@
           "stringUnit": {
             "state": "translated",
             "value": "最近使用"
+||||||| parent of 5dbf9faa93 (feat(Interface): remember searches in a search field, and offer suggestions as one types)
+=======
+          }
+        }
+      }
+    },
+    "Recent Searches": {
+      "comment": "Title of the menu in a search field that lists earlier searches.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Letzte Suchen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Búsquedas recientes"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recherches récentes"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ricerche recenti"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近の検索"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 검색"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscas Recentes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Недавние поиски"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近搜索"
+>>>>>>> 5dbf9faa93 (feat(Interface): remember searches in a search field, and offer suggestions as one types)
           }
         }
       }
