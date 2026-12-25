@@ -72,8 +72,8 @@ const cmakeExecutor = executor.batch(
         const performed = Effect.forEach(
             groups,
             Effect.fnUntraced(function* (group) {
-                const refused = yield* Effect.filter(steps, ({ exit }) => (Deferred.isDoneUnsafe(exit) ? exit.pipe(Deferred.await, Effect.isFailure) : Effect.succeed(false)));
-                const [runnable, blocked] = Array.partition(group, (unit) => (refused.some(({ task }) => required(unit.task).includes(task)) ? Result.fail(unit) : Result.succeed(unit)));
+                const failedSteps = yield* Effect.filter(steps, ({ exit }) => (Deferred.isDoneUnsafe(exit) ? exit.pipe(Deferred.await, Effect.isFailure) : Effect.succeed(false)));
+                const [runnable, blocked] = Array.partition(group, (unit) => (failedSteps.some(({ task }) => required(unit.task).includes(task)) ? Result.fail(unit) : Result.succeed(unit)));
                 yield* Effect.forEach(blocked, ({ exit }) => Deferred.interrupt(exit), { discard: true });
                 yield* Array.match(runnable, {
                     onEmpty: () => Effect.void,

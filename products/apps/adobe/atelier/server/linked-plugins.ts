@@ -39,10 +39,10 @@ const makeLinkedPlugins = Effect.fnUntraced(function* <Plugin extends Pick<Peer<
     const require = Effect.fnUntraced(function* <Sub extends Rpc.Any>(target: Target, group: RpcGroup.RpcGroup<Sub>) {
         const { application } = target;
         const plugins = yield* links.current;
-        const refused = SearchError.from({ _tag: 'Missing' }, `linked plugin of ${application.name} serving ${[...group.requests.keys()].join(', ')}`);
+        const refusal = SearchError.from({ _tag: 'Missing' }, `linked plugin of ${application.name} serving ${[...group.requests.keys()].join(', ')}`);
         const waitOrRefuse = Effect.gen(function* () {
             const isAwaited = !plugins.some(({ identity }) => UxpPeer.runsIn(application)(identity)) && (yield* isInstalled(application));
-            return yield* isAwaited ? awaitLinked(target, group) : refused();
+            return yield* isAwaited ? awaitLinked(target, group) : refusal();
         });
         return yield* Option.match(Array.findFirst(plugins, servesIn(application, group)), { onNone: () => waitOrRefuse, onSome: Effect.succeed });
     });

@@ -65,10 +65,10 @@ type Facts<F extends Families> = {
 const { levels, attributes } = pipe(
     FAMILIES,
     Struct.lambda<<F extends Families>(families: F) => { readonly levels: readonly (keyof Facts<F>)[]; readonly attributes: Facts<F> }>((families) => {
-        const spelled = Record.toEntries(families).flatMap(([family, { levelPrefix, parts }]) =>
+        const entries = Record.toEntries(families).flatMap(([family, { levelPrefix, parts }]) =>
             Record.toEntries(parts).flatMap(([part, conformances]) => conformances.map((conformance) => [`${levelPrefix}${part}${conformance}`, { family, part: Number(part), conformance: Option.liftPredicate(conformance, String.isNonEmpty) }] as const)),
         );
-        return { levels: spelled.map(([level]) => level), attributes: Record.fromEntries(spelled) };
+        return { levels: entries.map(([level]) => level), attributes: Record.fromEntries(entries) };
     }),
 );
 

@@ -182,9 +182,9 @@ Sshd.describe('SshClient', (it) => {
             const [connection, outside] = yield* Effect.all([opened('web.example'), opened('web')]);
             const { hostname, user, identityfile } = yield* connection.configuration;
             const whoami = yield* sshd.runForStdout(connection)(['whoami']);
-            const refused = yield* Effect.flip(outside.start);
+            const error = yield* Effect.flip(outside.start);
             assert.deepStrictEqual({ hostname, user, identityfile, whoami }, { hostname: [host], user: ['root'], identityfile: [sshd.files.authority, `${folder}/%h/accepted`], whoami: 'root\n' });
-            assert.match(refused.message, /Permission denied/v);
+            assert.match(error.message, /Permission denied/v);
         }),
     );
 

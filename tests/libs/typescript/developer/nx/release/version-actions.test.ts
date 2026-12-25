@@ -102,12 +102,12 @@ describe('new version', () => {
     });
 
     test.for([
-        { version: '1.2.3', refused: false },
-        { version: '1.2.3-beta.1', refused: true },
-        { version: '1.2.3+build.5', refused: true },
-        { version: '1.2', refused: true },
-        { version: 'v1.2.3', refused: true },
-    ])('$version is refused by a manifest of stable versions: $refused', async ({ version, refused }, { opened }) => {
+        { version: '1.2.3', isRefused: false },
+        { version: '1.2.3-beta.1', isRefused: true },
+        { version: '1.2.3+build.5', isRefused: true },
+        { version: '1.2', isRefused: true },
+        { version: 'v1.2.3', isRefused: true },
+    ])('$version is refused by a manifest of stable versions: $isRefused', async ({ version, isRefused }, { opened }) => {
         const Actions = versionActions({ options: Options, manifests, manifest: Manifest, stable: true })({ writeVersion });
         const { tree, actions } = await opened({ 'pkg/first.json': '{ "version": "1.0.0" }' }, { Actions });
         const failure = await actions
@@ -115,7 +115,7 @@ describe('new version', () => {
             .then(() => undefined)
             .catch((error: unknown) => error);
 
-        expect([failure, tree.listChanges().length]).toStrictEqual(refused ? [expect.objectContaining({ reason: { _tag: 'Mismatch', field: 'version', expected: 'major.minor.patch', actual: version } }), 0] : [undefined, 1]);
+        expect([failure, tree.listChanges().length]).toStrictEqual(isRefused ? [expect.objectContaining({ reason: { _tag: 'Mismatch', field: 'version', expected: 'major.minor.patch', actual: version } }), 0] : [undefined, 1]);
     });
 
     test.for([

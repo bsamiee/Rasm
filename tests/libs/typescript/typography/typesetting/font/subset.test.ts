@@ -60,8 +60,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.subset', (
     methods.effect(
         'refuses an axis the face lacks as Unsupported',
         Effect.fnUntraced(function* () {
-            const refused = yield* Effect.flip(FontLoader.use((loader) => Effect.flatMap(loader.open(INTER_WOFF2), (face) => loader.subset(face, { unicodes: { _tag: 'All' }, axes: { ZZZZ: { _tag: 'Pinned', value: 100 } }, container: 'sfnt' }))));
-            assert.strictEqual(refused._tag === 'TypesettingError' ? refused.reason._tag : refused._tag, 'Unsupported');
+            const error = yield* Effect.flip(FontLoader.use((loader) => Effect.flatMap(loader.open(INTER_WOFF2), (face) => loader.subset(face, { unicodes: { _tag: 'All' }, axes: { ZZZZ: { _tag: 'Pinned', value: 100 } }, container: 'sfnt' }))));
+            assert.strictEqual(error._tag === 'TypesettingError' ? error.reason._tag : error._tag, 'Unsupported');
         }),
     );
 

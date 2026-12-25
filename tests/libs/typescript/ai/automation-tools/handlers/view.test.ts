@@ -76,9 +76,9 @@ it.effect.each([
         yield* view({ of: 7 });
         yield* view(second);
         const unnamed = yield* run(target.screenPointOf({ state: watched.state, container: undefined }));
-        const refused = yield* unnamed.value([25, 60]).pipe(Effect.fromResult, Effect.flip);
-        assertInstanceOf(refused, McpSchema.InvalidParams);
-        assert.strictEqual(refused.message, 'in required among images of windows 7 and 8');
+        const refusal = yield* unnamed.value([25, 60]).pipe(Effect.fromResult, Effect.flip);
+        assertInstanceOf(refusal, McpSchema.InvalidParams);
+        assert.strictEqual(refusal.message, 'in required among images of windows 7 and 8');
         const secondWindow = yield* run(target.screenPointOf({ state: watched.state, container: 8 }));
         assert.deepStrictEqual(secondWindow.value([25, 30]), Result.succeed({ point: [...point], windows: [8], window: Option.some(8) }));
     }),

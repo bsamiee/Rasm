@@ -62,11 +62,11 @@ class Justification extends Data.Class<Settled & { readonly kashida: Option.Opti
         const { ends, set } = Array.lastNonEmpty(lineup);
         const unjustified = ends.released.length > 0 && width < lineWidth(natural) ? Array.append(Array.initNonEmpty(natural), set(ends.released)) : natural;
         const order = justified || width < lineWidth(unjustified) ? Array.dedupeAdjacent(unjustified.flatMap((state) => Record.values(state.ranks()).flat()).toSorted(Order.Number)) : [];
-        const fitted = order.reduce<Array.NonEmptyReadonlyArray<Justification>>((states, rank) => share(states, rank, width), unjustified);
-        const residual = width - lineWidth(fitted);
-        const spaces = Math.sumPrecise(fitted.map(({ base }) => base.word));
-        const filled = justified && residual > 0 && spaces > 0 ? Array.map(fitted, (state) => state.gain('word', (residual * state.base.word) / spaces)) : fitted;
-        const finished = Array.map(filled, (state) => state.finish());
+        const sharedStates = order.reduce<Array.NonEmptyReadonlyArray<Justification>>((states, rank) => share(states, rank, width), unjustified);
+        const residual = width - lineWidth(sharedStates);
+        const spaces = Math.sumPrecise(sharedStates.map(({ base }) => base.word));
+        const expandedStates = justified && residual > 0 && spaces > 0 ? Array.map(sharedStates, (state) => state.gain('word', (residual * state.base.word) / spaces)) : sharedStates;
+        const finished = Array.map(expandedStates, (state) => state.finish());
         return { runs: finished, addedWidths: Record.map(Justification.unadded, (_, mechanism) => Math.sumPrecise(finished.map(({ added }) => added[mechanism]))) };
     };
 
@@ -175,17 +175,17 @@ const settle = ({ shaped: raw, scales, lead, ...fields }: Settled): Justificatio
     const shaped = scales.size === 0 && lead === 0 ? raw : new ShapedText({ ...raw, glyphs: raw.glyphs.map(placeGlyph) });
     const { glyphs } = shaped;
     const { min, desired, max } = paragraph.spacing.letter;
-    const spaced = (min !== 0 || desired !== 0 || max !== 0) && SPACE_RANKS[script.spacing](paragraph).letter.length > 0;
+    const hasLetterSpacing = (min !== 0 || desired !== 0 || max !== 0) && SPACE_RANKS[script.spacing](paragraph).letter.length > 0;
     const letters = glyphs.flatMap((glyph, index) => (isLetter(text, glyph) ? [{ index, cluster: glyph.cluster, advance: glyph.xAdvance }] : []));
-    const unbroken = spaced ? words.wordsIn(span).flatMap((word) => (word.kind === 'number' ? [word.span] : CursiveJoin.of(text, word.span).map(Struct.get('span')))) : [];
-    const slots = (spaced ? Array.window(letters, 2) : []).filter(([before, after]) => !unbroken.some((range) => range.contains(before.cluster) && range.contains(after.cluster)));
+    const unbroken = hasLetterSpacing ? words.wordsIn(span).flatMap((word) => (word.kind === 'number' ? [word.span] : CursiveJoin.of(text, word.span).map(Struct.get('span')))) : [];
+    const slots = (hasLetterSpacing ? Array.window(letters, 2) : []).filter(([before, after]) => !unbroken.some((range) => range.contains(before.cluster) && range.contains(after.cluster)));
     return new Justification({
         ...fields,
         scales,
         lead,
         shaped,
         kashida: Kashida.of({ shaped, words, script, paragraph }),
-        base: { advance: shaped.advance(), word: Math.sumPrecise(glyphs.flatMap(({ cluster, xAdvance }) => (isWordSpace(text, cluster) ? [xAdvance] : []))), slots: new Set(slots.map(([{ index }]) => index)), space: spaced ? font.advance(0x20) : 0, glyph: Math.sumPrecise(letters.map(Struct.get('advance'))) },
+        base: { advance: shaped.advance(), word: Math.sumPrecise(glyphs.flatMap(({ cluster, xAdvance }) => (isWordSpace(text, cluster) ? [xAdvance] : []))), slots: new Set(slots.map(([{ index }]) => index)), space: hasLetterSpacing ? font.advance(0x20) : 0, glyph: Math.sumPrecise(letters.map(Struct.get('advance'))) },
     });
 };
 const share = (states: Array.NonEmptyReadonlyArray<Justification>, rank: number, width: number): Array.NonEmptyReadonlyArray<Justification> => {

@@ -34,7 +34,7 @@ it.effect(
             MutableRef.set(isRead, true);
             return new Uint8Array(1);
         });
-        const refused = yield* chunks.pipe(HttpBody.stream, bodyBytes, Effect.flip);
-        assert.deepStrictEqual([refused._tag, MutableRef.get(isRead)], ['IllegalArgumentError', false]);
+        const error = yield* chunks.pipe(HttpBody.stream, bodyBytes, Effect.flip);
+        assert.deepStrictEqual([error._tag, MutableRef.get(isRead)], ['IllegalArgumentError', false]);
     }),
 );

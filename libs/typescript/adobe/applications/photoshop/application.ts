@@ -181,12 +181,12 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
     static readonly #readImage = Effect.fnUntraced(function* <A>(target: Specifier, options: PixelOptions, read: (image: imaging.GetPixelsResult, host: PhotoshopModule['imaging']) => Promise<A>) {
         const [{ app, imaging: host }, layerOrDocument] = yield* Effect.all([Photoshop, Photoshop.#resolveLayerOrDocument(target)]);
         const source = layerOrDocument instanceof app.Layer ? { documentID: layerOrDocument.document.id, layerID: layerOrDocument.id } : { documentID: layerOrDocument.id };
-        const refused = ObjectModelError.refused(`pixels of ${target.leaf}`);
+        const refusal = ObjectModelError.refused(`pixels of ${target.leaf}`);
         return yield* Photoshop.executeAsModal(`Read pixels of ${target.leaf}`, () =>
             Effect.acquireUseRelease(
-                Effect.tryPromise({ try: () => host.getPixels({ ...options, ...source }), catch: refused }),
-                (image) => Effect.tryPromise({ try: () => read(image, host), catch: refused }),
-                ({ imageData }) => Effect.orDie(Effect.tryPromise({ try: () => Promise.resolve(imageData.dispose()), catch: refused })),
+                Effect.tryPromise({ try: () => host.getPixels({ ...options, ...source }), catch: refusal }),
+                (image) => Effect.tryPromise({ try: () => read(image, host), catch: refusal }),
+                ({ imageData }) => Effect.orDie(Effect.tryPromise({ try: () => Promise.resolve(imageData.dispose()), catch: refusal })),
             ),
         );
     });

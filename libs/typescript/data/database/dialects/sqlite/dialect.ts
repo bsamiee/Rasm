@@ -19,7 +19,7 @@ interface TableObject {
 }
 interface DeclaredObject extends TableObject {
     readonly parts: readonly string[];
-    readonly filled: readonly Statement.Statement<object>[];
+    readonly population: readonly Statement.Statement<object>[];
 }
 type MatchedTable = Reconciliation<ReturnType<typeof inspectTable>>['matched'][number];
 
@@ -278,8 +278,8 @@ const search: NonNullable<SqlDialect['Service']['search']> = ({ sql, name, table
 // --- [OBJECTS]
 
 const declaredObjects = ({ indexes, virtual }: Pick<MatchedTable, 'indexes' | 'virtual'>) => [
-    ...indexes.map(({ name, parts, text }): DeclaredObject => ({ name, parts, kind: 'index', virtual: Option.none(), attached: [{ type: 'index', name, sql: textOf(text([])) }], filled: [] })),
-    ...Option.toArray(virtual).map(({ name, create, triggers, rebuild }): DeclaredObject => ({ name, parts: ['fts'], kind: 'search', virtual: Option.some(textOf(create)), attached: triggers.map((trigger) => ({ type: 'trigger', name: trigger.name, sql: textOf(trigger.create) })), filled: [rebuild] })),
+    ...indexes.map(({ name, parts, text }): DeclaredObject => ({ name, parts, kind: 'index', virtual: Option.none(), attached: [{ type: 'index', name, sql: textOf(text([])) }], population: [] })),
+    ...Option.toArray(virtual).map(({ name, create, triggers, rebuild }): DeclaredObject => ({ name, parts: ['fts'], kind: 'search', virtual: Option.some(textOf(create)), attached: triggers.map((trigger) => ({ type: 'trigger', name: trigger.name, sql: textOf(trigger.create) })), population: [rebuild] })),
 ];
 const matchObjects = (entry: MatchedTable, virtualTables: Record.ReadonlyRecord<string, string>) => {
     const { live, declared } = entry;
@@ -408,7 +408,7 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                         copy: sql`WITH live(${liveColumns}) AS (SELECT ${sql.literal(entry.live.withoutRowid ? '*' : '"rowid", *')} FROM ${entry.table}) INSERT INTO ${quoted(entry.staging)} (${copied}) SELECT ${copied} FROM live`,
                     };
                 });
-                const createObject = ({ virtual, attached, filled }: DeclaredObject) => [...[...Option.toArray(virtual), ...attached.map(Struct.get('sql'))].map((definition) => sql.unsafe(definition)), ...filled];
+                const createObject = ({ virtual, attached, population }: DeclaredObject) => [...[...Option.toArray(virtual), ...attached.map(Struct.get('sql'))].map((definition) => sql.unsafe(definition)), ...population];
                 const attach = ({ attached }: TableObject) => attached.map((object) => sql.unsafe(object.sql));
                 const dropVirtual = ({ name, virtual }: TableObject) => (Option.isSome(virtual) ? [sql`DROP TABLE ${sql(name)}`] : []);
                 const indexed = Array.isReadonlyArrayNonEmpty([...resolved.created.flatMap(declaredObjects), ...altered.flatMap(({ objects }) => objects.missing), ...rebuildStatements.flatMap(({ objects }) => [...objects.matched, ...objects.missing])]);
@@ -425,7 +425,7 @@ const sqliteDialect = <const Fulltext extends boolean = true>(
                             .map(searchName)
                             .filter((name) => Record.has(observed.virtual, name))
                             .map((name) => sql`DROP TABLE ${sql(name)}`),
-                        ...resolved.created.flatMap((entry) => [entry.create(), ...declaredObjects(entry).flatMap((object) => createObject({ ...object, filled: [] }))]),
+                        ...resolved.created.flatMap((entry) => [entry.create(), ...declaredObjects(entry).flatMap((object) => createObject({ ...object, population: [] }))]),
                         ...altered.flatMap(({ table, objects, dropping, added }) => [
                             ...objects.obsolete.flatMap((object) => [...dropVirtual(object), ...object.attached.map(({ type, name }) => sql`DROP ${sql.literal(type.toUpperCase())} ${sql(name)}`)]),
                             ...dropping.map(({ name }) => sql`ALTER TABLE ${table} DROP COLUMN ${sql(name)}`),

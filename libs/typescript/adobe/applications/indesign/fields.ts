@@ -95,10 +95,10 @@ const Fields = {
     isRecord: (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(value) && isRecord(value),
     encode: (value: unknown) => encode(value, encoding),
     read: <S extends Schema.Top, E = never, R = never>(schema: S, subject: string, value: () => unknown, compute: Compute<E, R> = Record.empty) => {
-        const refused = (cause: unknown) => (isObjectModelError(cause) ? cause : ObjectModelError.refused(subject)(cause));
-        return Effect.try({ try: value, catch: refused }).pipe(
+        const refusal = (cause: unknown) => (isObjectModelError(cause) ? cause : ObjectModelError.refused(subject)(cause));
+        return Effect.try({ try: value, catch: refusal }).pipe(
             Effect.flatMap((native) => pickBy(compute)({ ast: SchemaAST.toEncoded(schema.ast), value: native })),
-            Effect.flatMap((fields) => Effect.try({ try: () => Fields.encode(fields), catch: refused })),
+            Effect.flatMap((fields) => Effect.try({ try: () => Fields.encode(fields), catch: refusal })),
             Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.toCodecJson(schema)), Effect.orDie)),
         );
     },

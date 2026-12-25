@@ -44,7 +44,7 @@ class ToolCalls extends Context.Service<ToolCalls>()('@rasm/claude-mods/session/
                     const answer = Exit.getSuccess(exit);
                     const result = Option.filter(answer, ({ deny }) => deny === undefined);
                     const [end, analyzeCommand] = yield* Effect.all([DateTime.now, AnalyzeCommand]);
-                    const analysis = yield* Option.map(Option.all({ command, result }), (ran) => analyzeCommand(ran.command, agentId)).pipe(Effect.transposeOption);
+                    const analysis = yield* Option.map(Option.all({ command, result }), ({ command: source }) => analyzeCommand(source, agentId)).pipe(Effect.transposeOption);
                     const { background = Option.none(), opaque = true, ...facts } = { ...Option.getOrUndefined(analysis), ...Option.getOrUndefined(Option.flatMap(result, reportOf(tool))) };
                     const isHarmless = Option.exists(answer, ({ deny, isReadOnly }) => deny !== undefined || isReadOnly === true);
                     const ending = Option.isSome(background) ? {} : { end: Option.some(end), outcome: Option.match(answer, { onNone: (): ToolCallRecord['outcome'] => 'failed', onSome: outcomeOf }) };

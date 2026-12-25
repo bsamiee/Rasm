@@ -154,10 +154,10 @@ describe('test', () => {
     const tested = `/// ~~~\n/// ${marking('documented')}\n/// ~~~\n${ONE}\n#[test]\nfn unit() {\n    ${marking('unit')}\n}\n`;
 
     test.for([
-        { case: 'unit and documentation tests through nextest and rustdoc', files: NEXTEST, manifest: '', ran: { unit: true, documented: true } },
-        { case: 'unit and documentation tests through cargo test without a nextest configuration', files: {}, manifest: '', ran: { unit: true, documented: true } },
-        { case: 'documentation tests alone for a library that turns its unit tests off', files: NEXTEST, manifest: '\n[lib]\ntest = false\n', ran: { unit: false, documented: true } },
-    ])('runs $case', async ({ files, manifest, ran }, { workspace, crates, cargo }) => {
+        { case: 'unit and documentation tests through nextest and rustdoc', files: NEXTEST, manifest: '', expectedRuns: { unit: true, documented: true } },
+        { case: 'unit and documentation tests through cargo test without a nextest configuration', files: {}, manifest: '', expectedRuns: { unit: true, documented: true } },
+        { case: 'documentation tests alone for a library that turns its unit tests off', files: NEXTEST, manifest: '\n[lib]\ntest = false\n', expectedRuns: { unit: false, documented: true } },
+    ])('runs $case', async ({ files, manifest, expectedRuns }, { workspace, crates, cargo }) => {
         const graph = await crates({ kit: { manifest, files: { 'src/lib.rs': tested } } })
             .write(files)
             .graph(rust);
@@ -167,7 +167,7 @@ describe('test', () => {
         const results = await Promise.all(suites.map((target) => workspace.execute(cargoExecutor, { graph, project: 'kit', target })));
 
         expect(results.every(({ success }) => success)).toBe(true);
-        expect(Record.map(ran, (_, name) => existsSync(join(workspace.root, 'crates/kit', name)))).toStrictEqual(ran);
+        expect(Record.map(expectedRuns, (_, name) => existsSync(join(workspace.root, 'crates/kit', name)))).toStrictEqual(expectedRuns);
     });
 });
 

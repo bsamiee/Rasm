@@ -137,11 +137,11 @@ describe.concurrent('one MSBuild run per batch', () => {
             })
             .graph({});
 
-        const ran = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'app', 'bad'], target: 'build' });
+        const results = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'app', 'bad'], target: 'build' });
         const missingName: unknown = expect.stringMatching(/^Broken\.cs\(3,57\): error CS0103: /v);
 
         expect(
-            Record.map(ran, ({ success, terminalOutput }) => ({
+            Record.map(results, ({ success, terminalOutput }) => ({
                 success,
                 lines: Iterator.from(String.linesIterator(terminalOutput))
                     .map((line) => basename(line))
@@ -165,9 +165,9 @@ describe.concurrent('one MSBuild run per batch', () => {
 
         const printed = vi.spyOn(console, 'error').mockReturnValue();
 
-        const ran = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'app'], target: 'build' });
+        const results = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'app'], target: 'build' });
 
-        expect(Record.map(ran, Struct.pick(['success', 'terminalOutput']))).toStrictEqual({ 'lib:build': { success: false, terminalOutput: '' }, 'app:build': { success: false, terminalOutput: '' } });
+        expect(Record.map(results, Struct.pick(['success', 'terminalOutput']))).toStrictEqual({ 'lib:build': { success: false, terminalOutput: '' }, 'app:build': { success: false, terminalOutput: '' } });
         expect(printed.mock.calls.join('\n').match(/error NU1004/gv)).toHaveLength(1);
     });
 
@@ -183,11 +183,11 @@ describe.concurrent('one MSBuild run per batch', () => {
         const graph = await workspace.write({ 'lib/lib.csproj': project(''), 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n', 'app/app.csproj': project(''), 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n', ...declared({ lib: [], app: [] }) }).graph({});
         const before = vi.getRealSystemTime();
 
-        const ran = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'app'], target: 'build' });
+        const results = await workspace.batch(buildExecutor, { graph, projects: ['lib', 'app'], target: 'build' });
 
         const after = vi.getRealSystemTime();
 
-        expect(Record.map(ran, ({ startTime = 0, endTime = 0 }) => [before, startTime, endTime, after].filter((time, index, times) => time < (times[index - 1] ?? time)))).toStrictEqual({ 'lib:build': [], 'app:build': [] });
+        expect(Record.map(results, ({ startTime = 0, endTime = 0 }) => [before, startTime, endTime, after].filter((time, index, times) => time < (times[index - 1] ?? time)))).toStrictEqual({ 'lib:build': [], 'app:build': [] });
     });
 });
 

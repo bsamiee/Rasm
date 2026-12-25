@@ -31,12 +31,12 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshKey', (keys
             const [ed25519, ecdsa, rsa] = yield* Effect.all([SshKey.generate('ed25519'), SshKey.generate('ecdsa-p256'), SshKey.generate({ name: 'rsa', modulusLength: 2048 })], { concurrency: 'unbounded' });
             const decided = Record.map(
                 {
-                    accepted: [ed25519.publicKey.toString(), `${ed25519.publicKey.toString()} alice@host`, ecdsa.publicKey.toString(), rsa.publicKey.toString(), `${hardware} hardware@key`],
-                    refused: ['', 'not-a-key', `${ed25519.publicKey.toString()}\nextra`, `${ed25519.publicKey.toString()} bad\tcomment`, 'ssh-ed25519 AAAA', 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5', 'ssh-ed25519 !!invalid!!'],
+                    valid: [ed25519.publicKey.toString(), `${ed25519.publicKey.toString()} alice@host`, ecdsa.publicKey.toString(), rsa.publicKey.toString(), `${hardware} hardware@key`],
+                    invalid: ['', 'not-a-key', `${ed25519.publicKey.toString()}\nextra`, `${ed25519.publicKey.toString()} bad\tcomment`, 'ssh-ed25519 AAAA', 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5', 'ssh-ed25519 !!invalid!!'],
                 },
                 Array.map((line) => Result.match(Schema.decodeResult(SshKey.Line)(line), { onFailure: () => 'refused', onSuccess: (key) => (key.toString() === line ? 'kept' : key.toString()) })),
             );
-            assert.deepStrictEqual(decided, { accepted: Array.replicate('kept', 5), refused: Array.replicate('refused', 7) });
+            assert.deepStrictEqual(decided, { valid: Array.replicate('kept', 5), invalid: Array.replicate('refused', 7) });
         }),
     );
 
@@ -209,8 +209,8 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshCertificate
         'refuses to issue a certificate with $label',
         Effect.fnUntraced(function* ({ issueOptions, detail }) {
             const { authority, subject } = yield* pairs;
-            const refused = yield* Effect.flip(SshCertificate.issue(subject.publicKey, { authority: authority.privateKey, keyId: 'refused', principals: ['root'], validAfter: issuedAt, ...issueOptions }));
-            assert.deepStrictEqual(refused.reason, { _tag: 'Protocol', detail });
+            const error = yield* Effect.flip(SshCertificate.issue(subject.publicKey, { authority: authority.privateKey, keyId: 'refused', principals: ['root'], validAfter: issuedAt, ...issueOptions }));
+            assert.deepStrictEqual(error.reason, { _tag: 'Protocol', detail });
         }),
     );
 });

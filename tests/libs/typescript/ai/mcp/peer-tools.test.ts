@@ -63,8 +63,8 @@ describe('linked plugin', () => {
         'answers a key the strict plugin tool does not take with the refusal the plugin words, as an error result',
         Effect.fnUntraced(function* () {
             const { client, handle, calls } = yield* connectPeer();
-            const refused = yield* client.callTool({ name: 'unique', arguments: { handle, extra: 'kept' } });
-            assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(calls)], [true, ['Expected no excess property', '  at ["extra"]'], []]);
+            const refusal = yield* client.callTool({ name: 'unique', arguments: { handle, extra: 'kept' } });
+            assert.deepStrictEqual([refusal.isError, SampleServer.lines(refusal), yield* Ref.get(calls)], [true, ['Expected no excess property', '  at ["extra"]'], []]);
         }, Effect.scoped),
     );
 
@@ -142,8 +142,8 @@ describe('linked plugin', () => {
                 const own = yield* SubscriptionRef.get(peers);
                 yield* SubscriptionRef.set(peers, [...own, yield* connect('other', 'Second')]);
                 yield* settle;
-                const refused = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Ghost' } });
-                assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(calls)], [true, ['unique: no peer named so, serving in Host, Second'], []]);
+                const refusal = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Ghost' } });
+                assert.deepStrictEqual([refusal.isError, SampleServer.lines(refusal), yield* Ref.get(calls)], [true, ['unique: no peer named so, serving in Host, Second'], []]);
                 const selected = yield* client.callTool({ name: 'unique', arguments: { handle, destination: 'Second' } });
                 assert.deepStrictEqual([selected.isError, SampleServer.lines(selected), yield* Ref.get(calls), (yield* Ref.get(options)).toSorted()], [false, ['other', 'first block', 'second block'], ['other'], ['Host', 'Second']]);
             }),

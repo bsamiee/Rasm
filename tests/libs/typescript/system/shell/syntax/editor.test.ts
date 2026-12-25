@@ -51,7 +51,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
         '$name in bash and zsh as their real shells run it',
         Effect.fnUntraced(function* ({ source, fragment = ':', edits, args, input = '' }) {
             const [shell, installedShell, { standard }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
-            const ran = yield* Effect.forEach(
+            const runs = yield* Effect.forEach(
                 [standard.bash, standard.zsh],
                 Effect.fnUntraced(function* (dialect) {
                     const [script, replacement] = yield* Effect.all([shell.parse(source, { dialect }), shell.parse(fragment, { dialect })]);
@@ -60,7 +60,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
                     return { exit, args: records.map(Struct.get('args')), input: records.map(Struct.get('input')).join('') };
                 }),
             );
-            assert.deepStrictEqual<unknown>(ran, Array.replicate({ exit: 0, args, input }, 2));
+            assert.deepStrictEqual<unknown>(runs, Array.replicate({ exit: 0, args, input }, 2));
         }),
     );
 
@@ -72,7 +72,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
         Effect.fnUntraced(function* ({ source, nested, word, target, expected }) {
             const [shell, installedShell, { standard }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
             const inner = yield* shell.parse(nested, { dialect: standard.sh });
-            const ran = yield* Effect.forEach(
+            const runs = yield* Effect.forEach(
                 [standard.bash, standard.zsh],
                 Effect.fnUntraced(function* (dialect) {
                     const script = yield* shell.parse(source, { dialect });
@@ -81,7 +81,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('editor', (it) => 
                     return { exit, args: records.map(Struct.get('args')) };
                 }),
             );
-            assert.deepStrictEqual<unknown>(ran, Array.replicate({ exit: 0, args: [expected] }, 2));
+            assert.deepStrictEqual<unknown>(runs, Array.replicate({ exit: 0, args: [expected] }, 2));
         }),
     );
 

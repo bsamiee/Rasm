@@ -71,8 +71,8 @@ Sshd.describe('SshConnection', (it) => {
             const sshd = yield* Sshd;
             const client = yield* sshd.client('printed');
             const printed = yield* client.run(['sh', '-c', 'printf "[%s][%s]" "$GREETING" "$SENT"'], { env: { GREETING: 'two words "quoted"', SENT: Redacted.make('secret') } });
-            const refused = yield* Effect.flip(client.run(['true'], { env: { UNLISTED: Redacted.make('secret') } }));
-            assert.deepStrictEqual([printed, sshd.reasonOf(refused)], ['[two words "quoted"][secret]', 'Refused']);
+            const error = yield* Effect.flip(client.run(['true'], { env: { UNLISTED: Redacted.make('secret') } }));
+            assert.deepStrictEqual([printed, sshd.reasonOf(error)], ['[two words "quoted"][secret]', 'Refused']);
         }),
     );
 
@@ -82,8 +82,8 @@ Sshd.describe('SshConnection', (it) => {
             const sshd = yield* Sshd;
             const { connection } = yield* sshd.client('login');
             const session = yield* connection.session(undefined, { env: { SENT: 'sent' }, stdin: Stream.make(new TextEncoder().encode('echo "$SENT"\n')) });
-            const refused = yield* Effect.flip(connection.session(undefined, { env: { UNLISTED: 'plain' } }));
-            assert.deepStrictEqual([yield* session.stdout.pipe(Stream.decodeText, Stream.mkString), refused._tag === 'SshError' && refused.reason], ['sent\n', { _tag: 'Refused', detail: 'env UNLISTED' }]);
+            const error = yield* Effect.flip(connection.session(undefined, { env: { UNLISTED: 'plain' } }));
+            assert.deepStrictEqual([yield* session.stdout.pipe(Stream.decodeText, Stream.mkString), error._tag === 'SshError' && error.reason], ['sent\n', { _tag: 'Refused', detail: 'env UNLISTED' }]);
         }),
     );
 

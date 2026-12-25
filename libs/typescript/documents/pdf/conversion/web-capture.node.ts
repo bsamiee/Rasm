@@ -67,7 +67,7 @@ const navigate = (page: Page, url: string, subject: string) =>
         Effect.flatMap((response) =>
             Option.fromNullOr(response).pipe(
                 Option.filter((answered) => !answered.ok()),
-                Option.map((refused) => Effect.fail(PdfError.of(HttpClient.isTransientResponse(HttpClientResponse.fromWeb(HttpClientRequest.get(url), new Response(null, { status: refused.status() }))) ? { _tag: 'Unavailable' } : { _tag: 'Missing' }, subject, refused.statusText()))),
+                Option.map((failedResponse) => Effect.fail(PdfError.of(HttpClient.isTransientResponse(HttpClientResponse.fromWeb(HttpClientRequest.get(url), new Response(null, { status: failedResponse.status() }))) ? { _tag: 'Unavailable' } : { _tag: 'Missing' }, subject, failedResponse.statusText()))),
                 Effect.transposeOption,
             ),
         ),

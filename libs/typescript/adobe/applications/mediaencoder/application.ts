@@ -90,19 +90,19 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
     ) {
         const host = yield* MediaEncoder;
         const { RenderQueue } = host;
-        const refused = ObjectModelError.refused(`encode to ${output.nativePath}`);
-        const call = (run: () => unknown) => Effect.tryPromise({ try: () => Promise.resolve(run()), catch: refused });
+        const refusal = ObjectModelError.refused(`encode to ${output.nativePath}`);
+        const call = (run: () => unknown) => Effect.tryPromise({ try: () => Promise.resolve(run()), catch: refusal });
         const { jobGroupId, jobId, outputPath } = yield* call(() =>
             'nativePath' in source
                 ? RenderQueue[projectItem === undefined ? 'enqueueFile' : 'enqueueProjectItem'](source.nativePath, ...Array.fromNullishOr(projectItem), preset, output.nativePath, makeRenderOptions(host, rendering))
                 : RenderQueue.stitchFiles(Array.map(source, Struct.get('nativePath')), preset, output.nativePath),
         ).pipe(
             Effect.flatMap(decodeReply),
-            Effect.filterOrFail(({ result }) => result === RenderQueue.RESULT_SUCCESS, refused),
+            Effect.filterOrFail(({ result }) => result === RenderQueue.RESULT_SUCCESS, refusal),
         );
         const start = call(() => RenderQueue.start()).pipe(
             Effect.filterOrElse(Predicate.isTruthy, () => call(() => decodeQueue(RenderQueue.getInstance()).getStatus() === RenderQueue.RENDER_QUEUE_RUNNING)),
-            Effect.filterOrFail(Predicate.isTruthy, () => refused()),
+            Effect.filterOrFail(Predicate.isTruthy, () => refusal()),
         );
         yield* started ? start : Effect.void;
         return { job: Specifier.root.child('renderJobGroup', { id: jobGroupId }).child('renderJob', { batchItemID: jobId }), outputPath };
@@ -111,12 +111,12 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
         Effect.fnUntraced(function* (target: Specifier) {
             const { containment, ProgressCategoryContainer, ProgressItem, RenderJob, RenderQueue } = yield* MediaEncoder;
             const job = yield* Effect.flatMap(containment.resolve(target), decodeJob);
-            const refused = ObjectModelError.refused(`encode of ${target.leaf}`);
+            const refusal = ObjectModelError.refused(`encode of ${target.leaf}`);
             const read = Effect.gen(function* () {
-                const { status, percent, message, error } = yield* Effect.try({ try: () => decodeJobState({ status: job.getStatus(), percent: job.getEncodeProgress(), message: job.getEncodeProgressMessage(), error: job.getErrorText() }), catch: refused });
+                const { status, percent, message, error } = yield* Effect.try({ try: () => decodeJobState({ status: job.getStatus(), percent: job.getEncodeProgress(), message: job.getEncodeProgressMessage(), error: job.getErrorText() }), catch: refusal });
                 const name = yield* Effect.fromOption(
                     Array.findFirst(Struct.keys(STATUS_ENDS), (each) => RenderJob[each] === status),
-                    () => refused(error),
+                    () => refusal(error),
                 );
                 return { status: name, message, completed: percent / 100 };
             });
@@ -207,8 +207,8 @@ const attach = Effect.fnUntraced(function* (events: Queue.Queue<NamedEvent>, loc
     yield* Effect.forEach(
         names,
         (name) => {
-            const refused = ObjectModelError.refused(`listener of ${name}`);
-            const call = (run: () => unknown) => Effect.try({ try: run, catch: refused });
+            const refusal = ObjectModelError.refused(`listener of ${name}`);
+            const call = (run: () => unknown) => Effect.try({ try: run, catch: refusal });
             const listener = (event: Event) => {
                 Queue.offerUnsafe(events, { name, event });
             };
@@ -217,7 +217,7 @@ const attach = Effect.fnUntraced(function* (events: Queue.Queue<NamedEvent>, loc
                     Effect.filterOrFail(
                         call(() => emitter.subscribeToEvent(name)),
                         Predicate.isTruthy,
-                        () => refused(),
+                        () => refusal(),
                     ),
                     call(() => emitter.addEventListener(name, listener)),
                 ),

@@ -117,11 +117,11 @@ describe('release-publish executor', () => {
     });
 
     test.for([
-        { version: '0.9.0', status: 200, published: ['.artifacts/lib/lib-1.0.0.tgz|0.9.0|lib@0.9.0|latest'], refused: false },
-        { version: '1.0.0', status: 200, published: [], refused: false },
-        { version: '2.0.0-beta.1', status: 200, published: [], refused: false },
-        { version: '1.0.0', status: 403, published: [], refused: true },
-    ])('publishes $published for $version where npm answers $status', async ({ version, status, published, refused }, { workspace, publish }) => {
+        { version: '0.9.0', status: 200, published: ['.artifacts/lib/lib-1.0.0.tgz|0.9.0|lib@0.9.0|latest'], isRefused: false },
+        { version: '1.0.0', status: 200, published: [], isRefused: false },
+        { version: '2.0.0-beta.1', status: 200, published: [], isRefused: false },
+        { version: '1.0.0', status: 403, published: [], isRefused: true },
+    ])('publishes $published for $version where npm answers $status', async ({ version, status, published, isRefused }, { workspace, publish }) => {
         const manifest = { name: '@scope/lib', version };
         const versions = Record.fromIterableWith(['1.0.0', '2.0.0', '2.0.0-beta.1', '2.0.0-beta.2'], (registryVersion) => [registryVersion, { ...manifest, version: registryVersion }]);
         await using registry = createServer((_request, response) => {
@@ -140,6 +140,6 @@ describe('release-publish executor', () => {
             options: { commands: [pushed] },
         });
 
-        expect([outcome.published, matchError(Schema.Struct({ message: Schema.Literal(`${manifest.name}@${version}: npm registry lookup failed`) }))(outcome.failure)]).toStrictEqual([published, refused]);
+        expect([outcome.published, matchError(Schema.Struct({ message: Schema.Literal(`${manifest.name}@${version}: npm registry lookup failed`) }))(outcome.failure)]).toStrictEqual([published, isRefused]);
     });
 });

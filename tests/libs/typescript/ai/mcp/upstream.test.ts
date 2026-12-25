@@ -241,9 +241,9 @@ describe('upstream session', () => {
         Effect.fnUntraced(function* ({ filter, expected }) {
             const { client } = yield* connectProxy(McpProtocol.v2025_11_25, { filters: { tools: filter } });
             const names = yield* SampleServer.names(client);
-            const refused = yield* Effect.flip(client.callTool({ name: 'secret', arguments: {} }));
-            assertInstanceOf(refused, McpSchema.McpErrorBase);
-            assert.deepStrictEqual([Array.filter(names, (name) => name === 'echo' || name === 'secret' || name === 'ephemeral').toSorted(), refused.code], [expected, -32_602]);
+            const refusal = yield* Effect.flip(client.callTool({ name: 'secret', arguments: {} }));
+            assertInstanceOf(refusal, McpSchema.McpErrorBase);
+            assert.deepStrictEqual([Array.filter(names, (name) => name === 'echo' || name === 'secret' || name === 'ephemeral').toSorted(), refusal.code], [expected, -32_602]);
         }),
     );
 
@@ -356,8 +356,8 @@ describe('upstream session', () => {
             const handle = yield* Effect.fromOption(SampleServer.readHandle(line));
             assert.deepStrictEqual([initial.isError === true, value], [false, 'available']);
             yield* change({ available: false });
-            const refused = yield* client.callTool({ name: 'ephemeral', arguments: { handle } });
-            assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), (yield* counts).invalid], [true, ['entry no longer available'], 1]);
+            const refusal = yield* client.callTool({ name: 'ephemeral', arguments: { handle } });
+            assert.deepStrictEqual([refusal.isError, SampleServer.lines(refusal), (yield* counts).invalid], [true, ['entry no longer available'], 1]);
             const updated = yield* SampleServer.awaitListing(client, SampleServer.names(client), (names) => !names.includes('ephemeral'));
             assert.include(updated, 'echo');
             const absent = yield* Effect.flip(client.callTool({ name: 'ephemeral', arguments: { handle } }));

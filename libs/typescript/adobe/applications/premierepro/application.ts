@@ -51,7 +51,7 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
     static readonly execute = (code: string) => Effect.flatMap(PremierePro.snapshot, ({ containment }) => containment.evaluate(code));
     static readonly commit = Effect.fnUntraced(function* (label: string, plan: (project: Project) => readonly { readonly subject: string; readonly action: Action }[], { project: target }: { readonly project?: Project | undefined } = {}) {
         const project = target ?? (yield* Effect.flatMap(PremierePro.activeProject, Effect.fromOption(SearchError.from({ _tag: 'Missing' }, 'active project'))));
-        const refused = ObjectModelError.refused(label);
+        const refusal = ObjectModelError.refused(label);
         const declined = yield* Effect.try({
             try: () => {
                 const declinedSubjects = MutableRef.make<readonly string[]>([]);
@@ -64,9 +64,9 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
                 });
                 return MutableRef.get(declinedSubjects);
             },
-            catch: refused,
+            catch: refusal,
         });
-        yield* Array.match(declined, { onEmpty: () => Effect.void, onNonEmpty: (subjects) => refused({ declined: subjects }) });
+        yield* Array.match(declined, { onEmpty: () => Effect.void, onNonEmpty: (subjects) => refusal({ declined: subjects }) });
     });
 
     // --- [EXPORTS]
@@ -114,9 +114,9 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const confirm = (subject: string, ask: () => Promise<boolean>) => {
-    const refused = ObjectModelError.refused(subject);
-    return Effect.tryPromise({ try: ask, catch: refused }).pipe(
-        Effect.filterOrFail(Predicate.isTruthy, () => refused()),
+    const refusal = ObjectModelError.refused(subject);
+    return Effect.tryPromise({ try: ask, catch: refusal }).pipe(
+        Effect.filterOrFail(Predicate.isTruthy, () => refusal()),
         Effect.asVoid,
     );
 };

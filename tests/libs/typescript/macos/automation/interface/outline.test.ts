@@ -167,9 +167,9 @@ it.effect(
     Effect.fnUntraced(function* () {
         const outline = index([], mapOf({ a: entry('A', { openB: remembered('Open B') }, { openers: [{ container: 'b', control: 'openA' }] }), b: entry('B', { openA: remembered('Open A') }, { openers: [{ container: 'a', control: 'openB' }] }) }));
         const target = yield* resolveNode(outline, 'Open A');
-        const refused = yield* outline.openers(target).pipe(Effect.fromResult, Effect.flip);
-        assertInstanceOf(refused, AutomationError);
-        assert.strictEqual(refused.reason._tag, 'notOpen');
+        const error = yield* outline.openers(target).pipe(Effect.fromResult, Effect.flip);
+        assertInstanceOf(error, AutomationError);
+        assert.strictEqual(error.reason._tag, 'notOpen');
     }),
 );
 
@@ -242,10 +242,6 @@ describe('InterfaceOutline.press', () => {
         [container(1, 'main', { title: 'Canvas', children: [control(2, 'file', { text: 'File', children: [control(3, 'save', { text: 'Export' })] }), control(11, 'preferences', { text: 'Preferences' })] })],
         mapOf({ main: entry('Canvas', { preferences: remembered('Preferences') }), dialog: entry('Settings', { width: remembered('Width', { route: { passed: 'window', failed: [] } }) }, { openers: [{ container: 'main', control: 'preferences' }] }) }),
     );
-    const refused = (failure: unknown) => {
-        assertInstanceOf(failure, AutomationError);
-        return [failure.reason._tag, failure.message];
-    };
 
     it.effect.each([
         { name: 'a path of what is shown', address: 'File > Export', steps: [{ _tag: 'press', at: 3 }] },
@@ -274,7 +270,9 @@ describe('InterfaceOutline.press', () => {
     it.effect(
         'refuses a remembered control the server gives no reference',
         Effect.fnUntraced(function* () {
-            assert.deepStrictEqual(refused(yield* Effect.flip(outline.press('Settings > Width'))), ['absent', 'Settings > Width absent no reference from the server']);
+            const error = yield* Effect.flip(outline.press('Settings > Width'));
+            assertInstanceOf(error, AutomationError);
+            assert.deepStrictEqual([error.reason._tag, error.message], ['absent', 'Settings > Width absent no reference from the server']);
         }),
     );
 });

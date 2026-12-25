@@ -281,8 +281,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('Paragraph', (methods)
     methods.effect(
         'refuses vertical lines, which it cannot set, in place of answering horizontal ones',
         Effect.fnUntraced(function* () {
-            const refused = yield* Effect.flip(makeParagraph('縦書き', yield* INTER, { paragraph: { writingMode: 'vertical-rl' } }));
-            assert.strictEqual(refused._tag === 'TypesettingError' ? refused.reason._tag : refused._tag, 'Unsupported');
+            const error = yield* Effect.flip(makeParagraph('縦書き', yield* INTER, { paragraph: { writingMode: 'vertical-rl' } }));
+            assert.strictEqual(error._tag === 'TypesettingError' ? error.reason._tag : error._tag, 'Unsupported');
         }),
     );
 });

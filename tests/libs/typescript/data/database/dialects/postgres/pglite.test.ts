@@ -82,13 +82,13 @@ const postgres = {
 };
 const finite = { id: 'a', ratio: 1, amount: '1', at: '2026-01-01T00:00:00.000Z' };
 const unbounded = [
-    { field: 'ratio', refused: 'NaN' },
-    { field: 'ratio', refused: 'Infinity' },
-    { field: 'ratio', refused: '-Infinity' },
-    { field: 'amount', refused: 'NaN' },
-    { field: 'amount', refused: 'Infinity' },
-    { field: 'at', refused: 'infinity' },
-    { field: 'at', refused: '-infinity' },
+    { field: 'ratio', invalidValue: 'NaN' },
+    { field: 'ratio', invalidValue: 'Infinity' },
+    { field: 'ratio', invalidValue: '-Infinity' },
+    { field: 'amount', invalidValue: 'NaN' },
+    { field: 'amount', invalidValue: 'Infinity' },
+    { field: 'at', invalidValue: 'infinity' },
+    { field: 'at', invalidValue: '-infinity' },
 ] as const;
 
 const released = [
@@ -112,7 +112,7 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
                 const sql = yield* SqlClient.SqlClient;
                 yield* Database.make({ tables: [measured] }).reconcile();
                 yield* sql`INSERT INTO measured ${sql.insert(finite)}`;
-                const faults = yield* Effect.forEach(unbounded, ({ field, refused }) => sql`INSERT INTO measured ${sql.insert({ ...finite, id: 'b', [field]: refused })}`.pipe(Effect.flip, Effect.map(postgres.fault)));
+                const faults = yield* Effect.forEach(unbounded, ({ field, invalidValue }) => sql`INSERT INTO measured ${sql.insert({ ...finite, id: 'b', [field]: invalidValue })}`.pipe(Effect.flip, Effect.map(postgres.fault)));
                 assert.deepStrictEqual({ faults, stored: yield* sql`SELECT id FROM measured` }, { faults: unbounded.map(() => postgres.check), stored: [{ id: 'a' }] });
             }),
         );

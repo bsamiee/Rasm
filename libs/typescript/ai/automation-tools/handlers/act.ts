@@ -168,14 +168,14 @@ const runBatch = Effect.fnUntraced(function* (run: Run, { state, rest }: { reado
         Stream.takeUntil(isEnding),
         Stream.runCollect,
     );
-    const refused = Array.isReadonlyArrayEmpty(entries) ? Array.zipWith(left, refusals, ({ index }, failure) => ({ index, opener: false, outcome: Result.fail(failure) })) : [];
+    const failedSteps = Array.isReadonlyArrayEmpty(entries) ? Array.zipWith(left, refusals, ({ index }, failure) => ({ index, opener: false, outcome: Result.fail(failure) })) : [];
     const after = Option.match(
         Array.findLast(deliveries, ({ reply }) => reply),
         { onNone: () => state, onSome: Struct.get('state') },
     );
-    const continues = Array.isReadonlyArrayNonEmpty(left) && Array.isReadonlyArrayEmpty(refused) && !Option.exists(Array.last(deliveries), isEnding);
+    const continues = Array.isReadonlyArrayNonEmpty(left) && Array.isReadonlyArrayEmpty(failedSteps) && !Option.exists(Array.last(deliveries), isEnding);
     yield* continues && left.some(({ step }) => namesElement(step)) && Target.isResponding(after) ? Effect.ignore(run.target.read()) : Effect.void;
-    return [[{ deliveries, refused }], continues ? Option.some({ state: after, rest: left }) : Option.none()] as const;
+    return [[{ deliveries, failedSteps }], continues ? Option.some({ state: after, rest: left }) : Option.none()] as const;
 });
 
 // --- [REFRESHING]
@@ -242,7 +242,7 @@ const act = Effect.fnUntraced(function* ({ steps, record = false, ...options }: 
         Function.identity,
     );
     return {
-        steps: [...results.map(Struct.pick(['index', 'opener', 'outcome'])), ...batches.flatMap(Struct.get('refused'))],
+        steps: [...results.map(Struct.pick(['index', 'opener', 'outcome'])), ...batches.flatMap(Struct.get('failedSteps'))],
         state,
         ...Option.match(
             Array.findLast(replies, ({ diagnosis }) => diagnosis !== undefined),

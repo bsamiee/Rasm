@@ -34,11 +34,11 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('script', (it) => 
             const [shell, installedShell, { standard }] = yield* Effect.all([Shell, InstalledShell, InstalledDialects]);
             const script = yield* shell.parse('rec "$0" "$@"', { dialect: standard.bash });
             const argv = script.argv('alpha', 'two words');
-            const ran = yield* installedShell.run(argv);
+            const run = yield* installedShell.run(argv);
             assertFalse(script.isRedacted);
             assert.strictEqual(argv[2], 'rec "$0" "$@"');
-            assert.strictEqual(ran.exit, 0);
-            assert.deepStrictEqual(ran.records.map(Struct.get('args')), [[standard.bash.binary, 'alpha', 'two words']]);
+            assert.strictEqual(run.exit, 0);
+            assert.deepStrictEqual(run.records.map(Struct.get('args')), [[standard.bash.binary, 'alpha', 'two words']]);
         }),
     );
 

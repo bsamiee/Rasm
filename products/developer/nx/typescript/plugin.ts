@@ -106,7 +106,7 @@ const plugin = Plugin({
             };
         });
         const [configs, installedConfigs] = Array.partition(new Set(runtimes.flatMap(Struct.get('read'))), (file) => Result.liftPredicate(relativize(file), NxWorkspace.isWorkspacePath, () => file));
-        const trackedConfigs = [...configs, ...runtimes.flatMap(Struct.get('refused')).map(relativize)].map(escapeGlob);
+        const trackedConfigs = [...configs, ...runtimes.flatMap(Struct.get('unreadable')).map(relativize)].map(escapeGlob);
         const catalogs = getCatalogManager(workspaceRoot);
         const manifests = new Map(
             context.configFiles

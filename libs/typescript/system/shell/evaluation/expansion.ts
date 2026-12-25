@@ -185,17 +185,17 @@ const substitute =
     ({ value, scope }, { exp, isPlain }, frame) => {
         const [next, tokens] = usesWord ? expandParts(exp.exp?.word?.parts ?? [], scope, { ...frame, result: true }) : [scope, []];
         const empty = usesWord ? Token.Text({ text: '', quoted: frame.quoted, split: false, glob: false, secret: false }) : emit('', scope, frame, exp);
-        const spelled = splits(scope.dialect, frame, exp) ? value.toUnknown({ list: true }) : value.set(spell(tokens));
-        return isPlain ? { value, scope: next, splice: Option.some(tokens.length === 0 ? [empty] : tokens) } : { value: spelled, scope: next, splice: Option.none() };
+        const replacementValue = splits(scope.dialect, frame, exp) ? value.toUnknown({ list: true }) : value.set(spell(tokens));
+        return isPlain ? { value, scope: next, splice: Option.some(tokens.length === 0 ? [empty] : tokens) } : { value: replacementValue, scope: next, splice: Option.none() };
     };
 const assign: Operator = ({ value, scope, splice }, { exp, name }, frame) => {
     const [next, tokens] = expandWord(exp.exp?.word, scope, frame);
-    const spelled = spell(tokens);
+    const text = spell(tokens);
     const isNamed = Scope.identifier.test(name);
     const isWhole = isNamed && exp.index === null;
-    const parameter = isWhole ? Parameter.from(spelled, value.origins) : next.get(name).toUnknown({ list: true });
+    const parameter = isWhole ? Parameter.from(text, value.origins) : next.get(name).toUnknown({ list: true });
     const unnamed = next.dialect.isZsh ? next.withPositional(Option.none()) : next.fail(variableOrigin(name), true);
-    return { value: value.set(isWhole ? spelled : Option.none()), scope: isNamed ? next.set(name, parameter) : unnamed, splice };
+    return { value: value.set(isWhole ? text : Option.none()), scope: isNamed ? next.set(name, parameter) : unnamed, splice };
 };
 const test =
     (colon: boolean, { empty = keep, full = keep, doubtful = forget }: { readonly empty?: Operator; readonly full?: Operator; readonly doubtful?: Operator }): Operator =>
@@ -305,13 +305,13 @@ const forms: Record.ReadonlyRecord<string, (source: string, dialect: Dialect) =>
         const digits = source.slice(1, source.startsWith('u') ? 5 : 9);
         const code = Number.parseInt(digits, 16);
         const rest = source.slice(1 + digits.length);
-        const spelled = code < 0x1_00_00 ? `u${code.toString(16).toUpperCase().padStart(4, '0')}` : `U${code.toString(16).toUpperCase().padStart(8, '0')}`;
+        const escapeCode = code < 0x1_00_00 ? `u${code.toString(16).toUpperCase().padStart(4, '0')}` : `U${code.toString(16).toUpperCase().padStart(8, '0')}`;
         const character = Option.filter(Option.liftThrowable(globalThis.String.fromCodePoint)(code), String.isWellFormed);
         return Match.value({ isUnicode: dialect.supports('unicode'), converts: code <= 0x7f || dialect.supports('nonAsciiUnicode'), literalUnicode: dialect.supports('literalUnicode') }).pipe(
             Match.withReturnType<Option.Option<string | readonly number[]>>(),
             Match.when({ isUnicode: false }, () => Option.some(`\\${source}`)),
             Match.when({ converts: true }, () => Option.some(Option.match(character, { onNone: () => [0xff], onSome: (text) => `${text}${rest}` }))),
-            Match.when({ literalUnicode: true }, () => (dialect.isZsh ? Option.none() : Option.some(`\\${spelled}${rest}`))),
+            Match.when({ literalUnicode: true }, () => (dialect.isZsh ? Option.none() : Option.some(`\\${escapeCode}${rest}`))),
             Match.orElse(() => Option.some([0xff])),
         );
     },

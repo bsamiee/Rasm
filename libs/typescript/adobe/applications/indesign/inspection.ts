@@ -330,8 +330,8 @@ const readFields = Effect.fnUntraced(function* (object: indesign.InDesignDOMObje
         names === undefined
             ? Record.map(yield* view.properties(), (value) => Result.succeed(value))
             : Record.fromIterableWith(names, (name) => {
-                  const refused = ObjectModelError.refused(`${specifier} ${name}`);
-                  return [name, Option.match(view.crashReason(name, 'read'), { onSome: (reason) => Result.fail(refused(reason)), onNone: () => Result.try({ try: (): unknown => Reflect.get(object, name), catch: refused }) })];
+                  const refusal = ObjectModelError.refused(`${specifier} ${name}`);
+                  return [name, Option.match(view.crashReason(name, 'read'), { onSome: (reason) => Result.fail(refusal(reason)), onNone: () => Result.try({ try: (): unknown => Reflect.get(object, name), catch: refusal }) })];
               });
     return yield* Effect.forEach(Record.toEntries<string, Result.Result<unknown, ObjectModelError>>(values), ([name, value]) =>
         Effect.fromResult(value).pipe(

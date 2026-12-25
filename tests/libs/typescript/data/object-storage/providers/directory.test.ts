@@ -36,7 +36,7 @@ const directory = Layer.unwrap(Root.useSync((path) => DirectoryProvider.layer({ 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(directory)('DirectoryProvider', (provider) => {
-    storageCases(provider, { attributes: [], refused: ['', '.', '..', 'a/./b', 'a/../b', 'a//b', '/a', 'a\0b.txt', String.raw`a\b.txt`], runs: 100, observe });
+    storageCases(provider, { attributes: [], invalidKeys: ['', '.', '..', 'a/./b', 'a/../b', 'a//b', '/a', 'a\0b.txt', String.raw`a\b.txt`], runs: 100, observe });
 
     provider.effect(
         'gives each of many files of one size, written in the same moment, an ETag of its own',

@@ -43,7 +43,7 @@ type NameRecord = Record.ReadonlyRecord<'platformId' | 'encodingId' | 'languageI
 
 class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyMap<string, string>> }> {
     static readonly ids = { family: [16, 1], style: [17, 2], fullName: [4], version: [5], postscriptName: [6], prefix: [25] } as const satisfies Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<number>>;
-    static readonly spelled = (value: number) => {
+    static readonly formatCoordinate = (value: number) => {
         const unit = BigDecimal.fromNumberUnsafe(FIXED);
         const fixed = BigDecimal.fromNumberUnsafe(Math.round(value * FIXED));
         const exact = BigDecimal.divideUnsafe(fixed, unit);
@@ -54,8 +54,8 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
         );
     };
     static readonly #Descriptor = Schema.TemplateLiteralParser([
-        Schema.String.check(Schema.makeFilter((text) => Number.isFinite(Number(text)) && FontNames.spelled(Number(text)) === text, { expected: '16.16 coordinate in its shortest decimal spelling' })).pipe(
-            Schema.decodeTo(Schema.Finite, { decode: SchemaGetter.Number(), encode: SchemaGetter.transform(FontNames.spelled) }),
+        Schema.String.check(Schema.makeFilter((text) => Number.isFinite(Number(text)) && FontNames.formatCoordinate(Number(text)) === text, { expected: '16.16 coordinate in its shortest decimal spelling' })).pipe(
+            Schema.decodeTo(Schema.Finite, { decode: SchemaGetter.Number(), encode: SchemaGetter.transform(FontNames.formatCoordinate) }),
         ),
         Tag,
     ]);

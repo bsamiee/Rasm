@@ -119,11 +119,11 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontLoader.open', (me
     );
 
     methods.effect.each([
-        { refused: 'bytes of no font', data: Uint8Array.of(1, 2, 3, 4), selection: {}, tag: 'Unreadable' },
-        { refused: 'a STAT table ending inside its header', data: sampleFont({ tables: { STAT: [1, 1, 8] } }), selection: {}, tag: 'Unreadable' },
-        { refused: 'an instance the font lacks', data: INTER, selection: { postscriptName: 'NoSuchInstance-Bold' }, tag: 'SearchError' },
+        { invalid: 'bytes of no font', data: Uint8Array.of(1, 2, 3, 4), selection: {}, tag: 'Unreadable' },
+        { invalid: 'a STAT table ending inside its header', data: sampleFont({ tables: { STAT: [1, 1, 8] } }), selection: {}, tag: 'Unreadable' },
+        { invalid: 'an instance the font lacks', data: INTER, selection: { postscriptName: 'NoSuchInstance-Bold' }, tag: 'SearchError' },
     ] as const)(
-        'refuses $refused as $tag',
+        'refuses $invalid as $tag',
         Effect.fnUntraced(function* ({ data, selection, tag }) {
             const failure = yield* Effect.flip(opened(data, selection));
             assert.strictEqual(failure._tag === 'TypesettingError' ? failure.reason._tag : failure._tag, tag);

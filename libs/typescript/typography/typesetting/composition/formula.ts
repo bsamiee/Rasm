@@ -163,9 +163,9 @@ const attach = (scope: Scope, base: MathBox, scripts: Record<'prescripts' | 'pos
         return Option.match(Option.all([low, high]), {
             onNone: () => ({ sub: Option.map(low, Struct.get('shift')), sup: Option.map(high, Struct.get('shift')) }),
             onSome: ([subscript, superscript]) => {
-                const lacking = Math.max(0, read(scope, 'SUB_SUPERSCRIPT_GAP_MIN') - (subscript.shift - subscript.box.ascent + superscript.shift - superscript.box.descent));
-                const raise = Number.clamp(read(scope, 'SUPERSCRIPT_BOTTOM_MAX_WITH_SUBSCRIPT') - (superscript.shift - superscript.box.descent), { minimum: 0, maximum: lacking });
-                return { sub: Option.some(subscript.shift + lacking - raise), sup: Option.some(superscript.shift + raise) };
+                const shortfall = Math.max(0, read(scope, 'SUB_SUPERSCRIPT_GAP_MIN') - (subscript.shift - subscript.box.ascent + superscript.shift - superscript.box.descent));
+                const raise = Number.clamp(read(scope, 'SUPERSCRIPT_BOTTOM_MAX_WITH_SUBSCRIPT') - (superscript.shift - superscript.box.descent), { minimum: 0, maximum: shortfall });
+                return { sub: Option.some(subscript.shift + shortfall - raise), sup: Option.some(superscript.shift + raise) };
             },
         });
     });
@@ -404,7 +404,7 @@ const LAYOUTS: Record.ReadonlyRecord<string, (scope: Scope, element: Xml.Element
         const rule = Math.max(0, measured(scope, linethickness, thickness) ?? thickness);
         const axisHeight = read(scope, 'AXIS_HEIGHT');
         const names = STYLES[scope.mathStyle];
-        const lacking = Math.max(0, read(scope, names.stackGap) - (read(scope, names.bottom) - bottom.ascent + read(scope, names.top) - top.descent));
+        const shortfall = Math.max(0, read(scope, names.stackGap) - (read(scope, names.bottom) - bottom.ascent + read(scope, names.top) - top.descent));
         const { up, down, bars } =
             rule > 0
                 ? {
@@ -412,7 +412,7 @@ const LAYOUTS: Record.ReadonlyRecord<string, (scope: Scope, element: Xml.Element
                       down: Math.max(read(scope, names.denominator), rule / 2 + read(scope, names.denominatorGap) + bottom.ascent - axisHeight),
                       bars: [{ box: bar(width, rule), x: 0, y: axisHeight - rule / 2 }],
                   }
-                : { up: read(scope, names.top) + lacking / 2, down: read(scope, names.bottom) + lacking / 2, bars: [] };
+                : { up: read(scope, names.top) + shortfall / 2, down: read(scope, names.bottom) + shortfall / 2, bars: [] };
         return assemble(scope, [{ box: top, x: (width - top.width) / 2, y: up }, { box: bottom, x: (width - bottom.width) / 2, y: -down }, { box: blank({ width: 0 }), x: 0, y: 0 }, ...bars], { width, operator: top.operator });
     },
     msqrt: (scope, _, children) => radical(scope, children),

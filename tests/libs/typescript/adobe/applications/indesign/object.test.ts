@@ -44,12 +44,12 @@ it.effect('picks the declared fields of each collection item, leaving out a refu
             { label: 'A', hidden: true },
             { label: 'B', hidden: false },
         ]),
-        get refused(): string {
+        get unreadable(): string {
             throw new Error('unavailable');
         },
         unlisted: 'not requested',
     });
-    const shape = Schema.Struct({ name: Schema.String, pages: Schema.Array(Schema.Struct({ label: Schema.String })), refused: Schema.optionalKey(Schema.String), supplied: Schema.Int });
+    const shape = Schema.Struct({ name: Schema.String, pages: Schema.Array(Schema.Struct({ label: Schema.String })), unreadable: Schema.optionalKey(Schema.String), supplied: Schema.Int });
     return Effect.map(
         new InDesignObject({ object: document }).read(shape, () => ({ supplied: Effect.succeed(42) })),
         (picked) => assert.deepStrictEqual(picked, { name: 'Draft', pages: [{ label: 'A' }, { label: 'B' }], supplied: 42 }),

@@ -45,13 +45,13 @@ describe('sheet imposition', () => {
         ({ trim, slack, spacing, rotate }) => {
             const { bleed, gutter, margin } = spacing;
             const sheet = { width: trim.width + 2 * (bleed + margin) + slack.width, height: trim.height + 2 * (bleed + margin) + slack.height };
-            const fitted = Result.getOrThrow(Imposition.fit(trim, sheet, { ...spacing, rotate }));
+            const layout = Result.getOrThrow(Imposition.fit(trim, sheet, { ...spacing, rotate }));
             const holds = (side: number, available: number) => Array.range(1, Math.floor(available / side)).filter((count) => count * (side + 2 * bleed) + (count - 1) * gutter + 2 * margin <= available).length;
             const upright = [holds(trim.width, sheet.width), holds(trim.height, sheet.height)];
             const rotatedCounts = [holds(trim.height, sheet.width), holds(trim.width, sheet.height)];
             const counts = rotate && Number.multiplyAll(rotatedCounts) > Number.multiplyAll(upright) ? rotatedCounts : upright;
-            assert.deepStrictEqual([fitted.columns, fitted.rows], counts);
-            assert.closeTo(fitted.waste * sheet.width * sheet.height, sheet.width * sheet.height - fitted.columns * fitted.rows * trim.width * trim.height, 1e-6);
+            assert.deepStrictEqual([layout.columns, layout.rows], counts);
+            assert.closeTo(layout.waste * sheet.width * sheet.height, sheet.width * sheet.height - layout.columns * layout.rows * trim.width * trim.height, 1e-6);
         },
     );
 

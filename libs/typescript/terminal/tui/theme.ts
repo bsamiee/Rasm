@@ -276,10 +276,10 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         readonly mark: string;
     } {
         const fill = focused ? 'accent-tint-pressed' : 'accent-tint';
-        const filled = highlighted && this.#distinct(fill, this.ground);
+        const hasFill = highlighted && this.#distinct(fill, this.ground);
         const enabled = { role: selected ? 'accent-text' : (`${tone}-text` as const), mark: selected ? this.glyphs.selected : ' ', bold: selected || (highlighted && focused) } as const;
-        const { role, mark, bold } = disabled ? ({ role: filled ? 'neutral-text' : 'disabled', mark: this.glyphs.disabled, bold: false } as const) : enabled;
-        return { box: filled ? { backgroundColor: this.color(fill) } : {}, text: this.text(role, { bold, inverse: highlighted && !filled }), mark };
+        const { role, mark, bold } = disabled ? ({ role: hasFill ? 'neutral-text' : 'disabled', mark: this.glyphs.disabled, bold: false } as const) : enabled;
+        return { box: hasFill ? { backgroundColor: this.color(fill) } : {}, text: this.text(role, { bold, inverse: highlighted && !hasFill }), mark };
     }
 
     field(): OpenTui.TagStyleMap['input'] & OpenTui.TagStyleMap['textarea'] {

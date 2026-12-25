@@ -254,7 +254,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
             Match.when(InDesign.is.Spread, (each) => ({ source: each.parent, range: { pageString: `+${each.pages.firstItem().documentOffset + 1}`, exportingSpread: true } })),
             Match.orElse((each) => ({ source: each, range: {} })),
         );
-        const refused = ObjectModelError.refused(`PNG export of ${object.toSpecifier()}`);
+        const refusal = ObjectModelError.refused(`PNG export of ${object.toSpecifier()}`);
         yield* preserveProperties(app.pngExportPreferences, {
             pngColorSpace: PNGColorSpaceEnum.RGB,
             pngQuality: PNGQualityEnum.MAXIMUM,
@@ -269,11 +269,11 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
             pngSuffix: '',
             ...range,
         });
-        yield* Effect.try({ try: () => source.exportFile(ExportFormat.PNG_FORMAT, nativePath), catch: refused }).pipe(
-            Effect.andThen(Effect.mapError(files.stat(nativePath), refused)),
+        yield* Effect.try({ try: () => source.exportFile(ExportFormat.PNG_FORMAT, nativePath), catch: refusal }).pipe(
+            Effect.andThen(Effect.mapError(files.stat(nativePath), refusal)),
             Effect.filterOrFail(
                 ({ size }) => ByteSize.toBigInt(size) > 0n,
-                () => refused(),
+                () => refusal(),
             ),
         );
     }, Effect.scoped);
@@ -287,18 +287,18 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
                     },
                     document,
                 ] = yield* Effect.all([InDesign, InDesign.document(target)]);
-                const refused = ObjectModelError.refused(`export of ${target.path} to ${nativePath}`);
+                const refusal = ObjectModelError.refused(`export of ${target.path} to ${nativePath}`);
                 const ended = yield* InDesign.listen(document, [AFTER_EXPORT, FAILED_EXPORT]).pipe(Stream.runHead, Effect.forkScoped({ startImmediately: true }));
-                const task = yield* Effect.acquireRelease(Effect.try({ try: () => document.asynchronousExportFile(format, nativePath, false, preset, versionComments), catch: refused }), (running) =>
+                const task = yield* Effect.acquireRelease(Effect.try({ try: () => document.asynchronousExportFile(format, nativePath, false, preset, versionComments), catch: refusal }), (running) =>
                     Effect.sync(() => running.cancelTask()).pipe(Effect.when(Effect.sync(() => !TaskState.COMPLETED.equals(running.status)))),
                 );
                 const exported = Fiber.join(ended).pipe(
                     Effect.filterOrFail(
                         Option.exists(({ eventType }) => eventType === AFTER_EXPORT),
-                        () => refused(new Cause.UnknownError(task.alerts, task.alerts.map(([, message]) => String(message)).join('\n'))),
+                        () => refusal(new Cause.UnknownError(task.alerts, task.alerts.map(([, message]) => String(message)).join('\n'))),
                     ),
                 );
-                return Stream.fromEffectSchedule(Effect.try({ try: () => task.percentDone, catch: refused }), Schedule.spaced('250 millis')).pipe(Stream.changes, Stream.interruptWhen(exported));
+                return Stream.fromEffectSchedule(Effect.try({ try: () => task.percentDone, catch: refusal }), Schedule.spaced('250 millis')).pipe(Stream.changes, Stream.interruptWhen(exported));
             }),
         );
 

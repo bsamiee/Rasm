@@ -138,7 +138,7 @@ Sshd.describe('transfer', (it) => {
         { copied: 'a file', standing: 'a file, by a copy that states no overwrite', stand: 'echo standing > target', act: ({ copy }: FileSystem.FileSystem, folder: string) => copy(`${folder}/file`, `${folder}/target`), left: ['target: standing'] },
         { copied: 'a file', standing: 'a file, by a copy whose overwrite is undefined', stand: 'echo standing > target', act: ({ copy }: FileSystem.FileSystem, folder: string) => copy(`${folder}/file`, `${folder}/target`, { overwrite: undefined }), left: ['target: standing'] },
         { copied: 'a file', standing: 'a file, by a copy told to overwrite', stand: 'echo standing > target', act: ({ copy }: FileSystem.FileSystem, folder: string) => copy(`${folder}/file`, `${folder}/target`, { overwrite: true }), left: ['target: copied'] },
-        { copied: 'a file', standing: 'a file, where it is told to refuse', stand: 'echo standing > target', act: (fs: FileSystem.FileSystem, folder: string) => transfer({ fs, path: `${folder}/file` }, { fs, path: `${folder}/target` }, { existing: 'refuse' }), refused: 'AlreadyExists', left: ['target: standing'] },
+        { copied: 'a file', standing: 'a file, where it is told to refuse', stand: 'echo standing > target', act: (fs: FileSystem.FileSystem, folder: string) => transfer({ fs, path: `${folder}/file` }, { fs, path: `${folder}/target` }, { existing: 'refuse' }), reason: 'AlreadyExists', left: ['target: standing'] },
         {
             copied: 'a folder',
             standing: 'a folder holding one of its files, by a copy that states no overwrite',
@@ -159,7 +159,7 @@ Sshd.describe('transfer', (it) => {
             standing: 'a link to a file',
             stand: 'mkfifo pipe; echo standing > other; ln -s other target',
             act: (fs: FileSystem.FileSystem, folder: string) => transfer({ fs, path: `${folder}/pipe` }, { fs, path: `${folder}/target` }),
-            refused: 'BadArgument',
+            reason: 'BadArgument',
             left: ['other: standing', 'target -> other'],
         },
         { copied: 'a link', standing: 'a link to a folder', stand: 'mkdir release; ln -s release target', act: (fs: FileSystem.FileSystem, folder: string) => transfer({ fs, path: `${folder}/link` }, { fs, path: `${folder}/target` }, { followSymlinks: false }), left: ['target -> tree', 'target/new: copied'] },
@@ -168,9 +168,9 @@ Sshd.describe('transfer', (it) => {
         Effect.fnUntraced(function* ({ stand, act, left, ...expected }) {
             const { sftp, folder, run } = yield* places;
             yield* run(['sh', '-c', `cd ${folder} && mkdir tree && echo copied | tee file > tree/new && ln -s tree link && ${stand}`]);
-            const refused = yield* Effect.map(Effect.result(act(sftp, folder)), Result.getFailure);
+            const failure = yield* Effect.map(Effect.result(act(sftp, folder)), Result.getFailure);
             const listed = yield* run(['sh', '-c', `cd ${folder} && for at in other release/* target target/*; do if [ -L $at ]; then echo "$at -> $(readlink $at)"; elif [ -f $at ]; then echo "$at: $(cat $at)"; fi; done`]);
-            assert.deepStrictEqual([Option.map(refused, ({ reason }) => reason._tag), listed.trim().split('\n')], [Option.fromUndefinedOr('refused' in expected ? expected.refused : undefined), left]);
+            assert.deepStrictEqual([Option.map(failure, ({ reason }) => reason._tag), listed.trim().split('\n')], [Option.fromUndefinedOr('reason' in expected ? expected.reason : undefined), left]);
         }),
     );
 });

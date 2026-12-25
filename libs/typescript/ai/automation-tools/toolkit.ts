@@ -67,8 +67,8 @@ const scriptCommand: Script = {
         const client = yield* AutomationClient;
         const { script, command } = yield* client.dictionary({ url: application.url });
         yield* Effect.fromOption(script, SearchError.from({ _tag: 'Missing' }, `script command in the dictionary of ${application.name}`, { candidates: command.map(Struct.get('name')) }));
-        const { reply, ...ran } = yield* client.execute({ instance: watched.instance, arguments: { direct: code } });
-        return { result: Option.some(reply), ...ran };
+        const { reply, ...execution } = yield* client.execute({ instance: watched.instance, arguments: { direct: code } });
+        return { result: Option.some(reply), ...execution };
     }),
 };
 

@@ -49,7 +49,7 @@ const observe = Effect.fnUntraced(function* (prefix: string) {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(azure.pipe(Layer.provideMerge(azurite), Layer.merge(FetchHttpClient.layer)), { excludeTestServices: true })('Azure Blob Storage', (it) => {
-    storageCases(it, { refused: ['', '.', '..', 'x/../a', 'x/./a'], observe });
+    storageCases(it, { invalidKeys: ['', '.', '..', 'x/../a', 'x/./a'], observe });
 
     signingCases(it);
 
@@ -58,9 +58,9 @@ layer(azure.pipe(Layer.provideMerge(azurite), Layer.merge(FetchHttpClient.layer)
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             const pieces = Array.makeBy(2, () => new Uint8Array(6 * 1024 * 1024));
-            const [stored, refused] = yield* Effect.partition([1, 2, 3], (writer) => storage.put('overtaken', Stream.fromIterable(pieces.map((piece) => piece.fill(writer)))), { concurrency: 'unbounded' });
+            const [stored, failures] = yield* Effect.partition([1, 2, 3], (writer) => storage.put('overtaken', Stream.fromIterable(pieces.map((piece) => piece.fill(writer)))), { concurrency: 'unbounded' });
             assert.isNotEmpty(stored);
-            assert.deepStrictEqual(Array.dedupe(refused.map(({ reason }) => reason._tag)), Array.isReadonlyArrayEmpty(refused) ? [] : ['PreconditionFailed']);
+            assert.deepStrictEqual(Array.dedupe(failures.map(({ reason }) => reason._tag)), Array.isReadonlyArrayEmpty(failures) ? [] : ['PreconditionFailed']);
         }),
     );
 

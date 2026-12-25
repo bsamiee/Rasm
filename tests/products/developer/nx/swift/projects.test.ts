@@ -192,11 +192,11 @@ describe('graphs over earlier graphs', () => {
     it('fails the package of a manifest that cannot be read, and reads every other', async ({ workspace, swiftpm }) => {
         workspace.write({ ...swiftpm({ 'proj/Package.swift': library('Proj') }), 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' });
 
-        const [refused, { name }] = await NxRuntime(
+        const [error, { name }] = await NxRuntime(
             Effect.flatMap(SwiftPackage.open({ workspaceRoot: workspace.root, cacheRoot: '.cache', answers: (spec) => Plugin.answers(workspace.root, spec) }, ['gone/Package.swift', 'proj/Package.swift']), (reader) => Effect.all([Effect.flip(reader.read('gone/Package.swift')), reader.read('proj/Package.swift')])),
         );
 
-        expect(refused.message).toContain('gone/Package.swift');
+        expect(error.message).toContain('gone/Package.swift');
         expect(name).toBe('Proj');
     });
 });

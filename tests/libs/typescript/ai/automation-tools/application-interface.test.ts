@@ -102,9 +102,9 @@ it.effect('keeps a container a close older than its read names, and refuses its 
         );
         const closed = stale.close({ sequence: 9, ref: 1, facts: ['closed', '2026-01-01'] });
         assert.deepStrictEqual(closed.nodes, []);
-        const refused = yield* Effect.flip(resolved(closed, 2));
-        assertInstanceOf(refused, AutomationError);
-        assert.deepStrictEqual([refused.reason._tag, refused.values], ['notOpen', ['window Canvas 1', 'closed', '2026-01-01']]);
+        const refusal = yield* Effect.flip(resolved(closed, 2));
+        assertInstanceOf(refusal, AutomationError);
+        assert.deepStrictEqual([refusal.reason._tag, refusal.values], ['notOpen', ['window Canvas 1', 'closed', '2026-01-01']]);
     }),
 );
 
@@ -174,21 +174,21 @@ it.effect.each([{ total: 21 }, { total: 245 }])('finds the last of $total rows, 
 
 it.effect('keeps the rows read before one page of a list failed, names the list as read in part, and reads it again at the next search', () =>
     Effect.gen(function* () {
-        const refused = AutomationError.of({ _tag: 'unanswered' }, 'rows');
+        const refusal = AutomationError.of({ _tag: 'unanswered' }, 'rows');
         const hasFailed = yield* Ref.make(false);
         const layers = Array.makeBy(245, (row) => control(100 + row, `layer-${row}`, { text: `Layer ${row + 1}`, kind: 'row' }));
         const showing = (rows: readonly InterfaceElement[]) => ({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [control(10, 'layers', { text: 'Layers', kind: 'collection', total: layers.length, children: rows })] })] });
         const { call } = yield* open({
             read: Match.type<typeof InterfaceTree.Scope.Type>().pipe(
                 Match.tag('application', () => Effect.succeed(showing([]))),
-                Match.tag('rows', ({ from, count }) => Effect.flatMap(from === 0 ? Effect.succeed(true) : Ref.getAndSet(hasFailed, true), (isAnswered) => (isAnswered ? Effect.succeed(showing(layers.slice(from, from + count))) : Effect.fail(refused)))),
+                Match.tag('rows', ({ from, count }) => Effect.flatMap(from === 0 ? Effect.succeed(true) : Ref.getAndSet(hasFailed, true), (isAnswered) => (isAnswered ? Effect.succeed(showing(layers.slice(from, from + count))) : Effect.fail(refusal)))),
                 Match.orElse(() => Effect.succeed({ sequence: 1, elements: [] })),
             ),
         });
         yield* call('applications', { action: 'open', application: instance.instance });
         const { value } = yield* call('inspect', { find: 'Layer 20' });
         assert.deepStrictEqual(value['items'], [{ ref: 119, kind: 'row', label: 'Layer 20' }]);
-        assert.deepStrictEqual(value['partialCollections'], [{ ref: 10, total: 245, read: { $error: { _tag: 'AutomationError', reason: 'unanswered', values: [], message: refused.message } } }]);
+        assert.deepStrictEqual(value['partialCollections'], [{ ref: 10, total: 245, read: { $error: { _tag: 'AutomationError', reason: 'unanswered', values: [], message: refusal.message } } }]);
         const again = yield* call('inspect', { find: 'Layer 245' });
         assert.deepStrictEqual([again.value['items'], again.value['partialCollections']], [[{ ref: 344, kind: 'row', label: 'Layer 245' }], undefined]);
     }),

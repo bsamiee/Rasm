@@ -86,13 +86,13 @@ it.for([
         const server = yield* serveRefusal(status);
         repository.write(project('one'));
 
-        const refused = yield* build(repository, { ...server.variables, CI, ROUND: '1' });
+        const firstOutput = yield* build(repository, { ...server.variables, CI, ROUND: '1' });
         yield* server.left;
         const next = yield* build(repository, { ...server.variables, CI, ROUND: '2' });
         yield* server.holds(1);
         const uploads = yield* server.uploads;
 
-        expect({ uploads: uploads.length, results: new Set(uploads).size, notices: [refused, next].map((output) => output.includes('remote cache')) }).toStrictEqual({ uploads: 2, results: 2, notices });
+        expect({ uploads: uploads.length, results: new Set(uploads).size, notices: [firstOutput, next].map((output) => output.includes('remote cache')) }).toStrictEqual({ uploads: 2, results: 2, notices });
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise),
 );
 

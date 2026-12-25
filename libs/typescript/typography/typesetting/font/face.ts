@@ -225,13 +225,13 @@ class FontFace extends Data.Class<
     descriptors() {
         const { WEIGHT, WIDTH, SLANT_ANGLE } = StyleTag;
         const range = (tag: string, otherwise: number) => this.axes.find((axis) => axis.tag === tag) ?? { min: otherwise, max: otherwise };
-        const spelled = ({ min, max }: { readonly min: number; readonly max: number }, unit: string) =>
+        const formatRange = ({ min, max }: { readonly min: number; readonly max: number }, unit: string) =>
             Array.dedupe([min, max])
                 .map((value) => `${value}${unit}`)
                 .join(' ');
         const { min, max } = range(SLANT_ANGLE, this.metrics.italicAngle);
-        const slanted = min === 0 && max === 0 ? 'normal' : `oblique ${spelled({ min: 0 - max, max: 0 - min }, 'deg')}`;
-        return { 'font-weight': spelled(range(WEIGHT, this.weight), ''), 'font-stretch': spelled(range(WIDTH, this.width), '%'), 'font-style': this.italic > 0 ? 'italic' : slanted };
+        const slanted = min === 0 && max === 0 ? 'normal' : `oblique ${formatRange({ min: 0 - max, max: 0 - min }, 'deg')}`;
+        return { 'font-weight': formatRange(range(WEIGHT, this.weight), ''), 'font-stretch': formatRange(range(WIDTH, this.width), '%'), 'font-style': this.italic > 0 ? 'italic' : slanted };
     }
 }
 

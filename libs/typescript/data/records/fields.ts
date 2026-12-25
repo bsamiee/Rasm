@@ -76,8 +76,8 @@ const readAnnotation = (key: 'title' | 'description', ast: SchemaAST.AST): strin
 
 const formatTitle = String.noCase({
     transform: (word, index) => {
-        const cased = word === word.toUpperCase() ? word : word.toLowerCase();
-        return index === 0 ? String.capitalize(cased) : cased;
+        const text = word === word.toUpperCase() ? word : word.toLowerCase();
+        return index === 0 ? String.capitalize(text) : text;
     },
 });
 

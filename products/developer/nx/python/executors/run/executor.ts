@@ -53,7 +53,7 @@ const runExecutor = executor.batch(
                 stdout: stdio,
                 stderr: stdio,
             }).pipe(
-                Effect.map((ran) => ({ stdout: ran.stdout, stderr: ran.stderr, reason: undefined, message: '' })),
+                Effect.map((output) => ({ stdout: output.stdout, stderr: output.stderr, reason: undefined, message: '' })),
                 Effect.catchTag('ProcessError', Effect.succeed),
             );
             const endTime = yield* Clock.currentTimeMillis;

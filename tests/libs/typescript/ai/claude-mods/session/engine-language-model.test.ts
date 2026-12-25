@@ -152,14 +152,14 @@ layer(Layer.effect(Studio, Studio.make).pipe(Layer.provideMerge(Layer.merge(node
             yield* prompt('Hello.');
             yield* sentRequests;
             const refusals = yield* Effect.all([follow({ from: {} }, 'auto', 'Name it.'), follow({}, 'auto', 'Name it.'), follow({}, 'none', question), follow({ model: 'haiku' }, 'none', userMessage(file('image/png', { _tag: 'URL', href: `${address}/gone` })))]);
-            const unsent = yield* sentRequests;
+            const requestsOfRefusals = yield* sentRequests;
             const forked = yield* evaluate('LanguageModel.text');
             const continued = yield* follow({ from: {} }, 'none', [{ role: 'system', content: 'Other rules.' }, ...question]);
             const requests = yield* sentRequests;
 
             expect(early).toMatchObject(Array.replicate({ failure: { _tag: 'InvalidUserInputError' } }, 2));
             expect(refusals).toMatchObject(['InvalidRequestError', 'InvalidRequestError', 'InvalidUserInputError', 'InvalidUserInputError'].map((_tag) => ({ failure: { _tag } })));
-            expect(unsent).toStrictEqual([]);
+            expect(requestsOfRefusals).toStrictEqual([]);
             expect([forked, continued]).toMatchObject([{ value: { text: 'blue' } }, { value: [{ text: 'noted' }, {}, {}] }]);
             expect(requests.map(({ messages }) => messages.at(-1))).toMatchObject([{ content: 'Choose a color.' }, { content: [{ type: 'text', text: 'Is it blue?' }, media('image', 'image/png')] }]);
             expect(requests.map(({ messages }) => messages.some(({ role }) => role === 'assistant'))).toStrictEqual([true, true]);

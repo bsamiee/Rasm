@@ -70,7 +70,7 @@ const findManifest = (specifier: string, base?: string | URL) =>
         Option.filter((f) => basename(f) === 'package.json'),
         Option.getOrUndefined,
     );
-const spelled =
+const findName =
     <Name extends string>(spellings: Record.ReadonlyRecord<Name, RegExp>) =>
     (text: string): Option.Option<Name> =>
         Option.map(
@@ -122,8 +122,8 @@ const NxWorkspace = {
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),
     Platform,
-    platform: spelled(PLATFORMS),
-    architecture: spelled({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
+    platform: findName(PLATFORMS),
+    architecture: findName({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
     platforms: (os: readonly string[]) => NxWorkspace.Platform.literals.filter((system) => !os.includes(`!${system}`) && (os.includes(system) || os.every((entry) => entry.startsWith('!')))),
     caller: (root: string) =>
         Option.map(calling(), ({ system, remote, commands }) => {

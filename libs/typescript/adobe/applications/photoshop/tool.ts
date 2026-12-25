@@ -140,7 +140,7 @@ const drawingMethods = ({ app, constants }: Pick<Photoshop['Service'], 'app' | '
                 Effect.fromOption,
                 Effect.orDie,
             );
-            const refused = ObjectModelError.refused(`path ${name}`);
+            const refusal = ObjectModelError.refused(`path ${name}`);
             const path = yield* Effect.acquireRelease(
                 Effect.try({
                     try: () => {
@@ -148,9 +148,9 @@ const drawingMethods = ({ app, constants }: Pick<Photoshop['Service'], 'app' | '
                         document.pathItems.add(name, [Object.assign(new app.SubPathInfo(), { closed: false, operation: constants.ShapeOperation.SHAPEXOR, entireSubPath })]);
                         return document.pathItems.getByName(name);
                     },
-                    catch: refused,
+                    catch: refusal,
                 }),
-                (item) => Effect.orDie(Effect.tryPromise({ try: () => item.remove(), catch: refused })),
+                (item) => Effect.orDie(Effect.tryPromise({ try: () => item.remove(), catch: refusal })),
             );
             yield* Effect.tryPromise({ try: () => path.strokePath(tool, simulatePressure), catch: ObjectModelError.refused(`strokePath of path ${name} with ${tool}`) });
         }, Effect.scoped),

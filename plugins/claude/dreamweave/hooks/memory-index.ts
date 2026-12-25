@@ -34,7 +34,7 @@ const Row = Schema.TaggedUnion({
 const Stamp = Schema.Struct({ entries: Schema.Record(Schema.String, Schema.String), script: Schema.String, head: Schema.optionalKey(Schema.String), rows: Row.pipe(Schema.Array, Schema.optionalKey) });
 
 class Outcome extends Data.Class<{ readonly rows: readonly (typeof Row.Type)[] }> {
-    static readonly refused = (message: string) => new Outcome({ rows: [Row.cases.Refusal.make({ message })] });
+    static readonly refuse = (message: string) => new Outcome({ rows: [Row.cases.Refusal.make({ message })] });
 
     get #errors() {
         return this.rows.filter(Row.guards.Finding).filter(({ severity }) => severity === 'error');
@@ -91,11 +91,11 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
                 const result = yield* runProcess(['uv', 'run', '--no-config', '--locked', '--script', script, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, timeout: Duration.minutes(2), accepts: Function.constTrue });
                 const rows = Option.filter(decodeRows(result.lines), (decoded) => result.hasExitCode(0) || Array.isReadonlyArrayNonEmpty(decoded));
                 const printed = Array.filter([result.stderr, result.stdout].map(String.trim), String.isNonEmpty).slice(0, 1);
-                return Option.match(rows, { onNone: () => Outcome.refused(['index.py printed no rows', ...printed].join(': ')), onSome: (decoded) => new Outcome({ rows: decoded }) });
+                return Option.match(rows, { onNone: () => Outcome.refuse(['index.py printed no rows', ...printed].join(': ')), onSome: (decoded) => new Outcome({ rows: decoded }) });
             },
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.tapError((error) => Effect.logWarning('index.py failed', Cause.fail(error))),
-            Effect.catch(({ message }) => Effect.succeed(Outcome.refused(`index.py did not run: ${message}`))),
+            Effect.catch(({ message }) => Effect.succeed(Outcome.refuse(`index.py did not run: ${message}`))),
         );
         const record = Effect.fnUntraced(function* (folder: string, before: Record.ReadonlyRecord<string, string>, { rows }: Outcome) {
             const [after, previousHead, stamp] = yield* Effect.all([folders.stamps(folder), head(folder), scriptStamp]);
@@ -118,8 +118,8 @@ class MemoryIndex extends Context.Service<MemoryIndex>()('@rasm/dreamweave/hooks
         const announce = Effect.fnUntraced(function* ({ changes }: Outcome) {
             const news = yield* Ref.modify(session, (current) => {
                 const fresh = changes.filter((change) => !change.uncommitted || !HashSet.has(current.announced, Activity.toText(change.line)));
-                const refused = fresh.filter(Struct.get('uncommitted')).map(({ line }) => Activity.toText(line));
-                return [Activity.join(fresh.map(Struct.get('line')), ', '), { ...current, announced: HashSet.union(current.announced, HashSet.fromIterable(refused)) }];
+                const uncommittedLines = fresh.filter(Struct.get('uncommitted')).map(({ line }) => Activity.toText(line));
+                return [Activity.join(fresh.map(Struct.get('line')), ', '), { ...current, announced: HashSet.union(current.announced, HashSet.fromIterable(uncommittedLines)) }];
             });
             yield* news.pipe(
                 Option.map((line) => activity.notice(['memory: ', ...line])),

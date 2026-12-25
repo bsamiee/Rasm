@@ -151,8 +151,8 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
             const outline = yield* this.read();
             const expanded = Result.orElse((yield* this.expand(outline, path)).resolve(path), () => outline.resolve(path));
             const reads = Result.isFailure(expanded) ? yield* this.readRemainingRows() : [];
-            const filled = Array.isReadonlyArrayNonEmpty(reads) ? yield* this.current() : Option.none();
-            return yield* filled.pipe(Option.match({ onNone: () => expanded, onSome: (read) => read.resolve(path) }), Effect.fromResult);
+            const outlineWithRows = Array.isReadonlyArrayNonEmpty(reads) ? yield* this.current() : Option.none();
+            return yield* outlineWithRows.pipe(Option.match({ onNone: () => expanded, onSome: (read) => read.resolve(path) }), Effect.fromResult);
         });
     }
 

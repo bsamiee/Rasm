@@ -99,10 +99,10 @@ class Paragraph extends Data.Class<{
         const runs = Span.tile(parts);
         const source = runs.map(Struct.get('text')).join('');
         const boxed = TextTransform.edit(runs.map((run) => ({ source: run.span, text: 'stack' in run ? run.text : OBJECT })));
-        const spaced = TextTransform.collapse(boxed.text, style.whiteSpace.collapse);
-        const collapsed = flow(boxed.offset, spaced.offset);
+        const collapsedText = TextTransform.collapse(boxed.text, style.whiteSpace.collapse);
+        const collapsed = flow(boxed.offset, collapsedText.offset);
         const transformed = TextTransform.of(
-            spaced.text,
+            collapsedText.text,
             runs.flatMap((run) => ('stack' in run ? [{ span: Span.between(collapsed(run.span.start), collapsed(run.span.end)), style: run.character }] : [])),
         );
         const { text } = transformed;
@@ -170,8 +170,8 @@ class Paragraph extends Data.Class<{
     }
     compose(widths: Widths = Infinity, { breaks, limit }: { readonly breaks?: Array.NonEmptyReadonlyArray<number>; readonly limit?: { readonly lines: number; readonly ellipsis?: string } } = {}): Array.NonEmptyReadonlyArray<Line> {
         const measure = this.#measure(widths);
-        const fitted = breaks === undefined ? this.#plan.fit(measure) : this.#broken(breaks, measure);
-        const visible = limit === undefined || fitted.length <= limit.lines ? fitted : this.#clamped(fitted, limit.lines, limit.ellipsis === undefined ? ellipsis : Function.constant(limit.ellipsis));
+        const lines = breaks === undefined ? this.#plan.fit(measure) : this.#broken(breaks, measure);
+        const visible = limit === undefined || lines.length <= limit.lines ? lines : this.#clamped(lines, limit.lines, limit.ellipsis === undefined ? ellipsis : Function.constant(limit.ellipsis));
         return Array.map(visible, (line, index) => this.#set(line, visible[index - 1]?.forced ?? true));
     }
     #broken(breaks: readonly number[], measure: Measure) {
@@ -188,17 +188,17 @@ class Paragraph extends Data.Class<{
             return { width: (Predicate.isFunction(widths) ? widths(line) : lineWidthAt(widths, line)) - start - indent.end, indent: start };
         };
     }
-    #clamped(fitted: Array.NonEmptyReadonlyArray<Fitted>, count: number, ending: Ending): Array.NonEmptyReadonlyArray<Fitted> {
+    #clamped(lines: Array.NonEmptyReadonlyArray<Fitted>, count: number, ending: Ending): Array.NonEmptyReadonlyArray<Fitted> {
         const { text, segmentation } = this;
-        const last = Array.getUnsafe(fitted, count - 1);
+        const last = Array.getUnsafe(lines, count - 1);
         const until = segmentation.breaks.find(({ _tag, offset }) => _tag === 'Mandatory' && offset >= last.span.end)?.offset ?? text.length;
         const ends = Array.prepend(Span.graphemes(text, Span.between(last.span.start, until)).map(Struct.get('end')), last.span.start);
         const cut = (index: number): Fitted => {
             const { start } = last.span;
             return { ...last, span: Span.between(start, start + text.slice(start, ends[index]).trimEnd().length), forced: true, ending, line: { ...last.line, hyphenated: false, overfull: false, overflowPx: 0, ratio: 0, rightHang: 0 } };
         };
-        const overflows = bisector((index: number) => globalThis.Number(this.#set(cut(index), fitted[count - 2]?.forced ?? true).slack < -ROUNDING * last.width));
-        return Array.append(fitted.slice(0, count - 1), cut(overflows.left(Array.makeBy(ends.length, Function.identity), 1, 1) - 1));
+        const overflows = bisector((index: number) => globalThis.Number(this.#set(cut(index), lines[count - 2]?.forced ?? true).slack < -ROUNDING * last.width));
+        return Array.append(lines.slice(0, count - 1), cut(overflows.left(Array.makeBy(ends.length, Function.identity), 1, 1) - 1));
     }
     #set({ line, span: content, width, indent, forced, ending }: Fitted, opening: boolean) {
         const { style, bidi, segmentation, spacing, items } = this;
@@ -235,8 +235,8 @@ class Paragraph extends Data.Class<{
         });
         const [pen, runs] = Array.mapAccum(drafted, indent, (position, { piece, place, run }, order) => {
             const following = Array.takeWhile(drafted.slice(order + 1), (next) => !Item.$is('Tab')(next.piece)).map(Struct.get('run'));
-            const filled = Item.$is('Tab')(piece) ? Line.Run.Shaped({ ...place, ratios, shaped: tabbed(piece, style.tabs, position, following) }) : run;
-            return [position + Line.advance(filled), filled] as const;
+            const resolvedRun = Item.$is('Tab')(piece) ? Line.Run.Shaped({ ...place, ratios, shaped: tabbed(piece, style.tabs, position, following) }) : run;
+            return [position + Line.advance(resolvedRun), resolvedRun] as const;
         });
         const heights = Array.map(pieces, Item.$match({ Text: ({ shaped }) => extents(shaped), Tab: ({ shaped }) => extents(shaped), Inline: ({ box }) => box, Initial: () => FLAT }));
         const hang = { start: line.leftHang, end: line.rightHang };
@@ -300,9 +300,9 @@ const tabbed = ({ shaped, span }: Extract<Item, { readonly _tag: 'Tab' }>, tabs:
         return Math.sumPrecise(following.flatMap(Line.Run.$match({ Shaped: (run) => run.shaped.glyphs.flatMap(({ cluster, xAdvance }) => (cluster < limit ? [xAdvance] : [])), Inline: ({ box }) => [box.width] })));
     });
     const unit = leader === '' ? 0 : shaped.font.shape(leader).advance();
-    const filled = shaped.font.shape(`${unit > 0 ? leader.repeat(Math.floor(width / unit)) : ''} `, { direction: 'LTR' });
-    const rest = width - filled.advance();
-    return new ShapedText({ ...shaped, glyphs: filled.glyphs.map((glyph, index) => ({ ...glyph, cluster: span.start, xAdvance: glyph.xAdvance + (index === filled.glyphs.length - 1 ? rest : 0) })) });
+    const shapedLeader = shaped.font.shape(`${unit > 0 ? leader.repeat(Math.floor(width / unit)) : ''} `, { direction: 'LTR' });
+    const rest = width - shapedLeader.advance();
+    return new ShapedText({ ...shaped, glyphs: shapedLeader.glyphs.map((glyph, index) => ({ ...glyph, cluster: span.start, xAdvance: glyph.xAdvance + (index === shapedLeader.glyphs.length - 1 ? rest : 0) })) });
 };
 const compile = ({ text, style, items, bidi, segmentation, spacing }: Pick<Paragraph, 'text' | 'style' | 'items' | 'bidi' | 'segmentation' | 'spacing'>, points: Segmentation['breaks']) => {
     const tex = ParagraphStyle.Breaking.guards.TotalFit(style.breaking) ? style.breaking : ParagraphStyle.Breaking.cases.TotalFit.make({});
@@ -327,7 +327,7 @@ const compile = ({ text, style, items, bidi, segmentation, spacing }: Pick<Parag
         };
         return table === undefined || shaped.glyphs.length === 0 ? { lp: 0, lpFirst: 0, rp: 0 } : { lp: opening(table.rest), lpFirst: opening(table.first), rp: past('r', table.rest, -1).distance };
     };
-    const filled = (item: Extract<Item, { readonly _tag: 'Text' }>) => {
+    const measureText = (item: Extract<Item, { readonly _tag: 'Text' }>) => {
         const { width, capacity, edges } = measured(item);
         const flex = (side: 'stretch' | 'shrink') => Number.sumAll(Record.values(Struct.omit(capacity[side], ['glyph'])));
         return { box: { ...RIGID, width, text: item.span.slice(text), ...protrusions(item.shaped), expStretch: capacity.stretch.glyph, expShrink: capacity.shrink.glyph, trackStretch: flex('stretch'), trackShrink: flex('shrink') }, edges, tab: undefined, ...extents(item.shaped) };
@@ -336,7 +336,7 @@ const compile = ({ text, style, items, bidi, segmentation, spacing }: Pick<Parag
         piece,
         span: piece.span,
         ...Item.$match(piece, {
-            Text: filled,
+            Text: measureText,
             Initial: ({ shaped, span }) => ({ ...FLAT, box: { ...RIGID, width: shaped.advance(), text: span.slice(text), ...protrusions(shaped) }, edges: UNTRIMMED }),
             Tab: ({ shaped, span }) => ({ box: { ...RIGID, width: 0, text: span.slice(text) }, edges: UNTRIMMED, tab: tabWidth(shaped), ...extents(shaped) }),
             Inline: ({ box: { width, ascent, descent, overhang = { start: 0, end: 0 } }, span }) => ({ box: { ...RIGID, width, text: span.slice(text), lp: -overhang.start, lpFirst: -overhang.start, rp: -overhang.end }, edges: UNTRIMMED, tab: undefined, ascent, descent }),
@@ -442,14 +442,14 @@ const compile = ({ text, style, items, bidi, segmentation, spacing }: Pick<Parag
     const layout = (result: BreakResult, measure: Measure) => {
         const lines = linesAt(result.breakpoints, measure);
         const natural = widest(lines);
-        const fitted = Array.map(lines, (line) => (line.width === Infinity ? { ...line, width: natural - line.indent - style.indent.end } : line));
+        const measuredLines = Array.map(lines, (line) => (line.width === Infinity ? { ...line, width: natural - line.indent - style.indent.end } : line));
         const linesLaid = layoutLines(
             sums,
-            { ...result, breakpoints: fitted.map(Struct.get('atomIndex')) },
-            fitted.map(({ width, tabs }) => width - tabs),
+            { ...result, breakpoints: measuredLines.map(Struct.get('atomIndex')) },
+            measuredLines.map(({ width, tabs }) => width - tabs),
             { ...defaultBuildOptions, ...tex },
         );
-        return Array.map(fitted, ({ atomIndex, width, indent }, index): Fitted => {
+        return Array.map(measuredLines, ({ atomIndex, width, indent }, index): Fitted => {
             const line = Array.getUnsafe(linesLaid, index);
             const { item } = Array.getUnsafe(atoms, atomIndex);
             const span = Span.between(Array.getUnsafe(atoms, line.start).span.start, Array.getUnsafe(atoms, lastBoxBefore[atomIndex] ?? 0).span.end);

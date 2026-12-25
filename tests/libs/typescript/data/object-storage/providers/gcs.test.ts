@@ -76,7 +76,7 @@ const observe = (prefix: string) =>
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(gcs, { excludeTestServices: true })('Google Cloud Storage', (suite) => {
-    storageCases(suite, { conditionalCopy: false, refused: ['', '.', '..'], apart: ['x/../a', 'x/./a'], observe });
+    storageCases(suite, { conditionalCopy: false, invalidKeys: ['', '.', '..'], apart: ['x/../a', 'x/./a'], observe });
 
     suite.effect(
         'reads the object that took the place of the one it described, whole, and refuses it to a reader of the old ETag',

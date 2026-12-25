@@ -32,7 +32,7 @@ interface Provided<R> {
     readonly attributes?: readonly (keyof typeof ObjectInfo.Attributes.fields)[];
     readonly conditionalCopy?: boolean;
     readonly deleteLimit?: number;
-    readonly refused: readonly string[];
+    readonly invalidKeys: readonly string[];
     readonly apart?: readonly string[];
     readonly runs?: number;
     readonly observe: (prefix: string) => Effect.Effect<Record.ReadonlyRecord<string, { readonly body: Uint8Array; readonly etag?: string | undefined }>, never, ObjectStorage | R>;
@@ -79,8 +79,8 @@ const take = <R>({ prefix, keys, observe, upload, conditionalCopy = true }: Prov
                     Superseded: { options: { ifMatch: before?.superseded ?? ABSENT }, expected: before !== undefined && before.superseded === before.etag ? 1 : 0 },
                 }[condition];
                 const bodies = Array.makeBy(writers, (writer) => new TextEncoder().encode(`body ${index}.${writer}`));
-                const [stored, refused] = yield* Effect.partition(bodies, (body) => Effect.zipWith(storage.put(key, body, options), digestOf(body), ({ etag }, digest) => ({ digest, etag })), { concurrency: 'unbounded' });
-                assert.deepStrictEqual([stored.length, Array.dedupe(refused.map(({ reason }) => reason._tag))], [expected, expected === writers ? [] : ['PreconditionFailed']], `writers of ${key} let through, and why the others were not`);
+                const [stored, failures] = yield* Effect.partition(bodies, (body) => Effect.zipWith(storage.put(key, body, options), digestOf(body), ({ etag }, digest) => ({ digest, etag })), { concurrency: 'unbounded' });
+                assert.deepStrictEqual([stored.length, Array.dedupe(failures.map(({ reason }) => reason._tag))], [expected, expected === writers ? [] : ['PreconditionFailed']], `writers of ${key} let through, and why the others were not`);
                 assert.lengthOf(Array.dedupe(stored.map(Struct.get('etag'))), stored.length, `ETags answered to ${stored.length} writers of ${key}`);
                 const { [key]: current } = yield* observedObjects;
                 const last = Option.orElse(
@@ -140,7 +140,7 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
         { arbitrary: { runs } },
     );
 
-    it.effect.each(provided.refused.map((key) => ({ key })))(
+    it.effect.each(provided.invalidKeys.map((key) => ({ key })))(
         'refuses key $key in every operation, and does nothing of what it was asked with it',
         Effect.fnUntraced(function* ({ key }) {
             const storage = yield* ObjectStorage;
@@ -245,9 +245,9 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             const bodies = ['a', 'b', 'c', 'd', 'e', 'f'];
-            const [accepted, refused] = yield* Effect.partition(bodies, (body) => Effect.as(storage.put('created', body, { ifNoneMatch: '*' }), body), { concurrency: 'unbounded' });
+            const [accepted, failures] = yield* Effect.partition(bodies, (body) => Effect.as(storage.put('created', body, { ifNoneMatch: '*' }), body), { concurrency: 'unbounded' });
             assert.deepStrictEqual(
-                refused.map(({ reason }) => reason._tag),
+                failures.map(({ reason }) => reason._tag),
                 bodies.slice(1).map(() => 'PreconditionFailed'),
             );
             assert.deepStrictEqual(accepted, [yield* read('created')]);
@@ -260,9 +260,9 @@ const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, p
             const storage = yield* ObjectStorage;
             const current = yield* Effect.fromNullishOr((yield* storage.put('versioned', 'first')).etag);
             const stale = yield* Effect.fromNullishOr((yield* storage.put('versioned-other', 'other')).etag);
-            const refused = yield* Effect.all([Effect.flip(storage.get('versioned', { ifMatch: stale })), Effect.flip(storage.put('versioned', 'lost', { ifMatch: stale }))]);
+            const failures = yield* Effect.all([Effect.flip(storage.get('versioned', { ifMatch: stale })), Effect.flip(storage.put('versioned', 'lost', { ifMatch: stale }))]);
             assert.deepStrictEqual(
-                refused.map(({ reason, subject }) => [subject, reason._tag]),
+                failures.map(({ reason, subject }) => [subject, reason._tag]),
                 [
                     ['get', 'PreconditionFailed'],
                     ['put', 'PreconditionFailed'],

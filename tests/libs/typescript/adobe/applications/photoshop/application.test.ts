@@ -64,10 +64,10 @@ FakePhotoshop.suite('Photoshop', (it) => {
         'fails a modal scope Photoshop rejects with error $number as $reason without running its body',
         Effect.fnUntraced(function* ({ number, reason }) {
             const { core } = yield* FakePhotoshop;
-            const ran = yield* Deferred.make<void>();
+            const bodyRun = yield* Deferred.make<void>();
             core.executeAsModal.mockRejectedValue({ number });
-            const failed = yield* Effect.flip(Photoshop.executeAsModal('Reorder layers', () => Deferred.succeed(ran, undefined)));
-            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.number, yield* Deferred.isDone(ran)], [reason, 'Reorder layers', Option.some(number), false]);
+            const failed = yield* Effect.flip(Photoshop.executeAsModal('Reorder layers', () => Deferred.succeed(bodyRun, undefined)));
+            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.number, yield* Deferred.isDone(bodyRun)], [reason, 'Reorder layers', Option.some(number), false]);
         }),
     );
 
@@ -152,9 +152,9 @@ FakePhotoshop.suite('Photoshop', (it) => {
             photoshop.add(82);
             const find = (path: string) => Effect.flatMap(Specifier.parse(path), containment.resolve);
             assert.deepStrictEqual([yield* find('/document[@id=41]/layer[@id=63]'), yield* find('/document[@id=41]/layer[@id=12]/layer[@id=63]')], [target, target]);
-            const refused = yield* Effect.forEach(['/document[@id=82]/layer[@id=63]', '/document[@id=41]/layer[@id=97]/layer[@id=63]', '/document[@id=41]/layer[@id=63]/layer[@id=63]'], (path) => Effect.flip(find(path)));
+            const failures = yield* Effect.forEach(['/document[@id=82]/layer[@id=63]', '/document[@id=41]/layer[@id=97]/layer[@id=63]', '/document[@id=41]/layer[@id=63]/layer[@id=63]'], (path) => Effect.flip(find(path)));
             assert.deepStrictEqual(
-                refused.map(({ _tag }) => _tag),
+                failures.map(({ _tag }) => _tag),
                 ['SearchError', 'SearchError', 'SearchError'],
             );
             assert.deepStrictEqual(containment.reference(target), Option.some({ type: 'Layer', specifier: '/document[@id=41]/layer[@id=63]', name: Option.some('Layer 63'), valid: true }));
@@ -320,8 +320,8 @@ FakePhotoshop.suite('Photoshop', (it) => {
             });
             const document = yield* Specifier.parse('/document[@id=41]');
             hostControl.registerAutoCloseDocument.mockRejectedValueOnce(new Error('no modal ownership'));
-            const refused = yield* Effect.flip(Photoshop.render(document, OUTPUT_FILE));
-            assert.deepStrictEqual([refused.reason._tag, [...openDocuments.keys()], yield* Deferred.isDone(saved)], ['Refused', [41], false]);
+            const renderFailure = yield* Effect.flip(Photoshop.render(document, OUTPUT_FILE));
+            assert.deepStrictEqual([renderFailure.reason._tag, [...openDocuments.keys()], yield* Deferred.isDone(saved)], ['Refused', [41], false]);
             const cancelled = yield* Effect.flip(Photoshop.render(document, OUTPUT_FILE));
             assert.deepStrictEqual([cancelled.reason._tag, [...openDocuments.keys()], yield* Deferred.isDone(saved)], ['Cancelled', [41], true]);
         }),

@@ -103,8 +103,8 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer))('CoreFoundation', (suite)
             const encoded = yield* Schema.encodeEffect(Settings)({ title: 'demo', retries: 3 });
             assert.strictEqual(Buffer.from(encoded.subarray(0, 8)).toString(), 'bplist00');
             assert.deepStrictEqual(yield* Schema.decodeEffect(Settings)(encoded), { title: 'demo', retries: 3 });
-            const refused = yield* CoreFoundation.use((cf) => cf.encodePropertyList({ title: 7 })).pipe(Effect.flatMap(Schema.decodeEffect(Settings)), Effect.flip);
-            assert.strictEqual(refused._tag, 'SchemaError');
+            const error = yield* CoreFoundation.use((cf) => cf.encodePropertyList({ title: 7 })).pipe(Effect.flatMap(Schema.decodeEffect(Settings)), Effect.flip);
+            assert.strictEqual(error._tag, 'SchemaError');
         }),
     );
 

@@ -238,23 +238,23 @@ const refusals = [
 ] as const;
 const valid = { ratio: 0.5, positive: 1, code: 'ab', nonEmpty: 'a', asciiTag: 'abc', state: 'open', level: 1, step: 5, slug: 'abc', shout: 'ABC', count: 1, since: '2026-06-01T00:00:00.000Z', wide: 0 };
 const bounds = [
-    { field: 'ratio', accepted: 1, refused: 1.5 },
-    { field: 'ratio', accepted: 0, refused: -0.5 },
-    { field: 'positive', accepted: 0.5, refused: 0 },
-    { field: 'code', accepted: '😀😀', refused: '😀😀😀' },
-    { field: 'code', accepted: 'a', refused: '' },
-    { field: 'nonEmpty', accepted: 'x', refused: '' },
-    { field: 'asciiTag', accepted: 'abc', refused: 'abcd' },
-    { field: 'state', accepted: 'closed', refused: 'archived' },
-    { field: 'level', accepted: 2, refused: 3 },
-    { field: 'step', accepted: 10, refused: 7 },
-    { field: 'slug', accepted: 'straße', refused: 'Straße' },
-    { field: 'shout', accepted: 'ÉTÉ', refused: 'Été' },
-    { field: 'count', accepted: Number.MAX_SAFE_INTEGER, refused: Number.MAX_SAFE_INTEGER + 1 },
-    { field: 'count', accepted: Number.MIN_SAFE_INTEGER, refused: Number.MIN_SAFE_INTEGER - 1 },
-    { field: 'since', accepted: '2026-01-01T00:00:00.000Z', refused: '2025-12-31T23:59:59.999Z' },
-    { field: 'wide', accepted: 7, refused: 8 },
-    { field: 'wide', accepted: -7, refused: -8 },
+    { field: 'ratio', accepted: 1, invalidValue: 1.5 },
+    { field: 'ratio', accepted: 0, invalidValue: -0.5 },
+    { field: 'positive', accepted: 0.5, invalidValue: 0 },
+    { field: 'code', accepted: '😀😀', invalidValue: '😀😀😀' },
+    { field: 'code', accepted: 'a', invalidValue: '' },
+    { field: 'nonEmpty', accepted: 'x', invalidValue: '' },
+    { field: 'asciiTag', accepted: 'abc', invalidValue: 'abcd' },
+    { field: 'state', accepted: 'closed', invalidValue: 'archived' },
+    { field: 'level', accepted: 2, invalidValue: 3 },
+    { field: 'step', accepted: 10, invalidValue: 7 },
+    { field: 'slug', accepted: 'straße', invalidValue: 'Straße' },
+    { field: 'shout', accepted: 'ÉTÉ', invalidValue: 'Été' },
+    { field: 'count', accepted: Number.MAX_SAFE_INTEGER, invalidValue: Number.MAX_SAFE_INTEGER + 1 },
+    { field: 'count', accepted: Number.MIN_SAFE_INTEGER, invalidValue: Number.MIN_SAFE_INTEGER - 1 },
+    { field: 'since', accepted: '2026-01-01T00:00:00.000Z', invalidValue: '2025-12-31T23:59:59.999Z' },
+    { field: 'wide', accepted: 7, invalidValue: 8 },
+    { field: 'wide', accepted: -7, invalidValue: -8 },
 ] as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -352,9 +352,9 @@ const reconciliationCases = {
             'refuses $label and changes nothing',
             Effect.fnUntraced(function* ({ declared, findings }) {
                 yield* reconcileStep(firstDeclaration);
-                const refused = yield* Effect.flip(Database.make({ tables: declared }).reconcile());
-                assertInstanceOf(refused, DatabaseError);
-                assert.deepStrictEqual({ findings: refused.reason.findings.map(Struct.omit(['detail'])), tables: yield* dialect.tables, people: yield* selectAll('people'), pets: yield* selectAll('pets') }, { findings, tables: ['people', 'pets'], ...firstDeclaration.rows });
+                const failure = yield* Effect.flip(Database.make({ tables: declared }).reconcile());
+                assertInstanceOf(failure, DatabaseError);
+                assert.deepStrictEqual({ findings: failure.reason.findings.map(Struct.omit(['detail'])), tables: yield* dialect.tables, people: yield* selectAll('people'), pets: yield* selectAll('pets') }, { findings, tables: ['people', 'pets'], ...firstDeclaration.rows });
             }),
         );
         it.effect(
@@ -362,15 +362,15 @@ const reconciliationCases = {
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 yield* Database.make({ tables: [bounded] }).reconcile();
-                const faults = yield* Effect.forEach(bounds, ({ field, accepted, refused }, index) =>
-                    Effect.andThen(dialect.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `ok-${index}`, [field]: accepted })}`), Effect.flip(dialect.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `bad-${index}`, [field]: refused })}`))).pipe(
-                        Effect.map((error) => ({ field, refused, fault: dialect.fault(error) })),
+                const faults = yield* Effect.forEach(bounds, ({ field, accepted, invalidValue }, index) =>
+                    Effect.andThen(dialect.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `ok-${index}`, [field]: accepted })}`), Effect.flip(dialect.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `bad-${index}`, [field]: invalidValue })}`))).pipe(
+                        Effect.map((error) => ({ field, invalidValue, fault: dialect.fault(error) })),
                     ),
                 );
                 assert.deepStrictEqual(
                     { faults, stored: yield* sql`SELECT id FROM bounded ORDER BY 1` },
                     {
-                        faults: Array.map(bounds, ({ field, refused }) => ({ field, refused, fault: dialect.check })),
+                        faults: Array.map(bounds, ({ field, invalidValue }) => ({ field, invalidValue, fault: dialect.check })),
                         stored: Array.sortWith(
                             bounds.map((_, index) => ({ id: `ok-${index}` })),
                             Struct.get('id'),

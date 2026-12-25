@@ -17,7 +17,7 @@ const droppedItems = {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface TelemetryOptions extends Partial<Parameters<typeof Otlp.layer>[0]>, NonNullable<Parameters<typeof LogRecord.layer>[1]> {
-    readonly refused?: Parameters<typeof LogRecord.warnRefused>[0];
+    readonly invalidSettings?: Parameters<typeof LogRecord.warnInvalidSettings>[0];
     readonly flushTimeout?: Duration.Input | undefined;
 }
 
@@ -83,7 +83,7 @@ const layerFlusher = (timeout: Duration.Input = '3 seconds') =>
     );
 
 const layer = (options: TelemetryOptions = {}) => {
-    const { resource, concurrency, onDrop, level, filter, refused, loggers = [LogRecord.make(resource).pipe(Logger.map(Formatter.formatJson), Logger.withLeveledConsole)] } = options;
+    const { resource, concurrency, onDrop, level, filter, invalidSettings, loggers = [LogRecord.make(resource).pipe(Logger.map(Formatter.formatJson), Logger.withLeveledConsole)] } = options;
     const exporters = Effect.all({ logs: countDropped('logs', onDrop), traces: countDropped('traces', onDrop) }).pipe(
         Effect.map(({ logs, traces }) =>
             Layer.mergeAll(
@@ -95,7 +95,7 @@ const layer = (options: TelemetryOptions = {}) => {
         Layer.unwrap,
         Layer.provide([serialization, beneathEnvironment(options)]),
     );
-    return Layer.merge(layerFlusher(options.flushTimeout ?? options.shutdownTimeout), Layer.effectDiscard(LogRecord.warnRefused(refused))).pipe(Layer.provideMerge(LogRecord.layer(exporters, { level, filter, loggers })));
+    return Layer.merge(layerFlusher(options.flushTimeout ?? options.shutdownTimeout), Layer.effectDiscard(LogRecord.warnInvalidSettings(invalidSettings))).pipe(Layer.provideMerge(LogRecord.layer(exporters, { level, filter, loggers })));
 };
 
 const Telemetry = {
@@ -103,9 +103,9 @@ const Telemetry = {
     layerConfig: (options: Config.Config<TelemetryOptions>) => options.pipe(Effect.map(layer), Layer.unwrap),
     layerFlusher,
     countDropped,
-    environment: <Options extends Pick<TelemetryOptions, 'level' | 'filter' | 'refused'>>(options: Options) =>
+    environment: <Options extends Pick<TelemetryOptions, 'level' | 'filter' | 'invalidSettings'>>(options: Options) =>
         Config.all({ level: LogRecord.setting('level', (name) => Config.schema(Level, name)), filter: LogRecord.setting('filter', (name) => Config.Record(Schema.String, Level, name, { trim: true })) }).pipe(
-            Config.map(({ level, filter }) => ({ ...options, level: level.value ?? options.level, filter: { ...options.filter, ...filter.value }, refused: [...level.refused, ...filter.refused] })),
+            Config.map(({ level, filter }) => ({ ...options, level: level.value ?? options.level, filter: { ...options.filter, ...filter.value }, invalidSettings: [...level.invalidSettings, ...filter.invalidSettings] })),
         ),
     isExported: (signal: 'LOGS' | 'METRICS' | 'TRACES', options: TelemetryOptions = {}) =>
         Config.all({

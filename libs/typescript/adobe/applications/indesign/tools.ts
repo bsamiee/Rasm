@@ -134,8 +134,8 @@ const call = Effect.fn('InDesignTools.call')(function* (request: Tool.Parameters
             ),
     });
     const { methods } = yield* InDesign.declaration(kind);
-    const refused = ObjectModelError.refused(`${kind} ${method}`);
-    const callable = yield* Effect.try({ try: (): unknown => Reflect.get(receiver, method), catch: refused }).pipe(Effect.filterOrFail(Predicate.isFunction, () => SearchError.from({ _tag: 'Missing' }, `method of ${kind}`, { query: method, candidates: Record.keys(methods) })()));
+    const refusal = ObjectModelError.refused(`${kind} ${method}`);
+    const callable = yield* Effect.try({ try: (): unknown => Reflect.get(receiver, method), catch: refusal }).pipe(Effect.filterOrFail(Predicate.isFunction, () => SearchError.from({ _tag: 'Missing' }, `method of ${kind}`, { query: method, candidates: Record.keys(methods) })()));
     const parameters = Option.getOrElse(Record.get(methods, method), Array.empty<readonly string[]>);
     const callArguments = yield* Effect.forEach(request.arguments, (value, index) => Effect.flatMap(resolveValue(value), (native) => object.decode(native, Option.getOrElse(Array.get(parameters, index), Array.empty<string>))));
     const properties = yield* resolveOptional(request.properties);
@@ -148,7 +148,7 @@ const call = Effect.fn('InDesignTools.call')(function* (request: Tool.Parameters
     const label = `Call ${[...Option.toArray(request.collection), method].join(' ')} of ${request.target.leaf}`;
     return yield* InDesign.commit(
         label,
-        Effect.try({ try: (): unknown => Reflect.apply(callable, receiver, callArguments), catch: refused }).pipe(
+        Effect.try({ try: (): unknown => Reflect.apply(callable, receiver, callArguments), catch: refusal }).pipe(
             Effect.tap((returned) => (properties === undefined ? Effect.void : writeReturned(returned))),
             Effect.flatMap((returned) => Fields.read(InDesignTools.tools.call.successSchema, label, () => ({ ...before, result: Option.fromUndefinedOr(returned), valid: target.isValid }))),
         ),

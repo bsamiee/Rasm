@@ -33,27 +33,27 @@ describe('document metadata', () => {
         Effect.fnUntraced(function* ({ second }) {
             vi.stubGlobal('Temporal', undefined);
             const instant = DateTime.makeUnsafe(second * 1000);
-            const spelled = DateTime.formatIso(instant).replace('.000', '');
+            const isoDate = DateTime.formatIso(instant).replace('.000', '');
             const document = yield* samplePdf({});
             yield* Metadata.write(document, { info: Struct.Record(['CreationDate', 'ModDate'], DateTime.add(instant, { milliseconds: 400 })), claims: ['vt1'] });
             assert.deepStrictEqual((yield* Metadata.read(document)).info.CreationDate, instant);
-            assert.strictEqual(yield* document.use('date', (pdf) => pdf.getTrailer().get('Info', 'CreationDate').asString()), `D:${spelled.replaceAll(/[\-:T]/gv, '')}`);
-            assert.includeMembers((yield* readPacket(document)).match(/<(?<name>[\w:]+)>[^<]+<\/\k<name>>/gv) ?? [], [`<xmp:CreateDate>${spelled}</xmp:CreateDate>`, `<pdfvtid:GTS_PDFVTModDate>${spelled}</pdfvtid:GTS_PDFVTModDate>`]);
+            assert.strictEqual(yield* document.use('date', (pdf) => pdf.getTrailer().get('Info', 'CreationDate').asString()), `D:${isoDate.replaceAll(/[\-:T]/gv, '')}`);
+            assert.includeMembers((yield* readPacket(document)).match(/<(?<name>[\w:]+)>[^<]+<\/\k<name>>/gv) ?? [], [`<xmp:CreateDate>${isoDate}</xmp:CreateDate>`, `<pdfvtid:GTS_PDFVTModDate>${isoDate}</pdfvtid:GTS_PDFVTModDate>`]);
         }),
         { arbitrary: { runs: 8 } },
     );
 
     it.effect.each([
-        { spelled: "D:20260615143000+02'00'", expected: '2026-06-15T12:30:00Z' },
-        { spelled: "D:20260615073000-05'30", expected: '2026-06-15T13:00:00Z' },
-        { spelled: 'D:20260615123000', expected: '2026-06-15T12:30:00Z' },
-        { spelled: 'D:202606', expected: '2026-06-01T00:00:00Z' },
+        { pdfDate: "D:20260615143000+02'00'", expected: '2026-06-15T12:30:00Z' },
+        { pdfDate: "D:20260615073000-05'30", expected: '2026-06-15T13:00:00Z' },
+        { pdfDate: 'D:20260615123000', expected: '2026-06-15T12:30:00Z' },
+        { pdfDate: 'D:202606', expected: '2026-06-01T00:00:00Z' },
     ])(
-        'reads $spelled as $expected',
-        Effect.fnUntraced(function* ({ spelled, expected }) {
+        'reads $pdfDate as $expected',
+        Effect.fnUntraced(function* ({ pdfDate, expected }) {
             const document = yield* samplePdf({});
             yield* document.use('dates', (pdf) => {
-                pdf.getTrailer().get('Info').put('CreationDate', pdf.newString(spelled));
+                pdf.getTrailer().get('Info').put('CreationDate', pdf.newString(pdfDate));
                 pdf.getTrailer().get('Info').put('ModDate', pdf.newString('yesterday'));
             });
             const { info } = yield* Metadata.read(document);

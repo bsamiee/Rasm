@@ -81,7 +81,7 @@ const upload = Effect.fnUntraced(function* (key: string, file: Blob, { completio
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(rustfs, { excludeTestServices: true })('S3', (it) => {
-    storageCases(it, { deleteLimit: 1000, refused: ['', '.', '..', 'x/../a', 'x/./a'], observe, upload });
+    storageCases(it, { deleteLimit: 1000, invalidKeys: ['', '.', '..', 'x/../a', 'x/./a'], observe, upload });
 
     signingCases(it);
 

@@ -61,8 +61,8 @@ const splitFields = (tokens: readonly Token[], parts: readonly WordPart[], { sep
         ).map((characters) => characters.map(RegExp.escape).join(''));
         const runs = token.text.matchAll(new RegExp(`(?<space>[${white}]+)|(?<delimiter>[${delimiters}])|[^${white}${delimiters}]+`, 'gu'));
         return runs.reduce((splitting, { 0: text, groups: { space: run, delimiter } = {} }) => {
-            const spaced = isDelimiter ? Iterable.reduce(Iterable.replicate(undefined, text.length), splitting, delimit) : space(splitting);
-            const afterDelimiter = delimiter === undefined ? spaced : delimit(splitting);
+            const afterSpace = isDelimiter ? Iterable.reduce(Iterable.replicate(undefined, text.length), splitting, delimit) : space(splitting);
+            const afterDelimiter = delimiter === undefined ? afterSpace : delimit(splitting);
             return run === undefined && delimiter === undefined ? append(splitting, { ...token, text }) : afterDelimiter;
         }, from);
     };

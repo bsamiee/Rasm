@@ -107,8 +107,8 @@ const buildExecutor = executor.batch(
                         const unattributed = read.map(Struct.get('line')).join('\n').trim();
                         const reported = new Map(read.flatMap(({ ended, success }) => ended.map((each) => [each, success] as const)));
                         const passed = new Set(group.filter((each) => reported.get(each) ?? (succeeded && single)));
-                        const ran = new Set(group);
-                        const left = group.filter((each) => !reported.has(each) && !requires(each, (dependency) => ran.has(dependency) && !passed.has(dependency)));
+                        const groupMembers = new Set(group);
+                        const left = group.filter((each) => !reported.has(each) && !requires(each, (dependency) => groupMembers.has(dependency) && !passed.has(dependency)));
                         yield* Effect.forEach(left, (each) => Deferred.succeed(each.result, Option.some({ success: passed.has(each), terminalOutput: single ? [stdout, unattributed].filter(String.isNonEmpty).join('\n') : '' })), { discard: true });
                         const shared = single ? [] : Array.take([unattributed, left.length > 0 ? stdout : ''].filter(String.isNonEmpty), 1);
                         return yield* succeeded || (execution.status._tag === 'Exited' && passed.size < group.length)
@@ -125,8 +125,8 @@ const buildExecutor = executor.batch(
                             onEmpty: () => Effect.undefined,
                             onNonEmpty: (runs) => {
                                 const group = Array.max(runs, Order.mapInput(Order.Number, Array.length));
-                                const ran = new Set<Member>(group);
-                                return Effect.map(execute(group), (passed) => [passed, left.filter((each) => !ran.has(each) && !requires(each, (dependency) => ran.has(dependency) && !passed.has(dependency)))] as const);
+                                const groupMembers = new Set<Member>(group);
+                                return Effect.map(execute(group), (passed) => [passed, left.filter((each) => !groupMembers.has(each) && !requires(each, (dependency) => groupMembers.has(dependency) && !passed.has(dependency)))] as const);
                             },
                         });
                     }).pipe(Stream.runDrain);

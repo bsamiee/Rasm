@@ -74,7 +74,7 @@ const hyphenation = Effect.fnUntraced(function* ({ data }: { readonly data: stri
                 ],
                 { concurrency: 'unbounded' },
             );
-            const cased = new Set(`${patterns}${Option.getOrElse(exceptions, () => '')}`).values().some((character) => {
+            const hasSpecialCasing = new Set(`${patterns}${Option.getOrElse(exceptions, () => '')}`).values().some((character) => {
                 const upper = character.toLocaleUpperCase(key);
                 return upper.toLocaleLowerCase(key) !== upper.toLowerCase();
             });
@@ -82,7 +82,7 @@ const hyphenation = Effect.fnUntraced(function* ({ data }: { readonly data: stri
                 const shared = Math.sumPrecise(Array.takeWhile(Array.zip(Array.fromIterable(previous), Array.fromIterable(pattern)), ([character, next]) => character === next).map(([character]) => character.length));
                 return [pattern, `${String.fromCharCode(48 + shared)}${pattern.slice(shared)}`];
             });
-            return { tag, key, hyphens: { packed: packed.join(' '), ...Option.match(exceptions, { onNone: () => ({}), onSome: (text) => ({ exceptions: words(text).join(' ') }) }), leftmin: left, rightmin: right, ...(cased && { locale: key }) } satisfies PatternData };
+            return { tag, key, hyphens: { packed: packed.join(' '), ...Option.match(exceptions, { onNone: () => ({}), onSome: (text) => ({ exceptions: words(text).join(' ') }) }), leftmin: left, rightmin: right, ...(hasSpecialCasing && { locale: key }) } satisfies PatternData };
         }),
         { concurrency: 'unbounded' },
     );

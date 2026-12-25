@@ -28,11 +28,11 @@ class Engine extends Context.Service<Engine>()('@rasm/claude-mods/session/engine
         return {
             ...calls,
             plugin: { ...calls.plugin, tools, commands, agents },
-            tool: { ...calls.tool, register: flow(calls.tool.register, untilClosed, Effect.map(Struct.get('tool'))) },
-            command: { ...calls.command, register: flow(calls.command.register, untilClosed, Effect.map(Struct.get('command'))) },
+            tool: { ...calls.tool, register: flow(calls.tool.register, scopeRegistration, Effect.map(Struct.get('tool'))) },
+            command: { ...calls.command, register: flow(calls.command.register, scopeRegistration, Effect.map(Struct.get('command'))) },
             agent: {
                 ...calls.agent,
-                register: flow(calls.agent.register, untilClosed, Effect.map(Struct.get('agent'))),
+                register: flow(calls.agent.register, scopeRegistration, Effect.map(Struct.get('agent'))),
                 spawn,
                 launch: ({ agentId, ...input }: { readonly subagent_type: string; readonly description: string; readonly prompt: string; readonly agentId?: string | undefined }) =>
                     Effect.flatMap(calls.agent.call({ tool: 'Agent', input: { ...input, subagent_type: agents[input.subagent_type] ?? input.subagent_type }, ...(agentId !== undefined && { agentId }) }), ({ result, text }) =>
@@ -109,7 +109,7 @@ const registerAll = <Spec extends object>(specs: Record.ReadonlyRecord<string, S
         { concurrency: 'unbounded' },
     ).pipe(Effect.map(flow(Array.getSomes, Record.fromEntries)));
 
-const untilClosed = <A extends { readonly dispose: () => Promise<void> }>(registration: Effect.Effect<A, ModError>) => Effect.acquireRelease(registration, ({ dispose }) => Effect.ignoreCause(Effect.promise(dispose), { log: 'Warn', message: 'registration not taken back' }));
+const scopeRegistration = <A extends { readonly dispose: () => Promise<void> }>(registration: Effect.Effect<A, ModError>) => Effect.acquireRelease(registration, ({ dispose }) => Effect.ignoreCause(Effect.promise(dispose), { log: 'Warn', message: 'registration not taken back' }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

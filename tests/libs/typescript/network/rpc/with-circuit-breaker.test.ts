@@ -158,12 +158,12 @@ layer(CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(1), openDura
                 const first = yield* calls;
                 const second = yield* calls;
                 yield* TestClock.adjust('5 seconds');
-                const refused = { _tag: 'Unavailable', retryAfter: Duration.seconds(5) };
+                const refusal = { _tag: 'Unavailable', retryAfter: Duration.seconds(5) };
                 assert.deepStrictEqual<unknown>(
                     [first, second, yield* calls],
                     [
                         [{ _tag: 'Unavailable' }, { _tag: 'Unavailable' }],
-                        [refused, refused],
+                        [refusal, refusal],
                         ['2,5', [2, 5]],
                     ],
                 );

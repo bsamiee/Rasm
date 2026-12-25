@@ -38,7 +38,7 @@ const observe = Effect.fnUntraced(function* (prefix: string) {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(R2.layer({ bucket: BUCKET }), { excludeTestServices: true })('R2', (it) => {
-    storageCases(it, { deleteLimit: 1000, refused: [''], apart: ['x/../a', 'x/./a'], observe });
+    storageCases(it, { deleteLimit: 1000, invalidKeys: [''], apart: ['x/../a', 'x/./a'], observe });
 
     it.effect.each([0, 5 * 1024 * 1024])(
         'stores a stream of unstated size ending on a multipart part boundary, at %i bytes',

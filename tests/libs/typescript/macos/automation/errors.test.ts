@@ -48,9 +48,9 @@ describe(AutomationError, () => {
     });
 
     it('ends the causes of an error at the one that leads back to it', () => {
-        const refused = new Error('handler refused');
-        const error = AutomationError.of({ _tag: 'absent' }, 'window', { cause: refused });
-        refused.cause = error;
+        const handlerError = new Error('handler refused');
+        const error = AutomationError.of({ _tag: 'absent' }, 'window', { cause: handlerError });
+        handlerError.cause = error;
         assert.deepStrictEqual<unknown>(Schema.encodeSync(THROWN_JSON)(error), { ...ABSENT_JSON, cause: { name: 'Error', message: 'handler refused' } });
     });
 
@@ -70,11 +70,11 @@ describe(AutomationError, () => {
     });
 
     it.each([
-        { tag: 'absent', failure: AutomationError.of({ _tag: 'absent' }, 'window'), refused: true },
-        { tag: 'notOpen', failure: AutomationError.of({ _tag: 'absent' }, 'window'), refused: false },
-        { tag: 'absent', failure: { _tag: 'AutomationError', reason: { _tag: 'absent' } }, refused: false },
-    ] as const)('answers $refused to whether $failure refuses with $tag', ({ tag, failure, refused }) => {
-        assert.strictEqual(AutomationError.hasReason(tag)(failure), refused);
+        { tag: 'absent', failure: AutomationError.of({ _tag: 'absent' }, 'window'), expected: true },
+        { tag: 'notOpen', failure: AutomationError.of({ _tag: 'absent' }, 'window'), expected: false },
+        { tag: 'absent', failure: { _tag: 'AutomationError', reason: { _tag: 'absent' } }, expected: false },
+    ] as const)('answers $expected to whether $failure refuses with $tag', ({ tag, failure, expected }) => {
+        assert.strictEqual(AutomationError.hasReason(tag)(failure), expected);
     });
 
     it.effect.each([

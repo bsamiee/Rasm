@@ -148,7 +148,7 @@ const S3 = ObjectStorage.driver(
                         ? request((options) => client.send(new DeleteObjectCommand({ Bucket: bucket, Key: Array.headNonEmpty(keys) }), options))
                         : Effect.flatMap(
                               request((options) => client.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true } }), options)),
-                              ({ Errors = [] }) => Effect.forEach(Errors, (refused) => Effect.fail({ ...classify(refused), key: refused.Key }), { discard: true }),
+                              ({ Errors = [] }) => Effect.forEach(Errors, (failure) => Effect.fail({ ...classify(failure), key: failure.Key }), { discard: true }),
                           ),
             },
             abortUpload: (Key, UploadId) => request((options) => client.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key, UploadId }), options)),

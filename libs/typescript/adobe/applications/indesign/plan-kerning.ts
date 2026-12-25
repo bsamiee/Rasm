@@ -43,13 +43,13 @@ const findGap = (glyphs: Glyphs, boundary: number) =>
 
 const planKerning = Effect.fnUntraced(function* (range: Text, thousandths: number) {
     const { app } = yield* InDesign;
-    const refused = ObjectModelError.refused(`kerning after ${range.toSpecifier()}`);
+    const refusal = ObjectModelError.refused(`kerning after ${range.toSpecifier()}`);
     const end = yield* Effect.try({
         try: () => {
             const last = range.insertionPoints.lastItem();
             return { container: last.parent, index: last.index, glyphs: glyphsOf(last.parent) };
         },
-        catch: refused,
+        catch: refusal,
     });
     const gap = yield* Effect.fromOption(findGap(end.glyphs, end.index), () => SearchError.from({ _tag: 'Missing' }, 'kerned gap', { query: range.toSpecifier() })());
     return yield* Effect.try({
@@ -72,7 +72,7 @@ const planKerning = Effect.fnUntraced(function* (range: Text, thousandths: numbe
             );
             return [{ point: gap.point, kerningValue: points.item(gap.point).kerningValue + thousandths }, ...inherited].map(({ point, kerningValue }) => [points.item(point), { kerningValue }] as const);
         },
-        catch: refused,
+        catch: refusal,
     });
 });
 

@@ -73,20 +73,20 @@ class TextFrame extends Data.Class<{
             const slots = Array.flatMap(composed, (lines, paragraphIndex) =>
                 Array.map(lines, (line, index): Slot => ({ paragraph: Array.getUnsafe(paragraphs, paragraphIndex), place: { paragraph: paragraphIndex, index }, line, lines: lines.length, previous: paragraphs[paragraphIndex - 1]?.style, widest: Array.getUnsafe(widest, paragraphIndex) })),
             );
-            const [, filled] = Array.mapAccum(thread, slots, (rest: readonly Slot[], options) => {
+            const [, layouts] = Array.mapAccum(thread, slots, (rest: readonly Slot[], options) => {
                 const until = rest.findIndex(({ paragraph, place }, index) => index > 0 && place.index === 0 && STARTS[paragraph.style.keep.start].frame);
                 const frame = fill(options, direction, until === -1 ? rest : rest.slice(0, until));
                 const left = rest.slice(frame.lineCount);
                 return [left, { ...frame, overflow: Option.map(Array.head(left), Struct.get('place')) }] as const;
             });
-            return { composed, filled };
+            return { composed, layouts };
         };
-        const settle = (widths: Widths, visitedWidths: readonly Widths[], prior?: Parameters<typeof flow>[1]): ReturnType<typeof flow>['filled'] => {
-            const { composed, filled } = flow(widths, prior);
-            const bands = new Map(filled.flatMap(({ columns }) => columns.flatMap(({ placedLines }) => placedLines.map(({ slot, band }) => [slot.line, band.width] as const))));
+        const settle = (widths: Widths, visitedWidths: readonly Widths[], prior?: Parameters<typeof flow>[1]): ReturnType<typeof flow>['layouts'] => {
+            const { composed, layouts } = flow(widths, prior);
+            const bands = new Map(layouts.flatMap(({ columns }) => columns.flatMap(({ placedLines }) => placedLines.map(({ slot, band }) => [slot.line, band.width] as const))));
             const tight = composed.map((lines, paragraphIndex) => lines.map((line, index) => bands.get(line) ?? lineWidthAt(Array.getUnsafe(widths, paragraphIndex), index)));
             const next = visitedWidths.some(same(tight)) ? tight.map((row, paragraphIndex) => row.map((value, index) => Math.min(value, lineWidthAt(Array.getUnsafe(widths, paragraphIndex), index)))) : tight;
-            return same(next)(widths) ? filled : settle(next, [widths, ...visitedWidths], { widths, composed });
+            return same(next)(widths) ? layouts : settle(next, [widths, ...visitedWidths], { widths, composed });
         };
         const initial = widthOf(Array.headNonEmpty(thread));
         return Array.map(
@@ -204,7 +204,7 @@ const distribute = (options: typeof Options.Type, height: number, { left, placed
         const solved = greatest(slack, (shift) => (1 - fraction) * shift > fraction * (height - last(shiftLines(shift), 0)));
         return shiftLines(stepped(solved, slots));
     };
-    const spaced = (between: number) => {
+    const spreadLines = (between: number) => {
         const opens = slots.slice(1).map(({ place: { index } }) => index === 0);
         const opened = opens.filter(Boolean).length;
         const spread = (total: number) => {
@@ -227,14 +227,14 @@ const distribute = (options: typeof Options.Type, height: number, { left, placed
         };
         return spread(fit(stepped(slack, slots.slice(-1))));
     };
-    const justifyLines = (justification: (typeof Options.Type)['verticalJustification']) => (Predicate.isObject(justification) ? spaced(justification.paragraphSpacing) : shifted(justification === 'top' ? 0 : SHARES[justification]));
+    const justifyLines = (justification: (typeof Options.Type)['verticalJustification']) => (Predicate.isObject(justification) ? spreadLines(justification.paragraphSpacing) : shifted(justification === 'top' ? 0 : SHARES[justification]));
     return verticalJustification === 'top' ? placedLines : justifyLines(verticalJustification);
 };
 const fill = (options: typeof Options.Type, direction: TextDirection, slots: readonly Slot[]) => {
     const { box, columns, gap, grow, balance } = options;
     const lefts = Array.makeBy(columns, (column) => box.x + TextDirection.toVisual(direction, column, columns - 1 - column)[0] * (widthOf(options) + gap));
     const fillTo = (height: number) => {
-        const [lineCount, filled] = Array.mapAccum(lefts, 0, (from, left) => {
+        const [lineCount, columnLayouts] = Array.mapAccum(lefts, 0, (from, left) => {
             const placedLines = place(options, left).walk(slots.slice(from), { height, shift: 0 });
             const next = slots[from + placedLines.length];
             const reason = next === undefined || (next.place.index === 0 && STARTS[next.paragraph.style.keep.start].column) ? undefined : penalty(next);
@@ -246,20 +246,20 @@ const fill = (options: typeof Options.Type, direction: TextDirection, slots: rea
                           placedLines.findLastIndex(({ slot }) => penalty(slot) === undefined),
                       );
             const keptLines = keptCount > 0 ? placedLines.slice(0, keptCount) : placedLines;
-            const refused = keptCount > 0 ? placedLines[keptCount]?.slot : next;
+            const nextSlot = keptCount > 0 ? placedLines[keptCount]?.slot : next;
             const [first] = placedLines;
-            const violations = [...(first !== undefined && first.baseline > height ? [{ ...first.slot.place, reason: 'overfull' as const, isMoved: false }] : []), ...(reason !== undefined && refused !== undefined ? [{ ...refused.place, reason, isMoved: keptCount > 0 }] : [])];
+            const violations = [...(first !== undefined && first.baseline > height ? [{ ...first.slot.place, reason: 'overfull' as const, isMoved: false }] : []), ...(reason !== undefined && nextSlot !== undefined ? [{ ...nextSlot.place, reason, isMoved: keptCount > 0 }] : [])];
             return [from + keptLines.length, { left, placedLines: keptLines, violations }] as const;
         });
-        return { lineCount, filled, bottom: Number.ReducerMax.combineAll([0, ...filled.map(({ placedLines }) => placedLines.at(-1)?.baseline ?? 0)]) };
+        return { lineCount, columnLayouts, bottom: Number.ReducerMax.combineAll([0, ...columnLayouts.map(({ placedLines }) => placedLines.at(-1)?.baseline ?? 0)]) };
     };
     const takes = (target: number) => (height: number) => {
         const { lineCount, bottom } = fillTo(height);
         return lineCount >= target && bottom <= height;
     };
     const height = grow ? Math.max(box.height, fillTo(bisect(0, fillTo(Infinity).bottom, takes(slots.length))[1]).bottom) : box.height;
-    const { lineCount, filled } = fillTo(balance ? bisect(0, height, takes(fillTo(height).lineCount))[1] : height);
-    return { lineCount, box: { ...Struct.pick(box, ['y']), width: widthOf(options), height }, violations: filled.flatMap(Struct.get('violations')), columns: Array.map(filled, ({ left, placedLines }) => ({ left, placedLines: distribute(options, height, { left, placedLines }) })) };
+    const { lineCount, columnLayouts } = fillTo(balance ? bisect(0, height, takes(fillTo(height).lineCount))[1] : height);
+    return { lineCount, box: { ...Struct.pick(box, ['y']), width: widthOf(options), height }, violations: columnLayouts.flatMap(Struct.get('violations')), columns: Array.map(columnLayouts, ({ left, placedLines }) => ({ left, placedLines: distribute(options, height, { left, placedLines }) })) };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

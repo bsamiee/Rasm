@@ -132,16 +132,16 @@ const planWrites = Effect.fnUntraced(function* (target: InDesignObject, values: 
     return yield* validateAll(
         Record.toEntries(values),
         Effect.fnUntraced(function* ([field, value]: readonly [string, unknown]) {
-            const refused = ObjectModelError.refused(`${specifier} ${field}`);
+            const refusal = ObjectModelError.refused(`${specifier} ${field}`);
             yield* Predicate.hasProperty(object, field) ? Effect.void : SearchError.from({ _tag: 'Missing' }, `field of ${specifier}`, { query: field, candidates: Record.keys(fields) })();
-            yield* target.crashReason(field, Fields.isRecord(value) ? 'read' : 'write').pipe(Option.map(refused), Effect.transposeOption);
-            const current: unknown = Fields.isRecord(value) ? yield* Effect.try({ try: (): unknown => Reflect.get(object, field), catch: refused }) : undefined;
+            yield* target.crashReason(field, Fields.isRecord(value) ? 'read' : 'write').pipe(Option.map(refusal), Effect.transposeOption);
+            const current: unknown = Fields.isRecord(value) ? yield* Effect.try({ try: (): unknown => Reflect.get(object, field), catch: refusal }) : undefined;
             return yield* Fields.isRecord(value) && InDesign.is.Object(current)
                 ? Effect.map(
                       planWrites(new InDesignObject({ object: current }), value),
                       Array.map(([name, write]) => [`${field}.${name}`, write] as const),
                   )
-                : Effect.map(target.decode(value, Record.get(fields, field).pipe(Option.flatMap(Struct.get('setter')), Option.getOrElse(Array.empty<string>))), (decoded) => [[field, Effect.try({ try: () => Object.assign(object, { [field]: decoded }), catch: refused })] as const]);
+                : Effect.map(target.decode(value, Record.get(fields, field).pipe(Option.flatMap(Struct.get('setter')), Option.getOrElse(Array.empty<string>))), (decoded) => [[field, Effect.try({ try: () => Object.assign(object, { [field]: decoded }), catch: refusal })] as const]);
         }),
     ).pipe(Effect.map(Array.flatten));
 });

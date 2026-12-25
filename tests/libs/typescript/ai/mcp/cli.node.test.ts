@@ -60,9 +60,9 @@ it.layer(layer, { excludeTestServices: true })('call command', (methods) => {
     methods.effect(
         'refuses a call without a server address, and its help names the flag that sets one',
         Effect.fnUntraced(function* () {
-            const refused = yield* Effect.flip(printed(['call', 'test_simple_text']));
-            assertInstanceOf(refused, CliError.UserError);
-            assert.strictEqual(refused.message, 'No server address, set --listen');
+            const refusal = yield* Effect.flip(printed(['call', 'test_simple_text']));
+            assertInstanceOf(refusal, CliError.UserError);
+            assert.strictEqual(refusal.message, 'No server address, set --listen');
             assert.include((yield* printed(['call', '--help'])).join('\n'), 'No server address, set --listen');
         }),
     );
@@ -105,9 +105,9 @@ it.layer(layer, { excludeTestServices: true })('call command', (methods) => {
         'fails with the text of an error result',
         Effect.fnUntraced(function* () {
             const { host } = yield* SampleServer.listen;
-            const refused = yield* Effect.flip(printed(['call', 'test_error_handling', '--listen', host]));
-            assertInstanceOf(refused, CliError.UserError);
-            assert.include(refused.message, 'This tool intentionally returns an error for testing');
+            const refusal = yield* Effect.flip(printed(['call', 'test_error_handling', '--listen', host]));
+            assertInstanceOf(refusal, CliError.UserError);
+            assert.include(refusal.message, 'This tool intentionally returns an error for testing');
         }),
     );
 });
@@ -166,8 +166,8 @@ describe('program in a process of its own', () => {
             'keeps running where its application fails to build, and answers each call with that failure',
             Effect.fnUntraced(function* () {
                 const { child, host } = yield* running(yield* folders, { SAMPLE_BROKEN: 'true' });
-                const refused = yield* Effect.flip(printed(['call', 'get_count', '--listen', host]));
-                assert.include(String(refused), 'sample failed to open');
+                const refusal = yield* Effect.flip(printed(['call', 'get_count', '--listen', host]));
+                assert.include(String(refusal), 'sample failed to open');
                 assert.isTrue(yield* child.isRunning);
             }),
         );

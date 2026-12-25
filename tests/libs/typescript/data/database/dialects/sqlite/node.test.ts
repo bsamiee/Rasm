@@ -39,8 +39,8 @@ const sqlite = {
 };
 const settingsRow = { id: 'a', flag: 1, body: '{"plan":"pro"}' };
 const domains = [
-    { field: 'flag', refused: 2 },
-    { field: 'body', refused: 'not JSON' },
+    { field: 'flag', invalidValue: 2 },
+    { field: 'body', invalidValue: 'not JSON' },
 ] as const;
 
 const released = [
@@ -67,12 +67,12 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
     );
 
     node.effect.each(domains)(
-        'refuses $refused as $field',
-        Effect.fnUntraced(function* ({ field, refused }) {
+        'refuses $invalidValue as $field',
+        Effect.fnUntraced(function* ({ field, invalidValue }) {
             const sql = yield* SqlClient.SqlClient;
             yield* Database.make({ tables: [settings] }).reconcile();
             yield* sql`INSERT INTO settings ${sql.insert(settingsRow)}`;
-            const error = yield* Effect.flip(sql`UPDATE settings SET ${sql.update({ [field]: refused })}`);
+            const error = yield* Effect.flip(sql`UPDATE settings SET ${sql.update({ [field]: invalidValue })}`);
             assert.deepStrictEqual({ fault: sqlite.fault(error), stored: yield* sql`SELECT * FROM settings` }, { fault: sqlite.check, stored: [settingsRow] });
         }),
     );
@@ -164,9 +164,9 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             const sql = yield* SqlClient.SqlClient;
             const guarded = Table.make('guarded_table', { id: Schema.String });
             yield* sql`CREATE TABLE guarded_table (id TEXT NOT NULL PRIMARY KEY, length TEXT, extra TEXT, alias TEXT, CHECK (length(EXTRA) > 0), UNIQUE (Alias COLLATE NOCASE))`;
-            const refused = yield* Effect.flip(Database.make({ tables: [guarded] }).reconcile());
-            assertInstanceOf(refused, DatabaseError);
-            assert.deepStrictEqual(refused.reason.findings.map(Struct.omit(['detail'])), [{ table: 'guarded_table', columns: ['extra', 'alias'], option: 'retired' }]);
+            const failure = yield* Effect.flip(Database.make({ tables: [guarded] }).reconcile());
+            assertInstanceOf(failure, DatabaseError);
+            assert.deepStrictEqual(failure.reason.findings.map(Struct.omit(['detail'])), [{ table: 'guarded_table', columns: ['extra', 'alias'], option: 'retired' }]);
         }),
     );
 
@@ -179,10 +179,10 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             yield* sql`CREATE TABLE guarded (id INTEGER NOT NULL PRIMARY KEY, ${sql.literal(word)} TEXT CHECK (${sql(word)} <> ''))`;
             yield* sql`INSERT INTO counted VALUES (9, 'last')`;
             yield* sql`DELETE FROM counted`;
-            const refused = yield* Effect.flip(Database.make({ tables: [counted, Table.make('guarded', { id: Schema.Int })] }).reconcile());
-            assertInstanceOf(refused, DatabaseError);
+            const failure = yield* Effect.flip(Database.make({ tables: [counted, Table.make('guarded', { id: Schema.Int })] }).reconcile());
+            assertInstanceOf(failure, DatabaseError);
             yield* Database.make({ tables: [counted] }).reconcile();
-            assert.deepStrictEqual({ findings: refused.reason.findings.map(Struct.omit(['detail'])), next: yield* sql`INSERT INTO counted (${sql(word)}) VALUES ('next') RETURNING id` }, { findings: [{ table: 'guarded', columns: [word], option: 'retired' }], next: [{ id: 10 }] });
+            assert.deepStrictEqual({ findings: failure.reason.findings.map(Struct.omit(['detail'])), next: yield* sql`INSERT INTO counted (${sql(word)}) VALUES ('next') RETURNING id` }, { findings: [{ table: 'guarded', columns: [word], option: 'retired' }], next: [{ id: 10 }] });
         }),
     );
 
@@ -275,8 +275,8 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
             const missing = join(yield* fs.makeTempDirectoryScoped(), 'uncreated');
-            const refused = yield* SqliteNode.layer({ filename: join(missing, 'store.sqlite'), readonly: true }).pipe(Layer.build, Effect.flip);
-            assert.deepStrictEqual({ refused: refused._tag, created: yield* fs.exists(missing) }, { refused: 'SqlError', created: false });
+            const failure = yield* SqliteNode.layer({ filename: join(missing, 'store.sqlite'), readonly: true }).pipe(Layer.build, Effect.flip);
+            assert.deepStrictEqual({ failure: failure._tag, created: yield* fs.exists(missing) }, { failure: 'SqlError', created: false });
         }, Effect.provide(layer)),
     );
 
@@ -286,8 +286,8 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             const filename = join(yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), 'store.sqlite');
             const database = Database.make({ tables: [records] });
             yield* records.insert([{ id: 'saved' }]).pipe(Effect.provide(database.layer(SqliteNode.layer({ filename }))));
-            const opened = yield* Effect.all({ rows: records.select(), refused: Effect.flip(records.insert([{ id: 'added' }])).pipe(Effect.map(Struct.get('_tag'))) }).pipe(Effect.provide(database.layer(SqliteNode.layer({ filename, readonly: true }))));
-            assert.deepStrictEqual(opened, { rows: [{ id: 'saved' }], refused: 'SqlError' });
+            const opened = yield* Effect.all({ rows: records.select(), failure: Effect.flip(records.insert([{ id: 'added' }])).pipe(Effect.map(Struct.get('_tag'))) }).pipe(Effect.provide(database.layer(SqliteNode.layer({ filename, readonly: true }))));
+            assert.deepStrictEqual(opened, { rows: [{ id: 'saved' }], failure: 'SqlError' });
         }, Effect.provide(layer)),
     );
 

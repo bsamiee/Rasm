@@ -126,11 +126,11 @@ describe('task times', () => {
         const spans = ['two', 'app'].map((name) => {
             const markerFile = join(workspace.root, 'crates', name, 'marked');
             const { startTime, endTime } = results[`${name}:${target}`] ?? {};
-            const ran = existsSync(markerFile);
-            return { ran, times: [before, startTime, ...(ran ? [Number(readFileSync(markerFile, 'utf-8'))] : []), endTime, after] };
+            const hasRun = existsSync(markerFile);
+            return { hasRun, times: [before, startTime, ...(hasRun ? [Number(readFileSync(markerFile, 'utf-8'))] : []), endTime, after] };
         });
 
-        expect(spans.map(Struct.get('ran'))).toStrictEqual([runsTests, runsTests]);
+        expect(spans.map(Struct.get('hasRun'))).toStrictEqual([runsTests, runsTests]);
         expect(spans.map(Struct.get('times'))).toStrictEqual(spans.map(({ times }) => Array.sort(times.map(Number), Order.Number)));
     });
 

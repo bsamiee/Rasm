@@ -380,15 +380,15 @@ describe('endpoint whose application fails to start', () => {
             const { handler, dispose } = HttpRouter.toWebHandler(Server.layerUnavailable(failure).pipe(Layer.provide([HttpServer.layerServices, Logger.layer([Logger.map(Logger.formatSimple, (line) => Queue.offerUnsafe(logged, line))])])), { disableLogger: true });
             yield* Effect.addFinalizer(() => Effect.promise(dispose));
             const send = (method: string, body?: string) => Effect.promise(() => handler(new Request('http://localhost/mcp', { method, headers: { 'content-type': 'application/json' }, ...(body !== undefined && { body }) })));
-            const refused = (body: string) =>
+            const readRefusal = (body: string) =>
                 send('POST', body).pipe(
                     Effect.flatMap((response) => Effect.promise(() => response.json())),
                     Effect.flatMap(Schema.decodeUnknownEffect(Refusal)),
                 );
-            const answer = yield* refused('{"jsonrpc":"2.0","id":47,"method":"ping"}');
+            const answer = yield* readRefusal('{"jsonrpc":"2.0","id":47,"method":"ping"}');
             assert.deepStrictEqual([answer.id, answer.error.code], [47, -32_603]);
             assert.include(answer.error.message, 'sample failed to open');
-            assert.deepStrictEqual(yield* refused('{"jsonrpc":'), { jsonrpc: '2.0', id: null, error: { code: -32_700, message: 'POST /mcp holds no JSON-RPC message' } });
+            assert.deepStrictEqual(yield* readRefusal('{"jsonrpc":'), { jsonrpc: '2.0', id: null, error: { code: -32_700, message: 'POST /mcp holds no JSON-RPC message' } });
             const silent = yield* Effect.forEach([send('POST', '{"jsonrpc":"2.0","method":"notifications/initialized"}'), send('GET'), send('DELETE')], Effect.map(Struct.get('status')));
             assert.deepStrictEqual(silent, [202, 503, 503]);
             const lines = yield* Queue.clear(logged);

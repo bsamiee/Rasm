@@ -56,7 +56,7 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('FontStack', (methods)
         { request: { weight: 350 }, faces: [{ weight: 200 }, { weight: 500 }], weight: 200 },
         { request: { weight: 550 }, faces: [{ weight: 500 }, { weight: 700 }], weight: 700 },
     ] as const)(
-        'answers font-weight $request.weight with the $weight face in CSS FontLoader 4 font-weight search order',
+        'answers font-weight $request.weight with the $weight face in CSS Fonts 4 font-weight search order',
         Effect.fnUntraced(function* ({ request, faces, weight }) {
             assert.deepStrictEqual(yield* matched(faces, request), { face: { weight, width: 100, italic: 0 }, synthesis: { bold: false, slant: 0 } });
         }),

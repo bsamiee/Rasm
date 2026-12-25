@@ -6,7 +6,7 @@ const UndoStep = {
     preferences: ({ MeasurementUnits, UserInteractionLevels }: Pick<typeof indesign, 'MeasurementUnits' | 'UserInteractionLevels'>) => ({ enableRedraw: false, measurementUnit: MeasurementUnits.POINTS, userInteractionLevel: UserInteractionLevels.NEVER_INTERACT }),
     run: <A>({ app, ScriptLanguage, UndoModes }: Pick<typeof indesign, 'app' | 'ScriptLanguage' | 'UndoModes'>, body: () => A, label: string): A => {
         const completion: { read?: () => A } = {};
-        const refused = (error: unknown) => () => {
+        const rethrow = (error: unknown) => () => {
             throw error;
         };
         try {
@@ -16,7 +16,7 @@ const UndoStep = {
                         const value = body();
                         completion.read ??= () => value;
                     } catch (error) {
-                        completion.read ??= refused(error);
+                        completion.read ??= rethrow(error);
                         throw error;
                     }
                 },
@@ -26,9 +26,9 @@ const UndoStep = {
                 label,
             );
         } catch (error) {
-            completion.read ??= refused(error);
+            completion.read ??= rethrow(error);
         }
-        return (completion.read ?? refused(new Error('doScript returned before its function ran')))();
+        return (completion.read ?? rethrow(new Error('doScript returned before its function ran')))();
     },
 } as const;
 

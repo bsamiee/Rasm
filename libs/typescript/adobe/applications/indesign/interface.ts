@@ -22,9 +22,9 @@ const decodeActionId = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([
 const decodeShortcut = Schema.decodeOption(ShortcutNotation);
 const activeShortcuts = Effect.gen(function* () {
     const [{ app, ScriptLanguage }, files, path] = yield* Effect.all([InDesign, FileSystem.FileSystem, Path.Path]);
-    const refused = ObjectModelError.refused('active shortcut set');
-    const set = yield* Effect.try({ try: () => `${app.generalPreferences.keyboardShortcutSet}.indk`, catch: refused });
-    const located = Effect.try({ try: (): unknown => app.doScript('[app.scriptPreferences.scriptsFolder.parent.parent.fsName, app.filePath.fsName + "/Presets", $.locale]', ScriptLanguage.JAVASCRIPT), catch: refused });
+    const refusal = ObjectModelError.refused('active shortcut set');
+    const set = yield* Effect.try({ try: () => `${app.generalPreferences.keyboardShortcutSet}.indk`, catch: refusal });
+    const located = Effect.try({ try: (): unknown => app.doScript('[app.scriptPreferences.scriptsFolder.parent.parent.fsName, app.filePath.fsName + "/Presets", $.locale]', ScriptLanguage.JAVASCRIPT), catch: refusal });
     const [settings, presets, locale] = yield* Effect.flatMap(located, (folders) => decodeFolders(folders));
     const presetFile = path.join(presets, 'InDesign Shortcut Sets', locale, set);
     const text = yield* files.readFileString((yield* files.exists(presetFile)) ? presetFile : path.join(settings, 'InDesign Shortcut Sets', set));
@@ -127,11 +127,11 @@ const InDesignInterface = InterfaceSource.toolbar({
             const { app } = yield* InDesign;
             const { panels, menuActions } = app;
             const text = Formatter.format(payload.locator);
-            const refused = ObjectModelError.refused(text);
+            const refusal = ObjectModelError.refused(text);
             const { locator, to } = yield* Match.valueTags(payload, { press: (press) => Effect.succeed(press), pointer: () => SearchError.from({ _tag: 'Missing' }, 'canvas of the interface', { query: text })() });
             yield* Match.value([Array.headNonEmpty(locator)[0], ...Array.map(Array.tailNonEmpty(locator), ([, identifier]) => identifier)]).pipe(
                 Match.when([panels.constructorName, Match.string], ([, name]) =>
-                    Effect.try({ try: () => panels.itemByName(name), catch: refused }).pipe(
+                    Effect.try({ try: () => panels.itemByName(name), catch: refusal }).pipe(
                         Effect.filterOrFail(
                             ({ isValid }) => isValid,
                             () => SearchError.from({ _tag: 'Missing' }, 'panel', { query: name })(),
@@ -147,7 +147,7 @@ const InDesignInterface = InterfaceSource.toolbar({
                             (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(new InDesignObject({ object: action }).crashReason('checked', 'read'))),
                             () => ObjectModelError.invalid(`${text} takes no value, or a boolean where its action holds a checked state`)(),
                         ),
-                        Effect.flatMap((action) => (to === undefined || to !== action.checked ? Effect.try({ try: action.invoke.bind(action), catch: refused }) : Effect.void)),
+                        Effect.flatMap((action) => (to === undefined || to !== action.checked ? Effect.try({ try: action.invoke.bind(action), catch: refusal }) : Effect.void)),
                     ),
                 ),
                 Match.orElse(() => SearchError.from({ _tag: 'Missing' }, 'control of the interface', { query: text })()),

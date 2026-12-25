@@ -53,8 +53,8 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
     // --- [EXECUTION]
 
     static readonly suppressDialogs = AfterEffects.use(({ app }) => {
-        const refused = ObjectModelError.refused('dialog suppression');
-        return Effect.acquireRelease(Effect.try({ try: () => app.beginSuppressDialogs(), catch: refused }), () => Effect.orDie(Effect.try({ try: () => app.endSuppressDialogs(false), catch: refused })));
+        const refusal = ObjectModelError.refused('dialog suppression');
+        return Effect.acquireRelease(Effect.try({ try: () => app.beginSuppressDialogs(), catch: refusal }), () => Effect.orDie(Effect.try({ try: () => app.endSuppressDialogs(false), catch: refusal })));
     });
     static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>) =>
         AfterEffects.use(({ app }) =>
@@ -78,10 +78,10 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
     });
     static readonly render = Effect.fnUntraced(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, { time, resolutionFactor = [1, 1] }: Partial<Pick<typeof Composition.Type, 'time' | 'resolutionFactor'>> = {}) {
         const composition = yield* AfterEffects.resolveComposition(target);
-        const refused = ObjectModelError.refused(`saveFrameToPng to ${nativePath}`);
+        const refusal = ObjectModelError.refused(`saveFrameToPng to ${nativePath}`);
         yield* preserveProperties(composition, { resolutionFactor });
-        const deferred = yield* Effect.try({ try: (): unknown => composition.saveFrameToPng(time ?? composition.time, nativePath), catch: refused }).pipe(Effect.flatMap((value) => Effect.mapError(decodeDeferred(value), refused)));
-        yield* Effect.try({ try: () => deferred.wait(), catch: refused });
+        const deferred = yield* Effect.try({ try: (): unknown => composition.saveFrameToPng(time ?? composition.time, nativePath), catch: refusal }).pipe(Effect.flatMap((value) => Effect.mapError(decodeDeferred(value), refusal)));
+        yield* Effect.try({ try: () => deferred.wait(), catch: refusal });
     }, Effect.scoped);
     static readonly exportComposition = Effect.fnUntraced(
         function* (
@@ -98,12 +98,12 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
             const { app, RQItemStatus } = yield* UxpHost.require('aftereffects', RenderModule);
             const { renderQueue } = app.project;
             const subject = `export of ${target.path} to ${nativePath}`;
-            const refused = ObjectModelError.refused(subject);
+            const refusal = ObjectModelError.refused(subject);
             const call = <A>(member: () => A) =>
-                Effect.try({ try: member, catch: refused }).pipe(
+                Effect.try({ try: member, catch: refusal }).pipe(
                     Effect.filterOrFail(
                         (answer) => answer !== false,
-                        () => refused(),
+                        () => refusal(),
                     ),
                 );
             yield* renderQueue.rendering ? ObjectModelError.unavailable('render queue, while it renders')() : Effect.void;
@@ -120,7 +120,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
             ];
             yield* Effect.forEach(templates, ({ owner, kind, name }) => (name === undefined ? Effect.void : lookup(owner.templates, { subject: kind, name, names: (template) => [template] }).pipe(Effect.flatMap((template) => call(() => owner.applyTemplate(template))))));
             yield* call(() => [Object.assign(item, frames), Object.assign(output, { file: nativePath })]);
-            const outcomes: Record.ReadonlyRecord<string, Effect.Effect<void, ObjectModelError>> = { [RQItemStatus.DONE]: Effect.void, [RQItemStatus.ERR_STOPPED]: Effect.failSync(() => refused(renderQueue.lastError)), [RQItemStatus.USER_STOPPED]: Effect.failSync(ObjectModelError.from({ _tag: 'Cancelled' }, subject)) };
+            const outcomes: Record.ReadonlyRecord<string, Effect.Effect<void, ObjectModelError>> = { [RQItemStatus.DONE]: Effect.void, [RQItemStatus.ERR_STOPPED]: Effect.failSync(() => refusal(renderQueue.lastError)), [RQItemStatus.USER_STOPPED]: Effect.failSync(ObjectModelError.from({ _tag: 'Cancelled' }, subject)) };
             const awaitStop = Effect.repeat(Effect.sleep('100 millis'), { while: () => renderQueue.rendering });
             const awaitEnd = awaitStop.pipe(
                 Effect.map(() => Record.get(outcomes, `${item.status}`)),

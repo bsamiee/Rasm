@@ -140,8 +140,8 @@ describe(Ffi, () => {
         'refuses an argument node:ffi cannot pass and leaves any other throw a defect',
         Effect.fnUntraced(function* () {
             const { functions, checkErrno } = yield* Ffi.make;
-            const refused = yield* Effect.flip(checkErrno(CALL, () => functions.strdup('cut\0short')));
-            assert.include(refused.reason, { _tag: 'BadArgument', module: CALL.module, method: CALL.method });
+            const argumentError = yield* Effect.flip(checkErrno(CALL, () => functions.strdup('cut\0short')));
+            assert.include(argumentError.reason, { _tag: 'BadArgument', module: CALL.module, method: CALL.method });
             const thrown = new TypeError('not of node:ffi');
             const exit = yield* Effect.exit(
                 checkErrno(CALL, () => {

@@ -332,12 +332,12 @@ class Workspace {
                 const context = this.context({ ...task, target: target.target, configuration: target.configuration }, stamped);
                 const options = { ...readTargetOptions<O & object>(target, context), ...overrides };
                 const native = getExecutorNameForTask(row, task.graph) === 'nx:run-commands';
-                const ran = native
+                const result = native
                     ? runCommands({ __unparsed__: [], ...options }, context)
                           .then((started) => started.getResults())
                           .then(({ code, terminalOutput }) => (code === 0 ? { success: true } : Promise.reject(new AggregateError([ProcessError.of({ _tag: 'Exited', code }, row.id, undefined, { stdout: terminalOutput, stderr: '' })], terminalOutput))))
                     : executor(options, context);
-                return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
+                return Symbol.asyncIterator in result ? getLastValueFromAsyncIterableIterator(result) : result;
             });
             const ended = await Promise.all(running);
             return ended.find((each) => Predicate.hasProperty(each, 'success') && !each.success) ?? Array.lastNonEmpty(ended);

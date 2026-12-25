@@ -242,9 +242,9 @@ class Dialect extends Data.Class<{
 
     configure(changes: readonly (readonly [name: string, on: boolean])[]): Dialect {
         const changed = changes.map(([option, on]) => {
-            const spelled = Option.getOrElse(Record.get(letters[this.isZsh ? 'zsh' : 'sh'], option), () => (this.isZsh ? option.toLowerCase().replaceAll('_', '') : option));
-            const isNegated = this.isZsh && spelled.startsWith('no') && !this.settings.has(spelled);
-            return [isNegated ? spelled.slice(2) : spelled, on !== isNegated] as const;
+            const optionName = Option.getOrElse(Record.get(letters[this.isZsh ? 'zsh' : 'sh'], option), () => (this.isZsh ? option.toLowerCase().replaceAll('_', '') : option));
+            const isNegated = this.isZsh && optionName.startsWith('no') && !this.settings.has(optionName);
+            return [isNegated ? optionName.slice(2) : optionName, on !== isNegated] as const;
         });
         return new Dialect({ ...this, settings: new Map([...this.settings, ...changed]) });
     }
@@ -337,11 +337,11 @@ const listings: Record.ReadonlyRecord<string, (call: CallExpr | DeclClause, read
     readonly: declaredNames,
     alias: ({ args, assigns }, read) => {
         const assigned = assigns.flatMap(({ name, value }) => (name === null || value === null ? [] : Option.toArray(Option.map(read(value), (text): Row => [name.value, text]))));
-        const spelled = args
+        const pairs = args
             .slice(-1)
             .flatMap((word) => (word.type === 'Word' ? Option.toArray(read(word)) : []))
             .map((pair): Row => [pair.slice(0, Math.max(pair.indexOf('='), 0)), pair.slice(pair.indexOf('=') + 1)]);
-        return [...assigned, ...spelled].slice(0, 1).filter(([name]) => Scope.identifier.test(name));
+        return [...assigned, ...pairs].slice(0, 1).filter(([name]) => Scope.identifier.test(name));
     },
 };
 

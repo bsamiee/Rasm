@@ -66,7 +66,7 @@ const it = Workspace.it.extend('inferred', ({ workspace, scratch }) => async (pl
 it.for(PLUGINS)('%s infers one graph from the same files, with its cache as without one, after each change to what it reads and once that change is reverted, and under Windows path separators', { concurrent: true, timeout: Duration.toMillis('4 minutes') }, async (plugin, { inferred }) => {
     const { rows, ...base } = await inferred(plugin);
 
-    expect(base).toStrictEqual({ refused: [], stable: true, separated: [] });
+    expect(base).toStrictEqual({ errors: [], stable: true, separated: [] });
     expect(rows.filter(({ changesGraph }) => changesGraph)).not.toStrictEqual([]);
     expect(rows.filter(({ stale, reverted }) => stale.length + reverted.length > 0)).toStrictEqual([]);
 });

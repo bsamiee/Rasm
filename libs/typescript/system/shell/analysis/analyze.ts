@@ -129,7 +129,7 @@ const loop =
         const breaks = `breaks ${inside.loops}` as const;
         const continues = `continues ${inside.loops}` as const;
         const thresholds = Function.memoize((entered: Scope) => new Set([...entered.texts, ...context.script.texts(clause)]));
-        const runRound = (head: Scope, round: Option.Option<number>, last: { readonly entered: Option.Option<Scope>; readonly ran: ControlFlow }): Effect.Effect<ControlFlow, ShellError> =>
+        const runRound = (head: Scope, round: Option.Option<number>, last: { readonly entered: Option.Option<Scope>; readonly bodyFlow: ControlFlow }): Effect.Effect<ControlFlow, ShellError> =>
             Effect.gen(function* () {
                 const tested = yield* condition(round)(head, context.loop(clause, true));
                 const isKnown = Option.isSome(round) && !(tested.ends.has('zero') && tested.ends.has('nonzero')) && !(yield* inside.isSpent);
@@ -137,14 +137,14 @@ const loop =
                 const done = tested.route({ zero: () => ControlFlow.none, nonzero: (unmet) => ControlFlow.join(statuses.map((status) => ControlFlow.of(breaks, unmet.withStatus(status)))) });
                 const entered = tested.reach('zero');
                 const isCovered = Option.exists(Option.all([last.entered, entered]), ([before, met]) => before.covers(met));
-                const ran = isCovered || Option.isNone(entered) ? last.ran : yield* run(clause.do)(entered.value, inside);
-                const left = ControlFlow.join([done, Option.isNone(entered) ? ControlFlow.none : ran.route(Struct.Record(['zero', 'nonzero', continues], () => ControlFlow.none))]);
-                const again = Option.map(Option.isNone(entered) ? Option.none() : ran.reach('zero', 'nonzero', continues), (next) => after(next, inside));
+                const bodyFlow = isCovered || Option.isNone(entered) ? last.bodyFlow : yield* run(clause.do)(entered.value, inside);
+                const left = ControlFlow.join([done, Option.isNone(entered) ? ControlFlow.none : bodyFlow.route(Struct.Record(['zero', 'nonzero', continues], () => ControlFlow.none))]);
+                const again = Option.map(Option.isNone(entered) ? Option.none() : bodyFlow.reach('zero', 'nonzero', continues), (next) => after(next, inside));
                 const isSettled = Option.isNone(again) || (isCovered && (!counts || Option.isNone(round)));
-                const rest = isSettled ? ControlFlow.none : yield* isKnown ? runRound(again.value, Option.map(round, Number.increment), { entered, ran }) : runRound(head.widen(again.value, thresholds(scope)), Option.none(), { entered, ran });
+                const rest = isSettled ? ControlFlow.none : yield* isKnown ? runRound(again.value, Option.map(round, Number.increment), { entered, bodyFlow }) : runRound(head.widen(again.value, thresholds(scope)), Option.none(), { entered, bodyFlow });
                 return isKnown || isSettled ? ControlFlow.join([left, rest]) : rest;
             });
-        return Effect.map(runRound(scope, Option.some(0), { entered: Option.none(), ran: ControlFlow.none }), (flow) => flow.settleStatus(breaks));
+        return Effect.map(runRound(scope, Option.some(0), { entered: Option.none(), bodyFlow: ControlFlow.none }), (flow) => flow.settleStatus(breaks));
     };
 const rounds =
     (count: Option.Option<number>, bind: (scope: Scope, round: Option.Option<number>) => Scope = Function.identity) =>
@@ -367,17 +367,17 @@ const execute = (expr: CallExpr, stmt: Stmt): Step =>
                 return [assignment.scope.set(assignment.name, assignment.apply(assignment.scope.get(assignment.name)), isExported), assignment];
             });
             const redirections = inside.redirect(stmt.redirs, from);
-            const fed = inside.feed(redirections);
+            const commandContext = inside.feed(redirections);
             const command = { stmt, words, assigns: assigned.map(({ name, word }) => ({ name, value: word })), redirections };
             const isSubstituted = expr.assigns.some((assign) => inside.script.tree.reads(assign).substitutions.length > 0);
             const guess = Effect.suspend(() => {
-                const invocation = fed.invoke(command, after, unknownProgram);
-                return Effect.as(Effect.andThen(fed.emit(invocation), fed.record(invocation)), ControlFlow.unknownStatus(after.havoc()));
+                const invocation = commandContext.invoke(command, after, unknownProgram);
+                return Effect.as(Effect.andThen(commandContext.emit(invocation), commandContext.record(invocation)), ControlFlow.unknownStatus(after.havoc()));
             });
             const name = Option.flatMap(Array.head(words), Struct.get('text'));
             const isKept = after.dialect.options.posix && Option.exists(name, (called) => special.has(called) && after.functions.get(called).every(Option.isNone));
-            const called = Effect.map(Option.match(name, { onNone: () => guess, onSome: (text) => call(text, command, after, fed) }), (flow) => (isKept ? flow : flow.map((ended) => ended.restore(assigned.map(Struct.get('name')), read))));
-            const assigns = Effect.as(open(fed, redirections, stmt, after), isSubstituted ? ControlFlow.unknownStatus(after) : ControlFlow.succeed(after));
+            const called = Effect.map(Option.match(name, { onNone: () => guess, onSome: (text) => call(text, command, after, commandContext) }), (flow) => (isKept ? flow : flow.map((ended) => ended.restore(assigned.map(Struct.get('name')), read))));
+            const assigns = Effect.as(open(commandContext, redirections, stmt, after), isSubstituted ? ControlFlow.unknownStatus(after) : ControlFlow.succeed(after));
             const isRefused = (words.length === 0 || !from.dialect.isBash) && assigned.some(({ name: assignedName }) => Option.contains(read.variables.get(assignedName).readonly, true));
             return isFailed || isRefused || assigned.some(Struct.get('isFailed')) ? ControlFlow.of('exits', after.withStatus(Scope.failed)) : yield* words.length === 0 ? assigns : called;
         }),

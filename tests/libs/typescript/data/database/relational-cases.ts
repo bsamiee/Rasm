@@ -505,11 +505,11 @@ const relationalCases = {
                 );
                 const before = yield* Queue.take(updates);
                 const returned = yield* Database.atomic([yield* children.statement.insert([child]), yield* parents.statement.update({ id: 'p' }, { label: 'Renamed' })], { tables: [children, parents] });
-                const refused = yield* Database.atomic([yield* parents.statement.update({ id: 'p' }, { label: 'Lost' }), yield* children.statement.insert([{ id: 'b', parentId: 'missing', rank: 2 }])]).pipe(Effect.flip, Effect.map(dialect.fault));
+                const failure = yield* Database.atomic([yield* parents.statement.update({ id: 'p' }, { label: 'Lost' }), yield* children.statement.insert([{ id: 'b', parentId: 'missing', rank: 2 }])]).pipe(Effect.flip, Effect.map(dialect.fault));
                 const counted = yield* Effect.flatten(children.statement.count({ rank: 1 }));
                 assert.deepStrictEqual<unknown>(
-                    { before, returned, after: yield* Queue.take(updates), refused, stored: yield* parents.select(), counted: counted.map(({ count }) => Number.Number(count)) },
-                    { before: [], returned: [[child], [{ id: 'p', label: 'Renamed' }]], after: [child], refused: dialect.reference, stored: [{ id: 'p', label: 'Renamed' }], counted: [1] },
+                    { before, returned, after: yield* Queue.take(updates), failure, stored: yield* parents.select(), counted: counted.map(({ count }) => Number.Number(count)) },
+                    { before: [], returned: [[child], [{ id: 'p', label: 'Renamed' }]], after: [child], failure: dialect.reference, stored: [{ id: 'p', label: 'Renamed' }], counted: [1] },
                 );
             }),
         );
@@ -532,9 +532,9 @@ const relationalCases = {
             'refuses retiring a table an undeclared table still references',
             Effect.fnUntraced(function* () {
                 yield* Database.make({ tables: [parents, children] }).reconcile();
-                const refused = yield* Effect.flip(Database.make({ tables: [events], retired: ['parents'] }).reconcile());
-                assertInstanceOf(refused, DatabaseError);
-                assert.deepStrictEqual(refused.reason.findings.map(Struct.omit(['detail'])), [{ table: 'children', columns: ['parent_id'], option: 'references', target: 'parents' }]);
+                const failure = yield* Effect.flip(Database.make({ tables: [events], retired: ['parents'] }).reconcile());
+                assertInstanceOf(failure, DatabaseError);
+                assert.deepStrictEqual(failure.reason.findings.map(Struct.omit(['detail'])), [{ table: 'children', columns: ['parent_id'], option: 'references', target: 'parents' }]);
             }),
         );
         it.effect(

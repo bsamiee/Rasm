@@ -65,9 +65,9 @@ describe('executor.batch', () => {
         const graph = await workspace.write(Record.mapEntries(targetsByProject, (target, name) => [`${name}/project.json`, Formatter.formatJson({ name, targets: { check: { executor: 'nx:noop', options: { splits: false }, ...target } } })])).graph({});
 
         const shards = await globalThis.Array.fromAsync(['1/3', '2/3', '3/3'], (shard) => workspace.batch(splitting, { graph, projects: ['split', 'elsewhere', ...whole], target: 'check' }, { shard, __unparsed__: [`--shard=${shard}`, '--bail'] }));
-        const ran = (name: string) => shards.flatMap((results) => [results[`${name}:check`]?.terminalOutput ?? 'absent']).filter((output) => !output.startsWith('row: '));
+        const outputsOf = (name: string) => shards.flatMap((results) => [results[`${name}:check`]?.terminalOutput ?? 'absent']).filter((output) => !output.startsWith('row: '));
 
-        expect({ whole: whole.map((name) => ran(name).length), shared: new Set(whole.flatMap(ran)).size > 1, split: ran('split'), elsewhere: ran('elsewhere') }).toStrictEqual({ whole: whole.map(() => 1), shared: true, split: ['ran 1/3 --bail', 'ran 2/3 --bail', 'ran 3/3 --bail'], elsewhere: [] });
+        expect({ whole: whole.map((name) => outputsOf(name).length), shared: new Set(whole.flatMap(outputsOf)).size > 1, split: outputsOf('split'), elsewhere: outputsOf('elsewhere') }).toStrictEqual({ whole: whole.map(() => 1), shared: true, split: ['ran 1/3 --bail', 'ran 2/3 --bail', 'ran 3/3 --bail'], elsewhere: [] });
     });
 
     test('refuses a shard past the count it states', async ({ workspace }) => {

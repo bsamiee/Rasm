@@ -361,7 +361,7 @@ const addCwd = <Entry extends object>(entries: readonly Entry[] = [], cwd?: stri
 // --- [INPUTS]
 
 const hasConfig = (folder: string, tool: string): boolean => CONFIG_EXTENSIONS.some((ext) => existsSync(join(folder, `${tool}.config.${ext}`)));
-const extendedConfigs = (tsconfig: string): { readonly read: readonly string[]; readonly refused: readonly string[] } => {
+const extendedConfigs = (tsconfig: string): { readonly read: readonly string[]; readonly unreadable: readonly string[] } => {
     const load: (id: '@nx/js/internal') => { readonly walkTsconfigExtendsChain: typeof walkTsconfigExtendsChain } = createRequire(import.meta.url);
     const chain = new Set<string>();
     load('@nx/js/internal').walkTsconfigExtendsChain(
@@ -372,7 +372,7 @@ const extendedConfigs = (tsconfig: string): { readonly read: readonly string[]; 
         },
         { jsonCache: memory().tsconfigs },
     );
-    return { read: [...chain], refused: Array.fromIterable(memory().tsconfigs).flatMap(([path, config]) => (config === null ? [path] : [])) };
+    return { read: [...chain], unreadable: Array.fromIterable(memory().tsconfigs).flatMap(([path, config]) => (config === null ? [path] : [])) };
 };
 const configInputs = (spec: { readonly workspaceRoot: string; readonly root: string; readonly input: string; readonly loaded: readonly string[]; readonly packages: readonly string[]; readonly folders?: readonly string[]; readonly codegen?: string }) => {
     const { workspaceRoot, root, input, loaded, packages, folders = [root], codegen } = spec;
@@ -383,14 +383,14 @@ const configInputs = (spec: { readonly workspaceRoot: string; readonly root: str
         ),
     );
     const walks = probes.flatMap(([, present]) => Array.take(present, 1).map((path) => extendedConfigs(join(workspaceRoot, path))));
-    const reached = (part: 'read' | 'refused') => Array.dedupe(walks.flatMap(Struct.get(part))).map((path) => NxWorkspace.relativize(workspaceRoot, path));
+    const reached = (part: 'read' | 'unreadable') => Array.dedupe(walks.flatMap(Struct.get(part))).map((path) => NxWorkspace.relativize(workspaceRoot, path));
     const extended = reached('read');
     const outside = (path: string) => NxWorkspace.isWorkspacePath(path) && posix.dirname(path) !== root;
     const tsJson = Array.difference(extended, Array.fromNullishOr(ROOT_CONFIGS.find((f) => existsSync(join(workspaceRoot, f)))))
         .filter(outside)
         .map((path) => ({ json: NxWorkspace.fileset(path), fields: ['compilerOptions'], excludeFields: ['compilerOptions.plugins'] }));
     const inputs = [`^${input}`, ...loaded.filter(outside).map((path) => NxWorkspace.fileset(path)), ...tsJson, ...(codegen === undefined ? [] : [{ dependentTasksOutputFiles: '**/!(*.tsbuildinfo)', transitive: true }]), { externalDependencies: [...packages] }];
-    return { dependsOn: codegen === undefined ? [] : [codegen, `^${codegen}`], inputs, tsconfigs: Array.dedupe([...ROOT_CONFIGS, ...probes.flatMap(([missing]) => missing), ...extended, ...reached('refused')]).filter(NxWorkspace.isWorkspacePath) };
+    return { dependsOn: codegen === undefined ? [] : [codegen, `^${codegen}`], inputs, tsconfigs: Array.dedupe([...ROOT_CONFIGS, ...probes.flatMap(([missing]) => missing), ...extended, ...reached('unreadable')]).filter(NxWorkspace.isWorkspacePath) };
 };
 
 const scanImports = (paths: readonly string[]) => {

@@ -99,11 +99,11 @@ const CASES = {
 const POINTS = { fullWidth: () => widths(EAST_ASIAN_WIDTHS), fullSizeKana: () => KANA } as const satisfies Record<Exclude<keyof CharacterStyle['transform'], 'case'>, () => ReadonlyMap<string, string>>;
 const COLLAPSES = {
     collapse: (run, before, after) => {
-        const spaced = [before, after].some((character = '') => {
+        const hasSpacedNeighbor = [before, after].some((character = '') => {
             const point = character.codePointAt(0) ?? 0;
             return !JOINED.has(EastAsianWidth.forChar(point)) || Script.forChar(point) === Script.Hangul;
         });
-        return before === undefined || after === undefined || (run.includes('\n') && (!spaced || [before, after].includes('\u{200B}'))) ? '' : ' ';
+        return before === undefined || after === undefined || (run.includes('\n') && (!hasSpacedNeighbor || [before, after].includes('\u{200B}'))) ? '' : ' ';
     },
     'preserve-breaks': (run, before, after) => (run.includes('\n') || before === undefined || after === undefined ? run.replaceAll(/[^\n]/gv, '') : ' '),
     discard: () => '',
@@ -138,7 +138,7 @@ const TextTransform = {
                 text,
                 Span.of(text),
                 units.flatMap(({ span, style: { transform, language = Option.none(), numberingSystem = Option.none() } }) => {
-                    const cased = CASES[transform.case]({ text, span, locale: Option.match(language, { onNone: () => Locale.unknown(), onSome: Locale.fromString }), capitals });
+                    const casePieces = CASES[transform.case]({ text, span, locale: Option.match(language, { onNone: () => Locale.unknown(), onSome: Locale.fromString }), capitals });
                     const maps = [
                         ...Struct.keys(POINTS)
                             .filter((key) => transform[key])
@@ -150,8 +150,8 @@ const TextTransform = {
                     ];
                     const remapped = (part: string) => [...part].map((character) => maps.reduce((current, map) => map(current), character)).join('');
                     return maps.length === 0
-                        ? cased
-                        : cased.flatMap((piece) => {
+                        ? casePieces
+                        : casePieces.flatMap((piece) => {
                               const mapped = remapped(piece.text);
                               return mapped.length === piece.text.length || piece.text.length !== piece.source.length
                                   ? [{ source: piece.source, text: mapped }]

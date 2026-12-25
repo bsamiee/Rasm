@@ -152,16 +152,16 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('TextFrame', (methods)
     );
 
     methods.effect.each([
-        { refused: 'a baseline grid of no increment', accepted: { grid: { increment: 1, start: 0 } }, options: { grid: { increment: 0, start: 0 } } },
-        { refused: 'no column', accepted: { columns: 1 }, options: { columns: 0 } },
-        { refused: 'a negative gap', accepted: { gap: 0 }, options: { gap: -1 } },
+        { invalid: 'a baseline grid of no increment', valid: { grid: { increment: 1, start: 0 } }, options: { grid: { increment: 0, start: 0 } } },
+        { invalid: 'no column', valid: { columns: 1 }, options: { columns: 0 } },
+        { invalid: 'a negative gap', valid: { gap: 0 }, options: { gap: -1 } },
     ])(
-        'refuses $refused and takes its nearest valid neighbor',
-        Effect.fnUntraced(function* ({ accepted, options }) {
+        'refuses $invalid and takes its nearest valid neighbor',
+        Effect.fnUntraced(function* ({ valid, options }) {
             const paragraphs = [yield* paragraphOf({ words: 1 })] as const;
-            assert.strictEqual(TextFrame.of(paragraphs, [setting(accepted)])[0].columns[0].lines.length, 1);
-            const refused = Result.try(() => TextFrame.of(paragraphs, [setting(options)]));
-            assert.isTrue(Result.isFailure(refused) && Schema.isSchemaError(refused.failure));
+            assert.strictEqual(TextFrame.of(paragraphs, [setting(valid)])[0].columns[0].lines.length, 1);
+            const result = Result.try(() => TextFrame.of(paragraphs, [setting(options)]));
+            assert.isTrue(Result.isFailure(result) && Schema.isSchemaError(result.failure));
         }),
     );
 

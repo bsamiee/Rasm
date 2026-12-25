@@ -67,12 +67,12 @@ it.effect.each([
 it.effect('keeps the earlier target where watching its replacement fails, and closes that one alone', () =>
     Effect.gen(function* () {
         const replacement = runs(installation, '321@654', { windows: [] });
-        const refused = AutomationError.of({ _tag: 'notOpen' }, 'replacement');
+        const refusal = AutomationError.of({ _tag: 'notOpen' }, 'replacement');
         const closed = yield* Ref.make<readonly string[]>([]);
-        const { call, run, list } = yield* open({ client: { watch: ({ instance: id }) => (id === replacement.instance ? refused : Effect.succeed(instance)), quit: ({ instance: id }) => Ref.update(closed, Array.append(id)).pipe(Effect.andThen(AutomationError.of({ _tag: 'cancelled' }, 'quit'))) } });
+        const { call, run, list } = yield* open({ client: { watch: ({ instance: id }) => (id === replacement.instance ? refusal : Effect.succeed(instance)), quit: ({ instance: id }) => Ref.update(closed, Array.append(id)).pipe(Effect.andThen(AutomationError.of({ _tag: 'cancelled' }, 'quit'))) } });
         yield* list([instance, replacement]);
         yield* run(target);
-        assert.deepStrictEqual((yield* run(Effect.flip(Target.use(({ set }) => set(installation, replacement.instance))))).value, refused);
+        assert.deepStrictEqual((yield* run(Effect.flip(Target.use(({ set }) => set(installation, replacement.instance))))).value, refusal);
         assertSome((yield* run(currentTarget)).value, { application: installation, instance: instance.instance });
         yield* call('applications', { action: 'close' });
         assert.deepStrictEqual(yield* Ref.get(closed), [instance.instance]);
@@ -178,8 +178,8 @@ it.effect('watches an instance a call holds, and releases it once that call ends
 it.effect('watches a target itself after the watch of its attachment failed, and reports that failure', () =>
     withSupervisor((settle) =>
         Effect.gen(function* () {
-            const refused = AutomationError.of({ _tag: 'unanswered' }, 'watch');
-            const replies = yield* Ref.make([Effect.fail(refused)]);
+            const refusal = AutomationError.of({ _tag: 'unanswered' }, 'watch');
+            const replies = yield* Ref.make([Effect.fail(refusal)]);
             const { run } = yield* (yield* reopened)({
                 running: [unwatched],
                 client: {
@@ -193,7 +193,7 @@ it.effect('watches a target itself after the watch of its attachment failed, and
             yield* settle;
             const { value, notices } = yield* run(current);
             assert.deepStrictEqual(value.watched, instance);
-            assert.deepStrictEqual(notices, [{ application: installation.name, instance: instance.instance, change: { _tag: 'unwatched', failure: refused.message } }]);
+            assert.deepStrictEqual(notices, [{ application: installation.name, instance: instance.instance, change: { _tag: 'unwatched', failure: refusal.message } }]);
         }),
     ),
 );

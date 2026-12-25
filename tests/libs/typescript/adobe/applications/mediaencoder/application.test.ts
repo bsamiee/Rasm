@@ -147,15 +147,15 @@ FakeMediaEncoder.suite('MediaEncoder', (it) => {
             const { RenderQueue, jobs } = yield* FakeMediaEncoder;
             const missing = yield* Effect.flip(MediaEncoder.encode({ nativePath: '/media/lost.mov' }, OUTPUT_FILE, { preset: PRESET }));
             vi.spyOn(RenderQueue, 'enqueueFile').mockResolvedValueOnce({ jobGroupId: '', jobId: '', message: 'Preset could not be read', outputPath: '', result: 1 });
-            const refused = yield* Effect.flip(MediaEncoder.encode(FILM, OUTPUT_FILE, { preset: '/presets/lost.epr' }));
+            const presetFailure = yield* Effect.flip(MediaEncoder.encode(FILM, OUTPUT_FILE, { preset: '/presets/lost.epr' }));
             assert.isEmpty(jobs);
             vi.spyOn(RenderQueue, 'start').mockResolvedValue(false);
             const stopped = yield* Effect.flip(MediaEncoder.encode(FILM, OUTPUT_FILE, { preset: PRESET }));
-            [missing, refused, stopped].forEach((failed) => {
+            [missing, presetFailure, stopped].forEach((failed) => {
                 assert.include(failed, { _tag: 'ObjectModelError', subject: 'encode to /media/film.mp4' });
             });
             assert.nestedPropertyVal(missing, 'cause.message', 'File does not exist: /media/lost.mov');
-            assert.nestedPropertyVal(refused, 'cause.message', 'Preset could not be read');
+            assert.nestedPropertyVal(presetFailure, 'cause.message', 'Preset could not be read');
         }),
     );
 

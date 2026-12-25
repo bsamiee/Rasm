@@ -36,7 +36,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                 const conditions = Map.groupBy([...table.indexes, ...computed].flatMap(Struct.get('where')), Struct.get('column'));
                 const namesWhere = (test: Predicate.Predicate<Column>) => all.filter(test).map(Struct.get('name'));
                 const duplicatesOf = <A>(items: readonly A[], claimOf: (item: A) => string) => Record.values(Array.groupBy(items, claimOf)).flatMap((group) => (group.length > 1 ? group : []));
-                const refused: ReturnType<DdlCompiler['verify']> = [
+                const tableFindings: ReturnType<DdlCompiler['verify']> = [
                     {
                         option: 'fields',
                         columns: [
@@ -63,7 +63,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                     { option: 'mergeTree', columns: ddl.mergeTree === undefined ? [...Option.toArray(table.mergeTree.ttl).map(Struct.get('column')), ...Option.toArray(table.mergeTree.version), ...Record.keys(table.mergeTree.codecs)] : [], detail: 'needs ClickHouse' },
                     ...ddl.verify(table),
                 ];
-                return refused.map((refusal) => ({ table: table.name, ...refusal }));
+                return tableFindings.map((finding) => ({ table: table.name, ...finding }));
             }),
         ]);
     static readonly compile = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, ddl: DdlCompiler, database: ReturnType<Database['define']>) {

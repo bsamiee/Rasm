@@ -46,7 +46,7 @@ const formatExecutor = executor.batch(
                     const scoped = __unparsed__.some((word) => word === '--include' || word.startsWith('--include='));
                     const scope = scoped ? [] : ['--include', ...Array.dedupe(group.flatMap(({ options }) => options.sources)), ...(nested.length > 0 ? ['--exclude', ...nested] : [])];
                     const { success, stdout, stderr, message } = yield* runProcess(['dotnet', ...command, solution, '--no-restore', ...scope, ...__unparsed__], { cwd: root, env: { ...MsbuildAnalyzer.environment, ...configurationVariables, TMPDIR: directory } }).pipe(
-                        Effect.map((ran) => ({ ...ran, stdout: '', success: true, message: '' })),
+                        Effect.map((execution) => ({ ...execution, stdout: '', success: true, message: '' })),
                         Effect.catchTag('ProcessError', (failed) => Effect.succeed({ stdout: failed.stdout, stderr: failed.stderr, success: false, message: failed.message })),
                     );
                     const owners = Array.map(group, ({ id, options }) => ({ id, suffix: `[${resolve(root, options.project)}]` }));

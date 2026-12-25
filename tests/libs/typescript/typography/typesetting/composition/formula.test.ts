@@ -232,11 +232,11 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('formula', (methods) =
     );
 
     methods.effect.each([
-        { refused: 'an unknown element', mathml: '<mrow><mi>x</mi><mfraction><mn>1</mn><mn>2</mn></mfraction></mrow>', subject: '<mfraction> of 2 children' },
-        { refused: 'a fraction of one part', mathml: '<mfrac><mn>1</mn></mfrac>', subject: '<mfrac> of 1 children' },
-        { refused: 'a length without a unit', mathml: '<mspace width="wide"/>', subject: 'width="wide" of <mspace>' },
+        { invalid: 'an unknown element', mathml: '<mrow><mi>x</mi><mfraction><mn>1</mn><mn>2</mn></mfraction></mrow>', subject: '<mfraction> of 2 children' },
+        { invalid: 'a fraction of one part', mathml: '<mfrac><mn>1</mn></mfrac>', subject: '<mfrac> of 1 children' },
+        { invalid: 'a length without a unit', mathml: '<mspace width="wide"/>', subject: 'width="wide" of <mspace>' },
     ])(
-        'refuses $refused by name in place of drawing something else',
+        'refuses $invalid by name in place of drawing something else',
         Effect.fnUntraced(function* ({ mathml, subject }) {
             const failure = yield* Effect.flip(formula(mathml, yield* MATH_FACE));
             assert.deepStrictEqual([failure.reason._tag, failure.subject], ['Unsupported', subject]);

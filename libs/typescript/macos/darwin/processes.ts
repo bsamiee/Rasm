@@ -133,15 +133,15 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 ),
             invocation: Effect.fnUntraced(function* (process: Instance) {
                 const called = call('invocation', functions.sysctl, process.pid);
-                const filled = yield* Ffi.readRows(1, sysctl(called, Int32Array.of(CTL_KERN, KERN_PROCARGS2, process.pid))).pipe(withVerifiedProcess(process, 'invocation'));
-                const count = filled.readInt32LE();
-                const zero = filled.indexOf(0, Int32Array.BYTES_PER_ELEMENT);
-                const strings = filled.toString('utf-8', Int32Array.BYTES_PER_ELEMENT + (Math.trunc((zero - Int32Array.BYTES_PER_ELEMENT) / BigUint64Array.BYTES_PER_ELEMENT) + 1) * BigUint64Array.BYTES_PER_ELEMENT).split('\0');
+                const argumentArea = yield* Ffi.readRows(1, sysctl(called, Int32Array.of(CTL_KERN, KERN_PROCARGS2, process.pid))).pipe(withVerifiedProcess(process, 'invocation'));
+                const count = argumentArea.readInt32LE();
+                const zero = argumentArea.indexOf(0, Int32Array.BYTES_PER_ELEMENT);
+                const strings = argumentArea.toString('utf-8', Int32Array.BYTES_PER_ELEMENT + (Math.trunc((zero - Int32Array.BYTES_PER_ELEMENT) / BigUint64Array.BYTES_PER_ELEMENT) + 1) * BigUint64Array.BYTES_PER_ELEMENT).split('\0');
                 yield* zero !== -1 && strings.at(-1) === '' && strings.length > count ? Effect.void : Effect.fail(Ffi.invalidError(called, `KERN_PROCARGS2 held ${strings.length - 1} strings for ${count} arguments`));
                 const variables = strings.slice(count, -1);
                 const end = variables.indexOf('');
                 const environment = Record.fromEntries(Array.filterMap(variables.slice(0, end).toReversed(), (variable) => Result.liftPredicate(variable.indexOf('='), (equals) => equals > 0, Function.constVoid).pipe(Result.map((equals) => [variable.slice(0, equals), variable.slice(equals + 1)] as const))));
-                return { executable: filled.toString('utf-8', Int32Array.BYTES_PER_ELEMENT, zero), arguments: strings.slice(0, count), environment: end === -1 ? Option.none() : Option.some(environment) };
+                return { executable: argumentArea.toString('utf-8', Int32Array.BYTES_PER_ELEMENT, zero), arguments: strings.slice(0, count), environment: end === -1 ? Option.none() : Option.some(environment) };
             }),
             workingDirectory: (process: Instance) => Effect.map(readInfo(process, 'workingDirectory', PROC_PIDVNODEPATHINFO, proc_vnodepathinfo.size), (info) => Ffi.decodeStruct(proc_vnodepathinfo.fields)(info)['pvi_cdir.vip_path']),
             architecture: Effect.fnUntraced(function* (process: Instance) {

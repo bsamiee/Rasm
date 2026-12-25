@@ -172,8 +172,8 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
             };
             const split = separator === undefined ? parameter : parameter.#with({ items: separator === '' ? Option.none() : Option.map(parameter.items, cut(separator)) });
             const spread = separator !== undefined || (splitFlag !== undefined && parameter.list) ? split.all(true) : split;
-            const cased = U === undefined ? undefined : String.toUpperCase;
-            const change = cased ?? (L === undefined ? undefined : String.toLowerCase);
+            const toUpper = U === undefined ? undefined : String.toUpperCase;
+            const change = toUpper ?? (L === undefined ? undefined : String.toLowerCase);
             return change === undefined ? spread : spread.recase(change);
         });
     }

@@ -215,9 +215,9 @@ describe(ProcessTable, () => {
             'fails on exit $code of lsof with stderr "$stderr"',
             Effect.fnUntraced(function* ({ code, stderr }) {
                 const { layer } = yield* fakeTable({ ps: ps(10), lsof: { code, stderr } });
-                const refused = yield* ProcessTable.use(({ filesOpenForWrite }) => filesOpenForWrite([row(10)])).pipe(Effect.flip, Effect.provide(layer));
-                Assert.hasTag(refused, 'ProcessError');
-                assert.deepStrictEqual({ reason: refused.reason, stderr: refused.stderr }, { reason: { _tag: 'Exited', code }, stderr });
+                const error = yield* ProcessTable.use(({ filesOpenForWrite }) => filesOpenForWrite([row(10)])).pipe(Effect.flip, Effect.provide(layer));
+                Assert.hasTag(error, 'ProcessError');
+                assert.deepStrictEqual({ reason: error.reason, stderr: error.stderr }, { reason: { _tag: 'Exited', code }, stderr });
             }),
         );
     });

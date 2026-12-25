@@ -433,8 +433,8 @@ it.layer(FontLoader.layer, { excludeTestServices: true })('ShapedText', (methods
             const font = (yield* FontLoader.use((loader) => loader.open(FONT))).at({ size: 20 });
             assert.strictEqual(font.shape('AB', { features: ['-kern'] }).advance(), font.shape('AB', { features: [{ tag: 'kern', value: 0 }] }).advance());
             assert.strictEqual(font.shape('ABAB', { features: ['kern[2:4]=0'] }).advance(), font.shape('AB').advance() + font.shape('AB', { features: ['-kern'] }).advance());
-            const refused = Result.try(() => font.shape('AB', { features: ['kern=?'] }));
-            assert.isTrue(Result.isFailure(refused) && Schema.is(TypesettingError)(refused.failure) && refused.failure.reason._tag === 'Unsupported');
+            const result = Result.try(() => font.shape('AB', { features: ['kern=?'] }));
+            assert.isTrue(Result.isFailure(result) && Schema.is(TypesettingError)(result.failure) && result.failure.reason._tag === 'Unsupported');
         }),
     );
 });

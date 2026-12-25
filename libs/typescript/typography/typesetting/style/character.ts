@@ -210,7 +210,7 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
             }),
         };
     }
-    resolveFeatures(spaced = this.tracking !== 0): Features {
+    resolveFeatures(isLetterSpaced = this.tracking !== 0): Features {
         return Record.fromEntries([
             ...(Kerning.guards.None(this.kerning) ? [['kern', 0] as const, ['vkrn', 0] as const] : []),
             ...choose(KEYWORDS, this),
@@ -221,7 +221,7 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
             ...Record.toEntries(ALTERNATES.indexed).flatMap(([field, tags]) => Option.toArray(this.alternates[field]).flatMap((index) => tags.map((tag) => [tag, index] as const))),
             ...this.alternates.styleset.map((set) => [`ss${String(set).padStart(2, '0')}`, 1] as const),
             ...this.alternates.characterVariant.map(({ variant, value }) => [`cv${String(variant).padStart(2, '0')}`, value] as const),
-            ...(spaced ? Record.toEntries(OPTIONAL) : []),
+            ...(isLetterSpaced ? Record.toEntries(OPTIONAL) : []),
             ...Record.toEntries(this.features),
         ]);
     }

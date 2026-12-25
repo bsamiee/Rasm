@@ -309,7 +309,7 @@ const XcodeProject = {
             { concurrency: 'unbounded' },
         );
         const projectDefaults = new Map(opened.map(({ path, defaults }) => [path, defaults] as const));
-        const [containers, refused] = yield* Effect.partition(
+        const [containers, containerFailures] = yield* Effect.partition(
             opened,
             Effect.fnUntraced(
                 function* ({ path, references, fileLists, referencedContainers, ...container }) {
@@ -324,7 +324,7 @@ const XcodeProject = {
             ),
             { concurrency: 'unbounded' },
         );
-        return { containers, failures: [...unread, ...refused] };
+        return { containers, failures: [...unread, ...containerFailures] };
     }),
     readVersion: Effect.fnUntraced(function* (text: string) {
         const { [VERSION_KEY]: version } = (yield* decodeJson5('project.xcproj', text, decodeProject))['build-settings'];

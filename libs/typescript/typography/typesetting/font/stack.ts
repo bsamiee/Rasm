@@ -144,9 +144,9 @@ const resolve = (fonts: Array.NonEmptyReadonlyArray<FontInstance>, emoji: Charac
         const [first = '', selector = '', ...rest] = unit;
         const point = first.codePointAt(0) ?? 0;
         const { presented, pictographic } = PRESENTATIONS[emoji];
-        const pictured = CodePointSetData.extendedPictographicForChar(point) ? pictographic : [];
+        const pictographicPresentations = CodePointSetData.extendedPictographicForChar(point) ? pictographic : [];
         const tiers = [
-            ...(CodePointSetData.emojiPresentationForChar(point) ? [presented] : pictured).map((presentation) => (face: FontFace) => face.covers(unit, presentation)),
+            ...(CodePointSetData.emojiPresentationForChar(point) ? [presented] : pictographicPresentations).map((presentation) => (face: FontFace) => face.covers(unit, presentation)),
             (face: FontFace) => face.covers(unit),
             ...(CodePointSetData.variationSelectorForChar(selector.codePointAt(0) ?? 0) ? [(face: FontFace) => face.covers([first, ...rest].join(''))] : []),
         ];

@@ -232,12 +232,12 @@ class Editor extends Data.Class<{ readonly script: Script }> {
             (point) => adjoins(point, from),
         );
         const isOwned = source.slice(opening, from).trim() === '' && source.slice(to, closing).trim() === '';
-        return Match.value({ parent, prop, listed: Option.isSome(siblings), sole: all.length === 1, filled: !typesAllowedEmpty.has(parent?.type ?? 'File'), owned: isOwned }).pipe(
+        return Match.value({ parent, prop, listed: Option.isSome(siblings), sole: all.length === 1, requiresStatement: !typesAllowedEmpty.has(parent?.type ?? 'File'), owned: isOwned }).pipe(
             Match.withReturnType<Edit>(),
             Match.when({ parent: { type: 'BinaryCmd' }, prop: 'x' }, (link) => cut(start, link.parent.y === null ? end : tree.start(link.parent.y))),
             Match.when({ parent: { type: 'BinaryCmd' }, prop: 'y' }, (link) => cut(link.parent.x === null ? start : tree.visibleEnd(link.parent.x), end)),
             Match.whenOr({ listed: false }, { sole: true, parent: { type: 'WhileClause' }, prop: 'cond' }, () => positionError),
-            Match.when({ sole: true, filled: true }, () => cut(start, tree.bodyEnd(stmt), ':')),
+            Match.when({ sole: true, requiresStatement: true }, () => cut(start, tree.bodyEnd(stmt), ':')),
             Match.when({ owned: true }, () => cut(opening, Math.min(closing + 1, source.length))),
             Match.orElse(() =>
                 cut(
@@ -467,7 +467,7 @@ const isCode = (script: Script, target: Word, findUsage: Host['findUsage']): Eff
     const evaluates = Effect.fnUntraced(function* (words: readonly CommandWord[]): Effect.fn.Return<boolean, ShellError> {
         const program = Option.getOrElse(Option.flatMap(Array.head(words), Struct.get('program')), () => '');
         const { code, commands, flags } = Arguments.parse(yield* findUsage(program), words, Field.known('/'));
-        const isAttached = flags.some(({ spelled, values }) => holds(spelled) && values.some((value) => code.includes(value)));
+        const isAttached = flags.some(({ word, values }) => holds(word) && values.some((value) => code.includes(value)));
         return code.some(holds) || isAttached || Option.isSome(yield* Effect.findFirst(commands.filter(Array.some(holds)), (command) => evaluates(command)));
     });
     return commandWords.length === 0 ? Effect.succeed(false) : evaluates(commandWords);

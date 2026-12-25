@@ -39,7 +39,7 @@ const memoryWith = (initial: Record.ReadonlyRecord<string, string>) => MemoryPro
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(memoryWith({}))('MemoryProvider', (suite) => {
-    storageCases(suite, { refused: [''], apart: ['x/../a', 'x/./a'], runs: 100, observe });
+    storageCases(suite, { invalidKeys: [''], apart: ['x/../a', 'x/./a'], runs: 100, observe });
 
     suite.effect.each([
         { operation: 'endpoint', attempt: ObjectStorage.use((storage) => storage.endpoint), attributes: {} },
@@ -63,8 +63,8 @@ it.effect.each([
     'answers $status when a provider reports $reason._tag, with the wait it asks for, logging a failure and no expected answer',
     Effect.fnUntraced(function* ({ reason, status, wait, logged }) {
         yield* TestClock.adjust('600 millis');
-        const refused = Effect.fail(reason);
-        const refusing = ObjectStorage.driver(() => Effect.succeed({ head: () => refused, get: () => refused, put: () => refused, list: { keys: () => refused }, delete: { limit: 1, run: () => refused } }));
+        const failure = Effect.fail(reason);
+        const refusing = ObjectStorage.driver(() => Effect.succeed({ head: () => failure, get: () => failure, put: () => failure, list: { keys: () => failure }, delete: { limit: 1, run: () => failure } }));
         const response = yield* ObjectStorage.use((storage) => storage.serve({ key: 'k' })).pipe(Effect.provide(refusing.layer(undefined)), Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://storage.test/k'))));
         assert.deepStrictEqual([response.status, response.headers['retry-after']], [status, wait]);
         assert.match(Formatter.format(yield* TestConsole.logLines), logged);

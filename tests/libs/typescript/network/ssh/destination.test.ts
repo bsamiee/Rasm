@@ -166,18 +166,18 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
         Effect.fnUntraced(function* ({ before, expanded, after }) {
             const text = `${before}${expanded}${after}`;
             const decode = (fields: Readonly<Record<string, unknown>>) => Effect.isFailure(Schema.decodeEffect(Destination)({ ...base, ...fields }));
-            const refused = yield* Effect.all({ user: decode({ user: text }), file: decode({ identity: { _tag: 'File', paths: [text] } }), socket: decode({ identity: { _tag: 'Agent', socket: text } }), folder: Effect.isFailure(SshClient.make(text)) });
-            assert.deepStrictEqual(refused, { user: true, file: true, socket: true, folder: true });
+            const refusals = yield* Effect.all({ user: decode({ user: text }), file: decode({ identity: { _tag: 'File', paths: [text] } }), socket: decode({ identity: { _tag: 'Agent', socket: text } }), folder: Effect.isFailure(SshClient.make(text)) });
+            assert.deepStrictEqual(refusals, { user: true, file: true, socket: true, folder: true });
         }),
         { arbitrary: { runs: 15, concurrency: 8 } },
     );
 
     methods.for([
-        { field: 'user', accepted: ['remuser', 'rem#user', 'rem user'], refused: ['#remuser', '=remuser', '~remuser', 'rem\uD800user'] },
-        { field: 'name', accepted: ['up', 'a.b', 'a-b'], refused: ['../up', '-oProxyCommand=id', 'a b', 'a/b', '*'] },
-    ] as const)('refuses as $field, naming that field, what OpenSSH reads as a comment, separator, home, option, pattern or folder', ({ field, accepted, refused }) => {
+        { field: 'user', valid: ['remuser', 'rem#user', 'rem user'], invalid: ['#remuser', '=remuser', '~remuser', 'rem\uD800user'] },
+        { field: 'name', valid: ['up', 'a.b', 'a-b'], invalid: ['../up', '-oProxyCommand=id', 'a b', 'a/b', '*'] },
+    ] as const)('refuses as $field, naming that field, what OpenSSH reads as a comment, separator, home, option, pattern or folder', ({ field, valid, invalid }) => {
         const refusedAt = (text: string) => Result.match(Schema.decodeResult(Destination)({ ...base, [field]: text }), { onFailure: ({ issue }) => SchemaIssue.makeFormatterStandardSchemaV1()(issue).issues.map(({ path }) => path?.[0]), onSuccess: () => ['accepted'] });
-        assert.deepStrictEqual([accepted.map(refusedAt), refused.map(refusedAt)], [accepted.map(() => ['accepted']), refused.map(() => [field])]);
+        assert.deepStrictEqual([valid.map(refusedAt), invalid.map(refusedAt)], [valid.map(() => ['accepted']), invalid.map(() => [field])]);
     });
 
     methods.effect.each([' padded ', '\tindented', 'rem user #1'])(

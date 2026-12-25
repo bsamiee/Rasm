@@ -53,15 +53,15 @@ const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options,
                 Option.map((document) => preserveProperties(app, { activeDocument: document })),
                 Effect.transposeOption,
             );
-            const refused = ObjectModelError.refused(`${mode} search of ${scope.toSpecifier()}`);
+            const refusal = ObjectModelError.refused(`${mode} search of ${scope.toSpecifier()}`);
             const [matchCount, matches] = yield* Effect.try({
                 try: () => {
                     const hits = scope[methods.find]();
                     return [countItems(hits), Predicate.isNumber(hits) ? [] : hits.map(describeMatch)] as const;
                 },
-                catch: refused,
+                catch: refusal,
             });
-            yield* change === undefined ? Effect.void : Effect.try({ try: () => scope[methods.change](), catch: refused });
+            yield* change === undefined ? Effect.void : Effect.try({ try: () => scope[methods.change](), catch: refusal });
             return { matchCount, matches };
         }, Effect.scoped),
     );

@@ -77,9 +77,9 @@ const inferFrom = async (folder?: string) => {
     });
     resetWorkspaceContext();
     const [settlement] = await Promise.allSettled([buildProjectGraphAndSourceMapsWithoutDaemon()]);
-    const refused = settlement.status === 'rejected' ? messages(settlement.reason) : [];
+    const errors = settlement.status === 'rejected' ? messages(settlement.reason) : [];
     const graph = settlement.status === 'fulfilled' ? settlement.value.projectGraph : null;
-    return { graph, refused, comparable: graph === null ? 'refused' : { ...graph, dependencies: Record.map(graph.dependencies, Array.sort(Order.mapInput(Order.String, Formatter.formatJson))) } };
+    return { graph, errors, comparable: graph === null ? 'refused' : { ...graph, dependencies: Record.map(graph.dependencies, Array.sort(Order.mapInput(Order.String, Formatter.formatJson))) } };
 };
 
 const hashes = async ({ nodes, externalNodes, ...graph }: ProjectGraph) => {
@@ -279,4 +279,4 @@ const rows = await Array.reduce(
 const stable = isBase(await inferFrom());
 Separators.windows = true;
 const windows = await inferFrom();
-writeFileSync(report, Schema.encodeSync(Schema.fromJsonString(InferenceReport))({ refused: base.refused, stable, separated: windows.graph === null ? windows.refused : differences(windows.comparable, base.comparable), rows }));
+writeFileSync(report, Schema.encodeSync(Schema.fromJsonString(InferenceReport))({ errors: base.errors, stable, separated: windows.graph === null ? windows.errors : differences(windows.comparable, base.comparable), rows }));

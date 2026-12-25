@@ -108,7 +108,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
             const client = HttpClient.transform(yield* HttpClient.HttpClient, (response, request) =>
                 busy.pipe(
                     Ref.getAndSet(false),
-                    Effect.flatMap((refused) => (refused ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }))) : response)),
+                    Effect.flatMap((isBusy) => (isBusy ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }))) : response)),
                 ),
             );
             yield* Stream.runDrain(upload({ key: 'retried', file: new Blob(['held']), retry: Schedule.recurs(1) })).pipe(Effect.provideService(HttpClient.HttpClient, client));

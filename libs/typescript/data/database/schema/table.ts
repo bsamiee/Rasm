@@ -263,20 +263,20 @@ const compileQueries = <F extends Fields>(
     );
     const read = (rows: readonly SqlConnection.Row[]) =>
         decodeRows(rows).pipe(
-            Effect.map((current) => ({ rows: current, upgraded: [], refused: [] })),
+            Effect.map((current) => ({ rows: current, upgraded: [], unreadableRows: [] })),
             Effect.catch(
                 Effect.fnUntraced(function* () {
-                    const [loaded, refused] = yield* Effect.partition(rows, (row) => load(row));
-                    yield* Effect.forEach(refused, ({ row, failure }) => (unreadable === 'fail' ? Effect.fail(failure) : Effect.annotateLogs(Effect.logInfo('row matches no declared schema', Cause.fail(failure)), { table, ...pickKey(row) })), { discard: true });
-                    return { rows: loaded.map(Struct.get('row')), upgraded: loaded.flatMap(Struct.get('upgraded')), refused: refused.map(Struct.get('row')) };
+                    const [loaded, failures] = yield* Effect.partition(rows, (row) => load(row));
+                    yield* Effect.forEach(failures, ({ row, failure }) => (unreadable === 'fail' ? Effect.fail(failure) : Effect.annotateLogs(Effect.logInfo('row matches no declared schema', Cause.fail(failure)), { table, ...pickKey(row) })), { discard: true });
+                    return { rows: loaded.map(Struct.get('row')), upgraded: loaded.flatMap(Struct.get('upgraded')), unreadableRows: failures.map(Struct.get('row')) };
                 }),
             ),
         );
-    const repair = ({ upgraded, refused }: Effect.Success<ReturnType<typeof read>>) =>
+    const repair = ({ upgraded, unreadableRows }: Effect.Success<ReturnType<typeof read>>) =>
         Effect.all(
             [
                 ...(Array.isReadonlyArrayNonEmpty(upgraded) ? [Effect.flatMap(encodeUpgraded(upgraded), (body) => run((queries) => queries.replace(documentNames, previousColumn, body)))] : []),
-                ...(unreadable === 'delete' && Array.isReadonlyArrayNonEmpty(refused) ? [Effect.flatMap(encodeKeys(refused), (body) => run((queries) => queries.deleteUnreadable(body)))] : []),
+                ...(unreadable === 'delete' && Array.isReadonlyArrayNonEmpty(unreadableRows) ? [Effect.flatMap(encodeKeys(unreadableRows), (body) => run((queries) => queries.deleteUnreadable(body)))] : []),
             ],
             { discard: true },
         ).pipe(Effect.catchTag('SqlError', (error) => Effect.annotateLogs(Effect.logDebug('rows kept as they were stored', Cause.fail(error)), { table })));

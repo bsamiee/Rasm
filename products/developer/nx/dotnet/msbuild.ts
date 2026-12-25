@@ -81,9 +81,9 @@ const MSBuild = {
                     return { ...Record.fromIterableWith(nodes, (node) => [node.file, Result.succeed(node)]), ...Record.map(solutions, (solution) => Result.succeed(solution)), ...Record.fromIterableWith(failures, ({ file, message }) => [file, Result.fail(new Cause.UnknownError(file, message))]) };
                 }),
             });
-            const [evaluatedAnswers, refused] = Array.partition(answered, ([file, answer]) => Result.mapBoth(answer, { onFailure: (error) => [file, error] as const, onSuccess: (evaluation) => [file, evaluation] as const }));
+            const [evaluatedAnswers, evaluationErrors] = Array.partition(answered, ([file, answer]) => Result.mapBoth(answer, { onFailure: (error) => [file, error] as const, onSuccess: (evaluation) => [file, evaluation] as const }));
             const [solutions, projects] = Array.partition(evaluatedAnswers, ([file, answer]) => ('members' in answer ? Result.succeed([file, answer] as const) : Result.fail(answer)));
-            const errors = new Map(refused);
+            const errors = new Map(evaluationErrors);
             const environment = environmentOf(evaluatedAnswers.flatMap(([, { lookups }]) => lookups.variables));
             return {
                 stamp: (answer: typeof Answer.Type, file: string, { files: read = [], listings = [], installed = [] }: Partial<Record.ReadonlyRecord<'files' | 'listings' | 'installed', readonly string[]>> = {}) => {

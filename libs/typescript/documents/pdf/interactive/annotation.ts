@@ -117,7 +117,7 @@ const FIELDS = {
         read: (annotation) =>
             pipe(
                 Option.fromNullOr(annotation.getIntent()),
-                Option.flatMap((spelled) => Record.findFirst(INTENTS, ({ engine }) => engine === spelled)),
+                Option.flatMap((name) => Record.findFirst(INTENTS, ({ engine }) => engine === name)),
                 Option.map(([intent]) => intent),
             ),
         write: (annotation, value) => annotation.setIntent(INTENTS[value].engine),
@@ -140,8 +140,8 @@ const FIELDS = {
     }),
     defaultAppearance: field(Schema.Struct({ font: Schema.NonEmptyString, size: Box.Extent, color: Schema.optionalKey(Color) }), {
         read: (annotation) => {
-            const { font, size, color: spelled } = annotation.getDefaultAppearance();
-            return Option.some({ font, size, ...Record.getSomes({ color: color(spelled) }) });
+            const { font, size, color: engineColor } = annotation.getDefaultAppearance();
+            return Option.some({ font, size, ...Record.getSomes({ color: color(engineColor) }) });
         },
         write: (annotation, { font, size, color: value }) => annotation.setDefaultAppearance(font, size, value === undefined ? [] : [...value]),
     }),
@@ -289,14 +289,14 @@ const Annotation = Object.assign(Schema.TaggedUnion(CASES), {
         });
         const [embedded] = yield* document.embed(source.document, [source.index]);
         const { form, bounds, transform } = yield* Effect.fromNullishOr(embedded).pipe(Effect.orDie);
-        const fitted = yield* Effect.fromOption(Transform.viewport(bounds, placement), () => PdfError.of({ _tag: 'Malformed' }, 'stamp'));
+        const placementTransform = yield* Effect.fromOption(Transform.viewport(bounds, placement), () => PdfError.of({ _tag: 'Malformed' }, 'stamp'));
         const state = yield* document.use('stamp', (pdf) => pdf.addObject({ Type: 'ExtGState', ca: opacity, CA: opacity }).asIndirect());
         yield* document
             .pages(
                 (page) =>
                     page.paint(
                         (register) => {
-                            const matrix = [fitted, Transform.rotate((angle * Math.PI) / 180, placement.center), page.user].reduce((product, next) => product.compose(next), transform).toTuple();
+                            const matrix = [placementTransform, Transform.rotate((angle * Math.PI) / 180, placement.center), page.user].reduce((product, next) => product.compose(next), transform).toTuple();
                             const operators = `/${register('ExtGState', state)} gs ${PdfObject.operands(matrix)} cm /${register('XObject', form)} Do`;
                             return group === undefined ? operators : `/OC /${register('Properties', group)} BDC ${operators} EMC`;
                         },

@@ -114,7 +114,7 @@ const readProc = Effect.gen(function* () {
         );
         const lines = yield* Array.match(Array.getFailures(Array.getSomes(files)), {
             onEmpty: () => Effect.succeed([]),
-            onNonEmpty: (refused) => Effect.map(provide(runProcess(['sh', '-c', 'for file; do base64 -w0 "$file"; echo; done', 'sh', ...refused], { accepts: () => true })), ({ stdout }) => Array.zip(refused, stdout.split('\n'))),
+            onNonEmpty: (deniedPaths) => Effect.map(provide(runProcess(['sh', '-c', 'for file; do base64 -w0 "$file"; echo; done', 'sh', ...deniedPaths], { accepts: () => true })), ({ stdout }) => Array.zip(deniedPaths, stdout.split('\n'))),
         });
         const encoded = new Map(lines);
         return files.map(Option.flatMap(Result.match({ onSuccess: Option.some<string>, onFailure: (path) => Option.flatMap(Option.fromUndefinedOr(encoded.get(path)), (text) => Result.getSuccess(Base64.decodeString(text))) })));

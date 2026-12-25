@@ -128,15 +128,15 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
             const adjacent = preceding.item.level === following.item.level && this.bidi.levels.slice(preceding.span.end, following.span.start).every((level) => level === following.item.level);
             const metricsKerning = adjacent && preceding.font.face === following.font.face && scale === 1 ? this.metricsKerning(preceding, following) : 0;
             const applied = preceding.item === following.item ? metricsKerning : 0;
-            const fitted = calibrated.kern({ text: this.bidi.text, preceding, following, left, right, side: TextDirection.toPhysical(direction, 'end'), metricsKerning, scale }).pipe(
+            const adjustment = calibrated.kern({ text: this.bidi.text, preceding, following, left, right, side: TextDirection.toPhysical(direction, 'end'), metricsKerning, scale }).pipe(
                 Option.orElseSome(() => ({ kerning: metricsKerning, rise: 0 })),
                 Option.map(({ kerning, rise }) => ({ kerning: Math.max(kerning, -own.advance), rise })),
                 Option.filter(({ kerning, rise }) => Math.abs(kerning - applied) >= 1 / unitsPerEm || rise !== 0),
             );
-            const isUnplaced = Option.exists(fitted, ({ rise }) => rise !== 0 && following.span.start !== point.start);
+            const isUnplaced = Option.exists(adjustment, ({ rise }) => rise !== 0 && following.span.start !== point.start);
             const em = following.font.character.size / size;
             return {
-                row: isUnplaced ? Option.none() : Option.map(fitted, ({ kerning, rise }) => ({ index: point.start, length: point.length, kerning: kerning * em, metricsKerning: metricsKerning * em, baselineShift: rise })),
+                row: isUnplaced ? Option.none() : Option.map(adjustment, ({ kerning, rise }) => ({ index: point.start, length: point.length, kerning: kerning * em, metricsKerning: metricsKerning * em, baselineShift: rise })),
                 isUnplaced,
                 calibrated: isCached ? Option.none() : Option.map(calibrated.fit, (fit) => ({ face: owner.run.font.face, script: owner.script.code, ...fit })),
             };

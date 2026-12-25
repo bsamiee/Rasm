@@ -20,7 +20,7 @@ type Occurrence = { readonly spelling: string; readonly attached: Option.Option<
 type Reading = Pick<Arguments, 'subcommands' | 'flags' | 'terminatorIndex' | 'ambiguous'> & { readonly usage: Usage; readonly operands: readonly CommandWord[]; readonly isEnded: boolean; readonly next: number };
 type Source = { readonly from: Data.TaggedEnum<{ Text: { readonly text: Option.Option<string> }; File: { readonly path: Field }; Input: object }>; readonly isShell: boolean; readonly commandName: Option.Option<CommandWord>; readonly operands: readonly CommandWord[] };
 
-class FlagBinding extends Data.Class<{ readonly spellings: UsageFlag['spellings']; readonly spelling: string; readonly spelled: CommandWord; readonly values: readonly CommandWord[]; readonly alternatives: readonly UsageArgument[]; readonly depth: number }> {
+class FlagBinding extends Data.Class<{ readonly spellings: UsageFlag['spellings']; readonly spelling: string; readonly word: CommandWord; readonly values: readonly CommandWord[]; readonly alternatives: readonly UsageArgument[]; readonly depth: number }> {
     spells(...names: readonly string[]): boolean {
         return this.spellings.some((spelling) => names.includes(spelling));
     }
@@ -155,11 +155,11 @@ class Arguments extends Data.Class<{
         return this.collect('command').map(({ argument, words }) => {
             const sources = [...patternsOf(argument), ...tokens];
             const pattern = new RegExp(sources.length === 0 ? '(?!)' : sources.map((source) => `(?:${source})`).join('|'), 'gu');
-            const filled = words.map((word) => {
+            const substitutions = words.map((word) => {
                 const { field, isFed } = Option.match(word.text, { onNone: () => word.field, onSome: Field.known }).fill(pattern, input);
                 return { word: new CommandWord({ ...word, field }), isFed };
             });
-            return [...filled.map(Struct.get('word')), ...(argument.isInputAppended && !filled.some(Struct.get('isFed')) ? [CommandWord.inexact(Field.unknown(input))] : [])];
+            return [...substitutions.map(Struct.get('word')), ...(argument.isInputAppended && !substitutions.some(Struct.get('isFed')) ? [CommandWord.inexact(Field.unknown(input))] : [])];
         });
     }
 
@@ -199,11 +199,11 @@ const patternsOf = ({ placeholders }: UsageArgument) => Option.toArray(placehold
 
 const dashLetters = (usage: Usage, [program, letters, ...others]: readonly CommandWord[]): readonly CommandWord[] => {
     const cluster = Option.contains(usage.undashed, true) ? Option.filter(Option.fromUndefinedOr(letters?.text).pipe(Option.flatten), (text) => /^[A-Za-z]+$/v.test(text)) : Option.none<string>();
-    const [following, spelled] = Array.mapAccum([...Option.getOrElse(cluster, () => '')], others, (left, letter) => {
+    const [following, flagWords] = Array.mapAccum([...Option.getOrElse(cluster, () => '')], others, (left, letter) => {
         const values = Option.exists(usage.flag(`-${letter}`), ({ arity }) => arities[arity].total === 1) ? left.slice(0, 1) : [];
         return [left.slice(values.length), [CommandWord.of(`-${letter}`), ...values]];
     });
-    const letterWords = Option.isSome(cluster) ? spelled.flat() : Array.fromNullishOr(letters);
+    const letterWords = Option.isSome(cluster) ? flagWords.flat() : Array.fromNullishOr(letters);
     return [...Array.fromNullishOr(program), ...letterWords, ...following];
 };
 const open = (reading: Reading, { spelling, attached }: Occurrence, words: readonly CommandWord[], index: number): Reading => {
@@ -215,7 +215,7 @@ const open = (reading: Reading, { spelling, attached }: Occurrence, words: reado
     const total = arity === 'optional' && words[index + 1]?.spells('') === true ? 1 : arities[arity].total;
     const candidates = words.slice(index + 1, index + 1 + total - inline.length);
     const following = Array.takeWhile(candidates, (word) => !word.spells(...terminators));
-    const flag = new FlagBinding({ spellings, spelling, spelled: words[index] ?? CommandWord.of(spelling), values: [...inline, ...following], alternatives, depth: reading.subcommands.length });
+    const flag = new FlagBinding({ spellings, spelling, word: words[index] ?? CommandWord.of(spelling), values: [...inline, ...following], alternatives, depth: reading.subcommands.length });
     const isDoubtful = Option.isNone(declaredFlag) && inline.length === 0 && Option.exists(Array.get(words, index + 1), ({ text }) => !Option.exists(text, String.startsWith('-')));
     return { ...reading, flags: [...reading.flags, flag], next: index + 1 + following.length + (following.length < candidates.length ? 1 : 0), ambiguous: reading.ambiguous || isDoubtful };
 };

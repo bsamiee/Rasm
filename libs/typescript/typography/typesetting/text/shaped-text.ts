@@ -60,11 +60,11 @@ class ShapedText extends Data.Class<Setting & { readonly font: FontInstance; rea
         const segments = style.caps === 'normal' ? [{ span, script, style, scale: 1, points: [] }] : capitals(setting, scripts);
         const glyphs = shifted(setting, position(setting, segments, spread));
         const separated = (unit: Span) => CharacterStyle.separators.has(text.codePointAt(unit.start) ?? 0);
-        const spaced = tracked.flatMap(({ span: scriptSpan, spacing }) => Span.graphemes(text, scriptSpan).filter((unit) => !INVISIBLE.test(unit.slice(text)) && (spacing !== 'cursive' || separated(unit))));
+        const trackedUnits = tracked.flatMap(({ span: scriptSpan, spacing }) => Span.graphemes(text, scriptSpan).filter((unit) => !INVISIBLE.test(unit.slice(text)) && (spacing !== 'cursive' || separated(unit))));
         const words = style.wordSpacing === 0 ? [] : Span.graphemes(text, span).filter(separated);
         return new ShapedText({ ...setting, glyphs }).space([
             ...kerns.map(({ index, kerning, metricsKerning = 0 }) => [index, (kerning - (span.contains(index) ? metricsKerning : 0)) * style.size] as const),
-            ...spaced.map(({ end }) => [end, style.tracking * style.size] as const),
+            ...trackedUnits.map(({ end }) => [end, style.tracking * style.size] as const),
             ...words.map(({ end }) => [end, style.wordSpacing * style.size] as const),
         ]);
     };
@@ -128,7 +128,7 @@ const CLUSTERS = Function.memoize(({ glyphs, span, direction, vertical }: Shaped
     const all = groups.map((group, index) => ({ span: Span.between(Array.headNonEmpty(group).cluster, groups[index + 1]?.[0].cluster ?? span.end), glyphs: Array.map(group, Struct.get('glyph')), indices: Array.map(group, Struct.get('index')) }));
     return { all, located: Span.locate(all) };
 });
-const FEATURES = Record.map({ plain: false, spaced: true }, (spaced) => Function.memoize((style: CharacterStyle) => Record.collect(style.resolveFeatures(spaced), (tag, value) => new Feature(tag, value))));
+const FEATURES = Record.map({ plain: false, tracked: true }, (isTracked) => Function.memoize((style: CharacterStyle) => Record.collect(style.resolveFeatures(isTracked), (tag, value) => new Feature(tag, value))));
 const PLAIN = Function.memoize((style: CharacterStyle) => CharacterStyle.make({ ...style, position: 'normal' }));
 const feature = (setting: string | Setting['features'][number]) => (Predicate.isString(setting) ? Option.getOrThrowWith(Option.fromUndefinedOr(Feature.fromString(setting)), () => TypesettingError.of({ _tag: 'Unsupported' }, `OpenType feature ${setting}`)) : setting);
 const transformed = (font: FontInstance, text: string, options: Options): Omit<Options, 'features'> & Pick<Setting, 'features'> & { readonly font: FontInstance; readonly text: string; readonly span: Span } => {
@@ -155,11 +155,11 @@ const capitals = ({ text, font: { face, character: style }, script }: Pick<Shape
         const supported = [{ caps: style.caps }, ...fallback].find(({ caps }) => Record.keys(CharacterStyle.make({ caps }).resolveFeatures(false)).every((tag) => face.layout.supports(tag, owner.code)));
         const synthesized = { auto: { caps: 'normal' as const, foldedCase: 'lower' as const, scale: style.smallCapScale }, none: { caps: 'normal' as const, scale: 1 } }[style.synthesis.smallCaps];
         const { caps, foldedCase, scale }: { readonly caps: CharacterStyle['caps']; readonly foldedCase?: Letter; readonly scale: number } = supported === undefined ? synthesized : { ...supported, scale: 1 };
-        const cased = foldedCase === undefined ? undefined : TextTransform.of(text, [{ span: owner.span, style: { transform: { ...CharacterStyle.of().transform, case: LETTERS[foldedCase].folding }, language: style.language } }]);
+        const caseMapping = foldedCase === undefined ? undefined : TextTransform.of(text, [{ span: owner.span, style: { transform: { ...CharacterStyle.of().transform, case: LETTERS[foldedCase].folding }, language: style.language } }]);
         return Span.graphemes(text, owner.span).map((unit) => {
             const source = unit.slice(text);
             const letter = letters.find((key) => LETTERS[key].points.contains(source.codePointAt(0) ?? 0));
-            const piece = letter !== undefined && letter === foldedCase ? (cased?.text.slice(cased.offset(unit.start), cased.offset(unit.end)) ?? source) : source;
+            const piece = letter !== undefined && letter === foldedCase ? (caseMapping?.text.slice(caseMapping.offset(unit.start), caseMapping.offset(unit.end)) ?? source) : source;
             return { unit, owner, piece, mapped: piece !== source, caps: letter !== undefined || foldedCase === undefined ? caps : ('normal' as const), scale: letter === undefined ? 1 : scale };
         });
     });
@@ -200,7 +200,7 @@ const position = (
             BUFFER.setDirection(vertical ? Direction.TTB : Direction[direction]);
             BUFFER.guessSegmentProperties();
             font.font.setPtem(style.size * scale.y);
-            shape(font.font, BUFFER, [...FEATURES.plain(styled(segment.style)), ...spread.flatMap(({ start, end }) => FEATURES.spaced(styled(segment.style)).map(({ tag, value }) => new Feature(tag, value, start, end))), ...features.map(({ tag, value, start, end }) => new Feature(tag, value, start, end))]);
+            shape(font.font, BUFFER, [...FEATURES.plain(styled(segment.style)), ...spread.flatMap(({ start, end }) => FEATURES.tracked(styled(segment.style)).map(({ tag, value }) => new Feature(tag, value, start, end))), ...features.map(({ tag, value, start, end }) => new Feature(tag, value, start, end))]);
             const positions = BUFFER.getGlyphPositions();
             return BUFFER.getGlyphInfos().map(({ codepoint, cluster, flags: mask }, index): Glyph => {
                 const { xAdvance, yAdvance, xOffset, yOffset } = Array.getUnsafe(positions, index);

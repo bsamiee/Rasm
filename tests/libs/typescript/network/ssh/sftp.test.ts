@@ -189,8 +189,8 @@ Sshd.describe('Sftp', (live) => {
         Effect.fnUntraced(function* () {
             const { sftp, folder } = yield* remote;
             yield* sftp.makeDirectory(`${folder}/tree/deep`, { recursive: true });
-            const refused = yield* Effect.flip(sftp.copy(`${folder}/tree`, `${folder}/tree/deep/inside`));
-            assert.deepStrictEqual([refused.reason._tag, yield* sftp.readDirectory(folder, { recursive: true })], ['BadArgument', ['tree', 'tree/deep']]);
+            const error = yield* Effect.flip(sftp.copy(`${folder}/tree`, `${folder}/tree/deep/inside`));
+            assert.deepStrictEqual([error.reason._tag, yield* sftp.readDirectory(folder, { recursive: true })], ['BadArgument', ['tree', 'tree/deep']]);
         }),
     );
 
@@ -215,8 +215,8 @@ Sshd.describe('Sftp', (live) => {
         Effect.fnUntraced(function* () {
             const { sftp, folder } = yield* remote;
             yield* sftp.writeFileString(`${folder}/target`, 'target');
-            const refused = yield* Effect.flip(sftp.open(`${folder}/target`, { flag: 'wx' }));
-            assert.deepStrictEqual([refused.reason._tag, yield* sftp.readFileString(`${folder}/target`)], ['AlreadyExists', 'target']);
+            const error = yield* Effect.flip(sftp.open(`${folder}/target`, { flag: 'wx' }));
+            assert.deepStrictEqual([error.reason._tag, yield* sftp.readFileString(`${folder}/target`)], ['AlreadyExists', 'target']);
         }),
     );
 
@@ -225,8 +225,8 @@ Sshd.describe('Sftp', (live) => {
         Effect.fnUntraced(function* () {
             const { sftp, folder } = yield* remote;
             yield* Effect.andThen(sftp.makeDirectory(`${folder}/tree`), sftp.writeFileString(`${folder}/tree/note`, 'kept'));
-            const refused = yield* Effect.flip(sftp.remove(`${folder}/tree`));
-            assert.deepStrictEqual([refused.reason._tag, yield* sftp.readFileString(`${folder}/tree/note`)], ['DirectoryNotEmpty', 'kept']);
+            const error = yield* Effect.flip(sftp.remove(`${folder}/tree`));
+            assert.deepStrictEqual([error.reason._tag, yield* sftp.readFileString(`${folder}/tree/note`)], ['DirectoryNotEmpty', 'kept']);
         }),
     );
 
@@ -339,11 +339,11 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
     );
 
     protocol.effect.each([
-        { label: 'a watch', refused: (sftp: FileSystem.FileSystem) => Stream.runDrain(sftp.watch('/tmp')) },
-        { label: 'an open refusing links', refused: (sftp: FileSystem.FileSystem) => Effect.scoped(sftp.open('/short.bin', { noFollow: true })) },
+        { label: 'a watch', attempt: (sftp: FileSystem.FileSystem) => Stream.runDrain(sftp.watch('/tmp')) },
+        { label: 'an open refusing links', attempt: (sftp: FileSystem.FileSystem) => Effect.scoped(sftp.open('/short.bin', { noFollow: true })) },
         {
             label: 'a seek before the start',
-            refused: (sftp: FileSystem.FileSystem) =>
+            attempt: (sftp: FileSystem.FileSystem) =>
                 sftp.open('/short.bin').pipe(
                     Effect.flatMap((file) => file.seek(-1n, 'start')),
                     Effect.scoped,
@@ -351,7 +351,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
         },
         {
             label: 'a truncate to a negative length',
-            refused: (sftp: FileSystem.FileSystem) =>
+            attempt: (sftp: FileSystem.FileSystem) =>
                 sftp.open('/short.bin').pipe(
                     Effect.flatMap((file) => file.truncate(-1)),
                     Effect.scoped,
@@ -359,18 +359,18 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
         },
         {
             label: 'a read at a negative position',
-            refused: (sftp: FileSystem.FileSystem) =>
+            attempt: (sftp: FileSystem.FileSystem) =>
                 sftp.open('/short.bin').pipe(
                     Effect.flatMap((file) => file.readAlloc(4, { position: -1n })),
                     Effect.scoped,
                 ),
         },
-        { label: 'a time before 1970', refused: (sftp: FileSystem.FileSystem) => sftp.utimes('/short.bin', -1, 0) },
+        { label: 'a time before 1970', attempt: (sftp: FileSystem.FileSystem) => sftp.utimes('/short.bin', -1, 0) },
     ])(
         'refuses $label on the remote file system as a bad argument',
-        Effect.fnUntraced(function* ({ refused }) {
+        Effect.fnUntraced(function* ({ attempt }) {
             const sftp = yield* serveSftp(shortReads);
-            assert.strictEqual((yield* Effect.flip(refused(sftp))).reason._tag, 'BadArgument');
+            assert.strictEqual((yield* Effect.flip(attempt(sftp))).reason._tag, 'BadArgument');
         }),
     );
 });
