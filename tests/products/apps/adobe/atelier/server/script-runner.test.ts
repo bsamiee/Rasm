@@ -50,10 +50,10 @@ const dictionaryOf = (suite: string, name: string, languages: readonly string[] 
     return Installation.ScriptingDictionary.make({ ...Struct.Record(['class', 'record-type', 'value-type', 'enumeration'], []), suite: [{ name: 'Scripting', code: suite }], command: [command], script: Option.some(command) });
 };
 const install = (product: string, name: string, version: string, { dictionaries = [], command = () => undefined }: { readonly dictionaries?: readonly Effect.Effect<typeof Installation.ScriptingDictionary.Type, AutomationError>[]; readonly command?: (text: string, language: Option.Option<string>) => unknown } = {}) => {
-    const stated = { url: new URL(`file:///Applications/${name}.app/`), identifier: product, name };
+    const identity = { url: new URL(`file:///Applications/${name}.app/`), identifier: product, name };
     return {
-        application: ApplicationCatalog.Application.make({ ...stated, product, version: Option.some(version), channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular' }),
-        watched: Instance.Watched.make({ ...stated, instance: Instance.fields.instance.make(`${Math.abs(Hash.string(name))}@1`), language: 'en', state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [] }), listeningPorts: Result.succeed([]) }),
+        application: ApplicationCatalog.Application.make({ ...identity, product, version: Option.some(version), channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular' }),
+        watched: Instance.Watched.make({ ...identity, instance: Instance.fields.instance.make(`${Math.abs(Hash.string(name))}@1`), language: 'en', state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [] }), listeningPorts: Result.succeed([]) }),
         dictionaries,
         command,
     };
@@ -165,16 +165,16 @@ class Mac extends Context.Service<Mac>()('@rasm/test-atelier/server/script-runne
             ...Struct.Record(['installations', 'installation', 'installationsOpening', 'pasteboard', 'watch', 'release', 'activate', 'quit', 'interface', 'query', 'actions', 'intern', 'act', 'capture', 'screen', 'scale', 'diagnostics'], unexpected),
             launch: () => Stream.die(new Error('unexpected launch')),
             subscribe: () => Stream.fromQueue(pushes).pipe(Stream.mapEffect((event) => Effect.orDie(encodeEvent(event)))),
-            dictionary: ({ url }) => Ref.modify(unread, (held) => [Array.head(held[url.href] ?? []), Record.map(held, (left, href) => (href === url.href ? Array.drop(left, 1) : left))]).pipe(Effect.flatMap(Option.getOrElse(unexpected))),
-            execute: Effect.fnUntraced(function* ({ instance, arguments: { direct, ...given } }) {
+            dictionary: ({ url }) => Ref.modify(unread, (dictionaries) => [Array.head(dictionaries[url.href] ?? []), Record.map(dictionaries, (left, href) => (href === url.href ? Array.drop(left, 1) : left))]).pipe(Effect.flatMap(Option.getOrElse(unexpected))),
+            execute: Effect.fnUntraced(function* ({ instance, arguments: { direct, ...eventArguments } }) {
                 const { application, command } = yield* Array.findFirst(Record.values(INSTALLED), ({ watched }) => watched.instance === instance).pipe(Effect.fromOption, Effect.orDie);
-                yield* Ref.update(handed, Array.append({ command: application.name, given }));
+                yield* Ref.update(handed, Array.append({ command: application.name, eventArguments }));
                 const text = yield* Effect.orDie(decodeText(direct));
                 const answered = yield* Effect.try({
                     try: () =>
                         command(
                             text,
-                            Option.map(decodeLanguage(given), ({ language }) => language.name),
+                            Option.map(decodeLanguage(eventArguments), ({ language }) => language.name),
                         ),
                     catch: (cause) => AutomationError.classify(cause),
                 });
@@ -207,18 +207,24 @@ layer(Mac.linked, { excludeTestServices: true })('makeScriptRunner', (it) => {
             answer: { result: Option.some('poster.psd') },
             handed: [{ early: { application: 'Adobe Photoshop (Beta)', route: 'Unlinked' } }, { plugin: 'Adobe Photoshop (Beta)', label: "Run return await Promise.resolve(require('photoshop').app.activeDocument.name);" }],
         },
-        { state: 'a plug-in installed for a newer version', target: INSTALLED.photoshop2026, body: 'return app.activeDocument.name;', answer: { result: Option.some('poster.psd'), written: WRITTEN }, handed: [{ command: 'Adobe Photoshop 2026', given: {} }] },
-        { state: 'no plug-in and a language parameter', target: INSTALLED.inDesign2026, body: "return require('indesign').app.activeDocument.name;", answer: { result: Option.some('menu.indd'), written: WRITTEN }, handed: [{ command: 'Adobe InDesign 2026', given: { language: { _tag: 'enumerator', name: 'USLg' } } }] },
+        { state: 'a plug-in installed for a newer version', target: INSTALLED.photoshop2026, body: 'return app.activeDocument.name;', answer: { result: Option.some('poster.psd'), written: WRITTEN }, handed: [{ command: 'Adobe Photoshop 2026', eventArguments: {} }] },
+        {
+            state: 'no plug-in and a language parameter',
+            target: INSTALLED.inDesign2026,
+            body: "return require('indesign').app.activeDocument.name;",
+            answer: { result: Option.some('menu.indd'), written: WRITTEN },
+            handed: [{ command: 'Adobe InDesign 2026', eventArguments: { language: { _tag: 'enumerator', name: 'USLg' } } }],
+        },
         {
             state: 'a language parameter and a plug-in that has not linked',
             target: INSTALLED.inDesignBeta,
             body: "return require('indesign').app.activeDocument.name;",
             answer: { result: Option.some('menu.indd'), written: WRITTEN },
-            handed: [{ command: 'Adobe InDesign (Beta)', given: { language: { _tag: 'enumerator', name: 'USLg' } } }],
+            handed: [{ command: 'Adobe InDesign (Beta)', eventArguments: { language: { _tag: 'enumerator', name: 'USLg' } } }],
         },
-        { state: 'a language parameter older than UXP scripts', target: INSTALLED.inDesign2022, body: 'return app.activeDocument.name;', answer: { result: Option.some('menu.indd'), written: WRITTEN }, handed: [{ command: 'Adobe InDesign 2022', given: { language: { _tag: 'enumerator', name: 'JSLg' } } }] },
-        { state: 'an engine of its own', target: INSTALLED.illustratorBeta, body: 'return app.userInteractionLevel;', answer: { result: Option.some('DONTDISPLAYALERTS'), written: WRITTEN }, handed: [{ command: 'Adobe Illustrator (Beta)', given: {} }] },
-        { state: 'suite CARO under an unregistered product', target: INSTALLED.acrobat, body: "return [this.documentFileName, app.alert('Save?', 0, 2)];", answer: { result: Option.some(['form.pdf', 3]), written: WRITTEN }, handed: [{ command: 'Adobe Acrobat', given: {} }] },
+        { state: 'a language parameter older than UXP scripts', target: INSTALLED.inDesign2022, body: 'return app.activeDocument.name;', answer: { result: Option.some('menu.indd'), written: WRITTEN }, handed: [{ command: 'Adobe InDesign 2022', eventArguments: { language: { _tag: 'enumerator', name: 'JSLg' } } }] },
+        { state: 'an engine of its own', target: INSTALLED.illustratorBeta, body: 'return app.userInteractionLevel;', answer: { result: Option.some('DONTDISPLAYALERTS'), written: WRITTEN }, handed: [{ command: 'Adobe Illustrator (Beta)', eventArguments: {} }] },
+        { state: 'suite CARO under an unregistered product', target: INSTALLED.acrobat, body: "return [this.documentFileName, app.alert('Save?', 0, 2)];", answer: { result: Option.some(['form.pdf', 3]), written: WRITTEN }, handed: [{ command: 'Adobe Acrobat', eventArguments: {} }] },
     ])(
         'runs a script in $target.application.name with $state',
         Effect.fnUntraced(function* ({ target, body, answer, handed }) {

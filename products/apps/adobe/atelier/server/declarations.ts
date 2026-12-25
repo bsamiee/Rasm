@@ -47,7 +47,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                             const catalog: Effect.Success<ReturnType<NonNullable<AdobeProduct['declarations']>>> = yield* catalogOf(host);
                             const { addContent } = yield* ToolCall;
                             const { errors, deprecated } = catalog.check === undefined ? { errors: [], deprecated: [] } : yield* catalog.check(program.text);
-                            const describe = ({ line, text }: (typeof errors)[number]) => `${line.pipe(Option.flatMap(program.line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${text}`;
+                            const describe = ({ line, text }: (typeof errors)[number]) => `${line.pipe(Option.flatMap(program.line), Option.match({ onNone: () => '', onSome: (bodyLine) => `line ${bodyLine}: ` }))}${text}`;
                             const refuse = Effect.gen(function* () {
                                 const { classes, enumerations } = catalog.index;
                                 const typeNames = Array.intersection(Array.dedupe(Array.getSomes(Array.map(errors, ({ typeName }) => typeName))), [...classes, ...enumerations]);
@@ -67,21 +67,21 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
     static readonly typeCheckedHosts: readonly string[] = ['photoshop', 'premierepro', 'indesign'];
     static readonly resources = Declarations.useSync(({ index, declaration }) => {
         const completeHost = () => Effect.succeed([...Host.literals]);
-        const listed = Server.resource`object-model/${McpSchema.param('host', Host)}`({
+        const indexResource = Server.resource`object-model/${McpSchema.param('host', Host)}`({
             name: 'object-model',
             description: 'Class and enumeration names of one host. illustrator states its ExtendScript model, mediaencoder internal classes too',
             schema: Declaration,
             completion: { host: completeHost },
             content: (_, host) => index(host),
         });
-        const described = Server.resource`object-model/${McpSchema.param('host', Host)}/${McpSchema.param('name', Schema.String)}`({
+        const declarationResource = Server.resource`object-model/${McpSchema.param('host', Host)}/${McpSchema.param('name', Schema.String)}`({
             name: 'object-model-declaration',
             description: 'Class with fields and methods, or enumeration with members, name in any case',
             schema: Declaration,
             completion: { host: completeHost, name: (_, { host }) => Option.fromUndefinedOr(host).pipe(Option.map(index), Effect.transposeOption, Effect.map(Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] }))) },
             content: (_, host, name) => declaration(host, name),
         });
-        return Layer.merge(listed, described);
+        return Layer.merge(indexResource, declarationResource);
     }).pipe(Layer.unwrap);
 }
 

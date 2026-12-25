@@ -22,19 +22,19 @@ const Applications = {
         };
     }),
     route: Effect.gen(function* () {
-        const [{ held }, { byBundle }] = yield* Effect.all([Target, ApplicationCatalog]);
+        const [{ currentOption }, { byBundle }] = yield* Effect.all([Target, ApplicationCatalog]);
         return Effect.fnUntraced(function* <Offer extends { readonly peer: { readonly application: UxpPeer['application'] } }>(offers: Array.NonEmptyReadonlyArray<Offer>) {
-            const [target, known] = yield* Effect.all([held, byBundle]);
+            const [target, catalog] = yield* Effect.all([currentOption, byBundle]);
             return yield* Effect.fromOption(
                 Option.flatMap(target, ({ application }) => Array.findFirst(offers, ({ peer }) => UxpPeer.runsIn(application)(peer))),
                 () => {
-                    const names = Array.dedupe(offers.map(({ peer: { application } }) => (Predicate.isString(application) ? application : Option.match(Record.get(known, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
+                    const names = Array.dedupe(offers.map(({ peer: { application } }) => (Predicate.isString(application) ? application : Option.match(Record.get(catalog, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
                     return McpSchema.InvalidParams.make({ message: `target runs no plugin serving this call, served in ${disjunction.format(names)}` });
                 },
             );
         });
     }),
-    Registry: GlobalFlag.Setting('registry')({ flag: Flag.File('registry').pipe(Flag.withFallbackConfig(Config.String('registry')), Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), Flag.withDescription('Adobe registry database of installed applications')) }),
+    Registry: GlobalFlag.Setting('registry')({ flag: Flag.File('registry').pipe(Flag.withFallbackConfig(Config.String('registry')), Flag.withDescription('Adobe registry database of installed applications, that of Creative Cloud when absent'), Flag.optional) }),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

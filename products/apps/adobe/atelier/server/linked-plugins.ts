@@ -25,16 +25,16 @@ const makeLinkedPlugins = Effect.fnUntraced(function* <Plugin extends Pick<Peer<
             UxpPeer.runsIn(application)(plugin.identity) && plugin.serves(group);
     const isInstalled = Effect.fnUntraced(function* ({ product, version }: Target['application']) {
         const app = Array.findFirst(Struct.keys(UxpManifest.hosts), (key) => UxpManifest.hosts[key].product === product);
-        const listed = yield* Effect.updateContext(app.pipe(Option.map(UxpPackage.listInstalled), Effect.transposeOption), (current: Context.Context<never>) => Context.merge(platform, current));
-        return Option.getOrElse(listed, Array.empty)
+        const registry = yield* Effect.updateContext(app.pipe(Option.map(UxpPackage.listInstalled), Effect.transposeOption), (current: Context.Context<never>) => Context.merge(platform, current));
+        return Option.getOrElse(registry, Array.empty)
             .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
             .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(version, Order.isGreaterThanOrEqualTo(AdobeInstallation.VersionOrder)(hostMinVersion)));
     });
     const awaitLinked = Effect.fnUntraced(function* <Sub extends Rpc.Any>({ application, watched }: Target, group: RpcGroup.RpcGroup<Sub>) {
         const { returnEarly } = yield* ToolCall;
-        const absent = ObjectModelError.unavailable(`linked plugin of ${application.name}`);
+        const unlinked = ObjectModelError.unavailable(`linked plugin of ${application.name}`);
         yield* returnEarly(Stream.succeed({ application: application.name, route: 'Unlinked' }));
-        return yield* links.changes.pipe(Stream.flattenIterable, Stream.filter(servesIn(application, group)), Stream.runHead, Effect.flatMap(Effect.fromOption(absent)), Effect.raceFirst(Effect.andThen(server.awaitExit(watched.instance), absent())));
+        return yield* links.changes.pipe(Stream.flattenIterable, Stream.filter(servesIn(application, group)), Stream.runHead, Effect.flatMap(Effect.fromOption(unlinked)), Effect.raceFirst(Effect.andThen(server.awaitExit(watched.instance), unlinked())));
     });
     const require = Effect.fnUntraced(function* <Sub extends Rpc.Any>(target: Target, group: RpcGroup.RpcGroup<Sub>) {
         const { application } = target;
