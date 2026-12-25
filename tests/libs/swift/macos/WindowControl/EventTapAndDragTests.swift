@@ -24,6 +24,8 @@ private final class TapDouble: Sendable {
         let handler: @Sendable (CGEventType, CGEvent) -> Bool
         var isEnabled = true
         var isStopped = false
+
+        func receives(_ kind: CGEventType) -> Bool { [.tapDisabledByTimeout, .tapDisabledByUserInput].contains(kind) || mask & 1 << kind.rawValue != 0 }
     }
 
     let taps = Mutex<[Installed]>([])
@@ -83,7 +85,8 @@ private final class TapDouble: Sendable {
     @discardableResult func deliver(_ event: CGEvent, as kind: CGEventType? = nil, after pause: Duration = .milliseconds(1), to options: CGEventTapOptions = .defaultTap) -> Bool {
         clock.advance(by: pause)
         event.timestamp = CGEventTimestamp(now / .nanoseconds(1))
-        return installed(options)?.handler(kind ?? event.type, event) == true
+        let kind = kind ?? event.type
+        return installed(options).map { tap in tap.receives(kind) && tap.handler(kind, event) } == true
     }
 }
 
@@ -218,13 +221,14 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         expectNoDifference(double.taps.withLock { taps in taps.map(\.isStopped) }, [true, true, false, false])
     }
 
-    @Test func turnsATapOnAgainThatWentOffUnannounced() throws {
+    @Test(arguments: [CGEventTapOptions.defaultTap, .listenOnly]) func turnsATapOnAgainThatWentOffUnannounced(options: CGEventTapOptions) throws {
         let double = TapDouble()
         let router = double.makeRouter(policy)
         try router.start()
+        router.followPointer(true)
         double.taps.withLock { taps in taps.indices.forEach { index in taps[index].isEnabled = false } }
         router.refresh()
-        #expect(double.installed(.defaultTap)?.isEnabled == true)
+        #expect(double.installed(options)?.isEnabled == true)
     }
 
     @Test(arguments: TapCondition.allCases) func hasNoTapWhileAConditionIsUnmet(condition: TapCondition) throws {
@@ -252,46 +256,60 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         #expect(double.installed(.defaultTap)?.isEnabled == false)
     }
 
-    @Test func watchesThePointerThroughAPassiveTapAndOnlyWhileItIsFollowed() async throws {
+    @Test(arguments: [(true, [.listenOnly]), (false, [])] as [(Bool, [CGEventTapOptions])]) func noTapThatCanHoldInputUpSeesThePointerMove(isTracked: Bool, taps: [CGEventTapOptions]) throws {
+        let double = TapDouble()
+        let router = double.makeRouter(EventTapPolicy(trackPointerMovement: isTracked, drag: nil))
+        try router.start()
+        expectNoDifference(double.taps.withLock { installed in installed.filter { tap in tap.receives(.mouseMoved) }.map(\.options) }, taps)
+    }
+
+    @Test func thePointerIsWatchedOnlyWhileItIsFollowed() throws {
+        let double = TapDouble()
+        let router = double.makeRouter(policy)
+        var next = policy
+        next.triggerModifier = nil
+        let steps: [() throws -> Void] = [{ try router.start() }, { router.followPointer(true) }, { [next] in try router.start(policy: next) }, { router.followPointer(false) }]
+        let watched = try steps.map { step in
+            try step()
+            return double.installed(.listenOnly)?.isEnabled
+        }
+        expectNoDifference(watched, [false, true, true, false])
+    }
+
+    @Test func aNoticeOfTheSystemIsNoMoveOfThePointer() async throws {
         let double = TapDouble()
         let router = double.makeRouter(policy)
         try router.start()
-        let moved: CGEventMask = 1 << CGEventType.mouseMoved.rawValue
-        expectNoDifference(double.installed(.defaultTap).map { tap in tap.mask & moved }, 0)
-        expectNoDifference(double.installed(.listenOnly)?.mask, moved)
-        #expect(double.installed(.listenOnly)?.isEnabled == false)
         router.followPointer(true)
-        #expect(double.installed(.listenOnly)?.isEnabled == true)
-        let moves = router.pointerMoves.stream(bufferingPolicy: .bufferingNewest(1))
-        try [1.0, 2, 3].forEach { x in try double.deliver(mouse(.mouseMoved, at: CGPoint(x: x, y: 0)), to: .listenOnly) }
+        let moves = router.pointerMoves.stream()
+        try double.deliver(mouse(.mouseMoved, at: CGPoint(x: 3, y: 7)), to: .listenOnly)
         try double.deliver(notice(), as: .tapDisabledByUserInput, to: .listenOnly)
-        let latest = await moves.first { _ in true }
-        expectNoDifference(latest?[case: \.pointerMoved]?.location, CGPoint(x: 3, y: 0))
-        router.followPointer(false)
-        #expect(double.installed(.listenOnly)?.isEnabled == false)
+        router.pointerMoves.finish()
+        let locations = await Array(moves).map { move in move[case: \.pointerMoved]?.location }
+        expectNoDifference(locations, [CGPoint(x: 3, y: 7)])
     }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct EventTapRoutingTests {
-    private func sample(_ kind: CGEventType, button: CGMouseButton, at point: CGPoint = .zero) throws -> TapEventSample {
-        try TapEventSample(kind, mouse(kind, at: point, button: button), policy: EventTapPolicy(triggerButton: MouseButton(button)), deliveredAt: .zero)
-    }
-
-    @Test func configuredRightButtonTracksDragsAndReplaysClicks() throws {
-        let policy = EventTapPolicy(triggerModifier: nil, triggerButton: .right, drag: nil)
-        let mask = policy.eventMask(keeping: [])
-        let includesRightButton = [CGEventType.rightMouseDown, .rightMouseDragged, .rightMouseUp].allSatisfy { mask & (1 << $0.rawValue) != 0 }
-        #expect(includesRightButton)
-        var state = TapRouterState(policy: policy)
-        let down = try sample(.rightMouseDown, button: .right)
-        let up = try sample(.rightMouseUp, button: .right)
-        expectNoDifference(state.step(down).routing, .swallow)
-        let clicks = try state.step(up).replay.map { packet in try #require(CGEvent(withDataAllocator: nil, data: packet as CFData)) }
-        expectNoDifference(clicks.map(\.type), [.rightMouseDown, .rightMouseUp])
-        let drag = try sample(.rightMouseDragged, button: .right, at: CGPoint(x: 20, y: 0))
-        let moved = [state.step(down), state.step(drag), state.step(up)]
-        expectNoDifference(moved.flatMap(\.events).compactMap { $0[case: \.mouseTrigger]?.phase }, [.began, .changed, .ended])
-        #expect(moved.flatMap(\.replay).isEmpty)
+    @Test(
+        arguments: [
+            (.center, [.otherMouseDown, .otherMouseDragged, .otherMouseUp], 9, [.began, .cancelled], [.otherMouseDown, .otherMouseUp]),
+            (.center, [.otherMouseDown, .otherMouseDragged, .otherMouseUp], 11, [.began, .changed, .ended], []),
+            (.right, [.rightMouseDown, .rightMouseDragged, .rightMouseUp], 11, [.began, .changed, .ended], [])
+        ] as [(CGMouseButton, [CGEventType], Double, [GesturePhase], [CGEventType])]) func theAppGetsAClickOfTheTriggerButtonAndNoDrag(
+            button: CGMouseButton, kinds: [CGEventType], distance: Double, phases: [GesturePhase], kept: [CGEventType]
+        ) async throws
+    {
+        let double = TapDouble()
+        let events = Broadcast<InputEvent>()
+        let router = double.makeRouter(EventTapPolicy(triggerModifier: nil, triggerButton: MouseButton(button), dragThreshold: 10, drag: nil), broadcast: events)
+        try router.start()
+        let stream = events.stream()
+        let passed = try zip(kinds, [0, distance, distance]).filter { kind, x in try !double.deliver(mouse(kind, at: CGPoint(x: x, y: 0), button: button)) }
+        events.finish()
+        expectNoDifference(passed.map(\.0) + double.replays.withLock { replays in replays }, kept)
+        let triggered = await Array(stream).map { event in event[case: \.mouseTrigger]?.phase }
+        expectNoDifference(triggered, phases)
     }
 
     @Test func holdsKeysWhileTheModifierIsDownAndEndsWithSecureInput() async throws {
