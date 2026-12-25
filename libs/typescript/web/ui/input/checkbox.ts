@@ -14,7 +14,8 @@ interface Options<Msg, R> extends Omit<InputField<boolean, Msg, R>, 'value' | 'o
 
 const Indeterminate = Mount.makeStream('InputCheckboxIndeterminate', { args: { indeterminate: Schema.Boolean } }, (node: HTMLInputElement, _args, changes) =>
     changes.pipe(
-        Stream.tap(({ indeterminate }) => Effect.sync(() => Object.assign(node, { indeterminate }))),
+        Stream.switchMap(({ indeterminate }) => Stream.make(indeterminate).pipe(Stream.concat(Stream.map(Stream.fromEventListener(node, 'change'), () => indeterminate)))),
+        Stream.tap((indeterminate) => Effect.sync(() => Object.assign(node, { indeterminate }))),
         Stream.drain,
     ),
 );

@@ -22,6 +22,7 @@ const PrintSettings = Html.component({ name: 'PrintSettings', props: Schema.Stru
                 InputCheckbox(h, { key: 'All layers', label: 'All layers', description: 'Hidden ones too', value: layers, onUpdate: (on) => Message.Set({ name: 'layers', on }) }),
                 InputCheckbox(h, { key: 'Show grid', label: 'Show grid', presentation: 'switch', busy: h.props.busy, value: grid, onUpdate: (on) => Message.Set({ name: 'grid', on }) }),
                 InputCheckbox(h, { key: 'Watermark', label: 'Watermark', value: true, disabled: 'Set by the organization' }),
+                InputCheckbox(h, { key: 'Guides', label: 'Guides', value: 'mixed' }),
                 h.button.children('Print'),
                 h.output.attr('aria-label', 'Values').children(`${layers} ${grid} ${sent}`),
             ),

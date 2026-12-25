@@ -140,6 +140,8 @@
 
             &:is([data-selected]:not([data-in-range]), [data-range-start], [data-range-end]) { --part-background-pressed: var(--color-accent-fill); --part-background-hover: var(--color-accent-fill-hover); color: var(--color-accent-on-fill); background: var(--color-accent-fill); > small { color: inherit; } }
 
+            @media (forced-colors: active) { &[data-in-range]:not([data-selected], :focus-visible) { outline: var(--border-width) solid Highlight; } }
+
             &[data-unavailable]:not([data-checkout]) { color: var(--color-disabled); text-decoration: line-through; }
         }
     }
