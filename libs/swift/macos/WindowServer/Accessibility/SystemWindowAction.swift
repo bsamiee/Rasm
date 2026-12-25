@@ -57,10 +57,39 @@ public enum SystemWindowAction: CaseIterable, Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
-    public func perform(_ action: SystemWindowAction, on window: WindowRecord) async throws(WindowServerError) {
+    public func perform(
+        _ action: SystemWindowAction, on window: WindowRecord, verifying verification: FocusVerification = FocusVerification(timeout: .seconds(3), interval: .milliseconds(100)),
+        clock: some Clock<Duration> = ContinuousClock()
+    ) async throws(WindowServerError) {
         let target = try currentWindow(matching: window)
+        switch action == .close ? await closeButton(of: target) : nil {
+        case (isEnabled: false, isFullScreen: true)?:
+            try await send(.exitFullScreen, to: target)
+            try await verification.confirm(clock: clock) { [self] _ in await closeButton(of: target)?.isEnabled == true }
+        case .some, nil: ()
+        }
+        try await send(action, to: target)
+    }
+
+    private func send(_ action: SystemWindowAction, to target: WindowRecord) async throws(WindowServerError) {
         try await windowAccess.perform(pid: target.ownerPID, priority: .medium) { [windowAccess] () throws(WindowServerError) in
             try windowAccess.performSystemMenuAction(action, target.id, target.ownerPID)
+        }
+    }
+
+    private func closeButton(of target: WindowRecord) async -> (isEnabled: Bool, isFullScreen: Bool)? {
+        let read = await Result { () async throws(WindowServerError) -> (isEnabled: Bool, isFullScreen: Bool)? in
+            let worker = try accessibility.worker(for: target.ownerPID)
+            return try await worker.perform(priority: .medium) { () throws(WindowServerError) -> (isEnabled: Bool, isFullScreen: Bool)? in
+                let window = try worker.application.windows().first { window in worker.timed(window).drawingWindowID == target.id }
+                let button = try window?.elements(.closeButton).first.map(worker.timed)
+                let (enabled, fullScreen) = (try button?.value(.enabled), try window?.value(.fullScreen))
+                return button.map { _ in (enabled != .bool(value: false), fullScreen == .bool(value: true)) }
+            }
+        }
+        return switch read {
+        case .success(let button): button
+        case .failure: nil
         }
     }
 }

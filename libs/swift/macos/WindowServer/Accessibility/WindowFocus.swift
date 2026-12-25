@@ -16,9 +16,7 @@ public struct FocusVerification: Hashable, Sendable {
 
     public init(timeout: Duration = .milliseconds(250), interval: Duration = .milliseconds(16)) { (self.timeout, self.interval) = (max(.zero, timeout), max(.milliseconds(1), interval)) }
 
-    fileprivate func confirm(
-        clock: some Clock<Duration>, _ confirmed: @escaping @Sendable (_ remaining: (@Sendable () -> Duration)?) async throws(WindowServerError) -> Bool
-    ) async throws(WindowServerError) {
+    func confirm(clock: some Clock<Duration>, _ confirmed: @escaping @Sendable (_ remaining: (@Sendable () -> Duration)?) async throws(WindowServerError) -> Bool) async throws(WindowServerError) {
         let settled: Bool
         switch timeout {
         case .zero: settled = try await confirmed(nil)
