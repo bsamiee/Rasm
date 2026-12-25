@@ -381,7 +381,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case reporting
     }
 
-    @CasePathable enum ReadBack {
+    @CasePathable enum ReadBack: Sendable {
         case posting
         case change
         case pixels
@@ -404,7 +404,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let beforeValue: AttributeValue.Scalar?
     }
 
-    @CasePathable enum ExecutionPlan {
+    @CasePathable enum ExecutionPlan: Sendable {
         case proven(StepOutcome.Proof)
         case answered(ReadBack)
         case pressing(element: AXUIElement, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation)
@@ -412,7 +412,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case opening(action: NSAccessibility.Action)
     }
 
-    struct Planned {
+    struct Planned: Sendable {
         var window: CGWindowID?
         let plan: ExecutionPlan
         var tried: [StepOutcome.Attempt] = []
