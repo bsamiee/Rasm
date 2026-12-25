@@ -32,6 +32,14 @@ it.each([
     assert.strictEqual(CollectionHero.computeLayout(geometry, { count: 20, activeIndex, availableSize: 800, startIndex }).startIndex, expected);
 });
 
+it('leaves the strip where it stands while a visible item turns active, without a margin', () => {
+    const start = (margin: number, activeIndex: number) => CollectionHero.computeLayout({ ...geometry, margin }, { count: 20, activeIndex, availableSize: 800, startIndex: 5 }).startIndex;
+    const { capacity } = CollectionHero.computeLayout(geometry, { count: 20, activeIndex: 5, availableSize: 800 });
+
+    assert.deepStrictEqual([start(0, 5), start(0, 4 + capacity)], [5, 5]);
+    assert.deepStrictEqual([start(1, 5), start(1, 4 + capacity)], [4, 6]);
+});
+
 it('keeps the active item at the center when aligned to it', () => {
     const { items } = CollectionHero.computeLayout({ ...geometry, align: 'center' }, { count: 20, activeIndex: 0, availableSize: 1000 });
 

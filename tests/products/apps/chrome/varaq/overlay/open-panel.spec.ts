@@ -43,6 +43,7 @@ it('switches to a pressed tab over a page that has a modal dialog open', async (
     await switcher.open({ body: '<dialog>Terms</dialog>' });
     await page.evaluate(() => document.querySelector('dialog')?.showModal());
     const panel = await switcher.pressShortcut();
+    await switcher.waitForReveal();
 
     await panel.locator('.card', { hasText: 'Alpha' }).click();
 

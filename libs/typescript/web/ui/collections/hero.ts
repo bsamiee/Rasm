@@ -20,6 +20,7 @@ const Geometry = Schema.Struct({
     neighborScale: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1, exclusiveMinimum: true })),
     gap: Schema.Union([Length, Schema.Struct({ hero: Length, neighbors: Length, pair: Schema.optional(Length) })]),
     align: Schema.optional(Schema.Literals(['nearest', 'center'])),
+    margin: Schema.optional(Schema.Natural),
     axis: Schema.optional(Schema.Literals(['inline', 'block'])),
 });
 
@@ -36,13 +37,13 @@ const texts = translate(
 );
 
 const computeLayout = (
-    { width, neighborScale, gap, align = 'nearest' }: typeof Geometry.Type,
+    { width, neighborScale, gap, align = 'nearest', margin = 1 }: typeof Geometry.Type,
     { count, activeIndex, availableSize = null, startIndex: previousStart = 0, isPair }: { readonly count: number; readonly activeIndex: number; readonly availableSize?: number | null | undefined; readonly startIndex?: number | undefined; readonly isPair?: ((previous: number, next: number) => boolean) | undefined },
 ) => {
     const gaps = Predicate.isNumber(gap) ? { hero: gap, neighbors: gap } : gap;
     const capacity = availableSize === null ? initialCapacity : Number.max(1, Math.floor((availableSize - width - 2 * gaps.hero + 2 * gaps.neighbors) / (width * neighborScale + gaps.neighbors)) + 1);
-    const margin = capacity > 2 ? 1 : 0;
-    const nearestStart = Number.clamp(previousStart, { minimum: activeIndex - capacity + 1 + margin, maximum: activeIndex - margin });
+    const inSight = Number.min(margin, Math.floor((capacity - 1) / 2));
+    const nearestStart = Number.clamp(previousStart, { minimum: activeIndex - capacity + 1 + inSight, maximum: activeIndex - inSight });
     const startIndex = Number.clamp(align === 'center' ? activeIndex - Math.floor(capacity / 2) : nearestStart, { minimum: 0, maximum: Number.max(0, count - capacity) });
     const visibleCount = Number.min(capacity, count - startIndex);
     const [size, boxes] = Array.mapAccum(

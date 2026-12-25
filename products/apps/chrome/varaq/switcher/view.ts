@@ -7,7 +7,7 @@ import { SwitcherSession } from '@rasm/web-interaction/keyboard/switcher-session
 import { Hover } from '@rasm/web-interaction/pointer/hover';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
-import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
+import { CollectionHero } from '@rasm/web-ui/collections/hero';
 import { formatForAria, formatForDisplay } from '@tanstack/hotkeys';
 import { Array, Context, Deferred, Effect, Function, Layer, Number, Option, Predicate, Queue, Record, Ref, Schema, Sink, Stream, Struct } from 'effect';
 import { Command, Component, Mount, Subscription, UiSchema } from 'effect/ui';
@@ -20,7 +20,8 @@ import { SwitcherEntry } from '#/switcher/entry';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const STRIP = { heroWidth: 224, neighborScale: 0.825, heroGap: 14, outerGap: 10, coupledGap: 4, padding: 32, bounds: { minimum: 1, maximum: 5 } } as const;
+const STRIP = { width: 224, neighborScale: 0.825, gap: { hero: 14, neighbors: 10, pair: 4 }, margin: 0 } as const;
+const STRIP_PADDING = 24;
 const DECORATIVE_ALT = Alt.cases.Decorative.make({});
 const INPUT_BASE = { type: 'text', autocomplete: 'off', spellcheck: 'false' } as const;
 const HIDDEN = { 'aria-hidden': 'true' } as const;
@@ -54,7 +55,8 @@ const Model = Schema.Struct({
     list: SwitcherEntry.List,
     session: SwitcherSession.State,
     query: Schema.String,
-    strip: FocusStrip.State,
+    activeKey: Schema.optional(Schema.String),
+    startIndex: Schema.Int,
     stripWidth: Schema.Finite,
     actions: Schema.Option(Schema.String),
     previews: Schema.Record(Schema.String, Schema.NullOr(Schema.instanceOf(Blob))),
@@ -68,7 +70,8 @@ const Msg = UiSchema.TaggedEnum({
     Painted: {},
     Measured: { width: Schema.Finite },
     Stepped: { delta: Schema.Int, invoked: Schema.Boolean },
-    StripAction: { action: FocusStrip.Action },
+    Paged: { direction: Schema.Literals([-1, 1]) },
+    Pointed: { key: Schema.String },
     Released: {},
     Queried: { query: Schema.String },
     Typed: { text: Schema.String },
@@ -162,14 +165,16 @@ const pictured = (urls: readonly string[]) => Subscription.make('pictured', urls
 
 // --- [STRIP]
 
-const slotsFor = (mode: (typeof Opening)['Type']['mode'], availableWidth: number, count: number): number => (mode === 'popup' ? Number.max(1, count) : FocusStrip.slotsFor({ ...STRIP, availableWidth, gap: STRIP.outerGap }));
-
-const moveStrip = (mode: (typeof Opening)['Type']['mode'], { list, query, strip, stripWidth }: typeof Model.Type, action: typeof FocusStrip.Action.Type, wrap = true) => {
-    const ids = SwitcherEntry.search(list, query).map(({ item }) => item.key);
-    return FocusStrip.reduce(strip, action, { ids, slots: slotsFor(mode, stripWidth, ids.length), mode: 'spatial-anchor', wrap });
+const layoutOf = ({ activeKey, startIndex, stripWidth }: Pick<typeof Model.Type, 'activeKey' | 'startIndex' | 'stripWidth'>, results: ReturnType<typeof SwitcherEntry.search>) => {
+    const splitAt = (index: number) => results[index]?.item.tab?.splitViewId;
+    const activeIndex = Number.max(
+        0,
+        results.findIndex(({ item }) => item.key === activeKey),
+    );
+    return { activeIndex, ...CollectionHero.computeLayout(STRIP, { count: results.length, activeIndex, availableSize: stripWidth - STRIP_PADDING, startIndex, isPair: (previous, next) => splitAt(previous) !== undefined && splitAt(previous) === splitAt(next) }) };
 };
 
-const reveal = (mode: (typeof Opening)['Type']['mode'], { activeId }: typeof FocusStrip.State.Type) => (mode === 'popup' ? Option.toArray(activeId) : []).map((key) => HtmlCommand.ScrollIntoView.make({ ref: Card.at(key), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop));
+const reveal = (mode: (typeof Opening)['Type']['mode'], key: string | undefined) => (mode === 'popup' ? Array.fromNullishOr(key) : []).map((shown) => HtmlCommand.ScrollIntoView.make({ ref: Card.at(shown), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop));
 
 // --- [KEYBOARD]
 
@@ -220,7 +225,7 @@ const card = (h: Html.H<typeof Msg.Type>, { item, ranges }: ReturnType<typeof Sw
         .ref(Card.at(key))
         .class('card')
         .attrs({ id: `card-${key}`, role: 'option', 'aria-selected': `${hero}`, 'data-tab': key, 'data-asleep': tab?.asleep === true ? 'true' : undefined })
-        .style(x === undefined ? {} : { inlineSize: `${STRIP.heroWidth}px`, translate: `${x}px 0`, scale: `${scale}` })
+        .style(x === undefined ? {} : { inlineSize: `${STRIP.width}px`, translate: `${x}px 0`, scale: `${scale}` })
         .on('click', Msg.Committed({ key }))
         .children(
             h.div.class('card-preview').children(preview instanceof Blob ? BitmapCanvas(h, { key: `preview-${key}`, props: { source: preview, subject: url, alt: DECORATIVE_ALT } }) : undefined),
@@ -245,13 +250,20 @@ const SwitcherView = Html.component({ name: 'SwitcherView', props: Opening, mode
             hostTabId,
             delta,
         );
-        const model = { ready: false, focused: false, copyRefused: false, list, session: held ? Holding.make({}) : Latched.make({ query: '', held: false }), query: '', strip: FocusStrip.empty, stripWidth: width, actions: Option.none(), previews: {} };
-        const strip = moveStrip(mode, model, FocusStrip.Action.Synced({ activeId: Option.getOrUndefined(Option.map(selected, ({ id }) => SwitcherEntry.keyOf(id))) }));
-        return $.set({ ...model, strip }).run(reportPaint, ...(held ? [] : [focusQuery]), ...reveal(mode, strip));
+        const activeKey = selected.pipe(
+            Option.map(({ id }) => SwitcherEntry.keyOf(id)),
+            Option.getOrUndefined,
+        );
+        const { activeIndex, capacity } = layoutOf({ activeKey, startIndex: 0, stripWidth: width }, SwitcherEntry.search(list, ''));
+        return $.set({ ready: false, focused: false, copyRefused: false, list, session: held ? Holding.make({}) : Latched.make({ query: '', held: false }), query: '', actions: Option.none(), previews: {}, activeKey, startIndex: activeIndex - Math.floor(capacity / 2), stripWidth: width }).run(
+            reportPaint,
+            ...(held ? [] : [focusQuery]),
+            ...reveal(mode, activeKey),
+        );
     },
     head: ({ props }) => [HtmlHead.style(props.css, { key: 'theme' }), ...(props.incognito ? [HtmlHead.htmlData('data-incognito', '')] : [])],
     subscriptions: ({ model, props }) => {
-        const { list, query, session, strip, previews } = model;
+        const { list, query, session, previews } = model;
         const stepping = isStepping(session);
         const sheet = Option.isSome(model.actions);
         const blank = query === '';
@@ -259,8 +271,9 @@ const SwitcherView = Html.component({ name: 'SwitcherView', props: Opening, mode
         const alongText = props.rtl ? steps('ArrowRight', 'ArrowLeft') : steps('ArrowLeft', 'ArrowRight');
         const keys = HtmlKeyboard.shortcuts([...stripKeys, ...(stepping ? heldKeys : []), ...(stepping || blank ? underAlt(alongText) : [])]);
         const results = SwitcherEntry.search(list, query);
-        const url = results.find(({ item }) => item.key === Option.getOrUndefined(strip.activeId))?.item.url ?? '';
-        const missing = Array.dedupe(results.slice(strip.window.start, strip.window.end).map(({ item }) => item.url)).filter((shown) => shown !== '' && !(shown in previews));
+        const url = results.find(({ item }) => item.key === model.activeKey)?.item.url ?? '';
+        const drawn = props.mode === 'popup' ? results : layoutOf(model, results).items.flatMap(({ index }) => Array.fromNullishOr(results[index]));
+        const missing = Array.dedupe(drawn.map(({ item }) => item.url)).filter((shown) => shown !== '' && !(shown in previews));
         return [
             received,
             listed(props.hostTabId, props.recent),
@@ -296,22 +309,22 @@ const SwitcherView = Html.component({ name: 'SwitcherView', props: Opening, mode
     update: ($, message) => {
         const { model } = $;
         const { mode, hostTabId } = $.props;
-        const results = SwitcherEntry.search(model.list, model.query).map(({ item }) => item);
+        const found = SwitcherEntry.search(model.list, model.query);
+        const results = found.map(({ item }) => item);
+        const { activeIndex, capacity } = layoutOf(model, found);
         const entryOf = (key: string | undefined) => results.find((entry) => entry.key === key);
-        const selected = entryOf(Option.getOrUndefined(model.strip.activeId));
+        const selected = entryOf(model.activeKey);
         const leave = () => $.evolve({ session: SwitcherSession.initial, actions: Option.none() }).run(...leaving);
         const perform = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => Perform.make({ entry, action, ...Record.getSomes({ host: Array.findFirst(model.list.open, ({ tab }) => tab?.id === hostTabId) }) });
         const commit = (entry: SwitcherEntry | undefined) => (entry === undefined ? leave() : $.evolve({ session: SwitcherSession.initial }).run(perform(entry, 'open'), ...leaving));
-        const sync = (patch: Partial<typeof Model.Type>, activeId?: string, ...then: readonly (typeof focusQuery)[]) => {
+        const show = (patch: Partial<typeof Model.Type>, wanted = model.activeKey, ...then: readonly (typeof focusQuery)[]) => {
             const next = { ...model, ...patch };
-            const strip = moveStrip(mode, next, FocusStrip.Action.Synced({ activeId }));
-            return $.set({ ...next, strip }).run(...then, ...reveal(mode, strip));
+            const shown = SwitcherEntry.search(next.list, next.query);
+            const activeKey = (shown.find(({ item }) => item.key === wanted) ?? shown[Number.min(activeIndex, shown.length - 1)])?.item.key;
+            return $.set({ ...next, activeKey, startIndex: layoutOf({ ...next, activeKey }, shown).startIndex }).run(...then, ...reveal(mode, activeKey));
         };
-        const search = (query: string, ...then: readonly (typeof focusQuery)[]) => sync({ query, session: SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query })) }, SwitcherEntry.search(model.list, query)[0]?.item.key, ...then);
-        const step = (delta: number, invoked: boolean) => {
-            const strip = moveStrip(mode, model, FocusStrip.Action.Stepped({ delta }));
-            return $.evolve({ strip, copyRefused: false, session: invoked && mode === 'overlay' ? SwitcherSession.transition(model.session, SwitcherSession.Event.Invoked()) : model.session }).run(...reveal(mode, strip));
-        };
+        const search = (query: string, ...then: readonly (typeof focusQuery)[]) => show({ query, session: SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query })) }, SwitcherEntry.search(model.list, query)[0]?.item.key, ...then);
+        const step = (delta: number, invoked: boolean) => show({ copyRefused: false, session: invoked && mode === 'overlay' ? SwitcherSession.transition(model.session, SwitcherSession.Event.Invoked()) : model.session }, results.at((activeIndex + delta) % results.length)?.key);
         const actionItem = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => (action === 'open' ? commit(entry) : $.evolve({ actions: Option.none() }).run(perform(entry, action), focusQuery));
         const run = (action: typeof SwitcherEntry.Action.Type) => (selected === undefined ? $.evolve({ actions: Option.none() }) : actionItem(selected, action));
         const release = () => (isStepping(model.session) ? commit(selected) : $.evolve({ session: SwitcherSession.transition(model.session, SwitcherSession.Event.Released()) }));
@@ -322,21 +335,19 @@ const SwitcherView = Html.component({ name: 'SwitcherView', props: Opening, mode
         };
         return Msg.match(message, {
             Received: ({ message: incoming }) => Message.ToSwitcher.match(incoming, { Init: () => model, Step: ({ delta }) => step(delta, true), Released: release, Previews: ({ sendPreviews }) => $.evolve({ previews: { ...model.previews, ...sendPreviews } }) }),
-            Listed: ({ list }) => sync({ list }),
+            Listed: ({ list }) => show({ list }),
             Replaced: (change) => {
                 const removed = SwitcherEntry.keyOf(change.removed);
                 const added = SwitcherEntry.keyOf(change.added);
                 const open = model.list.open.map((entry) => (entry.key === removed && entry.tab !== undefined ? { ...entry, key: added, tab: { ...entry.tab, id: change.added } } : entry));
-                return sync({ list: { ...model.list, open } }, selected?.key === removed ? added : undefined);
+                return show({ list: { ...model.list, open } }, selected?.key === removed ? added : undefined);
             },
             CopyRefused: () => $.evolve({ copyRefused: true }),
             Painted: () => $.evolve({ ready: true }).run(Send.make({ message: Message.FromSwitcher.cases.Painted.make({}) })),
-            Measured: ({ width }) => sync({ stripWidth: width }),
+            Measured: ({ width }) => show({ stripWidth: width }),
             Stepped: ({ delta, invoked }) => step(delta, invoked),
-            StripAction: ({ action }) => {
-                const strip = moveStrip(mode, model, action, false);
-                return $.evolve({ strip }).run(...reveal(mode, strip));
-            },
+            Paged: ({ direction }) => show({}, results[Number.clamp(activeIndex + direction * capacity, { minimum: 0, maximum: results.length - 1 })]?.key),
+            Pointed: ({ key }) => show({}, key),
             Released: () => (SwitcherSession.isHeld(model.session) ? release() : model),
             Queried: ({ query }) => search(query),
             Typed: ({ text }) => search(`${model.query}${text}`, focusQuery),
@@ -353,36 +364,33 @@ const SwitcherView = Html.component({ name: 'SwitcherView', props: Opening, mode
     },
     view: (h, model) => {
         const { mode, rtl, hostTabId } = h.props;
-        const { list, query, strip, previews, actions } = model;
+        const { list, query, previews, actions } = model;
         const overlay = mode === 'overlay';
         const results = SwitcherEntry.search(list, query);
-        const active = Number.max(
-            0,
-            results.findIndex(({ item }) => item.key === Option.getOrUndefined(strip.activeId)),
-        );
-        const selected = results[active]?.item;
-        const splitAt = (index: number) => results[index]?.item.tab?.splitViewId;
-        const layout = FocusStrip.place(FocusStrip.Layout.make({ ...STRIP, mode: 'spatial-anchor', slots: slotsFor(mode, model.stripWidth, results.length) }), { count: results.length, active, window: strip.window, rtl, coupled: (left, right) => splitAt(left) !== undefined && splitAt(left) === splitAt(right) });
+        const layout = layoutOf(model, results);
+        const selected = results[layout.activeIndex]?.item;
+        const along = (position: number) => (rtl ? -position : position);
 
         const pager = (edge: 'prev' | 'next', count: number) =>
             h.button
                 .class(`overflow-chip ${edge}`)
                 .attrs({ type: 'button', 'aria-label': localized(edge === 'prev' ? 'previous_tabs' : 'next_tabs', `${count}`), 'aria-hidden': count === 0 ? 'true' : undefined, tabindex: count === 0 ? '-1' : '0' })
                 .disabled(count === 0)
-                .on('click', Msg.StripAction({ action: FocusStrip.Action.Paged({ direction: edge === 'prev' ? -1 : 1 }) }))
+                .on('click', Msg.Paged({ direction: edge === 'prev' ? -1 : 1 }))
                 .children(h.span.children((edge === 'prev') === rtl ? `${count} ›` : `‹ ${count}`));
-        const cards = layout.items.flatMap(({ index, x, scale, active: hero }) => Array.fromNullishOr(results[index]).map((result) => h.lazy(card, result, previews[result.item.url], hero, ...(overlay ? ([x, scale] as const) : []))));
-        const bridges = (overlay ? layout.couplings : []).map(({ leftIndex, centerX, width }) =>
+        const drawn = overlay ? layout.items : results.map((_result, index) => ({ index, scale: 1, position: 0 }));
+        const cards = drawn.flatMap(({ index, scale, position }) => Array.fromNullishOr(results[index]).map((result) => h.lazy(card, result, previews[result.item.url], index === layout.activeIndex, ...(overlay ? ([along(position), scale] as const) : []))));
+        const bridges = (overlay ? layout.pairs : []).map(({ index, position, size }) =>
             h.div
-                .key(`bridge-${leftIndex}`)
+                .key(`bridge-${index}`)
                 .class('split-bridge')
                 .attrs(HIDDEN)
-                .style({ inlineSize: `${Number.max(0, width - 16)}px`, translate: `${centerX}px 0` }),
+                .style({ inlineSize: `${Number.max(0, size - 16)}px`, translate: `${along(position)}px 0` }),
         );
         const listbox = h.div
             .class('cards')
             .attrs({ id: 'cards', role: 'listbox', 'aria-orientation': overlay ? 'horizontal' : 'vertical', 'aria-label': localized('cards') })
-            .onMount(Hover({ item: 'data-tab', current: Option.getOrUndefined(strip.activeId) }).pipe(Mount.map(Option.match({ onNone: () => Component.noop, onSome: (id) => Msg.StripAction({ action: FocusStrip.Action.Activated({ id }) }) }))))
+            .onMount(Hover({ item: 'data-tab', current: model.activeKey }).pipe(Mount.map(Option.match({ onNone: () => Component.noop, onSome: (key) => Msg.Pointed({ key }) }))))
             .children(cards.length === 0 ? h.p.class('empty').children(localized('none')) : cards);
 
         // --- [SEARCH_BAR]
@@ -401,7 +409,7 @@ const SwitcherView = Html.component({ name: 'SwitcherView', props: Opening, mode
             tab?.splitViewId === undefined ? undefined : h.span.class('tab-tag').children(icon(h, 'split', localized('split_view'))),
             ...(tab?.group === undefined || tab.group.title === '' ? [] : [groupDot(h, tab.group.color), h.span.class('tab-group').children(tab.group.title), h.span.attrs(HIDDEN).children('·')]),
             ...(host === '' ? [] : [h.span.class('tab-host').children(host), h.span.attrs(HIDDEN).children('·')]),
-            h.span.class('tab-position').children(`${selected === undefined ? 0 : active + 1}/${results.length}`),
+            h.span.class('tab-position').children(`${selected === undefined ? 0 : layout.activeIndex + 1}/${results.length}`),
         ];
         const queryInput = h.input
             .ref(Query)
@@ -463,13 +471,13 @@ const SwitcherView = Html.component({ name: 'SwitcherView', props: Opening, mode
             .attrs({ 'data-mode': mode, 'data-latched': `${SwitcherSession.State.guards.Latched(model.session)}`, 'data-ready': `${model.ready}` })
             .onMount(PanelSize())
             .children(
-                h.div.class('strip').children(overlay ? pager('prev', strip.window.beforeCount) : undefined, listbox, ...bridges, overlay ? pager('next', strip.window.afterCount) : undefined),
+                h.div.class('strip').children(overlay ? pager('prev', layout.previousCount) : undefined, listbox, ...bridges, overlay ? pager('next', layout.nextCount) : undefined),
                 h.search.class('search-bar').children(
                     overlay
                         ? h.div
                               .class('selected-indicator')
                               .attrs(HIDDEN)
-                              .style({ '--indicator-x': `${layout.heroX}px` })
+                              .style({ '--indicator-x': `${along(layout.items.find(({ offset }) => offset === 0)?.position ?? 0)}px` })
                         : undefined,
                     icon(h, 'search'),
                     queryInput,
