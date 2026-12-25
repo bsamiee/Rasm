@@ -147,3 +147,31 @@ it.live(
         yield* reads('Tabs', 'editor: plan, editor 2: detail section');
     }),
 );
+
+it.live(
+    'scrolls a pane of plain text by key, and leaves the keys of the browser alone on a divider',
+    Effect.fnUntraced(function* () {
+        const { keys, heard } = yield* openCase(PanesCases.split);
+        const facts = page.getByRole('region', { name: 'Facts' });
+        const pressed = yield* heard('keydown');
+        yield* Effect.sync(() => page.getByRole('separator', { name: 'Divider between Canvas and Facts' }).element().focus());
+        yield* keys('{Control>}{Home}{/Control}');
+
+        expect(pressed().filter(({ defaultPrevented }) => defaultPrevented)).toStrictEqual([]);
+
+        yield* Effect.sync(() => page.getByRole('region', { name: 'Layers' }).element().focus());
+        yield* keys('{Tab}{Tab}');
+        yield* Effect.promise(() => expect.element(facts).toHaveFocus());
+        yield* keys('{End}');
+        yield* Effect.promise(() => expect.poll(() => facts.element().scrollTop).toBeGreaterThan(0));
+    }),
+);
+
+it.live(
+    'opens a saved layout with the tab in use in sight',
+    Effect.fnUntraced(function* () {
+        yield* openCase(PanesCases.saved);
+        const list = page.getByRole('tablist').element();
+        yield* Effect.promise(() => expect.poll(() => Math.round(page.getByRole('tab', { name: 'sheet 12' }).element().getBoundingClientRect().right - list.getBoundingClientRect().right)).toBeLessThanOrEqual(1));
+    }),
+);

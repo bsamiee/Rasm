@@ -4,7 +4,7 @@ import { LocaleProvider } from '@rasm/web-ui/localization';
 import { SplitView } from '@rasm/web-ui/panes/split-view';
 import { Workbench } from '@rasm/web-ui/panes/workbench';
 import { WorkbenchLayout } from '@rasm/web-ui/panes/workbench-layout';
-import { Record, Schema } from 'effect';
+import { Array, Record, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
@@ -21,8 +21,10 @@ const reads = { locale: { provider: LocaleProvider, optional: true } } as const;
 
 const defaultLayout = ['plan', 'section', 'detail'].reduce((layout, path) => layout.open(path), WorkbenchLayout.fromSizes({ files: 1, editor: 3 }, ['files']));
 
-const Editor = Html.component({ name: 'Editor', props: Schema.Struct({ width: Schema.Finite }), model: Schema.Struct({ history: UndoHistory.of(WorkbenchLayout) }), message: Message, reads }).make({
-    init: () => ({ history: UndoHistory.start(defaultLayout) }),
+const savedLayout = Array.makeBy(12, (index) => `sheet ${index + 1}`).reduce((layout, path) => layout.open(path), WorkbenchLayout.fromSizes({ files: 1, editor: 3 }, ['files']));
+
+const Editor = Html.component({ name: 'Editor', props: Schema.Struct({ width: Schema.Finite, layout: Schema.optional(WorkbenchLayout) }), model: Schema.Struct({ history: UndoHistory.of(WorkbenchLayout) }), message: Message, reads }).make({
+    init: ({ props: { layout = defaultLayout } }) => ({ history: UndoHistory.start(layout) }),
     update: {
         Arranged: ($, { layout, commit }) => $.evolve({ history: commit === undefined ? UndoHistory.replace($.model.history, layout) : UndoHistory.commit($.model.history, layout, commit) }),
         Closing: ($, { id }) => $.evolve({ history: UndoHistory.replace($.model.history, $.model.history.present.closeTab(id)) }),
@@ -66,7 +68,7 @@ const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ width: Sche
                 panes: [
                     { id: 'layers', title: 'Layers', size: 1, minimum: 80, collapsible: true, content: () => h.p('Layers') },
                     { id: 'canvas', title: 'Canvas', size: 3, minimum: 160, content: () => h.p('Canvas') },
-                    { id: 'facts', title: 'Facts', size: 1, minimum: 80, collapsible: true, content: () => h.p('Facts') },
+                    { id: 'facts', title: 'Facts', size: 1, minimum: 80, collapsible: true, content: () => h.p.style({ blockSize: '600px', flex: 'none', margin: '0' }).children('Facts') },
                 ],
             }),
         ),
@@ -74,7 +76,7 @@ const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ width: Sche
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const PanesCases = { ...Case.make(Editor, { workbench: { props: { width: 800 } } } as const), ...Case.make(Sheet, { split: { props: { width: 500 } }, phone: { props: { width: 240 } } } as const) };
+const PanesCases = { ...Case.make(Editor, { workbench: { props: { width: 800 } }, saved: { props: { width: 480, layout: savedLayout } } } as const), ...Case.make(Sheet, { split: { props: { width: 500 } }, phone: { props: { width: 240 } } } as const) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,4 +1,5 @@
 import { translate } from '@rasm/intl/translate';
+import { ScrollReveal } from '@rasm/web-interaction/scroll/reveal';
 import type { UndoHistory } from '@rasm/web-interaction/undo-history';
 import { Array, Equal, Option, Record, Struct } from 'effect';
 import type { Component, View } from 'effect/ui';
@@ -245,7 +246,7 @@ const Workbench = Object.assign(
                 onEmit: { Selected: ({ value }) => report(layout.selectTab(value)) },
                 view: (parts) =>
                     parts.root(h.div).children(
-                        drag.strip(parts.list(h.div.attr('aria-label', messages.tabs)), pane).children(
+                        drag.strip(parts.list(h.div.attr('aria-label', messages.tabs)).onMount(ScrollReveal({ item: '[role="tab"][aria-selected="true"]' })), pane).children(
                             items.map(({ id, kind, title, icon, dirty = false, busy = false }) => {
                                 const isPinned = kind === 'pinned';
                                 return h.div
@@ -288,7 +289,7 @@ const Workbench = Object.assign(
                     onEmit: { Resized: ({ changes, divider, time }) => report(layout.resize(changes), { step: { kind: `resize ${divider}`, time } }), Equalized: ({ divider }) => report(layout.equalize(divider), {}), Activated: ({ pane }) => report(layout.activate(pane)) },
                     view: (frame) =>
                         frame.root(drag.root(h.div.attrs({ role: 'group', 'aria-label': label ?? messages.workbench }))).children(
-                            tree.panes.map((pane) => frame.pane(h.section.key(pane).attr('aria-label', titleOf(pane)), pane).children(pane in groups ? renderTabs(drag, pane) : h.div.attr('part', 'Workbench-body').children(panes[pane]?.content()))),
+                            tree.panes.map((pane) => frame.pane(h.section.key(pane).attr('aria-label', titleOf(pane)), pane).children(pane in groups ? renderTabs(drag, pane) : h.div.attrs({ part: 'Workbench-body', role: 'group', tabindex: '0', 'aria-label': titleOf(pane) }).children(panes[pane]?.content()))),
                             tree.panes.length === 0 ? h.div.attr('part', 'Workbench-empty').children(empty) : null,
                             frame.dividers.map((divider) => {
                                 const titlesOf = (ids: readonly string[]) => Array.map(ids, titleOf).join(', ');
