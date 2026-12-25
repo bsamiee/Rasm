@@ -419,7 +419,7 @@ struct Cellular {
     template <uint Best, typename Level, typename Bound>
     [[gnu::always_inline]] auto ranked(const metal::vec<float, L> around, const metal::vec<int, L> own, const Level level, const Bound bound) const -> Ranking {
         const metal::vec<int, L> middle = metal::vec<int, L>(metal::floor(around));
-        const auto taken = [&](const Ranking held, const metal::vec<int, L> corner, const bool again) __attribute__((always_inline)) {
+        const auto taken = [&](const Ranking held, const metal::vec<int, L> corner, const bool again) __attribute__((noinline)) {
             const int4 along = corner[Tail] + int4(0, 1, 2, 3);
             const auto beside = lanes_of<L, int>([&](const int axis) { return axis == Tail ? 0 : corner[axis]; });
             const auto apart = [&](const metal::vec<int, L> center) { return metal::abs(beside - lanes_of<L, int>([&](const int axis) { return axis == Tail ? 0 : center[axis]; })); };

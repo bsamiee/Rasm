@@ -542,7 +542,7 @@ static inline auto white(const Place<Rank, N, Filtered, Tiled> at, const uint fi
 // --- [SOURCES]
 
 template <metal_noise_basis_code Basis, int Rank>
-static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
+[[gnu::noinline]] static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
     constexpr uint impulses = 8U;
     constexpr uint streams = 16U;
     if constexpr (Basis == metal_noise_basis_code_magic) {
@@ -589,7 +589,7 @@ static inline auto basis_sample(const metal_noise_source_parameters source, cons
 }
 
 template <metal_noise_basis_code Basis, int Rank>
-static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
+[[gnu::noinline]] static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const metal::float2x2 pixel) -> Noise_sample {
     const float2 scale(source.scale_x, source.scale_y);
     const float2 drift(source.drift_x, source.drift_y);
     const float2 xy = (point.xy - drift) / scale;
