@@ -169,7 +169,7 @@ Measurement rules:
 
 Raw samples reach the gate through one path:
 - Provider writes `{ host, benchmarks: { <name>: { digest, metrics } } }` into `test.meta`, and Vitest returns tinybench results with samples
-- `@rasm/nx-vitest:run` reads each `TestCase`, converts tinybench latency from milliseconds to nanoseconds, and merges provider metrics by name
+- `@rasm/nx-vitest:bench` reads each `TestCase`, converts tinybench latency from milliseconds to nanoseconds, and merges provider metrics by name
 - `Suite.regime` names throughput, rate and ratio metrics `context`, which comparisons leave out
 - `Comparison.measure` keeps each round's series per metric, refusing rounds with different coverage, digest or unit
 - Vitest reports go to `outputDir`, and harness reports to `.artifacts/bench/<ecosystem>/<suite>.json`
