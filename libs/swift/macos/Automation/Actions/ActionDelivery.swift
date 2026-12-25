@@ -77,8 +77,9 @@ extension ActionStep {
                     case .success:
                         switch readBack {
                         case let readBack?: return await confirmAccessibility(readBack, seeing: changes)
-                        case nil where element.changed(by: action, expectation: expectation): return StepOutcome(proof: .value)
-                        case nil: return await acceptedOutcome(activation: prepared.activation, amid: changes)
+                        case nil:
+                            return try await session.accessibility.ask(element) { element in element.changed(by: action, expectation: expectation) }
+                                ? StepOutcome(proof: .value) : await acceptedOutcome(activation: prepared.activation, amid: changes)
                         }
                     default:
                         let failure = AutomationError(answer, process: element.process, call: .action)
@@ -135,11 +136,13 @@ extension ActionStep {
             let process = session.instance.process.pid
             let pressing = inputs.contains { input in input.contact.is(\.button) }
             let pointed = pressing ? inputs.first?.path.first : nil
-            let under = try pointed.flatMap { pointed throws(AutomationError) in
-                try ActionStep.window(
-                    holding: pointed, of: process, among: prepared.landing.map { landing in [landing.number] } ?? [], windowRecords: windowRecords, connection: session.connection,
-                    policy: environment.policy)
-            }
+            let under: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? =
+                switch pointed {
+                case nil: nil
+                case let pointed?:
+                    try await ActionStep.window(
+                        holding: pointed, of: process, among: prepared.landing.map { landing in [landing.number] } ?? [], windowRecords: windowRecords, on: session, policy: environment.policy)
+                }
             let pressed: PressSurface? =
                 switch (inputs.contains(where: { input in input.contact.is(\.button) && input.edges.contains(.down) }) ? under : nil, pointed) {
                 case (let under?, let pointed?):

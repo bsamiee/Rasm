@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
@@ -95,16 +96,16 @@ extension Standing {
     }
 
     func repaired(
-        to landed: Self, by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>, on connection: ServerConnection, within settle: Duration,
-        clock: some Clock<Duration>
+        to landed: Self, by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>, on connection: ServerConnection, through accessibility: AccessibilityService,
+        within settle: Duration, clock: some Clock<Duration>
     ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
         let broken = broken(in: landed, by: target, aimed: aimed, granted: granted)
-        return broken.isEmpty ? [] : try await restoring(broken, to: landed, by: target, aimed: aimed, granted: granted, on: connection, within: settle, clock: clock)
+        return broken.isEmpty ? [] : try await restoring(broken, to: landed, by: target, aimed: aimed, granted: granted, on: connection, through: accessibility, within: settle, clock: clock)
     }
 
     private func restoring(
         _ broken: [ActionStep.StepOutcome.Disturbance.Invariant], to landed: Self, by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>,
-        on connection: ServerConnection, within settle: Duration, clock: some Clock<Duration>
+        on connection: ServerConnection, through accessibility: AccessibilityService, within settle: Duration, clock: some Clock<Duration>
     ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
         let raises = broken.contains(.windowOrder) ? raises(in: landed, by: target) : []
         let watched = Set(raises)
@@ -114,22 +115,35 @@ extension Standing {
         let owners: [CGWindowID: pid_t] = Dictionary(stack.map { window in (window.id, window.ownerPID) }) { first, _ in first }
         let holders: Set<pid_t> = Set(raises.compactMap { number in owners[number] })
         let front = raises.isEmpty ? nil : landed.front
-        let read: [(pid: pid_t, windows: [CGWindowID: AXUIElement], focused: CGWindowID?)] = holders.map { pid in
-            let app = AXUIElementCreateApplication(pid)
-            let read = app.attributes(pid == front ? [.windows, .focusedWindow] : [.windows])
-            let byID = Dictionary(read.elements(.windows).compactMap { window in window.drawingWindowID.map { id in (id, window) } }) { first, _ in first }
-            return (pid, byID, read.elements(.focusedWindow).first?.drawingWindowID)
+        let read: [(pid: pid_t, windows: [CGWindowID: AXElementHandle], focused: CGWindowID?)] = await holders.concurrentMap { pid in
+            do throws(AutomationError) {
+                let (windows, focused) = try await accessibility.ask(AXUIElementCreateApplication(pid)) { application -> ([CGWindowID: AXElementHandle], CGWindowID?) in
+                    let read = application.attributes(pid == front ? [.windows, .focusedWindow] : [.windows])
+                    let byID = Dictionary(read.elements(.windows).compactMap { window in window.drawingWindowID.map { id in (id, AXElementHandle(window)) } }) { first, _ in first }
+                    return (byID, read.elements(.focusedWindow).first?.drawingWindowID)
+                }
+                return (pid, windows, focused)
+            } catch { return (pid, [:], nil) }
         }
-        let windows: [pid_t: [CGWindowID: AXUIElement]] = Dictionary(uniqueKeysWithValues: read.map { entry in (entry.pid, entry.windows) })
-        let owner = front.map(AXUIElementCreateApplication)
-        let key = { owner?.attributes([.focusedWindow]).elements(.focusedWindow).first?.drawingWindowID }
+        let windows: [pid_t: [CGWindowID: AXElementHandle]] = Dictionary(uniqueKeysWithValues: read.map { entry in (entry.pid, entry.windows) })
+        let key = { () async -> CGWindowID? in
+            switch front {
+            case nil: return nil
+            case let pid?:
+                do throws(AutomationError) {
+                    return try await accessibility.ask(AXUIElementCreateApplication(pid)) { application in application.attributes([.focusedWindow]).elements(.focusedWindow).first?.drawingWindowID }
+                } catch { return nil }
+            }
+        }
         let held: CGWindowID? =
             switch front.flatMap({ pid in read.first { entry in entry.pid == pid } }) {
             case let entry?: entry.focused
-            case nil: key()
+            case nil: await key()
             }
-        let raised = raises.map { number in owners[number].flatMap { pid in windows[pid]?[number] }?.performAction(.raise) }
-        let rekeyed = raised.contains(.success) && key() != held
+        let raised = await raises.async.compactMap { number in owners[number].flatMap { pid in windows[pid]?[number] } }.reduce(into: false) { raised, window in
+            do throws(AutomationError) { raised = try await accessibility.ask(window.element) { window in window.performAction(.raise) == .success } || raised } catch {}
+        }
+        let rekeyed = raised ? await key() != held : false
         let deadline = clock.now.advanced(by: settle)
         let (signals, signal) = AsyncStream<Bool>.makeStream()
         signal.yield(watched.isEmpty)

@@ -15,44 +15,48 @@ extension ActionStep.Delivery {
     func activateAndPromote(_ activation: InputRoute.WindowActivation, opened: Bool, seeing windowChanged: some AsyncSequence<Void, Never> & Sendable) async throws(AutomationError) -> AutomationError?
     {
         let pid = activation.pid
-        let read: @Sendable () -> (focused: CGWindowID?, main: CGWindowID?, windows: [AXUIElement]) = {
-            let read = AXUIElementCreateApplication(pid).attributes([.focusedWindow, .mainWindow, .windows])
-            return (read.elements(.focusedWindow).first?.drawingWindowID, read.elements(.mainWindow).first?.drawingWindowID, read.elements(.windows))
+        let accessibility = session.accessibility
+        let read: @Sendable () async -> (focused: CGWindowID?, main: CGWindowID?, target: AXElementHandle?) = {
+            do throws(AutomationError) {
+                return try await accessibility.ask(AXUIElementCreateApplication(pid)) { application in
+                    let read = application.attributes([.focusedWindow, .mainWindow, .windows])
+                    let target = read.elements(.windows).first { window in window.drawingWindowID == activation.window }
+                    return (read.elements(.focusedWindow).first?.drawingWindowID, read.elements(.mainWindow).first?.drawingWindowID, target.map(AXElementHandle.init))
+                }
+            } catch { return (nil, nil, nil) }
         }
         let settle = environment.policy.inputTiming.settle
-        let initial = read()
-        let active: (focused: CGWindowID?, main: CGWindowID?, windows: [AXUIElement]) =
-            switch (initial.focused == activation.window, opened && initial.focused == nil) {
-            case (true, _), (false, false): initial
-            case (false, true):
-                await Task.withDeadline(in: settle, clock: environment.clock) { () async -> (focused: CGWindowID?, main: CGWindowID?, windows: [AXUIElement])? in
-                    await windowChanged.compactMap { _ -> (focused: CGWindowID?, main: CGWindowID?, windows: [AXUIElement])? in
-                        let state = read()
-                        return state.focused != nil ? state : nil
-                    }.first { _ in true }
-                }.flatMap(\.self) ?? read()
-            }
+        let initial = await read()
+        let isOpening = opened && initial.focused == nil
+        let appeared: (focused: CGWindowID?, main: CGWindowID?, target: AXElementHandle?)? =
+            isOpening
+            ? await Task.withDeadline(in: settle, clock: environment.clock) { () async -> (focused: CGWindowID?, main: CGWindowID?, target: AXElementHandle?)? in
+                await windowChanged.compactMap { _ async -> (focused: CGWindowID?, main: CGWindowID?, target: AXElementHandle?)? in
+                    let state = await read()
+                    return state.focused != nil ? state : nil
+                }.first { _ in true }
+            }.flatMap(\.self) : nil
+        let active = isOpening && appeared == nil ? await read() : appeared ?? initial
         try AutomationError.checkCancellation()
-        let targetWindow = active.focused == activation.window ? nil : active.windows.first { window in window.drawingWindowID == activation.window }
+        let targetWindow = active.focused == activation.window ? nil : active.target
         let promotedChanges = targetWindow.map { _ in merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged)) }
-        let promoted: AutomationError? = targetWindow.flatMap { window in
-            switch Result(catching: { () throws(AutomationError) in try window.becomeMain() }) {
-            case .success(let answer) where answer != .success && !answer.isAbsent: AutomationError(answer, process: pid, call: .action)
-            case .success: nil
-            case .failure(let failure): failure
+        let promoted: AutomationError? =
+            switch targetWindow {
+            case nil: nil
+            case let window?:
+                switch await Result(catching: { () async throws(AutomationError) in try await accessibility.ask(window.element) { window throws(AutomationError) in try window.becomeMain() } }) {
+                case .success(let answer) where answer != .success && !answer.isAbsent: AutomationError(answer, process: pid, call: .action)
+                case .success: nil
+                case .failure(let failure): failure
+                }
             }
-        }
-        let awaiting =
-            promoted == nil
-            ? promotedChanges.flatMap { changes in
-                let settled = read()
-                return settled.focused != activation.window && settled.main != activation.window ? changes : nil
-            } : nil
+        let settled = promoted == nil && targetWindow != nil ? await read() : active
+        let awaiting = promoted == nil && settled.focused != activation.window && settled.main != activation.window ? promotedChanges : nil
         switch awaiting {
         case let changes?:
             _ = await Task.withDeadline(in: settle, clock: environment.clock) { () async -> Bool in
-                await changes.contains { _ in
-                    let now = read()
+                await changes.contains { _ async in
+                    let now = await read()
                     return now.focused == activation.window || now.main == activation.window
                 }
             }

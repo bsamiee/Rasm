@@ -3,8 +3,10 @@ internal import AppKit
 internal import Applications
 internal import CasePathsCore
 internal import CoreGraphics
+internal import Encoding
 internal import IdentifiedCollections
 internal import Processes
+internal import System
 internal import Tagged
 internal import WindowServer
 
@@ -29,53 +31,72 @@ extension ActionStep {
     }
 
     static func window(
-        holding sample: ActionStep.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: IdentifiedArrayOf<WindowRecord>, connection: ServerConnection, policy: ActionPolicy
-    ) throws(AutomationError) -> (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? {
+        holding sample: ActionStep.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: IdentifiedArrayOf<WindowRecord>, on session: ApplicationSession, policy: ActionPolicy
+    ) async throws(AutomationError) -> (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? {
+        let (accessibility, connection) = (session.accessibility, session.connection)
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
-        let first = try hit(at: sample, in: AXUIElementCreateApplication(process))
-        let start = try first.map { first throws(AutomationError) in
-            let receiver = first.actualProcess ?? first.process
-            return try receiver == process ? first : hit(at: sample, in: receiver.map(AXUIElementCreateApplication)) ?? first
-        }
-        let under = try start.map { start throws(AutomationError) in try descend(from: start, at: sample, depth: policy.hostDepth, seen: [start]) }
-        let drawing = under?.drawingWindow(using: windowRecords)
-        let reported = under?.drawingWindowID
-        let presenting = first?.drawingWindowID
+        let first = try await hit(at: point, in: AXUIElementCreateApplication(process), through: accessibility)
+        let receiver = first.flatMap { first in first.actualProcess ?? first.process }
+        let start = receiver == process ? first : try await hit(at: point, in: receiver.map(AXUIElementCreateApplication), through: accessibility) ?? first
+        let under: AXUIElement? =
+            switch start {
+            case nil: nil
+            case let start?: try await descend(from: start, at: point, depth: policy.hostDepth, seen: [start], through: accessibility)
+            }
+        let (drawing, reported): (CGWindowID?, CGWindowID?) =
+            switch under {
+            case nil: (nil, nil)
+            case let under?: try await accessibility.ask(under) { under in (under.drawingWindow(using: windowRecords), under.drawingWindowID) }
+            }
+        let presenting: CGWindowID? =
+            switch first {
+            case nil: nil
+            case let first?: try await accessibility.ask(first) { first in first.drawingWindowID }
+            }
         let named = numbers.isEmpty || !Set(numbers).isDisjoint(with: [drawing, reported, presenting].compactMap(\.self))
         let reached = (named ? drawing : nil).flatMap { InstanceState.Window.described($0, in: connection) }.flatMap { row in row.onScreen && row.frame.contains(point) ? row : nil }
         let owned = try reached.map { row throws(AutomationError) in try InstanceState.Window.servers(among: [row], for: process).contains(row.owner) } ?? false
-        let shown =
+        let shown: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? =
             (owned ? reached : nil).map { row in (number: row.number, owner: row.owner, element: under, host: presenting, frame: row.frame) }
             ?? InstanceState.Window.listed(in: connection, of: process, where: { row in row.onScreen && (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point) }).first.map {
                 row in (number: row.number, owner: process, element: row.number == drawing || row.number == reported ? under : nil, host: Optional(row.number), frame: row.frame)
             }
-        return switch shown {
-        case let shown?: shown
-        case nil:
-            try InstanceState.Window.listed(in: connection) { bar in bar.statusBar && bar.owner != process && (numbers.isEmpty || numbers.contains(bar.number)) && bar.frame.contains(point) }.first
-                .flatMap { bar throws(AutomationError) in
-                    let element = try hit(at: sample, in: AXUIElementCreateSystemWide())
-                    return (element?.actualProcess ?? element?.process) == process ? (bar.number, bar.owner, nil, nil, bar.frame) : nil
-                }
-        }
+        let bar =
+            shown == nil
+            ? InstanceState.Window.listed(in: connection) { bar in bar.statusBar && bar.owner != process && (numbers.isEmpty || numbers.contains(bar.number)) && bar.frame.contains(point) }.first : nil
+        let served = bar == nil ? nil : try await hit(at: point, in: AXUIElementCreateSystemWide(), through: accessibility, onBehalfOf: process)
+        let isServed = served.flatMap { served in served.actualProcess ?? served.process } == process
+        return shown ?? (isServed ? bar : nil).map { bar in (number: bar.number, owner: bar.owner, element: nil, host: nil, frame: bar.frame) }
     }
 
-    private static func hit(at sample: ActionStep.Sample, in root: AXUIElement?) throws(AutomationError) -> AXUIElement? {
-        try root.flatMap { root throws(AutomationError) -> AXUIElement? in
-            switch Result(catching: { () throws(WindowServerError) in try root.element(at: CGPoint(x: sample.at.x, y: sample.at.y)) }) {
-            case .success(let found): found
-            case .failure(let failure) where failure == .unanswered || failure == .noSuchProcess: nil
-            case .failure(let failure): throw AutomationError(failure)
+    private static func hit(at point: CGPoint, in root: AXUIElement?, through accessibility: AccessibilityService, onBehalfOf process: pid_t? = nil) async throws(AutomationError) -> AXUIElement? {
+        switch root {
+        case nil: return nil
+        case let root?:
+            do throws(AutomationError) {
+                return try await accessibility.ask(root, onBehalfOf: process) { root throws(AutomationError) in try AutomationError.catching { try root.element(at: point) }.map(AXElementHandle.init)
+                }?.element
+            } catch {
+                switch error {
+                case .unanswered, .system(.noSuchProcess): return nil
+                default: throw error
+                }
             }
         }
     }
 
-    private static func descend(from host: AXUIElement, at sample: ActionStep.Sample, depth: Int, seen: Set<AXUIElement>) throws(AutomationError) -> AXUIElement {
-        let point = CGPoint(x: sample.at.x, y: sample.at.y)
-        let served = try (depth > 0 ? host.elements(.children) : []).first { child in child.actualProcess != host.actualProcess && child.frame?.contains(point) == true }
-        let deeper = try served.flatMap { child throws(AutomationError) in try hit(at: sample, in: child.actualProcess.map(AXUIElementCreateApplication)) }
+    private static func descend(from host: AXUIElement, at point: CGPoint, depth: Int, seen: Set<AXUIElement>, through accessibility: AccessibilityService) async throws(AutomationError) -> AXUIElement
+    {
+        let served =
+            depth > 0
+            ? try await accessibility.ask(host) { host throws(AutomationError) in
+                let receiver = host.actualProcess
+                return try host.elements(.children).first { child in child.actualProcess != receiver && child.frame?.contains(point) == true }.map(AXElementHandle.init)
+            } : nil
+        let deeper = try await hit(at: point, in: served.flatMap(\.element.actualProcess).map(AXUIElementCreateApplication), through: accessibility)
         return switch deeper {
-        case let deeper? where deeper.actualProcess != host.actualProcess && !seen.contains(deeper): try descend(from: deeper, at: sample, depth: depth - 1, seen: seen.union([deeper]))
+        case let deeper? where deeper.actualProcess != host.actualProcess && !seen.contains(deeper):
+            try await descend(from: deeper, at: point, depth: depth - 1, seen: seen.union([deeper]), through: accessibility)
         case let deeper?: deeper
         case nil: host
         }
@@ -91,12 +112,14 @@ extension ActionStep {
         case .input(.wheel(let distance, let unit), let path, .none, let hold, let modifiers, let schedule, let edges, let windows):
             let atomic = unit == .pixel && (distance.x == 0 || distance.y == 0) && hold == .zero && modifiers.isEmpty && schedule.count == 1 && edges == Self.everyEdge
             let scrolling = mode == .writing && !atomic ? .reading : mode
+            let reached: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? =
+                switch path.first?[case: \.point] {
+                case nil: nil
+                case let sample?: try await Self.window(holding: sample, of: process, among: windows, windowRecords: windowRecords, on: session, policy: policy)
+                }
             let step: (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, reporting: (area: AXElementHandle, frame: CGRect?)?) = try await session.perform(
                 on: path.first?.binding
             ) { aimed throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, reporting: (area: AXElementHandle, frame: CGRect?)?) in
-                let reached = try path.first?[case: \.point].flatMap { sample throws(AutomationError) in
-                    try Self.window(holding: sample, of: process, among: windows, windowRecords: windowRecords, connection: session.connection, policy: policy)
-                }
                 let under = (reached?.owner == process ? nil : reached?.element) ?? aimed ?? reached?.element
                 let window = under?.drawingWindow(using: windowRecords)
                 return switch windows.isEmpty || windows.contains(where: { number in number == reached?.number || number == reached?.host || number == window }) {

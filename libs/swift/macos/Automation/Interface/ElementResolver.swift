@@ -158,3 +158,18 @@ extension AXUIElement {
         }
     }
 }
+
+extension AccessibilityService {
+    func ask<Value: Sendable>(
+        _ element: AXUIElement, onBehalfOf process: pid_t? = nil, _ body: @escaping @Sendable (AXUIElement) throws(AutomationError) -> Value
+    ) async throws(AutomationError) -> Value {
+        let answerer = process ?? element.process
+        let outcome = try await AutomationError.catching { () async throws(any Error) -> Result<Value, AutomationError> in
+            switch answerer {
+            case nil: throw WindowServerError.notOpen
+            case let pid?: return try await worker(for: pid).access(element) { target in Result { () throws(AutomationError) in try body(target) } }
+            }
+        }
+        return try outcome.get()
+    }
+}

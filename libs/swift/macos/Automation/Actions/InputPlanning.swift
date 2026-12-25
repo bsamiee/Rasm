@@ -44,16 +44,22 @@ extension ActionStep {
 
 extension ActionStep.PressSurface {
     static func inspect(windows numbers: Set<CGWindowID>, under hit: AXUIElement?, at point: CGPoint, in session: ApplicationSession) async throws(AutomationError) -> Self? {
-        let listed = try AXUIElementCreateApplication(session.instance.process.pid).elements(.windows).first { window in window.drawingWindowID.map(numbers.contains) == true }
+        let accessibility = session.accessibility
+        let listed = try await accessibility.ask(AXUIElementCreateApplication(session.instance.process.pid)) { application throws(AutomationError) in
+            try application.elements(.windows).first { window in window.drawingWindowID.map(numbers.contains) == true }.map(AXElementHandle.init)
+        }
         let window: AXUIElement? =
-            switch listed {
-            case let found?: found
-            case nil: try hit.flatMap { hit throws(AutomationError) in try hit.role == .window ? hit : hit.elements(.window).first }
+            switch (listed, hit) {
+            case (let found?, _): found.element
+            case (nil, let hit?): try await accessibility.ask(hit) { hit throws(AutomationError) in try (hit.role == .window ? hit : hit.elements(.window).first).map(AXElementHandle.init) }?.element
+            case (nil, nil): nil
             }
         switch window {
         case nil: return nil
         case let window?:
-            let read = try window.readAttributes([.subrole, .position, .size, .children] + Self.chrome)
+            let (read, resizable) = try await accessibility.ask(window) { window throws(AutomationError) in
+                (try window.readAttributes([.subrole, .position, .size, .children] + Self.chrome), try window.settable(.size))
+            }
             switch read.values.frame {
             case nil: return nil
             case let frame?:
@@ -62,34 +68,39 @@ extension ActionStep.PressSurface {
                 let chrome = Self.chrome.compactMap { attribute in read.elements(attribute).first }
                 let children = read.elements(.children)
                 let inspected = Array(OrderedSet(chrome + children))
-                let reads = await session.accessibility.attributes([.role, .position, .size], of: inspected)
+                let reads = await accessibility.attributes([.role, .position, .size], of: inspected)
                 let shapes: [AXUIElement: (role: NSAccessibility.Role?, frame: CGRect?)] = Dictionary(
                     zip(inspected, reads).compactMap { element, outcome in outcome[case: \.success].map { read in (element, (read.values.role, read.values.frame)) } }
                 ) { first, _ in first }
                 let parts = chrome.compactMap { element in shapes[element]?.frame }
                 let bars = children.compactMap { child in shapes[child]?.role == .toolbar ? shapes[child]?.frame : nil }
                 let responsive: Bool =
-                    try hit.flatMap { hit throws(AutomationError) -> Bool? in
-                        try ActionStep.nearest(along: hit.parentChain) { ancestor throws(AutomationError) -> Bool? in
-                            switch (ancestor == window, (shapes[ancestor]?.role ?? ancestor.role).map(Self.stops.contains) == true) {
-                            case (true, _), (_, true): return false
-                            case (false, false):
-                                let active = (try? ancestor.actions())?.contains { action in !Self.passive.contains(action) } == true
-                                let found: Result<Bool, AutomationError>? =
-                                    active
-                                    ? nil
-                                    : Self.taking.lazy.map { attribute in Result { () throws(AutomationError) in try ancestor.settable(attribute) } }.first { outcome in outcome != .success(false) }
-                                let taking: Bool =
-                                    switch (active, found) {
-                                    case (true, _): true
-                                    case (false, let outcome?): try outcome.get()
-                                    case (false, nil): false
-                                    }
-                                return taking ? true : nil
-                            }
+                    switch hit {
+                    case nil: false
+                    case let hit?:
+                        try await accessibility.ask(hit) { hit throws(AutomationError) in
+                            try ActionStep.nearest(along: hit.parentChain) { ancestor throws(AutomationError) -> Bool? in
+                                switch (ancestor == window, (shapes[ancestor]?.role ?? ancestor.role).map(Self.stops.contains) == true) {
+                                case (true, _), (_, true): return false
+                                case (false, false):
+                                    let active = (try? ancestor.actions())?.contains { action in !Self.passive.contains(action) } == true
+                                    let found: Result<Bool, AutomationError>? =
+                                        active
+                                        ? nil
+                                        : Self.taking.lazy.map { attribute in Result { () throws(AutomationError) in try ancestor.settable(attribute) } }.first { outcome in outcome != .success(false)
+                                        }
+                                    let taking: Bool =
+                                        switch (active, found) {
+                                        case (true, _): true
+                                        case (false, let outcome?): try outcome.get()
+                                        case (false, nil): false
+                                        }
+                                    return taking ? true : nil
+                                }
+                            } ?? false
                         }
-                    } ?? false
-                return try Self(point: point, window: frame, titled: titled, parts: parts, bars: bars, resizable: window.settable(.size), responsive: responsive)
+                    }
+                return Self(point: point, window: frame, titled: titled, parts: parts, bars: bars, resizable: resizable, responsive: responsive)
             }
         }
     }
@@ -109,7 +120,7 @@ extension ActionStep {
         let scoped = rows.filter { row in namedWindows.contains(row.number) }
         let owned = try InstanceState.Window.servers(among: scoped, for: process)
         let visible = Set(rows.map(\.number))
-        let shown = { (number: CGWindowID) -> Bool in visible.contains(number) }
+        let shown = { @Sendable (number: CGWindowID) -> Bool in visible.contains(number) }
         let eligible = Set(scoped.filter { row in owned.contains(row.owner) || (!path.isEmpty && row.statusBar) }.map(\.number))
         let requested = windows.filter(eligible.contains)
         switch (windows.isEmpty, requested.isEmpty) {
@@ -117,51 +128,51 @@ extension ActionStep {
         case (true, _), (_, false): ()
         }
         let front = try ProcessSerial.frontPID
-        let focusApp: AXUIElement? =
+        let focus: (window: CGWindowID, drawing: CGWindowID)? =
             switch contact {
-            case .key, .text, .modifiers: AXUIElementCreateApplication(process)
             case .button, .hover, .wheel: nil
-            }
-        let focus = try focusApp.flatMap { application throws(AutomationError) -> (window: CGWindowID, drawing: CGWindowID)? in
-            let read = try application.readAttributes([.focusedUIElement, .focusedWindow, .mainWindow])
-            let held = read.elements(.focusedUIElement).first
-            let focusedWindow: CGWindowID? = read.elements(.focusedWindow).compactMap(\.drawingWindowID).first(where: shown)
-            let mainWindow: CGWindowID? = read.elements(.mainWindow).compactMap(\.drawingWindowID).first(where: shown)
-            let resting: CGWindowID? = mainWindow ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
-            let heldRaw: CGWindowID? =
-                switch held {
-                case nil: nil
-                case let element?:
-                    switch element.drawingWindowID {
-                    case let number?: number
-                    case nil: try element.elements(.window).first?.drawingWindowID
+            case .key, .text, .modifiers:
+                try await session.accessibility.ask(AXUIElementCreateApplication(process)) { application throws(AutomationError) -> (window: CGWindowID, drawing: CGWindowID)? in
+                    let read = try application.readAttributes([.focusedUIElement, .focusedWindow, .mainWindow])
+                    let held = read.elements(.focusedUIElement).first
+                    let focusedWindow: CGWindowID? = read.elements(.focusedWindow).compactMap(\.drawingWindowID).first(where: shown)
+                    let mainWindow: CGWindowID? = read.elements(.mainWindow).compactMap(\.drawingWindowID).first(where: shown)
+                    let resting: CGWindowID? = mainWindow ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
+                    let heldRaw: CGWindowID? =
+                        switch held {
+                        case nil: nil
+                        case let element?:
+                            switch element.drawingWindowID {
+                            case let number?: number
+                            case nil: try element.elements(.window).first?.drawingWindowID
+                            }
+                        }
+                    let heldHost: CGWindowID? = held?.drawingWindow(using: windowRecords) ?? heldRaw
+                    let heldRecord: WindowRecord? = heldRaw.flatMap { number in windowRecords[id: number] }
+                    let heldInput: CGWindowID? = try held.flatMap { element throws(AutomationError) in try element.inputWindow(using: windowRecords, fallback: heldHost) }
+                    let heldHostedIn = { (candidate: CGWindowID) -> Bool in
+                        let recordMatch: Bool =
+                            heldRecord.map { record in
+                                let responsible = record.ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: record.ownerPID) }) == .success(process)
+                                let hostRecord = windowRecords[id: candidate]
+                                return responsible
+                                    && (record.parentID == candidate
+                                        || hostRecord.map { host in host.bounds == record.bounds || host.bounds.contains(CGPoint(x: record.bounds.midX, y: record.bounds.midY)) } == true)
+                            } == true
+                        return heldRaw == candidate || heldHost == candidate || recordMatch
+                    }
+                    let shownHeldHost: CGWindowID? = heldHost.flatMap { number in shown(number) ? number : nil }
+                    let fallbackTarget: CGWindowID? = requested.first ?? focusedWindow ?? shownHeldHost ?? resting
+                    return switch (fallbackTarget, held, heldInput) {
+                    case (let target?, _?, let drawing?) where heldHostedIn(target): (target, drawing)
+                    case (let target?, _?, nil) where heldHostedIn(target): (target, target)
+                    case (let target?, nil, _): (target, target)
+                    case (let target?, _?, _) where !requested.isEmpty && modifiers.contains(.command) && front != process: (target, target)
+                    case (nil, _, _) where windows.isEmpty: nil
+                    case (_, _, _): throw AutomationError.absent
                     }
                 }
-            let heldHost: CGWindowID? = held?.drawingWindow(using: windowRecords) ?? heldRaw
-            let heldRecord: WindowRecord? = heldRaw.flatMap { number in windowRecords[id: number] }
-            let heldInput: CGWindowID? = try held.flatMap { element throws(AutomationError) in try element.inputWindow(using: windowRecords, fallback: heldHost) }
-            let heldHostedIn = { (candidate: CGWindowID) -> Bool in
-                let recordMatch: Bool =
-                    heldRecord.map { record in
-                        let responsible = record.ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: record.ownerPID) }) == .success(process)
-                        let hostRecord = windowRecords[id: candidate]
-                        return responsible
-                            && (record.parentID == candidate
-                                || hostRecord.map { host in host.bounds == record.bounds || host.bounds.contains(CGPoint(x: record.bounds.midX, y: record.bounds.midY)) } == true)
-                    } == true
-                return heldRaw == candidate || heldHost == candidate || recordMatch
             }
-            let shownHeldHost: CGWindowID? = heldHost.flatMap { number in shown(number) ? number : nil }
-            let fallbackTarget: CGWindowID? = requested.first ?? focusedWindow ?? shownHeldHost ?? resting
-            return switch (fallbackTarget, held, heldInput) {
-            case (let target?, _?, let drawing?) where heldHostedIn(target): (target, drawing)
-            case (let target?, _?, nil) where heldHostedIn(target): (target, target)
-            case (let target?, nil, _): (target, target)
-            case (let target?, _?, _) where !requested.isEmpty && modifiers.contains(.command) && front != process: (target, target)
-            case (nil, _, _) where windows.isEmpty: nil
-            case (_, _, _): throw AutomationError.absent
-            }
-        }
         let menuShortcut = focus == nil || !InputRoute.Kind.allowed(from: from, through: policy.through).contains(.focused)
         switch (
             contact, (from ?? .accessibility) == .accessibility, modifiers.contains(.command),
@@ -192,9 +203,11 @@ extension ActionStep {
         }
         let samples = reached.map(\.sample)
         let numbers = windows.isEmpty ? reached.compactMap(\.window).filter(shown) : requested
-        let landing = try samples.first.flatMap { start throws(AutomationError) in
-            try Self.window(holding: start, of: process, among: numbers, windowRecords: windowRecords, connection: session.connection, policy: policy)
-        }
+        let landing: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? =
+            switch samples.first {
+            case nil: nil
+            case let start?: try await Self.window(holding: start, of: process, among: numbers, windowRecords: windowRecords, on: session, policy: policy)
+            }
         switch (samples.first, landing) {
         case (.some, nil): throw .outsideWindow
         case (_, .some), (nil, nil): ()

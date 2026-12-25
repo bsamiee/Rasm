@@ -596,11 +596,7 @@ extension ApplicationSession {
             case nil: nil
             }
         let root = element ?? applicationElement
-        let worker = try worker(for: root)
-        let outcome = try await AutomationError.catching { () async throws(any Error) -> Result<Value, AutomationError> in
-            try await worker.access(root) { target in Result { () throws(AutomationError) in try body(ref == nil ? nil : target) } }
-        }
-        return try outcome.get()
+        return try await accessibility.ask(root, onBehalfOf: root.process ?? instance.process.pid) { target throws(AutomationError) in try body(ref == nil ? nil : target) }
     }
 
     @concurrent public nonisolated func scriptingDictionary() async throws(AutomationError) -> ScriptingDictionary {

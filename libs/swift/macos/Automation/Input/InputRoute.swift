@@ -167,21 +167,9 @@ extension InputRoute {
         }
     }
 
-    static func promote(_ activation: WindowActivation) -> AutomationError? {
-        switch Result(catching: { () throws(AutomationError) -> AXError? in
-            try AXUIElementCreateApplication(activation.pid).elements(.windows).first { window in window.drawingWindowID == activation.window }.map { window throws(AutomationError) in
-                try window.becomeMain()
-            }
-        }) {
-        case .success(let answer?) where answer != .success && !answer.isAbsent: AutomationError(answer, process: activation.pid, call: .action)
-        case .success: nil
-        case .failure(let failure): failure
-        }
-    }
-
     static func withActivation<Value>(
-        _ activation: WindowActivation?, connection: ServerConnection,
-        onActivated: (WindowActivation, Bool) async throws(AutomationError) -> AutomationError? = { activation, _ in promote(activation) }, _ body: () async throws(AutomationError) -> Value
+        _ activation: WindowActivation?, connection: ServerConnection, onActivated: (WindowActivation, Bool) async throws(AutomationError) -> AutomationError? = { _, _ in nil },
+        _ body: () async throws(AutomationError) -> Value
     ) async throws(AutomationError) -> (value: Result<Value, AutomationError>, promoted: AutomationError?, closed: AutomationError?) {
         let opened: WindowActivation? = try activation.flatMap { activation throws(AutomationError) in
             (try ProcessSerial.frontPID.map { front in front == activation.pid } ?? (NSRunningApplication(processIdentifier: activation.pid)?.isActive == true)) ? nil : activation
@@ -232,9 +220,9 @@ extension InputRoute {
 
     func post<Proof: Sendable>(
         _ input: consuming sending Input.Timeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>, landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)? = nil,
-        onActivated: (WindowActivation, Bool) async throws(AutomationError) -> AutomationError? = { activation, _ in Self.promote(activation) },
-        beforeKeyboard: () async throws(AutomationError) -> Void = {}, matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof,
-        onReleased: (Input.Control) -> Void = { _ in }, onPosted: (Release?) -> Void = { _ in }
+        onActivated: (WindowActivation, Bool) async throws(AutomationError) -> AutomationError? = { _, _ in nil }, beforeKeyboard: () async throws(AutomationError) -> Void = {},
+        matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof, onReleased: (Input.Control) -> Void = { _ in },
+        onPosted: (Release?) -> Void = { _ in }
     ) async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, restored: AutomationError?) {
         let (source, timeline, dwell) = (input.source, input.events, input.dwellAfterLastEvent)
         func conflict(_ transition: Input.Transition?) -> AutomationError? {

@@ -513,7 +513,7 @@ extension ActionStep {
         ], details: [.actions, .settableValue, .window])
 
     func plan(on element: AXUIElement, in session: ApplicationSession, presented: Bool, policy: ActionPolicy) async throws(AutomationError) -> Planned {
-        let planned = try element.element(requesting: Self.planRequest)
+        let planned = try await session.accessibility.ask(element) { element throws(AutomationError) in try element.element(requesting: Self.planRequest) }
         let (read, attributes) = (planned.element, planned.attributes)
         let window = attributes.elements(.window).first
         let modal = await session.modalWindow(for: action.ref)
@@ -522,7 +522,7 @@ extension ActionStep {
         let drawn: (number: CGWindowID, host: pid_t?)? =
             switch (named, element.process, sample) {
             case (nil, let process?, let sample?):
-                try Self.window(holding: sample, of: process, among: [], windowRecords: session.connection.windows(), connection: session.connection, policy: policy).map { found in
+                try await Self.window(holding: sample, of: process, among: [], windowRecords: session.connection.windows(), on: session, policy: policy).map { found in
                     (number: found.number, host: found.owner == process ? nil : found.owner)
                 }
             case (.some, _, _), (nil, nil, _), (nil, .some, nil): nil
@@ -558,7 +558,7 @@ extension ApplicationSession {
     }
 
     private func place(_ element: AXUIElement, at frame: CGRect, within displays: [Display], policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
-        let read = try element.element(requesting: Self.placeRequest).element
+        let read = try await accessibility.ask(element) { element throws(AutomationError) in try element.element(requesting: Self.placeRequest).element }
         let named: CGWindowID? = read.window ?? element.drawingWindowID
         let window: CGWindowID? = read.role == .window ? element.drawingWindow(using: connection.windows()) : nil
         let target: CGWindowID =

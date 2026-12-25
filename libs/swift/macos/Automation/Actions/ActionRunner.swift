@@ -270,7 +270,7 @@ extension ApplicationSession {
                         let opened: Set<ActionStep.StepOutcome.Disturbance.Invariant> = ran[case: \.success]?.openedContainer == nil ? [] : .opening
                         let kept = await Result { () async throws(AutomationError) in
                             try await stood.repaired(
-                                to: landed.get(), by: process, aimed: ran[case: \.success]?.route?.number, granted: consented.union(opened), on: connection,
+                                to: landed.get(), by: process, aimed: ran[case: \.success]?.route?.number, granted: consented.union(opened), on: connection, through: accessibility,
                                 within: environment.policy.inputTiming.settle, clock: environment.clock)
                         }
                         return try ran.get().with { taken in
