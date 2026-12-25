@@ -466,29 +466,29 @@ catalogs:
       specifier: 1.1.1
       version: 1.1.1
     '@pulumi/cloudflare':
-      specifier: 6.26.0-alpha.1797923122
-      version: 6.26.0-alpha.1797923122
+      specifier: 6.26.0-alpha.1798114607
+      version: 6.26.0-alpha.1798114607
     '@pulumi/command':
-      specifier: 1.4.0-alpha.1798091566
-      version: 1.4.0-alpha.1798091566
+      specifier: 1.4.0-alpha.1798140405
+      version: 1.4.0-alpha.1798140405
     '@pulumi/docker':
-      specifier: 5.4.0-alpha.1797919356
-      version: 5.4.0-alpha.1797919356
+      specifier: 5.4.0-alpha.1798092139
+      version: 5.4.0-alpha.1798092139
     '@pulumi/docker-build':
-      specifier: 0.1.0-alpha.1797969737
-      version: 0.1.0-alpha.1797969737
+      specifier: 0.1.0-alpha.1798141769
+      version: 0.1.0-alpha.1798141769
     '@pulumi/gcp':
-      specifier: 10.7.0-alpha.1797966477
-      version: 10.7.0-alpha.1797966477
+      specifier: 10.7.0-alpha.1798135226
+      version: 10.7.0-alpha.1798135226
     '@pulumi/github':
-      specifier: 6.16.0-alpha.1797919853
-      version: 6.16.0-alpha.1797919853
+      specifier: 6.16.0-alpha.1798092684
+      version: 6.16.0-alpha.1798092684
     '@pulumi/tailscale':
-      specifier: 1.0.0-alpha.1797923855
-      version: 1.0.0-alpha.1797923855
+      specifier: 1.0.0-alpha.1798110979
+      version: 1.0.0-alpha.1798110979
     '@pulumi/tls':
-      specifier: 5.7.0-alpha.1797924253
-      version: 5.7.0-alpha.1797924253
+      specifier: 5.7.0-alpha.1798097170
+      version: 5.7.0-alpha.1798097170
     '@quran.ws/tajwid-annotations':
       specifier: 0.1.0
       version: 0.1.0
@@ -1307,25 +1307,25 @@ importers:
         version: 24.2.1(nx@24.2.1(patch_hash=ce7507a0c6abc2035cd485b4bd59d73855580c187b415bf47758fef4ef88966f)(@typescript/typescript6@6.0.2))
       '@pulumi/cloudflare':
         specifier: 'catalog:'
-        version: 6.26.0-alpha.1797923122(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+        version: 6.26.0-alpha.1798114607(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/command':
         specifier: 'catalog:'
-        version: 1.4.0-alpha.1798091566(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+        version: 1.4.0-alpha.1798140405(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/docker':
         specifier: 'catalog:'
-        version: 5.4.0-alpha.1797919356(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+        version: 5.4.0-alpha.1798092139(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/docker-build':
         specifier: 'catalog:'
-        version: 0.1.0-alpha.1797969737(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+        version: 0.1.0-alpha.1798141769(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/doppler':
         specifier: link:sdks/doppler/nodejs
         version: link:sdks/doppler/nodejs
       '@pulumi/gcp':
         specifier: 'catalog:'
-        version: 10.7.0-alpha.1797966477(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+        version: 10.7.0-alpha.1798135226(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/github':
         specifier: 'catalog:'
-        version: 6.16.0-alpha.1797919853(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+        version: 6.16.0-alpha.1798092684(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/onepassword':
         specifier: link:sdks/onepassword/nodejs
         version: link:sdks/onepassword/nodejs
@@ -1334,10 +1334,10 @@ importers:
         version: 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/tailscale':
         specifier: 'catalog:'
-        version: 1.0.0-alpha.1797923855(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+        version: 1.0.0-alpha.1798110979(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/tls':
         specifier: 'catalog:'
-        version: 5.7.0-alpha.1797924253(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+        version: 5.7.0-alpha.1798097170(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../libs/typescript/developer/nx
@@ -2802,13 +2802,13 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@pulumi/cloudflare':
         specifier: 'catalog:'
-        version: 6.26.0-alpha.1797923122(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+        version: 6.26.0-alpha.1798114607(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/docker':
         specifier: 'catalog:'
-        version: 5.4.0-alpha.1797919356(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+        version: 5.4.0-alpha.1798092139(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/docker-build':
         specifier: 'catalog:'
-        version: 0.1.0-alpha.1797969737(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+        version: 0.1.0-alpha.1798141769(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/pulumi':
         specifier: 3.284.0-alpha.x86a5f47
         version: 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
@@ -10719,23 +10719,23 @@ packages:
     resolution: {integrity: sha512-4EDEmvxWtgsCnnVeBvtFIFZtUhPPt1+bA9JrSwU4Sa//6oKtzCSlGGXYJr44OD9aGISymbieJ4mCKHUygUDU+g==}
     engines: {node: '>=18'}
 
-  '@pulumi/cloudflare@6.26.0-alpha.1797923122':
-    resolution: {integrity: sha512-7kp3m97EhTFPbARP3M4xbISjGVW0H+Gg5v84NpFGlbHyo3LSnvMoaIIDd3qk7oQRcR6NofkC4YRVXzvlp2PxWA==}
+  '@pulumi/cloudflare@6.26.0-alpha.1798114607':
+    resolution: {integrity: sha512-blMeRaMIpJ6QEa60LheKRvzBXpuHFpxNQhKmVEMU0kQGcOSj8lzAx0J9iuZ+t4T2l3jflqtZTLk+aiSb28+sSQ==}
 
-  '@pulumi/command@1.4.0-alpha.1798091566':
-    resolution: {integrity: sha512-XLXaM3iAeRo1D/O/yyDwqp8zj/duQ0U1PSmTFDS31Uhu9g2RVxHBbs7TjVDoikolsolag2WO9mXct01qSVsOIw==}
+  '@pulumi/command@1.4.0-alpha.1798140405':
+    resolution: {integrity: sha512-kXnSx8jBNWsfqgTc0IUK4fiHQfZjJVD18cyNG4OD/aG3wy/Z32sNq2r3aE5zSAQ3k7mYL+eo61DNTESek+BWKg==}
 
-  '@pulumi/docker-build@0.1.0-alpha.1797969737':
-    resolution: {integrity: sha512-I6S2keDSP2t8/HgDUJJxyEi7YrHZMIE7VK03BJxLH+6yb0Yh09VyAYvukhq9JmxBwafMTgS6t7B0nQWSyWaRfg==}
+  '@pulumi/docker-build@0.1.0-alpha.1798141769':
+    resolution: {integrity: sha512-LnGnyKobsEubOhMaik213FQmWCgkKCuZ2ZxdqfA49JtX+3LLc6eH5Zc32VcZ/5FtyVMYvKkcTBc/O+a95Hd20Q==}
 
-  '@pulumi/docker@5.4.0-alpha.1797919356':
-    resolution: {integrity: sha512-gAVDQu5TDvVBC027ORi5Nwq4YS3DsFfOysHJLoLaYZ5X5Zbvem/cRvlvrdUo3MxWml8MQJwdIOhqsMD1M+ULdA==}
+  '@pulumi/docker@5.4.0-alpha.1798092139':
+    resolution: {integrity: sha512-3TXPQ6TLRmJ2cpPoomq5gkT2xwErWZpIu2ElrStb1yJW2Wb6BeoMseXPa/JfPqrhhhWQwEg8zB/P/K41uyHA1w==}
 
-  '@pulumi/gcp@10.7.0-alpha.1797966477':
-    resolution: {integrity: sha512-byQFuTEKXOpVme8pWzF3cq5mT9ezFJokYbs2KqE+1A4KKsdDtfFITMUj6aiIWnfWCRH2f/dAeJR+c8uyhccsoQ==}
+  '@pulumi/gcp@10.7.0-alpha.1798135226':
+    resolution: {integrity: sha512-GbZFIokfRL875R1T0neKZ0aqTDDb8/yjx90Cr8CxbBTLtToJmI9BHGvrIG272TgOhphwyS5+DsFOQbZR6+3CyQ==}
 
-  '@pulumi/github@6.16.0-alpha.1797919853':
-    resolution: {integrity: sha512-TQ4H+JAys5qh5GcR0ZGMvCu4ZOwhrW06rg8lDXq2nFLnvcqEDyjPoALiDPYkzVk8hAV9EHCt+j820+/wPOqjMQ==}
+  '@pulumi/github@6.16.0-alpha.1798092684':
+    resolution: {integrity: sha512-UMwo2hqqFGudK0UpRS+29VtyC2aD0ennf5SRTmr9AD47SdSz2oW3MEe+oZv5sxPPavcpX2S2gcuuGPt7dC/t2w==}
 
   '@pulumi/pulumi@3.284.0-alpha.x86a5f47':
     resolution: {integrity: sha512-UT/N9vdp/Nf6cJ+cAd8ZHH/3mK2qZemrAxWMu9H28AuyFnvsIEmvqH5Vp39oLCe2n+82ArzTCWb090mgCni5sA==}
@@ -10749,11 +10749,11 @@ packages:
       typescript:
         optional: true
 
-  '@pulumi/tailscale@1.0.0-alpha.1797923855':
-    resolution: {integrity: sha512-q88DARyayNzcJUPacVDVk5MiHP2VMXXY5l6p3JlhHnV0yQ932U1lraHETqcq3QvE3CXvFnXhWuqsnVhy7t/2iw==}
+  '@pulumi/tailscale@1.0.0-alpha.1798110979':
+    resolution: {integrity: sha512-4ZJ5bENuhxGj2sXJKnQmnmAQpJ5I2yr7knjManC0n+80RvLOiqx0eS8WPou/N3H3Jrho1Mk4U5njqt5y/YEn2w==}
 
-  '@pulumi/tls@5.7.0-alpha.1797924253':
-    resolution: {integrity: sha512-TDRxAAn/waxpmGTxsDKuULtDx3QBTQuy1KgxT5v9KroJonTyjQJao7EsLdHuQ6m6WMBcBLmIK3c+80mGYr5+IQ==}
+  '@pulumi/tls@5.7.0-alpha.1798097170':
+    resolution: {integrity: sha512-0hESrhjFwEf4Bm8PY9laoemdEPSA3g74mnQh1qbwGoBCThjNfJ3MALI32tz5RoIYu14Fe0+XhJkolsxWVfEPMg==}
 
   '@quansync/fs@1.1.0':
     resolution: {integrity: sha512-qAPG/t3HqML1TlN7sY/pTbEjzFVAKsMjNNMGheyDosro+kT4iw2KCUoHcVdmliwWjorm4elZbgNQyU2eD97eDg==}
@@ -15110,7 +15110,7 @@ packages:
     resolution: {integrity: sha512-Ywn4OnzGukp7CDMrp08RQ50YKmuwG47brZgIVPTvBaaAfQlRlygrRqSrxdCiL9M+LlzLBiJ68IR1QqvzHyjC7g==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
-      '@types/node': '*'
+      '@types/node': 26.6.12
     peerDependenciesMeta:
       '@types/node':
         optional: true
@@ -15119,7 +15119,7 @@ packages:
     resolution: {integrity: sha512-6MTx2/BiKtKIqmYG49Rovjaw9pSk/CM8w4Dy6gMCPFKw+ZpK/icwIJQnEGlkIzCR+HS4arUBzxNM6sE9CgNyeA==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
-      '@types/node': '*'
+      '@types/node': 26.6.12
     peerDependenciesMeta:
       '@types/node':
         optional: true
@@ -19414,7 +19414,7 @@ snapshots:
     dependencies:
       tinyexec: 1.5.1
 
-  '@pulumi/cloudflare@6.26.0-alpha.1797923122(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
+  '@pulumi/cloudflare@6.26.0-alpha.1798114607(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
     transitivePeerDependencies:
@@ -19422,7 +19422,7 @@ snapshots:
       - ts-node
       - typescript
 
-  '@pulumi/command@1.4.0-alpha.1798091566(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
+  '@pulumi/command@1.4.0-alpha.1798140405(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
     transitivePeerDependencies:
@@ -19430,7 +19430,7 @@ snapshots:
       - ts-node
       - typescript
 
-  '@pulumi/docker-build@0.1.0-alpha.1797969737(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
+  '@pulumi/docker-build@0.1.0-alpha.1798141769(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
     transitivePeerDependencies:
@@ -19438,7 +19438,7 @@ snapshots:
       - ts-node
       - typescript
 
-  '@pulumi/docker@5.4.0-alpha.1797919356(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
+  '@pulumi/docker@5.4.0-alpha.1798092139(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       semver: 7.8.6
@@ -19447,7 +19447,7 @@ snapshots:
       - ts-node
       - typescript
 
-  '@pulumi/gcp@10.7.0-alpha.1797966477(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
+  '@pulumi/gcp@10.7.0-alpha.1798135226(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@types/express': 4.17.25
@@ -19456,7 +19456,7 @@ snapshots:
       - ts-node
       - typescript
 
-  '@pulumi/github@6.16.0-alpha.1797919853(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
+  '@pulumi/github@6.16.0-alpha.1798092684(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
     transitivePeerDependencies:
@@ -19495,7 +19495,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@pulumi/tailscale@1.0.0-alpha.1797923855(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
+  '@pulumi/tailscale@1.0.0-alpha.1798110979(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
     transitivePeerDependencies:
@@ -19503,7 +19503,7 @@ snapshots:
       - ts-node
       - typescript
 
-  '@pulumi/tls@5.7.0-alpha.1797924253(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
+  '@pulumi/tls@5.7.0-alpha.1798097170(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
     transitivePeerDependencies:

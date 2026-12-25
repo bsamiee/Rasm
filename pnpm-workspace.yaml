@@ -208,15 +208,15 @@ catalog:
 
     # --- [INFRASTRUCTURE]
 
-    '@pulumi/cloudflare': '6.26.0-alpha.1797923122'
-    '@pulumi/command': '1.4.0-alpha.1798091566'
-    '@pulumi/docker': '5.4.0-alpha.1797919356'
-    '@pulumi/docker-build': '0.1.0-alpha.1797969737'
-    '@pulumi/gcp': 10.7.0-alpha.1797966477
-    '@pulumi/github': '6.16.0-alpha.1797919853'
+    '@pulumi/cloudflare': '6.26.0-alpha.1798114607'
+    '@pulumi/command': '1.4.0-alpha.1798140405'
+    '@pulumi/docker': '5.4.0-alpha.1798092139'
+    '@pulumi/docker-build': '0.1.0-alpha.1798141769'
+    '@pulumi/gcp': 10.7.0-alpha.1798135226
+    '@pulumi/github': '6.16.0-alpha.1798092684'
     '@pulumi/pulumi': '3.284.0-alpha.x86a5f47'
-    '@pulumi/tailscale': '1.0.0-alpha.1797923855'
-    '@pulumi/tls': '5.7.0-alpha.1797924253'
+    '@pulumi/tailscale': '1.0.0-alpha.1798110979'
+    '@pulumi/tls': '5.7.0-alpha.1798097170'
 
     # --- [LINTING]
 
