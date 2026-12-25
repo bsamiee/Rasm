@@ -123,7 +123,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         Option<string> replacement = caption.Bind(static held => held.Text);
         HashSet<string> replaced = merged.Label.Filter(label => replacement.Exists(text => !string.Equals(text, label, StringComparison.Ordinal)))
             .Map(scope.Superseded.TryAdd).IfNone(scope.Superseded);
-        bool covered = semanticRole.Map(static held => held.NamedByContents).IfNone(scope.Absorbed);
+        bool covered = here.IsSome || semanticRole.Map(static held => held.NamedByContents).IfNone(scope.Absorbed);
         bool canAct = native.IsNone && !phase.Has(StyleState.Disabled);
         Seq<Act> ownActions = canAct ? control.Map(part => Offered(part, layout.Path, secret)).IfNone([]) + acts : [];
         Seq<Act> childActs = !canAct || (shown.IsSome && !ownActions.IsEmpty) ? [] : shown.IsSome ? scope.InheritedActs
