@@ -263,7 +263,7 @@ private final class CountedPicture: NSObject, Sendable {
 
     @Test func readsEveryPlaneOfAVideoSurface() throws {
         let queue = try ImagingQueue(device: GPU.current.device, depth: .double)
-        let surface = try #require(CVPixelBufferGetIOSurface(makeTestPixelBuffer(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange))?.takeUnretainedValue())
+        let surface = try #require(unsafe CVPixelBufferGetIOSurface(makeTestPixelBuffer(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange))?.takeUnretainedValue())
         let planes = try (0..<2).map { plane in try queue.makeTexture(from: surface, planeIndex: plane, usage: .shaderRead) }
         expectNoDifference(planes.map(\.pixelFormat), [.r8Unorm, .rg8Unorm])
         expectNoDifference(planes.map(\.width), [16, 8])

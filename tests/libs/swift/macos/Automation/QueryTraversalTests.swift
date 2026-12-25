@@ -110,12 +110,14 @@ struct QueryTraversalTests {
     }
 
     @Test func findsEveryElementOnceWhateverTheOrder() async {
-        await propertyCheck(input: Gen.int(in: 0...40).array(of: 0...60)) { parents in
-            let children = Dictionary(grouping: parents.indices, by: { index in min(parents[index], index) }).mapValues { indices in indices.map { index in index + 1 } }
-            let outline = Outline(children: children)
-            let walks = InterfaceQuery.Order.allCases.map { order in outline.walked(traversal(order: order)).traversal }
-            walks.forEach { walk in expectNoDifference(walk.matches.sorted(), Array(parents.indices.map { index in index + 1 })) }
-        }
+        await propertyCheck(
+            input: Gen.int(in: 0...40).array(of: 0...60),
+            perform: { parents in
+                let children = Dictionary(grouping: parents.indices, by: { index in min(parents[index], index) }).mapValues { indices in indices.map { index in index + 1 } }
+                let outline = Outline(children: children)
+                let walks = InterfaceQuery.Order.allCases.map { order in outline.walked(traversal(order: order)).traversal }
+                walks.forEach { walk in expectNoDifference(walk.matches.sorted(), Array(parents.indices.map { index in index + 1 })) }
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func throwsTheFailureItsReaderThrows() async {

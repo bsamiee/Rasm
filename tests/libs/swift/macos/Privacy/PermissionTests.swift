@@ -1,5 +1,6 @@
 internal import CasePathsCore
 internal import CustomDump
+internal import Foundation
 internal import Synchronization
 internal import Testing
 

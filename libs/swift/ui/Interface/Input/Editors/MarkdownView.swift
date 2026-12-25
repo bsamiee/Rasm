@@ -167,7 +167,8 @@ public struct MarkdownView: View {
         LazyVStack(alignment: .leading, spacing: theme.spacing.sm) {
             ForEach(sections) { section in
                 MarkdownNodesView(
-                    nodes: section.nodes, spacing: theme.spacing.sm, syntax: syntax, highlight: highlight, toggle: onToggle.map { _ in { box, isOn in toggle(at: section.offset + box, isOn) } })
+                    nodes: section.nodes, spacing: theme.spacing.sm, syntax: syntax, highlight: highlight,
+                    toggle: onToggle.map { _ in { @MainActor box, isOn in toggle(at: section.offset + box, isOn) } })
             }
         }.font(theme.typography.body).foregroundStyle(theme.colors.primary).textSelection(.enabled).onChange(of: request, initial: true) { _, request in rendering.show(request) }
     }
@@ -216,7 +217,8 @@ private struct MarkdownNodesView: View {
                     HStack(alignment: .firstTextBaseline, spacing: theme.spacing.xs) {
                         Group {
                             switch (item.task, node.kind, item.kind) {
-                            case (let task?, _, _): MarkdownTaskBox(isCompleted: task.isCompleted, toggle: task.box.flatMap { box in toggle.map { toggle in { isOn in toggle(box, isOn) } } })
+                            case (let task?, _, _):
+                                MarkdownTaskBox(isCompleted: task.isCompleted, toggle: task.box.flatMap { box in toggle.map { toggle in { @MainActor isOn in toggle(box, isOn) } } })
                             case (nil, .orderedList, .listItem(let ordinal)): Text(verbatim: "\(ordinal).").monospacedDigit()
                             default: Text(verbatim: "•")
                             }

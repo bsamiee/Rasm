@@ -1,9 +1,10 @@
 internal import CustomDump
 internal import Foundation
 internal import InMemoryLogging
-internal import Logging
 internal import MetricKit
 internal import Testing
+
+internal import struct Logging.Logger
 
 @testable internal import Hosting
 

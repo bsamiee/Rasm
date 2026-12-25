@@ -116,28 +116,35 @@ private func event(_ code: Int, _ value: Int) -> DesktopEvent {
     }
 
     @Test func nothingStandsOverMissionControl() async {
-        await propertyCheck(input: Self.actions) { actions in
-            play(actions) { screen, _ in expectNoDifference(screen.isMissionControlActive ? screen.desktop.overlays : DesktopOverlays(), DesktopOverlays()) }
-        }
+        await propertyCheck(
+            input: Self.actions,
+            perform: { actions in play(actions) { screen, _ in expectNoDifference(screen.isMissionControlActive ? screen.desktop.overlays : DesktopOverlays(), DesktopOverlays()) } },
+            sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func aDragLeavesEachWindowAsOpaqueAsItWas() async {
-        await propertyCheck(input: Self.actions) { actions in
-            play(actions) { screen, _ in
-                let faded = screen.opacity.filter { id, alpha in screen.desktop.windows[id].map { window in window.opacity != alpha } == true }
-                #expect(screen.desktop.interactionMode.is(\.dragging) || faded.isEmpty)
-            }
-        }
+        await propertyCheck(
+            input: Self.actions,
+            perform: { actions in
+                play(actions) { screen, _ in
+                    let faded = screen.opacity.filter { id, alpha in screen.desktop.windows[id].map { window in window.opacity != alpha } == true }
+                    #expect(screen.desktop.interactionMode.is(\.dragging) || faded.isEmpty)
+                }
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func aWindowTheDesktopShowsIsNotParked() async {
-        await propertyCheck(input: Self.actions) { actions in
-            play(actions) { screen, _ in
-                let hidden = screen.desktop.layoutParkedWindows.filter { id in screen.desktop.windows[id].map { window in screen.desktop.isProjectedVisible(window) } == true }
-                expectNoDifference(hidden, [])
-            }
-        }
+        await propertyCheck(
+            input: Self.actions,
+            perform: { actions in
+                play(actions) { screen, _ in
+                    let hidden = screen.desktop.layoutParkedWindows.filter { id in screen.desktop.windows[id].map { window in screen.desktop.isProjectedVisible(window) } == true }
+                    expectNoDifference(hidden, [])
+                }
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func nothingRefersToAWindowThatIsGone() async { await propertyCheck(input: Self.actions) { actions in play(actions) { screen, _ in expectNoDifference(screen.strays, []) } } }
+    @Test func nothingRefersToAWindowThatIsGone() async {
+        await propertyCheck(input: Self.actions, perform: { actions in play(actions) { screen, _ in expectNoDifference(screen.strays, []) } }, sourceLocation: #Testing::sourceLocation)
+    }
 }

@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import Foundation
 internal import Testing
 

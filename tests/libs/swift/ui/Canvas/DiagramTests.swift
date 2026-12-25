@@ -47,7 +47,7 @@ struct DiagramTests {
         #expect(stroke.contains(middle))
     }
 
-    @Test(arguments: [(EventModifiers(), Set(["b"])), (.shift, ["a", "b"]), (.command, ["a", "b"]), ([.command, .numericPad], ["a", "b"])]) func aClickOnANodeSelectsIt(
+    @Test(arguments: [([], ["b"]), (.shift, ["a", "b"]), (.command, ["a", "b"]), ([.command, .numericPad], ["a", "b"])] as [(EventModifiers, Set<String>)]) func aClickOnANodeSelectsIt(
         modifiers: EventModifiers, selection: Set<String>
     ) {
         var graph = Self.chain()
@@ -61,11 +61,13 @@ struct DiagramTests {
     @Test func aRemovedNodeTakesItsConnectionsAndOneUndoBringsBothBack() {
         let whole = Self.chain()
         var graph = whole
-        #expect(graph.remove(nodes: ["b"]))
+        let isRemoved = graph.remove(nodes: ["b"])
+        #expect(isRemoved)
         expectNoDifference(graph.nodes.map(\.id), ["a", "c"])
         expectNoDifference(graph.edges, [])
         expectNoDifference(graph.portPlacements.keys.sorted(), ["a.in", "a.out", "c.in", "c.out"])
-        #expect(graph.undo())
+        let isUndone = graph.undo()
+        #expect(isUndone)
         expectNoDifference(graph.nodes, whole.nodes)
         expectNoDifference(graph.edges, whole.edges)
     }
@@ -73,10 +75,12 @@ struct DiagramTests {
     @Test func nodesMovedTogetherKeepTheirDistanceAndUndoAsOne() {
         let before = Self.chain()
         var graph = before
-        #expect(graph.moveNodes(to: graph.origins(of: ["a", "b"], movedBy: CGVector(dx: 30, dy: -10))))
+        let isMoved = graph.moveNodes(to: graph.origins(of: ["a", "b"], movedBy: CGVector(dx: 30, dy: -10)))
+        #expect(isMoved)
         expectNoDifference(graph.nodes.map(\.frame.origin), [CGPoint(x: 30, y: -10), CGPoint(x: 230, y: -10), CGPoint(x: 400, y: 0)])
         expectNoDifference(graph.portPlacements["b.in"]?.center, CGPoint(x: 230, y: 15))
-        #expect(graph.undo())
+        let isUndone = graph.undo()
+        #expect(isUndone)
         expectNoDifference(graph.nodes, before.nodes)
         #expect(!graph.canUndo)
     }
@@ -105,13 +109,15 @@ struct DiagramTests {
         let group = GraphGroup(title: "Pair", memberNodeIDs: ["a", "b"], padding: 0, collapsedSize: CGSize(width: 120, height: 40))
         var graph = GraphModel(nodes: open.nodes, edges: open.edges, groups: [group])
         graph.setSelection(["a", "c"])
-        #expect(graph.setCollapsed(true, for: group.id))
+        let isCollapsed = graph.setCollapsed(true, for: group.id)
+        #expect(isCollapsed)
         let viewport = try #require(CanvasViewport(viewportSize: CGSize(width: 800, height: 400)))
         expectNoDifference(graph.visibleNodeIDs(in: viewport), ["c"])
         expectNoDifference(graph.selection, ["c"])
         let requests = graph.edges.map { edge in graph.routeRequest(for: edge) }
         expectNoDifference(requests.map { $0?.start }, [nil, CGPoint(x: 120, y: 20)])
-        #expect(graph.undo())
+        let isUndone = graph.undo()
+        #expect(isUndone)
         expectNoDifference(graph.visibleNodeIDs(in: viewport), ["a", "b", "c"])
     }
 

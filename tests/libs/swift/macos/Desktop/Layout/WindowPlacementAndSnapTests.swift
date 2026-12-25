@@ -69,13 +69,15 @@ struct WindowPlacementAndSnapTests {
     }
 
     @Test func gridRegionsDivideTheWholeUnitSquareWithoutMeeting() async {
-        await propertyCheck(input: Gen.int(in: 1...6), Gen.int(in: 1...6)) { columns, rows in
-            let cells = (0..<rows).flatMap { row in (0..<columns).map { column in WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row) } }
-            let covered: Double = cells.reduce(0) { area, cell in area + cell.width * cell.height }
-            let meeting = cells.indices.contains { index in cells[..<index].contains { other in other.intersection(cells[index]).width > 1e-9 && other.intersection(cells[index]).height > 1e-9 } }
-            #expect(abs(covered - 1) < 1e-9)
-            #expect(!meeting)
-        }
+        await propertyCheck(
+            input: Gen.int(in: 1...6), Gen.int(in: 1...6),
+            perform: { columns, rows in
+                let cells = (0..<rows).flatMap { row in (0..<columns).map { column in WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row) } }
+                let covered: Double = cells.reduce(0) { area, cell in area + cell.width * cell.height }
+                let meeting = cells.indices.contains { index in cells[..<index].contains { other in other.intersection(cells[index]).width > 1e-9 && other.intersection(cells[index]).height > 1e-9 } }
+                #expect(abs(covered - 1) < 1e-9)
+                #expect(!meeting)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func aPlacementOnADisplayKeepsTheWholeOfItsPadding() {

@@ -544,10 +544,10 @@ struct ColorGradientTests {
         let gradient = ColorGradient(colors: [Self.blue, Self.coral.withAlpha(0.4)], interpolation: .oklab)
         let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
         let layout = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order32Little)
-        let context = try #require(unsafe CGContext(data: nil, width: 101, height: 1, bitsPerComponent: 32, bytesPerRow: 101 * 16, space: space, bitmapInfo: layout.rawValue))
+        let context = try #require(unsafe CGContext(data: nil, width: 101, height: 1, bitsPerComponent: 32, bytesPerRow: 101 * 16, space: space, bitmapInfo: layout))
         context.drawLinearGradient(try #require(gradient.cgGradient()), start: CGPoint(x: 0.5, y: 0), end: CGPoint(x: 100.5, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         let bytes = try #require(context.makeImage()?.dataProvider?.data) as Data
-        let pixels = bytes.withUnsafeBytes { buffer in (0..<101).map { column in unsafe buffer.loadUnaligned(fromByteOffset: column * 16, as: SIMD4<Float>.self) } }
+        let pixels = unsafe bytes.withUnsafeBytes { buffer in (0..<101).map { column in unsafe buffer.loadUnaligned(fromByteOffset: column * 16, as: SIMD4<Float>.self) } }
         pixels.enumerated().forEach { column, pixel in
             let drawn = PerceptualColor(gamut: .displayP3, linear: SIMD3(Double(pixel.x), Double(pixel.y), Double(pixel.z)) / Double(pixel.w), alpha: Double(pixel.w))
             let expected = gradient.color(at: Double(column) / 100) ?? .clear

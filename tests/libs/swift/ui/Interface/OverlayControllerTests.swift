@@ -188,14 +188,16 @@ internal import Testing
     reply(1)
     expectNoDifference(presentation.phase, .confirmingClose(.programmatic))
     controller.invalidate()
-    await expectNoDifference(reply.value(), nil)
+    let answer = await reply.value()
+    expectNoDifference(answer, nil)
 }
 
 @MainActor @Test(.timeLimit(.minutes(1))) func requestTakenBackBeforeItsTurnWasNeverPresented() async {
     let controller = OverlayController(presenter: .headless)
     let presentation = controller.present(.dialog) { Text("Pick") }
     presentation.dismiss()
-    await expectNoDifference(presentation.isPresented(), false)
+    let wasPresented = await presentation.isPresented()
+    expectNoDifference(wasPresented, false)
 }
 
 @MainActor @Test func contentOfAnotherControllerOwnsNothingHere() {

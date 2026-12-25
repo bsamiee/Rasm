@@ -32,7 +32,7 @@ private enum Request: Decodable, Sendable { case double(Int) }
             }.run()
             _ = try file?.seek(offset: 0, from: .start)
             var answer = Data(count: 1 << 10)
-            answer.count = try answer.withUnsafeMutableBytes { bytes in try answers.read(into: bytes) }
+            answer.count = try unsafe answer.withUnsafeMutableBytes { bytes in try unsafe answers.read(into: bytes) }
             expectNoDifference(try JSONDecoder().decode([String: JSONValue].self, from: answer)["result"], .integer(42))
         }
     }

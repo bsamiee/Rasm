@@ -91,23 +91,27 @@ struct TilingRegressionTests {
 
     @Test func joiningNestedContainersIsDoneInOnePassAndMovesNoWindow() async {
         let bounds = CGRect(x: 0, y: 0, width: 1600, height: 900)
-        await propertyCheck(input: Self.trees) { codes in
-            let node = self.tree(codes)
-            let normalized = node.retaining()
-            expectNoDifference(normalized?.retaining(), normalized)
-            expectNoDifference(normalized?.activeWindow, node.activeWindow)
-            expectNoDifference(self.rounded(normalized?.frames(in: bounds)), self.rounded(node.frames(in: bounds)))
-        }
+        await propertyCheck(
+            input: Self.trees,
+            perform: { codes in
+                let node = self.tree(codes)
+                let normalized = node.retaining()
+                expectNoDifference(normalized?.retaining(), normalized)
+                expectNoDifference(normalized?.activeWindow, node.activeWindow)
+                expectNoDifference(self.rounded(normalized?.frames(in: bounds)), self.rounded(node.frames(in: bounds)))
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func focusingAWindowMovesNoneOutsideAnAccordion() async {
         let bounds = CGRect(x: 0, y: 0, width: 1600, height: 900)
         let styles = ContainerStyle.allCases.filter { style in style.kind != .accordion }
-        await propertyCheck(input: Self.trees) { codes in
-            let workspace = TilingWorkspace(root: self.tree(codes, styles: styles))
-            let frames = workspace.root?.frames(in: bounds, gap: 10)
-            codes.indices.forEach { id in expectNoDifference(workspace.focusing(id).root?.frames(in: bounds, gap: 10), frames) }
-        }
+        await propertyCheck(
+            input: Self.trees,
+            perform: { codes in
+                let workspace = TilingWorkspace(root: self.tree(codes, styles: styles))
+                let frames = workspace.root?.frames(in: bounds, gap: 10)
+                codes.indices.forEach { id in expectNoDifference(workspace.focusing(id).root?.frames(in: bounds, gap: 10), frames) }
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func balancingWeighsEachChildByTheTilesItHoldsAlongTheAxis() {
