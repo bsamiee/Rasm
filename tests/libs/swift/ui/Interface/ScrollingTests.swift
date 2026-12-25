@@ -1,5 +1,6 @@
 internal import AppKit
 internal import CustomDump
+internal import Desktop
 internal import Observation
 internal import PropertyBased
 internal import SwiftUI

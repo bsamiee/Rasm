@@ -87,7 +87,7 @@ struct StripSwipeState: Equatable, Sendable {
     let initialViewport: StripViewport
     let originCentroid: CGPoint
     let geometry: StripWorkspace<WindowSnapshot.ID>.Geometry
-    let tracker: SwipeVelocityTracker
+    let tracker: VelocityEstimator
     let initialVelocity: Double
 }
 
@@ -454,8 +454,7 @@ extension DesktopState {
             interactionMode = .swiping(
                 StripSwipeState(
                     workspace: key, initialViewport: camera.viewport, originCentroid: gesture.centroid, geometry: geometry,
-                    tracker: SwipeVelocityTracker(window: policy.stripDynamics.velocityHistoryWindow).recording(position: 0, at: gesture.timestamp / .seconds(1)),
-                    initialVelocity: sign * gesture.velocity * camera.viewportLength))
+                    tracker: VelocityEstimator(policy.stripDynamics.velocity).recording(.zero, at: gesture.timestamp / .seconds(1)), initialVelocity: sign * gesture.velocity * camera.viewportLength))
         case (_, _, _, _, _): ()
         }
         return []
@@ -471,18 +470,18 @@ extension DesktopState {
             let time = gesture.timestamp / .seconds(1)
             let shift = retained.offset - strip.viewport.offset
             let limit = strip.tracks.last?.start ?? 0
-            let offset = dynamics.rubberBand(swipe.initialViewport.offset - shift + travel, within: 0...limit)
+            let offset = dynamics.rubberBand.clampedOffset(swipe.initialViewport.offset - shift + travel, within: 0...limit, dimension: strip.viewportLength)
             switch gesture.phase {
             case .changed:
                 interactionMode = .swiping(
                     StripSwipeState(
                         workspace: swipe.workspace, initialViewport: swipe.initialViewport, originCentroid: swipe.originCentroid, geometry: geometry,
-                        tracker: swipe.tracker.recording(position: travel, at: time), initialVelocity: swipe.initialVelocity))
+                        tracker: swipe.tracker.recording(CGPoint(x: travel, y: 0), at: time), initialVelocity: swipe.initialVelocity))
                 return editLayout(in: swipe.workspace, recordingHistory: false) { workspace in
                     workspace.strip = workspace.strip.scrolling(to: StripViewport(activeColumnIndex: retained.activeColumnIndex, offset: offset + shift))
                 }
             case .ended:
-                let velocity = swipe.tracker.velocity(releasedAt: travel, time: time, fallback: swipe.initialVelocity)
+                let velocity = swipe.tracker.velocity(releasedAt: CGPoint(x: travel, y: 0), time: time).map { released in Double(released.dx) } ?? swipe.initialVelocity
                 let camera = strip.scrolling(to: StripViewport(activeColumnIndex: strip.viewport.activeColumnIndex, offset: offset))
                 let target = camera.settling(velocity: velocity, dynamics: dynamics)
                 interactionMode = .idle

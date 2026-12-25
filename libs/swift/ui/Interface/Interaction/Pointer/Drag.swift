@@ -94,15 +94,15 @@ public struct Drag: Equatable, Sendable {
     public let configuration: Configuration
     public let phase: Phase
     private let latest: Sample?
-    private let velocityFilter: PointerVelocityFilter
+    private let velocityEstimator: VelocityEstimator
 
-    public init(configuration: Configuration = .init()) { self.init(configuration: configuration, phase: .idle, latest: nil, velocityFilter: .init()) }
+    public init(configuration: Configuration = .init()) { self.init(configuration: configuration, phase: .idle, latest: nil, velocityEstimator: .init()) }
 
-    private init(configuration: Configuration, phase: Phase, latest: Sample?, velocityFilter: PointerVelocityFilter) {
+    private init(configuration: Configuration, phase: Phase, latest: Sample?, velocityEstimator: VelocityEstimator) {
         self.configuration = configuration
         self.phase = phase
         self.latest = latest
-        self.velocityFilter = velocityFilter
+        self.velocityEstimator = velocityEstimator
     }
 
     public var startLocation: CGPoint? { latest?.startLocation }
@@ -127,7 +127,7 @@ public struct Drag: Equatable, Sendable {
         switch (phase, event) {
         case (_, .began(let point, let timestamp, let modifiers)) where point.isFinite && timestamp.isFinite: begin(at: point, timestamp: timestamp, modifiers: modifiers)
         case (.pending, .ended), (.pending, .cancelled), (.active, .cancelled):
-            (Transition(phase: .cancelled, sample: nil), Self(configuration: configuration, phase: .cancelled, latest: latest, velocityFilter: .init()))
+            (Transition(phase: .cancelled, sample: nil), Self(configuration: configuration, phase: .cancelled, latest: latest, velocityEstimator: .init()))
         case (.pending, .changed(let point, let timestamp, let velocity, let modifiers)), (.active, .changed(let point, let timestamp, let velocity, let modifiers)):
             step(to: point, timestamp: timestamp, providedVelocity: velocity, modifiers: modifiers, ending: false, hasRecognized: hasRecognized)
         case (.active, .ended(let point, let timestamp, let velocity, let modifiers)):
@@ -138,10 +138,10 @@ public struct Drag: Equatable, Sendable {
 
     private func begin(at point: CGPoint, timestamp: TimeInterval, modifiers: EventModifiers) -> (Transition, Self) {
         let phase: Phase = configuration.minimumDistance <= 0 ? .active : .pending
-        let filter = PointerVelocityFilter().advancing(to: point, timestamp: timestamp)
+        let estimator = VelocityEstimator().recording(point, at: timestamp)
         let sample = Sample(
             startLocation: point, location: point, translation: .zero, delta: .zero, velocity: .zero, timestamp: timestamp, lockedAxis: configuration.axisLock.fixedAxis, modifiers: modifiers)
-        let next = Self(configuration: configuration, phase: phase, latest: sample, velocityFilter: filter)
+        let next = Self(configuration: configuration, phase: phase, latest: sample, velocityEstimator: estimator)
         return (Transition(phase: phase, sample: phase == .active ? sample : nil), next)
     }
 
@@ -151,7 +151,7 @@ public struct Drag: Equatable, Sendable {
             let start = previous.startLocation
             let movement = CGVector(dx: point.x - start.x, dy: point.y - start.y)
             let distance = hypot(movement.dx, movement.dy)
-            let filter = velocityFilter.advancing(to: point, timestamp: timestamp)
+            let estimator = velocityEstimator.recording(point, at: timestamp)
             let nextPhase: Phase =
                 switch (phase, ending) {
                 case (.pending, _) where !hasRecognized && distance < configuration.minimumDistance: .pending
@@ -161,12 +161,12 @@ public struct Drag: Equatable, Sendable {
             let axis = nextPhase == .pending ? lockedAxis : resolveAxis(movement: movement, distance: distance)
             let displacement = Self.project(movement, axis: axis)
             let location = nextPhase == .pending ? start : CGPoint(x: start.x + displacement.dx, y: start.y + displacement.dy)
-            let rawVelocity = providedVelocity.flatMap { provided in provided.dx.isFinite && provided.dy.isFinite ? provided : nil } ?? filter.velocity
+            let rawVelocity = providedVelocity.flatMap { provided in provided.dx.isFinite && provided.dy.isFinite ? provided : nil } ?? estimator.velocity
             let sample = Sample(
                 startLocation: start, location: location, translation: CGSize(width: location.x - start.x, height: location.y - start.y),
                 delta: CGSize(width: location.x - previous.location.x, height: location.y - previous.location.y), velocity: nextPhase == .pending ? .zero : Self.project(rawVelocity, axis: axis),
                 timestamp: timestamp, lockedAxis: axis, modifiers: modifiers)
-            return (nextPhase == .pending ? nil : Transition(phase: nextPhase, sample: sample), Self(configuration: configuration, phase: nextPhase, latest: sample, velocityFilter: filter))
+            return (nextPhase == .pending ? nil : Transition(phase: nextPhase, sample: sample), Self(configuration: configuration, phase: nextPhase, latest: sample, velocityEstimator: estimator))
         default: return ending ? evaluating(.cancelled) : (nil, self)
         }
     }

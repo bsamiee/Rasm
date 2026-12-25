@@ -19,8 +19,8 @@ struct PolicyTests {
     }
 
     @Test(arguments: [0, -1, -Double.infinity, .nan]) func aSwipeTakesAnyVelocityWindow(window: Double) {
-        let tracker = SwipeVelocityTracker(window: window).recording(position: 0, at: 0).recording(position: 30, at: 0.1)
-        expectNoDifference(tracker.velocity(releasedAt: 30, time: 0.1, fallback: 7), 7)
+        let tracker = VelocityEstimator(.window(seconds: window)).recording(.zero, at: 0).recording(CGPoint(x: 30, y: 0), at: 0.1)
+        expectNoDifference(tracker.velocity(releasedAt: CGPoint(x: 30, y: 0), time: 0.1), nil)
     }
 
     @Test(arguments: Direction.allCases, [StashPolicy(peekWidth: -40), StashPolicy(maxPeekFraction: -1), StashPolicy(maxPeekFraction: 0, peekWidth: 0)])

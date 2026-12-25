@@ -163,7 +163,7 @@ struct PointerHoverResponse {
     private var dwell: (target: Bool, delay: Duration, task: Task<Void, Never>)?
     private var rest = RestFilter()
     private var restLocation: CGPoint?
-    private var velocity = PointerVelocityFilter()
+    private var velocity = VelocityEstimator()
     private var latest: PointerSample?
     private var window: WindowObservation?
     private var input: FocusModalityTracker?
@@ -355,15 +355,15 @@ struct PointerHoverResponse {
     private func sample(_ location: CGPoint?, at timestamp: TimeInterval?, _ sampling: PointerHoverResponse.Sampling) {
         switch (location, isPressed ? latest?.location : nil) {
         case (let location?, _):
-            velocity = timestamp.map { velocity.advancing(to: location, timestamp: $0) } ?? velocity
+            velocity = timestamp.map { velocity.recording(location, at: $0) } ?? velocity
             publish(location, isInside: true, sampling)
         case (nil, let held?):
-            velocity.reset()
+            velocity = VelocityEstimator()
             publish(held, isInside: false, sampling)
         case (nil, nil):
             channel?.update(nil, from: source)
             channel = nil
-            velocity.reset()
+            velocity = VelocityEstimator()
             switch latest.take() {
             case let last?: sampling.perform(PointerSample(location: last.location, modifiers: last.modifiers))
             case nil: break

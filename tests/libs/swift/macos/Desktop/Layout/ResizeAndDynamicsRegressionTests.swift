@@ -47,16 +47,14 @@ struct ResizeAndDynamicsRegressionTests {
 
     @Test func customPolicyControlsAllFourStripDynamics() {
         let policy = StripDynamicsPolicy(
-            response: 0.7, dampingRatio: 0.4, settlingThreshold: 3, decelerationRate: 0.995, velocityHistoryWindow: 0.2, overscrollLimit: 60, overscrollRubberBandFactor: 0.6)
+            response: 0.7, dampingRatio: 0.4, settlingThreshold: 3, decelerationRate: 0.995, velocity: .window(seconds: 0.2), rubberBand: RubberBand(resistance: 0.6, limit: 60))
         let velocityError: Double = abs(policy.deceleration.velocity(300, at: 0.001) - 298.5)
         #expect(velocityError < 1e-9)
-        let tracker = SwipeVelocityTracker(window: policy.velocityHistoryWindow).recording(position: 3, at: 0)
-        let trackerError: Double = abs(tracker.velocity(releasedAt: 27, time: 0.12) - 200)
-        #expect(trackerError < 1e-6)
-        expectNoDifference(tracker.velocity(releasedAt: 27, time: 0.3, fallback: 5), 5)
-        expectNoDifference(policy.rubberBand(200, within: 0...100), 130)
-        expectNoDifference(policy.rubberBand(-100, within: 0...100), -30)
-        expectNoDifference(policy.rubberBand(70, within: 0...100), 70)
+        let tracker = VelocityEstimator(policy.velocity).recording(CGPoint(x: 3, y: 0), at: 0)
+        let released: Double = Double(tracker.velocity(releasedAt: CGPoint(x: 27, y: 0), time: 0.12)?.dx ?? 0)
+        #expect(abs(released - 200) < 1e-6)
+        expectNoDifference(tracker.velocity(releasedAt: CGPoint(x: 27, y: 0), time: 0.3), nil)
+        expectNoDifference([200, -100, 70].map { offset in policy.rubberBand.clampedOffset(offset, within: 0...100, dimension: 1000) }, [130, -30, 70])
     }
 
     @Test(arguments: [(0.35, 1.0, -400.0), (0.8, 0.35, 900.0), (1.0, 25.0, 4000.0)]) func springsStaySettledAfterTheirSettlingDuration(response: Double, dampingRatio: Double, distance: Double) {

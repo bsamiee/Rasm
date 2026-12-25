@@ -1,9 +1,7 @@
 internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
-internal import Foundation
 internal import Pointer
-internal import PropertyBased
 internal import SwiftUI
 internal import Testing
 
@@ -12,34 +10,6 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct PointerSampleTests {
-
-    // --- [VELOCITY]
-
-    @Test func aSteadyPointerIsMeasuredCloserToItsSpeedWithEachSample() async {
-        await propertyCheck(
-            input: Gen.double(in: -4_000...4_000), Gen.double(in: 0...1), Gen.int(in: 0...20),
-            perform: { speed, smoothing, count in
-                var filter = PointerVelocityFilter(smoothing: smoothing)
-                (0...count).map { Double($0) / 64 }.forEach { time in _ = filter.sample(location: CGPoint(x: speed * time, y: -2 * speed * time), timestamp: time) }
-                let reached = speed * (1 - pow(1 - smoothing, Double(count)))
-                #expect(abs(filter.velocity.dx - reached) < 1e-6)
-                #expect(abs(filter.velocity.dy + 2 * reached) < 1e-6)
-            }, sourceLocation: #Testing::sourceLocation)
-    }
-
-    @Test(
-        arguments: [
-            (CGPoint(x: 30, y: 60), 1.375, true), (CGPoint(x: 30, y: 60), 1.376, false), (CGPoint(x: 30, y: 60), 1.125, false), (CGPoint(x: 30, y: 60), 1, false),
-            (CGPoint(x: 30, y: 60), .infinity, false), (CGPoint(x: CGFloat.nan, y: 60), 1.25, false)
-        ] as [(CGPoint, TimeInterval, Bool)]) func aPauseOrAnUnreadableSampleBringsThePointerToRest(location: CGPoint, time: TimeInterval, isMoving: Bool)
-    {
-        var filter = PointerVelocityFilter(maximumSampleGap: 0.25, smoothing: 0.5)
-        _ = filter.sample(location: .zero, timestamp: 1)
-        _ = filter.sample(location: CGPoint(x: 10, y: 20), timestamp: 1.125)
-        _ = filter.sample(location: location, timestamp: time)
-        #expect((filter.velocity != .zero) == isMoving)
-    }
-
     // --- [SURFACE]
 
     @Test(

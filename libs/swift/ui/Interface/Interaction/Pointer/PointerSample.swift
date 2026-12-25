@@ -27,61 +27,6 @@ public enum HoldPhase: Equatable, Hashable, Sendable {
     }
 }
 
-struct PointerVelocityFilter: Equatable, Sendable {
-    private struct Sample: Equatable, Sendable {
-        let location: CGPoint
-        let timestamp: TimeInterval
-        let velocity: CGVector
-    }
-
-    let maximumSampleGap: TimeInterval
-    let smoothing: Double
-    private var latest: Sample?
-
-    init(maximumSampleGap: TimeInterval = 0.2, smoothing: Double = 0.35) {
-        self.maximumSampleGap = maximumSampleGap.positiveFinite ?? 0.2
-        self.smoothing = smoothing.isFinite ? min(max(smoothing, 0), 1) : 0.35
-    }
-
-    private init(maximumSampleGap: TimeInterval, smoothing: Double, latest: Sample?) {
-        self.maximumSampleGap = maximumSampleGap
-        self.smoothing = smoothing
-        self.latest = latest
-    }
-
-    var velocity: CGVector { latest?.velocity ?? .zero }
-
-    func advancing(to location: CGPoint, timestamp: TimeInterval) -> Self {
-        let next: Sample? =
-            switch (location.isFinite, timestamp.isFinite) {
-            case (true, true): Sample(location: location, timestamp: timestamp, velocity: estimate(at: location, timestamp: timestamp))
-            default: nil
-            }
-        return Self(maximumSampleGap: maximumSampleGap, smoothing: smoothing, latest: next)
-    }
-
-    private func estimate(at location: CGPoint, timestamp: TimeInterval) -> CGVector {
-        latest.map { previous in
-            let elapsed = timestamp - previous.timestamp
-            switch elapsed {
-            case let elapsed where elapsed > 0 && elapsed <= maximumSampleGap:
-                let weight = CGFloat(smoothing)
-                let dx = (location.x - previous.location.x) / elapsed
-                let dy = (location.y - previous.location.y) / elapsed
-                return CGVector(dx: (1 - weight) * previous.velocity.dx + weight * dx, dy: (1 - weight) * previous.velocity.dy + weight * dy).finiteOrZero
-            default: return .zero
-            }
-        } ?? .zero
-    }
-
-    mutating func sample(location: CGPoint, timestamp: TimeInterval) -> CGVector {
-        self = advancing(to: location, timestamp: timestamp)
-        return velocity
-    }
-
-    mutating func reset() { latest = nil }
-}
-
 public struct PointerSample: Equatable, Sendable {
     public static let idle = Self()
 

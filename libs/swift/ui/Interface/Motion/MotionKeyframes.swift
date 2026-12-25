@@ -1,3 +1,4 @@
+internal import Desktop
 public import Foundation
 public import QuartzCore
 public import SwiftUI

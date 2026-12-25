@@ -2,7 +2,7 @@ internal import Algorithms
 internal import AppKit
 internal import CasePaths
 public import CoreGraphics
-internal import Desktop
+public import Desktop
 public import Effects
 internal import Foundation
 public import Interface

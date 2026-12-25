@@ -1,5 +1,6 @@
 private import AppKit
 public import CoreFoundation
+internal import Desktop
 internal import Pointer
 public import SwiftUI
 

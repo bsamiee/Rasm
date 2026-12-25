@@ -1,3 +1,4 @@
+public import Desktop
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

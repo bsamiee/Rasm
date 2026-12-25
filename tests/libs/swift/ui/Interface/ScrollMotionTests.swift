@@ -11,31 +11,6 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ScrollMotionTests {
-    @Test func rubberBandStaysInsideItsLengthAndReturnsTheDistanceThatStretchedIt() async {
-        await propertyCheck(
-            input: Gen.double(in: -5_000...5_000), Gen.double(in: 1...4_000), Gen.double(in: 0.05...1),
-            perform: { distance, length, resistance in
-                let band = RubberBand(resistance: resistance)
-                let offset = band.offset(for: distance, dimension: length)
-                #expect(abs(offset) < length)
-                expectNoDifference(band.offset(for: -distance, dimension: length), -offset)
-                #expect(abs(band.inverseOffset(for: offset, dimension: length) - distance) < 1e-6 * max(1, abs(distance)))
-                let step = 1e-3
-                let slope = (band.offset(for: distance + step, dimension: length) - band.offset(for: distance - step, dimension: length)) / (2 * step)
-                #expect(abs(distance) < 2 * step || abs(band.derivative(at: distance, dimension: length) - slope) < 1e-4)
-            }, sourceLocation: #Testing::sourceLocation)
-    }
-
-    @Test(arguments: [(CGPoint(x: 110, y: 60), CGPoint(x: 110, y: 60)), (CGPoint(x: 410, y: -60), CGPoint(x: 310, y: -20)), (CGPoint(x: -190, y: 180), CGPoint(x: -90, y: 140))])
-    func rubberBandClampsEachAxisUsingItsOwnExtent(proposed: CGPoint, expected: CGPoint) {
-        let limits = CGRect(x: 10, y: 20, width: 200, height: 80)
-        expectNoDifference(RubberBand(resistance: 1).clampedPoint(proposed, within: limits, viewport: limits.size), expected)
-    }
-
-    @Test func contentSmallerThanItsViewStillResists() {
-        expectNoDifference(RubberBand(resistance: 1).clampedPoint(CGPoint(x: 100, y: 0), within: .zero, viewport: CGSize(width: 100, height: 50)), CGPoint(x: 50, y: 0))
-    }
-
     @Test func momentumCoversTheDistanceItsVelocityStates() async {
         await propertyCheck(
             input: Gen.double(in: 1...6_000), Gen.bool, Gen.double(in: 0.001...0.999),

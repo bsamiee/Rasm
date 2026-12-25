@@ -1,6 +1,6 @@
 public import AppKit
 public import CoreGraphics
-internal import Desktop
+public import Desktop
 internal import Foundation
 public import Interface
 internal import MemberwiseInit
