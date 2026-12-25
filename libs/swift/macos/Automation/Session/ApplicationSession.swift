@@ -171,7 +171,7 @@ public actor ApplicationSession {
     let connection: ServerConnection
     let axWorkers: ProcessAXWorkerPool
     let acting = AsyncLock()
-    let reconciling = AsyncLock()
+    let updating = AsyncLock()
     let referenceScope = UUID()
     nonisolated let policy: SessionPolicy
     nonisolated let foregroundGrant: ForegroundGrant
