@@ -1,0 +1,14 @@
+[
+  {
+    "name": "lava-ambientcg-lava-004",
+    "title": "Lava 004_ambientCG",
+    "width": null,
+    "chain": "material_lava/molten"
+  },
+  {
+    "name": "lava-ambientcg-lava-005",
+    "title": "Lava 005_ambientCG",
+    "width": null,
+    "chain": "material_lava/crusting"
+  }
+]

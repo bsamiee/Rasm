@@ -1,0 +1,78 @@
+[
+  {
+    "name": "carpet-ambientcg-carpet-016",
+    "title": "Carpet 016_ambientCG",
+    "width": null,
+    "chain": "material_pile/carpet_loop"
+  },
+  {
+    "name": "carpet-polyhaven-dirty-carpet",
+    "title": "Dirty Carpet_Poly Haven",
+    "width": null,
+    "chain": "material_pile/carpet_cut"
+  },
+  {
+    "name": "carpet-thick-pile",
+    "title": "Thick Carpet A - Plain Color_Textures",
+    "width": 0.2,
+    "chain": "material_pile/carpet_loop",
+    "values": {
+      "material_pile": {
+        "yarn.color": [
+          0.52,
+          0.44,
+          0.33
+        ],
+        "yarn.blend": [
+          0.44,
+          0.36,
+          0.26
+        ],
+        "yarn.diameter": 0.0112,
+        "yarn.looseness": 0.85,
+        "tufts.pitch": [
+          0.0094,
+          0.008
+        ],
+        "tufts.scatter": 0.12,
+        "tufts.height_spread": 0.05,
+        "nap.length": 0.007,
+        "nap.clump": 0.0094,
+        "hairs.strands.density": 0.3,
+        "heather_share": 0.0
+      }
+    }
+  },
+  {
+    "name": "carpet-polyhaven-tatami-mat",
+    "title": "Tatami Mat_Poly Haven",
+    "width": null,
+    "chain": "material_weave/wicker",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.36,
+          0.31,
+          0.19
+        ],
+        "warp.yarn.diameter": 0.001,
+        "warp.pitch": 0.015,
+        "weft.yarn.color": [
+          0.3,
+          0.26,
+          0.13
+        ],
+        "weft.yarn.diameter": 0.0014,
+        "weft.yarn.shade": 0.12,
+        "weft.pitch": 0.00125,
+        "weft.compression": 0.1,
+        "ground.crossings": [
+          9
+        ],
+        "ground.ends": 2,
+        "ground.picks": 2
+      }
+    },
+    "missing": "Cloth border strips along the edges of a mat, which a layout of units gives"
+  }
+]

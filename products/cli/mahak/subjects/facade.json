@@ -1,0 +1,77 @@
+[
+  {
+    "name": "facade-ambientcg-facade-001",
+    "title": "Facade 001_ambientCG",
+    "width": 20,
+    "chain": "material_units/hexagon_pavers+material_glass/mirror+material_unit_variety/slight+material_pointing/cement",
+    "values": {
+      "material_units": {
+        "turns": 1,
+        "size": [
+          1.45,
+          0.72
+        ],
+        "joint": [
+          0.02,
+          0.02
+        ],
+        "depth": 0.02,
+        "cell": "stack",
+        "tolerance": {
+          "base": "machined",
+          "tilt": [
+            0.004,
+            0.004
+          ]
+        },
+        "edge": "square"
+      },
+      "material_unit_variety": {
+        "density": [
+          0.3,
+          0.28,
+          0.25
+        ]
+      },
+      "material_pointing": {
+        "mortar": {
+          "color": [
+            0.02,
+            0.02,
+            0.02
+          ]
+        },
+        "joint": {
+          "recess": 0.008
+        }
+      }
+    }
+  },
+  {
+    "name": "facade-ambientcg-facade-018a",
+    "title": "Facade 018A_ambientCG",
+    "width": 13.0,
+    "chain": "material_brick/pressed",
+    "values": {
+      "material_brick": {
+        "clay": {
+          "color": [
+            0.24,
+            0.15,
+            0.11
+          ]
+        },
+        "pointing": {
+          "mortar": {
+            "color": [
+              0.3,
+              0.26,
+              0.22
+            ]
+          }
+        }
+      }
+    },
+    "missing": "Openings set into a wall, each with its own depth, frame and pane"
+  }
+]

@@ -1,0 +1,234 @@
+[
+  {
+    "name": "travertine-honed-cladding",
+    "title": "Honed Travertine Large Format Wall Cladding, Cream_12119_Poliigon",
+    "width": 2.5,
+    "chain": "material_units/wall_tile+material_banded_stone/travertine_classico+material_unit_variety/slight",
+    "values": {
+      "material_units": {
+        "size": [
+          0.5,
+          0.833
+        ],
+        "joint": [
+          0.001,
+          0.001
+        ],
+        "depth": 0.002,
+        "cell": "material_cell_running",
+        "cut": [
+          1.6,
+          1.6,
+          1.6
+        ]
+      },
+      "material_banded_stone": {
+        "rock.minerals[0].body.color": [
+          0.52,
+          0.405,
+          0.29
+        ],
+        "rock.minerals[1].body.color": [
+          0.28,
+          0.195,
+          0.125
+        ],
+        "rock.minerals[2].body.color": [
+          0.32,
+          0.265,
+          0.2
+        ],
+        "rock.minerals[3].body.color": [
+          0.63,
+          0.53,
+          0.41
+        ],
+        "slabs.turn": 1.5708,
+        "finish.roughness": 0.4,
+        "rock.inclusions[0].raggedness": 0.35
+      }
+    }
+  },
+  {
+    "name": "travertine-brown-polished",
+    "title": "Polished Travertine Stone Slab, Brown_13448_Poliigon",
+    "width": 2.5,
+    "chain": "material_banded_stone/travertine_noce",
+    "values": {
+      "material_banded_stone": {
+        "finish.roughness": 0.06,
+        "rock.inclusions[0].raggedness": 0.35
+      }
+    }
+  },
+  {
+    "name": "travertine-yellow-polished",
+    "title": "Polished Travertine Stone Slab_13452_Poliigon",
+    "width": 2.5,
+    "chain": "material_banded_stone/travertine_giallo",
+    "values": {
+      "material_banded_stone": {
+        "finish.roughness": 0.06,
+        "rock.inclusions[1].occupancy": 0,
+        "rock.inclusions[0].raggedness": 0.35
+      }
+    }
+  },
+  {
+    "name": "travertine-ambientcg-travertine-009",
+    "title": "Travertine 009_ambientCG",
+    "width": null,
+    "chain": "material_banded_stone/travertine_navona",
+    "values": {
+      "material_banded_stone": {
+        "rock.minerals[0].body.color": [
+          0.83,
+          0.68,
+          0.48
+        ],
+        "rock.minerals[1].body.color": [
+          0.62,
+          0.48,
+          0.31
+        ],
+        "rock.minerals[2].body.color": [
+          0.66,
+          0.56,
+          0.41
+        ],
+        "rock.minerals[3].body.color": [
+          0.92,
+          0.82,
+          0.63
+        ],
+        "slabs.dip": 0,
+        "rock.inclusions[0].occupancy": 0,
+        "rock.inclusions[1].occupancy": 0,
+        "rock.mottling.elongation": [
+          6,
+          6
+        ]
+      }
+    }
+  },
+  {
+    "name": "travertine-slab-vein-cut",
+    "title": "Travertine Slab 3_Textures",
+    "width": 1.5,
+    "chain": "material_banded_stone/travertine_classico",
+    "values": {
+      "material_banded_stone": {
+        "rock.inclusions[0].elongation": 4.5,
+        "rock.inclusions[1].occupancy": 0,
+        "finish.roughness": 0.45,
+        "rock.inclusions[0].raggedness": 0.35
+      }
+    }
+  },
+  {
+    "name": "travertine-vein-cut-facade",
+    "title": "Vein Cut Travertine Stone Facade_13028_Poliigon",
+    "width": 2.5,
+    "chain": "material_units/wall_tile+material_banded_stone/travertine_classico",
+    "values": {
+      "material_units": {
+        "size": [
+          1.25,
+          1.12
+        ],
+        "joint": [
+          0.002,
+          0.002
+        ],
+        "depth": 0.003,
+        "cell": "material_cell_running",
+        "cut": [
+          1.6,
+          1.6,
+          1.6
+        ],
+        "tolerance.thickness": 0.0008
+      },
+      "material_banded_stone": {
+        "rock.inclusions[0].spacing": 0.012,
+        "rock.inclusions[0].elongation": 4,
+        "finish.roughness": 0.6,
+        "rock.inclusions[0].raggedness": 0.35
+      }
+    }
+  },
+  {
+    "name": "travertine-worn-tile",
+    "title": "Large Travertine Stone Tile Sidewalk_12395_Poliigon",
+    "width": 2.5,
+    "chain": "material_units/wall_tile+material_banded_stone/travertine_classico+material_pointing/cement+material_unit_variety/slight",
+    "values": {
+      "material_units": {
+        "size": [
+          0.62,
+          0.41
+        ],
+        "joint": [
+          0.005,
+          0.005
+        ],
+        "depth": 0.006,
+        "cell": "material_cell_running",
+        "cut": [
+          1.6,
+          1.6,
+          1.6
+        ],
+        "turns": 2,
+        "edge": "material_edge_eased",
+        "edge.breaks.share": 0.3,
+        "edge.breaks.size": 0.012,
+        "edge.breaks.slope": 0.3,
+        "edge.breaks.halvings": 2
+      },
+      "material_banded_stone": {
+        "rock.minerals[0].body.color": [
+          0.42,
+          0.32,
+          0.22
+        ],
+        "rock.minerals[1].body.color": [
+          0.25,
+          0.15,
+          0.085
+        ],
+        "rock.minerals[2].body.color": [
+          0.2,
+          0.17,
+          0.14
+        ],
+        "rock.minerals[3].body.color": [
+          0.56,
+          0.46,
+          0.34
+        ],
+        "slabs.dip": 1.3,
+        "rock.inclusions[0].spacing": 0.02,
+        "rock.mottling.wavelength": 0.12,
+        "finish.roughness": 0.7,
+        "finish.relief": 1,
+        "rock.inclusions[0].raggedness": 0.35
+      },
+      "material_pointing": {
+        "mortar.color": [
+          0.13,
+          0.12,
+          0.11
+        ],
+        "joint.recess": 0.002
+      },
+      "material_unit_variety": {
+        "density": [
+          0.18,
+          0.2,
+          0.24
+        ]
+      }
+    }
+  }
+]

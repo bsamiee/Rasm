@@ -1,0 +1,26 @@
+[
+  {
+    "name": "bronze-brushed",
+    "title": "Brushed Bronze Metal_13348_Poliigon",
+    "width": 0.3,
+    "chain": "material_metal/satin_bronze"
+  },
+  {
+    "name": "bronze-cast",
+    "title": "Cast Bronze Metal_13349_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/bronze+material_finish/cast+material_tarnish/fresh"
+  },
+  {
+    "name": "bronze-cast-pitted",
+    "title": "Pitted Cast Bronze Metal_13350_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/bronze+material_finish/cast_pitted+material_tarnish/handled"
+  },
+  {
+    "name": "bronze-polished",
+    "title": "Polished Bronze Metal_13356_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/bronze+material_finish/mirror+material_tarnish/handled"
+  }
+]

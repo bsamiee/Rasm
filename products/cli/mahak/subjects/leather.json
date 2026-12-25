@@ -1,0 +1,75 @@
+[
+  {
+    "name": "leather-polyhaven-brown-leather",
+    "title": "Brown Leather_Poly Haven",
+    "width": 0.3,
+    "chain": "material_leather/pigmented{\"hide\":{\"anatomy\":{\"heading\":1.5708,\"stretch\":0.5},\"grain\":{\"lines\":{\"across\":0.02,\"along\":0.035,\"turn\":0.3,\"divisions\":9},\"steepness\":0.45,\"coarsening\":0.5},\"folds\":{\"base\":\"folded\",\"steepness\":0.25}},\"dye\":{\"color\":[0.0878,0.0285,0.00511],\"depth\":1.0,\"absorption\":0.25,\"mottling\":0.08,\"reach\":0.05},\"finish\":{\"film\":{\"base\":\"patent\",\"thickness\":2e-05,\"leveling\":0.0001,\"roughness\":0.62}}}"
+  },
+  {
+    "name": "leather-substance-calfskin-leather-mariposa-emboss",
+    "title": "Calfskin Leather Mariposa Emboss_Substance",
+    "width": 0.3,
+    "chain": "material_leather/aniline{\"hide\":{\"body\":{\"color\":[0.84,0.5,0.27]}},\"dye\":{\"color\":[0.803,0.445,0.225],\"depth\":1.0,\"absorption\":0.8,\"mottling\":0.08,\"reach\":0.05},\"finish\":{\"film\":{\"base\":\"patent\",\"thickness\":2e-05,\"leveling\":0.0001,\"roughness\":0.41}}}",
+    "missing": "The drawing itself. material_layer over the same hide presses it with a picture as its area and a thickness of -0.0004, which a chain has no words for"
+  },
+  {
+    "name": "leather-distressed-amber",
+    "title": "Distressed Leather, Amber_9245_Poliigon",
+    "width": 0.3,
+    "chain": "material_leather/distressed{\"dye\":{\"color\":[0.364,0.063,0.0281],\"depth\":1.0,\"absorption\":0.25,\"mottling\":0.35,\"reach\":0.03}}"
+  },
+  {
+    "name": "leather-ambientcg-leather-030",
+    "title": "Leather 030_ambientCG",
+    "width": 0.3,
+    "chain": "material_leather/aniline{\"hide\":{\"anatomy\":{\"heading\":1.5708},\"grain\":{\"base\":\"pebble\",\"steepness\":0.45,\"coarsening\":1.4,\"lines\":{\"across\":0.034,\"along\":0.06}},\"folds\":{\"base\":\"folded\",\"steepness\":0.3}},\"dye\":{\"color\":[0.0435,0.0208,0.0161],\"depth\":1.0,\"absorption\":0.25,\"mottling\":0.08,\"reach\":0.05},\"dressing\":{\"burnish\":0.7},\"finish\":{\"film\":{\"base\":\"patent\",\"thickness\":2e-05,\"leveling\":0.0001,\"roughness\":0.44}}}"
+  },
+  {
+    "name": "leather-ambientcg-leather-037",
+    "title": "Leather 037_ambientCG",
+    "width": 0.15,
+    "chain": "material_leather/pigmented{\"hide\":{\"grain\":{\"steepness\":0.6,\"coarsening\":0.25,\"lines\":{\"turn\":0.9,\"spread\":0.3,\"zoning\":0.0}}},\"dye\":{\"color\":[0.139,0.0423,0.0244],\"depth\":1.0,\"absorption\":0.25,\"mottling\":0.02,\"reach\":0.05},\"finish\":{\"film\":{\"base\":\"patent\",\"thickness\":2e-05,\"leveling\":0.0001,\"roughness\":0.38}}}"
+  },
+  {
+    "name": "leather-polyhaven-leather-red-02",
+    "title": "Leather Red 02_Poly Haven",
+    "width": 0.15,
+    "chain": "material_leather/pigmented{\"hide\":{\"anatomy\":{\"heading\":0.1,\"stretch\":0.25},\"grain\":{\"steepness\":0.6,\"fullness\":0.8,\"coarsening\":0.9},\"folds\":{\"base\":\"folded\",\"steepness\":0.2}},\"dye\":{\"color\":[0.0971,0.0319,0.0196],\"depth\":1.0,\"absorption\":0.25,\"mottling\":0.08,\"reach\":0.05},\"finish\":{\"film\":{\"base\":\"patent\",\"thickness\":2e-05,\"leveling\":0.0001,\"roughness\":0.48}}}"
+  },
+  {
+    "name": "leather-pebble-grain",
+    "title": "Pebble Grain Leather, Teal_9243_Poliigon",
+    "width": 0.3,
+    "chain": "material_leather/pigmented{\"dye\":{\"color\":[0.00502,0.0144,0.0219],\"depth\":1.0,\"absorption\":0.25,\"mottling\":0.03,\"reach\":0.05},\"finish\":{\"film\":{\"base\":\"patent\",\"thickness\":2e-05,\"leveling\":0.0001,\"roughness\":0.5}}}"
+  },
+  {
+    "name": "leather-plain-closeup",
+    "title": "Plain Leather_Textures",
+    "width": 0.2,
+    "chain": "material_leather/aniline{\"hide\":{\"folds\":{\"base\":\"folded\",\"steepness\":0.55,\"gathered\":0.75,\"lines\":{\"across\":0.02,\"along\":0.06,\"turn\":0.9,\"spread\":0.8,\"share\":0.85}},\"grain\":{\"base\":\"fine\",\"steepness\":0.3}},\"dye\":{\"color\":[0.0821,0.0285,0.0138],\"depth\":1.0,\"absorption\":0.25,\"mottling\":0.04,\"reach\":0.05},\"finish\":{\"film\":{\"base\":\"patent\",\"thickness\":2e-05,\"leveling\":0.0001,\"roughness\":0.37}}}"
+  },
+  {
+    "name": "leather-tanned-worn",
+    "title": "Worn Tanned Leather, Red Orange_9323_Poliigon",
+    "width": 0.3,
+    "chain": "material_leather/waxed{\"dye\":{\"color\":[0.24,0.0376,0.0161],\"depth\":1.0,\"absorption\":0.25,\"mottling\":0.45,\"reach\":0.04},\"dressing\":{\"load\":0.45,\"rubbing\":0.6,\"burnish\":0.3,\"haze\":0.2}}"
+  },
+  {
+    "name": "leather-wrinkled-top-grade",
+    "title": "Wrinkled Top Grade Leather, Brown_9247_Poliigon",
+    "width": 0.3,
+    "chain": "material_leather/aniline{\"hide\":{\"folds\":{\"steepness\":0.6,\"gathered\":0.45,\"lines\":{\"attitude\":{\"strike\":1.5},\"turn\":0.25,\"along\":0.09}},\"follicles\":[{\"base\":\"cattle\",\"radius\":6e-05,\"groups\":{\"pitch\":[0.0009,0.0008]}}]},\"dye\":{\"color\":[0.0142,0.00302,0.00202],\"depth\":1.0,\"absorption\":0.25,\"mottling\":0.08,\"reach\":0.05},\"finish\":{\"film\":{\"base\":\"patent\",\"thickness\":2e-05,\"leveling\":0.0001,\"roughness\":0.55}}}"
+  },
+  {
+    "name": "leather-flesh-side",
+    "title": "Leather Back Side_Textures",
+    "width": 0.15,
+    "chain": "material_leather/aniline{\"hide\":{\"base\":\"nubuck\",\"body\":{\"color\":[0.6,0.6,0.6],\"roughness\":0.75},\"folds\":{\"steepness\":0.0},\"grain\":{\"steepness\":0.0},\"follicles\":[{\"base\":\"goat_coarse\",\"members\":2,\"spacing\":0.0004,\"radius\":0.00016,\"depth\":0.7,\"slant\":1.6,\"groups\":{\"pitch\":[0.0014,0.0012],\"irregularity\":0.8}}],\"sueding\":{\"sanding\":0.15}},\"dye\":{\"color\":[0.362,0.365,0.377],\"depth\":1.0,\"absorption\":0.0,\"mottling\":0.08,\"reach\":0.05}}"
+  },
+  {
+    "name": "leather-suede",
+    "title": "Rough Suede Leather_9257_Poliigon",
+    "width": 0.3,
+    "chain": "material_leather/aniline{\"hide\":{\"base\":\"suede\"},\"dye\":{\"color\":[0.296,0.107,0.0745],\"depth\":1.0,\"absorption\":0.0,\"mottling\":0.08,\"reach\":0.05},\"dressing\":{\"load\":0.0,\"burnish\":0.0}}"
+  }
+]

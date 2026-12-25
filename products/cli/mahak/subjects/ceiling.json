@@ -1,0 +1,71 @@
+[
+  {
+    "name": "ceiling-polyhaven-ceiling-interior",
+    "title": "Ceiling Interior_Poly Haven",
+    "width": 2.0,
+    "chain": "material_bed/rippled_sand",
+    "values": {
+      "material_bed": {
+        "body.color": [
+          0.2,
+          0.158,
+          0.13
+        ],
+        "body.roughness": 0.76,
+        "swell.amplitude": 0.002,
+        "swell.reach": 0.4,
+        "ripples.wavelength": 0.035,
+        "ripples.index": 11.0,
+        "ripples.repose": 0.45,
+        "ripples.wind": 2.2,
+        "ripples.run": 1.6,
+        "ripples.spread": 0.55,
+        "ripples.sorting": 0.0,
+        "speckle": 0.0,
+        "relief": 0.0002,
+        "grain": 0.01
+      }
+    }
+  },
+  {
+    "name": "ceiling-ambientcg-office-ceiling-005",
+    "title": "Office Ceiling 005_ambientCG",
+    "width": 13.0,
+    "chain": "material_acoustic_tile/fissured",
+    "values": {
+      "material_acoustic_tile": {
+        "body.color": [
+          0.89,
+          0.89,
+          0.89
+        ],
+        "tiles.size": [
+          1.58,
+          1.58
+        ],
+        "tiles.joint": [
+          0.03,
+          0.03
+        ],
+        "rail.color": [
+          0.8,
+          0.8,
+          0.8
+        ],
+        "fitting": {
+          "color": [
+            0.13,
+            0.13,
+            0.13
+          ],
+          "roughness": 0.3,
+          "ior": 1.5
+        },
+        "fittings": [
+          4,
+          4
+        ]
+      }
+    }
+  }
+]

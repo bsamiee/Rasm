@@ -53,6 +53,7 @@ Generated paths, which Git ignores:
 |  [12]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
 |  [13]   | `$XDG_CACHE_HOME/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
 |  [14]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
+|  [15]   | `$XDG_CACHE_HOME/nx-cpp/`                                | Shaders and clangd findings, by content          |
 
 Layout rules:
 - Preset `unreal` appends the engine root to its preset name in the build tree and output paths
@@ -245,6 +246,7 @@ Clang tooling:
 - `Checks` omits `custom-*`, which preset `tidy` adds through `--checks`
 - `hk check` runs clang-tidy on standalone C++ fixtures and Objective-C templates on macOS
 - `nx check <project>` runs `custom-*` on the translation units of the lint preset, and `clangd` reads the standard checks
+- `nx check--cpp-clangd rasm -- <path>` prints what an editor shows in C, C++ and Objective-C files below a path, or in all of them
 - `.clangd` reads `.cache/.build/cmake/lint` for libraries, suites, test support, and benchmarks on every host
 - `.clangd` uses `/usr/bin/clang` for standalone Apple sources and headers. `QueryDriver` and `-nobuiltininc` select its built-in headers once
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
@@ -335,6 +337,8 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Tag any other case `[isolated]` where it can crash the host
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
 - Shader library compilation writes `<target>.metallib` beside `<target>` through `.config/metal.cfg`
+- Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
+- Compiles and clangd take one of `cores / 2` places every run on the machine shares, and two runs asking for one shader share its compile
 - `INCLUDE_TARGETS` adds member header roots and compiles their `kernels` file sets when `SOURCES` names no file
 - Each shader compiles once per tree and option set with the header roots of its own member, and every library holding it links that result
 - Metal fixtures open the library beside their executable, and other targets embed it with `#embed "<target>.metallib"`

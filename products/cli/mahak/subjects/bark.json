@@ -1,0 +1,32 @@
+[
+  {
+    "name": "bark-polyhaven-bark-brown-02",
+    "title": "Bark Brown 02_Poly Haven",
+    "width": 1.0,
+    "chain": "material_bark/oak_mossy"
+  },
+  {
+    "name": "bark-king-palm",
+    "title": "King Palm Bark 1_Textures",
+    "width": 1.2,
+    "chain": "material_bark/palm"
+  },
+  {
+    "name": "bark-polyhaven-pine-bark",
+    "title": "Pine Bark_Poly Haven",
+    "width": 2.0,
+    "chain": "material_bark/pine"
+  },
+  {
+    "name": "bark-tree-fern",
+    "title": "Tropical Bark (Cyathea Arborea)_Textures",
+    "width": 0.4,
+    "chain": "material_bark/fern"
+  },
+  {
+    "name": "bark-tropical-furrowed",
+    "title": "Tropical Bark_Textures",
+    "width": 0.9,
+    "chain": "material_bark/tropical"
+  }
+]

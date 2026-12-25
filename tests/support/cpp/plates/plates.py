@@ -75,7 +75,7 @@ def main(jobs: Path) -> None:
     for subject in json.loads(jobs.read_text()):
         name, chain, extent, close, side = subject["name"], subject["chain"], subject["size"], subject["close"], subject.get("side", 1024)
         try:
-            planes = {view: rows_of(library, chain, width, side, origin, subject.get("records")) for view, width, origin in (("whole", extent, (0.0, 0.0)), ("close", close, (0.31 * extent, 0.37 * extent)))}
+            planes = {view: rows_of(library, chain, width, 2 * side if width >= 1.0 else side, origin, subject.get("records")) for view, width, origin in (("whole", extent, (0.0, 0.0)), ("close", close, (0.31 * extent, 0.37 * extent)))}
         except (AttributeError, ValueError) as error:
             refused.append(name)
             print(f"{name}: MISSING {str(error).rsplit(':', 1)[-1].strip()}", flush=True)

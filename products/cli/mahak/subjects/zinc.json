@@ -1,0 +1,14 @@
+[
+  {
+    "name": "zinc-galvanized-corrugated",
+    "title": "Galvanized Corrugated Metal, Gray_11184_Poliigon",
+    "width": 2.5,
+    "chain": "material_profile/corrugated+material_alloy/zinc+material_finish/grit_blasted+material_corrosion/white_rust"
+  },
+  {
+    "name": "zinc-crosshatched",
+    "title": "Crosshatched Zinc Metal_13373_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/zinc+material_finish/crosshatched"
+  }
+]

@@ -284,7 +284,7 @@ static inline auto draped(const material_inclusion kind, const Strata_point at, 
     const auto parted = [&] {
         const Embedded body = embedded(kind, kind.spacing, at, 1.0F, field, branch(field, 0U));
         const Dual<3> level = body.level(kind.elongation) / metal::max(body.radius, FLT_MIN);
-        const Dual<3> squeeze = body.local[1] / max(level * level, 1.0F) * (-kind.draping * body.fade);
+        const Dual<3> squeeze = body.local[1] / max(squared(level), 1.0F) * (-kind.draping * body.fade);
         return body.radius > 0.0F ? with<&Strata_point::depth>(at, at.depth + squeeze) : at;
     };
     return kind.draping > 0.0F && kind.scales > 0U && kind.spacing > 0.0F ? parted() : at;
@@ -376,7 +376,7 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
     const auto tread = [&] { return rise + along((saturate((lamina.place - 1.0F) / metal::max(riser, FLT_EPSILON) + 1.0F) - lamina.place) * lamina.thickness, face); };
     const auto weathered = [&] {
         const Dual<3> inside = saturate(layers.bed.contact * safe_div(2.0F, layers.bed.thickness));
-        return along(inside * (inside - 2.0F), face) * (recession * layers.bed.resolved * unit_draws(int2(1, 0), layers.bed.key).x);
+        return along(squared(1.0F - inside) - 1.0F, face) * (recession * layers.bed.resolved * unit_draws(int2(1, 0), layers.bed.key).x);
     };
     const Dual<2> hollow = recession > 0.0F && layering.beds.thickness > 0.0F ? weathered() : Dual<2>(0.0F);
     return held.replaced(surfaced(made, held.surface), 1.0F, texture.dominant())

@@ -1,0 +1,14 @@
+[
+  {
+    "name": "vinyl-flooring-polyhaven-linoleum-brown",
+    "title": "Linoleum Brown_Poly Haven",
+    "width": 2.0,
+    "chain": "material_molded/epdm_granules{\"body\":{\"color\":[0.319,0.195,0.099],\"roughness\":0.5,\"haze\":0.5,\"haze_spread\":0.35},\"granules\":{\"bed\":{\"steepness\":0.02,\"lines\":{\"aperture\":0.0002}},\"kinds\":[{\"color\":[0.36,0.23,0.12],\"share\":0.3},{\"color\":[0.27,0.16,0.08],\"share\":0.3},{\"color\":[0.2,0.115,0.055],\"share\":0.06}],\"shade\":0.06},\"erosion\":{\"base\":\"vdi_24\"}}+material_dust/household{\"hiding\":0.06}"
+  },
+  {
+    "name": "vinyl-flooring-polyhaven-old-linoleum-flooring-01",
+    "title": "Old Linoleum Flooring 01_Poly Haven",
+    "width": 1.9900001287460327,
+    "chain": "material_units/wall_tile{\"size\":[0.166,0.166],\"joint\":[0.0015,0.0015],\"depth\":0.0002,\"cell\":\"octagon\",\"tolerance\":{\"thickness\":0.0}}+material_molded/vinyl_leather_grain{\"body\":{\"color\":{\"least\":[0.434,0.228,0.078],\"most\":[0.27,0.11,0.026],\"field\":{\"kind\":\"property\",\"property\":\"part\"}},\"roughness\":0.25},\"grain\":{\"creases\":{\"steepness\":0.0}},\"clouds\":[{\"color\":[0.62,0.42,0.2],\"hiding\":0.45,\"roughness\":0.3,\"cover\":0.45,\"patch\":0.05,\"contrast\":0.9}],\"scuffs\":[{\"base\":\"nicks\"},{\"base\":\"hairlines\"}]}"
+  }
+]

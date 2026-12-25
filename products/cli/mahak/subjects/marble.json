@@ -1,0 +1,128 @@
+[
+  {
+    "name": "marble-nero-marquina",
+    "title": "Black Veined Marble Polished Stone_13400_Poliigon",
+    "width": 2.5,
+    "chain": "material_veined/nero_marquina"
+  },
+  {
+    "name": "marble-emperador-fractured",
+    "title": "Fractured Veined Marble Polished Stone_13394_Poliigon",
+    "width": 2.5,
+    "chain": "material_veined/emperador_gris"
+  },
+  {
+    "name": "marble-nero-saint-laurent",
+    "title": "Nero Saint Laurent Marble Polished Stone, Black_13153_Poliigon",
+    "width": 2.5,
+    "chain": "material_veined/nero_saint_laurent"
+  },
+  {
+    "name": "marble-bardiglio-grey",
+    "title": "Polished Marble Slab, Dark Grey_13540_Poliigon",
+    "width": 2.5,
+    "chain": "material_veined/bardiglio"
+  },
+  {
+    "name": "marble-deep-blue-gold-vein",
+    "title": "Polished Marble Stone, Deep Blue_13151_Poliigon",
+    "width": 2.5,
+    "chain": "material_veined/azul"
+  },
+  {
+    "name": "marble-breccia-yellow",
+    "title": "Breccia Veined Marble Slab, Yellow_14081_Poliigon",
+    "width": 2.5,
+    "chain": "material_veined/dorata"
+  },
+  {
+    "name": "marble-calacatta-viola",
+    "title": "Calacatta Viola Marble Stone, White And Burgundy_13157_Poliigon",
+    "width": 2.5,
+    "chain": "material_veined/calacatta_viola"
+  },
+  {
+    "name": "marble-substance-cipollino-marble",
+    "title": "Cipollino Marble_Substance",
+    "width": 1.0,
+    "chain": "material_banded_stone/cipollino"
+  },
+  {
+    "name": "marble-palissandro-bronzo",
+    "title": "Palissandro Bronzo Marble Polished Stone, Brown_13162_Poliigon",
+    "width": 2.5,
+    "chain": "material_banded_stone/palissandro"
+  },
+  {
+    "name": "marble-substance-pavonazzetto-marble",
+    "title": "Pavonazzetto Marble_Substance",
+    "width": 1.0,
+    "chain": "material_veined/breccia"
+  },
+  {
+    "name": "marble-sage-green",
+    "title": "Polished Slab Marble, Sage_12967_Poliigon",
+    "width": 2.5,
+    "chain": "material_veined/ming"
+  },
+  {
+    "name": "marble-substance-skyros-marble",
+    "title": "Skyros Marble_Substance",
+    "width": 1.0,
+    "chain": "material_veined/skyros"
+  },
+  {
+    "name": "marble-verde-guatemala",
+    "title": "Verde Guatemala Marble Polished Stone, Forest Green_13156_Poliigon",
+    "width": 2.5,
+    "chain": "material_veined/verde_guatemala"
+  },
+  {
+    "name": "marble-calacatta-gold",
+    "title": "Calacatta Gold Marble Polished Stone, White_13155_Poliigon",
+    "width": 2.5,
+    "chain": "material_veined/calacatta_gold"
+  },
+  {
+    "name": "marble-substance-greco-scritto-marble",
+    "title": "Greco Scritto Marble_Substance",
+    "width": 1.0,
+    "chain": "material_veined/greco_scritto"
+  },
+  {
+    "name": "marble-ambientcg-marble-006",
+    "title": "Marble 006_ambientCG",
+    "width": 1.0,
+    "chain": "material_veined/belvedere"
+  },
+  {
+    "name": "marble-ambientcg-marble-012",
+    "title": "Marble 012_ambientCG",
+    "width": 1.0,
+    "chain": "material_veined/nuvolato"
+  },
+  {
+    "name": "marble-ambientcg-marble-016",
+    "title": "Marble 016_ambientCG",
+    "width": 1.0,
+    "chain": "material_veined/grigio_carnico"
+  },
+  {
+    "name": "marble-ambientcg-marble-021",
+    "title": "Marble 021_ambientCG",
+    "width": 1.0,
+    "chain": "material_veined/dolomite"
+  },
+  {
+    "name": "marble-veined-gold-beige",
+    "title": "Polished Veined Marble Slab, Gold And Beige_13542_Poliigon",
+    "width": 2.5,
+    "chain": "material_veined/onice"
+  },
+  {
+    "name": "marble-polyhaven-marble-01",
+    "title": "Marble 01_Poly Haven",
+    "width": 1.5,
+    "chain": "material_units/paving+material_veined/crema_marfil+material_pointing/lime"
+  }
+]

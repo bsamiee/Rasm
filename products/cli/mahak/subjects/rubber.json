@@ -1,0 +1,32 @@
+[
+  {
+    "name": "rubber-studded-floor",
+    "title": "Industrial Rubber Studded Flooring_12993_Poliigon",
+    "width": 2.5,
+    "chain": "material_molded/rubber_studded{\"body\":{\"color\":[0.062,0.06,0.059],\"roughness\":0.6}}+material_dust/household{\"hiding\":0.25}"
+  },
+  {
+    "name": "rubber-epdm-poured",
+    "title": "Poured EPDM Rubber Sports Surface, Brick Red_8561_Poliigon",
+    "width": 2.5,
+    "chain": "material_molded/epdm_granules{\"body\":{\"color\":[0.124,0.041,0.027]}}"
+  },
+  {
+    "name": "rubber-polyhaven-rubber-tiles",
+    "title": "Rubber Tiles_Poly Haven",
+    "width": 2.0,
+    "chain": "material_units/wall_tile{\"size\":[0.5,0.5],\"joint\":[0.002,0.002],\"depth\":0.004,\"angle\":1.5708,\"cell\":\"running\",\"tolerance\":{\"shift\":[0.0008,0.0008],\"thickness\":0.0004},\"edge\":{\"width\":0.002,\"depth\":0.0008}}+material_molded/rubber{\"body\":{\"color\":[0.014,0.015,0.018],\"roughness\":0.55},\"scuffs\":[{\"base\":\"nicks\",\"filling\":0.6},{\"base\":\"hairlines\"}],\"clouds\":[{\"base\":\"wax\",\"cover\":0.12}]}"
+  },
+  {
+    "name": "rubber-ambientcg-rubber-004",
+    "title": "Rubber 004_ambientCG",
+    "width": 0.3,
+    "chain": "material_molded/epdm_granules{\"body\":{\"color\":[0.022,0.024,0.031],\"roughness\":0.45},\"granules\":{\"bed\":{\"steepness\":0.45,\"lines\":{\"across\":0.017,\"along\":0.024,\"aperture\":0.0006}},\"kinds\":[{\"color\":[0.012,0.012,0.014],\"share\":0.35},{\"color\":[0.034,0.038,0.055],\"share\":0.2},{\"color\":[0.05,0.055,0.07],\"share\":0.05}]}}"
+  },
+  {
+    "name": "rubber-tire-tread",
+    "title": "Zigzag Tread Rubber Tire_12034_Poliigon",
+    "width": 0.3,
+    "chain": "material_molded/tire{\"body\":{\"color\":[0.0105,0.012,0.013]}}"
+  }
+]

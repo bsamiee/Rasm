@@ -1,0 +1,53 @@
+[
+  {
+    "name": "rope-ambientcg-rope-001",
+    "title": "Rope 001_ambientCG",
+    "width": null,
+    "chain": "material_winding/manila_rope",
+    "values": {
+      "material_winding": {
+        "yarn.color": [
+          0.207,
+          0.155,
+          0.082
+        ],
+        "yarn.blend": [
+          0.29,
+          0.22,
+          0.13
+        ],
+        "yarn.plies": 1,
+        "yarn.ply_twist": 0.0,
+        "yarn.twist": 9.0,
+        "yarn.diameter": 0.017,
+        "pitch": 0.0165,
+        "heading": -0.46
+      }
+    }
+  },
+  {
+    "name": "rope-twisted",
+    "title": "Rope_Textures",
+    "width": 0.15,
+    "chain": "material_winding/manila_rope",
+    "values": {
+      "material_winding": {
+        "yarn.color": [
+          0.275,
+          0.258,
+          0.223
+        ],
+        "yarn.blend": [
+          0.36,
+          0.34,
+          0.3
+        ],
+        "yarn.diameter": 0.036,
+        "yarn.ply_twist": 11.0,
+        "yarn.twist": -16.0,
+        "pitch": 0.0375,
+        "heading": 1.5708
+      }
+    }
+  }
+]

@@ -1,0 +1,32 @@
+[
+  {
+    "name": "wood-floor-basketweave-oak",
+    "title": "Basketweave Oak Wood Flooring, Natural Oak_14073_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/oak_basket"
+  },
+  {
+    "name": "wood-floor-chevron-dark",
+    "title": "Chevron Pattern Oak Wood Flooring_14064_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/oak_chevron_smoked"
+  },
+  {
+    "name": "wood-floor-chevron-rustic",
+    "title": "Chevron Rustic Oak Wood Board Flooring_14065_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/oak_chevron_rustic"
+  },
+  {
+    "name": "wood-floor-herringbone-dark",
+    "title": "Satin Herringbone Wood Board_14026_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/oak_herringbone_smoked"
+  },
+  {
+    "name": "wood-floor-oak-staggered-natural",
+    "title": "Staggered Oak Wood Plank Flooring, Natural_13837_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/oak_honey"
+  }
+]

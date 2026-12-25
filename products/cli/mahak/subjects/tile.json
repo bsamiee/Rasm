@@ -1,0 +1,548 @@
+[
+  {
+    "name": "tile-etched-cream",
+    "title": "Etched Ceramic Tile, Cream_12324_Poliigon",
+    "width": 2.5,
+    "chain": "material_units/hexagon_pavers+material_matrix/clay_porcelain+material_unit_variety/slight+material_pointing/cement",
+    "values": {
+      "material_units": {
+        "turns": 1,
+        "size": [
+          0.272,
+          0.203
+        ],
+        "joint": [
+          0.006,
+          0.006
+        ],
+        "depth": 0.003,
+        "cell": "running",
+        "scatter": [
+          0.05,
+          0
+        ],
+        "tolerance": "machined",
+        "edge": "eased",
+        "cut": [
+          1,
+          1,
+          1
+        ]
+      },
+      "material_matrix": {
+        "color": [
+          0.52,
+          0.44,
+          0.37
+        ],
+        "mottle": 0.06
+      },
+      "material_unit_variety": {
+        "density": [
+          0.05,
+          0.06,
+          0.08
+        ]
+      },
+      "material_pointing": {
+        "mortar": {
+          "color": [
+            0.36,
+            0.27,
+            0.17
+          ]
+        },
+        "joint": {
+          "recess": 0.001
+        }
+      }
+    }
+  },
+  {
+    "name": "tile-talavera-blue",
+    "title": "Talavera Ceramic Glossy Tile, Blue_13738_Poliigon",
+    "width": 2.5,
+    "chain": "material_glazed_tile/talavera_azulejo",
+    "missing": "Its own drawing: a stepped band that interlaces from tile to tile, which no ring of petals makes"
+  },
+  {
+    "name": "tile-talavera-relief",
+    "title": "Talavera Relief Ceramic Tile_13529_Poliigon",
+    "width": 2.5,
+    "chain": "material_glazed_tile/talavera_marigold"
+  },
+  {
+    "name": "tile-fishscale-gloss",
+    "title": "Fishscale Ceramic Glossy Tile_13886_Poliigon",
+    "width": 2.5,
+    "chain": "material_glazed_tile/clear",
+    "values": {
+      "material_glazed_tile": {
+        "glaze": {
+          "melt": {
+            "film": {
+              "colorants": [
+                {
+                  "pigment": {
+                    "color": [
+                      0.235,
+                      0.22,
+                      0.235
+                    ]
+                  },
+                  "share": 1
+                }
+              ],
+              "roughness": 0.37
+            }
+          }
+        },
+        "units": {
+          "size": [
+            0.076,
+            0.1765
+          ],
+          "joint": [
+            0.002,
+            0.002
+          ],
+          "cell": "fishscale"
+        }
+      }
+    }
+  },
+  {
+    "name": "tile-polyhaven-marble-mosaic-tiles",
+    "title": "Marble Mosaic Tiles_Poly Haven",
+    "width": 1.6,
+    "chain": "material_terrazzo/palladiana",
+    "values": {
+      "material_terrazzo": {
+        "layout": {
+          "size": [
+            0.194,
+            0.194
+          ],
+          "joint": [
+            0.006,
+            0.006
+          ],
+          "depth": 0.003,
+          "cell": "checker"
+        },
+        "binder": {
+          "color": [
+            0.36,
+            0.22,
+            0.12
+          ]
+        },
+        "alternate": [
+          0.11,
+          0.055,
+          0.045
+        ],
+        "alternation": 1
+      }
+    }
+  },
+  {
+    "name": "tile-ambientcg-tiles-119",
+    "title": "Tiles 119_ambientCG",
+    "width": 0.7,
+    "chain": "material_glazed_tile/clear+material_unit_variety/slight",
+    "values": {
+      "material_glazed_tile": {
+        "glaze": {
+          "melt": {
+            "film": {
+              "colorants": [
+                {
+                  "pigment": {
+                    "color": [
+                      0.6,
+                      0.72,
+                      0.56
+                    ]
+                  },
+                  "share": 1
+                }
+              ],
+              "roughness": 0.04
+            }
+          }
+        },
+        "units": {
+          "size": [
+            0.0485,
+            0.0485
+          ],
+          "joint": [
+            0.0015,
+            0.0015
+          ],
+          "cell": "penny_dotted"
+        }
+      },
+      "material_unit_variety": {
+        "density": [
+          0.06,
+          0.04,
+          0.06
+        ],
+        "shade": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            -1.3,
+            -0.54,
+            -0.93
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "name": "tile-ceramic-gloss-stack",
+    "title": "Elongated Vertical Stack Bond Ceramic Glossy Tile_14247_Poliigon",
+    "width": 2.5,
+    "chain": "material_glazed_tile/clear+material_unit_variety/slight",
+    "values": {
+      "material_glazed_tile": {
+        "glaze": {
+          "melt": {
+            "film": {
+              "colorants": [
+                {
+                  "pigment": {
+                    "color": [
+                      0.125,
+                      0.202,
+                      0.22
+                    ]
+                  },
+                  "share": 1
+                }
+              ],
+              "roughness": 0.4
+            }
+          }
+        },
+        "units": {
+          "size": [
+            0.081,
+            0.354
+          ],
+          "joint": [
+            0.002,
+            0.002
+          ],
+          "cell": "stack"
+        }
+      },
+      "material_unit_variety": {
+        "density": [
+          0.1,
+          0.09,
+          0.09
+        ]
+      }
+    }
+  },
+  {
+    "name": "tile-ceramic-gloss-rectangular",
+    "title": "Rectangular Ceramic Glossy Tile_14244_Poliigon",
+    "width": 2.5,
+    "chain": "material_glazed_tile/clear+material_unit_variety/slight",
+    "values": {
+      "material_glazed_tile": {
+        "glaze": {
+          "melt": {
+            "film": {
+              "colorants": [
+                {
+                  "pigment": {
+                    "color": [
+                      0.136,
+                      0.049,
+                      0.058
+                    ]
+                  },
+                  "share": 1
+                }
+              ],
+              "roughness": 0.4
+            }
+          }
+        },
+        "units": {
+          "size": [
+            0.081,
+            0.354
+          ],
+          "joint": [
+            0.002,
+            0.002
+          ],
+          "cell": "stack"
+        }
+      },
+      "material_unit_variety": {
+        "density": [
+          0.09,
+          0.1,
+          0.1
+        ]
+      }
+    }
+  },
+  {
+    "name": "tile-matte-teal",
+    "title": "Rectangular Matte Ceramic Tile, Teal Blue_11282_Poliigon",
+    "width": 2.5,
+    "chain": "material_glazed_tile/turquoise",
+    "values": {
+      "material_glazed_tile": {
+        "glaze": {
+          "melt": {
+            "film": {
+              "colorants": [
+                {
+                  "pigment": {
+                    "color": [
+                      0.133,
+                      0.283,
+                      0.287
+                    ]
+                  },
+                  "share": 1
+                }
+              ],
+              "roughness": 0.44
+            }
+          }
+        },
+        "units": {
+          "size": [
+            0.52,
+            0.134
+          ],
+          "joint": [
+            0.009,
+            0.009
+          ],
+          "cell": "stack"
+        },
+        "joint": {
+          "recess": 0.003
+        },
+        "grout": {
+          "color": [
+            0.36,
+            0.28,
+            0.17
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "tile-polyhaven-tiled-floor-001",
+    "title": "Tiled Floor 001_Poly Haven",
+    "width": 1.5,
+    "chain": "material_units/hexagon_pavers+material_matrix/clay_terracotta+material_pointing/cement",
+    "values": {
+      "material_units": {
+        "turns": 4,
+        "size": [
+          0.296,
+          0.296
+        ],
+        "joint": [
+          0.004,
+          0.004
+        ],
+        "depth": 0.004,
+        "cell": "stack",
+        "tolerance": "machined",
+        "edge": "eased",
+        "cut": [
+          4,
+          4,
+          4
+        ]
+      },
+      "material_matrix": {
+        "color": [
+          0.17,
+          0.108,
+          0.068
+        ],
+        "mottle": 0.3,
+        "patch": 0.12,
+        "roughness": 0.58
+      },
+      "material_pointing": {
+        "mortar": {
+          "color": [
+            0.14,
+            0.115,
+            0.09
+          ]
+        },
+        "joint": {
+          "recess": 0.002
+        }
+      }
+    }
+  },
+  {
+    "name": "tile-ambientcg-tiles-107",
+    "title": "Tiles 107_ambientCG",
+    "width": 1.2,
+    "chain": "material_glazed_tile/clear",
+    "values": {
+      "material_glazed_tile": {
+        "glaze": {
+          "melt": {
+            "film": {
+              "colorants": [
+                {
+                  "pigment": {
+                    "color": [
+                      0.9,
+                      0.9,
+                      0.9
+                    ]
+                  },
+                  "share": 1
+                }
+              ],
+              "roughness": 0.05
+            }
+          }
+        },
+        "units": {
+          "size": [
+            0.147,
+            0.147
+          ],
+          "joint": [
+            0.003,
+            0.003
+          ],
+          "cell": "stack"
+        },
+        "grout": {
+          "color": [
+            0.42,
+            0.42,
+            0.4
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "tile-polyhaven-worn-tile-floor",
+    "title": "Worn Tile Floor_Poly Haven",
+    "width": 1.2,
+    "chain": "material_units/hexagon_pavers+material_concrete/worn+material_paint/alligatored+material_pointing/lime",
+    "values": {
+      "material_units": {
+        "turns": 4,
+        "size": [
+          0.293,
+          0.293
+        ],
+        "joint": [
+          0.007,
+          0.007
+        ],
+        "depth": 0.006,
+        "cell": "stack",
+        "tolerance": "molded",
+        "edge": "worn",
+        "cut": [
+          4,
+          4,
+          4
+        ]
+      },
+      "material_concrete": {
+        "paste": {
+          "cement": {
+            "color": [
+              0.08,
+              0.069,
+              0.049
+            ]
+          }
+        }
+      },
+      "material_pointing": {
+        "mortar": {
+          "color": [
+            0.03,
+            0.026,
+            0.02
+          ]
+        },
+        "joint": {
+          "recess": 0.005
+        }
+      }
+    }
+  },
+  {
+    "name": "tile-glazed-terracotta-circular",
+    "title": "Circular Glazed Terracotta Tile, White_13797_Poliigon",
+    "width": 2.5,
+    "chain": "material_glazed_tile/clear",
+    "values": {
+      "material_glazed_tile": {
+        "glaze": {
+          "melt": {
+            "film": {
+              "colorants": [
+                {
+                  "pigment": {
+                    "color": [
+                      0.73,
+                      0.7,
+                      0.6
+                    ]
+                  },
+                  "share": 1
+                }
+              ],
+              "roughness": 0.14
+            }
+          }
+        },
+        "units": {
+          "size": [
+            0.3095,
+            0.3095
+          ],
+          "joint": [
+            0.003,
+            0.003
+          ],
+          "cell": "roundel"
+        },
+        "clay": "clay_terracotta",
+        "grout": {
+          "color": [
+            0.5,
+            0.25,
+            0.16
+          ]
+        }
+      }
+    }
+  }
+]

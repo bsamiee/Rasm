@@ -1,0 +1,429 @@
+[
+  {
+    "name": "paving-polyhaven-hexagonal-concrete-paving",
+    "title": "Hexagonal Concrete Paving_Poly Haven",
+    "width": 1.98,
+    "chain": "material_units/hexagon_pavers+material_concrete/ground+material_unit_variety/slight+material_pointing/lime",
+    "values": {
+      "material_units": {
+        "size": [
+          0.212,
+          0.182
+        ]
+      },
+      "material_concrete": {
+        "paste": {
+          "cement": {
+            "color": [
+              0.44,
+              0.355,
+              0.255
+            ]
+          }
+        }
+      },
+      "material_pointing": {
+        "mortar": {
+          "color": [
+            0.09,
+            0.075,
+            0.05
+          ]
+        },
+        "joint": {
+          "recess": 0.006
+        }
+      }
+    }
+  },
+  {
+    "name": "paving-polyhaven-medieval-blocks-05",
+    "title": "Medieval Blocks 05_Poly Haven",
+    "width": 2.0,
+    "chain": "material_rubble/sandstone",
+    "values": {
+      "material_rubble": {
+        "units": {
+          "size": [
+            0.42,
+            0.36
+          ],
+          "joint": [
+            0.038,
+            0.038
+          ],
+          "divisions": 3,
+          "tolerance": {
+            "base": "salvaged",
+            "tilt": [
+              0.09,
+              0.09
+            ],
+            "thickness": 0.016
+          }
+        },
+        "stone": {
+          "bed": {
+            "body": {
+              "color": [
+                0.45,
+                0.29,
+                0.155
+              ]
+            }
+          }
+        },
+        "pointing": {
+          "base": "lime",
+          "mortar": {
+            "color": [
+              0.24,
+              0.14,
+              0.066
+            ]
+          },
+          "joint": {
+            "recess": 0.027
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "paving-ambientcg-paving-stones-128",
+    "title": "Paving Stones 128_ambientCG",
+    "width": 3.5,
+    "chain": "material_units/hexagon_pavers+material_banded_stone/sandstone+material_unit_variety/slight",
+    "values": {
+      "material_units": {
+        "turns": 2,
+        "size": [
+          0.58,
+          0.29
+        ],
+        "joint": [
+          0.0015,
+          0.0015
+        ],
+        "depth": 0.002,
+        "cell": "running",
+        "scatter": [
+          0.25,
+          0
+        ],
+        "tolerance": "machined",
+        "edge": "square",
+        "cut": [
+          6,
+          6,
+          6
+        ]
+      },
+      "material_banded_stone": {
+        "rock": {
+          "minerals": [
+            {
+              "body": {
+                "color": [
+                  0.378,
+                  0.352,
+                  0.294
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.18,
+                  0.168,
+                  0.14
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.216,
+                  0.201,
+                  0.168
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.54,
+                  0.503,
+                  0.42
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "material_unit_variety": {
+        "density": [
+          0.28,
+          0.27,
+          0.26
+        ]
+      }
+    }
+  },
+  {
+    "name": "paving-polyhaven-cobblestone-floor-04",
+    "title": "Cobblestone Floor 04_Poly Haven",
+    "width": 1.8,
+    "chain": "material_units/cobbles+material_banded_stone/sandstone+material_unit_variety/slight+material_pointing/lime+material_growth/moss",
+    "values": {
+      "material_units": {
+        "size": [
+          0.128,
+          0.103
+        ],
+        "joint": [
+          0.028,
+          0.028
+        ]
+      },
+      "material_banded_stone": {
+        "rock": {
+          "minerals": [
+            {
+              "body": {
+                "color": [
+                  0.357,
+                  0.294,
+                  0.21
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.17,
+                  0.14,
+                  0.1
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.204,
+                  0.168,
+                  0.12
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.51,
+                  0.42,
+                  0.3
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "material_unit_variety": {
+        "density": [
+          0.22,
+          0.22,
+          0.24
+        ]
+      },
+      "material_pointing": {
+        "mortar": {
+          "color": [
+            0.09,
+            0.07,
+            0.03
+          ]
+        },
+        "joint": {
+          "recess": 0.007
+        }
+      }
+    }
+  },
+  {
+    "name": "paving-polyhaven-cobblestone-floor-08",
+    "title": "Cobblestone Floor 08_Poly Haven",
+    "width": 2.0,
+    "chain": "material_units/cobbles+material_banded_stone/sandstone+material_unit_variety/slight+material_pointing/lime",
+    "values": {
+      "material_units": {
+        "size": [
+          0.15,
+          0.135
+        ],
+        "joint": [
+          0.02,
+          0.02
+        ]
+      },
+      "material_banded_stone": {
+        "rock": {
+          "minerals": [
+            {
+              "body": {
+                "color": [
+                  0.347,
+                  0.32,
+                  0.273
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.165,
+                  0.152,
+                  0.13
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.198,
+                  0.183,
+                  0.156
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.495,
+                  0.458,
+                  0.39
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "material_unit_variety": {
+        "density": [
+          0.2,
+          0.24,
+          0.3
+        ]
+      },
+      "material_pointing": {
+        "mortar": {
+          "color": [
+            0.15,
+            0.125,
+            0.095
+          ]
+        },
+        "joint": {
+          "recess": 0.006
+        }
+      }
+    }
+  },
+  {
+    "name": "paving-medieval-cobblestone",
+    "title": "Medieval Cobblestone Pavement_Textures",
+    "width": 3.0,
+    "chain": "material_concrete/washed",
+    "values": {
+      "material_concrete": {
+        "paste": {
+          "cement": {
+            "color": [
+              0.13,
+              0.108,
+              0.078
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "paving-polyhaven-mossy-cobblestone",
+    "title": "Mossy Cobblestone_Poly Haven",
+    "width": 2.3,
+    "chain": "material_units/cobbles+material_banded_stone/sandstone+material_unit_variety/slight+material_pointing/lime+material_growth/moss",
+    "values": {
+      "material_units": {
+        "size": [
+          0.17,
+          0.113
+        ],
+        "joint": [
+          0.035,
+          0.035
+        ]
+      },
+      "material_banded_stone": {
+        "rock": {
+          "minerals": [
+            {
+              "body": {
+                "color": [
+                  0.252,
+                  0.2,
+                  0.131
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.12,
+                  0.095,
+                  0.062
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.144,
+                  0.114,
+                  0.075
+                ]
+              }
+            },
+            {
+              "body": {
+                "color": [
+                  0.36,
+                  0.285,
+                  0.188
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "material_unit_variety": {
+        "density": [
+          0.35,
+          0.35,
+          0.36
+        ]
+      },
+      "material_pointing": {
+        "mortar": {
+          "color": [
+            0.07,
+            0.065,
+            0.02
+          ]
+        },
+        "joint": {
+          "recess": 0.0045
+        }
+      }
+    }
+  }
+]

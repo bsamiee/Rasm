@@ -342,6 +342,7 @@ static inline auto budded(const material_buds buds, const Stem_point stem, const
     const float2 first = metal::floor(float2(along.value, around.value) - 0.5F);
     const float3 spot(stem.along.value, safe_normalize(float2(stem.across.value, stem.through.value)) * radius);
     const auto crowded = gradient_noise(field).scaled(1.0F / buds.cluster)(spot);
+    const float2 tangent = float2(spot.z, -spot.y) / radius;
     const float likely = buds.share * metal::exp(buds.clustering * (crowded.value / noise_deviation - 0.5F * buds.clustering));
     const float lobed = buds.raggedness > 0.0F ? buds.raggedness * gradient_noise(branch(field, 1U)).scaled(2.0F / buds.size)(spot).value / noise_deviation : 0.0F;
     const auto swollen = [&] {
@@ -361,9 +362,11 @@ static inline auto budded(const material_buds buds, const Stem_point stem, const
             const Dual<3> apart = squared(u) + squared(v);
             const float rim = (buds.core * (1.0F + lobed) - metal::sqrt(apart.value)) * 0.5F * buds.size * size;
             const float pin = buds.core > 0.0F ? metal::saturate(0.5F + rim / pixel) : 0.0F;
-            return {held.growth + exp(-apart) * (buds.depth * size), held.along, held.across, held.through, held.knot, held.bark, metal::max(held.resin, pin)};
+            const Dual<3> parting = exp(-apart);
+            const Dual<3> aside = v * parting * (0.5F * buds.size * size);
+            return {held.growth + parting * (buds.depth * size), held.along, held.across + aside * tangent.x, held.through + aside * tangent.y, held.knot, held.bark, metal::max(held.resin, pin)};
         };
-        return draw.w < likely ? dimpled() : held;
+        return draw.w * (1.0F + likely) < likely ? dimpled() : held;
     });
 }
 

@@ -1,0 +1,268 @@
+[
+  {
+    "name": "wood-acacia-chevron",
+    "title": "Chevron Acacia Wood Veneer, Natural_11333_Poliigon",
+    "width": 0.3,
+    "chain": "material_timber/teak_chevron",
+    "values": {
+      "material_timber": {
+        "wood.grain.fibers.variety": 0.4,
+        "wood.grain.fibers.clouding": 0.15
+      }
+    }
+  },
+  {
+    "name": "wood-ambientcg-wood-floor-051",
+    "title": "Wood Floor 051_ambientCG",
+    "width": 1.8,
+    "chain": "material_timber/oak_strips"
+  },
+  {
+    "name": "wood-polyhaven-wood-floor",
+    "title": "Wood Floor_Poly Haven",
+    "width": 1.7,
+    "chain": "material_timber/oak_brown"
+  },
+  {
+    "name": "wood-substance-bamboo-wood-varnished",
+    "title": "Bamboo Wood Varnished_Substance",
+    "width": 0.8,
+    "chain": "material_units/plank_floor+material_sawing/strip+material_culm/carbonized+material_coating/varnish",
+    "values": {
+      "material_units": {
+        "size": [
+          1.8,
+          0.0196
+        ]
+      },
+      "material_culm": {
+        "ground": [
+          0.66,
+          0.35,
+          0.13
+        ],
+        "strand": [
+          0.36,
+          0.15,
+          0.045
+        ],
+        "node": [
+          0.32,
+          0.135,
+          0.045
+        ]
+      }
+    }
+  },
+  {
+    "name": "wood-ambientcg-chipboard-004",
+    "title": "Chipboard 004_ambientCG",
+    "width": 0.5,
+    "chain": "material_strand_board/chipboard"
+  },
+  {
+    "name": "wood-substance-natural-cross-laminated-wood-timber",
+    "title": "Natural Cross Laminated Wood Timber_Substance",
+    "width": 0.8,
+    "chain": "material_timber/spruce_laminated"
+  },
+  {
+    "name": "wood-polyhaven-oriented-strand-board",
+    "title": "Oriented Strand Board_Poly Haven",
+    "width": 2.51,
+    "chain": "material_strand_board/oriented"
+  },
+  {
+    "name": "wood-polyhaven-plywood",
+    "title": "Plywood_Poly Haven",
+    "width": 0.5,
+    "chain": "material_timber/meranti_rotary"
+  },
+  {
+    "name": "wood-ambientcg-tree-end-005",
+    "title": "Tree End 005_ambientCG",
+    "width": 0.45,
+    "chain": "material_timber/pine_round"
+  },
+  {
+    "name": "wood-ambientcg-painted-wood-005",
+    "title": "Painted Wood 005_ambientCG",
+    "width": 0.8,
+    "chain": "material_timber/pine+material_paint/road",
+    "values": {
+      "material_timber": {
+        "boards.size": [
+          0,
+          0
+        ],
+        "tooling": "brushed"
+      },
+      "material_paint": {
+        "color.film.colorants": [
+          {
+            "pigment": "pigment_ivory_black",
+            "share": 0.12
+          }
+        ],
+        "color.film.thickness": 0.00004,
+        "color.loss.dose": 1.1
+      }
+    }
+  },
+  {
+    "name": "wood-fence-weathered",
+    "title": "Old Weathered Vertical Wood Fence_11821_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/larch_fence"
+  },
+  {
+    "name": "wood-polyhaven-weathered-brown-planks",
+    "title": "Weathered Brown Planks_Poly Haven",
+    "width": 1.8,
+    "chain": "material_timber/larch_deck+material_paint/road",
+    "values": {
+      "material_paint": {
+        "color.film.colorants": [
+          {
+            "pigment": "pigment_iron_oxide_red",
+            "share": 0.1
+          },
+          {
+            "pigment": "pigment_ivory_black",
+            "share": 0.03
+          }
+        ],
+        "color.film.thickness": 0.00005,
+        "color.loss.dose": 3.5
+      }
+    }
+  },
+  {
+    "name": "wood-planks-scan",
+    "title": "Wooden Planks_Textures",
+    "width": 2.0,
+    "chain": "material_timber/larch_ebonized",
+    "values": {
+      "material_timber": {
+        "boards.size": [
+          2.397,
+          0.195
+        ],
+        "boards.angle": 1.5708
+      }
+    }
+  },
+  {
+    "name": "wood-substance-carved-wood",
+    "title": "Carved Wood_Substance",
+    "width": 0.75,
+    "chain": "material_timber/cherry_carved"
+  },
+  {
+    "name": "wood-chiseled-maple",
+    "title": "Chiseled Maple Wood_Textures",
+    "width": 0.6,
+    "chain": "material_timber/maple_chiseled"
+  },
+  {
+    "name": "wood-oak-hammered",
+    "title": "Hammered Oak Wood_14482_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/oak_hammered+material_coating/varnish"
+  },
+  {
+    "name": "wood-polyhaven-wood-table-worn",
+    "title": "Wood Table Worn_Poly Haven",
+    "width": 0.55,
+    "chain": "material_timber/mahogany_antique+material_scratches/keys"
+  },
+  {
+    "name": "wood-burl-natural",
+    "title": "Burl Veneer Wood, Natural Oak_14163_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/maple_burl+material_coating/varnish"
+  },
+  {
+    "name": "wood-burl-dark",
+    "title": "Burl Wood Veneer, Dark Brown_14164_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/maple_burl_dark+material_coating/varnish"
+  },
+  {
+    "name": "wood-cathedral-grain",
+    "title": "Cathedral Grain Veneer Wood_14178_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/ash_whitened"
+  },
+  {
+    "name": "wood-substance-cerused-pine-wood",
+    "title": "Cerused Pine Wood_Substance",
+    "width": 0.8,
+    "chain": "material_timber/pine_cerused"
+  },
+  {
+    "name": "wood-substance-natural-european-ash-wood",
+    "title": "Natural European Ash Wood_Substance",
+    "width": 0.8,
+    "chain": "material_timber/ash_waney"
+  },
+  {
+    "name": "wood-polyhaven-oak-veneer-01",
+    "title": "Oak Veneer 01_Poly Haven",
+    "width": 1.83,
+    "chain": "material_timber/oak_book"
+  },
+  {
+    "name": "wood-polyhaven-rosewood-veneer1",
+    "title": "Rosewood Veneer1_Poly Haven",
+    "width": 2.43,
+    "chain": "material_timber/rosewood"
+  },
+  {
+    "name": "wood-flat-sawn-red",
+    "title": "Satin Flat Sawn Figured Solid Wood Veneer_14200_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/ash_red"
+  },
+  {
+    "name": "wood-oak-light",
+    "title": "Solid Wood Veneer, Light Oak_14147_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/oak_book",
+    "values": {
+      "material_timber": {
+        "oiling.tint": [
+          1.0,
+          0.97,
+          0.7
+        ],
+        "oiling.uptake": 0.55,
+        "wood.wood.heartwood": [
+          0.58,
+          0.4,
+          0.245
+        ]
+      }
+    }
+  },
+  {
+    "name": "wood-pine-light",
+    "title": "Solid Wood Veneer, Light_14126_Poliigon",
+    "width": 2.5,
+    "chain": "material_timber/pine",
+    "values": {
+      "material_timber": {
+        "boards.size": [
+          0,
+          0
+        ]
+      }
+    }
+  },
+  {
+    "name": "wood-ambientcg-wood-051",
+    "title": "Wood 051_ambientCG",
+    "width": 0.8,
+    "chain": "material_timber/ash_ebonized"
+  }
+]

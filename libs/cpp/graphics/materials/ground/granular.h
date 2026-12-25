@@ -1,12 +1,9 @@
 #pragma once
 
 #include "../../shading/primitives.h"
-#include "../../shading/substances.h"
-#include "../aggregates/matrix.h"
 #include "../../shading/parameter.h"
 #include "../aggregates/packing.h"
 #include "../structure/relief.h"
-#include "../structure/solids.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
 
@@ -56,7 +53,7 @@ typedef struct ROLE(wear, 2.0F) material_ruts {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between the bars of its tread, 0 for a plain one") USUAL(0.0F, 0.06F);
     float tread PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height those bars leave") USUAL(0.0F, 0.01F);
     float wander PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Standard deviation of the way from a straight line") USUAL(0.0F, 0.1F);
-    float reach PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Distance between its bends") USUAL(1.0F, 10.0F);
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between its bends") USUAL(1.0F, 10.0F);
     float crumbling PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of an edge as it breaks away") USUAL(0.0F, 0.01F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction driven in");
     uint32_t seed MEANING("Draw of the wheels");
@@ -124,6 +121,9 @@ typedef struct ROLE(substance, 1.0F) material_granular {
 
 #include "../../shading/pigment.h"
 #include "../../shading/strewing.h"
+#include "../../shading/substances.h"
+#include "../aggregates/matrix.h"
+#include "../structure/solids.h"
 
 struct Trodden {
     Dual<2> rise;
@@ -215,7 +215,7 @@ inline auto material_ruts::operator()(const Surface_location at) const -> Trodde
         constexpr float strayed = 0.5F;
         const float2 heading = bearing(direction);
         const Dual<2> broken = crumbling > 0.0F ? ruggedness(at, width, 0.5F, branch(seed, 1U)) * crumbling : Dual<2>();
-        const Dual<2> across = plane_axis(at, float2(-heading.y, heading.x)) + (wander > 0.0F ? undulation(at, float3(reach), branch(seed, 2U)) * wander : Dual<2>());
+        const Dual<2> across = plane_axis(at, float2(-heading.y, heading.x)) + (wander * reach > 0.0F ? undulation(at, float3(reach), branch(seed, 2U)) * wander : Dual<2>());
         const float place = metal::rint(across.value / spacing);
         const float seen = noise_visibility(at.footprint() / spacing);
         const float lost = share * metal::min(width / spacing, 1.0F) * (1.0F - seen);

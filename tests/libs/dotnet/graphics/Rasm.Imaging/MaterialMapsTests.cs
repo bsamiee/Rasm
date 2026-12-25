@@ -61,7 +61,8 @@ public sealed class MaterialMapsTests(Fixtures fixtures) {
     [InlineData(0.875f, -75d)]
     public void AuthoredAnisotropyAndTangentReturnFromTheirSlopeMoment(float anisotropy, double degrees) {
         RoughnessLobe lobe = (material_texel.Unformed.surface with {
-            coat_roughness = 0.25f, coat_anisotropy = metal_surface_properties.SlopeMoment(anisotropy, Angle.FromDegrees(degrees)),
+            coat_roughness = 0.25f,
+            coat_anisotropy = metal_surface_properties.SlopeMoment(anisotropy, Angle.FromDegrees(degrees)),
         }).CoatLobe;
 
         Expect.Close([0.25f, anisotropy], [lobe.Roughness, lobe.Anisotropy], 1e-5f);

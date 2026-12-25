@@ -1,0 +1,797 @@
+[
+  {
+    "name": "terrazzo-large-chip-cream",
+    "title": "Large Chip Terrazzo Tile, Cream_11233_Poliigon",
+    "width": 2.5,
+    "chain": "material_terrazzo/venetian",
+    "values": {
+      "material_terrazzo": {
+        "layout.size": [
+          0.0,
+          0.0
+        ],
+        "binder.color": [
+          0.47,
+          0.41,
+          0.335
+        ],
+        "chips.packing.volume": 0.3,
+        "chips.packing.grading.sieves": [
+          {
+            "opening": 0.03,
+            "passing": 1
+          },
+          {
+            "opening": 0.016,
+            "passing": 0.5
+          },
+          {
+            "opening": 0.007,
+            "passing": 0.15
+          },
+          {
+            "opening": 0.003,
+            "passing": 0.05
+          }
+        ],
+        "chips.packing.grading.finest": 0.0015,
+        "chips.parts": [
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.36,
+                  0.23,
+                  0.12
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.54,
+                  0.345,
+                  0.18
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.15,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.35,
+            "fining": 0
+          },
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.5,
+                  0.44,
+                  0.36
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.75,
+                  0.66,
+                  0.54
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.15,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.4,
+            "fining": 0.2
+          },
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.3,
+                  0.27,
+                  0.23
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.45,
+                  0.405,
+                  0.345
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.15,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.25,
+            "fining": 0
+          }
+        ],
+        "grit": 0.24
+      }
+    }
+  },
+  {
+    "name": "terrazzo-paver",
+    "title": "Rectangular Terrazzo Stone Paver_13538_Poliigon",
+    "width": 2.5,
+    "chain": "material_terrazzo/standard",
+    "values": {
+      "material_terrazzo": {
+        "layout.size": [
+          0.592,
+          0.392
+        ],
+        "layout.joint": [
+          0.008,
+          0.008
+        ],
+        "layout.cell": "running",
+        "strip.color": [
+          0.4,
+          0.345,
+          0.29
+        ],
+        "strip.roughness": 0.85,
+        "binder.color": [
+          0.42,
+          0.36,
+          0.3
+        ],
+        "binder.roughness": 0.7,
+        "grit": 0.68,
+        "chips.packing.volume": 0.68,
+        "chips.packing.grading.sieves": [
+          {
+            "opening": 0.016,
+            "passing": 1
+          },
+          {
+            "opening": 0.0095,
+            "passing": 0.45
+          },
+          {
+            "opening": 0.005,
+            "passing": 0.08
+          },
+          {
+            "opening": 0.0025,
+            "passing": 0.03
+          }
+        ],
+        "chips.packing.grading.finest": 0.0012,
+        "chips.parts": [
+          {
+            "kind": "basalt",
+            "share": 0.62,
+            "fining": 0
+          },
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.1,
+                  0.075,
+                  0.055
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.15,
+                  0.1125,
+                  0.0825
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.15,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.3,
+            "fining": 0
+          },
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.35,
+                  0.29,
+                  0.24
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.525,
+                  0.435,
+                  0.36
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.15,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.08,
+            "fining": 0.4
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "terrazzo-cool-grey-slab",
+    "title": "Polished Terrazzo Slab, Cool Grey_12969_Poliigon",
+    "width": 2.5,
+    "chain": "material_terrazzo/venetian",
+    "values": {
+      "material_terrazzo": {
+        "layout.size": [
+          0.0,
+          0.0
+        ],
+        "binder.color": [
+          0.2,
+          0.17,
+          0.15
+        ],
+        "chips.packing.volume": 0.8,
+        "grit": 0.19,
+        "chips.packing.shape": "weathered",
+        "exposure.cut": 0.12,
+        "chips.packing.grading.sieves": [
+          {
+            "opening": 0.075,
+            "passing": 1
+          },
+          {
+            "opening": 0.035,
+            "passing": 0.62
+          },
+          {
+            "opening": 0.013,
+            "passing": 0.32
+          },
+          {
+            "opening": 0.005,
+            "passing": 0.12
+          }
+        ],
+        "chips.packing.grading.finest": 0.002,
+        "chips.parts": [
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.07,
+                  0.082,
+                  0.105
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.1,
+                  0.12,
+                  0.15
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.35,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.45,
+            "fining": 0
+          },
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.2,
+                  0.19,
+                  0.19
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.3,
+                  0.285,
+                  0.285
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.3,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.25,
+            "fining": 0
+          },
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.42,
+                  0.33,
+                  0.26
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.63,
+                  0.495,
+                  0.39
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.2,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.2,
+            "fining": 0.1
+          },
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.3,
+                  0.19,
+                  0.1
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.45,
+                  0.285,
+                  0.15
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.15,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.1,
+            "fining": 0.2
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "terrazzo-ambientcg-terrazzo-005",
+    "title": "Terrazzo 005_ambientCG",
+    "width": null,
+    "chain": "material_terrazzo/bianco_nero",
+    "values": {
+      "material_terrazzo": {
+        "binder.color": [
+          0.8,
+          0.755,
+          0.735
+        ],
+        "chips.packing.volume": 0.3,
+        "grit": 0.25,
+        "chips.packing.grading.sieves": [
+          {
+            "opening": 0.04,
+            "passing": 1
+          },
+          {
+            "opening": 0.02,
+            "passing": 0.4
+          },
+          {
+            "opening": 0.009,
+            "passing": 0.18
+          },
+          {
+            "opening": 0.004,
+            "passing": 0.08
+          }
+        ],
+        "chips.packing.grading.finest": 0.002,
+        "chips.parts": [
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.065,
+                  0.065,
+                  0.066
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.12,
+                  0.12,
+                  0.12
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.4,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.8,
+            "fining": 0
+          },
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.5,
+                  0.44,
+                  0.4
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.75,
+                  0.66,
+                  0.6
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.15,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.2,
+            "fining": 1.0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "terrazzo-stone-chip",
+    "title": "Terrazzo Stone_Textures",
+    "width": 0.5,
+    "chain": "material_terrazzo/resin",
+    "values": {
+      "material_terrazzo": {
+        "layout.size": [
+          0.0,
+          0.0
+        ],
+        "binder.color": [
+          0.026,
+          0.026,
+          0.025
+        ],
+        "chips.packing.volume": 0.2,
+        "grit": 0.28,
+        "chips.packing.grading.sieves": [
+          {
+            "opening": 0.02,
+            "passing": 1
+          },
+          {
+            "opening": 0.011,
+            "passing": 0.5
+          },
+          {
+            "opening": 0.005,
+            "passing": 0.15
+          },
+          {
+            "opening": 0.0025,
+            "passing": 0.05
+          }
+        ],
+        "chips.packing.grading.finest": 0.0012,
+        "chips.parts": [
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.3,
+                  0.31,
+                  0.31
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.16,
+                  0.165,
+                  0.165
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.35,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 1.0,
+            "fining": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "terrazzo-black-tile",
+    "title": "Large Chip Square Terrazzo Tile, Black Onyx_9339_Poliigon",
+    "width": 2.5,
+    "chain": "material_terrazzo/resin",
+    "values": {
+      "material_terrazzo": {
+        "layout.size": [
+          0.621,
+          0.621
+        ],
+        "layout.joint": [
+          0.004,
+          0.004
+        ],
+        "layout.cell": "stack",
+        "strip.color": [
+          0.035,
+          0.035,
+          0.035
+        ],
+        "strip.metalness": 0.0,
+        "strip.roughness": 0.6,
+        "binder.color": [
+          0.02,
+          0.02,
+          0.02
+        ],
+        "chips.packing.volume": 0.05,
+        "grit": 0.22,
+        "chips.packing.grading.sieves": [
+          {
+            "opening": 0.05,
+            "passing": 1
+          },
+          {
+            "opening": 0.03,
+            "passing": 0.3
+          },
+          {
+            "opening": 0.014,
+            "passing": 0.05
+          },
+          {
+            "opening": 0.007,
+            "passing": 0.02
+          }
+        ],
+        "chips.packing.grading.finest": 0.0035,
+        "chips.parts": [
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.022,
+                  0.022,
+                  0.023
+                ],
+                "roughness": 0.03,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.5,
+                  0.49,
+                  0.47
+                ],
+                "roughness": 0.03,
+                "ior": 1.55
+              },
+              "variety": 0.3,
+              "clouding": 0.04,
+              "veining": 0.09,
+              "pitch": 0.02,
+              "stretch": 3.0
+            },
+            "share": 1.0,
+            "fining": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "terrazzo-polyhaven-terrazzo-tiles",
+    "title": "Terrazzo Tiles_Poly Haven",
+    "width": null,
+    "chain": "material_terrazzo/standard",
+    "values": {
+      "material_terrazzo": {
+        "layout.size": [
+          0.3285,
+          0.3285
+        ],
+        "layout.joint": [
+          0.0015,
+          0.0015
+        ],
+        "layout.cell": "stack",
+        "strip.color": [
+          0.09,
+          0.05,
+          0.03
+        ],
+        "binder.color": [
+          0.22,
+          0.125,
+          0.075
+        ],
+        "grit": 0.7,
+        "binder.roughness": 0.7,
+        "chips.packing.grading.sieves": [
+          {
+            "opening": 0.008,
+            "passing": 1
+          },
+          {
+            "opening": 0.005,
+            "passing": 0.55
+          },
+          {
+            "opening": 0.0025,
+            "passing": 0.2
+          },
+          {
+            "opening": 0.0012,
+            "passing": 0.06
+          }
+        ],
+        "chips.packing.grading.finest": 0.0006,
+        "chips.parts": [
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.38,
+                  0.29,
+                  0.21
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.57,
+                  0.435,
+                  0.315
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.25,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.4,
+            "fining": 0
+          },
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.24,
+                  0.13,
+                  0.075
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.36,
+                  0.195,
+                  0.1125
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.25,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.4,
+            "fining": 0
+          },
+          {
+            "kind": {
+              "body": {
+                "color": [
+                  0.12,
+                  0.05,
+                  0.03
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "figure": {
+                "color": [
+                  0.18,
+                  0.075,
+                  0.045
+                ],
+                "roughness": 0.05,
+                "ior": 1.55
+              },
+              "variety": 0.15,
+              "clouding": 0.3,
+              "veining": 0.03,
+              "pitch": 0.006,
+              "stretch": 1.6
+            },
+            "share": 0.2,
+            "fining": 0
+          }
+        ]
+      }
+    }
+  }
+]

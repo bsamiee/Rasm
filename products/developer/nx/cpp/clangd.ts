@@ -5,7 +5,7 @@ import { hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { spawn } from '@rasm/process/child/spawn';
-import { Array, Effect, FileSystem, Option, Schema, Stream, Struct } from 'effect';
+import { Array, Clock, Effect, FileSystem, Option, Schema, Stream, Struct } from 'effect';
 import { ContentStore } from '#/content-store';
 import { Includes } from '#/includes';
 
@@ -16,7 +16,7 @@ const LEVELS = ['error', 'warning', 'notice', 'hint'] as const;
 const DATABASE = '.cache/.build/cmake/lint/compile_commands.json';
 const FRAME = /Content-Length: \d+\r\n\r\n/v;
 const SEARCH = /^-I(?<folder>.+)$/v;
-const UNIT = /\.(?:c|cc|cpp|cxx|m|mm|o)$/v;
+const UNIT = /\.(?:[cmo]|cc|cpp|cxx|mm)$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,15 +34,16 @@ const Published = Schema.fromJsonString(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePublished = Schema.decodeUnknownOption(Published);
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const framed = (method: string, params: object, id?: number) => {
-    const body = JSON.stringify({ jsonrpc: '2.0', method, params, ...(id !== undefined && { id }) });
+    const body = encodeJson({ jsonrpc: '2.0', method, params, ...(id !== undefined && { id }) });
     return `Content-Length: ${new TextEncoder().encode(body).length}\r\n\r\n${body}`;
 };
 
-const Clangd = Effect.fnUntraced(function* (root: string, configured = root) {
+const Clangd = Effect.fnUntraced(function* (root: string, configured: string = root) {
     const fs = yield* FileSystem.FileSystem;
     const { seat, remember } = yield* ContentStore(root);
-    const { stdout: version } = yield* runProcess(['clangd', '--version'], { cwd: root });
+    const { stdout } = yield* runProcess(['clangd', '--version'], { cwd: root });
     const { stdout: listed } = yield* runProcess(['git', 'ls-files', '-co', '--exclude-standard', '--', ...Struct.keys(LANGUAGES).map((extension) => `*.${extension}`)], { cwd: root });
     const text = Option.getOrElse(yield* NxWorkspace.read(join(configured, DATABASE)), () => '[]').replaceAll(new RegExp(`${RegExp.escape(configured)}/(?!\\.cache/)`, 'gv'), `${root}/`);
     yield* configured === root ? Effect.void : Effect.andThen(fs.makeDirectory(join(root, DATABASE, '..'), { recursive: true }), fs.writeFileString(join(root, DATABASE), text));
@@ -60,11 +61,18 @@ const Clangd = Effect.fnUntraced(function* (root: string, configured = root) {
         const uri = pathToFileURL(join(root, file)).href;
         const source = yield* fs.readFileString(join(root, file));
         const languageId = Object.entries(LANGUAGES).find(([extension]) => file.endsWith(`.${extension}`))?.[1];
-        const opening = [framed('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities: { textDocument: { publishDiagnostics: { relatedInformation: true } } } }, 1), framed('initialized', {}), framed('textDocument/didOpen', { textDocument: { uri, languageId, version: 1, text: source } })].join('');
+        const opening = [
+            framed('initialize', { processId: null, rootUri: pathToFileURL(root).href, capabilities: { textDocument: { publishDiagnostics: { relatedInformation: true } } } }, 1),
+            framed('initialized', {}),
+            framed('textDocument/didOpen', { textDocument: { uri, languageId, version: 1, text: source } }),
+        ].join('');
         const handle = yield* spawn(['nice', 'clangd', '--query-driver=/usr/bin/clang', '-j=1', '--background-index=false', '--log=error'], { cwd: root, stdin: Stream.concat(Stream.encodeText(Stream.make(opening)), Stream.never), stderr: 'ignore', forceKillAfter: '100 millis' });
         const { params } = yield* handle.stdout.pipe(
             Stream.decodeText,
-            Stream.scan(() => '', (told, piece) => told + piece),
+            Stream.scan(
+                () => '',
+                (told, piece) => told + piece,
+            ),
             Stream.flatMap((told) => Stream.fromIterable(Array.getSomes(told.split(FRAME).map((body) => decodePublished(body))))),
             Stream.filter(({ params: { uri: at } }) => fileURLToPath(at) === join(root, file)),
             Stream.runHead,
@@ -77,8 +85,13 @@ const Clangd = Effect.fnUntraced(function* (root: string, configured = root) {
         files: listed.split('\n').filter((file) => file !== '' && existsSync(join(root, file))),
         includes: (file: string) => includes(file, search),
         diagnose: (file: string) =>
-            remember(hashObject([version, commands.get(file) ?? flags, file]), () =>
-                Effect.map(seat(diagnosed(file)), (found) => ({ text: found, failed: found !== '', files: Option.some([...includes(file, search), ...['.clangd', ...NxWorkspace.ancestors(file).map((folder) => posix.join(folder, '.clang-tidy'))].filter((at) => existsSync(join(root, at)))]) })),
+            remember(hashObject([stdout, commands.get(file) ?? flags, file]), () =>
+                Effect.map(seat(Effect.all([Clock.currentTimeMillis, diagnosed(file)])), ([started, found]) => ({
+                    started,
+                    text: found,
+                    failed: found !== '',
+                    files: Option.some([...includes(file, search), ...['.clangd', ...NxWorkspace.ancestors(file).map((folder) => posix.join(folder, '.clang-tidy'))].filter((at) => existsSync(join(root, at)))]),
+                })),
             ).pipe(Effect.map(({ text: found, reused }) => ({ file, text: found, reused }))),
     };
 });

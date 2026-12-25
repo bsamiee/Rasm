@@ -1,0 +1,37 @@
+[
+  {
+    "name": "sand-compacted-fine",
+    "title": "Fine Compacted Sand_12368_Poliigon",
+    "width": 2.5,
+    "chain": "material_granular/rained_sand"
+  },
+  {
+    "name": "sand-beach-dry",
+    "title": "Fine Dry Smooth Beach Sand_12950_Poliigon",
+    "width": 2.5,
+    "chain": "material_granular/beach_sand"
+  },
+  {
+    "name": "sand-beach-rippled",
+    "title": "Rippled Beach Sand_9851_Poliigon",
+    "width": 2.5,
+    "chain": "material_granular/rippled_sand"
+  },
+  {
+    "name": "sand-wavy-scan",
+    "title": "Wavy Sand_Textures",
+    "width": 2.0,
+    "chain": "material_granular/trodden_sand"
+  },
+  {
+    "name": "sand-beach-wet",
+    "title": "Wet Beach Sand_10337_Poliigon",
+    "width": 2.5,
+    "chain": "material_granular/beach_sand",
+    "values": {
+      "material_granular": {
+        "bed.moisture": 0.55
+      }
+    }
+  }
+]

@@ -5,19 +5,18 @@ import { hashFile, hashObject } from '@nx/devkit/internal';
 import { ContentStore } from '@rasm/nx-cpp/content-store';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Effect, FileSystem, Option, Result, String } from 'effect';
+import { Array, Clock, Effect, FileSystem, Option, Result, String } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SEARCH = /^-(?:F|I|isystem)/v;
 const TEXTURES = join(dirname(findPackageJSON(import.meta.url) ?? ''), 'textures');
 const VALIDATED = '-fmodules-validate-input-files-content';
-const ANALYSIS = ['--analyze', '-D__metal_clamp(value,least,most,...)=__metal_##__VA_OPT__(f)##min(__metal_##__VA_OPT__(f)##max(value,least __VA_OPT__(,) __VA_ARGS__),most __VA_OPT__(,) __VA_ARGS__)'] as const;
+const ANALYSIS = ['--analyze', '--analyzer-output', 'text', '-D__metal_clamp(value,least,most,...)=__metal_##__VA_OPT__(f)##min(__metal_##__VA_OPT__(f)##max(value,least __VA_OPT__(,) __VA_ARGS__),most __VA_OPT__(,) __VA_ARGS__)'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const located = (root: string, path: string) =>
-    [relative(realpathSync(root), realpathSync(resolve(root, path))), relative(root, resolve(root, path))].find(NxWorkspace.isContained) ?? '';
+const located = (root: string, path: string) => [relative(realpathSync(root), realpathSync(resolve(root, path))), relative(root, resolve(root, path))].find(NxWorkspace.isContained) ?? '';
 const dependencies = (root: string, rule: string) =>
     Array.dedupe(
         rule
@@ -39,16 +38,18 @@ const MetalCompiler = Effect.fnUntraced(function* (root: string, stated?: string
     );
     const toolchain = stated ?? (yield* queried);
     const invoke = Effect.fnUntraced(function* (words: readonly string[], output: string) {
-        const { reason, stderr: text } = yield* seat(xcrun(['metal', ...words, '-MMD', '-MF', `${output}.d`, '-o', output]));
+        const [started, { reason, stderr }] = yield* seat(Effect.all([Clock.currentTimeMillis, xcrun(['metal', ...words, '-MMD', '-MF', `${output}.d`, '-o', output])]));
         const rule = yield* NxWorkspace.read(`${output}.d`);
-        return { text, failed: reason._tag !== 'Exited' || reason.code !== 0, files: Option.map(rule, (listed) => dependencies(root, listed)) };
+        return { started, text: stderr, failed: reason._tag !== 'Exited' || reason.code !== 0, files: Option.map(rule, (listed) => dependencies(root, listed)) };
     });
     const headers = Array.map(['module.modulemap', 'textures.h'], (name) => hashFile(join(TEXTURES, name)));
     const textures = Effect.fnUntraced(function* (options: readonly string[]) {
-        const copied = yield* remember(hashObject(headers), (output) => Effect.as(fs.copy(TEXTURES, output), { text: '', failed: false, files: Option.some([]) }));
-        return yield* remember(hashObject([toolchain, headers, options.toSorted()]), (output) => invoke([...options, VALIDATED, '-Xclang', '-emit-module', '-Xclang', '-fmodule-name=textures', '-x', 'metal', '-c', join(copied.at, 'module.modulemap')], output));
+        const copied = yield* remember(hashObject(headers), (output) => Effect.as(fs.copy(TEXTURES, output), { started: 0, text: '', failed: false, files: Option.some([]) }));
+        return yield* remember(hashObject([toolchain, headers, options.toSorted()]), (output) => invoke([...options, VALIDATED, '-Xclang', '-emit-module', '-Xclang', '-fmodule-name=textures', '-x', 'metal', '-c', join(copied.at, 'module.modulemap')], output)).pipe(
+            Effect.map(({ at, failed }) => (failed ? [] : [VALIDATED, '-Xclang', `-fmodule-file=${at}`])),
+        );
     });
-    const compiling = (mode: readonly string[]) =>
+    const compiling = (mode: readonly string[], modules: (options: readonly string[]) => Effect.Effect<readonly string[], Effect.Error<ReturnType<typeof textures>>, Effect.Services<ReturnType<typeof textures>>>) =>
         Effect.fnUntraced(function* (unit: string, words: readonly string[]) {
             const [searched, options] = Array.partition(
                 words.map((word) => word.replace(`${root}/`, '').replace(/(?<=.)\/$/v, '')),
@@ -57,10 +58,10 @@ const MetalCompiler = Effect.fnUntraced(function* (root: string, stated?: string
             const search = Array.dedupe(searched);
             const source = unit.endsWith('.metal') ? [unit] : ['-include', unit, '-x', 'metal', '/dev/null'];
             return yield* remember(hashObject([toolchain, mode, options.toSorted(), search, unit]), (output) =>
-                Effect.flatMap(textures(options), ({ at }) => invoke([...options, ...search, VALIDATED, '-Xclang', `-fmodule-file=${at}`, ...mode, ...source], output)).pipe(Effect.map((made) => ({ ...made, files: Option.filter(made.files, (files) => files.includes(located(root, unit))) }))),
+                Effect.flatMap(modules(options), (loaded) => invoke([...options, ...search, ...loaded, ...mode, ...source], output)).pipe(Effect.map((made) => ({ ...made, files: Option.filter(made.files, (files) => files.includes(located(root, unit))) }))),
             );
         });
-    return { xcrun, seat, remember, compile: compiling(['-fno-finite-loops', '-c']), analyze: compiling(ANALYSIS) };
+    return { xcrun, seat, remember, compile: compiling(['-fno-finite-loops', '-c'], textures), analyze: compiling(ANALYSIS, () => Effect.succeed([])) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -3,7 +3,6 @@
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../aggregates/matrix.h"
-#include "../metals/treated.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
 #include "../structure/relief.h"
@@ -27,6 +26,8 @@ typedef struct ROLE(substance, 1.0F) material_lava {
 } material_lava;
 
 #ifdef __METAL_VERSION__
+
+#include "../metals/treated.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -14,13 +14,14 @@
         "half_round": { "leaf": [2.6, 0.3], "distance": 0.16, "arc": 3.0, "feed": 0.0006, "match": "book", "seed": 3 },
         "round": { "leaf": [0.45, 0.45], "pitch": 1.5708, "stem_scatter": 3.0, "turn_scatter": 6.2832, "match": "random", "seed": 3 },
         "rotary": { "distance": 0.14, "arc": 7.1429, "feed": 0.0015, "seed": 3 },
-        "laminated": { "distance": 0.12, "crossing": 0.5, "stem_scatter": 3.0, "face_scatter": 0.16, "pith_scatter": 0.16, "turn_scatter": 6.2832, "seed": 3 }
+        "laminated": { "distance": 0.12, "crossing": 0.5, "stem_scatter": 3.0, "face_scatter": 0.16, "pith_scatter": 0.16, "turn_scatter": 6.2832, "seed": 3 },
+        "burl": { "distance": 0.2, "stem_scatter": 3.0, "turn_scatter": 6.2832, "seed": 3 }
     },
     "material_tooling": {
         "planed": { "feed": { "length": 0.4, "width": 0.0016, "depth": 2.5e-6, "spread": 0.3, "angle": 1.5708 } },
-        "sanded": { "scratches": { "length": 0.012, "length_spread": 1.0, "width": 9e-5, "width_spread": 0.8, "depth": -4e-6, "depth_spread": 0.8, "orientation_spread": 0.06, "density": 0.7, "taper": 0.8, "displaced": 0.3, "seed": 21 } },
+        "sanded": { "scratches": { "length": 0.012, "length_spread": 1.0, "width": 6e-5, "width_spread": 0.8, "depth": -1.2e-6, "depth_spread": 0.8, "orientation_spread": 0.06, "density": 0.5, "taper": 0.8, "displaced": 0.3, "seed": 21 } },
         "bandsawn": { "feed": { "length": 3.0, "width": 0.0022, "depth": 0.00016, "spread": 0.9, "angle": 1.53 }, "erosion": 4e-5, "fuzz": 0.35 },
-        "circular_sawn": { "feed": { "length": 6.0, "width": 0.0045, "depth": 0.00035, "spread": 0.9, "angle": 1.5708, "arc": 0.45 }, "erosion": 5e-5, "fuzz": 0.35 },
+        "circular_sawn": { "feed": { "length": 6.0, "width": 0.0045, "depth": 0.00035, "spread": 0.9, "arc": 0.45, "angle": 1.5708 }, "erosion": 5e-5, "fuzz": 0.35 },
         "brushed": { "scratches": { "length": 0.05, "length_spread": 1.0, "width": 0.0003, "width_spread": 1.0, "depth": -2e-5, "depth_spread": 1.0, "orientation_spread": 0.02, "density": 0.4, "taper": 0.8, "displaced": 0.2, "seed": 22 }, "erosion": 0.00012, "fuzz": 0.05 },
         "scraped": { "blade": { "length": 0.28, "width": 0.036, "depth": 0.0007, "spread": 0.9 }, "erosion": 5e-5 },
         "carved": { "blade": { "length": 0.052, "width": 0.024, "depth": 0.0028, "spread": 0.7, "angle": 0.12 } },
@@ -95,7 +96,7 @@
         "linseed": { "tint": [0.97, 0.86, 0.66], "uptake": 0.8, "deepening": 1.2, "roughness": 0.34, "haze": 0.75, "haze_spread": 1.0 },
         "hardwax": { "tint": [0.99, 0.94, 0.83], "uptake": 0.55, "deepening": 0.9, "roughness": 0.4, "haze": 0.83, "haze_spread": 1.0 },
         "limed": { "tint": [1.0, 0.98, 0.94], "filler": [0.72, 0.7, 0.66], "filling": 0.7, "uptake": 0.35, "deepening": 0.5, "roughness": 0.45, "haze": 0.83, "haze_spread": 1.0 },
-        "amber": { "tint": [0.76, 0.36, 0.13], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
+        "amber": { "tint": [0.97, 0.55, 0.22], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
         "honey": { "tint": [0.75, 0.68, 0.45], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
         "golden": { "tint": [0.98, 0.64, 0.28], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },
         "ebonized": { "tint": [0.086, 0.076, 0.093], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0 },

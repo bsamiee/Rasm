@@ -193,7 +193,7 @@ static inline auto restored(const material_layering layers, const Surface_locati
     const auto ringed = [&] {
         const Dual<3> radius = length(flat.along * layers.curvature, flat.depth * layers.curvature + 1.0F);
         const Dual<3> spoke = max(radius, FLT_EPSILON);
-        const Dual<3> depth = ((flat.along * flat.along + flat.depth * flat.depth) * layers.curvature + flat.depth * 2.0F) / (radius + 1.0F);
+        const Dual<3> depth = ((squared(flat.along) + squared(flat.depth)) * layers.curvature + flat.depth * 2.0F) / (radius + 1.0F);
         return Strata_point{flat.along / spoke, depth, flat.strike, (flat.depth - depth) / spoke, flat.pixel};
     };
     return layers.curvature > 0.0F ? ringed() : flat;

@@ -1,0 +1,44 @@
+[
+  {
+    "name": "brass-and-gold-brass-brushed",
+    "title": "Brushed Brass Metal_13339_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/brass+material_finish/satin+material_tarnish/brass"
+  },
+  {
+    "name": "brass-and-gold-brass-cast",
+    "title": "Cast Brass Metal_13341_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/brass+material_finish/cast+material_tarnish/brass"
+  },
+  {
+    "name": "brass-and-gold-brass-hammered",
+    "title": "Hammered Brass_Textures",
+    "width": 0.3,
+    "chain": "material_metal/hammered_brass+material_corrosion/brown_copper"
+  },
+  {
+    "name": "brass-and-gold-brass-polished",
+    "title": "Polished Brass Metal_13344_Poliigon",
+    "width": 0.3,
+    "chain": "material_metal/polished_brass"
+  },
+  {
+    "name": "brass-and-gold-brass-polished-brushed",
+    "title": "Polished Brushed Brass Metal_13316_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/brass+material_finish/polished_grain+material_tarnish/brass"
+  },
+  {
+    "name": "brass-and-gold-gold-cast-pitted",
+    "title": "Pitted Cast Gold Metal_13380_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/gold+material_finish/cast_pitted+material_tarnish/fresh"
+  },
+  {
+    "name": "brass-and-gold-gold-polished",
+    "title": "Polished Gold Metal_13382_Poliigon",
+    "width": 0.3,
+    "chain": "material_metal/polished_gold"
+  }
+]

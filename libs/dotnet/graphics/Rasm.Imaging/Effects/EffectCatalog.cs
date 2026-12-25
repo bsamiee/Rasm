@@ -103,7 +103,7 @@ public sealed class EffectCatalog {
             ["negative", "print", "halation", "stock", "push", "scan"], static (FilmPhotograph state) => state.Process.Exposure),
         Registered("a9cab48c-9612-4712-85f5-eafd71be51b6", EffectStage.SceneLight, EffectFamily.Film,
             ["iso", "noise", "low light", "photon"], static (SensorNoise state) => state.Shot) with { Scale = EffectScale.Fine },
-        Registered("49dd6485-0396-4b83-8744-516aecbffe53", EffectStage.SceneLight, EffectFamily.Detail, 
+        Registered("49dd6485-0396-4b83-8744-516aecbffe53", EffectStage.SceneLight, EffectFamily.Detail,
             ["clarity", "texture", "structure", "shadows", "highlights", "local contrast", "detail bands"], static (LocalTone state) => state.Clarity),
         Registered("f1e97ddb-45a5-43c4-ab51-a4cb4a507b1d", EffectStage.SceneLight, EffectFamily.Detail, ["clahe", "histogram", "adaptive contrast"], static (Equalize state) => state.Amount),
         Registered("2538f1c0-a815-4e38-b32e-3af9c49844c1", EffectStage.SceneLight, EffectFamily.Detail, ["denoise", "grain", "iso", "chroma noise"], static (NoiseRemoval state) => state.Luminance) with { Scale = EffectScale.Fine },

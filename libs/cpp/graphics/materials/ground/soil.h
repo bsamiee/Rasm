@@ -32,7 +32,7 @@ inline auto material_soil::operator()(const Surface_state held) const -> Surface
             return seating > 0.0F ? whole.raised(undulation(plate.stock, plates.across, plate.element) * seating) : whole;
         });
     };
-    return plates.aperture > 0.0F ? dried() : crazed(held);
+    return plates.aperture > 0.0F && plates.sized() ? dried() : crazed(held);
 }
 
 #endif

@@ -1,0 +1,56 @@
+[
+  {
+    "name": "steel-brushed",
+    "title": "Brushed Steel Metal_13386_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/chromium+material_finish/hairline+material_scratches/ticks"
+  },
+  {
+    "name": "steel-crosshatched",
+    "title": "Crosshatched Steel Metal_13389_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/chromium+material_finish/crosshatched"
+  },
+  {
+    "name": "steel-riveted-plate-distressed",
+    "title": "Distressed Riveted Steel Plate, Dark Grey_12605_Poliigon",
+    "width": 2.5,
+    "chain": "material_profile/riveted_bands+material_painted_metal/distressed_black"
+  },
+  {
+    "name": "steel-hammered",
+    "title": "Hammered Steel_Textures",
+    "width": 0.4,
+    "chain": "material_treated_metal/forged_steel"
+  },
+  {
+    "name": "steel-medieval-forged",
+    "title": "Medieval Metal 3_Textures",
+    "width": 0.5,
+    "chain": "material_alloy/carbon_steel+material_finish/scuffed+material_tarnish/blued+material_corrosion/flash_rust"
+  },
+  {
+    "name": "steel-cast-pitted",
+    "title": "Pitted Cast Steel Metal_13388_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/chromium+material_finish/cast_pitted"
+  },
+  {
+    "name": "steel-polished",
+    "title": "Polished Steel Metal_13390_Poliigon",
+    "width": 0.3,
+    "chain": "material_metal/plated_chromium"
+  },
+  {
+    "name": "steel-sandblasted",
+    "title": "Sandblasted Steel Metal_13392_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/chromium+material_finish/grit_blasted"
+  },
+  {
+    "name": "steel-scratched-polished",
+    "title": "Scratched Polished Steel Metal_13391_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/chromium+material_finish/scuffed"
+  }
+]

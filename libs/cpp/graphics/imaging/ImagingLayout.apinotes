@@ -450,6 +450,7 @@ Tags:
       SwiftName: FilmBurn
       Fields:
           - { Name: blister_spread, SwiftName: blisterSpread }
+          - { Name: crease_width, SwiftName: creaseWidth }
     - { Name: Flicker_gain, SwiftName: FlickerGain }
     - { Name: Flicker_stops, SwiftName: FlickerStops }
     - { Name: Glitch, SwiftName: GlitchParameters }
@@ -520,6 +521,7 @@ Tags:
           - { Name: alternate_offset, SwiftName: alternateOffset }
     - { Name: Light_leak, SwiftName: LightLeakParameters }
     - { Name: Engraving, SwiftName: EngravingParameters }
+    - { Name: Engraved_lines, SwiftName: EngravedLines }
     - Name: Render_occlusion
       SwiftName: OcclusionRenderingParameters
       Fields:
@@ -1161,6 +1163,8 @@ Globals:
 
     # --- [PRINT]
 
+    - { Name: engraved_lines_first, SwiftName: EngravedLines.first }
+    - { Name: engraved_lines_crossing, SwiftName: EngravedLines.crossing }
     - { Name: ink_newsprint_black, SwiftName: PrintInk.newsprintBlack }
     - { Name: ink_newsprint_cyan, SwiftName: PrintInk.newsprintCyan }
     - { Name: ink_newsprint_magenta, SwiftName: PrintInk.newsprintMagenta }

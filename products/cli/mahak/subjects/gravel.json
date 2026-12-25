@@ -1,0 +1,32 @@
+[
+  {
+    "name": "gravel-fine-compact",
+    "title": "Compact Fine Ground Gravel_12838_Poliigon",
+    "width": 2.5,
+    "chain": "material_granular/compacted_gravel"
+  },
+  {
+    "name": "gravel-coarse-large",
+    "title": "Large Coarse Gravel_12328_Poliigon",
+    "width": 2.5,
+    "chain": "material_granular/chippings"
+  },
+  {
+    "name": "gravel-crushed-basalt",
+    "title": "Loose Crushed Basalt Gravel, Charcoal Grey_11558_Poliigon",
+    "width": 2.5,
+    "chain": "material_granular/crushed_stone"
+  },
+  {
+    "name": "gravel-loose",
+    "title": "Loose Gravel Ground_12422_Poliigon",
+    "width": 2.5,
+    "chain": "material_granular/scree"
+  },
+  {
+    "name": "gravel-river-pebbles",
+    "title": "Pebbles_Textures",
+    "width": 2.0,
+    "chain": "material_granular/shingle"
+  }
+]

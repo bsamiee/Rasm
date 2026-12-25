@@ -1,0 +1,335 @@
+[
+  {
+    "name": "stone-wall-polyhaven-japanese-stone-wall",
+    "title": "Japanese Stone Wall_Poly Haven",
+    "width": 2.0,
+    "chain": "material_rubble/granite",
+    "values": {
+      "material_rubble": {
+        "units": {
+          "size": [
+            0.41,
+            0.254
+          ],
+          "joint": [
+            0.03,
+            0.03
+          ],
+          "scatter": [
+            0.3,
+            0.2
+          ],
+          "tolerance": {
+            "base": "machined",
+            "thickness": 0.0075,
+            "tilt": [
+              0.033,
+              0.033
+            ]
+          }
+        },
+        "stone": {
+          "bed": {
+            "body": {
+              "color": [
+                0.2,
+                0.19,
+                0.164
+              ]
+            }
+          }
+        },
+        "pointing": {
+          "base": "lime",
+          "mortar": {
+            "color": [
+              0.3,
+              0.28,
+              0.24
+            ]
+          },
+          "joint": {
+            "recess": 0.02
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "stone-wall-rubble-lichen",
+    "title": "Lichen Spotted Rubble Stone Wall, Beige_12148_Poliigon",
+    "width": 2.5,
+    "chain": "material_rubble/limestone+material_growth/lichen",
+    "values": {
+      "material_rubble": {
+        "units": {
+          "size": [
+            0.2,
+            0.075
+          ],
+          "joint": [
+            0.012,
+            0.012
+          ],
+          "scatter": [
+            0.35,
+            0.3
+          ]
+        },
+        "stone": {
+          "bed": {
+            "body": {
+              "color": [
+                0.37,
+                0.295,
+                0.23
+              ]
+            }
+          }
+        },
+        "pointing": {
+          "base": "lime",
+          "mortar": {
+            "color": [
+              0.32,
+              0.26,
+              0.2
+            ]
+          },
+          "joint": {
+            "recess": 0.006
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "stone-wall-polyhaven-rock-wall-08",
+    "title": "Rock Wall 08_Poly Haven",
+    "width": 2.2,
+    "chain": "material_rubble/limestone",
+    "values": {
+      "material_rubble": {
+        "units": {
+          "size": [
+            0.3,
+            0.145
+          ],
+          "joint": [
+            0.012,
+            0.012
+          ],
+          "scatter": [
+            0.25,
+            0.15
+          ],
+          "edge": "tumbled",
+          "crown": "cobble"
+        },
+        "stone": {
+          "bed": {
+            "body": {
+              "color": [
+                0.085,
+                0.072,
+                0.057
+              ]
+            }
+          }
+        },
+        "pointing": {
+          "base": "lime",
+          "mortar": {
+            "color": [
+              0.05,
+              0.043,
+              0.034
+            ]
+          },
+          "joint": {
+            "recess": 0.025
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "stone-wall-polyhaven-rustic-stone-wall-02",
+    "title": "Rustic Stone Wall 02_Poly Haven",
+    "width": 2.0,
+    "chain": "material_rubble/limestone",
+    "values": {
+      "material_rubble": {
+        "units": {
+          "size": [
+            0.26,
+            0.06
+          ],
+          "joint": [
+            0.008,
+            0.008
+          ],
+          "scatter": [
+            0.45,
+            0.35
+          ]
+        },
+        "stone": {
+          "bed": {
+            "body": {
+              "color": [
+                0.26,
+                0.19,
+                0.12
+              ]
+            }
+          }
+        },
+        "pointing": {
+          "base": "lime",
+          "mortar": {
+            "color": [
+              0.24,
+              0.15,
+              0.075
+            ]
+          },
+          "joint": {
+            "recess": 0.006
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "stone-wall-rubble-scan",
+    "title": "Stone Wall 41_Textures",
+    "width": 2.0,
+    "chain": "material_rubble/limestone",
+    "values": {
+      "material_rubble": {
+        "units": {
+          "size": [
+            0.21,
+            0.066
+          ],
+          "joint": [
+            0.03,
+            0.034
+          ]
+        },
+        "stone": {
+          "bed": {
+            "body": {
+              "color": [
+                0.34,
+                0.27,
+                0.215
+              ]
+            }
+          }
+        },
+        "pointing": {
+          "base": "lime",
+          "mortar": {
+            "color": [
+              0.2,
+              0.13,
+              0.082
+            ]
+          },
+          "joint": {
+            "recess": 0.004
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "stone-wall-rubble-mortared",
+    "title": "Thick Mortar On Weathered Rubble Stone Wall_11966_Poliigon",
+    "width": 2.5,
+    "chain": "material_rubble/sandstone",
+    "values": {
+      "material_rubble": {
+        "units": {
+          "size": [
+            0.4,
+            0.36
+          ],
+          "joint": [
+            0.03,
+            0.03
+          ]
+        },
+        "stone": {
+          "bed": {
+            "body": {
+              "color": [
+                0.32,
+                0.2,
+                0.1
+              ]
+            }
+          }
+        },
+        "pointing": {
+          "base": "cement",
+          "mortar": {
+            "color": [
+              0.26,
+              0.25,
+              0.22
+            ]
+          },
+          "joint": "beaded"
+        }
+      }
+    }
+  },
+  {
+    "name": "stone-wall-rubble-weathered",
+    "title": "Weathered Rubble Stone Wall_12156_Poliigon",
+    "width": 2.5,
+    "chain": "material_rubble/sandstone+material_growth/soot",
+    "values": {
+      "material_rubble": {
+        "units": {
+          "size": [
+            0.32,
+            0.2
+          ],
+          "joint": [
+            0.03,
+            0.03
+          ],
+          "divisions": 1
+        },
+        "stone": {
+          "bed": {
+            "body": {
+              "color": [
+                0.115,
+                0.08,
+                0.056
+              ]
+            }
+          }
+        },
+        "pointing": {
+          "base": "lime",
+          "mortar": {
+            "color": [
+              0.07,
+              0.056,
+              0.042
+            ]
+          },
+          "joint": {
+            "recess": 0.002
+          }
+        }
+      }
+    }
+  }
+]

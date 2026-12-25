@@ -1,0 +1,65 @@
+[
+  {
+    "name": "wicker-bamboo-thin",
+    "title": "Thin Bamboo Wicker_Textures",
+    "width": 0.4,
+    "chain": "material_weave/rattan",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.106,
+          0.058,
+          0.034
+        ],
+        "weft.yarn.color": [
+          0.09,
+          0.048,
+          0.028
+        ],
+        "warp.yarn.shade": 0.35,
+        "weft.yarn.shade": 0.35,
+        "warp.yarn.unevenness": 0.35,
+        "weft.yarn.unevenness": 0.35,
+        "warp.pitch": 0.0065,
+        "weft.pitch": 0.0065,
+        "warp.yarn.reach": 3.0,
+        "warp.yarn.drift": 10.0,
+        "weft.yarn.reach": 3.0,
+        "weft.yarn.drift": 10.0
+      }
+    },
+    "missing": "A weave turned against the edge of its sheet, which the placement of the design gives"
+  },
+  {
+    "name": "wicker-ambientcg-wicker-004",
+    "title": "Wicker 004_ambientCG",
+    "width": null,
+    "chain": "material_weave/rattan",
+    "values": {
+      "material_weave": {
+        "warp.yarn.color": [
+          0.06,
+          0.022,
+          0.016
+        ],
+        "weft.yarn.color": [
+          0.19,
+          0.1,
+          0.05
+        ],
+        "warp.pitch": 0.03125,
+        "weft.pitch": 0.0104,
+        "weft.yarn.diameter": 0.0042,
+        "warp.yarn.diameter": 0.0055,
+        "weft.compression": 0.83,
+        "warp.compression": 0.83,
+        "ground.crossings": [
+          9
+        ],
+        "ground.ends": 2,
+        "ground.picks": 2,
+        "weft.yarn.shade": 0.25
+      }
+    }
+  }
+]

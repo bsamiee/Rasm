@@ -14,6 +14,7 @@ from mathutils import Vector
 work = Path(sys.argv[-1]).parent
 PIXELS, SAMPLES = 960, 64
 CARD = 0.18
+WIDE = 1.0
 TRUSTED = 0.5
 KEPT = Path.home() / ".local/share/plates/references"
 VIEWS = {"arm": ("whole", (0, 0, 3), (0, 0, 0)), "hand": ("close", (0, 0, 3), (0, 0, 0)), "grazing": ("whole", (-0.16, -0.50, 0.34), (0, -0.06, 0), 50.0)}
@@ -189,10 +190,11 @@ def photographed(folder, extent):
 
 
 def staged(size, exposure=None):
+    points = 2 * PIXELS if size >= WIDE else PIXELS
     exposure = exposed() if exposure is None else exposure
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    bpy.ops.mesh.primitive_grid_add(x_subdivisions=PIXELS, y_subdivisions=PIXELS, size=size, calc_uvs=True)
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=points, y_subdivisions=points, size=size, calc_uvs=True)
     panel = bpy.context.object
     panel.data.shade_smooth()
     world = bpy.data.worlds.new("room")
@@ -278,7 +280,9 @@ def leveled(height):
 
 def flat_maps(rows):
     lanes = rows.transpose(0, 3, 1, 2).reshape(-1, rows.shape[1], rows.shape[1])
-    color = (1 - lanes[7]) * lanes[0:3] * lanes[3] + lanes[7] * lanes[4:7]
+    color = ((1 - lanes[7]) * lanes[0:3] * lanes[3] + lanes[7] * lanes[4:7]) * lanes[23] + CARD * (1 - lanes[23])
+    if rows.shape[1] >= 2 * PIXELS:
+        color, lanes = (held.reshape(len(held), held.shape[1] // 2, 2, -1, 2).mean((2, 4)) for held in (color, lanes))
     return fitted(encoded(color.transpose(1, 2, 0))), fitted(numpy.clip(lanes[16], 0, 1)), fitted(leveled(lanes[72]))
 
 

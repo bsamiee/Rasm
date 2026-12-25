@@ -104,7 +104,7 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialDesig
 
     public override object? GetParameter(string parameterName)
         => (from held in Binding.State.Control(parameterName)
-            from lanes in Binding.State.Lanes(held.Step, held.Parameter)
+            from lanes in held.Step.Lanes(held.Parameter)
             from shown in Read(held.Parameter, lanes)
             select shown).IfNone(() => base.GetParameter(parameterName)!);
 

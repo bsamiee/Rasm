@@ -1,0 +1,72 @@
+[
+  {
+    "name": "iron-and-rust-ambientcg-grate-002",
+    "title": "Grate 002_ambientCG",
+    "width": null,
+    "chain": "material_alloy/iron+material_finish/cast+material_corrosion/layered_rust{age=15}",
+    "missing": "A model, not a surface: frame, bars and the hole below. Its iron is the chain"
+  },
+  {
+    "name": "iron-and-rust-corrugated-rust",
+    "title": "Rusted Corrugated Metal_11651_Poliigon",
+    "width": 2.5,
+    "chain": "material_spangle/regular+material_profile/trapezoidal{pitch=0.25,fasteners.radius=0.01}+material_corrosion/pitted_rust{age=2,system.attack.preference.pit=6,system.attack.preference.reach=0.04,system.attack.sites.delay=40}",
+    "missing": "The rust stands where the profile bends, so a surface without its measured relief cannot place it"
+  },
+  {
+    "name": "iron-and-rust-peeling-paint-rust",
+    "title": "Peeling Paint Rusted Metal_11280_Poliigon",
+    "width": 2.5,
+    "chain": "material_painted_metal/peeling_steel{paint.color.film.colorants[0].pigment=pigment_titanium_white,paint.color.film.colorants[0].share=0.15,paint.color.film.colorants[1].pigment=pigment_yellow_ochre,paint.color.film.colorants[1].share=0.02,paint.color.film.colorants[2].share=0.0015,paint.color.film.roughness=0.6,failure.sites.spacing=0.3,failure.sites.delay=14,failure.sites.speed=0.012,failure.sites.raggedness=1.0,failure.preference.clustering=1.4,failure.preference.cluster=0.6,leaks.thickness=0,age=22}",
+    "missing": "Two older coats, blue and yellow, showing at the edges of the white one: `material_paint` holds a primer and one color"
+  },
+  {
+    "name": "iron-and-rust-peeling-metal-sheet",
+    "title": "Peeling Painted Metal Sheet, White And Rust_11110_Poliigon",
+    "width": 2.5,
+    "chain": "material_painted_metal/peeling_steel{paint.color.film.colorants[0].pigment=pigment_titanium_white,paint.color.film.colorants[0].share=0.15,paint.color.film.colorants[1].pigment=pigment_yellow_ochre,paint.color.film.colorants[1].share=0.03,paint.color.film.colorants[2].share=0.004,paint.color.film.roughness=0.6,paint.color.film.thickness=0.0005,paint.color.cracks.across=0.12,paint.color.cracks.along=0.16,paint.color.cracks.curl=0.005,paint.color.cracks.curl_reach=0.02,failure.sites.spacing=0.4,failure.sites.delay=10,failure.sites.speed=0.02,failure.preference.clustering=0.8,leaks.thickness=0,bare=0.4,age=14}",
+    "missing": "Flakes that stand off and hide what is under them: a height has one value a place, so a curl ends at its own edge"
+  },
+  {
+    "name": "iron-and-rust-peeling-paint-cyan",
+    "title": "Peeling Rusted Painted Metal, Aged Cyan_8728_Poliigon",
+    "width": 2.5,
+    "chain": "material_painted_metal/peeling_steel{paint.color.film.colorants[0].pigment=pigment_titanium_white,paint.color.film.colorants[0].share=0.03,paint.color.film.colorants[1].share=0.35,paint.color.film.colorants[2].pigment=pigment_phthalo_green,paint.color.film.colorants[2].share=0.004,failure.sites.spacing=0.06,failure.sites.delay=26,failure.sites.speed=0.003,failure.sites.generations=4,failure.drift={0,0.008},failure.preference.clustering=1.3,failure.preference.cluster=0.5,leaks.run.length=0.06,age=9}"
+  },
+  {
+    "name": "iron-and-rust-painted-steel-rusted",
+    "title": "Rusted Paint 5_Textures",
+    "width": 2.7,
+    "chain": "material_painted_metal/peeling_steel{paint.color.film.colorants[0].pigment=pigment_titanium_white,paint.color.film.colorants[0].share=0.15,paint.color.film.colorants[1].pigment=pigment_yellow_ochre,paint.color.film.colorants[1].share=0.06,paint.color.film.colorants[2].share=0.004,paint.color.film.roughness=0.6,failure.sites.spacing=0.05,failure.sites.delay=70,failure.sites.speed=0.0015,failure.sites.generations=4,failure.preference.clustering=1.6,failure.preference.cluster=0.6,leaks.run.length=0.05,leaks.run.spreading=0.08,leaks.run.width=0.005,age=9}"
+  },
+  {
+    "name": "iron-and-rust-corten-panel",
+    "title": "Corten Weathering Steel Panel, Rust Orange_12544_Poliigon",
+    "width": 2.5,
+    "chain": "material_alloy/carbon_steel+material_finish/rolled+material_corrosion/weathering_steel_10_years"
+  },
+  {
+    "name": "iron-and-rust-heavy-rust",
+    "title": "Heavy Rust 3_Textures",
+    "width": 0.5,
+    "chain": "material_alloy/carbon_steel+material_finish/rolled+material_corrosion/layered_rust"
+  },
+  {
+    "name": "iron-and-rust-rust-closeup",
+    "title": "Rust Closeup_Textures",
+    "width": 0.25,
+    "chain": "material_alloy/carbon_steel+material_finish/rolled+material_corrosion/layered_rust{age=40,system.crust.crystal=0.003,system.crust.crumble=0.12,system.scaling.lamella=0,system.outer.matter.sealing=30}"
+  },
+  {
+    "name": "iron-and-rust-rusted-panel",
+    "title": "Rusted Metal Panel Wall_11647_Poliigon",
+    "width": 2.5,
+    "chain": "material_alloy/carbon_steel+material_finish/rolled+material_corrosion/pitted_rust"
+  },
+  {
+    "name": "iron-and-rust-diamond-plate-rusted",
+    "title": "Rusted Diamond Plate Metal_9353_Poliigon",
+    "width": 0.3,
+    "chain": "material_alloy/carbon_steel+material_finish/rolled+material_stamping/diamond{worn=0.0002}+material_corrosion/layered_rust{age=30,system.outer.matter.sealing=15}"
+  }
+]

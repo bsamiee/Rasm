@@ -21,7 +21,7 @@ const it = test.extend('reading', ({ workspace, graphed }) => {
     return async (files: Readonly<Record<string, string>> = {}) => {
         const graph = await graphed({ ...TREE, ...files }, LINT);
         workspace.committed();
-        const logged = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const logged = vi.spyOn(console, 'log').mockReturnValue(undefined);
         await workspace.execute(diagnose, { graph, project: 'kit', target: 'check--cpp-clangd' });
         return logged.mock.calls.flat().join('\n');
     };

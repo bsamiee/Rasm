@@ -460,7 +460,7 @@
             "sweep": 0.016,
             "sweep_span": 0.8
         },
-        "burl": { "years": "uneven", "swells": { "amplitude": 0.012, "wavelength": 0.07, "hinge": 0.07, "persistence": 0.06, "roughness": 0.5, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9 },
+        "burl": { "years": "uneven", "swells": { "amplitude": 0.012, "wavelength": 0.07, "hinge": 0.07, "persistence": 0.06, "roughness": 0.5, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9, "branches": { "color": [0.17, 0.04, 0.014] } },
         "forked": {
             "years": "even",
             "swells": { "amplitude": 0.005, "wavelength": 0.08, "hinge": 0.2, "persistence": 0.08, "roughness": 0.5, "octaves": 4 },
@@ -483,8 +483,8 @@
             "fibers": "clean"
         },
         "burl": {
-            "waves": { "amplitude": 0.009, "wavelength": 0.05, "hinge": 0.045, "persistence": 0.05, "bearing": 1.5708, "roughness": 0.5, "octaves": 4 },
-            "buds": { "spacing": 0.007, "share": 0.15, "size": 0.008, "depth": 0.003, "spread": 0.8, "core": 0.75, "cluster": 0.055, "clustering": 2.5, "swelling": 0.012, "raggedness": 0.6 },
+            "waves": { "amplitude": 0.005, "wavelength": 0.05, "hinge": 0.045, "persistence": 0.05, "bearing": 1.5708, "roughness": 0.35, "octaves": 3 },
+            "buds": { "spacing": 0.0085, "share": 0.22, "size": 0.0075, "depth": 0.003, "spread": 0.6, "core": 0.75, "cluster": 0.055, "clustering": 2.5, "swelling": 0.012, "raggedness": 0.8 },
             "fibers": "clean",
             "direction": 0.8
         }
@@ -541,8 +541,8 @@
         "ash_whitened": { "base": "ash", "oiling": "whitened" },
         "ash_waney": { "boards": "waney", "profile": "cladding", "sawing": "plain", "wood": { "wood": "ash", "stem": "limby", "grain": "straight", "trees": 12 }, "tooling": "sanded", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
         "teak_chevron": { "base": "teak", "boards": "chevron_veneer", "tooling": "sanded", "oiling": "honey" },
-        "maple_burl": { "base": "walnut_burl", "wood": { "wood": "maple" }, "oiling": "amber" },
-        "maple_burl_dark": { "base": "walnut_burl", "wood": { "wood": "maple" }, "oiling": "antique" },
+        "maple_burl": { "base": "walnut_burl", "wood": { "wood": "maple" }, "oiling": "amber", "sawing": "burl" },
+        "maple_burl_dark": { "base": "walnut_burl", "wood": { "wood": "maple" }, "oiling": "antique", "sawing": "burl" },
         "maple_chiseled": { "sawing": "plain", "wood": { "wood": "maple", "stem": "broadleaf", "grain": "straight", "trees": 12 }, "tooling": "chiseled" },
         "cherry_carved": { "base": "ash", "sawing": "plain", "wood": { "wood": "cherry", "stem": "limby" }, "tooling": "fluted" },
         "mahogany_antique": { "sawing": "crown_slip", "wood": { "wood": "mahogany", "stem": "tropical", "grain": "curly", "trees": 12 }, "tooling": "scraped", "oiling": "antique" },

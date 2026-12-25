@@ -1,0 +1,805 @@
+[
+  {
+    "asset": "03.Design Assets/06.Graphical Vector Assets/06.Vector Shapes/01.Dotted Style/Halftones/Halftones v1",
+    "files": 24,
+    "seen": 24,
+    "look": "Dots on a square lattice that grow and multiply at once, squares of three sizes, dashes of one width",
+    "design": {
+      "dots": {
+        "print_screen": {
+          "lattice": {
+            "columns": 4,
+            "aspect": 1
+          },
+          "mark": "round",
+          "sequence": {
+            "dispersion": 0.5
+          }
+        }
+      },
+      "squares": {
+        "print_screen": {
+          "lattice": {
+            "columns": 4,
+            "aspect": 1
+          },
+          "mark": "square",
+          "sequence": {
+            "dispersion": 0.6
+          }
+        }
+      },
+      "dashes (08)": {
+        "print_screen": {
+          "mark": {
+            "base": "dash",
+            "size": [
+              1,
+              0.12
+            ]
+          },
+          "angle": 1.5708
+        }
+      },
+      "lines (18)": {
+        "print_screen": {
+          "mark": {
+            "base": "dash",
+            "size": [
+              1,
+              0.6
+            ],
+            "roundness": 0
+          }
+        }
+      },
+      "noise (09)": {
+        "print_screen": {
+          "mark": "round",
+          "sequence": {
+            "dispersion": 0.7,
+            "disorder": 1
+          }
+        }
+      }
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/06.Graphical Vector Assets/06.Vector Shapes/01.Dotted Style/Halftones/Halftones v2",
+    "files": 24,
+    "seen": 24,
+    "look": "One bit pixels by a 4 by 4 matrix and by error diffusion, dots on the same matrix, bars of two cells",
+    "design": {
+      "matrix": {
+        "print_screen": {
+          "lattice": "matrix",
+          "mark": "square",
+          "sequence": {
+            "dispersion": 1
+          }
+        }
+      },
+      "bars (12, 13)": {
+        "print_screen": {
+          "lattice": {
+            "columns": 4,
+            "aspect": 3
+          },
+          "mark": "square",
+          "sequence": {
+            "dispersion": 1
+          }
+        }
+      },
+      "diffused": {
+        "plate_diffusion": {
+          "sizes": 1
+        },
+        "print_raster": {
+          "roundness": 0
+        }
+      }
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/06.Graphical Vector Assets/06.Vector Shapes/01.Dotted Style/Halftones/Halftones v3",
+    "files": 24,
+    "seen": 24,
+    "look": "Matrix patterns of 2 to 16 cells, hexagonal dots that fade, dots warped by a ribbon (06)",
+    "design": {
+      "hexagonal": {
+        "print_screen": {
+          "lattice": "hexagonal",
+          "mark": "round"
+        }
+      },
+      "matrix": {
+        "print_screen": {
+          "lattice": "matrix",
+          "mark": "square",
+          "sequence": {
+            "dispersion": 1
+          }
+        }
+      },
+      "ribbon (06)": {
+        "print_screen": {
+          "mark": "round",
+          "bend": 1
+        }
+      }
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/06.Graphical Vector Assets/06.Vector Shapes/01.Dotted Style/Halftones/Halftones v4",
+    "files": 24,
+    "seen": 24,
+    "look": "Rings of dots one pitch apart (01, 02, 04), triangles (17), crosses at overlap (05), hexagonal dots, rays (22)",
+    "design": {
+      "rings": {
+        "print_screen": {
+          "layout": "rings",
+          "mark": "round",
+          "lattice": {
+            "columns": 8,
+            "aspect": 1
+          }
+        }
+      },
+      "triangles": {
+        "print_screen": {
+          "mark": {
+            "base": "triangle",
+            "turn": 0.5236
+          },
+          "sequence": {
+            "dispersion": 0.4
+          }
+        }
+      },
+      "rays": {
+        "print_screen": {
+          "layout": "rays",
+          "arms": 90,
+          "mark": "round"
+        }
+      }
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/06.Graphical Vector Assets/06.Vector Shapes/01.Dotted Style/Halftones/Halftones v5, v6, v7",
+    "files": 72,
+    "seen": 72,
+    "look": "Shaded bodies in round dots: square, hexagonal, ring lattices, 90 and 45 degrees, fixed size against growing dots",
+    "design": {
+      "ring lattice (v5 06, 14)": {
+        "print_screen": {
+          "layout": "rings",
+          "mark": "round",
+          "lattice": {
+            "columns": 8,
+            "aspect": 1
+          }
+        }
+      },
+      "hexagonal": {
+        "print_screen": {
+          "lattice": "hexagonal",
+          "mark": "round"
+        }
+      },
+      "uneven rows (v6 20)": {
+        "print_screen": {
+          "mark": "round",
+          "wander": {
+            "amplitude": 0.0004,
+            "size": 0.003
+          },
+          "lattice": {
+            "columns": 8,
+            "aspect": 2
+          }
+        }
+      }
+    },
+    "missing": "Dot rows whose pitch along the row shrinks with tone (v6 20, 22): marks slide along a row in place of growing"
+  },
+  {
+    "asset": "03.Design Assets/06.Graphical Vector Assets/06.Vector Shapes/01.Dotted Style/Halftones/Halftones v8",
+    "files": 25,
+    "seen": 25,
+    "look": "Dots of two lattices one over another, coils and tubes",
+    "design": {
+      "two lattices": {
+        "print_screen": {
+          "lattice": {
+            "columns": 8,
+            "aspect": 1
+          },
+          "mark": "round",
+          "sequence": {
+            "dispersion": 0.3
+          }
+        }
+      },
+      "body": "any shaded picture"
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/06.Graphical Vector Assets/06.Vector Shapes/01.Dotted Style/Halftones/3d Halftones",
+    "files": 24,
+    "seen": 24,
+    "look": "Bodies lit from one side, 45 degree dots that become crosses of paper past half tone",
+    "design": {
+      "dots": {
+        "print_screen": {
+          "angle": 0.7854,
+          "mark": "euclidean"
+        }
+      },
+      "overlaps": {
+        "print_screen": {
+          "lattice": "hexagonal",
+          "mark": "round"
+        }
+      },
+      "body": "any shaded picture"
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/06.Graphical Vector Assets/06.Vector Shapes/01.Dotted Style/Halfftone Shapes v1.ai, Halftone Shapes v2.ai",
+    "files": 2,
+    "seen": 2,
+    "look": "120 shapes: square, ring, ray and scattered dots, squares, stripes",
+    "design": {
+      "scattered": {
+        "print_screen": {
+          "mark": "round",
+          "sequence": {
+            "jitter": 0.5,
+            "disorder": 1,
+            "dispersion": 0.5
+          }
+        }
+      },
+      "stripes": {
+        "print_screen": {
+          "mark": "line"
+        }
+      },
+      "rest": "as v1 and v4"
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/06.Graphical Vector Assets/06.Vector Shapes/01.Dotted Style/Transition Shapes.ai, Shift Backgrounds.ai",
+    "files": 2,
+    "seen": 2,
+    "look": "Stripes and checks whose width runs from hair to solid, in perspective and in steps of two pitches",
+    "design": {
+      "stripes": {
+        "print_screen": {
+          "mark": "line"
+        }
+      },
+      "checks": {
+        "print_screen": {
+          "lattice": "square",
+          "mark": "square",
+          "sequence": {
+            "dispersion": 1
+          }
+        }
+      },
+      "perspective": {
+        "print_screen": {
+          "mark": "line",
+          "bend": 1
+        }
+      }
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/06.Graphical Vector Assets/06.Vector Shapes/01.Dotted Style/Wavy Transition Landscapes",
+    "files": 96,
+    "seen": 6,
+    "look": "Hills cut out of line, slanted line and dot screens, one plate per hill, a red sun as second ink",
+    "design": {
+      "lines": {
+        "print_screen": {
+          "mark": "line",
+          "lattice": "square"
+        }
+      },
+      "slanted": {
+        "print_screen": {
+          "mark": "line",
+          "angle": 0.7854
+        }
+      },
+      "dots": {
+        "print_screen": {
+          "mark": "square",
+          "lattice": "square"
+        }
+      },
+      "sun": "second plate with ink printed red"
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/06.Graphical Vector Assets/06.Vector Shapes/01.Dotted Style/Space 1, 2, 3",
+    "files": 28,
+    "seen": 3,
+    "look": "Clouds of single points on circles and threads",
+    "design": {},
+    "missing": "Points placed by curves, no print. Handed to pictures"
+  },
+  {
+    "asset": "03.Design Assets/01.Overlays. Effects, & Maps/00.Graphical Overlays/01.Artistic Overlays/03.Digital Style Effects/00.Halftone Effects/Package 1, 2 (Flat)",
+    "files": 40,
+    "seen": 40,
+    "look": "Tiles of round, square and line screens in black, some with four slightly turned inks",
+    "design": {
+      "one ink": {
+        "print_screen": {
+          "mark": "euclidean",
+          "angle": 0.2618
+        }
+      },
+      "four inks": "print_process_newsprint with other angles"
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/01.Overlays. Effects, & Maps/00.Graphical Overlays/01.Artistic Overlays/03.Digital Style Effects/00.Halftone Effects/Package 1, 2 (Curved)",
+    "files": 40,
+    "seen": 40,
+    "look": "The same screens pushed aside along a brush stroke until dots stretch into lines",
+    "design": {
+      "bent": {
+        "print_screen": {
+          "mark": "euclidean",
+          "bend": 1
+        }
+      },
+      "bends": "picture of shifts in meters, red across and green down"
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/01.Overlays. Effects, & Maps/00.Graphical Overlays/01.Artistic Overlays/03.Digital Style Effects/01.Bitmap Effects",
+    "files": 100,
+    "seen": 100,
+    "look": "Rock, bark, cracks, clouds, lace as one bit pixels: hard contrast, then Floyd and Steinberg at 600 pixels a side",
+    "design": {
+      "diffused": {
+        "plate_diffusion": {
+          "sizes": 1
+        },
+        "print_raster": {
+          "resolution": [
+            72,
+            72
+          ],
+          "roundness": 0
+        }
+      },
+      "picture": "any material bake through plate_curve {onset, full}"
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/99.Art/00.General/00.General Illustrations/144 Dithering Bitmap Vector Shapes Collection, Morbid Pixels, Pixel Explosion, Dark Pixel, Mystic Pixels",
+    "files": 1159,
+    "seen": 150,
+    "look": "Drawings and renders as one bit pixels, by diffusion with clusters or a 4 by 4 matrix, edges sharpened first",
+    "design": {
+      "diffused": {
+        "plate_diffusion": {
+          "sizes": 1,
+          "clustering": 0.3
+        },
+        "print_raster": {
+          "roundness": 0
+        }
+      },
+      "matrix": {
+        "print_screen": {
+          "lattice": "matrix",
+          "mark": "square",
+          "sequence": {
+            "dispersion": 1
+          }
+        }
+      }
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/99.Art/00.General/03.Natural Philosophy Illustrations, 04.Occult Philosophy Illustrations",
+    "files": 16952,
+    "seen": 0,
+    "look": "Engraved plates as cut-outs",
+    "design": {
+      "engraving": "print_process_engraving with a second plate that follows the first",
+      "crossed": {
+        "print_screen": {
+          "mark": "crossed_lines",
+          "bend": 1
+        }
+      }
+    },
+    "missing": "Read by name and size alone, not looked at"
+  },
+  {
+    "asset": "03.Design Assets/01.Overlays. Effects, & Maps/00.Graphical Overlays/01.Artistic Overlays/02.Scan Style Effects/01.Scanline & Screen Overlay Effect",
+    "files": 152,
+    "seen": 75,
+    "look": "Grids, lines and dots of 2 to 8 pixels, black or white",
+    "design": {
+      "lines": {
+        "print_screen": {
+          "mark": "line"
+        }
+      },
+      "grid": {
+        "print_screen": {
+          "mark": {
+            "base": "crossed_lines",
+            "crossing": 1
+          }
+        }
+      },
+      "dots": {
+        "print_screen": {
+          "mark": "square"
+        }
+      }
+    },
+    "missing": "Lines of a display belong to imaging/media/displays"
+  },
+  {
+    "asset": "03.Design Assets/01.Overlays. Effects, & Maps/00.Graphical Overlays/01.Artistic Overlays/02.Scan Style Effects/00.Print Scanned Effects",
+    "files": 67,
+    "seen": 51,
+    "look": "Sprayed, dripped and stamped tones scanned from coarse line print, and five toned papers with visible fibers",
+    "design": {
+      "print": {
+        "print_screen": {
+          "mark": "line",
+          "ruling": 70,
+          "wander": {
+            "amplitude": 0.00002,
+            "size": 0.0004
+          }
+        }
+      },
+      "sheet": "scanned_sheet_flatbed over print_process_newsprint",
+      "papers": "paper_stock with density"
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/01.Overlays. Effects, & Maps/00.Graphical Overlays/01.Artistic Overlays/02.Scan Style Effects/02.Dirty & Bad Scans Effect",
+    "files": 109,
+    "seen": 60,
+    "look": "Dark glass: dust, wiped streaks, uneven lamp, bands along the feed",
+    "design": {
+      "scan": "scanned_sheet_flatbed with more debris and debris.drift, wipes {amount 0.008 to 0.03} for the cloth, scanned_sheet_dragged"
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/01.Overlays. Effects, & Maps/00.Graphical Overlays/01.Artistic Overlays/00.General Artistic Effects/00.Cybertone Sun Effect",
+    "files": 59,
+    "seen": 53,
+    "look": "Cyanotype and one ink blue prints: wash of the coat, brush marks at the border, fibers, pictures of light",
+    "design": {
+      "ink": "one plate in ink_prussian_blue, press with streaks 0.2 and mottle 0.2, stock cream",
+      "grain": {
+        "print_screen": {
+          "grain": "stochastic",
+          "ruling": 150,
+          "lattice": {
+            "columns": 52,
+            "aspect": 1
+          }
+        }
+      },
+      "coat": "press dryness 0.1 with streaks"
+    },
+    "missing": "Border of the coat as brushed, drawn by the picture today"
+  },
+  {
+    "asset": "03.Design Assets/01.Overlays. Effects, & Maps/00.Graphical Overlays/02.Analog & Film Overlays/00.Analog Overlays/01.Stylized Analog Effects/01.Retro Grainy Effect",
+    "files": 100,
+    "seen": 50,
+    "look": "Color pictures printed coarse with rows shifted by the feed",
+    "design": {
+      "print": "print_process_risograph with streaks and banding"
+    },
+    "missing": "Seen small, the shift of whole rows is close to scanned_sheet_dragged"
+  },
+  {
+    "asset": "03.Design Assets/01.Overlays. Effects, & Maps/00.Graphical Overlays/03.Paper Based Overlays/00.Inked & Stained Paper",
+    "files": 168,
+    "seen": 60,
+    "look": "Ink and tea laid wet: tide lines, brushed strokes, drops, runs",
+    "design": {
+      "pools": "print_press wash {share 0.6, layers 3, tide 1.5, tide_width 0.0004} with ink load -0.75",
+      "strokes": "streaks with dryness 0.1 to 0.3",
+      "drops": "splatter {spacing 0.02, size 0.002, halvings 4}"
+    },
+    "missing": "Runs that follow gravity"
+  },
+  {
+    "asset": "05.Software Related Assets/03.Style Assets/01.Adobe Photoshop/01.Halftone Effects/Halftones Effect - Bracken",
+    "files": 24,
+    "seen": 20,
+    "look": "Threshold tiles: grids at 45, 60 and 90 degrees, lines, round waves shallow and deep, zigzags, rough waves, sprinkles, fibers, grain",
+    "design": {
+      "grid": {
+        "print_screen": {
+          "mark": "euclidean"
+        }
+      },
+      "lines": {
+        "print_screen": {
+          "mark": "line",
+          "angle": 0.7854
+        }
+      },
+      "waves": {
+        "print_screen": {
+          "mark": "line",
+          "wave": {
+            "amplitude": 0.0004,
+            "length": 0.004
+          }
+        }
+      },
+      "zigzag": {
+        "print_screen": {
+          "mark": "line",
+          "wave": {
+            "amplitude": 0.0008,
+            "length": 0.004,
+            "sharpness": 1
+          }
+        }
+      },
+      "rough": {
+        "print_screen": {
+          "mark": "line",
+          "wander": {
+            "amplitude": 0.00015,
+            "size": 0.0006
+          }
+        }
+      },
+      "sprinkles": {
+        "print_screen": {
+          "grain": {
+            "dot": 6,
+            "elongation": 3,
+            "spacing": 1.4
+          },
+          "lattice": {
+            "columns": 16,
+            "aspect": 1
+          }
+        }
+      },
+      "fibers": {
+        "print_screen": {
+          "grain": "fibers"
+        }
+      },
+      "grain": {
+        "print_screen": {
+          "grain": "stochastic"
+        }
+      }
+    },
+    "missing": null
+  },
+  {
+    "asset": "05.Software Related Assets/03.Style Assets/01.Adobe Photoshop/01.Halftone Effects/Halftoner by Studio 2am",
+    "files": 5,
+    "seen": 5,
+    "look": "Recipe: gray, levels, roughness screened over, a pattern in hard mix, two colors by gradient map. Patterns: line, dot, slanted line, chevron",
+    "design": {
+      "dot": {
+        "print_screen": {
+          "mark": "euclidean"
+        }
+      },
+      "chevron": {
+        "print_screen": {
+          "mark": "line",
+          "wave": {
+            "sharpness": 1
+          }
+        }
+      },
+      "roughness": "print_press raggedness and wander"
+    },
+    "missing": null
+  },
+  {
+    "asset": "05.Software Related Assets/03.Style Assets/01.Adobe Photoshop/02.Bitmap & Dithering Effects/Dithering Automator",
+    "files": 17,
+    "seen": 11,
+    "look": "Threshold matrices: Bayer 2, 4, clustered, checker, diagonals, lines, staggered lines, blue noise 64, a frozen diffusion",
+    "design": {
+      "matrix": {
+        "print_screen": {
+          "lattice": "matrix",
+          "mark": "square",
+          "sequence": {
+            "dispersion": 1
+          }
+        }
+      },
+      "any matrix": "its picture as the mark, columns 1",
+      "blue noise": {
+        "print_screen": {
+          "grain": "stochastic"
+        }
+      }
+    },
+    "missing": null
+  },
+  {
+    "asset": "05.Software Related Assets/03.Style Assets/01.Adobe Photoshop/02.Bitmap & Dithering Effects/BYTE, Dithering - Bitmap",
+    "files": 4,
+    "seen": 1,
+    "look": "Posterized gray, then 70 patterns in hard mix, then a gradient map",
+    "design": {
+      "patterns": "screen of any picture",
+      "levels": {
+        "plate_diffusion": {
+          "sizes": 4
+        }
+      }
+    },
+    "missing": null
+  },
+  {
+    "asset": "05.Software Related Assets/03.Style Assets/01.Adobe Photoshop/03.Risographic Effects/Super Riso, Risograph Grain, Risograph Overprint Grain, Risoprint",
+    "files": 16,
+    "seen": 10,
+    "look": "Two inks in multiply, grain of three strengths by dissolve, ink overlay with roller marks, washi and thin paper",
+    "design": {
+      "grain": "print_process_risograph, grain stochastic, ruling 150 to 300",
+      "overprint": "inks over each other by their spectra",
+      "roller": "print_press streaks"
+    },
+    "missing": null
+  },
+  {
+    "asset": "05.Software Related Assets/03.Style Assets/01.Adobe Photoshop/00.General Effects/Mr Toner, The Stipple Machine",
+    "files": 4,
+    "seen": 20,
+    "look": "Toner speckle, streaks along the feed, scratches, dropouts, a Turing maze, stipple",
+    "design": {
+      "speckle": "photocopier_worn",
+      "maze": {
+        "print_screen": {
+          "grain": "reticulation"
+        }
+      },
+      "stipple": {
+        "print_screen": {
+          "mark": "round",
+          "sequence": {
+            "dispersion": 1,
+            "jitter": 0.4,
+            "disorder": 0.3
+          }
+        }
+      }
+    },
+    "missing": null
+  },
+  {
+    "asset": "05.Software Related Assets/03.Style Assets/01.Adobe Photoshop/04.Glitch & Tech Effects/Gothic Xerox Effect",
+    "files": 19,
+    "seen": 18,
+    "look": "Black copies of copies: gray ground, bands, corrugated sheet seen through",
+    "design": {
+      "copy": "photocopier_worn, 3 generations",
+      "sheet": "paper_sheet_corrugated"
+    },
+    "missing": null
+  },
+  {
+    "asset": "05.Software Related Assets/03.Style Assets/01.Adobe Photoshop/05.Scan Related Effects/Bad Photocopy, Old Over Print, Vintage Overprint, Displacement Effect Map Pack",
+    "files": 57,
+    "seen": 29,
+    "look": "Light leaking past the lid, drum bands, toner dust, sheets moved while scanned",
+    "design": {
+      "copy": "photocopier_worn",
+      "moved": "scanned_sheet_dragged",
+      "overprint": "press misregistration, ghost"
+    },
+    "missing": null
+  },
+  {
+    "asset": "05.Software Related Assets/00.Automation Assets/01.Adobe Photoshop/Noise Graphics - DesignSyndrome",
+    "files": 18,
+    "seen": 13,
+    "look": "Lines that swell and flow around knots, short broken strokes, spots in two sizes",
+    "design": {
+      "flowing": {
+        "print_screen": {
+          "mark": "line",
+          "bend": 1,
+          "wander": {
+            "amplitude": 0.002,
+            "size": 0.02
+          }
+        }
+      },
+      "broken": {
+        "print_screen": {
+          "mark": "dash",
+          "wander": {
+            "amplitude": 0.001,
+            "size": 0.006
+          }
+        }
+      }
+    },
+    "missing": "Line families that end at each other as hair does: painting/hatching along a field"
+  },
+  {
+    "asset": "05.Software Related Assets/01.Brush Sets",
+    "files": 219,
+    "seen": 3,
+    "look": "Fineliner, charcoal, pastel, splatter brushes",
+    "design": {},
+    "missing": "Strokes belong to imaging/painting"
+  },
+  {
+    "asset": "03.Design Assets/03.Pattern Assets/00.Pattern Swatches/00.Drawing Style Swatches",
+    "files": 6,
+    "seen": 2,
+    "look": "Hatches of 13 kinds",
+    "design": {
+      "hatches": {
+        "print_screen": {
+          "mark": "line"
+        }
+      }
+    },
+    "missing": null
+  },
+  {
+    "asset": "03.Design Assets/03.Pattern Assets/02.Image Patterns, 98.PAT Files",
+    "files": 2291,
+    "seen": 68,
+    "look": "Ornament of 17 cultures, tiles, wood, water",
+    "design": {},
+    "missing": "Ornament, no print. Handed to pictures. As the mark of a screen any of them works (screen picture)"
+  },
+  {
+    "asset": "03.Design Assets/01.Overlays. Effects, & Maps/00.Graphical Overlays/00.Distressed Overlays",
+    "files": 341,
+    "seen": 0,
+    "look": "Noise, splatter, grunge, chalk, smudges, scratches",
+    "design": {
+      "scratches, dust": "scan_debris",
+      "splatter": "print_press splatter"
+    },
+    "missing": "Known by name alone, not looked at"
+  }
+]

@@ -1,4 +1,4 @@
-import { join, relative, resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { hashFile, hashObject } from '@nx/devkit/internal';
@@ -34,6 +34,7 @@ const Findings = Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.S
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const encodeFindings = Schema.encodeEffect(Schema.fromJsonString(Findings));
 const decodeFindings = Schema.decodeEffect(Schema.fromJsonString(Findings));
 const failed = ({ reason }: Effect.Success<ReturnType<typeof runProcess>>) => reason._tag !== 'Exited' || reason.code !== 0;
 
@@ -74,7 +75,7 @@ const analysis = Effect.fnUntraced(function* (root: string) {
             })),
         ];
         const broken = [air, counted].find(failed);
-        return { text: JSON.stringify(broken === undefined ? refused : diagnosed(root, unit, { text: broken.stderr, failed: true })), failed: broken !== undefined, files: Option.liftPredicate([], () => broken === undefined) };
+        return { started: 0, text: yield* encodeFindings(broken === undefined ? refused : diagnosed(root, unit, { text: broken.stderr, failed: true })), failed: broken !== undefined, files: broken === undefined ? Option.some([]) : Option.none() };
     });
     return Effect.fnUntraced(function* <S extends { readonly unit: string; readonly words: readonly string[]; readonly instructions: number }>(shader: S) {
         const { unit, words, instructions } = shader;
@@ -96,10 +97,13 @@ const analyze = executor.batch(
         config: Schema.NonEmptyString.annotate({ description: 'Metal compiler and static analyzer configuration file relative to the workspace root' }),
         groups: Schema.NonEmptyArray(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }),
         instructions: executor.defaulted(Schema.Finite, REFRESH_INSTRUCTIONS, 'Most instructions one thread may run, by default what it issues in one 60 Hz refresh at the 1.278 GHz of an M1 GPU'),
-        owners: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'JSON object of owner to path pattern, the first match owning a file. Runs on, checking a snapshot of each new state of the checkout with clangd beside the shaders, and writes the findings of each owner to found/<owner>.md beside this file' }),
+        owners: Schema.optionalKey(Schema.NonEmptyString).annotate({
+            description: 'JSON object of owner to path pattern, the first match owning a file. Runs on, checking a snapshot of each new state of the checkout with clangd beside the shaders, and writes the findings of each owner to found/<owner>.md beside this file',
+        }),
         also: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Shell command each round of owners runs in the checkout, its findings handed out with the others' }),
     }).annotate({
-        description: 'Compiles shaders whose files changed, checks the LLVM AIR of those that compile for recursion and instruction limits, then runs Metal static analysis over them. Workspace-relative files or folders after the target select the shaders below them, or else the shaders that include a file there, and a header named is compiled by itself too',
+        description:
+            'Compiles shaders whose files changed, checks the LLVM AIR of those that compile for recursion and instruction limits, then runs Metal static analysis over them. Workspace-relative files or folders after the target select the shaders below them, or else the shaders that include a file there, and a header named is compiled by itself too',
     }),
     (batch, { root }) =>
         Effect.gen(function* () {

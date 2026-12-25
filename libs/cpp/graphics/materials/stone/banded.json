@@ -403,7 +403,7 @@
                 "grain": { "size": 0.0016, "elongation": 3.0, "shade": 0.12 },
                 "partings": [{ "thickness": 0.0006, "occupancy": 0.06, "reach": 0.2, "swelling": 2.0, "mineral": 3 }],
                 "mottling": { "wavelength": 0.04, "elongation": [5.0, 5.0], "roughness": 0.72, "octaves": 6 },
-                "purity": 0.3,
+                "purity": 0.1,
                 "clarity": 0.004,
                 "quarry": [5.0, 8.0, 2.0]
             },

@@ -51,7 +51,9 @@ public sealed record InkPrint(
     public static InkPrint BlackNewsprint { get; } = Default with { Process = print_process_newsprint with { count = 1u } };
     public static InkPrint Offset { get; } = new(print_process_offset);
     public static InkPrint StochasticOffset { get; } = new(print_process_offset.Screened(static screen => screen with {
-        ruling = 1270f, lattice = screen.lattice with { columns = 160u, aspect = 1f }, grain = screen_grain_stochastic,
+        ruling = 1270f,
+        lattice = screen.lattice with { columns = 160u, aspect = 1f },
+        grain = screen_grain_stochastic,
     }));
     public static InkPrint Risograph { get; } = Struck(print_process_risograph, print_raster_risograph, new Plate_diffusion { jitter = 0.35f, clustering = 0.35f, seed = 9u, sizes = 1u });
     public static InkPrint ScreenPrint { get; } = new(print_process_screen_print);
