@@ -282,7 +282,7 @@ class Workspace {
     #stamp(graph: ProjectGraph, tasks: TaskGraph, rows: readonly TaskGraph['tasks'][string][]) {
         const needed = rows.filter(({ target }) => {
             const launch: unknown = graph.nodes[target.project]?.data.targets?.[target.target]?.metadata?.['launch'];
-            return Predicate.hasProperty(launch, 'sampling') && !Predicate.hasProperty(launch, 'fresh');
+            return Predicate.hasProperty(launch, 'randomSeed') && !Predicate.hasProperty(launch, 'freshSeed');
         });
         return Array.match(needed, {
             onEmpty: () => Promise.resolve(tasks),

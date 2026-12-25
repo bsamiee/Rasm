@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { runCommands } from '@rasm/nx/executors/run/executor';
+import { Plugin } from '@rasm/nx/plugin';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -13,12 +14,14 @@ const Seen = Schema.fromJsonString(Schema.Struct({ words: Schema.Array(Schema.St
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const RECORDING = [execPath, '--eval', "fs.writeFileSync('seen.json', JSON.stringify({ words: process.argv.slice(1), environment: process.env }))", '--'];
+const readSeen = (root: string) => Schema.decodeSync(Seen)(readFileSync(join(root, 'seen.json'), 'utf-8'));
+
 const test = Workspace.it.extend('launchTask', ({ workspace }) => async ({ launch = {}, metadata = {}, options = {}, overrides = {} }: { readonly launch?: object; readonly metadata?: object; readonly options?: object; readonly overrides?: object }) => {
-    const command = [execPath, '--eval', "fs.writeFileSync('seen.json', JSON.stringify({ words: process.argv.slice(1), environment: process.env }))", '--'];
-    const target = { executor: '@rasm/nx:run', options: { commands: [command], ...options }, metadata: { launch: { module: '@rasm/nx/launch', ...launch } } };
+    const target = { executor: '@rasm/nx:run', options: { commands: [RECORDING], ...options }, metadata: { launch: { module: '@rasm/nx/launch', ...launch } } };
     const graph = await workspace.write({ 'nx.json': '{ "pluginsConfig": { "@rasm/nx": { "hostChannels": { "engine": ["containers"] } } } }', 'app/project.json': Formatter.formatJson({ name: 'app', metadata, targets: { test: target } }) }).graph({});
     await workspace.execute(runCommands, { graph, project: 'app', target: 'test' }, overrides);
-    return Schema.decodeSync(Seen)(readFileSync(join(workspace.root, 'seen.json'), 'utf-8'));
+    return readSeen(workspace.root);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -42,6 +45,27 @@ describe('launched tasks', () => {
 
         expect(first.words).toStrictEqual([expect.stringMatching(/^--shuffle-seed=\d+$/v)]);
         expect(second.words).toStrictEqual(first.words);
+    });
+
+    test('draw another seed on each run of the explore target a suite with a seed gains', async ({ workspace }) => {
+        const suites = Plugin({
+            name: 'suites',
+            module: import.meta.url,
+            glob: 'app/project.json',
+            options: Schema.Struct({}),
+            nodes: () => () => ({ projects: { app: { targets: [{ verb: 'test', randomSeed, target: { executor: '@rasm/nx:run', options: { commands: [RECORDING] } } }] } } }),
+        });
+        const graph = await workspace.write({ 'app/project.json': '{ "name": "app" }' }).graph(suites);
+        const explore = async () => {
+            await workspace.execute(runCommands, { graph, project: 'app', target: 'explore' });
+            return readSeen(workspace.root).words;
+        };
+
+        const first = await explore();
+        const second = await explore();
+
+        expect([first, second]).toStrictEqual([[expect.stringMatching(/^--shuffle-seed=\d+$/v)], [expect.stringMatching(/^--shuffle-seed=\d+$/v)]]);
+        expect(second).not.toStrictEqual(first);
     });
 
     test('forward a seed of the tool itself where the policy draws none', async ({ launchTask }) => {

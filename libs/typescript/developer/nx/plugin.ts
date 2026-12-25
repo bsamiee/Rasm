@@ -830,7 +830,7 @@ const Plugin = Object.assign(
                             limits: row.configurations ?? {},
                             elsewhere: platforms.length > 0 && !platforms.some((system) => system === process.platform),
                         };
-                        return launch && suite && row.randomSeed !== undefined ? [entry, { ...entry, ...place('explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }] : [entry];
+                        return launch && suite && row.randomSeed !== undefined ? [entry, { ...entry, ...place('explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, freshSeed: true } } } }] : [entry];
                     });
                     const variants = Array.groupBy(rows, Struct.get('name'));
                     const contributing = Record.map(variants, (named) =>
