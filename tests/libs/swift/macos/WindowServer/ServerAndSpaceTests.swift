@@ -160,26 +160,28 @@ struct ServerAndSpaceTests {
 
     // --- [CONNECTIONS]
 
-    @Test func opensTripleConnectionsCoalescesWindowNotificationsAndTracksMissionControl() throws {
+    @Test func changesGoOutOnTheSharedConnectionAndEventsComeInOnOneOfTheirOwn() throws {
         let double = TestServerTransport()
         let connection = try ServerConnection(transport: double.makeTransport())
-        expectNoDifference(connection.sharedConnectionID, 1)
-        expectNoDifference(connection.queryConnectionID, 100)
-        expectNoDifference(connection.eventConnectionID, 101)
-
         try connection.performTransaction([.alpha(55, 0.75)])
-        let alphaUpdates = double.state.withLock(\.alphaUpdates)
-        expectNoDifference(alphaUpdates.count, 1)
-        expectNoDifference(alphaUpdates.first?.connectionID, 1)
+        expectNoDifference(double.state.withLock(\.alphaUpdates).map(\.connectionID), [connection.sharedConnectionID])
+        expectNoDifference(Set([connection.sharedConnectionID, connection.queryConnectionID, connection.eventConnectionID]).count, 3)
+    }
 
+    @Test func windowsAreAskedForOnceEachInOneBatch() throws {
+        let double = TestServerTransport()
+        let connection = try ServerConnection(transport: double.makeTransport())
         connection.addObservedWindows([10, 20, 10])
         connection.addObservedWindows([20, 30])
         try connection.flushScheduledWindowNotifications()
         connection.removeObservedWindows([20])
         try connection.flushScheduledWindowNotifications()
-        let batches = double.state.withLock(\.notificationBatches)
-        expectNoDifference(Array(batches.suffix(2)), [[10, 20, 30], [10, 30]])
+        expectNoDifference(double.state.withLock(\.notificationBatches).suffix(2), [[10, 20, 30], [10, 30]])
+    }
 
+    @Test func newsOfMissionControlReplacesTheAnswerThatWasKnown() throws {
+        let double = TestServerTransport()
+        let connection = try ServerConnection(transport: double.makeTransport())
         let changes = try connection.notifications(for: [.missionControlStateChanged])
         double.state.withLock { current in current.exposeShieldVisible = true }
         expectNoDifference(connection.isMissionControlActive, true)
@@ -219,7 +221,7 @@ struct ServerAndSpaceTests {
         withExtendedLifetime(changes) {}
     }
 
-    @Test func filtersCatalogWindowsAndDedupesDisplayTopologySnapshots() async throws {
+    @Test func listsTheWindowsAPolicyAdmitsOnTheSpaceInFront() throws {
         let displayUUID = UUID()
         let windows = [
             WindowRecord(id: 1, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), level: 0, attributes: 1 << 1, spaceIDs: [1]),
@@ -232,7 +234,10 @@ struct ServerAndSpaceTests {
         expectNoDifference(connection.windows(matching: .standard, on: 1).map(\.id), [1])
         expectNoDifference(connection.currentSpacesByDisplay()[displayUUID], 1)
         expectNoDifference(connection.window(at: CGPoint(x: 100, y: 100))?.id, 1)
+    }
 
+    @Test func leavesOutATopologyEqualToTheOneBefore() async throws {
+        let displayUUID = UUID()
         let (triggers, trigger) = AsyncStream<Void>.makeStream()
 
         let counter = Mutex(0)
