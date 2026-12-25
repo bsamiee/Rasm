@@ -2,10 +2,10 @@ internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct ManualAccessibility: Sendable {
+struct AccessibilitySwitch: Sendable {
     private(set) var isSettled = false
     private(set) var isOwed = false
-    private var isServed = false
+    private(set) var isServed = false
 
     mutating func launched() { isSettled = isServed }
 

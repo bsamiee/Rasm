@@ -80,7 +80,8 @@ Target and attachment decide what an agent hears.
 - Attachments last for the handle's life, by bundle, through target changes, quits, crashes, and relaunches by any route
 - Target instances and instances a running call holds use active observation, which registers the session's supported Accessibility notifications
 - `act` and `inspect` use active observation on any instance they reach
-- Active observation sets `AXManualAccessibility` where an application accepts it, and passive observation clears it
+- Active observation sets `AXManualAccessibility` in every application, as older Electron builds its page tree without accepting it, and passive observation clears it
+- Web areas of Chromium that state no language are in its basic mode, which leaves out placeholders, headings, tables and marks. The session sets `AXEnhancedUserInterface` once, and the next read waits out `SessionPolicy.webContentDelay`
 - Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation, and for destroyed elements to see a dialog close
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog. Changes inside a window cause no read
 - After each read a session rests for `SessionPolicy.observationRest` times as long as the read took (4 by default), so an app that never stops changing spends at most a fifth of its time answering. Steps and quits end the rest at once

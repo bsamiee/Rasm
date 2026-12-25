@@ -90,6 +90,7 @@ extension ApplicationSession {
             walk.record(wave.answers, unanswered: wave.unanswered, asked: wave.asked) { node in node.values[.parent]?.element }
         }
         reconciliation.walked.merge(Task.isCancelled ? [:] : walk.stamped) { _, latest in latest }
+        await completeWebContent(of: walk.elements.values)
         return (walk.elements, walk.headers, walk.truncated, walk.prioritized)
     }
 
@@ -368,9 +369,10 @@ extension ApplicationSession {
         try requireOpen()
         await watch(.active)
         _ = await update(reconciling: known != nil && !absorbed)
+        let isCompleted = await webContentCompleted()
         let cached: InterfaceTree.CachedContainers? =
             switch (scope, known) {
-            case (.application, let known?): await shifted() ? nil : known
+            case (.application, let known?): await shifted() || isCompleted ? nil : known
             case (_, _): nil
             }
         switch scope {

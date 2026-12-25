@@ -271,7 +271,7 @@ extension ApplicationSession {
         rejected = launched ? rejected.filter { _, answer in answer == .cannotComplete } : rejected
         supportsEventReceipts = launched ? nil : supportsEventReceipts
         switch launched {
-        case true: assistance.launched()
+        case true: switches.keys.forEach { attribute in switches[attribute]?.launched() }
         case false: ()
         }
         registrationReady = ready
@@ -528,7 +528,7 @@ extension ApplicationSession {
                                 reconciliation.windowsChanged = reconciling ? false : reconciliation.windowsChanged
                                 left = [:]
                             }
-                            switch tracking == .active && !assistance.isSettled ? await assist(true) : nil {
+                            switch tracking == .active && switches[.manualAccessibility]?.isSettled == false ? await turn(.manualAccessibility, on: true) : nil {
                             case .unanswered?: throw .unanswered
                             case .unansweredMayHaveRun?: throw .unansweredMayHaveRun
                             case .system(.noSuchProcess)?: throw .system(.noSuchProcess)
@@ -629,17 +629,17 @@ extension ApplicationSession {
 
     // --- [ASSISTANCE]
 
-    private func assist(_ enabled: Bool) async -> AutomationError? {
+    private func turn(_ attribute: NSAccessibility.Attribute, on enabled: Bool) async -> AutomationError? {
         let (process, launched) = (instance.process, instance.isFinishedLaunching)
         let acknowledged = await Result { () async throws(AutomationError) -> Bool in
             let worker = try worker(for: applicationElement)
             do throws(WindowServerError) {
                 return try await worker.access(applicationElement) { target throws(WindowServerError) in
-                    try target.writeAttribute(.manualAccessibility, value: enabled as NSNumber).answered(true, process: process.pid, call: .action) ?? false
+                    try target.writeAttribute(attribute, value: enabled as NSNumber).answered(true, process: process.pid, call: .action) ?? false
                 }
             } catch { throw AutomationError(error) }
         }
-        assistance.wrote(enabled, acknowledged: acknowledged, launched: launched)
+        switches[attribute]?.wrote(enabled, acknowledged: acknowledged, launched: launched)
         return switch acknowledged {
         case .success: nil
         case .failure(.system(.noSuchProcess)) where !enabled: nil
@@ -648,15 +648,37 @@ extension ApplicationSession {
     }
 
     private func relinquish() async {
-        switch assistance.isOwed ? await assist(false) : nil {
-        case let failure?: send(.failure(failure))
-        case nil: ()
+        webContentCompletes = nil
+        await switches.filter(\.value.isOwed).keys.async.compactMap { attribute in await self.turn(attribute, on: false) }.forEach { failure in self.send(.failure(failure)) }
+    }
+
+    func completeWebContent(of elements: some Sequence<AccessibilityElement>) async {
+        let areas =
+            switches[.manualAccessibility]?.isServed == true || switches[.enhancedUserInterface]?.isSettled == true
+            ? [] : elements.filter { element in element.role == .webAreaRole }.compactMap { area in handleStore.handles[area.id] }
+        let read = areas.isEmpty ? [] : await accessibility.attributes([.chromeAXNodeId, .languageAttribute], of: areas).compactMap { answer in answer[case: \.success]?.values }
+        switch read.contains(where: { values in values[.chromeAXNodeId] != nil && values.text(.languageAttribute) == nil }) {
+        case true:
+            let refused = await turn(.enhancedUserInterface, on: true)
+            webContentCompletes = .now.advanced(by: policy.webContentDelay)
+            refused.map { failure in send(.failure(failure)) }
+        case false: ()
+        }
+    }
+
+    func webContentCompleted() async -> Bool {
+        switch webContentCompletes {
+        case nil: return false
+        case let instant?:
+            do { try await ContinuousClock().sleep(until: instant) } catch { return false }
+            webContentCompletes = nil
+            return true
         }
     }
 
     func shifted() async -> Bool {
-        switch await accessibility.attributes([.enhancedUserInterface, .manualAccessibility], of: [applicationElement])[0] {
-        case .success(let read): return assistance.read(served: read.values.values.contains { value in value.bool == true })
+        switch await accessibility.attributes(Array(switches.keys), of: [applicationElement])[0] {
+        case .success(let read): return switches.keys.map { attribute in switches[attribute]?.read(served: read.values[attribute]?.bool == true) == true }.contains(true)
         case .failure(let failure) where failure.isAbsent: return false
         case .failure(let failure):
             send(.failure(AutomationError(failure)))

@@ -58,6 +58,7 @@ public struct SessionPolicy: Sendable {
     public var launchRevealLimit: Duration = .seconds(60)
     public var foregroundRecovery: (executable: FilePath, arguments: [String])?
     public var observationRest = 4.0
+    public var webContentDelay: Duration = .milliseconds(2500)
     public var crashReportBackoff: [Duration] = InstanceState.defaultReportBackoff
     public var recognition = Recognition.Policy.standard
     public var stateDirectory: URL?
@@ -204,7 +205,8 @@ public actor ApplicationSession {
     var arrangement = ArrangementState()
     var handleStore: HandleStore
     var mode: ObservationMode = .passive
-    var assistance = ManualAccessibility()
+    var switches: [NSAccessibility.Attribute: AccessibilitySwitch] = [.manualAccessibility: AccessibilitySwitch(), .enhancedUserInterface: AccessibilitySwitch()]
+    var webContentCompletes: ContinuousClock.Instant?
     var observations: [NSKeyValueObservation] = []
     var answered: Set<NSAccessibility.Notification> = []
     var rejected: [NSAccessibility.Notification: AXError] = [:]
