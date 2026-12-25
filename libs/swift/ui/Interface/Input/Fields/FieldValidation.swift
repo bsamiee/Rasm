@@ -177,6 +177,17 @@ public struct FormFieldState: Equatable, Sendable {
     }
 }
 
+@MainActor private final class LatestRule<Value> {
+    private var rule: FieldRule<Value>?
+
+    func outcome(of value: Value, by next: FieldRule<Value>?) -> FieldValidation {
+        rule = next
+        return outcome(of: value)
+    }
+
+    func outcome(of value: Value) -> FieldValidation { rule?.evaluate(value) ?? .valid }
+}
+
 private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>: ViewModifier {
     private struct Rule: Equatable {
         let id: FieldID
@@ -190,6 +201,7 @@ private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>
     let rule: FieldRule<Value>?
 
     @State private var original: Value
+    @State private var latest = LatestRule<Value>()
     @State private var registration: FormRegistration?
     @FocusState private var isFocused: Bool
 
@@ -199,9 +211,9 @@ private struct FormFieldModifier<FieldID: Hashable & Sendable, Value: Equatable>
     }
 
     func body(content: Content) -> some View {
-        let outcome = rule?.evaluate(value) ?? .valid
+        let outcome = latest.outcome(of: value, by: rule)
         content.fieldValidation(form.visibleValidation(for: id)).focused($isFocused).onChange(of: Rule(id: id, form: ObjectIdentifier(form), outcome: outcome), initial: true) {
-            registration = form.register(id) { rule?.evaluate(value) ?? .valid }
+            registration = form.register(id) { latest.outcome(of: value) }
         }.onChange(of: value) {
             form.update(id) { field in
                 field.record(.change)
