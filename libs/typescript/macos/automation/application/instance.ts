@@ -37,7 +37,7 @@ const CrashReport = Schema.Struct({
     ),
     applicationSpecificInformation: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
     virtualMemoryRegionInfo: Schema.optionalKey(Schema.String),
-    faultingThread: Schema.Struct({ image: Schema.optionalKey(Schema.String), imageOffset: Schema.Finite, symbol: Schema.optionalKey(Schema.String), symbolLocation: Schema.optionalKey(Schema.Finite) }).pipe(Schema.Array, Schema.optionalKey),
+    ...Struct.Record(['faultingThread', 'lastExceptionBacktrace'], Schema.Struct({ image: Schema.optionalKey(Schema.String), imageOffset: Schema.Finite, symbol: Schema.optionalKey(Schema.String), symbolLocation: Schema.optionalKey(Schema.Finite) }).pipe(Schema.Array, Schema.optionalKey)),
 });
 const Window = Schema.Struct({
     number: InterfaceElement.WindowNumber,
@@ -52,7 +52,7 @@ const Window = Schema.Struct({
     prompting: omitDefault(Schema.Boolean, false),
     presented: Schema.Boolean,
 });
-const terminationFields = { detail: Schema.Literals(['memory', 'codeSigning', 'decryption']).pipe(Schema.Array, Schema.optionalKey), reportPending: Schema.optionalKey(Schema.Boolean), report: Schema.optionalKey(AutomationError.Result(CrashReport)) };
+const terminationFields = { detail: Schema.Literals(['memory', 'codeSigning', 'decryption']).pipe(Schema.Array, Schema.optionalKey), reportPending: Schema.optionalKey(Schema.Boolean), report: Schema.optionalKey(CrashReport) };
 const Termination = Schema.TaggedUnion({ status: { status: Schema.Int, ...terminationFields }, signal: { signal: Schema.Int, ...terminationFields }, unread: { failure: AutomationError.Json, ...terminationFields } });
 const Status = Schema.TaggedUnion({
     launching: {},

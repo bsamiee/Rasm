@@ -27,7 +27,7 @@
             }
         },
         { "method": "activate", "params": { "instance": "42@1700000000" } },
-        { "method": "quit", "params": { "instance": "42@1700000000", "mode": "discarding" } },
+        { "method": "quit", "params": { "instance": "42@1700000000", "mode": "discarding", "within": 5000 } },
         { "method": "dictionary", "params": { "url": "file:///System/Applications/Finder.app" } },
         { "method": "execute", "params": { "instance": "42@1700000000", "arguments": { "direct": { "_tag": "date", "date": "2026-04-01T12:34:56.789Z" }, "flag": true, "target": { "_tag": "file", "url": "file:///tmp/notes.txt" } } } },
         {
