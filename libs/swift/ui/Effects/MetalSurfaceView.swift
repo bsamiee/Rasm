@@ -73,6 +73,8 @@ private struct SurfaceHostState: Sendable {
     private var progress: SurfaceRenderer<State>.Progress
     private let requests: SurfacePresentationRequests
     private var pipelineError: RenderingError?
+    private var leader: SurfaceFrame?
+    private var pendingFrame: SurfaceFrame?
     private var presentationGeneration: UInt64 = 0
     private var retention = SurfaceRetention()
     private var hiddenWait: Task<Void, Never>?
@@ -623,9 +625,10 @@ private struct SurfaceHostState: Sendable {
         case (nil, let layer?, let ring?) where snapshot.isActive:
             let id = UUID()
             let loop = content.program.execution?.displayLinkLoop() ?? DisplayLinkLoop.interface
-            let renderer = SurfaceRenderer(id: id, snapshot: snapshot, ring: ring, session: activeSession(for: ring), requests: requests, scheduler: loop.scheduler, resuming: progress) {
-                [presentationContinuation] in _ = presentationContinuation?.yield(.statusChanged(runner: id))
-            }
+            let renderer = SurfaceRenderer(
+                id: id, snapshot: snapshot, ring: ring, session: activeSession(for: ring), requests: requests, scheduler: loop.scheduler, resuming: progress,
+                willPresent: { [weak self] in self?.presentFrame() }
+            ) { [presentationContinuation] in _ = presentationContinuation?.yield(.statusChanged(runner: id)) }
             let wake = loop.register(id: id, layer: layer, delegate: renderer, playback: playback) { [weak renderer] in renderer?.needsDisplayTick() == true }
             renderer.setWakeAction(wake)
             wake()
@@ -648,6 +651,17 @@ private struct SurfaceHostState: Sendable {
         }
     }
 
+    // --- [FRAMES]
+
+    func follow(_ frame: SurfaceFrame?) { (leader, pendingFrame) = (frame, frame) }
+
+    func endLeading() {
+        leader?.leads(false)
+        follow(nil)
+    }
+
+    private func presentFrame() { pendingFrame.take()?.present() }
+
     private func replaceLostRing() { (frameRing?.needsReplacement == true ? rebuildFrameRingIfMounted : nil)?() }
 
     // --- [PRESENTATION]
@@ -655,7 +669,7 @@ private struct SurfaceHostState: Sendable {
     private func presentationObserver() -> (@Sendable (State, any CAMetalDrawable, SurfaceAttempt) -> Void)? {
         let layer = presentationGeneration
         switch presentationContinuation {
-        case let continuation? where cadence != .display || onPresentation != nil:
+        case let continuation? where cadence != .display || onPresentation != nil || leader != nil:
             return { @Sendable state, drawable, attempt in
                 drawable.addPresentedHandler { presented in
                     continuation.yield(.presented(layer: layer, timestamp: presented.presentedTime, drawableID: presented.drawableID, state: state, attempt: attempt))
@@ -679,11 +693,12 @@ private struct SurfaceHostState: Sendable {
                 let demand = runner?.renderer.retry(attempt) == true
                 switch request || demand {
                 case true: syncScheduling()
-                case false: ()
+                case false: (runner?.renderer.isLatest(attempt) == true ? presentFrame : nil)?()
                 }
             case let time where time > 0 && time.isFinite && lastPresentation.map({ $0.order < order }) != false:
                 let previous = lastPresentation?.state
                 lastPresentation = (order, state)
+                (runner?.renderer.isLatest(attempt) == true ? presentFrame : nil)?()
                 (state == previous ? nil : onPresentation)?(state)
             default: ()
             }
@@ -711,6 +726,7 @@ private struct SurfaceHostState: Sendable {
             status = next
             statusContinuation?.yield(next)
         }
+        (lastPipelineError == nil && runner?.renderer.awaitsFrame == true ? nil : presentFrame)?()
     }
 
     func emitCurrentStatus() { statusContinuation?.yield(status) }

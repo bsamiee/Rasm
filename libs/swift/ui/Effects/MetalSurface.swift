@@ -215,6 +215,8 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
         let effectContext = EffectContext(environment: environment, colors: colors)
         let surface = MetalSurfaceView(content: content, configuration: configuration, context: effectContext, budget: policy.budget, renderActivity: policy.effectiveActivity, pipelines: pipelines)
         surface.isInView = showsSurfaces
+        surface.follow(environment.surfaceFrame)
+        environment.surfaceFrame?.leads(true)
         surface.onPresentation = onPresentation
         surface.onStatusChange = statusHandler
         surface.emitCurrentStatus()
@@ -225,12 +227,16 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
         let environment = context.environment
         let effectContext = EffectContext(environment: environment, colors: colors)
         nsView.isInView = showsSurfaces
+        nsView.follow(environment.surfaceFrame)
         nsView.onPresentation = onPresentation
         nsView.onStatusChange = statusHandler
         nsView.update(content: content, configuration: configuration, context: effectContext, budget: policy.budget, renderActivity: policy.effectiveActivity, pipelines: pipelines)
     }
 
-    static func dismantleNSView(_ nsView: MetalSurfaceView<State>, coordinator _: ()) { nsView.tearDown() }
+    static func dismantleNSView(_ nsView: MetalSurfaceView<State>, coordinator _: ()) {
+        nsView.endLeading()
+        nsView.tearDown()
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

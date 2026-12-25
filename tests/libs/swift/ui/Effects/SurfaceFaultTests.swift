@@ -100,6 +100,18 @@ struct SurfaceFaultTests {
         #expect(!schedule.wakesOnCompletion(isContinuous: true))
     }
 
+    @Test func contentOverASurfaceFollowsTheFrameThatShowsIt() {
+        var schedule = SurfaceSchedule()
+        let first = schedule.begin(content: 0, at: 0)
+        schedule.invalidate()
+        #expect(!schedule.isLatest(first))
+        #expect(schedule.end(first) && schedule.awaitsFrame(isContinuous: false))
+        let second = schedule.begin(content: 0, at: 0)
+        #expect(schedule.isLatest(second))
+        schedule.accept(second)
+        #expect(schedule.end(second) && !schedule.awaitsFrame(isContinuous: false))
+    }
+
     @Test func aFrameBegunForAnotherSizeIsDrawnAnew() {
         var schedule = SurfaceSchedule()
         let old = schedule.begin(content: 0, at: 0)
