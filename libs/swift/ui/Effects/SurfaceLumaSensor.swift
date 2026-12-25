@@ -1,3 +1,5 @@
+internal import Accelerate
+internal import Color
 public import CoreGraphics
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
@@ -54,8 +56,8 @@ public struct SurfaceLumaSensor: Sendable {
         of texture: any MTLTexture, pixels: PixelEncoding = .init(space: .extendedLinearSRGB), sampling: Sampling = .bounded, hysteresis: LumaHysteresis = LumaHysteresis()
     ) async throws(RenderingError) -> ColorScheme? { try await measureLuminance(of: texture, pixels: pixels, sampling: sampling).map(hysteresis.resolved(for:)) }
 
-    @concurrent public func polarity(of image: CGImage, sampling: Sampling = .bounded, hysteresis: LumaHysteresis = LumaHysteresis()) async throws(RenderingError) -> ColorScheme? {
-        try await measureLuminance(of: image, sampling: sampling).map(hysteresis.resolved(for:))
+    @concurrent public static func polarity(of image: CGImage, longestSide: Int? = 256, hysteresis: LumaHysteresis = LumaHysteresis()) async throws(RenderingError) -> ColorScheme? {
+        try await measureLuminance(of: image, longestSide: longestSide).map(hysteresis.resolved(for:))
     }
 
     @concurrent public func measureLuminance(
@@ -69,31 +71,32 @@ public struct SurfaceLumaSensor: Sendable {
         }
     }
 
-    @concurrent public func measureLuminance(of image: CGImage, sampling: Sampling = .bounded) async throws(RenderingError) -> Double? {
-        let device = renderer.device
-        let limit = sampling == .exact ? max(image.width, image.height) : maxAnalysisDimension
+    @concurrent public static func measureLuminance(of image: CGImage, longestSide: Int? = 256) async throws(RenderingError) -> Double? {
+        let limit = max(1, longestSide ?? max(image.width, image.height))
         let (width, height) = try CGSize(width: image.width, height: image.height).fittedPixels(longestSide: limit)
-        let extent = max(width, height)
-        try RenderingError.require(extent <= device.maximumTexture2DExtent, .capacity(extent, limit: device.maximumTexture2DExtent))
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: width, height: height, mipmapped: false)
-        descriptor.storageMode = .shared
-        descriptor.usage = .shaderRead
-        let alignment = device.minimumLinearTextureAlignment(for: descriptor.pixelFormat)
-        let pitch = (width * MemoryLayout<SIMD4<Float>>.stride + alignment - 1) / alignment * alignment
-        let storage = try device.buffer(of: UInt8.self, count: pitch * height, options: .storageModeShared)
-        let space = PixelColorSpace.extendedLinearSRGB
         let bitmap = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order32Little)
-        let context = space.cgColorSpace.flatMap { color in
-            unsafe CGContext(data: storage.contents(), width: width, height: height, bitsPerComponent: MemoryLayout<Float>.size * UInt8.bitWidth, bytesPerRow: pitch, space: color, bitmapInfo: bitmap)
+        let context = PixelColorSpace.extendedLinearSRGB.cgColorSpace.flatMap { color in
+            unsafe CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: MemoryLayout<Float>.size * UInt8.bitWidth, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, space: color,
+                bitmapInfo: bitmap)
         }
-        switch (context, storage.makeTexture(descriptor: descriptor, offset: 0, bytesPerRow: pitch)) {
-        case (let canvas?, let texture?):
+        switch (context, unsafe context?.data) {
+        case (let canvas?, let bytes?):
             canvas.setBlendMode(.copy)
             canvas.interpolationQuality = .high
             canvas.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return try await reduce(texture, pixels: .init(space: space), sampling: .exact)
-        case (nil, _): throw .unreadableImage(nil)
-        case (_, nil): throw .unavailable(.texture(width: width, height: height))
+            let pixels = unsafe bytes.assumingMemoryBound(to: Float.self)
+            let sums: [Double] = (0..<4).map { channel in
+                (0..<height).reduce(0) { total, row in
+                    var sum: Float = 0
+                    unsafe vDSP_sve(pixels + 4 * row * width + channel, 4, &sum, vDSP_Length(width))
+                    return total + Double(sum)
+                }
+            }
+            let weights = SIMD3<Double>(Gamut.sRGB.luminanceWeights)
+            let light: Double = sums[0] * weights.x + sums[1] * weights.y + sums[2] * weights.z
+            return withExtendedLifetime(canvas) { sums[3] > 0 ? max(0, light) / sums[3] : nil }
+        case (nil, _), (_, nil): throw .unreadableImage(nil)
         }
     }
 

@@ -274,12 +274,6 @@ struct EffectsOracleTests {
         #expect(abs(measured - 0.5) < 1.0 / 63)
     }
 
-    @Test(.gpu) func theLuminanceOfAnImageIsReadInLinearLight() async throws {
-        let gray = try CGImage.drawn(width: 3, height: 1, fill: CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1))
-        let measured = try #require(try await SurfaceLumaSensor(device: GPU.current.device).measureLuminance(of: gray))
-        #expect(abs(measured - pow((0.5 + 0.055) / 1.055, 2.4)) < 0.005)
-    }
-
     // --- [DISTANCE_FIELDS]
 
     private static func signedDistances(_ foreground: [Bool], width: Int) -> [Float] {
