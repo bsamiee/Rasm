@@ -435,6 +435,7 @@ catalogs:
         '@effect/sql-sqlite-node': ^4.2.2
         '@effect/sql-sqlite-wasm': ^4.2.2
         '@effect/ui-opentui': ^4.2.2
+        '@effect/vitest': ^4.2.2
         '@electric-sql/pglite': ^0.6.4
         '@google-cloud/storage': ^9.1.0
         '@google/model-viewer': ^4.4.0

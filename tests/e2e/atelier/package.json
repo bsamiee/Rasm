@@ -7,8 +7,7 @@
     ],
     "type": "module",
     "devDependencies": {
-        "@rasm/test-aftereffects": "workspace:*",
-        "vitest": "catalog:"
+        "@rasm/test-aftereffects": "workspace:*"
     },
     "nx": {
         "metadata": {

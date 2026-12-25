@@ -4699,9 +4699,6 @@ importers:
       '@rasm/test-aftereffects':
         specifier: workspace:*
         version: link:../../libs/typescript/adobe/applications/aftereffects
-      vitest:
-        specifier: 'catalog:'
-        version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.6)
 
   tests/e2e/portfolio:
     devDependencies:
@@ -4975,9 +4972,6 @@ importers:
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../../../../../libs/typescript/adobe/platform/object-model
-      '@rasm/search':
-        specifier: workspace:*
-        version: link:../../../../../../libs/typescript/data/search
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../../support/typescript/testing

@@ -8,7 +8,6 @@
         "@effect/vitest": "catalog:",
         "@rasm/extendscript": "workspace:*",
         "@rasm/object-model": "workspace:*",
-        "@rasm/search": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "@vscode/debugprotocol": "catalog:",
