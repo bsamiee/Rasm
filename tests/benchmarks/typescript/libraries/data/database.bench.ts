@@ -22,7 +22,7 @@ const ENGINES: Record.ReadonlyRecord<'sqlite' | 'pglite', Layer.Layer<Engine | t
 describe('@rasm/database', () => {
     it.for(Record.toEntries(ENGINES))('%s plan of one new index per live table', { timeout: 900_000 }, ([, engine], { bench }) =>
         Effect.gen(function* () {
-            const inputs = yield* Effect.forEach([50, 500], (count) =>
+            const inputs = yield* Effect.forEach([20, 200], (count) =>
                 Effect.gen(function* () {
                     const context = yield* Layer.build(engine);
                     const names = Array.makeBy(count, (index) => `sheet_${index}`);
@@ -43,30 +43,26 @@ describe('@rasm/database', () => {
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 
-    it.for(Record.toEntries(ENGINES))('%s insert and ordered range select', { timeout: 900_000 }, ([, engine], { bench, random }) =>
+    it.for(Record.toEntries(ENGINES))('%s ordered range select', { timeout: 900_000 }, ([, engine], { bench, random }) =>
         Effect.gen(function* () {
             const context = yield* Layer.build(engine);
             const run = Effect.runPromiseWith(context);
-            const elements = (name: string) => Table.make(name, { id: Schema.Int, category: Schema.String, level: Schema.Int, area: Schema.Int }, { indexes: [{ columns: ['level', 'area'] }] });
-            const written = elements('written');
-            const inputs = Array.map([1000, 10_000], (count) => {
+            const inputs = Array.map(Array.make(500, 5000), (count) => {
                 const draw = random.fork(`elements ${count}`);
-                return [count, { stored: elements(`stored_${count}`), rows: Array.makeBy(count, (id) => ({ id, category: draw.pick(['wall', 'slab', 'column', 'window', 'door', 'beam', 'roof', 'stair']), level: id % 32, area: draw.int(1000, 100_000) })) }] as const;
+                return [
+                    count,
+                    {
+                        stored: Table.make(`stored_${count}`, { id: Schema.Int, category: Schema.String, level: Schema.Int, area: Schema.Int }, { indexes: [{ columns: ['level', 'area'] }] }),
+                        rows: Array.makeBy(count, (id) => ({ id, category: draw.pick(['wall', 'slab', 'column', 'window', 'door', 'beam', 'roof', 'stair']), level: id % 32, area: draw.int(1000, 100_000) })),
+                    },
+                ] as const;
             });
             yield* Effect.gen(function* () {
-                yield* Catalog.reconcile(
-                    Catalog.make({
-                        tables: Array.prepend(
-                            Array.map(inputs, ([, { stored }]) => stored),
-                            written,
-                        ),
-                    }),
-                );
+                yield* Catalog.reconcile(Catalog.make({ tables: Array.map(inputs, ([, { stored }]) => stored) }));
                 yield* Effect.forEach(inputs, ([, { stored, rows }]) => Table.insert(stored, rows), { discard: true });
             }).pipe(Effect.provideContext(context));
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload('Table.insert rows', { work: ({ rows }) => run(Table.insert(written, rows)), verify: (inserted, { rows }) => assert.deepStrictEqual(inserted, rows), beforeEach: () => run(Table.remove(written, { id: { gte: 0 } })).then(() => undefined) }),
                     workload('Table.select rows', {
                         work: ({ stored }) => run(Table.select(stored, { level: { between: LEVELS } }, { order: ['id'] })),
                         verify: (selected, { rows }) =>

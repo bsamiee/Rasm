@@ -1,8 +1,9 @@
 {
     "extends": "./base.json",
-    "compilerOptions": { "types": ["chrome", "node", "web"] },
+    "compilerOptions": { "types": ["chrome", "node", "vite/client", "web"] },
     "include": [
         "../../libs/typescript/web/extension/client.d.ts",
+        "../../tests/benchmarks/typescript/varaq",
         "../../tests/e2e",
         "../../tests/libs/typescript/observability/telemetry/telemetry.worker.test.ts",
         "../../tests/libs/typescript/system/shell/module-loads.ts",

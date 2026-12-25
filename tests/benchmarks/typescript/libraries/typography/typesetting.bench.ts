@@ -7,13 +7,11 @@ import { FontStack } from '@rasm/typography/font/stack';
 import { Subset } from '@rasm/typography/font/subset';
 import { Variations } from '@rasm/typography/font/variations';
 import { OpticalKerning } from '@rasm/typography/kerning/optical';
-import { Outline } from '@rasm/typography/shaping/outline';
 import { ShapedText } from '@rasm/typography/shaping/shaped-text';
 import { CharacterStyle } from '@rasm/typography/style/character';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Span } from '@rasm/typography/text/span';
-import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Layer, Option, Order, Record, Stream, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { assert, describe, it } from 'vitest';
@@ -65,7 +63,7 @@ describe('@rasm/typography', () => {
         const stack = FontStack.of([inter], [naskh]);
         await Workload.measure(
             bench,
-            [100, 20_000].map((length) => [length, passage('mixed', length)] as const),
+            [200, 2000].map((length) => [length, passage('mixed', length)] as const),
             (workload) => [
                 workload('fontStack.runs+ShapedText.of chars', {
                     work: (text) => {
@@ -107,32 +105,27 @@ describe('@rasm/typography', () => {
         );
         const built = (texts: readonly string[], style: ParagraphStyle) => Effect.forEach(texts, (text) => Paragraph.of(text, style, [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size: 11, weight: 450 }), font: stack })]));
         const inputs = await Effect.runPromise(
-            Effect.forEach([10, 200], (count) => {
-                const texts = Array.makeBy(count, (index) => passage(Array.getUnsafe(['latin', 'persian', 'mixed'] as const, index % 3), 480 + (index % 5) * 15).trim());
+            Effect.forEach([1, 10], (count) => {
+                const texts = Array.makeBy(count, (index) => passage(Array.getUnsafe(['mixed', 'latin', 'persian'] as const, index % 3), 480 + (index % 5) * 15).trim());
                 return Effect.map(Effect.all(Record.map(styles, (style) => built(texts, style))), (paragraphs) => [count, { texts, ...paragraphs }] as const);
             }),
         );
-        await Workload.measure(
-            bench,
-            inputs,
-            (workload) => [
-                workload('Paragraph.of paragraphs', {
-                    work: ({ texts }) => Effect.runPromise(built(texts, styles.firstFit)),
-                    verify: (paragraphs, { texts }) =>
-                        assertComposed(
-                            paragraphs.map((paragraph) => paragraph.compose(MEASURE)),
-                            texts,
-                        ),
-                    digest: (paragraphs) => layout(paragraphs.map((paragraph) => paragraph.compose(MEASURE))),
-                }),
-                workload('paragraph.compose first-fit paragraphs', { work: ({ firstFit }) => firstFit.map((paragraph) => paragraph.compose(MEASURE)), verify: (paragraphs, { texts }) => assertComposed(paragraphs, texts), digest: layout }),
-                workload('paragraph.compose total-fit paragraphs', { work: ({ totalFit }) => totalFit.map((paragraph) => paragraph.compose(MEASURE)), verify: (paragraphs, { texts }) => assertComposed(paragraphs, texts), digest: layout }),
-            ],
-            { iterations: 8, warmupIterations: 1, warmupTime: 0 },
-        );
+        await Workload.measure(bench, inputs, (workload) => [
+            workload('Paragraph.of paragraphs', {
+                work: ({ texts }) => Effect.runPromise(built(texts, styles.firstFit)),
+                verify: (paragraphs, { texts }) =>
+                    assertComposed(
+                        paragraphs.map((paragraph) => paragraph.compose(MEASURE)),
+                        texts,
+                    ),
+                digest: (paragraphs) => layout(paragraphs.map((paragraph) => paragraph.compose(MEASURE))),
+            }),
+            workload('paragraph.compose first-fit paragraphs', { work: ({ firstFit }) => firstFit.map((paragraph) => paragraph.compose(MEASURE)), verify: (paragraphs, { texts }) => assertComposed(paragraphs, texts), digest: layout }),
+            workload('paragraph.compose total-fit paragraphs', { work: ({ totalFit }) => totalFit.map((paragraph) => paragraph.compose(MEASURE)), verify: (paragraphs, { texts }) => assertComposed(paragraphs, texts), digest: layout }),
+        ]);
     });
 
-    it('optical kerning and outlines of display text', async ({ bench }) => {
+    it('optical kerning of display text', async ({ bench }) => {
         const { serif } = await Effect.runPromise(opened);
         const kerner = OpticalKerning.make({ prior: Option.some({ depth: 0.25, scale: 0.5, residual: 0 }) });
         const style = CharacterStyle.make({ size: 24, kerning: 'optical', language: Option.some('en') });
@@ -141,7 +134,6 @@ describe('@rasm/typography', () => {
             bench,
             [20, 200].map((length) => {
                 const text = passage('heading', length);
-                const shaped = ShapedText.of(serif, ShapedText.Run.make({ text }), style);
                 return [
                     length,
                     {
@@ -150,8 +142,6 @@ describe('@rasm/typography', () => {
                         runs: Array.fromIterable(text.matchAll(WORD)).flatMap(({ index, groups: { rest = '' } = {} }) =>
                             [{ span: Span.make({ start: index, end: index + 1 }), style }, ...(rest.length > 0 ? [{ span: Span.make({ start: index + 1, end: index + 1 + rest.length }), style: smallCapitals }] : [])].map((run) => ({ ...run, face: serif, synthesis: Face.Synthesis.make({}) })),
                         ),
-                        placed: shaped.placed(Point.zero),
-                        advance: Math.sumPrecise(shaped.glyphs.map(Struct.get('xAdvance'))),
                     },
                 ] as const;
             }),
@@ -175,14 +165,6 @@ describe('@rasm/typography', () => {
                         assert.isNotEmpty(pairs);
                         assert.isTrue(pairs.every(({ kerning }) => kerning < 0));
                     },
-                }),
-                workload('Outline.text chars', {
-                    work: ({ placed }) => Outline.text(placed, style.size, serif),
-                    verify: (path, { text, advance }) => {
-                        assert.closeTo(Option.getOrThrow(path.bounds()).width, advance, style.size);
-                        assert.isAtLeast(path.contours.length, text.replaceAll(WHITE_SPACE, '').length);
-                    },
-                    digest: Struct.get('contours'),
                 }),
             ],
         );

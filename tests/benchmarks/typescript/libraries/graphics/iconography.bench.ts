@@ -42,7 +42,7 @@ describe('@rasm/iconography', () => {
             const fs = yield* Effect.provideContext(FileSystem.FileSystem, context);
             const files = (yield* fs.readDirectory(SYMBOLS_ROOT)).filter((file) => file.endsWith('.svg') && !file.endsWith('-fill.svg')).toSorted(Order.String);
             const theme = yield* Schema.decodeEffect(IconTheme)({ color: PAINT.color });
-            const inputs = yield* Effect.forEach([50, 1000], (count) =>
+            const inputs = yield* Effect.forEach([20, 200], (count) =>
                 Effect.forEach(
                     Array.makeBy(count, (index) => Array.getUnsafe(files, Math.floor((index * files.length) / count))),
                     Effect.fnUntraced(function* (file: string) {

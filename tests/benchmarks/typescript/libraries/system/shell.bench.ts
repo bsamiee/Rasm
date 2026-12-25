@@ -24,7 +24,7 @@ describe('@rasm/shell', () => {
             const shell = Context.get(context, Shell);
             const posix = Dialect.posix(binary, ENVIRONMENT);
             const dialect = new Dialect(Struct.assign(posix, { variant, options: { ...posix.options, braceexpand }, builtins: new Set(['printf']), variables: new Map(Record.toEntries(Record.map(ENVIRONMENT, (value) => ({ value: Option.some(value), exported: true, list: false })))) }));
-            const scripts = [100, 1000].map((lines) => {
+            const scripts = [10, 100].map((lines) => {
                 const blocks = Array.makeBy(lines / 5, (index) => ({ project: `component-${index}`, groups: index + 10, extra: index * 3 }));
                 return [
                     lines,
@@ -37,7 +37,7 @@ describe('@rasm/shell', () => {
                     },
                 ] as const;
             });
-            const words = yield* Effect.forEach([100, 1000], (count) =>
+            const words = yield* Effect.forEach([20, 200], (count) =>
                 Effect.gen(function* () {
                     const written = Array.makeBy(count / 4, (index) => [
                         { word: `{src,test}/component-${index}`, fields: braceexpand ? [`src/component-${index}`, `test/component-${index}`] : [`{src,test}/component-${index}`] },

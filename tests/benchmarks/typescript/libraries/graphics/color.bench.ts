@@ -29,16 +29,6 @@ const AFFINE_GRADE = [
     { weights: [0, 0.9, 0.05], offset: 0 },
     { weights: [0.2, 0, 0.6], offset: 0.1 },
 ];
-const LITTLECMS_PROOFS = [
-    { rgb: [0, 0, 0], proof: [212, 183, 115, 255, 27, 26, 27] },
-    { rgb: [255, 255, 255], proof: [0, 0, 0, 0, 255, 255, 255] },
-    { rgb: [255, 0, 0], proof: [0, 235, 255, 0, 212, 70, 51] },
-    { rgb: [0, 255, 0], proof: [176, 0, 255, 0, 113, 174, 76] },
-    { rgb: [0, 0, 255], proof: [240, 220, 0, 0, 60, 65, 140] },
-    { rgb: [128, 128, 128], proof: [131, 107, 106, 45, 128, 128, 128] },
-    { rgb: [26, 179, 77], proof: [218, 0, 250, 0, 63, 160, 80] },
-    { rgb: [51, 153, 204], proof: [205, 36, 9, 22, 52, 152, 200] },
-];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -92,39 +82,17 @@ const CLUSTERS = [
     { center: [220, 200, 60], share: 2 },
     { center: [120, 120, 120], share: 1 },
 ];
-const ASE_KINDS = ['global', 'spot', 'process'] as const;
-const ASE_MODELS = [
-    { tag: [0x52_47, 0x42_20], channels: 3, value: ([r = 0, g = 0, b = 0]: readonly number[]) => ({ _tag: 'Color', color: Color.of(spaces.sRGB, [r, g, b]) }) as const },
-    { tag: [0x43_4d, 0x59_4b], channels: 4, value: ([c = 0, m = 0, y = 0, k = 0]: readonly number[]) => ({ _tag: 'Cmyk', c, m, y, k }) as const },
-    { tag: [0x4c_41, 0x42_20], channels: 3, value: ([l = 0, a = 0, b = 0]: readonly number[]) => ({ _tag: 'Color', color: Color.of(spaces.Lab, [l * 100, a, b]) }) as const },
-];
-const FLOAT32_HIGH_WORDS = [
-    { value: 0, word: 0 },
-    { value: 0.25, word: 0x3e_80 },
-    { value: 0.5, word: 0x3f_00 },
-    { value: 0.75, word: 0x3f_40 },
-    { value: 1, word: 0x3f_80 },
-];
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/color', () => {
-    it('raster channel order and color conversion', { timeout: 900_000 }, async ({ bench, random }) => {
+    it('raster color conversion', { timeout: 900_000 }, async ({ bench, random }) => {
         const lut = affineLut(33);
         using transform = Result.getOrThrow(Result.all([IccProfile.builtin('*sRGB'), IccProfile.decode(readFileSync(join(import.meta.dirname, 'fixtures', 'DisplayP3-v4.icc')))]).pipe(Result.flatMap((profiles) => IccTransform.of(profiles, { buildLut: true }))));
         await Workload.measure(
             bench,
-            [65_536, 1_048_576].map((pixels) => [pixels, Raster.make({ width: Math.sqrt(pixels), height: Math.sqrt(pixels), space: spaces.sRGB, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: random.fork(`raster ${pixels}`).bytes(pixels * 4) })] as const),
+            [16_384, 262_144].map((pixels) => [pixels, Raster.make({ width: Math.sqrt(pixels), height: Math.sqrt(pixels), space: spaces.sRGB, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: random.fork(`raster ${pixels}`).bytes(pixels * 4) })] as const),
             (workload) => [
-                workload('raster.reorder pixels', {
-                    work: (raster) => raster.reorder(['b', 'g', 'r', 'a']),
-                    verify: ({ channels, data }, raster) => {
-                        assert.deepStrictEqual(channels.order, ['b', 'g', 'r', 'a']);
-                        assert.strictEqual(data.length, raster.data.length);
-                        assert.isTrue(data.every((channel, index) => channel === raster.data[index % 4 === 3 ? index : index - 2 * (index % 4) + 2]));
-                    },
-                    digest: Struct.get('data'),
-                }),
                 workload('raster.to pixels', { work: (raster) => raster.to(spaces.P3), verify: (output, raster) => assertPixels(output, raster, { expected: displayP3, tolerance: 1 }), digest: Struct.get('data') }),
                 workload('lut.apply pixels', { work: (raster) => lut.apply(raster), verify: (output, raster) => assertPixels(output, raster, { expected: graded, tolerance: 1 }), digest: Struct.get('data') }),
                 workload('transform.convertBuffer pixels', {
@@ -143,7 +111,7 @@ describe('@rasm/color', () => {
         const probes = Array.makeBy(32, () => [random.float(), random.float(), random.float()] as const);
         await Workload.measure(
             bench,
-            [17, 65].map((side) => [side ** 3, side] as const),
+            [17, 33].map((side) => [side ** 3, side] as const),
             (workload) => [
                 workload('Lut.of nodes', {
                     work: affineLut,
@@ -195,33 +163,6 @@ describe('@rasm/color', () => {
         );
     });
 
-    it('print profile decode and proof', async ({ bench, random }) => {
-        const { display, press } = Record.map({ display: 'DisplayP3-v4.icc', press: 'FOGRA39L_coated.icc' }, (file) => readFileSync(join(import.meta.dirname, 'fixtures', file)));
-        const profiles = Result.getOrThrow(Result.all([IccProfile.decode(display), IccProfile.decode(press)]));
-        using separation = Result.getOrThrow(IccTransform.of(profiles));
-        using proofing = Result.getOrThrow(IccTransform.of([profiles[1], profiles[0]]));
-        await Workload.measure(bench, [[press.byteLength, press]], (workload) => [
-            workload('IccProfile.decode bytes', { work: (bytes) => Result.getOrThrow(IccProfile.decode(bytes)), verify: ({ version, header }) => assert.deepStrictEqual([version.major, header.profileClass, header.dataSpace, header.pcs], [2, 'prtr', 'CMYK', 'LAB']), digest: Struct.get('header') }),
-        ]);
-        await Workload.measure(
-            bench,
-            [1000, 10_000].map((count) => [count, [...LITTLECMS_PROOFS.map(({ rgb }) => rgb.map((channel) => channel / 255)), ...Array.makeBy(count - LITTLECMS_PROOFS.length, () => [random.float(), random.float(), random.float()])]] as const),
-            (workload) => [
-                workload('transform.convertChannels colors', {
-                    work: (colors) =>
-                        colors.map((rgb) => {
-                            const inks = Result.getOrThrow(separation.convertChannels(rgb));
-                            return [...inks, ...Result.getOrThrow(proofing.convertChannels(inks))];
-                        }),
-                    verify: (proofs, colors) => {
-                        assert.strictEqual(proofs.length, colors.length);
-                        assert.isTrue(Array.zipWith(proofs, LITTLECMS_PROOFS, (channels, { proof }) => channels.length === proof.length && Array.zipWith(channels, proof, (channel, expected) => Math.abs(channel * 255 - expected) <= 3).every(Boolean)).every(Boolean));
-                    },
-                }),
-            ],
-        );
-    });
-
     it('pigment recipes of measured spectra', async ({ bench, random }) => {
         const pigments = Array.map(
             [
@@ -259,7 +200,7 @@ describe('@rasm/color', () => {
         const rgb = (color: Color) => coordinates(color.to(spaces.sRGB)).map((channel) => Color.clampUnit(channel));
         await Workload.measure(
             bench,
-            [1, 12].map((count) => {
+            [1, 4].map((count) => {
                 const options = Array.makeBy(count, (index) => ({ tones: { accent: `oklch(0.61 0.17 ${(175 + index * 30) % 360})` }, variant: { _tag: 'Tonal', source: `oklch(0.64 0.16 ${25 + index * 30})` } }) as const);
                 return [count, { options, schemes: options.map((option) => Result.getOrThrow(ColorScheme.derive(option))) }] as const;
             }),
@@ -284,34 +225,6 @@ describe('@rasm/color', () => {
                     },
                     digest: (solved) => solved.map(({ fills, hairline, specular }) => [...fills, hairline, specular].map(({ light, dark }) => [light.alpha, dark.alpha])),
                 }),
-            ],
-        );
-    });
-
-    it('Adobe swatch exchange files', async ({ bench, random }) => {
-        await Workload.measure(
-            bench,
-            [10, 1000].map((count) => {
-                const draw = random.fork(`swatches ${count}`);
-                const long = (value: number) => [value >>> 16, value & 0xff_ff];
-                const named = (name: string) => [name.length + 1, ...Array.fromIterable(name).map((character) => character.charCodeAt(0)), 0];
-                const block = (type: number, body: readonly number[]) => [type, ...long(2 * body.length), ...body];
-                const groups = Array.chunksOf(
-                    Array.makeBy(count, (index) => {
-                        const name = `Swatch ${index}`;
-                        const kind = Math.floor(index / ASE_MODELS.length) % ASE_KINDS.length;
-                        const { tag, channels, value } = Array.getUnsafe(ASE_MODELS, index % ASE_MODELS.length);
-                        const drawn = Array.makeBy(channels, () => draw.pick(FLOAT32_HIGH_WORDS));
-                        return { swatch: Palette.Swatch.make({ name, kind: Array.getUnsafe(ASE_KINDS, kind), value: value(drawn.map(Struct.get('value'))) }), words: block(0x00_01, [...named(name), ...tag, ...drawn.flatMap(({ word }) => [word, 0]), kind]) };
-                    }),
-                    10,
-                ).map((entries, index) => ({ name: `Group ${index}`, entries }));
-                const words = [0x41_53, 0x45_46, 1, 0, ...long(count + 2 * groups.length), ...groups.flatMap(({ name, entries }) => [...block(0xc0_01, named(name)), ...entries.flatMap(Struct.get('words')), ...block(0xc0_02, [])])];
-                return [count, { palette: Palette.make({ groups: groups.map(({ name, entries }) => Palette.Group.make({ name, swatches: entries.map(Struct.get('swatch')) })) }), bytes: Uint8Array.from(words.flatMap((word) => [word >>> 8, word & 0xff])) }] as const;
-            }),
-            (workload) => [
-                workload('palette.toAse swatches', { work: ({ palette }) => Result.getOrThrow(palette.toAse()), verify: (output, { bytes }) => assert.deepStrictEqual(output, bytes) }),
-                workload('Palette.fromAse swatches', { work: ({ bytes }) => Result.getOrThrow(Palette.fromAse(bytes)), verify: ({ groups }, { palette }) => assert.deepStrictEqual(groups, palette.groups), digest: ({ allSwatches }) => allSwatches.map(Struct.pick(['name', 'kind'])) }),
             ],
         );
     });

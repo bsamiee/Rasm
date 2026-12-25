@@ -91,10 +91,10 @@ describe('@rasm/macos-automation/interface/map', () => {
 });
 
 describe('@rasm/macos-automation/interface/outline', () => {
-    it('looks a locator up over a captured interface', ({ bench }) =>
+    it('searches the live and the remembered interface', ({ bench }) =>
         Workload.measure(
             bench,
-            [1000, 10_000].map((count) => {
+            [300, 3000].map((count) => {
                 const elements = Array.makeBy(count, (index) => InterfaceElement.cases.control.make({ ref: index + 2, locator: `live-${index}`, kind: 'text', label: { text: `Field ${index}` }, section: `Panel ${Math.floor(index / 50)}` }));
                 return [
                     count,
@@ -109,8 +109,8 @@ describe('@rasm/macos-automation/interface/outline', () => {
                 ] as const;
             }),
             (workload) => [
-                workload('InterfaceOutline.locate elements', {
-                    work: ({ sought, captured }) => new InterfaceOutline(captured).locate(sought.locator),
+                workload('interfaceOutline.find elements', {
+                    work: ({ sought, captured }) => new InterfaceOutline(captured).find({ query: `Object inspector > ${sought.section} > ${sought.label?.text}`, kind: Option.none(), among: Option.none() }),
                     verify: (nodes, { sought }) =>
                         assert.deepStrictEqual(
                             nodes.map(({ live, element, path }) => [live, element, Option.getOrNull(path)]),

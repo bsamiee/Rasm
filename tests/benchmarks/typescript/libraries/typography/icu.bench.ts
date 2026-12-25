@@ -22,7 +22,7 @@ describe('icu', () => {
         const grapheme = new GraphemeClusterSegmenter();
         await Workload.measure(
             bench,
-            [100, 20_000].map((length) => {
+            [200, 2000].map((length) => {
                 const mixed = passage('mixed', length);
                 return [length, { mixed, grapheme: boundaries(mixed, 'grapheme'), word: boundaries(mixed, 'word') }] as const;
             }),

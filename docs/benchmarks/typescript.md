@@ -179,7 +179,7 @@ Merge-base side:
 - Base checkouts install their own `node_modules`, as pnpm's relative workspace links in head's resolve back into head sources
 - One round is one fresh Vitest process per side over the project's cases, each case's value the median of its tinybench samples
 - Pairs with differing case lists, iteration counts, or batch size `k` are refused
-- `nx` and `adobe` pair one hyperfine call or host session per side per round, under the gate's process floor
+- `nx` starts one process per row, side and round, as each process gives one observation, and the gate decides the rounds
 
 Harnesses pass no thresholds, as the gate holds them and its process floor covers hyperfine and host rows.
 
@@ -234,50 +234,58 @@ Pass a generic function to `work` through an arrow (`(program) => run(program)`)
 
 ## [07]-[BREAKS]
 
-Each suite or case group names the production change that turns it red and the metric that change moves:
+Each row names who waits, and the production change that turns it red in `wall_ns`, `instructions` or `alloc_bytes`:
 
-- `bench-adobe` `@rasm/extendscript` lowering and bundling: pass added to `ScriptEngine.compile` or `bundleScript` (`wall_ns`, `alloc_bytes`)
-- `bench-ai` `@rasm/mcp` tool calls: decode, encode, or queueing added per call to server dispatch (`wall_ns`, `alloc_bytes`)
-- `bench-data` `@rasm/database` index plans: `Catalog.plan` comparing more of each table than the new index reads (`wall_ns`)
-- `bench-data` `@rasm/database` insert and range select: `Table.insert` preparing per row, or `Table.select` decoding twice (`wall_ns`, `alloc_bytes`)
-- `bench-data` `@rasm/quran`: slower row decoding in `Corpus.decode` (`wall_ns`, `alloc_bytes`)
-- `bench-data` `@rasm/search`: `SearchMatcher.rank` reading unchanged items again after a list changes, or splitting every item into words per keystroke (`wall_ns`, `alloc_bytes`)
-- `bench-documents` `@rasm/pdf` imposition: `Imposition.impose` or `Assembly.merge` copying page trees per page (`wall_ns`, `alloc_bytes`)
-- `bench-documents` `@rasm/pdf` signing: document digested more than once in `Signatures.sign` or `verify` (`wall_ns`)
-- `bench-documents` `@rasm/pdf` PDF/A: conversion re-encoding unchanged streams, or `Validation.validate` parsing twice (`wall_ns`, `alloc_bytes`)
-- `bench-documents` `@rasm/pdf` content: content streams parsed twice per page, or structure serialized per write (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/color` rasters and LUTs: pixel loops allocating per pixel, or a transform rebuilt per call (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/color` gamut, palettes, ICC, and pigments: extra samples, solver steps, or tag decoding per call (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/color` schemes, glass, and ASE: contrast solving or swatch encoding repeated per color (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/iconography`: a symbol parsed or drawn twice, or a renderer opened per icon (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/vector` path data, flattening, morph frames: command parsed twice, or work per segment beyond its points (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/vector` hit testing and spatial index: pointer move measuring marks farther than the nearest (`wall_ns`)
-- `bench-graphics` `@rasm/vector` booleans, offsets, Minkowski sums: sweep testing extra segment pairs, or offsets flattening kept curves (`wall_ns`)
-- `bench-graphics` `@rasm/vector` triangulation and medial axis: extra work per vertex (`wall_ns`)
-- `bench-macos` `@rasm/macos-automation` interface map: `interfaceMap.observe` matching each control against every other (`wall_ns`, `instructions`)
-- `bench-macos` `@rasm/macos-automation` interface outline: `InterfaceOutline.locate` indexing every element (`wall_ns`, `instructions`)
-- `bench-messaging` `@rasm/webhooks`: signature or body decoded more than once in `receiver.verify` (`wall_ns`, `alloc_bytes`)
-- `bench-network` `@rasm/http`: `decodeEvents` copying its buffer per chunk (`wall_ns`, `alloc_bytes`)
-- `bench-network` `@rasm/rpc`: per-call framing, serialization, or serial queueing added to the duplex client (`wall_ns`, `alloc_bytes`)
-- `bench-network` `@rasm/ssh`: smaller SFTP request windows or an extra copy per chunk (`wall_ns`)
-- `bench-system` `@rasm/shell`: parse, resolution, or expansion doing work per line or word beyond one pass (`wall_ns`, `alloc_bytes`)
-- `bench-terminal` `@rasm/tui`: list search ranking its items more than once, or drawing past its window (`wall_ns`, `alloc_bytes`)
-- `bench-typography` `harfbuzzjs`: `@rasm/harfbuzz` build slowing module load (`wall_ns`, `alloc_bytes`)
-- `bench-typography` `icu`: build or baked data of `@rasm/icu` slowing load or segmentation (`wall_ns`, `alloc_bytes`)
-- `bench-typography` `@rasm/typography`: shaping, line breaking, or kerning repeated per run, line, or glyph (`wall_ns`, `alloc_bytes`)
-- `bench-typography` `@rasm/typography` faces and subsets: WOFF2 decoding or subsetting done more than once per face (`wall_ns`, `alloc_bytes`)
-- `bench-web` `@rasm/web-hosting`: `HtmlRenderer.render` rendering the portfolio's page twice, or reading its template per response (`wall_ns`, `alloc_bytes`)
-- `bench-web` `@rasm/web-media`: image probe decoding more of the file than its header and placeholder need (`wall_ns`)
-- `bench-web` `@rasm/web-ui`: `FocusStrip` placing per step, or listbox reorder touching extra nodes (`wall_ns`, layout and style durations)
-- `bench-oxlint` `oxlint-plugin-taraz`: rule visiting more nodes or building a matcher per file (`wall_ns`)
-- `bench-stylelint` `stylelint-taraz`: entry importing more modules at load, or a rule doing more per declaration (`wall_ns`, `alloc_bytes`)
-- `bench-varaq` `@rasm/varaq` ranking: `Rank.recent` or `Rank.search` sorting or scanning beyond its order (`wall_ns`, `alloc_bytes`)
-- `bench-nx` `graph`: `createNodes` of an `@rasm/nx-*` plugin reading more files or missing its node cache (`wall_ns`)
-- `bench-nx` `affected`: target inputs widened, or a plugin graph step rehashing unchanged files (`wall_ns`)
-- `bench-nx` `sync`: sync generator of an `@rasm/nx-*` plugin doing work per project it leaves unchanged (`wall_ns`)
-- `bench-nx` `conformance`: rule in `tools/conformance/` walking the graph or files more than once (`wall_ns` of each rule)
-- `bench-nx` `cache`: target outputs or inputs widened, or an executor run the cache cannot restore (`wall_ns`)
-- `bench-nx` `batch`: batch implementation of an `@rasm/nx-*` executor doing setup per task (`wall_ns`)
-- `bench-nx` `hk`: step added or widened in `.config/hk.pkl`, or a tool's own cache missing on unchanged files (`wall_ns`, `step_<name>_ns`)
-- `bench-atelier` Adobe hosts: work added to Atelier's `execute_script` path or `view` render (`wall_ns` against `host_ns`)
-- `bench-typecheck` `typecheck`: type in a `libs/typescript` package raising compiler work (`type_instantiations`, `type_count`, `symbol_count`)
+| [INDEX] | [ROW]                                       | [WAITS]                                      | [BREAK]                                                         |
+| :-----: | :------------------------------------------ | :------------------------------------------- | :-------------------------------------------------------------- |
+|  [01]   | `ExtendScript.compile`                      | Each `execute_script` call of an agent       | Second pass over the source                                     |
+|  [02]   | `bundleScript`                              | Script builds                                | Module read or lowered twice                                    |
+|  [03]   | `interfaceOutline.find`                     | Agent naming a control in a large window     | Live and remembered controls each traced or searched twice      |
+|  [04]   | `interfaceMap.observe`                      | Every observation of an application          | Each control matched against every other                        |
+|  [05]   | `Catalog.plan`                              | Deploys and starts                           | Constraints or columns scanned again for each table             |
+|  [06]   | `Table.select`                              | Page loads                                   | Second decode per row                                           |
+|  [07]   | `Corpus.decode`                             | Start of a reader                            | Slower decode per verse                                         |
+|  [08]   | `rank new names`                            | Opening a command list                       | Second pass over the names                                      |
+|  [09]   | `rank names`                                | Each keystroke                               | Every item split into words per keystroke                       |
+|  [10]   | `Imposition.impose`                         | Person imposing a book                       | Page tree copied per page                                       |
+|  [11]   | `Assembly.merge`                            | Person merging a set                         | Document written twice                                          |
+|  [12]   | `Validation.validate`                       | Person checking a book                       | Engine run twice                                                |
+|  [13]   | `Text.pages`                                | Search over a drawing set                    | Page read twice                                                 |
+|  [14]   | `Inspection.inventory`                      | Preflight                                    | Page run once per kind of object                                |
+|  [15]   | `Comparison.text`                           | Comparing two issues of a set                | Document read twice                                             |
+|  [16]   | `Comparison.pixels`                         | Same, by picture                             | Callback per sample in place of one per pixel                   |
+|  [17]   | `Structure.write`                           | Tagging a book                               | Parent tree rebuilt per element                                 |
+|  [18]   | `raster.to`, `lut.apply`                    | Export and grade of an image                 | Transform built per pixel                                       |
+|  [19]   | `transform.convertBuffer`                   | Press conversion of an image                 | Lookup table rebuilt per call                                   |
+|  [20]   | `Lut.of`, `profile.gamut`                   | Preview of a grade, gamut warning            | Node solved twice                                               |
+|  [21]   | `Palette.fromPixels`                        | Palette of a dropped image                   | Second pass over the pixels                                     |
+|  [22]   | `Pigment.recipe`                            | Mixing a paint                               | Extra solver steps                                              |
+|  [23]   | `ColorScheme.derive`, `material`            | Start of a terminal or extension page        | Contrast solved per color                                       |
+|  [24]   | `SpriteSheet.build`, `renderer.png`         | Icon builds                                  | Symbol drawn twice, or a renderer opened per symbol             |
+|  [25]   | `Path.Svg`, `path.flatten`                  | Opening and drawing a plan                   | Command parsed twice, or allocation per segment                 |
+|  [26]   | `Path.morph frame`                          | Each frame of a chart in motion              | Paths matched again per frame                                   |
+|  [27]   | `marks.nearest`                             | Each pointer move over a chart               | Marks measured past the nearest                                 |
+|  [28]   | `Region.unionAll`, `minkowski`              | Boolean or offset over a plan                | Sweep testing extra pairs                                       |
+|  [29]   | `stroke.outline`, `Triangulation.of`        | Outline and fill of a drawing                | Extra work per vertex                                           |
+|  [30]   | `MedialAxis.of`, `SpatialIndex.of`          | Center lines and hit testing                 | Search repeated per vertex                                      |
+|  [31]   | `decodeEvents`                              | Long event stream                            | Buffer copied per chunk                                         |
+|  [32]   | `shell.read+script.invocations`             | Each command an agent types                  | Resolution repeated per line                                    |
+|  [33]   | `script.expand`                             | Same                                         | Word parsed again per expansion                                 |
+|  [34]   | `list.Queried+cleared`                      | Each keystroke in a terminal list            | Every row built in place of the visible ones                    |
+|  [35]   | `harfbuzz.import`, `icu.import`             | First line of text                           | Larger or slower module                                         |
+|  [36]   | `segmenter.segment`                         | Line breaking                                | Build flags or baked data of `@rasm/icu`                        |
+|  [37]   | `fontStack.runs+ShapedText.of`              | Each paragraph                               | Shaping repeated per run                                        |
+|  [38]   | `Paragraph.of`, `paragraph.compose`         | Each edit, resize and export of a text       | Breaks tried beyond the active set                              |
+|  [39]   | `opticalKerning.kerns`                      | Display type                                 | Outlines measured per pair                                      |
+|  [40]   | `Face.open`, `Subset.file`                  | First use of a face, site builds             | Second WOFF2 decode                                             |
+|  [41]   | `HtmlRenderer.render`                       | Visitor of a portfolio                       | Page rendered or serialized twice                               |
+|  [42]   | `probe`                                     | Person uploading a photograph                | Second decode of the whole picture                              |
+|  [43]   | `listbox.mount`, `listbox.setProps`         | Opening and reordering a list                | Nodes replaced in place of moved                                |
+|  [44]   | `switcher.open`, `switcher.type`            | Shortcut to drawn tabs, keystroke to results | Index rebuilt per keystroke, or cards drawn past the strip      |
+|  [45]   | `oxlint`, `stylelint`                       | Each save and check                          | Rule visiting more nodes, references read per sheet             |
+|  [46]   | `graph`, `affected`, `sync`                 | Every `nx` command                           | Plugin reading more files, or missing its cache                 |
+|  [47]   | `conformance`                               | Each check                                   | Rule walking the graph twice                                    |
+|  [48]   | `cache`, `batch`                            | Fresh checkouts and cold builds              | Outputs widened, or setup repeated per task                     |
+|  [49]   | `hk`                                        | Person after each edit                       | Step added or widened                                           |
+|  [50]   | `view` in Photoshop                         | Each look an agent takes at a document       | Frame encoded twice                                             |
+|  [51]   | `typecheck`                                 | Editor and check                             | Type that expands (`type_instantiations`)                       |

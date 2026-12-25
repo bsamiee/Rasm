@@ -2,7 +2,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Workload } from '@rasm/bench/workload';
-import { Effect, FileSystem, Formatter, PathFilter, Record, Schema, Stream } from 'effect';
+import { Duration, Effect, FileSystem, Formatter, PathFilter, Record, Schema, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import plugin from 'oxlint-plugin-taraz';
 import manifest from 'oxlint/package.json' with { type: 'json' };
@@ -40,6 +40,8 @@ describe('oxlint-plugin-taraz', () => {
                                     spawner.spawn,
                                     Effect.flatMap(({ stdout, exitCode }) => Effect.all({ stdout: stdout.pipe(Stream.decodeText, Stream.mkString), exitCode }, { concurrency: 'unbounded' })),
                                     Effect.scoped,
+                                    Effect.timed,
+                                    Effect.map(([elapsed, output]) => ({ ...output, overriddenDuration: Duration.toMillis(elapsed) })),
                                 ),
                                 { signal },
                             ),

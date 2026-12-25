@@ -40,6 +40,7 @@
     "exclude": [
         "../../assets",
         "../../infra/sdks",
+        "../../tests/benchmarks/typescript/libraries/web/hosting.bench.ts",
         "../../tests/benchmarks/typescript/oxlint/fixtures",
         "../../tests/e2e",
         "../../tests/libs/typescript/adobe/applications",

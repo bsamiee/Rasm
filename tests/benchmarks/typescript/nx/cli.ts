@@ -1,7 +1,7 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { createProjectFileMapUsingProjectGraph, createProjectGraphAsync } from '@nx/devkit';
-import { readNxJsonFromDisk, resetWorkspaceContext, setWorkspaceRoot } from '@nx/devkit/internal';
+import { resetWorkspaceContext, setWorkspaceRoot } from '@nx/devkit/internal';
 import { runBenchmarks } from '@rasm/bench/runner';
 import { NxError } from '@rasm/nx/errors';
 import { Effect, Record, Schema } from 'effect';
@@ -26,7 +26,6 @@ const modes = ['profile'] as const;
                         workspace,
                         mode,
                         profiles,
-                        nxJson: readNxJsonFromDisk(workspace),
                         loadGraph: Effect.tryPromise({
                             try: async () => {
                                 setWorkspaceRoot(workspace);

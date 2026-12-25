@@ -11,6 +11,8 @@
     },
     "exports": {
         "./rank": "./rank.ts",
+        "./switcher/page.css": "./switcher/page.css",
+        "./switcher/view": "./switcher/view.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

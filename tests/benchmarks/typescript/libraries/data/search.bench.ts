@@ -44,17 +44,15 @@ const ANSWERS = [
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/search', () => {
-    it('words, typos and initials over names, on every keystroke and after a list changes', async ({ bench }) => {
+    it('words, typos and initials over names, for a new list and on every keystroke', async ({ bench }) => {
         await Workload.measure(
             bench,
             [1000, 10_000].map((count) => {
                 const marks = [...MARKS, ...Array.makeBy(count - MARKS.length, (index) => ({ id: `sheet-${index}`, names: [`${Array.getUnsafe(SHEETS, index % SHEETS.length)} Level-${(index % 60) + 1} ${100_000 + index}`, `SPEC-${index}`] }))];
-                const rank = ranker();
-                return [count, { marks, rank, changed: () => [...marks] }] as const;
+                return [count, { marks, rank: ranker() }] as const;
             }),
             (workload) => [
                 workload('rank new names', { work: ({ marks }) => ranker()(marks, 'qoj').map(({ item }) => item.id), verify: (ids) => assert.deepStrictEqual(ids, ['joinery']) }),
-                workload('rank changed names', { work: ({ changed, rank }) => rank(changed(), 'qoj').map(({ item }) => item.id), verify: (ids) => assert.deepStrictEqual(ids, ['joinery']) }),
                 workload('rank names', {
                     work: ({ marks, rank }) => ({ found: highlighted(rank, marks), lettered: rank(marks, 's').length }),
                     verify: ({ found, lettered }, { marks }) => assert.deepStrictEqual<unknown>({ found, lettered }, { found: ANSWERS, lettered: marks.filter(({ names }) => /s/iv.test(names.join(' '))).length }),

@@ -12,6 +12,7 @@
         "../../libs/typescript/web/motion",
         "../../libs/typescript/web/ui",
         "../../products/web",
+        "../../tests/benchmarks/typescript/libraries/web/hosting.bench.ts",
         "../../tests/libs/typescript/web/media/sample-media.ts",
         "../../tests/support/typescript/bench/workload.ts",
         "../../tests/support/typescript/testing/web",
@@ -21,6 +22,7 @@
         "../../**/*.cases.ts"
     ],
     "exclude": [
+        "../../tests/benchmarks/typescript/varaq",
         "../../products/web/*/server",
         "../../tests/support/typescript/testing/web/collect-lines.ts",
         "../../tests/support/typescript/testing/web/report-address.ts",
