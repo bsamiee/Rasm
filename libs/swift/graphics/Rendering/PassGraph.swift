@@ -31,6 +31,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
     private var tracker: BarrierTracker
     private var fences: FencePool
     private var transients: TransientPool
+    private var lent: [ObjectIdentifier: (transient: Pass.Transient, buffer: any MTLBuffer)] = [:]
     private let passLimit: Int
     private var passCount = 0
 
@@ -61,6 +62,16 @@ public struct PassGraph: ~Copyable, ~Sendable {
         let buffer = try transients.buffer(length: length.overflow ? .max : length.partialValue, label: label)
         residency.retain(buffer)
         return buffer
+    }
+
+    mutating func buffer(for transient: Pass.Transient) throws(RenderingError) -> any MTLBuffer {
+        switch lent[ObjectIdentifier(transient)] {
+        case let held?: return held.buffer
+        case nil:
+            let made = try buffer(of: UInt8.self, count: transient.bytes, label: transient.label)
+            lent[ObjectIdentifier(transient)] = (transient, made)
+            return made
+        }
     }
 
     public mutating func texture(_ descriptor: MTLTextureDescriptor, label: String? = nil) throws(RenderingError) -> any MTLTexture {

@@ -436,7 +436,7 @@ public final class Renderer: Sendable {
     fileprivate static func encode(_ passes: [Pass], into graph: inout PassGraph, using library: PipelineLibrary?, bundle: ShaderBundle?, preparedOnly: Bool, label: String?) throws(RenderingError) {
         let device = graph.commandQueue.device
         let history = graph.history
-        let placed = try Pass.placing(passes) { transient throws(RenderingError) in try graph.buffer(of: UInt8.self, count: transient.bytes, label: transient.label) }
+        let placed = try Pass.placing(passes) { transient throws(RenderingError) in try graph.buffer(for: transient) }
         let ordered = try placed.map { pass throws(RenderingError) in try prepareSync(pass.operation, device: device, history: history, library: library, bundle: bundle, preparedOnly: preparedOnly) }
         try encodePrepared(ordered, into: &graph, label: label)
     }
