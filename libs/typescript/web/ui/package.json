@@ -50,6 +50,7 @@
         "./input/field": "./input/field.ts",
         "./input/one-time-code": "./input/one-time-code.ts",
         "./input/select": "./input/select.ts",
+        "./input/text": "./input/text.ts",
         "./interaction/carousel": "./interaction/carousel.ts",
         "./interaction/resize": "./interaction/resize.ts",
         "./interaction/spatial-navigation": "./interaction/spatial-navigation.ts",

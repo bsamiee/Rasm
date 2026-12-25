@@ -125,3 +125,31 @@
 /* --- [ONE_TIME_CODE] ---------------------------------------------------------------- */
 
 /* --- [CHOICE] ----------------------------------------------------------------------- */
+
+/* --- [TEXT_AND_NUMBER] -------------------------------------------------------------- */
+
+@layer components {
+    [part~='Field-label'] { position: relative; > [data-visually-hidden] { inset-block-start: 0; } }
+
+    [part~='controls'] { display: contents; }
+
+    [part~='completion'] {
+        display: flex;
+        flex: 1;
+        min-inline-size: 0;
+
+        &:has(> textarea) { flex-direction: column; }
+
+        &:has(> [part~='suggestion']) > input { flex: 0 1 auto; min-inline-size: 2rem; field-sizing: content; }
+    }
+
+    :is([part~='controls'], [part~='completion']) > :is(input, textarea) { flex: 1; min-inline-size: 0; outline: 0; background: none; }
+
+    [part~='controls'] > button { flex: none; order: 1; min-inline-size: var(--control-size); }
+
+    [part~='inputGroup']:has(:is([part~='controls'], [part~='completion']) > :is(input, textarea):focus-visible) { outline: var(--focus-ring) solid var(--tone-border); outline-offset: calc(-1 * var(--border-width)); }
+
+    [part~='inputGroup'] textarea { min-block-size: calc(var(--rows, 1) * 1lh); max-block-size: 60svb; resize: none; field-sizing: content; }
+
+    [part~='suggestion'] { flex: 1; min-inline-size: 0; overflow: hidden; color: var(--color-muted); text-overflow: ellipsis; white-space: pre; cursor: pointer; }
+}
