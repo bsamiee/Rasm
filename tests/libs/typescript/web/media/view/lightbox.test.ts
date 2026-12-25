@@ -27,12 +27,12 @@ it('emits a single Moved event when clicking an inactive lightbox filmstrip thum
 it('disables navigation at lightbox endpoints and always points original-file action at the selected image', () => {
     const props = { items, index: 0, open: true, label: 'Project details' };
     const first = HtmlScene.start(Lightbox, props);
-    first.expect(HtmlLocator.role('button', { name: 'Previous image' })).toBeDisabled();
-    first.expect(HtmlLocator.role('button', { name: 'Next image' })).toBeDisabled(false);
+    first.expect(HtmlLocator.role('button', { name: 'Previous image' })).toHaveAttribute('aria-disabled', 'true');
+    first.expect(HtmlLocator.role('button', { name: 'Next image' })).toHaveAttribute('aria-disabled', false);
     first.expect(HtmlLocator.role('link', { name: 'Open original' })).toHaveAttribute('href', '/full.jpg');
     const last = HtmlScene.start(Lightbox, { ...props, index: 1 });
-    last.expect(HtmlLocator.role('button', { name: 'Next image' })).toBeDisabled();
-    last.expect(HtmlLocator.role('button', { name: 'Previous image' })).toBeDisabled(false);
+    last.expect(HtmlLocator.role('button', { name: 'Next image' })).toHaveAttribute('aria-disabled', 'true');
+    last.expect(HtmlLocator.role('button', { name: 'Previous image' })).toHaveAttribute('aria-disabled', false);
     last.expect(HtmlLocator.role('link', { name: 'Open original' })).toHaveAttribute('href', '/detail.jpg');
 
     expect(Locator.textOf(last.get(HtmlLocator.role('status')))).toMatch(/2.*2/v);

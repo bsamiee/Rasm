@@ -2,7 +2,7 @@ import { it } from '@effect/vitest';
 import { MediaAsset } from '@rasm/web-media/asset';
 import { AudioPlayer } from '@rasm/web-media/view/audio-player';
 import { Duration } from 'effect';
-import { HtmlScene } from 'effect/ui/html/testing';
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Story } from 'effect/ui/testing';
 import { expect } from 'vitest';
 
@@ -20,15 +20,23 @@ it('names its native player and preloads metadata once revealed', () => {
 });
 
 it.each([
-    { time: -1, played: [] },
-    { time: 0, played: [] },
-    { time: 1.499, played: ['M0.5 127.5L0.5 127.5Z'] },
-    { time: 1.5, played: ['M0.5 127.5L1.5 0L1.5 255L0.5 127.5Z'] },
-    { time: 15, played: ['M0.5 127.5L1.5 0L2.5 63.5L3.5 127.5L3.5 127.5L2.5 191.5L1.5 255L0.5 127.5Z'] },
-])('overlays what has played of a 4 second waveform at $time seconds', ({ time, played }) => {
+    { time: -1, share: '0%', reads: '0 seconds of 4 seconds' },
+    { time: 0, share: '0%', reads: '0 seconds of 4 seconds' },
+    { time: 1, share: '25%', reads: '1 second of 4 seconds' },
+    { time: 15, share: '100%', reads: '4 seconds of 4 seconds' },
+])('fills $share of a 4 second waveform at $time seconds, and says how far it is', ({ time, share, reads }) => {
     const scene = HtmlScene.start(AudioPlayer, props).given(Story.start(AudioPlayer, props).send({ _tag: 'Progressed', time }).current.model);
+    const [peaks, played] = [Locator.attr('data-audio-peaks'), Locator.attr('data-audio-played')].map((path) => scene.get(path).attrs);
 
-    scene.expect(Locator.attr('data-audio-peaks')).toHaveAttribute('d', 'M0.5 127.5L1.5 0L2.5 63.5L3.5 127.5L3.5 127.5L2.5 191.5L1.5 255L0.5 127.5Z');
+    scene.expect(HtmlLocator.role('slider', { name: 'Playback position' })).toHaveAttribute('aria-valuetext', reads);
 
-    expect(scene.all(Locator.attr('data-audio-played')).map(({ attrs }) => attrs?.['d'])).toStrictEqual(played);
+    expect(peaks?.['d']).toBe('M0.5 127.5L1.5 0L2.5 63.5L3.5 127.5L3.5 127.5L2.5 191.5L1.5 255L0.5 127.5Z');
+    expect(played?.['d']).toBe(peaks?.['d']);
+    expect(played?.['style']).toContain(`--slider-indicator-size:${share}`);
+});
+
+it('draws no slider for a recording without peaks', () => {
+    const scene = HtmlScene.start(AudioPlayer, { ...props, audio: { ...props.audio, peaks: new Uint8Array() } });
+
+    expect(scene.all(HtmlLocator.role('slider'))).toStrictEqual([]);
 });

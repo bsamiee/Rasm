@@ -3161,6 +3161,9 @@ importers:
       '@mediabunny/mp3-encoder':
         specifier: 'catalog:'
         version: 1.66.8(mediabunny@1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c))
+      '@rasm/web-interaction':
+        specifier: workspace:*
+        version: link:../interaction
       '@rasm/web-motion':
         specifier: workspace:*
         version: link:../motion
@@ -6716,6 +6719,9 @@ importers:
       '@napi-rs/canvas':
         specifier: 'catalog:'
         version: 1.2.1
+      '@rasm/intl':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/text/intl
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript/testing

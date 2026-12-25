@@ -9,6 +9,10 @@
         img { display: block; inline-size: 100cqi; block-size: 100cqb; object-fit: contain; background-size: contain; }
     }
 
+    [data-media-lightbox-slide] { display: grid; min-block-size: 0; translate: var(--swipe-movement-x, 0) var(--swipe-movement-y, 0); transition: translate var(--motion-spatial); }
+
+    :root:active-view-transition [data-ending-style] [data-media-lightbox-stage] { visibility: hidden; }
+
     [data-media-lightbox-filmstrip] { min-block-size: calc(var(--hero-width, 0px) * 2 / 3 + var(--space-xs)); overflow: clip; }
 
     [data-media-lightbox-thumb] {

@@ -5,10 +5,10 @@ import { Icon } from '@rasm/web-ui/display/icon';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
-import { Array, Number, Record, Schema } from 'effect';
-import { Component, UiSchema } from 'effect/ui';
+import { Array, Number, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Command, Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
-import { DirectionProvider } from 'effect/ui/kit';
+import { Button, DirectionProvider, Swipe } from 'effect/ui/kit';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Maximize, Minus, Plus } from 'lucide';
 import { Alt } from '#/view/alt';
 import { Picture } from '#/view/picture';
@@ -19,8 +19,6 @@ const zoom = Viewport.Options.make({ step: Math.exp(0.3), bounds: { minimum: 1, 
 
 const filmstripLayout = FocusStrip.Layout.make({ heroWidth: 72, neighborScale: 0.85, heroGap: 8, outerGap: 6, mode: 'center-locked', slots: 7 });
 
-const arrows = { ltr: { ArrowLeft: -1, ArrowRight: 1 }, rtl: { ArrowLeft: 1, ArrowRight: -1 } } as const satisfies Record<'ltr' | 'rtl', Record<'ArrowLeft' | 'ArrowRight', 1 | -1>>;
-
 const messages = translate(
     'en',
     { fit: 'Fit to screen', previous: 'Previous image', next: 'Next image', original: 'Open original', filmstrip: 'Filmstrip' },
@@ -29,71 +27,86 @@ const messages = translate(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const changes = { Closed: {}, Moved: { index: Schema.Int } };
+const Events = UiSchema.TaggedEnum({ Closed: {}, Moved: { index: Schema.Int } });
 
-const Events = UiSchema.TaggedEnum(changes);
-
-const Message = UiSchema.TaggedEnum({ ...changes, Hidden: {} });
+const Message = UiSchema.TaggedEnum({ Closed: {}, Moved: { index: Schema.Int, by: Schema.optional(Schema.Literals([-1, 1])) } });
 
 const Filmstrip = FocusStrip.of(Picture.Still);
 
 const Stage = Html.ref('MediaLightboxStage', 'div');
 
+const Step = Html.ref('MediaLightboxStep', 'button');
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Lightbox = Html.component({
     name: 'MediaLightbox',
-    props: Schema.Struct({ items: Schema.NonEmptyArray(Picture.Still), index: Schema.Int, open: Schema.Boolean, label: Schema.NonEmptyString }),
-    model: Schema.Null,
+    props: Schema.Struct({ items: Schema.NonEmptyArray(Picture.Still), index: Schema.Int, open: Schema.Boolean, label: Schema.NonEmptyString, popupId: Schema.optional(Schema.NonEmptyString) }),
+    model: Schema.Struct({ pattern: TransitionPattern }),
     message: Message,
     events: Events,
     reads: { locale: { provider: LocaleProvider, optional: true }, direction: { provider: DirectionProvider, optional: true } },
 }).make({
-    init: () => null,
+    init: () => ({ pattern: 'container-transform' }),
     update: {
-        Closed: ($, event) => $.emit(event),
-        Moved: ($, event) =>
-            $.emit(event)
-                .viewTransition(TransitionPattern.types($.props.index, event.index))
-                .run(HtmlCommand.focus(Stage, () => Component.noop)),
-        Hidden: ($) => $.viewTransition(),
+        Closed: ($, event) => $.evolve({ pattern: 'container-transform' }).emit(event).viewTransition(),
+        Moved: ($, { index, by }) =>
+            $.evolve({ pattern: 'shared-axis' })
+                .emit(Events.Moved({ index }))
+                .viewTransition(TransitionPattern.types($.props.index, index))
+                .run(HtmlCommand.Focus.make({ ref: by === undefined ? Stage : Step.at(by) }).pipe(Command.asNoop)),
     },
-    view: (h) => {
-        const { items, index, open, label } = h.props;
+    view: (h, { pattern }) => {
+        const { items, index, open, label, popupId = h.id('popup') } = h.props;
         const text = messages(h.reads.locale);
         const builtin = LocaleProvider.text(h.reads.locale);
         const target = (by: number) => Number.clamp(index + by, { minimum: 0, maximum: items.length - 1 });
         const current = Array.getUnsafe(items, target(0));
+        const forward = h.reads.direction?.direction === 'rtl' ? -1 : 1;
+        const ends = { Home: 0, End: items.length - 1 };
+        const swipes = { up: undefined, down: undefined, left: target(forward), right: target(-forward) };
+        const turns = (keys: Record.ReadonlyRecord<string, number>) =>
+            HtmlKeyboard.shortcuts(
+                Record.collect(
+                    Record.filter(keys, (at) => at !== index),
+                    (key, at) => ({ key, message: Message.Moved({ index: at }) }),
+                ),
+            );
+        const arrowKeys = turns({ ...ends, ArrowLeft: swipes.right, ArrowRight: swipes.left });
         const step = (by: 1 | -1, name: string, icon: typeof ChevronLeft) =>
-            h.button
-                .attrs({ type: 'button', 'aria-label': name, 'data-media-lightbox-step': '' })
-                .disabled(target(by) === index)
-                .on('click', Message.Moved({ index: target(by) }))
-                .children(Icon(h, icon, { directional: true }));
+            Button(h, { element: h.button.key(name).ref(Step.at(by)).attrs({ 'aria-label': name, 'data-media-lightbox-step': '' }), props: { disabled: target(by) === index, focusableWhenDisabled: true }, onPress: Message.Moved({ by, index: target(by) }) }).children(
+                Icon(h, icon, { directional: true }),
+            );
         return OverlayDialog(h, {
             key: 'dialog',
-            props: { open, title: label, presentation: 'fullscreen' },
-            onEmit: { RequestedClose: () => Message.Closed(), Settled: ({ open: shown }) => (shown ? undefined : Message.Hidden()) },
+            props: { open, id: popupId, title: label, presentation: 'fullscreen' },
+            onEmit: { RequestedClose: () => Message.Closed(), Settled: () => undefined },
             slots: {
                 body: Viewport(h, {
                     key: `viewport-${index}`,
                     props: zoom,
                     view: (viewport) => {
-                        const slideKeys = (allowArrows: boolean) =>
-                            HtmlKeyboard.shortcuts(
-                                [...(allowArrows ? Record.collect(arrows[h.reads.direction?.direction ?? 'ltr'], (key, by) => ({ key, at: target(by) })) : []), { key: 'Home', at: 0 }, { key: 'End', at: items.length - 1 }].flatMap(({ key, at }) => (at === index ? [] : [{ key, message: Message.Moved({ index: at }) }])),
-                            );
-                        const keys = slideKeys(viewport.scale <= zoom.bounds.minimum);
-                        const filmstripKeys = slideKeys(true);
+                        const zoomed = viewport.scale > zoom.bounds.minimum;
+                        const keys = zoomed ? turns(ends) : arrowKeys;
                         return h.div
                             .attrs({ 'data-media-lightbox': '' })
                             .on('keydown', keys, { preventDefault: true })
                             .children(
-                                viewport
-                                    .frame(h.div.ref(Stage).attrs({ 'data-media-lightbox-stage': '' }))
-                                    .on('keydown', keys, { preventDefault: true })
-                                    .style(TransitionPattern.style('shared-axis', `media-lightbox-${h.id('stage')}`))
-                                    .children(viewport.surface(h.div).children(Picture(h, { key: `picture-${index}`, props: { ...current, sizes: `${zoom.bounds.maximum * 100}vw`, priority: 'visible' } }))),
+                                h.div
+                                    .attr('data-media-lightbox-slide', '')
+                                    .on('dragstart', () => undefined, { preventDefault: 'always' })
+                                    .onMount(
+                                        Swipe.TrackSwipe({ directions: zoomed ? [] : Struct.keys(swipes).filter((direction) => swipes[direction] !== index) }).pipe(
+                                            Mount.map((event) => (event._tag === 'Dismissed' ? UndefinedOr.match(swipes[event.direction], { onUndefined: () => Message.Closed(), onDefined: (at) => Message.Moved({ index: at }) }) : Component.noop)),
+                                        ),
+                                    )
+                                    .children(
+                                        viewport
+                                            .frame(h.div.ref(Stage).attrs({ 'data-media-lightbox-stage': '' }))
+                                            .on('keydown', keys, { preventDefault: true })
+                                            .style(open ? TransitionPattern.style(pattern, `media-${popupId}`) : {})
+                                            .children(viewport.surface(h.div).children(Picture(h, { key: `picture-${index}`, props: { ...current, sizes: `${Math.ceil(viewport.scale * 100)}vw`, priority: 'visible' } }))),
+                                    ),
                                 items.length > 1
                                     ? Filmstrip(h, {
                                           key: 'filmstrip',
@@ -108,7 +121,7 @@ const Lightbox = Html.component({
                                           view: (strip) =>
                                               strip
                                                   .root(h.div.attr('data-media-lightbox-filmstrip', '').style({ '--hero-width': `${filmstripLayout.heroWidth}px` }))
-                                                  .on('keydown', filmstripKeys, { preventDefault: true })
+                                                  .on('keydown', arrowKeys, { preventDefault: true })
                                                   .children(
                                                       strip.items.map((entry) =>
                                                           strip.item(h.div.key(entry.id).attr('data-media-lightbox-thumb', ''), entry).children(Picture(h, { key: `thumb-${entry.id}`, props: { ...entry.value, alt: Alt.cases.Decorative.make({}), sizes: `${filmstripLayout.heroWidth}px`, priority: 'deferred' } })),

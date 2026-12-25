@@ -11,6 +11,7 @@
         "@effect/vitest": "catalog:",
         "@mediabunny/mp3-encoder": "catalog:",
         "@napi-rs/canvas": "catalog:",
+        "@rasm/intl": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/web-media": "workspace:*",
         "@rasm/web-motion": "workspace:*",

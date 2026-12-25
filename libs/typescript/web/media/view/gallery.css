@@ -10,13 +10,17 @@
     }
 
     [data-media-gallery-tile] {
+        position: relative;
         flex: var(--media-ratio, 1) 1 calc(var(--media-ratio, 1) * var(--media-gallery-row, 16rem));
         aspect-ratio: var(--media-ratio, 1);
         contain-intrinsic-size: auto calc(var(--media-ratio, 1) * var(--media-gallery-row, 16rem)) auto var(--media-gallery-row, 16rem);
         content-visibility: auto;
         overflow: clip;
-        cursor: zoom-in;
 
         img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+
+        [data-media-failure] { position: relative; z-index: 1; }
     }
+
+    [data-media-gallery-opener] { position: absolute; inset: 0; cursor: zoom-in; outline-offset: calc(-1 * var(--focus-ring)); }
 }
