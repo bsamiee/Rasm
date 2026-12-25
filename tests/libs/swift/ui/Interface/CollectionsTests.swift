@@ -68,6 +68,15 @@ struct BoardTests {
             #expect(outcomes.filter { $0 == nil || $0 == cards(start) } == [])
         }
     }
+
+    @Test(arguments: [(0, 0, 1), (0, 1, 2), (0, 2, 2), (1, 0, 1), (2, 5, 4)]) func theFocusOfADeletedCardGoesToItsNeighbor(column: Int, row: Int, neighbor: Int) throws {
+        #expect(try board([("todo", [1, 2]), ("doing", []), ("done", [3, 4])]).card(nearest: .init(column: column, row: row)) == neighbor)
+    }
+
+    @Test(arguments: [(-20, nil), (-5, "todo"), (0, "todo"), (100, "todo"), (104, "todo"), (106, "doing"), (214, "doing"), (216, nil), (.infinity, nil), (.nan, nil)] as [(CGFloat, String?)])
+    func aPointOverTheBoardNamesItsColumn(leading: CGFloat, column: String?) throws { #expect(try board([("todo", [1]), ("doing", [])]).column(at: leading, width: 100, spacing: 10)?.id == column) }
+
+    @Test func anEmptyBoardHasNoCardToFocus() throws { #expect(try board([("todo", []), ("done", [])]).card(nearest: .init(column: 0, row: 0)) == nil) }
 }
 
 struct OutlineTests {

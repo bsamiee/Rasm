@@ -46,6 +46,18 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
 
     public func location(of card: Card.ID) -> Location? { locations[card] }
 
+    func column(at leading: CGFloat, width: CGFloat, spacing: CGFloat) -> BoardColumn<ID, Card>? {
+        let index = Int(exactly: ((leading + spacing / 2) / max(1, width + spacing)).rounded(.down))
+        return index.flatMap { index in columns.indices.contains(index) ? columns[index] : nil }
+    }
+
+    public func card(nearest place: Location) -> Card.ID? {
+        columns.indices.filter { !columns[$0].cards.isEmpty }.min { (abs($0 - place.column), $0) < (abs($1 - place.column), $1) }.map { column in
+            let cards = columns[column].cards
+            return cards[min(max(0, place.row), cards.count - 1)].id
+        }
+    }
+
     public func column(of card: Card.ID) -> BoardColumn<ID, Card>? { locations[card].map { columns[$0.column] } }
 
     func stepping(_ delta: RovingDelta, from card: Card.ID) -> Card.ID? {
