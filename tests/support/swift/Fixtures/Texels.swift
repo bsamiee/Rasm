@@ -11,6 +11,7 @@ public struct Texels<Value: BitwiseCopyable & Sendable>: Sendable {
 public enum AllocationError: Error, Equatable {
     case buffer(bytes: Int)
     case image(width: Int, height: Int)
+    case overrun(bytesPastEnd: Int)
     case texture(MTLPixelFormat, width: Int, height: Int)
     case unreadable(MTLPixelFormat, as: MTLPixelFormat, storage: MTLStorageMode)
 }
@@ -96,9 +97,18 @@ extension MTLDevice {
         }
     }
 
-    public func output<Value: BitwiseCopyable>(of _: Value.Type, count: Int) throws(AllocationError) -> any MTLBuffer {
-        try buffer([UInt8](repeating: .max, count: count * MemoryLayout<Value>.stride))
+    public func output<Value: BitwiseCopyable>(of _: Value.Type, count: Int, margin: Int = 4_096) throws(AllocationError) -> any MTLBuffer {
+        try buffer([UInt8](repeating: .max, count: count * MemoryLayout<Value>.stride + margin))
     }
 }
 
-extension MTLBuffer { public func values<Value: BitwiseCopyable>(_: Value.Type) -> [Value] { unsafe Array(UnsafeRawBufferPointer(start: contents(), count: length).bindMemory(to: Value.self)) } }
+extension MTLBuffer {
+    public func values<Value: BitwiseCopyable>(_: Value.Type, count: Int) throws(AllocationError) -> [Value] {
+        let bytes = unsafe UnsafeRawBufferPointer(start: contents(), count: length)
+        let end = count * MemoryLayout<Value>.stride
+        return switch unsafe bytes.dropFirst(end).firstIndex(where: { byte in byte != .max }) {
+        case let index?: throw .overrun(bytesPastEnd: index - end)
+        case nil: unsafe Array(UnsafeRawBufferPointer(rebasing: bytes.prefix(end)).bindMemory(to: Value.self))
+        }
+    }
+}

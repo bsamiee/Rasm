@@ -28,7 +28,7 @@ internal import Testing
         let output = try gpu.device.output(of: Float.self, count: 6)
         let image = try gpu.device.output(.rgba32, 5, 3)
         try await gpu.dispatch("doubled", in: library, over: MTLSize(width: 4, height: 2, depth: 1), buffers: [gpu.device.buffer([Float(1), 2, 3, 4]), output], textures: [image])
-        let numbers = output.values(Float.self)
+        let numbers = try output.values(Float.self, count: 6)
         let pixels = try image.raster(.rgba32)
         #expect(Array(numbers.prefix(4)) == [2, 4, 6, 8])
         #expect(numbers.map(\.isNaN) == [false, false, false, false, true, true])
@@ -36,12 +36,21 @@ internal import Testing
         #expect(pixels[3, 1] == [3, 1, 0, 1])
     }
 
-    @Test func aWritePastTheEndOfABufferEndsItsProcess() async {
+    @Test func aWriteJustPastAnOutputMakesItUnreadable() async throws {
+        let gpu = try GPU.current
+        let library = try await gpu.device.makeLibrary(source: Self.source, options: nil)
+        let output = try gpu.device.output(of: Float.self, count: 3)
+        try await gpu.dispatch(
+            "doubled", in: library, over: MTLSize(width: 4, height: 1, depth: 1), buffers: [gpu.device.buffer([Float(1), 2, 3, 4]), output], textures: [gpu.device.output(.rgba32, 4, 1)])
+        #expect(throws: AllocationError.overrun(bytesPastEnd: 0)) { try output.values(Float.self, count: 3) }
+    }
+
+    @Test func aWriteFarPastAnOutputEndsItsProcess() async {
         await #expect(processExitsWith: .failure) {
             try await GPU.provide(.metal4) { gpu in
                 let library = try await gpu.device.makeLibrary(source: GPUTests.source, options: nil)
-                let (input, output) = try (gpu.device.buffer([Float(1), 2, 3, 4]), gpu.device.output(of: Float.self, count: 3))
-                try await gpu.dispatch("doubled", in: library, over: MTLSize(width: 4, height: 1, depth: 1), buffers: [input, output], textures: [gpu.device.output(.rgba32, 4, 1)])
+                let (input, output) = try (gpu.device.buffer([Float](repeating: 1, count: 1_024)), gpu.device.output(of: Float.self, count: 3, margin: 0))
+                try await gpu.dispatch("doubled", in: library, over: MTLSize(width: 1_024, height: 1, depth: 1), buffers: [input, output], textures: [gpu.device.output(.rgba32, 1_024, 1)])
             }
         }
     }
