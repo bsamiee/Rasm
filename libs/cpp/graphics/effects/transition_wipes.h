@@ -31,6 +31,11 @@ static inline auto pair_map(const shader_transition_map map, const float2 uv, co
         const float2 farthest = metal::max(metal::abs(map.origin), metal::abs(1.0F - map.origin)) * extent;
         return metal::length((uv - map.origin) * extent) / metal::length(farthest);
     };
+    const auto slats = [&] {
+        const float slat = along() * map.frequency;
+        const float place = metal::floor(slat) / metal::max(map.frequency - 1.0F, 1.0F);
+        return (metal::fract(slat) + map.influence * place) / (1.0F + map.influence);
+    };
     const auto value = [&]() -> float {
         switch (map.kind) {
         case shader_transition_map_kind_direction:
@@ -40,7 +45,7 @@ static inline auto pair_map(const shader_transition_map map, const float2 uv, co
         case shader_transition_map_kind_clock:
             return turn_order((uv - map.origin) * extent, map.angle, 1.0F, map.frequency);
         case shader_transition_map_kind_blinds:
-            return metal::fract(along() * map.frequency);
+            return slats();
         case shader_transition_map_kind_grid:
             return metal::length(2.0F * metal::fract(uv * extent * map.frequency / metal::min(extent.x, extent.y)) - 1.0F) * M_SQRT1_2_F;
         case shader_transition_map_kind_noise:

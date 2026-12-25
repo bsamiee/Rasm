@@ -65,7 +65,7 @@ public enum ImageTransition: Equatable, Sendable {
         case direction(Angle)
         case radial(UnitPoint = .center)
         case clock(center: UnitPoint = .center, start: Angle = .degrees(-90))
-        case blinds(count: Int, angle: Angle = .zero)
+        case blinds(count: Int, angle: Angle = .zero, stagger: CGFloat = 0)
         case grid(count: Int)
         case noise(frequency: CGFloat = 8, seed: UInt32 = 1)
         case sampled(TransitionFieldGrid)
@@ -277,7 +277,6 @@ public enum ImageTransition: Equatable, Sendable {
             return SIMD2(Float(outward.dx), Float(outward.dy))
         }
         func length(along flow: SIMD2<Float>) -> CGFloat { flow.y == 0 ? size.width : size.height }
-        func positive(_ value: CGFloat) -> Float { Float(value).isFinite ? max(0, Float(value)) : 0 }
         let p = Double(transitionProgress(progress))
         let extent = SIMD2(Double(max(1, size.width)), Double(max(1, size.height)))
         let taps = { (count: Int) in UInt32(max(1, min(48, Int(Double(min(max(1, count), 48)) * budget.sampleScale)))) }
@@ -462,7 +461,8 @@ extension ImageTransition.Map {
                 let turn = Turn(about: center.normalized, over: extent, from: start)
                 return TransitionMap(coverage: CoverageRecord(), origin: center.normalized, angle: turn.start, frequency: turn.span, kind: .clock, seed: 0, influence: 0)
             }()
-        case .blinds(let count, let angle): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: Float(angle.radians), frequency: Float(max(1, count)), kind: .blinds, seed: 0, influence: 0)
+        case .blinds(let count, let angle, let stagger):
+            TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: Float(angle.radians), frequency: Float(max(1, count)), kind: .blinds, seed: 0, influence: positive(stagger))
         case .grid(let count): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: Float(max(1, count)), kind: .grid, seed: 0, influence: 0)
         case .noise(let frequency, let seed): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: Float(max(0.01, frequency)), kind: .noise, seed: seed, influence: 0)
         case .sampled: .sampled
@@ -514,6 +514,8 @@ public enum RenderedImageTransition: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func positive(_ value: CGFloat) -> Float { Float(value).isFinite ? max(0, Float(value)) : 0 }
 
 internal func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
 
