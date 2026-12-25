@@ -3,7 +3,7 @@ import { pie, polar, radialArc } from '@tanstack/charts/polar';
 import { defineChart } from '@tanstack/charts/scene';
 import { Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
-import { examplePage } from '#/fixtures/example-page';
+import { examplePage } from '#/fixtures/example-page.browser';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -13,7 +13,7 @@ const CASES = '../../../libs/typescript/web/**/*.cases.ts';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, port: 4775, workbench: { cases: `/${CASES}`, setup: [fileURLToPath(import.meta.resolve('#/root-attributes')), 'virtual:@rasm/web-ui/theme.css', '@rasm/web-ui/styles/ui.css'] } });
+const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, port: 4775, workbench: { cases: `/${CASES}`, setup: [fileURLToPath(import.meta.resolve('#/root-attributes.browser')), 'virtual:@rasm/web-ui/theme.css', '@rasm/web-ui/styles/ui.css'] } });
 
 const home: Plugin = {
     name: 'workbench-home',

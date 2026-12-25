@@ -8,8 +8,8 @@ import { defineChart } from '@tanstack/charts/scene';
 import { scaleLog } from 'd3-scale';
 import { Array, Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
-import { bars } from '#/fixtures/bars';
-import { examplePage } from '#/fixtures/example-page';
+import { bars } from '#/fixtures/bars.browser';
+import { examplePage } from '#/fixtures/example-page.browser';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

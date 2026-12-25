@@ -34,7 +34,10 @@ const sampleMedia = Effect.fnUntraced(function* (format: OutputFormat, { colors 
         { discard: true },
     );
     yield* Effect.forEach(
-        Array.cartesian(video, Array.map(colors, (color, index) => ({ color, index }))),
+        Array.cartesian(
+            video,
+            Array.map(colors, (color, index) => ({ color, index })),
+        ),
         ([source, { color, index }]) =>
             Effect.promise(() => {
                 context.fillStyle = color;

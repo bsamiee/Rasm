@@ -1,21 +1,7 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "types": ["chrome", "node", "vite/client", "web"] },
-    "include": [
-        "../../libs/typescript/web/extension/client.d.ts",
-        "../../tests/benchmarks/typescript/varaq",
-        "../../tests/e2e",
-        "../../tests/libs/typescript/observability/telemetry/telemetry.worker.test.ts",
-        "../../tests/libs/typescript/system/shell/module-loads.ts",
-        "../../tests/libs/typescript/typography/harfbuzz/subsetter.test.ts",
-        "../../tests/libs/typescript/web/extension",
-        "../../tests/libs/typescript/web/media/view/model-viewer.test.ts",
-        "../../tests/libs/typescript/web/ui/form/field.test.ts",
-        "../../tests/products/apps/chrome",
-        "../../tests/support/typescript/testing/playwright",
-        "../../**/*.media.ts",
-        "../../**/*.spec.ts"
-    ],
+    "include": ["../../libs/typescript/web/extension/client.d.ts", "../../tests/benchmarks/typescript/varaq", "../../tests/e2e", "../../tests/libs/typescript/web/extension", "../../tests/products/apps/chrome", "../../tests/support/typescript/testing/playwright", "../../**/*.media.ts", "../../**/*.spec.ts"],
     "exclude": ["../../tests/e2e/atelier", "../../**/dist"],
     "references": [{ "path": "./browser.json" }, { "path": "./extension.json" }, { "path": "./node.json" }, { "path": "./universal.json" }]
 }

@@ -37,5 +37,5 @@
         ],
         "rootDir": "../.."
     },
-    "exclude": ["../../**/*.config.ts", "../../**/*.node.ts", "../../**/*.node.test.ts", "../../**/codegen.ts", "../../**/dist"]
+    "exclude": ["../../**/*.config.ts", "../../**/*.node.ts", "../../**/codegen.ts", "../../**/dist"]
 }

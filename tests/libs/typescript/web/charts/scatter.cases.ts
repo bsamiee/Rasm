@@ -5,8 +5,8 @@ import { dot } from '@tanstack/charts/dot';
 import { symbolDiamond } from 'd3-shape';
 import { Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
-import { examplePage } from '#/fixtures/example-page';
-import { samples } from '#/fixtures/samples';
+import { examplePage } from '#/fixtures/example-page.browser';
+import { samples } from '#/fixtures/samples.browser';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

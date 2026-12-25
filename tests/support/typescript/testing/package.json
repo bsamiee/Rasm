@@ -33,9 +33,9 @@
         "./web/open-case": "./web/open-case.ts",
         "./web/pixels-of": "./web/pixels-of.ts",
         "./web/scan-accessibility": "./web/scan-accessibility.ts",
-        "./web/start-app": "./web/start-app.ts",
+        "./server/start-app": "./server/start-app.ts",
         "./web/start-bucket": "./web/start-bucket.ts",
-        "./web/start-worker": "./web/start-worker.ts",
+        "./server/start-worker": "./server/start-worker.ts",
         "./web/validate-html": "./web/validate-html.ts",
         "./package.json": "./package.json"
     },

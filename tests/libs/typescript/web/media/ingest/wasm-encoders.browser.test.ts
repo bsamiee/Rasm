@@ -2,7 +2,7 @@ import { assert, layer } from '@effect/vitest';
 import { DecodedImage } from '@rasm/web-media/ingest/decoded-image';
 import { WasmEncoders } from '@rasm/web-media/ingest/wasm-encoders';
 import { Array, Effect } from 'effect';
-import { samplePicture } from '#/sample-picture';
+import { samplePicture } from '#/sample-picture.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

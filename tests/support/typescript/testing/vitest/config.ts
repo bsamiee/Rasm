@@ -70,7 +70,7 @@ const suiteProjects = ({ root, name, cacheDir, startsContainers }: ReturnType<ty
                 page,
             ),
         }),
-        ...(workers !== undefined && { workers: mergeConfig({ test: { include: ['**/*.workers.test.ts'] } }, workers) }),
+        ...(workers !== undefined && { workers: mergeConfig({ test: { include: ['**/*.workerd.test.ts'] } }, workers) }),
     };
     const exclude = Record.values(hosted).flatMap(({ test }) => test?.include ?? []);
     const suites = files.filter((file) => !exclude.some((pattern) => matchesGlob(file, pattern)));

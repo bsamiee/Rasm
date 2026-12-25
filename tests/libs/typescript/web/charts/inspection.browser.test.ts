@@ -6,7 +6,7 @@ import { Effect, Number } from 'effect';
 import { userEvent } from 'vitest/browser';
 import { CandlesCases } from '#/candles.cases';
 import { DonutCases } from '#/donut.cases';
-import { drawChart } from '#/fixtures/drawn-chart';
+import { drawChart } from '#/fixtures/drawn-chart.browser';
 import { HeatmapCases } from '#/heatmap.cases';
 import { HistogramCases } from '#/histogram.cases';
 import { LineCases } from '#/line.cases';

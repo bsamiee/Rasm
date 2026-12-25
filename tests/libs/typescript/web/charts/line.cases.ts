@@ -3,8 +3,8 @@ import { chart } from '@rasm/web-charts/chart';
 import { lineY } from '@tanstack/charts/line';
 import { DateTime, Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
-import { examplePage } from '#/fixtures/example-page';
-import { levels } from '#/fixtures/levels';
+import { examplePage } from '#/fixtures/example-page.browser';
+import { levels } from '#/fixtures/levels.browser';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

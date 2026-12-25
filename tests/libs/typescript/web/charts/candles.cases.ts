@@ -4,7 +4,7 @@ import { barY } from '@tanstack/charts/bar';
 import { link } from '@tanstack/charts/link';
 import { Array, DateTime, Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
-import { examplePage } from '#/fixtures/example-page';
+import { examplePage } from '#/fixtures/example-page.browser';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

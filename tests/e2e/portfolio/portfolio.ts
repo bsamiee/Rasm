@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { builtApp } from '@rasm/testing/built-app';
 import { appTest } from '@rasm/testing/playwright/app-test';
-import { startApp } from '@rasm/testing/web/start-app';
+import { startApp } from '@rasm/testing/server/start-app';
 import { startBucket } from '@rasm/testing/web/start-bucket';
 import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';

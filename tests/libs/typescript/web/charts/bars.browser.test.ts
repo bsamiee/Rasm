@@ -6,8 +6,8 @@ import { Array, Effect, Number } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import { BarsCases } from '#/bars.cases';
 import { CandlesCases } from '#/candles.cases';
-import { bars } from '#/fixtures/bars';
-import { drawChart } from '#/fixtures/drawn-chart';
+import { bars } from '#/fixtures/bars.browser';
+import { drawChart } from '#/fixtures/drawn-chart.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

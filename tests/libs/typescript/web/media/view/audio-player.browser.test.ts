@@ -15,7 +15,7 @@ import { Duration, Effect, Number, Option, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { WavOutputFormat } from 'mediabunny';
 import { page, userEvent } from 'vitest/browser';
-import { sampleMedia } from '#/sample-media';
+import { sampleMedia } from '#/sample-media.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

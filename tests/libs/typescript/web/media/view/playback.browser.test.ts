@@ -14,7 +14,7 @@ import { Command, UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { Mp3OutputFormat, Mp4OutputFormat, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
 import { page, userEvent } from 'vitest/browser';
-import { sampleMedia } from '#/sample-media';
+import { sampleMedia } from '#/sample-media.browser';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

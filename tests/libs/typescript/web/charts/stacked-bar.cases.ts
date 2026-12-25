@@ -6,7 +6,7 @@ import { barY } from '@tanstack/charts/bar';
 import { scaleOrdinal } from '@tanstack/charts/scales/ordinal';
 import { Array, Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
-import { examplePage } from '#/fixtures/example-page';
+import { examplePage } from '#/fixtures/example-page.browser';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

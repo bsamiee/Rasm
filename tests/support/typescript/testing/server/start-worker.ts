@@ -4,7 +4,7 @@ import { cloudflare } from '@cloudflare/vite-plugin';
 import { Effect, FileSystem, Queue, Record, Schema } from 'effect';
 import { HttpClient, HttpClientRequest } from 'effect/http';
 import { createLogger, preview } from 'vite';
-import { collectLines } from '#/web/collect-lines';
+import { collectLines } from '#/server/collect-lines';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

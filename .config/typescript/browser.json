@@ -1,35 +1,7 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "lib": ["esnext", "dom"], "types": ["vite/client"] },
-    "include": [
-        "../../libs/typescript/documents/pdf/viewer",
-        "../../libs/typescript/web",
-        "../../products/web",
-        "../../tests/benchmarks/typescript/libraries/web/hosting.bench.ts",
-        "../../tests/libs/typescript/web/charts/fixtures",
-        "../../tests/libs/typescript/web/media/sample-media.ts",
-        "../../tests/libs/typescript/web/media/sample-picture.ts",
-        "../../tests/libs/typescript/web/ui/code/grammars.ts",
-        "../../tests/support/typescript/bench/workload.ts",
-        "../../tests/support/typescript/testing/web",
-        "../../tests/support/typescript/workbench/root-attributes.ts",
-        "../../**/*.browser.*",
-        "../../**/*.cases.ts"
-    ],
-    "exclude": [
-        "../../libs/typescript/web/extension",
-        "../../libs/typescript/web/hosting/cloudflare",
-        "../../products/web/*/server",
-        "../../tests/benchmarks/typescript/varaq",
-        "../../tests/support/typescript/testing/web/collect-lines.ts",
-        "../../tests/support/typescript/testing/web/report-address.ts",
-        "../../tests/support/typescript/testing/web/start-app.ts",
-        "../../tests/support/typescript/testing/web/start-worker.ts",
-        "../../**/*.config.ts",
-        "../../**/*.node.ts",
-        "../../**/*.workerd.ts",
-        "../../**/codegen.ts",
-        "../../**/dist"
-    ],
+    "include": ["../../libs/typescript/documents/pdf/viewer", "../../libs/typescript/web", "../../products/web", "../../tests/libs/typescript/web/ui/code/grammars.ts", "../../tests/support/typescript/bench/workload.ts", "../../tests/support/typescript/testing/web", "../../**/*.browser.*", "../../**/*.cases.ts"],
+    "exclude": ["../../libs/typescript/web/extension", "../../libs/typescript/web/hosting/cloudflare", "../../products/web/*/server", "../../tests/benchmarks/typescript/varaq", "../../**/*.config.ts", "../../**/*.node.ts", "../../**/*.workerd.ts", "../../**/codegen.ts", "../../**/dist"],
     "references": [{ "path": "./universal.json" }]
 }

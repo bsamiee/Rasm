@@ -3,7 +3,7 @@ import { DecodedImage } from '@rasm/web-media/ingest/decoded-image';
 import { Ladder } from '@rasm/web-media/ladder';
 import { Rendition } from '@rasm/web-media/rendition';
 import { ByteSize, Effect, Result, Struct } from 'effect';
-import { samplePicture } from '#/sample-picture';
+import { samplePicture } from '#/sample-picture.browser';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

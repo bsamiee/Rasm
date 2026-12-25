@@ -3,7 +3,7 @@ import { assert, it, vi } from '@effect/vitest';
 import { DeviceInput } from '@rasm/testing/web/device-input';
 import { Effect } from 'effect';
 import { page } from 'vitest/browser';
-import { drawChart } from '#/fixtures/drawn-chart';
+import { drawChart } from '#/fixtures/drawn-chart.browser';
 import { StackedBarCases } from '#/stacked-bar.cases';
 
 // --- [TESTS] ---------------------------------------------------------------------------

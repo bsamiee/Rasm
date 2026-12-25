@@ -3,7 +3,7 @@ import { execPath } from 'node:process';
 import { Effect, Queue, Schedule, Schema, Stream, String } from 'effect';
 import { HttpClient, HttpClientRequest } from 'effect/http';
 import { ChildProcess } from 'effect/process';
-import { collectLines } from '#/web/collect-lines';
+import { collectLines } from '#/server/collect-lines';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -12,7 +12,7 @@ const decodePort = Schema.decodeEffect(Schema.FiniteFromString.pipe(Schema.decod
 const startApp = Effect.fnUntraced(function* ({ outDir, bundle, env }: { readonly outDir: string; readonly bundle: { readonly environment: string; readonly entry: string }; readonly env: Readonly<Record<string, string>> }) {
     const entry = join(outDir, bundle.environment, `${bundle.entry}.js`);
     const { lines, failure } = yield* collectLines(entry);
-    const server = yield* ChildProcess.make(execPath, ['--import', import.meta.resolve('#/web/report-address'), entry], { env: { HOST: '127.0.0.1', PORT: '0', ...env }, stdin: 'ignore', additionalFds: { fd3: { type: 'output' } } }).pipe(Effect.onError(() => Queue.end(lines)));
+    const server = yield* ChildProcess.make(execPath, ['--import', import.meta.resolve('#/server/report-address'), entry], { env: { HOST: '127.0.0.1', PORT: '0', ...env }, stdin: 'ignore', additionalFds: { fd3: { type: 'output' } } }).pipe(Effect.onError(() => Queue.end(lines)));
     yield* server.all.pipe(
         Stream.decodeText,
         Stream.splitLines,
