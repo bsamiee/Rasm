@@ -22,6 +22,7 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         case twoFrames = 2
     }
 
+    public var label: String
     public var pixels: PixelContract
     public var preferredFrameRateRange: CAFrameRateRange
     public var minimumPresentationInterval: TimeInterval
@@ -37,11 +38,12 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
     public var hiddenRetention: Duration?
 
     public init(
-        pixels: PixelContract = .edr, preferredFrameRateRange: CAFrameRateRange = .default, minimumPresentationInterval: TimeInterval = 0, presentsWithTransaction: Bool = false,
-        ringDepth: RingDepth = .triple, pacing: FramePacing.Limits = .init(), drawableAccess: DrawableAccess = .shaderReadWrite, frameLatency: FrameLatency? = nil,
-        maximumFrameDelta: TimeInterval? = 0.1, dynamicRangePreference: SurfaceDynamicRange? = nil, contentsGravity: CALayerContentsGravity = .resize, emptyFrame: EmptyFrame = .skip,
-        hiddenRetention: Duration? = .seconds(10)
+        label: String = "Effects.MetalSurface", pixels: PixelContract = .edr, preferredFrameRateRange: CAFrameRateRange = .default, minimumPresentationInterval: TimeInterval = 0,
+        presentsWithTransaction: Bool = false, ringDepth: RingDepth = .triple, pacing: FramePacing.Limits = .init(), drawableAccess: DrawableAccess = .shaderReadWrite,
+        frameLatency: FrameLatency? = nil, maximumFrameDelta: TimeInterval? = 0.1, dynamicRangePreference: SurfaceDynamicRange? = nil, contentsGravity: CALayerContentsGravity = .resize,
+        emptyFrame: EmptyFrame = .skip, hiddenRetention: Duration? = .seconds(10)
     ) {
+        self.label = label
         self.pixels = pixels
         self.preferredFrameRateRange = preferredFrameRateRange
         self.minimumPresentationInterval = minimumPresentationInterval

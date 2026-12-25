@@ -182,7 +182,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
             do throws(RenderingError) {
                 let validate = { [requests] () throws(RenderingError) in try attempt.validate(for: active.cadence, requests: requests) }
                 func submitFrame(_ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
-                    let ticket = try tick.submit(on: frameRing, library: active.prepared?.library, label: "Effects.MetalSurface.Background", validate: validate, encode: encode)
+                    let ticket = try tick.submit(on: frameRing, library: active.prepared?.library, label: active.configuration.label, validate: validate, encode: encode)
                     finishSubmission(ticket, active: active, tick: tick, clock: nextClock, attempt: attempt)
                 }
                 switch (active.program, active.prepared?.renderer) {
@@ -220,7 +220,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
             let validate = { @Sendable [requests] () throws(RenderingError) in try job.attempt.validate(for: job.active.cadence, requests: requests) }
             try validate()
             let ticket = try await job.renderer.submit(
-                job.passes, on: frameRing, bundle: job.bundle, drawable: job.tick.drawable, presentation: .manual, label: "Effects.MetalSurface.Background", validate: validate)
+                job.passes, on: frameRing, bundle: job.bundle, drawable: job.tick.drawable, presentation: .manual, label: job.active.configuration.label, validate: validate)
             finishSubmission(ticket, active: job.active, tick: job.tick, clock: job.clock, attempt: job.attempt)
         } catch {
             recordFailure(error, attempt: job.attempt)

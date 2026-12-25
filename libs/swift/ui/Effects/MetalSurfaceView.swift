@@ -246,6 +246,7 @@ private struct SurfaceHostState: Sendable {
         pipelines: Set<EffectLibrary.Pipeline> = []
     ) {
         let previousConfiguration = self.configuration
+        let isReconfigured = previousConfiguration != configuration || self.budget != budget
         let isRescheduled = !content.program.isScheduled(like: self.content.program)
         let isPresentationStale = isRescheduled || self.pipelines != pipelines || self.content.cadence != content.cadence
         let isContextStale = self.context.contentIdentity != context.contentIdentity || self.context.interaction != context.interaction
@@ -272,7 +273,7 @@ private struct SurfaceHostState: Sendable {
 
         pacing = previousConfiguration.pacing == configuration.pacing ? pacing : FramePacing(limits: configuration.pacing)
 
-        let signatureChanged = configureLayer()
+        let signatureChanged = isReconfigured && configureLayer()
         switch (previousConfiguration.ringDepth == configuration.ringDepth, isRescheduled) {
         case (false, _): rebuildFrameRingIfMounted()
         case (true, true): stopScheduling()
@@ -415,7 +416,7 @@ private struct SurfaceHostState: Sendable {
                 let ring =
                     switch frameRing {
                     case let kept? where kept.device === device: kept
-                    default: try FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface")
+                    default: try FrameRing(device: device, depth: configuration.ringDepth, label: configuration.label)
                     }
                 try ring.residency.attachLayer(drawableLayer, to: ring.commandQueue, owner: self, evictable: false)
                 _ = try activeSession(for: ring)
@@ -433,6 +434,7 @@ private struct SurfaceHostState: Sendable {
         case let layer?:
             let device = layer.device ?? layer.preferredDevice ?? MTLCreateSystemDefaultDevice()
             layer.device = device
+            layer.name = configuration.label
             let resolvedCapabilities = device.map { SurfaceCapabilities(device: $0, screen: unsafe window?.screen) }
             capabilities = resolvedCapabilities
             let effectivePixels = resolvedCapabilities?.resolvedPixels(for: configuration.pixels) ?? configuration.pixels
@@ -497,9 +499,9 @@ private struct SurfaceHostState: Sendable {
             stopScheduling()
             detachRingResources(layer: layer)
             do throws(RenderingError) {
-                let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface")
+                let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: configuration.label)
                 try ring.residency.attachLayer(layer, to: ring.commandQueue, owner: self, evictable: false)
-                let session = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "Effects.MetalSurface.Session")
+                let session = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "\(configuration.label).Session")
                 frameRing = ring
                 computeSession = session
                 pipelineError = nil
@@ -529,7 +531,7 @@ private struct SurfaceHostState: Sendable {
         switch computeSession {
         case let existing? where existing.device === ring.device: return existing
         default:
-            let created = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "Effects.MetalSurface.Session")
+            let created = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "\(configuration.label).Session")
             computeSession = created
             return created
         }
@@ -759,7 +761,7 @@ private struct SurfaceHostState: Sendable {
                     @MainActor func submitFrame(session: ComputeEffectSession? = nil, encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
                         let validate = { [requests] () throws(RenderingError) in try attempt.validate(for: content.cadence, requests: requests) }
                         let ticket = try tick.submit(
-                            on: ring, library: prepared?.library, label: "Effects.MetalSurface", validate: validate,
+                            on: ring, library: prepared?.library, label: configuration.label, validate: validate,
                             encode: { graph throws(RenderingError) in
                                 try session?.useResidency(in: graph)
                                 try encode(&graph)
@@ -802,7 +804,7 @@ private struct SurfaceHostState: Sendable {
             let validate = { @Sendable [requests] () throws(RenderingError) in try job.attempt.validate(for: job.content.cadence, requests: requests) }
             try validate()
             let ticket = try await job.renderer.submit(
-                job.passes, on: job.ring, bundle: job.content.program.bundle, drawable: job.tick.drawable, presentation: .manual, label: "Effects.MetalSurface", validate: validate)
+                job.passes, on: job.ring, bundle: job.content.program.bundle, drawable: job.tick.drawable, presentation: .manual, label: job.configuration.label, validate: validate)
             finishSubmission(ticket, content: job.content, tick: job.tick, ring: job.ring, session: nil, clock: job.clock, configuration: job.configuration, attempt: job.attempt)
         } catch { recordSubmissionFailure(error, on: job.ring, attempt: job.attempt) }
     }
