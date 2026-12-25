@@ -9,8 +9,10 @@
         "@rasm/nx": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
+        "@typescript/native": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",
+        "typescript": "catalog:",
         "vitest": "catalog:"
     }
 }

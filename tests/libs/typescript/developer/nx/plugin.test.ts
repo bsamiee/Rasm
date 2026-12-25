@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
+import { chmodSync, existsSync, globSync, readFileSync, realpathSync, statSync, utimesSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, posix, resolve } from 'node:path';
 import process, { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,6 +9,7 @@ import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
+import { API } from '@typescript/native/sync';
 import { Cause, Effect, Formatter, MutableRef, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -83,6 +85,42 @@ export const { name, createNodes } = Plugin({
 });\n`;
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+describe('declarations', () => {
+    it('compile beside the nx npm serves, which declares none of what our patch adds to it', () => {
+        const checkout = resolve(import.meta.dirname, '../../../../..');
+        const library = dirname(fileURLToPath(import.meta.resolve('@rasm/nx/package.json')));
+        const added = globSync('.config/patches/pnpm/nx@*.patch', { cwd: checkout })
+            .flatMap((patch) => readFileSync(join(checkout, patch), 'utf-8').split(/^diff --git a\//mv))
+            .map((section) => ({
+                file: section.slice(0, section.indexOf(' ')),
+                lines: new Set(
+                    section
+                        .split('\n')
+                        .filter((line) => line.startsWith('+'))
+                        .map((line) => line.slice(1)),
+                ),
+            }))
+            .filter(({ file }) => file.endsWith('.d.ts'));
+        const nx = dirname(realpathSync(createRequire(join(library, 'package.json')).resolve('nx/package.json')));
+        const published = added.map(({ file, lines }) => {
+            const at = join(nx, file);
+            const kept = readFileSync(at, 'utf-8')
+                .split('\n')
+                .filter((line) => !lines.has(line));
+            return [at, kept.join('\n')] as const;
+        });
+        using api = new API({ cwd: checkout });
+        const { options } = api.parseConfigFile(join(checkout, '.config/typescript/node.json'));
+        const sources = globSync('**/*.ts', { cwd: library, exclude: ['dist/**', 'node_modules/**'] }).map((source) => join(library, source));
+        const compilerOptions = { ...Struct.omit(options, ['plugins']), Effect: undefined };
+        using snapshot = api.createSnapshot({ fileSystem: { kind: 'layer', files: Object.fromEntries(published) }, createPrograms: [{ rootFiles: sources, compilerOptions }] });
+        const [program] = snapshot.operation.createdPrograms;
+
+        expect(added.map(({ file }) => file)).toContain('dist/src/config/workspace-json-project-json.d.ts');
+        expect(program.getSemanticDiagnostics(sources).map(({ fileName, code, text }) => ({ fileName, code, text }))).toStrictEqual([]);
+    });
+});
 
 describe('executor inputs', () => {
     it('hashes the executor import closure for the runner but excludes it for the shell target', async ({ workspace }) => {

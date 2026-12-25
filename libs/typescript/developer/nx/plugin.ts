@@ -27,7 +27,6 @@ import {
     type ProjectGraphExternalNode,
     type RawProjectGraphDependency,
     readJsonFile,
-    type TargetConfiguration,
 } from '@nx/devkit';
 import {
     buildPackageJsonPatterns,
@@ -48,6 +47,7 @@ import {
 } from '@nx/devkit/internal';
 import type { walkTsconfigExtendsChain } from '@nx/js/internal';
 import { Array, Cause, Effect, Equal, Filter, Formatter, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import type { TargetConfiguration } from 'nx/src/config/workspace-json-project-json';
 import { splitInputsIntoSelfAndDependencies } from 'nx/src/hasher/task-hasher';
 import { findImports } from 'nx/src/native';
 import { LOCKFILES } from 'nx/src/plugins/js/lock-file/lock-file-names';
@@ -71,7 +71,6 @@ const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
 const graphs = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof createGraphMemory>>>();
 const NX_RUN = 'nx:run-commands';
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
-const WORKSPACE_DEFINITIONS = ['package.json', 'pnpm-workspace.yaml', 'lerna.json'];
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
 const RELEASE_PUBLISH = 'nx-release-publish';
 const LAUNCH = `${NxWorkspace.library.name}/launch`;
@@ -83,6 +82,15 @@ const SUITES = new Set(['test', 'test-host']);
 const TS_SOURCE = /\.[cm]?tsx?$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+declare module 'nx/src/config/workspace-json-project-json' {
+    interface TargetConfiguration<T> {
+        weight?: number;
+    }
+    interface TargetDependencyConfig {
+        configuration?: string;
+    }
+}
 
 type TargetNames = Readonly<Partial<Record<`${string}TargetName`, string>>>;
 type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], Runtime['Services']>;
@@ -760,7 +768,7 @@ const Plugin = Object.assign(
             const wanted = new Set(files);
             const stored = prior?.groups.flatMap(({ environment, nodes }) => nodes.map((entry) => ({ ...entry, environment }))) ?? [];
             const candidates = stored.filter(({ file }) => wanted.has(file));
-            const definitions = hashArray(WORKSPACE_DEFINITIONS.map((definition) => hashFileMemo(join(workspaceRoot, definition)) ?? ''));
+            const definitions = hashArray(NxWorkspace.MANIFESTS.map((definition) => hashFileMemo(join(workspaceRoot, definition)) ?? ''));
             const workspaces = memory().workspaces.getOrInsertComputed(workspaceRoot, () => (prior?.workspaces.definitions === definitions ? prior.workspaces : { definitions, patterns: buildPackageJsonPatterns(workspaceRoot, (definition: string) => readJsonFile<PackageJson>(join(workspaceRoot, definition))) }));
             const matches = buildPackageJsonWorkspacesMatcher(workspaces.patterns);
             const isProject = (root: string) => {
