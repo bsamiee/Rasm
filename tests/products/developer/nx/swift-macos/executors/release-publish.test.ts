@@ -5,13 +5,13 @@ import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { installing } from '#/installed';
+import { installedTest } from '#/installed';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const FEED = 'https://updates.example.com/Relay/appcast.xml';
 
-const it = test
+const it = installedTest
     .extend('credentials', { auto: true }, ({}) => {
         vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'signing-key');
         vi.stubEnv('SPARKLE_REMOTE', ':s3:feeds');
