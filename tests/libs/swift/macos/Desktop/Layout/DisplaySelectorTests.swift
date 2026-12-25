@@ -1,12 +1,17 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
+internal import PropertyBased
 internal import Tagged
 internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DisplaySelectorTests {
+    private static let row = ([(3, 3840), (1, 0), (2, 1920)] as [(CGDirectDisplayID, Int)]).map { id, x in
+        Display(unobstructed: .init(id: Display.ID(rawValue: id), bounds: CGRect(x: x, y: 0, width: 1920, height: 1080), isMain: id == 1))
+    }
+
     @Test func wrappingStaysInTheSameRowOrColumnRegardlessOfEnumerationOrder() {
         let displays = (0..<4).map { index in Display(unobstructed: .init(id: Display.ID(rawValue: UInt32(index)), bounds: CGRect(x: index % 2 * 800, y: index / 2 * 600, width: 800, height: 600))) }
         [displays, Array(displays.reversed())].forEach { screens in
@@ -15,22 +20,37 @@ struct DisplaySelectorTests {
         }
     }
 
-    @Test func resolvesDirectionalTargetsWrappingAcrossEdgesAndStackOverlap() {
-        let left = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true))
-        let center = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080)))
-        let right = Display(unobstructed: .init(id: 3, bounds: CGRect(x: 3840, y: 0, width: 1920, height: 1080)))
-        let displays = [right, left, center]
-
-        expectNoDifference(displays.neighbor(of: 1, toward: .right)?.id, 2)
-        expectNoDifference(displays.neighbor(of: 3, toward: .right)?.id, 1)
-        expectNoDifference(displays.neighbor(of: 3, toward: .right, wraps: false)?.id, nil)
-        expectNoDifference(displays.outermost(toward: .left)?.id, 1)
-        expectNoDifference(displays.outermost(toward: .right)?.id, 3)
-
-        let spanning = CGRect(x: 1700, y: 100, width: 1400, height: 800)
-        expectNoDifference(displays.home(of: spanning)?.id, 2)
-        expectNoDifference(CGRect(x: 100, y: 100, width: 400, height: 400).overlap(with: left.bounds), .inside)
+    @Test(arguments: DisplayDirection.allCases) func aStepOnAGridLeadsToTheAdjoiningDisplayOrNowhere(direction: DisplayDirection) async {
+        await propertyCheck(
+            input: Gen.int(in: 1...4), Gen.int(in: 1...4), Gen.int(in: 0...15),
+            perform: { columns, rows, cell in
+                let displays = (0..<columns * rows).reversed().map { index in
+                    let (column, row) = (index % columns, index / columns)
+                    return Display(unobstructed: .init(id: Display.ID(rawValue: UInt32(index)), bounds: CGRect(x: column * 800, y: row * 600, width: 800, height: 600)))
+                }
+                let origin = cell % displays.count
+                let (column, row) = (origin % columns + direction.step.dx, origin / columns + direction.step.dy)
+                let adjoining = (0..<columns).contains(column) && (0..<rows).contains(row) ? Display.ID(rawValue: UInt32(row * columns + column)) : nil
+                expectNoDifference(displays.neighbor(of: Display.ID(rawValue: UInt32(origin)), toward: direction, wraps: false)?.id, adjoining)
+            }, sourceLocation: #Testing::sourceLocation)
     }
+
+    @Test(arguments: [(DisplayDirection.left, 1), (.right, 3)] as [(DisplayDirection, Display.ID)]) func theOutermostDisplayStandsAtTheEndOfTheRow(edge: DisplayDirection, expected: Display.ID) {
+        expectNoDifference(Self.row.outermost(toward: edge)?.id, expected)
+    }
+
+    @Test(
+        arguments: [
+            (CGRect(x: 1700, y: 100, width: 1400, height: 800), 2), (CGRect(x: 1500, y: 100, width: 4000, height: 800), 1), (CGRect(x: 1920, y: -5000, width: 1400, height: 800), 1), (.zero, nil)
+        ] as [(CGRect, Display.ID?)]) func aWindowBelongsToTheDisplayWithOverHalfOfItAndElseToTheMainOne(frame: CGRect, expected: Display.ID?)
+    { expectNoDifference(Self.row.home(of: frame)?.id, expected) }
+
+    @Test(
+        arguments: [
+            (CGRect(x: 0, y: 0, width: 1920, height: 1080), .inside), (CGRect(x: -10, y: 0, width: 1940, height: 1080), .contains),
+            (CGRect(x: 1820, y: 980, width: 400, height: 300), .partial(area: 10_000)), (CGRect(x: 1920, y: 0, width: 400, height: 300), .disjoint)
+        ] as [(CGRect, DisplayOverlap)]) func aFrameIsInsideAroundAcrossOrApartFromADisplay(frame: CGRect, expected: DisplayOverlap)
+    { expectNoDifference(frame.overlap(with: CGRect(x: 0, y: 0, width: 1920, height: 1080)), expected) }
 
     @Test func outerEdgeRoutingFollowsSourceRowNotAnUnrelatedExteriorDisplay() {
         let upper = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600)))
