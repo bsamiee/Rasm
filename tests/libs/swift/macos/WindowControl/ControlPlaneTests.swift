@@ -143,7 +143,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let scheduled = try #require(await pauses.first { _ in true })
         expectNoDifference(scheduled.input, policy.stash.hoverRevealDebounce)
         let beforeDelay = await controller.snapshot.stashed.first
-        expectNoDifference(beforeDelay?.windowID, 77)
+        expectNoDifference(beforeDelay?.id, 77)
         expectNoDifference(beforeDelay?.isRevealed, false)
 
         scheduled.answer()
