@@ -1,6 +1,7 @@
 import { Array, Duration, Effect, MutableHashMap, Number, Schema, Stream, UndefinedOr } from 'effect';
 import { Mount } from 'effect/ui';
 import { Boxes } from '#/boxes';
+import { CoordinateSpace } from '#/coordinate-space';
 import { Move } from '#/pointer/move';
 import { EdgeScroll } from '#/scroll/edge';
 import { ListSelection } from '#/selection/list';
@@ -16,25 +17,29 @@ interface Point {
 }
 
 interface Drawing {
+    readonly space: CoordinateSpace;
     readonly from: Point;
     readonly itemBoxes: MutableHashMap.MutableHashMap<string, DOMRect>;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const originOf = (node: Element): Point => {
-    const { left, top } = node.getBoundingClientRect();
-    return { x: node.scrollLeft - left - node.clientLeft, y: node.scrollTop - top - node.clientTop };
+const toContent = ({ scrollLeft, scrollTop }: Element, space: CoordinateSpace): DOMMatrix => new DOMMatrix().translate(scrollLeft, scrollTop).multiply(space.fromClient());
+
+const boxOf = (element: Element, content: DOMMatrix): DOMRect => {
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    const corner = (x: number, y: number) => content.transformPoint({ x, y });
+    const hull = new DOMQuad(corner(left, top), corner(right, top), corner(right, bottom), corner(left, bottom)).getBounds();
+    const { offsetWidth, offsetHeight } = element instanceof HTMLElement ? element : { offsetWidth: hull.width, offsetHeight: hull.height };
+    return new DOMRect(hull.x + (hull.width - offsetWidth) / 2, hull.y + (hull.height - offsetHeight) / 2, offsetWidth, offsetHeight);
 };
 
-const findCovered = (node: Element, item: string, { from, itemBoxes }: Drawing, to: Point) => {
-    const origin = originOf(node);
-    const x = to.x + origin.x;
-    const y = to.y + origin.y;
+const findCovered = (node: Element, item: string, { from, itemBoxes, space }: Drawing, to: Point) => {
+    const content = toContent(node, space);
+    const { x, y } = content.transformPoint(to);
     const box = new DOMRect(Number.min(from.x, x), Number.min(from.y, y), Math.abs(x - from.x), Math.abs(y - from.y));
     node.querySelectorAll(`[${CSS.escape(item)}]`).forEach((element) => {
-        const { left, top, width, height } = element.getBoundingClientRect();
-        MutableHashMap.set(itemBoxes, element.getAttribute(item) ?? '', new DOMRect(left + origin.x, top + origin.y, width, height));
+        MutableHashMap.set(itemBoxes, element.getAttribute(item) ?? '', boxOf(element, content));
     });
     return { box, ids: Array.fromIterable(itemBoxes).flatMap(([id, held]) => (Boxes.intersects(held, box) ? [id] : [])) };
 };
@@ -52,12 +57,15 @@ const paint = (node: HTMLElement, box: Partial<Record<'x' | 'y' | 'width' | 'hei
 const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof ListSelection.Event.Type> => {
     const moveArgs = ({ item, ignore = `[${CSS.escape(item)}]`, threshold, hold = Duration.millis(250), disabled }: typeof Args.Type) => ({ threshold, ignore, hold, disabled });
     const moves = EdgeScroll.stream(node, Move.stream(node, moveArgs(args), Stream.map(changes, moveArgs)), (move) => (Move.Event.guards.Started(move) || Move.Event.guards.Moved(move) ? { x: move.x, y: move.y, over: node } : undefined));
+    const startAt = (point: Point): Drawing => {
+        const space = new CoordinateSpace(node);
+        return { space, from: toContent(node, space).transformPoint(point), itemBoxes: MutableHashMap.empty() };
+    };
     return withLatest(args, changes, moves).pipe(
         Stream.mapAccum(
-            (): Drawing => ({ from: { x: 0, y: 0 }, itemBoxes: MutableHashMap.empty() }),
+            () => startAt({ x: 0, y: 0 }),
             (last, [move, { item }]) => {
-                const origin = originOf(node);
-                const drawing = Move.Event.guards.Started(move) ? { from: { x: move.x + origin.x, y: move.y + origin.y }, itemBoxes: MutableHashMap.empty<string, DOMRect>() } : last;
+                const drawing = Move.Event.guards.Started(move) ? startAt(move) : last;
                 const coverTo = (held: Point & Parameters<typeof combine>[0]) => {
                     const { box, ids } = findCovered(node, item, drawing, held);
                     paint(node, box);
