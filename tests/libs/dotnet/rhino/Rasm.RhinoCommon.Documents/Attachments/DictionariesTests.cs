@@ -69,7 +69,9 @@ public sealed class DictionariesTests(Fixtures fixtures) {
     public async Task RevisingACopiedAttachmentCannotChangeTheOriginalsArchivedRecord() {
         string path = await fixtures.PathAsync("copies.3dm");
         (Guid kept, Guid revised) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from registered in IO.lift(static () => Assert.IsType<ArchivePlugIn>(HostUtils.CreatePlugIn(typeof(ArchivePlugIn), printDebugMessages: false)))
+            from registered in IO.lift(static () => Assert.IsType<ArchivePlugIn>(
+                PlugIn.LoadPlugIn(typeof(ArchivePlugIn).Assembly.Location, out _) is LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded
+                    ? PlugIn.Find(typeof(ArchivePlugIn).Assembly) : null))
             from original in use(static () => new LineCurve(Point3d.Origin, new Point3d(1, 0, 0)))
             from placed in new AttachmentAddress.Attached(original, "Schedules", static () => new SurveyData()).Use(s_now,
                 static store => store.Run(s_doors.Put("West", 37)))
