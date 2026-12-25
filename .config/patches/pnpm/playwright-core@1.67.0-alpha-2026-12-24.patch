@@ -1,5 +1,5 @@
 diff --git a/lib/coreBundle.js b/lib/coreBundle.js
-index b99e3f0..4bfd57c 100644
+index 0362dac..1fcfe54 100644
 --- a/lib/coreBundle.js
 +++ b/lib/coreBundle.js
 @@ -10468,7 +10468,6 @@ function removeProcessHandlersIfNeeded() {
@@ -26,7 +26,7 @@ index b99e3f0..4bfd57c 100644
    const cleanup = async () => {
      options.log(`[pid=${spawnedProcess.pid || "N/A"}] starting temporary directories cleanup`);
      const errors = await removeFolders(options.tempDirectories);
-@@ -42617,10 +42623,18 @@ var init_browserType = __esm({
+@@ -42667,10 +42673,18 @@ var init_browserType = __esm({
          let transport = void 0;
          let browserProcess = void 0;
          const exitPromise = new ManualPromise();
@@ -47,7 +47,7 @@ index b99e3f0..4bfd57c 100644
            handleSIGINT,
            handleSIGTERM,
            handleSIGHUP,
-@@ -42644,7 +42658,8 @@ var init_browserType = __esm({
+@@ -42694,7 +42708,8 @@ var init_browserType = __esm({
              if (browserProcess && browserProcess.onclose)
                browserProcess.onclose(exitCode, signal);
            }

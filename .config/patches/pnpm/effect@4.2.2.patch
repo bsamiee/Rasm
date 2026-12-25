@@ -1,0 +1,63 @@
+diff --git a/dist/Array.js b/dist/Array.js
+index d313d27..9d69897 100644
+--- a/dist/Array.js
++++ b/dist/Array.js
+@@ -2476,10 +2476,12 @@ export const pad = /*#__PURE__*/dual(3, (self, n, fill) => {
+  */
+ export const chunksOf = /*#__PURE__*/dual(2, (self, n) => {
+   const input = fromIterable(self);
+-  if (isReadonlyArrayNonEmpty(input)) {
+-    return chop(input, splitAtNonEmpty(n));
++  const size = Count.normalizeNonEmpty(n);
++  const out = [];
++  for (let i = 0; i < input.length; i += size) {
++    out.push(input.slice(i, i + size));
+   }
+-  return [];
++  return out;
+ });
+ /**
+  * Creates overlapping sliding windows of size `n`.
+@@ -2552,20 +2554,18 @@ export const window = /*#__PURE__*/dual(2, (self, n) => {
+  * @category grouping
+  * @since 2.0.0
+  */
+-export const groupWith = /*#__PURE__*/dual(2, (self, isEquivalent) => chop(self, as => {
+-  const h = headNonEmpty(as);
+-  const out = [h];
+-  let i = 1;
+-  for (; i < as.length; i++) {
+-    const a = as[i];
+-    if (isEquivalent(a, h)) {
+-      out.push(a);
++export const groupWith = /*#__PURE__*/dual(2, (self, isEquivalent) => {
++  const out = [];
++  for (const a of self) {
++    const group = out[out.length - 1];
++    if (group !== undefined && isEquivalent(a, group[0])) {
++      group.push(a);
+     } else {
+-      break;
++      out.push([a]);
+     }
+   }
+-  return [out, as.slice(i)];
+-}));
++  return out;
++});
+ /**
+  * Groups consecutive equal elements using `Equal.asEquivalence()`.
+  *
+diff --git a/dist/Schema.js b/dist/Schema.js
+index 8674590..bdc5f06 100644
+--- a/dist/Schema.js
++++ b/dist/Schema.js
+@@ -3576,7 +3576,7 @@ export function isTrimmed(annotations) {
+ export function isPattern(regExp, annotations) {
+   const source = regExp.source;
+   const flags = regExp.flags;
+-  const canExport = /^[dg]*uy?$/.test(flags);
++  const canExport = /^[dg]*[uv]y?$/.test(flags) && (flags.includes("u") || (!source.includes("&&") && !source.includes("--") && Result_.isSuccess(Result_.try(() => new RegExp(source, "u")))));
+   return SchemaAST.isPattern(regExp, {
+     toJsonSchema: () => canExport ? {
+       pattern: flags.endsWith("y") ? `^(?:${source})` : source

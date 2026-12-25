@@ -1,5 +1,5 @@
 diff --git a/dist/effect-tsgo.cjs b/dist/effect-tsgo.cjs
-index 818db6fa1e3ddc5e5557ebb647a7a5b39c489399..2a0e5e71bf9816f59eb2997a5f3221a793d340a8 100755
+index 9eeda0d..7474d9e 100755
 --- a/dist/effect-tsgo.cjs
 +++ b/dist/effect-tsgo.cjs
 @@ -64498,33 +64498,27 @@ const preparePatch = (targets, options) => gen(function* () {
