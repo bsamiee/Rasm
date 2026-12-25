@@ -206,7 +206,7 @@ const heldKeys = underAlt(['Backspace', 'Delete'].map((key) => ({ key, message: 
 
 const icon = (h: Html.H<typeof Msg.Type>, name: string, label?: string) => h.span.class(`icon icon-${name}`).attrs(label === undefined ? HIDDEN : { role: 'img', 'aria-label': label });
 
-const groupDot = (h: Html.H<typeof Msg.Type>, color: string) => h.span.class('group-dot').attr('data-group-color-color', color);
+const groupDot = (h: Html.H<typeof Msg.Type>, color: string) => h.span.class('group-dot').attr('data-group-color', color);
 
 const highlight = (h: Html.H<typeof Msg.Type>, text: string, spans: readonly (readonly [number, number])[]) => SearchMatcher.segments(text, spans).map(({ text: part, matched }, at) => (matched ? h.mark.key(`${at}`).class('match').children(part) : part));
 

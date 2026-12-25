@@ -41,7 +41,7 @@
     }
 
     .group-dot {
-        --group-color-name: attr(data-group-color-color);
+        --group-color-name: attr(data-group-color);
         --group-color: if(
             style(--group-color-name: 'grey'): oklch(66% 0.015 260deg);
             style(--group-color-name: 'blue'): oklch(65% 0.18 255deg);
