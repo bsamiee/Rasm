@@ -19,7 +19,7 @@ import { Twilio } from '@rasm/webhooks/providers/twilio';
 import { Vercel } from '@rasm/webhooks/providers/vercel';
 import { DateTime, Effect, Layer, Option, Record, Redacted, Schema, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
-import { FetchHttpClient, Headers, HttpClient, HttpClientRequest, HttpServerRequest } from 'effect/http';
+import { FetchHttpClient, Headers, HttpClient, HttpClientRequest, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { outcome } from '#/outcome';
 import { serve } from '#/serve';
@@ -83,7 +83,7 @@ it.effect.each([
             url: 'https://example.com/myapp.php?foo=1&bar=2',
             headers: { 'i-twilio-idempotency-token': 'tw-1' },
         }),
-        expected: { id: 'tw-1', type: Option.none(), event: { Digits: '1234', To: '+18005551212', From: '+14158675310', Caller: '+14158675310', CallSid: 'CA1234567890ABCDE' } },
+        expected: { providerId: Option.some('tw-1'), type: Option.none(), event: { Digits: '1234', To: '+18005551212', From: '+14158675310', Caller: '+14158675310', CallSid: 'CA1234567890ABCDE' } },
     },
     {
         provider: 'GitHub, its published secret over a push (Python hmac)',
@@ -93,7 +93,12 @@ it.effect.each([
     {
         provider: 'Shopify (Python hmac)',
         exchanged: exchange(Shopify, Redacted.make('shopify-fixture-secret'), { 'x-shopify-hmac-sha256': 'Wwdzc0FbYx/va83gNIp16P/cfL2n9ruTgHTrEbNAdKs=', 'x-shopify-webhook-id': 'delivery-1' }, fixture, { headers: { 'x-shopify-topic': 'products/update' } }),
-        expected: { id: 'delivery-1', type: Option.some('products/update') },
+        expected: { providerId: Option.some('delivery-1'), type: Option.some('products/update') },
+    },
+    {
+        provider: 'Shopify Events (Python hmac)',
+        exchanged: exchange(Shopify, Redacted.make('shopify-fixture-secret'), { 'shopify-hmac-sha256': 'Wwdzc0FbYx/va83gNIp16P/cfL2n9ruTgHTrEbNAdKs=' }, fixture, { headers: { 'shopify-topic': 'Product', 'shopify-action': 'update', 'shopify-webhook-id': 'delivery-1' } }),
+        expected: { providerId: Option.some('delivery-1'), type: Option.some('Product/update') },
     },
     {
         provider: 'Pulumi (Python hmac)',
@@ -185,6 +190,12 @@ it.effect.each([
     { event: 'app_rate_limited', id: undefined, wire: '{"type":"app_rate_limited","token":"tok","team_id":"T1","api_app_id":"A1","minute_rate_limited":1700000000}', read: (wire: string) => rewrite(Slack, wire) },
     { event: 'IssueSLA.breach', id: undefined, wire: '{"type":"IssueSLA","action":"breach","issueData":{"id":"iss-2"},"url":null,"organizationId":"org-1","webhookId":"wh-1","createdAt":"2023-11-14T22:13:20.000Z","webhookTimestamp":1700000000000}', read: (wire: string) => rewrite(Linear, wire) },
     { event: 'APPLICATION_AUTHORIZED', id: undefined, wire: '{"version":1,"application_id":"app-1","type":1,"event":{"type":"APPLICATION_AUTHORIZED","timestamp":"2023-11-14T22:13:20.000Z","data":null}}', read: (wire: string) => rewrite(Discord, wire) },
+    {
+        event: 'v2.core.account.updated',
+        id: 'evt_test_65UIRNU7G1XbhCfOim416TgmEI4ASQ3jHxXt8RFwXoeVwO',
+        wire: '{"id":"evt_test_65UIRNU7G1XbhCfOim416TgmEI4ASQ3jHxXt8RFwXoeVwO","object":"v2.core.event","type":"v2.core.account.updated","livemode":false,"created":"2026-03-09T13:00:28.435Z","context":null,"reason":{"type":"request","request":{"id":"req_v2y9y15XqG3Futmjg","idempotency_key":"ik_TgmEI3jHxXt8RFw4jS7ve2QcAReDQWBjPAkAEUm"}},"related_object":{"id":"acct_1T93Q4Pmpb34Vto6","type":"v2.core.account","url":"/v2/core/accounts/acct_1T93Q4Pmpb34Vto6"}}',
+        read: (wire: string) => rewrite(Stripe, wire),
+    },
     { event: 'com.example.order', id: 'ce-2', wire: '{"specversion":"1.0","id":"ce-2","source":"/orders","type":"com.example.order","data":{"tracking":"TRK-1"}}', read: (wire: string) => rewrite(CloudEvents, wire) },
 ])(
     'names $event, its id and no handshake, and writes it back as it came',
@@ -201,6 +212,39 @@ it.effect(
         const request = HttpClientRequest.post('https://hooks.test/in', { headers: { 'x-gitlab-event': 'Push Hook' } }).pipe(HttpClientRequest.bodyText('{"object_kind":"push"}', 'application/json'));
         const { id, type } = yield* receiver.verify(HttpServerRequest.fromClientRequest(yield* sign(request, { nonce: 'gl-1' })));
         assert.deepStrictEqual([id, type], ['gl-1', Option.some('Push Hook')]);
+    }, Effect.provide(services)),
+);
+
+it.effect.each([
+    { sent: 'its secret token alone', token: 'gitlab-secret-token', signature: undefined, held: 'both', answer: 'accepted' },
+    { sent: 'another secret token', token: 'another-token', signature: undefined, held: 'both', answer: 'Mismatch' },
+    { sent: 'its secret token beside a forged signature', token: 'gitlab-secret-token', signature: 'v1,AAAA', held: 'both', answer: 'Mismatch' },
+    { sent: 'a secret token to a receiver that holds a signing token alone', token: 'gitlab-secret-token', signature: undefined, held: 'signing', answer: 'Unsigned' },
+    { sent: 'both to a receiver that holds the secret token alone', token: 'gitlab-secret-token', signature: 'v1,AAAA', held: 'token', answer: 'accepted' },
+] as const)(
+    'answers $answer to a GitLab delivery with $sent',
+    Effect.fnUntraced(function* ({ token, signature, held, answer }) {
+        const signing = Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
+        const secret = Redacted.make('gitlab-secret-token');
+        const receiver = yield* GitLab.receiver({ secrets: ({ both: [signing, secret], signing: [signing], token: [secret] } as const)[held] });
+        yield* TestClock.setTime(DateTime.toEpochMillis(at));
+        const request = HttpClientRequest.post('https://hooks.test/in', { headers: { 'x-gitlab-event': 'Push Hook', 'x-gitlab-token': token, 'webhook-id': 'gl-1', 'webhook-timestamp': '1700000000', 'webhook-signature': signature } });
+        assert.strictEqual(yield* outcome(receiver.verify(HttpServerRequest.fromClientRequest(HttpClientRequest.bodyText(request, '{"object_kind":"push"}', 'application/json')))), answer);
+    }, Effect.provide(services)),
+);
+
+it.effect.each([
+    { provider: 'GitHub', endpoint: GitHub },
+    { provider: 'GitLab', endpoint: GitLab },
+])(
+    'hands on a delivery of 25 MB, the most $provider sends',
+    Effect.fnUntraced(function* ({ endpoint }) {
+        const secret = Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
+        const commits = 'a'.repeat(25_000_000 - '{"commits":""}'.length);
+        const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [secret], handle: ({ event }) => Effect.succeed(HttpServerResponse.empty({ status: event['commits'] === commits ? 202 : 400 })) }));
+        const { sign } = yield* endpoint.scheme.loadSigner([secret]);
+        const request = HttpClientRequest.post(new URL('/in', base)).pipe(HttpClientRequest.bodyJsonUnsafe({ commits }));
+        assert.strictEqual((yield* HttpClient.execute(yield* sign(request, { nonce: 'largest' }))).status, 202);
     }, Effect.provide(services)),
 );
 

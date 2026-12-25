@@ -32,6 +32,8 @@
         "./providers/vercel": "./providers/vercel.ts",
         "./receiver": "./receiver.ts",
         "./sender": "./sender.ts",
+        "./signing/jwt": "./signing/jwt.ts",
+        "./signing/key": "./signing/key.ts",
         "./signing/scheme": "./signing/scheme.ts",
         "./signing/signature-scheme": "./signing/signature-scheme.ts",
         "./signing/twilio": "./signing/twilio.ts",

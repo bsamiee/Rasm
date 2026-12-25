@@ -1,17 +1,21 @@
+import { hash } from 'node:crypto';
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { EgressPolicy } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';
+import { GitHub } from '@rasm/webhooks/providers/github';
 import { Paddle } from '@rasm/webhooks/providers/paddle';
+import { Pulumi } from '@rasm/webhooks/providers/pulumi';
 import { Shopify } from '@rasm/webhooks/providers/shopify';
 import { Stripe } from '@rasm/webhooks/providers/stripe';
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
+import { Twilio } from '@rasm/webhooks/providers/twilio';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
-import { Array, Effect, Function, Layer, Metric, Record, Redacted, Ref, Schema } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Array, Effect, Function, Layer, Metric, Option, Record, Redacted, Ref, Schema, Struct } from 'effect';
+import { FetchHttpClient, Headers, HttpClient, HttpClientRequest, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { outcome } from '#/outcome';
 import { serve } from '#/serve';
@@ -66,7 +70,6 @@ it.effect.each([
 
 it.effect.each([
     { label: 'the id its signature covers, over that of the payload', endpoint: Endpoint.make({ scheme: Scheme.standard, payload: Schema.JsonObject, deliveryId: Function.constant('payload-id') }), header: 'webhook-id', ids: ['msg_key', 'msg_key', 'Mismatch'] },
-    { label: 'the id its provider names', endpoint: Endpoint.make({ ...Shopify, payload: Schema.JsonObject }), header: 'x-shopify-webhook-id', ids: ['msg_key', 'msg_key', 'replayed'] },
     { label: 'the digest of its body', endpoint: Endpoint.make({ scheme: Tailscale.scheme, payload: Schema.Json }), header: 'tailscale-id', ids: [bodySha256, bodySha256, bodySha256] },
 ])(
     'keys a delivery and its retry by $label',
@@ -76,6 +79,47 @@ it.effect.each([
         const retried = yield* Effect.andThen(TestClock.adjust('1 minute'), sign(post(), { nonce: 'msg_key' }));
         const keys = yield* Effect.forEach([signed, retried, HttpClientRequest.setHeader(signed, header, 'replayed')], (request) => receiver.verify(HttpServerRequest.fromClientRequest(request)).pipe(Effect.matchEffect({ onSuccess: ({ id }) => Effect.succeed(id), onFailure: (error) => outcome(Effect.fail(error)) })));
         assert.deepStrictEqual(keys, ids);
+    }, Effect.provide(services)),
+);
+
+it.effect.each([
+    { provider: 'GitHub', header: 'x-github-delivery', endpoint: Endpoint.make({ ...GitHub, deliveryId: Function.constant('') }) },
+    { provider: 'Pulumi', header: 'pulumi-webhook-id', endpoint: Pulumi },
+    { provider: 'Shopify', header: 'x-shopify-webhook-id', endpoint: Shopify },
+])(
+    'keys a $provider delivery sent again under another $header by the same id, and hands on the one sent',
+    Effect.fnUntraced(function* ({ header, endpoint }) {
+        const [{ sign }, receiver] = yield* Effect.all([endpoint.scheme.loadSigner([first]), endpoint.receiver({ secrets: [first] })]);
+        const signed = yield* sign(post(), { nonce: 'sent' });
+        const read = yield* Effect.forEach(['sent', 'replayed', ''], (id) => receiver.verify(HttpServerRequest.fromClientRequest(HttpClientRequest.setHeader(signed, header, id))));
+        assert.deepStrictEqual<unknown>(
+            read.map(({ id, providerId }) => [id, Option.getOrUndefined(providerId)]),
+            [
+                [bodySha256, 'sent'],
+                [bodySha256, 'replayed'],
+                [bodySha256, undefined],
+            ],
+        );
+    }, Effect.provide(services)),
+);
+
+it.effect(
+    'keys a Twilio delivery by the address and fields its signature covers, in whatever order and under whatever token they are sent again',
+    Effect.fnUntraced(function* () {
+        const [{ sign }, receiver] = yield* Effect.all([Twilio.scheme.loadSigner([first]), Twilio.receiver({ secrets: [first] })]);
+        const read = Effect.fnUntraced(function* (signature: Headers.Headers, path: string, form: string, token: string) {
+            const request = post(new URL(path, 'https://hooks.test'), form, Twilio.contentType).pipe(HttpClientRequest.setHeaders(signature), HttpClientRequest.setHeader('i-twilio-idempotency-token', token));
+            const { id, providerId } = yield* receiver.verify(HttpServerRequest.fromClientRequest(request));
+            return { id, token: Option.getOrUndefined(providerId) };
+        });
+        const signed = Effect.fnUntraced(function* (path: string, form: string) {
+            const { headers } = yield* sign(post(new URL(path, 'https://hooks.test'), form, Twilio.contentType), { nonce: '' });
+            return Headers.fromInput(Struct.pick(headers, ['x-twilio-signature']));
+        });
+        const [gathered, other] = yield* Effect.all([signed('/gather', 'CallSid=CA1&Digits=1'), signed('/menu', 'CallSid=CA1&Digits=1')]);
+        const [sent, replayed, elsewhere] = yield* Effect.all([read(gathered, '/gather', 'CallSid=CA1&Digits=1', 't1'), read(gathered, '/gather', 'Digits=1&CallSid=CA1&Digits=1', 't2'), read(other, '/menu', 'CallSid=CA1&Digits=1', 't3')]);
+        assert.deepStrictEqual([sent.token, replayed.token, elsewhere.token], ['t1', 't2', 't3']);
+        assert.deepStrictEqual([sent.id, replayed.id === sent.id, elsewhere.id === sent.id], [hash('sha256', 'https://hooks.test/gatherCallSidCA1Digits1'), true, false]);
     }, Effect.provide(services)),
 );
 
