@@ -498,10 +498,10 @@ public sealed class AppKitPaneHost : IPaneHost {
             .Filter(held => held.WindowNumber == theEvent.WindowNumber);
         if (window.Bind(static held => Optional(held.FirstResponder)).Exists(OwnsPlacedResponder)) return false;
         Option<Key> keyboard = _chorded.Find(theEvent.KeyCode).Bind(held => _changes.Ledger.Find(held.Ticket)).Map(static held => held.Ticket.Pane)
-            || window.Bind(windowed => _changes.Ledger.KeyboardOwner.Filter(key => _panes.Find(key)
-                .Exists(pane => pane.Seat.Visible && windowed.Equals(pane.View.Window)))
-                || toSeq(_panes.AsIterable().Where(pane => pane.Value.View.CanDisplay && windowed.Equals(pane.Value.View.Window))
-                    .OrderByDescending(static pane => pane.Value.Seat.StackOrder)).Head.Map(static pane => pane.Key));
+            || window.Bind(windowed => _changes.Ledger.KeyboardOwner.Filter(key => _panes.Find(key).Exists(pane => windowed.Equals(pane.View.Window)))
+                || toSeq(_panes.AsIterable().Where(pane => windowed.Equals(pane.Value.View.Window))
+                    .OrderByDescending(static pane => pane.Value.View.CanDisplay)
+                    .ThenByDescending(static pane => pane.Value.Seat.StackOrder)).Head.Map(static pane => pane.Key));
         Option<(PaneTicket Ticket, KeyName Key)> taken =
             from pane in keyboard
             from found in _panes.Find(pane)
