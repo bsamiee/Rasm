@@ -29,7 +29,7 @@ const Event = UiSchema.TaggedEnum({
     Selected: { selection: TokenText.Span },
     Matched: { match: Schema.Option(Located) },
     Stepped: { by: Schema.Literals([-1, 1]) },
-    Chosen: { keepQuery: Schema.Boolean },
+    Chosen: { match: TextTrigger.Match, keepQuery: Schema.Boolean },
     Submitted: {},
     Received: { items: Schema.Array(ClipboardItems.Item), files: Schema.Array(Schema.instanceOf(File)), selection: TokenText.Span },
 });
@@ -225,13 +225,13 @@ const reports = (node: HTMLElement, initialArgs: typeof Args.Type, changes?: Str
                 return { ...Option.getOrElse(placeMatch(opened), () => ({ state: opened })), consume: true };
             });
         const dismiss = () => Option.map(match, ({ start }) => ({ ...withMatch({ ...state, dismissedSigns: [...dismissedSigns, start] }, Option.none()), consume: true }));
-        const choose = emitEvent(Event.Chosen({ keepQuery: false }));
+        const choose = (keepQuery: boolean) => () => Option.map(match, (chosen) => ({ state, emit: [Event.Chosen({ match: chosen, keepQuery })], consume: true }));
         const suggestionBindings = [
             ['ArrowUp', emitEvent(Event.Stepped({ by: -1 }))],
             ['ArrowDown', emitEvent(Event.Stepped({ by: 1 }))],
-            ['Enter', choose],
-            ['Tab', choose],
-            ['Shift+Enter', emitEvent(Event.Chosen({ keepQuery: true }))],
+            ['Enter', choose(false)],
+            ['Tab', choose(false)],
+            ['Shift+Enter', choose(true)],
             ['Escape', dismiss],
         ] as const;
         const submit = () => Option.some({ state, emit: event.repeat ? [] : [Event.Submitted()], consume: true });

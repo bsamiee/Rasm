@@ -212,7 +212,10 @@ const Input = decorate(
                         const nextId = options[(activeIndex + by + options.length) % options.length]?.id ?? null;
                         return $.evolve({ activeId: nextId }).run(...Array.fromNullishOr(nextId).map((id) => HtmlCommand.scrollIntoView(OptionRef.at(id), () => Component.noop, { block: 'nearest' })));
                     },
-                    Chosen: ({ keepQuery }) => $.emit(...selectMention($.props, match, options[activeIndex]?.id, keepQuery)),
+                    Chosen: ({ match: chosenMatch, keepQuery }) => {
+                        const chosenOptions = filterOptions(Option.some(chosenMatch), mentions);
+                        return $.emit(...selectMention($.props, Option.some(chosenMatch), chosenOptions[getActiveIndex(chosenOptions, activeId)]?.id, keepQuery));
+                    },
                     Submitted: () => (canSubmit(draft) ? $.emit(Events.Submitted({ draft })) : $.model),
                     Received: ({ files }) => $.run(readFiles(files, $.props.accept)),
                 });
