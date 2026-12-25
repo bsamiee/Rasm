@@ -3,6 +3,7 @@ internal import Color
 public import Encoding
 internal import Foundation
 internal import MemberwiseInit
+public import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,6 +24,7 @@ internal import MemberwiseInit
         case extensions = "$extensions"
     }
 
+    public static let contentType = UTType(filenameExtension: "tokens") ?? .json
     public static let maximumGroups = 1 << 16
     public static var identifier: String { Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName }
 

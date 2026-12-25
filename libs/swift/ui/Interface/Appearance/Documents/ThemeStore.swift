@@ -56,6 +56,12 @@ public actor ThemeStore {
             contents = Dictionary(uniqueKeysWithValues: reads.map { file, data in (file, data[case: \.success]) })
         }
 
+        public func copy(of document: ThemeDocument) -> ThemeDocument {
+            let names = Set(entries.values.map(\.document.name))
+            let name = (2...).lazy.map { index in "\(document.name) \(index)" }.first { name in !names.contains(name) }
+            return document.duplicate(name: name ?? document.name)
+        }
+
         public var themes: [UUID: ThemeDocument.Resolved] { resolutions.compactMapValues { resolution in resolution[case: \.success] } }
     }
 
@@ -125,13 +131,16 @@ public actor ThemeStore {
         let file = unusedFile
         return try writing(file) { () throws(InterfaceError) in
             let catalog = try read()
-            let names = Set(catalog.entries.values.map(\.document.name))
-            let name = (2...).lazy.map { index in "\(document.name) \(index)" }.first { name in !names.contains(name) } ?? document.name
-            return try write(catalog.resolutions[document.id] == nil ? document : document.duplicate(name: name), to: file, in: catalog)
+            return try write(catalog.resolutions[document.id] == nil ? document : catalog.copy(of: document), to: file, in: catalog)
         }
     }
 
-    @discardableResult public func add(contentsOf file: URL) throws(InterfaceError) -> Entry { try add([file].withSecurityScope { () throws(InterfaceError) in try ThemeDocument(contentsOf: file) }) }
+    @discardableResult public func add(contentsOf files: [URL]) throws(InterfaceError) -> [Entry] {
+        try files.mapCollectingErrors { file throws(InterfaceError) in
+            let document = try [file].withSecurityScope { () throws(InterfaceError) in try ThemeDocument(contentsOf: file) }
+            return try add(document)
+        }
+    }
 
     public func trash(_ file: URL) throws(InterfaceError) {
         try writing(file, options: .forDeleting) { () throws(InterfaceError) -> Void in

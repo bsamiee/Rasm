@@ -340,6 +340,10 @@ extension ThemeDocument.Resolved {
 extension ThemeDocument.Resolved: Transferable {
     public static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(exportedContentType: .json) { resolved in try resolved.document.encoded() }.suggestedFileName { resolved in resolved.document.name }
+        DataRepresentation(exportedContentType: DesignTokens.contentType) { resolved in
+            try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(resolved.designTokens())
+        }.suggestedFileName { resolved in resolved.document.name }
+        DataRepresentation(exportedContentType: .css) { resolved in Data(resolved.css().utf8) }.suggestedFileName { resolved in resolved.document.name }
     }
 }
 
