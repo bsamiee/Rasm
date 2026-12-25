@@ -666,9 +666,6 @@ catalogs:
     detect-indent:
       specifier: 8.0.0
       version: 8.0.0
-    detect-newline:
-      specifier: 4.0.1
-      version: 4.0.1
     dfx:
       specifier: 1.1.2
       version: 1.1.2
@@ -1997,9 +1994,6 @@ importers:
       detect-indent:
         specifier: 'catalog:'
         version: 8.0.0
-      detect-newline:
-        specifier: 'catalog:'
-        version: 4.0.1
       jsonc-parser:
         specifier: 'catalog:'
         version: 4.0.0-next.2
@@ -13328,10 +13322,6 @@ packages:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
 
-  detect-newline@4.0.1:
-    resolution: {integrity: sha512-qE3Veg1YXzGHQhlA6jzebZN2qVf6NX+A7m7qlhCGG30dJixrAQhYOsJjsnBjJkCSmuOPpCk30145fr8FV0bzog==}
-    engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
-
   detect-port@2.1.0:
     resolution: {integrity: sha512-epZuWb/6Q62L+nDHJc/hQAqf8pylsqgk3BpZXVBx1CDnr3nkrVNn73Uu1rXcFzkNcc+hkP3whuOg7JZYaQB65Q==}
     engines: {node: '>= 16.0.0'}
@@ -22115,8 +22105,6 @@ snapshots:
   detect-libc@2.0.2: {}
 
   detect-libc@2.1.2: {}
-
-  detect-newline@4.0.1: {}
 
   detect-port@2.1.0:
     dependencies:

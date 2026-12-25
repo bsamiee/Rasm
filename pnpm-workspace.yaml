@@ -302,7 +302,6 @@ catalog:
     acorn-walk: 8.3.5 # ESTree syntax tree walker
     css-tree: 3.2.1
     detect-indent: 8.0.0 # Indentation a text states, for edits inserting in its style
-    detect-newline: 4.0.1 # Line ending a text states, for edits inserting in its style
     jsonc-parser: 4.0.0-next.2 # JSON edits keeping layout
     oxc-parser: 0.164.0
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
