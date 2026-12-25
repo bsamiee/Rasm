@@ -141,7 +141,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     public var activeMember: WindowID? { activeColumn?.activeMember }
 
     public var backgroundTabs: [WindowID: WindowID] {
-        let pairs = columns.filter { column in column.style == .tabbed }.flatMap { column in
+        let pairs = columns.filter { column in column.style == .tabbed }.flatMap { (column: StripColumn<WindowID>) -> [(WindowID, WindowID)] in
             column.activeMember.map { active in column.members.filter { member in member != active }.map { member in (member, active) } } ?? []
         }
         return Dictionary(pairs, uniquingKeysWith: { first, _ in first })

@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import Encoding
+public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

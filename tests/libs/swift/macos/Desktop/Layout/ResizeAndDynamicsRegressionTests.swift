@@ -61,7 +61,8 @@ struct ResizeAndDynamicsRegressionTests {
     @Test(arguments: [(0.35, 1.0, -400.0), (0.8, 0.35, 900.0), (1.0, 25.0, 4000.0)]) func springsStaySettledAfterTheirSettlingDuration(response: Double, dampingRatio: Double, distance: Double) {
         let dynamics = StripDynamicsPolicy(response: response, dampingRatio: dampingRatio)
         let duration = dynamics.spring.settlingDuration(fromValue: distance, toValue: 0, initialVelocity: 0, epsilon: dynamics.settlingThreshold)
-        let farthest = (0...100).map { step in abs(dynamics.spring.motionSample(from: distance, to: 0, velocity: 0, at: duration * (1 + Double(step) / 100)).position) }.max() ?? .infinity
+        let farthest =
+            (0...100).map { (step: Int) -> Double in abs(dynamics.spring.motionSample(from: distance, to: 0, velocity: 0, at: duration * (1 + Double(step) / 100)).position) }.max() ?? .infinity
         #expect(duration.isFinite)
         #expect(farthest <= dynamics.settlingThreshold)
     }

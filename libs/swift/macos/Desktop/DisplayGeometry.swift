@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -39,16 +39,16 @@ struct ZoneAndTilingTests {
         expectNoDifference(widths, [1: 300, 2: 300, 3: 300])
     }
 
-    @Test func swappingTowardANeighborTradesPlacesAndLeavesTheRatio() {
+    @Test func swappingTradesPlacesWithTheActiveWindowOfTheSplitItEntersAndLeavesTheRatio() {
         let workspace = TilingWorkspace<Int>().inserting(1).inserting(2, beside: 1, axis: .horizontal, ratio: 0.25).inserting(3, beside: 2, axis: .vertical)
         let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
         let swapped = workspace.swapping(1, toward: .right)
         let (before, after) = (workspace.root?.frames(in: bounds), swapped.root?.frames(in: bounds))
         let neighbor = workspace.root?.neighbor(of: 1, toward: .right)
-        expectNoDifference(neighbor, 2)
-        expectNoDifference(after?[1], before?[2])
-        expectNoDifference(after?[2], before?[1])
-        expectNoDifference(after?[3], before?[3])
+        expectNoDifference(neighbor, 3)
+        expectNoDifference(after?[1], before?[3])
+        expectNoDifference(after?[3], before?[1])
+        expectNoDifference(after?[2], before?[2])
         expectNoDifference(workspace.flattening(style: .tabbed).root?.windowIDs, [1, 2, 3])
     }
 

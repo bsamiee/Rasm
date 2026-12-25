@@ -61,7 +61,7 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable {
     }
 
     @TaggedCodable public enum Position: Hashable, Sendable {
-        case anchor(anchor: Anchor)
+        case anchor(anchor: CustomPlacement.Anchor)
         case coordinates(point: CGPoint)
     }
 

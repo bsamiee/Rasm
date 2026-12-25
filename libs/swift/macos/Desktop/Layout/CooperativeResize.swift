@@ -7,7 +7,7 @@ extension Dictionary where Value == CGRect {
         _ anchor: Key, to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat = 6, minimumSize: (Key) -> CGSize = { _ in CGSize(width: 100, height: 100) },
         maximumSize: (Key) -> CGSize? = { _ in nil }, moving edges: Set<DisplayDirection>? = nil
     ) -> Self {
-        let resized = { (direction: DisplayDirection) -> Self in
+        func resized(_ direction: DisplayDirection) -> Self {
             let length = direction.axis.lanes.length
             let pinsEnd = edges.map { edges in edges.contains(direction.opposite) && !edges.contains(direction) }
             return self[anchor].flatMap { original -> Self? in

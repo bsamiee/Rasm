@@ -36,8 +36,7 @@ extension StashedWindow: Codable where WindowID: Codable {}
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension IdentifiedArray {
-    @discardableResult public mutating func stash<WindowID>(_ window: StashedWindow<WindowID>, in bounds: CGRect, policy: StashPolicy = StashPolicy()) -> Self
-    where Element == StashedWindow<WindowID>, ID == WindowID {
+    @discardableResult public mutating func stash(_ window: StashedWindow<ID>, in bounds: CGRect, policy: StashPolicy = StashPolicy()) -> Self where Element == StashedWindow<ID>, ID: Sendable {
         let incoming = window.restoredFrame.clamped(to: bounds)
         let evicted = filter { other in
             other.id != window.id && other.displayID == window.displayID && other.edge == window.edge

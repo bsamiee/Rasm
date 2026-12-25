@@ -78,8 +78,9 @@ struct DisplayTests {
     }
 
     @Test func displaysWithoutAReadUUIDTakeOneFromTheirID() {
-        let display = Display(configuration: .init(id: 7, bounds: CGRect(x: 0, y: -1080, width: 1920, height: 1080), scale: 2), usableBounds: CGRect(x: 0, y: -1048, width: 1920, height: 1048))
-        expectNoDifference(display.paddedBounds(using: .standard, stageManager: (.left, 120)), CGRect(x: 120, y: -1048, width: 1800, height: 1048))
+        let display = Display(
+            configuration: .init(id: 7, bounds: CGRect(x: 0, y: -1080, width: 1920, height: 1080), scale: 2), usableBounds: CGRect(x: 0, y: -1048, width: 1920, height: 1048), stageManagerEdge: .left)
+        expectNoDifference(display.paddedBounds(using: PaddingPolicy(stageManagerStrip: 120)), CGRect(x: 120, y: -1048, width: 1800, height: 1048))
         expectNoDifference(display.pixelSize, CGSize(width: 3840, height: 2160))
         expectNoDifference(Display(unobstructed: .init(id: 7, bounds: .zero)).uuid, display.uuid)
         #expect(Display(unobstructed: .init(id: 8, bounds: .zero)).uuid != display.uuid)

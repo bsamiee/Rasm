@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import IdentifiedCollections
+internal import Tagged
 internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
