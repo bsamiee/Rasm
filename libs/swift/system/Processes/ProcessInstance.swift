@@ -121,7 +121,8 @@ extension ProcessInstance {
     // --- [SPAWNING]
 
     @discardableResult public static func spawn(
-        executable: FilePath, arguments: [String] = [], environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false, discardStandardIO: Bool = true
+        executable: FilePath, arguments: [String] = [], environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false, discardStandardIO: Bool = true,
+        input: FileDescriptor? = nil
     ) throws(Errno) -> Self {
         var attributes: posix_spawnattr_t?
         try checkPOSIX(unsafe posix_spawnattr_init(&attributes))
@@ -138,6 +139,10 @@ extension ProcessInstance {
         _ = try [(STDIN_FILENO, O_RDONLY), (STDOUT_FILENO, O_WRONLY), (STDERR_FILENO, O_WRONLY)].map { descriptor, access throws(Errno) in
             try checkPOSIX(
                 discardStandardIO ? unsafe posix_spawn_file_actions_addopen(&actions, descriptor, _PATH_DEVNULL, access, 0) : unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor))
+        }
+        switch input {
+        case let input?: try checkPOSIX(unsafe posix_spawn_file_actions_adddup2(&actions, input.rawValue, STDIN_FILENO))
+        case nil: ()
         }
         switch workingDirectory {
         case let directory?: try checkPOSIX(unsafe directory.withPlatformString { path in unsafe posix_spawn_file_actions_addchdir(&actions, path) })
