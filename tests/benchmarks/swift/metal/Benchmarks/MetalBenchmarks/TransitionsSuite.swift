@@ -45,7 +45,7 @@ internal enum TransitionsSuite {
         [CGFloat(16), 40].forEach { radius in
             registerMetalWorkload("RenderedImageTransition.bokehDissolve", tags: ["radius": "\(Int(radius))", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                let transition = RenderedImageTransition.bokehDissolve(radius: radius)
+                let transition = RenderedImageTransition.BokehDissolve(radius: radius)
                 return WorkloadDescriptor(label: "Transition.bokehDissolve", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                     try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
                 }
@@ -57,7 +57,7 @@ internal enum TransitionsSuite {
             let forward = try motionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
             let backward = try motionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
             let confidence = try scalarR16Texture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-            let transition = RenderedImageTransition.flowMorph(forward: forward, backward: backward, confidence: confidence)
+            let transition = RenderedImageTransition.FlowMorph(forward: forward, backward: backward, confidence: confidence)
             return WorkloadDescriptor(label: "Transition.flowMorph", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [forward, backward, confidence]) {
                 frame, graph throws(RenderingError) in try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
             }
@@ -67,7 +67,7 @@ internal enum TransitionsSuite {
             let surfaces = try sharedSurfaces(resolution)
             let depthA = try depthFloatTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
             let depthB = try depthFloatTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
-            let transition = RenderedImageTransition.depthPush(from: depthA, to: depthB, steps: 8)
+            let transition = RenderedImageTransition.DepthPush(from: depthA, to: depthB, steps: 8)
             return WorkloadDescriptor(label: "Transition.depthPush", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [depthA, depthB]) {
                 frame, graph throws(RenderingError) in try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
             }
@@ -76,8 +76,7 @@ internal enum TransitionsSuite {
         [32, 192].forEach { count in
             registerMetalWorkload("RenderedImageTransition.shardBreak", tags: ["shards": "\(count)", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                let prepared = try await ShardTransition(count: count, seed: 7).prepare(on: surfaces.device)
-                let transition = RenderedImageTransition.shardBreak(prepared)
+                let transition = try await ShardTransition(count: count, seed: 7).prepare(on: surfaces.device)
                 return WorkloadDescriptor(label: "Transition.shardBreak", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                     try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
                 }

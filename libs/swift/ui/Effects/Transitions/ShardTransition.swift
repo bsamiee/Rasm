@@ -10,20 +10,19 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ShardTransition: Equatable, Sendable {
-    public struct Prepared: Sendable {
+    public struct Prepared: RenderedTransition {
         fileprivate static let workingFormat = MTLPixelFormat.rgba16Float
         fileprivate let settings: ShardTransition
         fileprivate let vertices: any MTLBuffer
         fileprivate let vertexCount: Int
 
-        internal func encode(
-            from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, frame: PairFrame, context: EffectContext, graph: inout PassGraph
-        ) throws(RenderingError) {
+        public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
+            let (output, frame) = (pair.output, pair.frame)
             let fadeStart = transitionProgress(settings.fade.lowerBound)
             let fade = SIMD2(fadeStart, max(fadeStart, transitionProgress(settings.fade.upperBound)))
             let angle = Float(settings.spin.radians)
             let record = ShardBreak(
-                edge: context.resolveLinearSRGB(settings.edge), extent: SIMD2(Float(output.width), Float(output.height)), fade: fade, spin: angle.isFinite ? angle : 0,
+                edge: pair.context.resolveLinearSRGB(settings.edge), extent: SIMD2(Float(output.width), Float(output.height)), fade: fade, spin: angle.isFinite ? angle : 0,
                 gravity: Self.magnitude(Float(settings.gravity)), spread: Self.magnitude(Float(settings.spread)), tilt: Self.magnitude(settings.tilt),
                 rimWidth: Self.magnitude(Float(settings.rimWidth)), glint: Self.magnitude(settings.glint), reveal: transitionProgress(settings.reveal),
                 ambient: transitionProgress(Double(settings.ambient)), frame: frame)
@@ -35,14 +34,14 @@ public struct ShardTransition: Equatable, Sendable {
             target.colorAttachments[1].loadAction = .clear
             target.colorAttachments[1].storeAction = .dontCare
             let moving = frame.progress > 0 && frame.progress < 1
-            let endpoint: (any MTLTexture)? = moving ? nil : frame.progress <= 0 ? source : destination
+            let endpoint: (any MTLTexture)? = moving ? nil : frame.progress <= 0 ? pair.source : pair.destination
             let broken = Pass.Argument.value(record)
             let constants: FunctionConstants = [0: .bool(!output.device.supports32BitFloatFiltering)]
             let shards = Pass.RenderCommand.draw(
                 .functions(
                     vertex: "transition_shard_vertex", fragment: "transition_shard_fragment", library: .bundle(EffectLibrary.bundle), constants: constants,
                     blendModes: [.disabled, .premultipliedAlpha], writeMasks: [[], .all]), .primitives(.triangle, vertexCount: vertexCount + 3), vertexBindings: [.buffer(1): .buffer(vertices)],
-                fragmentBindings: Pass.bindings([source, destination]), sharedBindings: [.buffer(0): broken])
+                fragmentBindings: Pass.bindings([pair.source, pair.destination]), sharedBindings: [.buffer(0): broken])
             let resolve = Pass.RenderCommand.draw(
                 .functions(vertex: "transition_shard_resolve_vertex", fragment: "transition_shard_resolve", library: .bundle(EffectLibrary.bundle), constants: constants, writeMasks: [.all, []]),
                 .primitives(.triangle, vertexCount: 3), fragmentBindings: Pass.bindings([endpoint], buffers: [broken]))

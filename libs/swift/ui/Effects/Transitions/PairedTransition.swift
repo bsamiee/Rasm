@@ -114,6 +114,12 @@ extension PairedTransition {
     public var authoredColors: Set<Color> { [] }
     public var readsPicture: Bool { false }
 
+    public func with(_ edit: (inout Self) -> Void) -> Self {
+        var copy = self
+        edit(&copy)
+        return copy
+    }
+
     public func frame(at progress: CGFloat, to destination: Image? = nil) -> TransitionFrame<Self> { TransitionFrame(transition: self, progress: progress, destination: destination) }
 
     // --- [DRAWING]
