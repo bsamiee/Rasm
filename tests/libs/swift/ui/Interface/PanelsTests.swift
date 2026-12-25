@@ -19,6 +19,9 @@ struct PanelsTests {
         let edge = PanelPlacement.screen(.leading, inset: CGSize(width: 8, height: 0))
         expectNoDifference(try frame(edge, in: .leftToRight), CGRect(x: -1592, y: 440, width: 300, height: 200))
         expectNoDifference(try frame(edge, in: .rightToLeft), CGRect(x: -308, y: 440, width: 300, height: 200))
+        let control = PanelPlacement.anchored(rect: CGRect(x: -900, y: 600, width: 100, height: 20), alignment: .leading, margin: 6)
+        expectNoDifference(try frame(control, in: .leftToRight), CGRect(x: -900, y: 394, width: 300, height: 200))
+        expectNoDifference(try frame(control, in: .rightToLeft), CGRect(x: -1100, y: 394, width: 300, height: 200))
         expectNoDifference(try frame(.cursor(at: CGPoint(x: -20, y: 120)), in: .rightToLeft), CGRect(x: -300, y: 80, width: 300, height: 200))
     }
 

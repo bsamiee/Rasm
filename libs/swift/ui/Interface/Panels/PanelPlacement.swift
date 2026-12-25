@@ -102,7 +102,7 @@ public enum PanelPlacement: Equatable, Sendable {
 
     case screen(UnitPoint = .center, inset: CGSize = .zero, displayID: CGDirectDisplayID? = nil)
     case cursor(at: CGPoint? = nil, offset: CGSize = .zero)
-    case anchored(rect: CGRect, edge: Edge = .bottom, margin: CGFloat = Self.defaultAnchorMargin, flipIfOverflow: Bool = true)
+    case anchored(rect: CGRect, edge: Edge = .bottom, alignment: UnitPoint = .center, margin: CGFloat = Self.defaultAnchorMargin, flipIfOverflow: Bool = true)
     case notch(geometry: NotchGeometry, bleed: CGFloat = 0)
     case frame(CGRect)
 
@@ -129,12 +129,14 @@ extension Edge {
         }
     }
 
-    fileprivate func candidateFrame(anchorRect: CGRect, size: CGSize, margin: CGFloat) -> CGRect {
-        switch self {
-        case .bottom: CGRect(x: anchorRect.midX - size.width * 0.5, y: anchorRect.minY - margin - size.height, width: size.width, height: size.height)
-        case .top: CGRect(x: anchorRect.midX - size.width * 0.5, y: anchorRect.maxY + margin, width: size.width, height: size.height)
-        case .leading: CGRect(x: anchorRect.minX - margin - size.width, y: anchorRect.midY - size.height * 0.5, width: size.width, height: size.height)
-        case .trailing: CGRect(x: anchorRect.maxX + margin, y: anchorRect.midY - size.height * 0.5, width: size.width, height: size.height)
+    fileprivate func candidateFrame(anchorRect: CGRect, size: CGSize, alignment: UnitPoint, margin: CGFloat) -> CGRect {
+        let x = anchorRect.minX + (anchorRect.width - size.width) * alignment.x
+        let y = anchorRect.minY + (anchorRect.height - size.height) * (1 - alignment.y)
+        return switch self {
+        case .bottom: CGRect(x: x, y: anchorRect.minY - margin - size.height, width: size.width, height: size.height)
+        case .top: CGRect(x: x, y: anchorRect.maxY + margin, width: size.width, height: size.height)
+        case .leading: CGRect(x: anchorRect.minX - margin - size.width, y: y, width: size.width, height: size.height)
+        case .trailing: CGRect(x: anchorRect.maxX + margin, y: y, width: size.width, height: size.height)
         }
     }
 
@@ -174,13 +176,20 @@ extension Edge {
         let pointer = point.flatMap { point in statusScreen(at: point).map { (screen: $0, point: point) } }
         let savedScreen = anchor.flatMap { saved in screens.first { $0.cgDirectDisplayID == saved.displayID } }
         let pinnedScreen = pointer?.screen ?? savedScreen
-        let current = visibleStatusButton(control, in: screens).flatMap { button -> (NSScreen, PanelPlacement.StatusAnchor)? in
+        let button = visibleStatusButton(control, in: screens)
+        let current = button.flatMap { button -> (NSScreen, PanelPlacement.StatusAnchor)? in
             let sameDisplay = pinnedScreen.map { $0.cgDirectDisplayID == button.screen.cgDirectDisplayID } ?? true
             let matchesClick = pointer.map { button.bounds.insetBy(dx: -1, dy: -1).contains($0.point) } ?? true
             return sameDisplay && matchesClick
                 ? button.screen.cgDirectDisplayID.map { (button.screen, PanelPlacement.StatusAnchor(displayID: $0, centerX: button.bounds.midX, bottomY: button.bounds.minY)) } : nil
         }
-        let clicked = pointer.flatMap { click in click.screen.cgDirectDisplayID.map { PanelPlacement.StatusAnchor(displayID: $0, centerX: click.point.x, bottomY: click.screen.visibleFrame.maxY) } }
+        let clicked = pointer.flatMap { click in
+            click.screen.cgDirectDisplayID.map { id -> PanelPlacement.StatusAnchor in
+                let mirrored = button.map { (center: click.screen.frame.maxX - ($0.screen.frame.maxX - $0.bounds.midX), reach: $0.bounds.width * 0.5) }
+                let center = mirrored.flatMap { abs($0.center - click.point.x) <= $0.reach ? $0.center : nil }
+                return PanelPlacement.StatusAnchor(displayID: id, centerX: center ?? click.point.x, bottomY: click.screen.visibleFrame.maxY)
+            }
+        }
         anchor = current?.1 ?? clicked ?? (savedScreen == nil ? nil : anchor)
         let screen = pinnedScreen ?? current?.0 ?? NSScreen.main ?? screens.first
         return screen.map { display in
@@ -236,7 +245,8 @@ extension Edge {
 
         case .screen(let unit, let inset, _):
             let x = direction == .rightToLeft ? 1 - unit.x : unit.x
-            point = CGPoint(x: bounds.minX + x * bounds.width + inset.width * (1 - 2 * x), y: bounds.maxY - unit.y * bounds.height - inset.height * (1 - 2 * unit.y))
+            let top = min(bounds.maxY, screen.flatMap { unit.y == 0 ? statusBand(of: $0).minY + PanelPlacement.defaultAnchorMargin : nil } ?? bounds.maxY)
+            point = CGPoint(x: bounds.minX + x * bounds.width + inset.width * (1 - 2 * x), y: top - unit.y * bounds.height - inset.height * (1 - 2 * unit.y))
             alignment = CGPoint(x: x, y: 1 - unit.y)
             fittingBounds = limit.map { insetBounds($0, from: point, alignedAt: alignment) }
 
@@ -246,7 +256,8 @@ extension Edge {
             alignment = CGPoint(x: 0.5, y: 1)
             fittingBounds = limit
 
-        case .anchored(let anchorRect, let edge, let margin, let flipIfOverflow):
+        case .anchored(let anchorRect, let edge, let stated, let margin, let flipIfOverflow):
+            let alignment = UnitPoint(x: direction == .rightToLeft ? 1 - stated.x : stated.x, y: stated.y)
             let edge = edge.physical(in: direction)
             let available = limit.map { bounds in
                 let preferred = edge.space(beyond: anchorRect, margin: margin, within: bounds)
@@ -255,16 +266,18 @@ extension Edge {
                 return size.isPositiveFinite ? size : bounds.size
             }
             return Fitting(availableSize: available) { size in
-                resolveAnchored(anchorRect: anchorRect, size: size, edge: edge, margin: margin, flipIfOverflow: flipIfOverflow, visibleBounds: bounds, constrained: constrained).pixelAligned(
-                    scale: scale)
+                resolveAnchored(anchorRect: anchorRect, size: size, edge: edge, alignment: alignment, margin: margin, flipIfOverflow: flipIfOverflow, visibleBounds: bounds, constrained: constrained)
+                    .pixelAligned(scale: scale)
             }
         }
         return fitting(in: fittingBounds, scale: scale) { alignedFrame(size: $0, anchorPoint: point, alignment: alignment) }
     }
 
-    static func resolveAnchored(anchorRect: CGRect, size: CGSize, edge: Edge, margin: CGFloat, flipIfOverflow: Bool, visibleBounds: CGRect, constrained: Bool = true) -> CGRect {
-        let primary = edge.candidateFrame(anchorRect: anchorRect, size: size, margin: margin)
-        let alternate = edge.opposite.candidateFrame(anchorRect: anchorRect, size: size, margin: margin)
+    static func resolveAnchored(
+        anchorRect: CGRect, size: CGSize, edge: Edge, alignment: UnitPoint = .center, margin: CGFloat, flipIfOverflow: Bool, visibleBounds: CGRect, constrained: Bool = true
+    ) -> CGRect {
+        let primary = edge.candidateFrame(anchorRect: anchorRect, size: size, alignment: alignment, margin: margin)
+        let alternate = edge.opposite.candidateFrame(anchorRect: anchorRect, size: size, alignment: alignment, margin: margin)
         let frame = flipIfOverflow && edge.opposite.overflow(of: alternate, beyond: visibleBounds) < edge.overflow(of: primary, beyond: visibleBounds) ? alternate : primary
         return constrained ? frame.clamped(to: visibleBounds) : frame
     }
@@ -302,7 +315,7 @@ extension Edge {
     private static func screen(for placement: PanelPlacement, referenceScreen: NSScreen?) -> NSScreen? {
         let screens = NSScreen.screens
         return switch placement {
-        case .frame(let rect), .anchored(let rect, _, _, _): targetScreen(for: rect, in: screens, fallback: referenceScreen)
+        case .frame(let rect), .anchored(let rect, _, _, _, _): targetScreen(for: rect, in: screens, fallback: referenceScreen)
         case .cursor(let point, _): point.flatMap { pointer in screens.first { $0.frame.contains(pointer) } } ?? matchedScreen(uuid: nil, displayID: nil, in: screens, fallback: referenceScreen)
         case .screen(_, _, let id): matchedScreen(uuid: nil, displayID: id, in: screens, fallback: referenceScreen)
         case .notch: nil
