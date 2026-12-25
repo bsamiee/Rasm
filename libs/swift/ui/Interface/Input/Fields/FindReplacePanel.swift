@@ -3,6 +3,7 @@ internal import CasePathsCore
 internal import Color
 internal import Encoding
 public import Foundation
+internal import Search
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,9 +43,10 @@ public struct FindQuery: Hashable, Sendable {
         let options: Set<FindOption>
         let text: String
         let ranges: [NSRange]?
+        let limit: Duration
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.options == rhs.options && lhs.ranges == rhs.ranges && lhs.pattern.utf8.elementsEqual(rhs.pattern.utf8) && lhs.text.utf8.elementsEqual(rhs.text.utf8)
+            lhs.options == rhs.options && lhs.limit == rhs.limit && lhs.ranges == rhs.ranges && lhs.pattern.utf8.elementsEqual(rhs.pattern.utf8) && lhs.text.utf8.elementsEqual(rhs.text.utf8)
         }
     }
 
@@ -73,14 +75,16 @@ public struct FindQuery: Hashable, Sendable {
     public var pattern: String
     public var replacement: String
     public var options: Set<FindOption>
+    public var timeLimit: Duration
 
     private var lastSearch: Search?
     private var selectedIndex: Int?
 
-    public init(pattern: String = "", replacement: String = "", options: Set<FindOption> = [.wrapAround]) {
+    public init(pattern: String = "", replacement: String = "", options: Set<FindOption> = [.wrapAround], timeLimit: Duration = .seconds(1)) {
         self.pattern = pattern
         self.replacement = replacement
         self.options = options
+        self.timeLimit = timeLimit
     }
 
     private var matchOptions: Set<FindOption> { options.subtracting([.wrapAround]) }
@@ -102,7 +106,7 @@ public struct FindQuery: Hashable, Sendable {
 
     public mutating func search(_ text: String, in ranges: [NSRange]? = nil) { publish(resolve(input(for: text, ranges: ranges))) }
 
-    @concurrent fileprivate func search(_ input: SearchInput) async -> Search? { resolve(input, cancellable: true) }
+    @concurrent fileprivate func search(_ input: SearchInput) async -> Search? { resolve(input) }
 
     public mutating func step(by offset: Int) {
         let indices = Array(matches.indices)
@@ -138,10 +142,10 @@ public struct FindQuery: Hashable, Sendable {
                 }
             ).ranges.map(NSRange.init)
         }
-        return SearchInput(pattern: pattern, options: matchOptions, text: text, ranges: ranges)
+        return SearchInput(pattern: pattern, options: matchOptions, text: text, ranges: ranges, limit: timeLimit)
     }
 
-    fileprivate func resolve(_ input: SearchInput, cancellable: Bool = false) -> Search? {
+    fileprivate func resolve(_ input: SearchInput) -> Search? {
         switch input.pattern {
         case "": return input.ranges.map { _ in Search(input: input, expression: nil, matches: [], error: nil) }
         default:
@@ -157,8 +161,10 @@ public struct FindQuery: Hashable, Sendable {
                         let regexOptions: NSRegularExpression.Options = input.options.contains(.caseSensitive) ? [.useUnicodeWordBoundaries] : [.caseInsensitive, .useUnicodeWordBoundaries]
                         return try InterfaceError.catching(NSRegularExpression(pattern: bounded, options: regexOptions)) { (failure: any Error) in .invalidPattern(bounded, failure as NSError) }
                     }
-                let matches = compiled[case: \.success].map { regex in scan(regex, in: input, cancellable: cancellable, transform: \.range) } ?? []
-                return Search(input: input, expression: compiled[case: \.success], matches: matches, error: compiled[case: \.failure])
+                let (found, isComplete) = compiled[case: \.success].map { regex in scan(regex, in: input) } ?? ([], true)
+                return Search(
+                    input: input, expression: compiled[case: \.success], matches: found.map(\.range),
+                    error: compiled[case: \.failure] ?? (isComplete ? nil : .slowPattern(input.pattern, limit: input.limit)))
             }
         }
     }
@@ -187,20 +193,15 @@ public struct FindQuery: Hashable, Sendable {
         }
     }
 
-    private func scan<Output>(_ regex: NSRegularExpression, in input: SearchInput, first target: NSRange? = nil, cancellable: Bool = false, transform: (NSTextCheckingResult) -> Output) -> [Output] {
-        let ranges = input.ranges ?? [NSRange(0..<input.text.utf16.count)]
-        let bounds: NSRegularExpression.MatchingOptions = [.withTransparentBounds, .withoutAnchoringBounds]
-        return ranges.filter { range in target.map { range.location <= $0.location && $0.upperBound <= range.upperBound } ?? true }.flatMap { range in
-            var matches: [Output] = []
-            unsafe regex.enumerateMatches(in: input.text, options: cancellable ? bounds.union(.reportProgress) : bounds, range: range) { hit, _, stop in
-                switch hit {
-                case let hit? where hit.range.upperBound <= range.upperBound && (target == nil || target == hit.range):
-                    matches.append(transform(hit))
-                    unsafe stop.pointee = ObjCBool(target != nil || (cancellable && Task.isCancelled))
-                default: unsafe stop.pointee = ObjCBool(cancellable && Task.isCancelled)
-                }
-            }
-            return matches
+    private func scan(_ regex: NSRegularExpression, in input: SearchInput, at target: NSRange? = nil) -> (found: [NSTextCheckingResult], isComplete: Bool) {
+        let ranges = target.map { [$0] } ?? input.ranges ?? [NSRange(0..<input.text.utf16.count)]
+        let clock = ContinuousClock()
+        let deadline = clock.now + input.limit
+        return ranges.reduce((found: [], isComplete: true)) { scanned, range in
+            let remaining = scanned.isComplete ? deadline - clock.now : .zero
+            let (found, isComplete) = regex.matches(in: input.text, options: [.withTransparentBounds, .withoutAnchoringBounds], range: range, within: remaining)
+            let admitted = found.filter { hit in hit.range.upperBound <= range.upperBound && (target == nil || target == hit.range) }
+            return (scanned.found + admitted, scanned.isComplete && isComplete)
         }
     }
 
@@ -220,15 +221,14 @@ public struct FindQuery: Hashable, Sendable {
 
     fileprivate func plan(for input: SearchInput, replacing scope: Replacement) -> ReplacementPlan? {
         switch currentSearch {
-        case let search? where search.input == input:
+        case let search? where search.input == input && search.error == nil:
             let active = selectedIndex.map { search.matches[$0] }
             let replacements: [EditorSourceEdit.Replacement]
             switch (scope, active, search.expression) {
             case (.active, nil, _): return nil
             case (_, _, let regex?) where input.options.contains(.regularExpression):
-                replacements = scan(regex, in: input, first: scope == .active ? active : nil) { hit in
-                    .init(range: hit.range, text: regex.replacementString(for: hit, in: input.text, offset: 0, template: replacement))
-                }
+                let (found, isComplete) = scan(regex, in: input, at: scope == .active ? active : nil)
+                replacements = (isComplete ? found : []).map { hit in .init(range: hit.range, text: regex.replacementString(for: hit, in: input.text, offset: 0, template: replacement)) }
             default:
                 let targets = scope == .all ? search.matches : active.map { [$0] } ?? []
                 replacements = targets.map { .init(range: $0, text: replacement) }
@@ -295,7 +295,7 @@ public struct FindReplacePanel: View {
         let input = searchInput
         let version = document.session?.document.version
         let result = query.currentSearch.flatMap { $0.input == input ? $0 : nil }
-        let ready = document.session?.document.hasActiveInput != true
+        let ready = document.session?.document.hasActiveInput != true && result?.error == nil
         let canReplace = ready && result != nil && query.activeIndex != nil
         let canReplaceAll = ready && result?.matches.isEmpty == false
         let announcementKey = AnnouncementKey(pattern: query.pattern, matchCount: result?.matches.count, activeIndex: query.activeIndex, hasError: result?.error != nil)
