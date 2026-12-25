@@ -11,7 +11,7 @@ import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -214,5 +214,18 @@ describe('test host, benchmark, and affected discovery', () => {
         const kept = [nativeTargets['pack'], nativeTargets['nx-release-publish'], foreignTargets['test'], graph.nodes['ForeignBench']?.data.targets?.['bench']].map((target) => target?.cache === false && target.inputs?.length === 0);
 
         expect({ kept, cleanPatterns }).toStrictEqual({ kept: [true, true, true, true], cleanPatterns: ['.artifacts/dotnet/test/Foreign'] });
+    });
+});
+
+describe('clean', () => {
+    test.for([
+        { place: 'in the workspace', folder: '.cache/roslyn', cleaned: ['.cache/roslyn'] },
+        { place: 'outside it', folder: '../roslyn', cleaned: undefined },
+    ])('removes with the caches of a solution the compiler cache a caller places $place: $cleaned', async ({ folder, cleaned }, { workspace }) => {
+        vi.stubEnv('ROSLYN_CACHE_PATH', join(workspace.root, folder));
+
+        const { nodes } = await workspace.write({ 'Workspace.slnx': '<Solution />\n' }).graph(plugin);
+
+        expect(nodes['Workspace']?.data.targets?.['clean']?.options).toStrictEqual(cleaned === undefined ? undefined : expect.objectContaining({ cachePatterns: cleaned }));
     });
 });
