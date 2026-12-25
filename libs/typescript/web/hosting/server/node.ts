@@ -3,7 +3,7 @@ import process from 'node:process';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerConfig } from '@effect/platform-node/NodeHttpServer';
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
+import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, type Predicate, Record, Result, Schedule, Schema } from 'effect';
 import { HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { NetAddress } from 'effect/net';
@@ -85,7 +85,7 @@ const serve = Function.flow(
                 }),
             Layer.tap(() => Effect.addFinalizer(() => draining)),
             Layer.provide(layerConfig(createServer, Listen.pipe(Config.map(({ HOST, PORT }) => ({ host: HOST, port: PORT, gracefulShutdownTimeout: app.gracefulShutdownTimeout }))))),
-            Layer.provide(NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(Layer.provide(ConfigProvider.layer(NodeTelemetry.configProvider(app.name))))),
+            Layer.provide(NodeTelemetry.layer({ resource: { serviceName: app.name } }).pipe(Layer.provide(ConfigProvider.layer(NodeTelemetry.configProvider(app.name))))),
             Layer.launch,
         ),
 );

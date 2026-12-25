@@ -1,11 +1,11 @@
 {
     "name": "@rasm/test-metrics",
     "private": true,
-    "description": "Operation timing, OS counters and Node observations",
+    "description": "Operation timing, observed series, OS counters and Node runtime metrics",
     "type": "module",
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
-        "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/metrics": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

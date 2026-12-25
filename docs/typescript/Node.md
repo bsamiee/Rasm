@@ -84,7 +84,7 @@ Diagnostics in workspace runs:
 - Vitest defaults to isolated forks, and each `vitest.config.ts` calls a preset from `@rasm/testing/vitest` or `@rasm/bench/vitest`
 - Passing `--config-file` inside `NODE_OPTIONS` fails (`--config-file= is not allowed in NODE_OPTIONS`); pass it as a direct CLI flag
 - `node inspect --probe` attaches to a launched script, `--pid <pid>`, or `--host`/`--port` inspector without pausing in a REPL
-- `module.findSourceMap` (`@rasm/telemetry/logs/record`) maps only modules loaded after `--enable-source-maps` or `module.setSourceMapsSupport(true)`
+- Node names original positions in every stack it formats, logged ones included, for modules loaded after `--enable-source-maps` or `module.setSourceMapsSupport(true)`
 - Bundled Node outputs set `--enable-source-maps` in launch flags (SEA `execArgv`), and type-stripped `.ts` needs no map, as stripping keeps positions
 
 ## [06]-[TYPES_PATCH]

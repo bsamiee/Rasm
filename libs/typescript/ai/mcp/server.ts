@@ -390,7 +390,7 @@ const openServerState = Effect.fnUntraced(function* ({
     state,
     draining,
     maxMetricTargets = 256,
-    durationBoundaries = { min: '10 millis', max: '5 minutes', precision: 0.35 },
+    durationBoundaries = { min: '10 millis', max: '5 minutes' },
 }: {
     readonly implementation: McpSchema.Implementation & { readonly name: typeof Scheme.Type };
     readonly retention: Duration.Duration;

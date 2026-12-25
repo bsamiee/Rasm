@@ -104,7 +104,7 @@ const serve = Function.flow(
         }),
     ),
     ({ app, options, served, schedules }) =>
-        Worker.make(Layer.unwrap(Effect.promise(() => import('@rasm/telemetry/otlp')).pipe(Effect.map(({ OtlpTelemetry }) => OtlpTelemetry.layerFromConfig({ resource: { serviceName: app.name } })))).pipe(Layer.provideMerge([layer, FetchHttpClient.layer]), Layer.merge(schedules)), {
+        Worker.make(Layer.unwrap(Effect.promise(() => import('@rasm/telemetry/otlp')).pipe(Effect.map(({ OtlpTelemetry }) => OtlpTelemetry.layer({ resource: { serviceName: app.name } })))).pipe(Layer.provideMerge([layer, FetchHttpClient.layer]), Layer.merge(schedules)), {
             ...options.worker,
             fetchMiddleware: HttpMiddleware.decompression(),
             fetch: served,

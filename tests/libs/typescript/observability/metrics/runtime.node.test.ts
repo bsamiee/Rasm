@@ -1,92 +1,101 @@
+import { totalmem } from 'node:os';
 import { constants, PerformanceObserver } from 'node:perf_hooks';
-import process from 'node:process';
 import { getHeapSpaceStatistics, queryObjects } from 'node:v8';
-import { assert, it } from '@effect/vitest';
-import { METRIC_V8JS_GC_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { Operation } from '@rasm/metrics/operation';
-import { RuntimeMetrics } from '@rasm/metrics/runtime.node';
-import { Series } from '@rasm/metrics/series';
-import { Array, Effect, Layer, Match, Metric, Number, Predicate, Record, Schedule, Schema, Struct } from 'effect';
-import { TestClock } from 'effect/testing';
-import { vi } from 'vitest';
+import { assert, layer } from '@effect/vitest';
+import { OsCounters } from '@rasm/metrics/os-counters.node';
+import { runtimeMetrics } from '@rasm/metrics/runtime.node';
+import { ByteSize, Cause, Effect, Layer, Logger, Metric, PlatformError, Queue, Record, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isMajorCollection = Schema.is(Schema.Struct({ detail: Schema.Struct({ kind: Schema.Literal(constants.NODE_PERFORMANCE_GC_MAJOR) }) }));
+
 const collected = Effect.map(Metric.snapshot, (entries) =>
-    Record.map(
-        Array.groupBy(
-            entries.flatMap((entry) =>
-                Match.value(entry).pipe(
-                    Match.discriminators('type')({ Counter: ({ state }) => [state.count], Gauge: ({ state }) => [state.value] }),
-                    Match.orElse(() => []),
-                    Array.map((value) => ({ id: entry.id, attributes: Record.remove(entry.attributes ?? {}, 'unit'), value })),
-                ),
-            ),
-            Struct.get('id'),
-        ),
-        Array.map(Struct.omit(['id'])),
-    ),
-);
-const majorCollection = Schema.is(Schema.Struct({ detail: Schema.Struct({ kind: Schema.Literal(constants.NODE_PERFORMANCE_GC_MAJOR) }) }));
-
-// --- [TESTS] ---------------------------------------------------------------------------
-
-it.effect(
-    'reports an empty delay histogram and event loop utilization at the start of each scope',
-    Effect.fnUntraced(function* () {
-        const initial = yield* Layer.build(Series.layer(Schedule.recurs(0), RuntimeMetrics.eventLoop())).pipe(Effect.andThen(collected), Effect.scoped, Effect.provideService(Metric.MetricRegistry, new Map()));
-        const delayNames = ['min', 'max', 'mean', 'stddev', 'p50', 'p90', 'p99'] as const;
-        assert.deepStrictEqual(
-            delayNames.map((stat) => initial[`nodejs.eventloop.delay.${stat}`]?.[0]?.value),
-            [0, 0, 0, 0, 0, 0, 0],
-        );
-        const utilization = initial['nodejs.eventloop.utilization']?.[0]?.value;
-        assert.isTrue(Predicate.isNumber(utilization) && Number.Number.isFinite(utilization) && utilization >= 0 && utilization <= 1);
-        const active = initial['nodejs.eventloop.time']?.find(({ attributes }) => attributes['nodejs.eventloop.state'] === 'active')?.value;
-        assert.isTrue(Predicate.isNumber(active) && active >= 0);
+    entries.flatMap((entry) => {
+        const { unit: _, ...attributes } = entry.attributes ?? {};
+        return entry.type === 'Counter' || entry.type === 'Gauge' ? [{ id: entry.id, attributes, value: entry.type === 'Counter' ? entry.state.count : entry.state.value }] : [];
     }),
 );
 
-it.effect(
-    'reports V8 heap spaces, GC duration, and bounded active resources without overwriting or prematurely deleting _OTHER',
-    Effect.fnUntraced(
-        function* () {
-            const activeResources = vi.spyOn(process, 'getActiveResourcesInfo').mockReturnValueOnce(['Timeout', 'TCPWrap', 'Timeout', 'PipeWrap', 'TTYWrap', '_OTHER']).mockReturnValueOnce(['Timeout', 'TTYWrap']).mockReturnValueOnce(['Timeout']);
-            yield* Layer.build(Series.layer(Schedule.spaced('1 second'), RuntimeMetrics.heap, RuntimeMetrics.resources(2)));
-            const first = yield* collected;
-            assert.deepStrictEqual(
-                ['v8js.memory.heap.space.size', 'v8js.memory.heap.used', 'v8js.memory.heap.space.available_size', 'v8js.memory.heap.space.physical_size'].map((id) => first[id]?.length),
-                Array.replicate(getHeapSpaceStatistics().length, 4),
-            );
-            assert.sameDeepMembers(first['v8js.resource.active'] ?? [], [
-                { attributes: { 'v8js.resource.type': 'Timeout' }, value: 2n },
-                { attributes: { 'v8js.resource.type': 'TCPWrap' }, value: 1n },
-                { attributes: { 'v8js.resource.type': '_OTHER' }, value: 3n },
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const transfer = { bytes: ByteSize.bytes(1200), packets: 10, errors: 1, dropped: 2 };
+const counters: OsCounters['Service'] = {
+    interfaces: Effect.succeed([{ name: 'en0', traffic: { receive: transfer, transmit: { ...transfer, bytes: ByteSize.bytes(3400) } } }]),
+    memory: Effect.succeed({ available: ByteSize.bytes(4096), paging: { faults: 101, majorFaults: 7, swapins: 44, swapouts: 55 } }),
+    process: Effect.succeed({ threads: 17, virtual: ByteSize.bytes(8192), descriptors: 19, disk: { read: ByteSize.bytes(500), write: ByteSize.bytes(900) } }),
+};
+const only = { fibers: false, v8: false, eventLoop: false, garbageCollection: false } as const;
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+layer(
+    Layer.sync(Metric.MetricRegistry, () => new Map()),
+    { buildPerTest: true },
+)('runtimeMetrics', (it) => {
+    it.effect(
+        'names system counters by the semantic conventions, minor faults apart from major ones',
+        Effect.fnUntraced(function* () {
+            const rows = yield* collected.pipe(Effect.provide(runtimeMetrics({ ...only, system: true })), Effect.provideService(OsCounters, counters));
+            const received = { 'network.interface.name': 'en0', 'network.io.direction': 'receive' };
+            assert.includeDeepMembers(rows, [
+                { id: 'process.thread.count', attributes: {}, value: 17 },
+                { id: 'process.memory.virtual', attributes: {}, value: 8192 },
+                { id: 'process.unix.file_descriptor.count', attributes: {}, value: 19 },
+                { id: 'process.disk.io', attributes: { 'disk.io.direction': 'write' }, value: 900 },
+                { id: 'system.memory.usage', attributes: { 'system.memory.state': 'available' }, value: 4096 },
+                { id: 'system.memory.usage', attributes: { 'system.memory.state': 'used' }, value: totalmem() - 4096 },
+                { id: 'system.paging.faults', attributes: { 'system.paging.fault.type': 'minor' }, value: 94 },
+                { id: 'system.paging.faults', attributes: { 'system.paging.fault.type': 'major' }, value: 7 },
+                { id: 'system.paging.operations', attributes: { 'system.paging.direction': 'out', 'system.paging.fault.type': 'major' }, value: 55 },
+                { id: 'system.network.io', attributes: received, value: 1200 },
+                { id: 'system.network.packet.dropped', attributes: received, value: 2 },
             ]);
-            yield* TestClock.adjust('1 second');
-            assert.sameDeepMembers((yield* collected)['v8js.resource.active'] ?? [], [
-                { attributes: { 'v8js.resource.type': 'Timeout' }, value: 1n },
-                { attributes: { 'v8js.resource.type': '_OTHER' }, value: 1n },
-            ]);
-            yield* TestClock.adjust('1 second');
-            assert.sameDeepMembers((yield* collected)['v8js.resource.active'] ?? [], [{ attributes: { 'v8js.resource.type': 'Timeout' }, value: 1n }]);
-            assert.strictEqual(activeResources.mock.calls.length, 3);
-            const duration = Operation.duration(METRIC_V8JS_GC_DURATION, Metric.linearBoundaries({ start: 0, width: 0.01, count: 10 }));
-            yield* Layer.build(RuntimeMetrics.garbageCollection(duration));
+            assert.isFalse(rows.some(({ id, attributes }) => id === 'system.paging.operations' && attributes['system.paging.fault.type'] === 'minor'));
+        }),
+    );
+
+    it.effect(
+        'keeps the figures Node itself holds when a system counter fails, and names the failure',
+        Effect.fnUntraced(function* () {
+            const failed = Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'OsCounters', method: 'process' }));
+            const logged = yield* Queue.unbounded<string>();
+            const logger = Logger.layer([Logger.make(({ cause }) => Queue.offerUnsafe(logged, Cause.pretty(cause)))]);
+            const rows = yield* collected.pipe(Effect.provide(Layer.provideMerge(runtimeMetrics(only), logger)), Effect.provideService(OsCounters, { ...counters, process: failed }));
+            assert.isTrue(rows.some(({ id, value }) => id === 'process.cpu.time' && value > 0));
+            assert.isFalse(rows.some(({ id }) => id === 'process.thread.count'));
+            assert.include(yield* Queue.take(logged), 'PermissionDenied: OsCounters.process');
+        }),
+    );
+
+    it.effect(
+        'reads V8 heap spaces and the event loop, whose delays start empty',
+        Effect.fnUntraced(function* () {
+            const rows = yield* collected.pipe(Effect.provide(runtimeMetrics({ garbageCollection: false })));
+            assert.strictEqual(rows.filter(({ id }) => id === 'v8js.memory.heap.used').length, getHeapSpaceStatistics().length);
+            const values = Record.fromIterableWith(rows, ({ id, value }) => [id, value]);
+            assert.include(values, { 'nodejs.eventloop.delay.min': 0, 'nodejs.eventloop.delay.p99': 0 });
+            assert.isTrue(values['nodejs.eventloop.utilization'] !== undefined && values['nodejs.eventloop.utilization'] <= 1);
+        }),
+    );
+
+    it.effect(
+        'times each collection in seconds by its type',
+        Effect.fnUntraced(function* () {
+            yield* Layer.build(runtimeMetrics({ fibers: false, v8: false, eventLoop: false }));
             yield* Effect.callback<void>((resume) => {
                 const observer = new PerformanceObserver((batch) =>
                     batch
                         .getEntries()
-                        .filter(majorCollection)
+                        .filter(isMajorCollection)
                         .forEach(() => resume(Effect.void)),
                 );
                 observer.observe({ entryTypes: ['gc'] });
                 queryObjects(PerformanceObserver);
                 return Effect.sync(() => observer.disconnect());
             });
-            const gc = (yield* Metric.snapshot).find(({ id, attributes }) => id === METRIC_V8JS_GC_DURATION && attributes?.['v8js.gc.type'] === 'major');
-            assert.isTrue(gc?.type === 'Histogram' && gc.state.count > 0 && gc.state.sum > 0 && gc.attributes?.['unit'] === 's');
-        },
-        Effect.provideService(Metric.MetricRegistry, new Map()),
-    ),
-);
+            const duration = (yield* Metric.snapshot).find(({ id, attributes }) => id === 'v8js.gc.duration' && attributes?.['v8js.gc.type'] === 'major');
+            assert.isTrue(duration?.type === 'Histogram' && duration.state.count > 0 && duration.state.sum > 0 && duration.state.sum < 10);
+        }),
+    );
+});

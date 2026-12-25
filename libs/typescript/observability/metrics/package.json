@@ -1,7 +1,7 @@
 {
     "name": "@rasm/metrics",
     "version": "0.1.0",
-    "description": "Effect operation timing, scoped metric series, kernel counters and Node runtime observations",
+    "description": "Effect operation timing, metrics read at each export, and process, system and Node runtime metrics",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -12,14 +12,15 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./observe": "./observe.ts",
         "./operation": "./operation.ts",
-        "./os-counters": "./os-counters.ts",
+        "./os-counters.node": "./os-counters.node.ts",
         "./runtime.node": "./runtime.node.ts",
-        "./series": "./series.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@opentelemetry/semantic-conventions": "catalog:"
+        "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/process": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

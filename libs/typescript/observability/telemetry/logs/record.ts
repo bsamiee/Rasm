@@ -1,10 +1,9 @@
 import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, ATTR_EXCEPTION_STACKTRACE, ATTR_EXCEPTION_TYPE, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
-import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Function, Iterable, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, Schema, type Scope, String, Struct, Tracer, Tuple, pipe } from 'effect';
+import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Iterable, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, type Scope, String, Struct, Tracer, Tuple, pipe } from 'effect';
 import type { OtlpResource } from 'effect/observability';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const STACK_FRAME = /(?<=\(|at (?:async )?)(?!async )(?<file>[^\n\r\(\)]+?):(?<line>\d+):(?<column>\d+)(?=\)|\r?$)/gmv;
 const NEEDS_QUOTING = /[\s\p{Cc}"=]/v;
 const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gv');
 const VALID_TRACE_ID = /^(?!0{32}$)[\da-f]{32}$/iv;
@@ -12,14 +11,6 @@ const VALID_SPAN_ID = /^(?!0{16}$)[\da-f]{16}$/iv;
 const SEVERITY_NUMBERS: Record.ReadonlyRecord<LogLevel.LogLevel, number> = { All: 0, Trace: 1, Debug: 5, Info: 9, Warn: 13, Error: 17, Fatal: 21, None: 0 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeOrigin = Schema.decodeUnknownOption(Schema.Struct({ fileName: Schema.NonEmptyString, lineNumber: Schema.Int, columnNumber: Schema.Int }));
-
-const sourceMaps = Option.liftPredicate(globalThis, (host: object): host is { readonly process: { readonly getBuiltinModule: (id: string) => unknown } } => Predicate.hasProperty(host, 'process') && Predicate.hasProperty(host.process, 'getBuiltinModule') && Predicate.isFunction(host.process.getBuiltinModule)).pipe(
-    Option.flatMap((host) => Option.liftThrowable(() => host.process.getBuiltinModule('node:module'))()),
-    Option.filter((mod): mod is { readonly findSourceMap: (path: string) => { readonly findOrigin: (line: number, column: number) => unknown } | undefined } => Predicate.hasProperty(mod, 'findSourceMap') && Predicate.isFunction(mod.findSourceMap)),
-    Option.map((mod) => mod.findSourceMap),
-);
 
 const formatValue = (value: unknown) => {
     const redacted = Redactable.redact(value);
@@ -30,20 +21,6 @@ const ancestors = (first: Option.Option<Tracer.AnySpan>) =>
     Iterable.unfold(
         first,
         Option.map((span) => Tuple.make(span, span._tag === 'Span' ? span.parent : Option.none())),
-    );
-
-const resolveStack = (stack: string) =>
-    sourceMaps.pipe(
-        Option.map((lookup) =>
-            stack.replaceAll(STACK_FRAME, (location, file: string, line: string, column: string) =>
-                Option.liftThrowable(() => lookup(file)?.findOrigin(Number(line), Number(column)))().pipe(
-                    Option.flatMap(decodeOrigin),
-                    Option.map(({ fileName, lineNumber, columnNumber }) => `${fileName}:${lineNumber}:${columnNumber}`),
-                    Option.getOrElse(Function.constant(location)),
-                ),
-            ),
-        ),
-        Option.getOrElse(Function.constant(stack)),
     );
 
 const reporter = ErrorReporter.make(({ error, severity, attributes, fiber }) => {
@@ -87,11 +64,11 @@ const LogRecord = {
                     'effect.fiberId': fiber.id,
                     ...Record.fromIterableWith(fiber.getRef(References.CurrentLogSpans), ([label, startTime]) => [`effect.log_span.${label}`, eventMillis - startTime]),
                     ...Array.head(errors).pipe(
-                        Option.map((first) => ({ [ATTR_EXCEPTION_TYPE]: first.name, [ATTR_EXCEPTION_MESSAGE]: first.message, [ATTR_EXCEPTION_STACKTRACE]: resolveStack(errors.map((error) => error.stack ?? error.message).join('\n')) })),
+                        Option.map((first) => ({ [ATTR_EXCEPTION_TYPE]: first.name, [ATTR_EXCEPTION_MESSAGE]: first.message, [ATTR_EXCEPTION_STACKTRACE]: errors.map((error) => error.stack ?? error.message).join('\n') })),
                         Option.getOrUndefined,
                     ),
                     ...frame.pipe(
-                        Option.map((current) => ({ [ATTR_CODE_FUNCTION_NAME]: current.name, ...Option.fromUndefinedOr(current.stack()).pipe(Option.map(resolveStack), Option.bindTo(ATTR_CODE_STACKTRACE), Option.getOrUndefined) })),
+                        Option.map((current) => ({ [ATTR_CODE_FUNCTION_NAME]: current.name, ...Option.fromUndefinedOr(current.stack()).pipe(Option.bindTo(ATTR_CODE_STACKTRACE), Option.getOrUndefined) })),
                         Option.getOrUndefined,
                     ),
                 },

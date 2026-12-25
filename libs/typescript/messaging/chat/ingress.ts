@@ -12,7 +12,7 @@ interface IngressOptions {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const makeMetrics = ({ maxPlatforms = 32, boundaries = { min: '5 millis', max: '10 seconds', precision: 0.35 } }: IngressOptions = {}) =>
+const makeMetrics = ({ maxPlatforms = 32, boundaries = { min: '5 millis', max: '10 seconds' } }: IngressOptions = {}) =>
     Operation.make(
         { duration: Operation.duration(METRIC_MESSAGING_PROCESS_DURATION, boundaries), count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
         { attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'chat', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS }, limits: { 'chat.platform': maxPlatforms } },

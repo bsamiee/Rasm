@@ -1,10 +1,7 @@
-import { Buffer } from 'node:buffer';
-import { createRequire, getSourceMapsSupport, setSourceMapsSupport } from 'node:module';
-import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { SystemLog } from '@rasm/telemetry/logs/system';
-import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Cause, Context, Effect, ErrorReporter, FileSystem, Formatter, Layer, Path, PlatformError, Predicate, Queue, Redactable, References, Schema, Struct, Tracer } from 'effect';
+import { NodeTelemetry } from '@rasm/telemetry/node';
+import { Cause, Context, Effect, ErrorReporter, Layer, PlatformError, Predicate, Queue, Redactable, References, Schema, Struct, Tracer } from 'effect';
 import { TestClock, TestConsole } from 'effect/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -99,29 +96,6 @@ it.effect(
             ],
         );
     }),
-);
-
-it.effect(
-    'prints the original position of a frame in a module with a source map',
-    Effect.fnUntraced(function* () {
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const directory = yield* fs.makeTempDirectoryScoped().pipe(Effect.flatMap(fs.realPath));
-        const generated = path.join(directory, 'generated.cjs');
-        const original = path.join(directory, 'original.ts');
-        const [module, source] = yield* Effect.all([path.toFileUrl(generated), path.toFileUrl(original)]);
-        const map = Buffer.from(Formatter.formatJson({ version: 3, sources: [path.relative(directory, original)], names: [], mappings: 'AAKE' })).toString('base64');
-        yield* fs.writeFileString(generated, `module.exports = 42;\n//# sourceMappingURL=data:application/json;base64,${map}\n`);
-        yield* Effect.acquireRelease(Effect.sync(getSourceMapsSupport), ({ enabled, ...options }) => Effect.sync(() => setSourceMapsSupport(enabled, options)));
-        yield* Effect.sync(() => {
-            setSourceMapsSupport(true);
-            createRequire(module)(generated);
-        });
-        const records = yield* printed(Effect.logWarning('mapped').pipe(Effect.provideService(References.CurrentStackFrame, { name: 'mapped', stack: () => `Error\n    at mapped (${generated}:1:1)`, parent: undefined })));
-        assert.deepStrictEqual(
-            records.map(({ attributes }) => attributes['code.stacktrace']),
-            [`Error\n    at mapped (${source.href}:6:3)`],
-        );
-    }, Effect.provide(layer)),
 );
 
 it.effect(

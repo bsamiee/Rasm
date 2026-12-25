@@ -12,10 +12,10 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./browser": "./browser.ts",
         "./logs/system": "./logs/system.ts",
+        "./node": "./node.ts",
         "./otlp": "./otlp.ts",
-        "./sdk/browser": "./sdk/browser.ts",
-        "./sdk/node": "./sdk/node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

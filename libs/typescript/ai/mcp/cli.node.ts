@@ -11,7 +11,7 @@ import { make } from '@effect/platform-node/NodeHttpServer';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { SearchError } from '@rasm/search/errors';
-import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
+import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Array, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag } from 'effect/cli';
@@ -68,7 +68,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
             }).pipe(Effect.orDie, Effect.map(Struct.evolve({ cache: (root: string) => (owner: string, kind: string) => (Option.isSome(output) ? path.join(root, owner, kind) : path.join(root, kind)) })));
         });
         const telemetry = Effect.map(Effect.all([folders, GlobalFlag.LogLevel, Path.Path]), ([{ logs }, level, path]) =>
-            NodeTelemetry.layerFromConfig({ resource: { serviceName: identifier, serviceVersion: manifest.version }, target: 'file', file: path.join(logs, `${path.parse(process.execPath).name}.log`), ...Record.getSomes({ level }) }),
+            NodeTelemetry.layer({ resource: { serviceName: identifier, serviceVersion: manifest.version }, file: { path: path.join(logs, `${path.parse(process.execPath).name}.log`) }, ...Record.getSomes({ level }) }),
         );
         const call = Command.make(
             'call',

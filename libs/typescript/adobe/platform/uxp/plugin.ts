@@ -102,7 +102,7 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
             );
             const services = startup.pipe(
                 Layer.provideMerge(Layer.provideMerge(Layer.mergeAll(Layer.empty, ...Array.fromNullishOr(layer)), Layer.effect(application, application.make))),
-                Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]),
+                Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layer({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]),
                 Layer.provideMerge(Layer.succeedContext(hostServices)),
             );
             const runtime = yield* Effect.acquireRelease(

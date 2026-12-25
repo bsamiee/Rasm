@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
-import { OsCounters } from '@rasm/metrics/os-counters';
+import { OsCounters } from '@rasm/metrics/os-counters.node';
 import { Array, ByteSize, Effect, Layer, Record, Result } from 'effect';
 import { Ffi } from '#/ffi';
 import { Processes } from '#/processes';

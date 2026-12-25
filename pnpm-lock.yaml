@@ -2565,6 +2565,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../system/process
     devDependencies:
       '@types/node':
         specifier: 26.6.12
@@ -4387,12 +4390,6 @@ importers:
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/macos/automation
-      '@rasm/metrics':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/observability/metrics
-      '@rasm/telemetry':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/observability/telemetry
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4456,27 +4453,6 @@ importers:
       '@rasm/ssh':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/network/ssh
-      '@types/node':
-        specifier: 26.6.12
-        version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
-      vitest:
-        specifier: 'catalog:'
-        version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.6)
-
-  tests/benchmarks/typescript/libraries/observability:
-    devDependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@rasm/bench':
-        specifier: workspace:*
-        version: link:../../../../support/typescript/bench
-      '@rasm/telemetry':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/observability/telemetry
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -5857,12 +5833,12 @@ importers:
 
   tests/libs/typescript/observability/metrics:
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
-      '@opentelemetry/semantic-conventions':
-        specifier: 'catalog:'
-        version: 1.45.0
       '@rasm/metrics':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/observability/metrics
@@ -5893,6 +5869,12 @@ importers:
       '@opentelemetry/sdk-logs':
         specifier: 'catalog:'
         version: 3.2.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-trace':
+        specifier: 'catalog:'
+        version: 3.2.0(@opentelemetry/api@1.10.0)
+      '@rasm/metrics':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/observability/metrics
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/observability/telemetry

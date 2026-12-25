@@ -4,7 +4,7 @@
     "include": [
         "../../libs/typescript/web/extension/client.d.ts",
         "../../tests/e2e",
-        "../../tests/libs/typescript/observability/telemetry/sdk/browser.test.ts",
+        "../../tests/libs/typescript/observability/telemetry/browser.test.ts",
         "../../tests/libs/typescript/system/shell/module-loads.ts",
         "../../tests/libs/typescript/typography/harfbuzz/subset.test.ts",
         "../../tests/libs/typescript/web/extension",

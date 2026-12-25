@@ -16,7 +16,7 @@ const environment = Layer.merge(
 
 const OtlpTelemetry = {
     environment,
-    layerFromConfig: ({ level, filter, sinks, ...options }: Partial<Parameters<typeof LogRecord.layer>[1]> & NonNullable<Parameters<typeof Otlp.layerFromConfig>[0]> = {}) =>
+    layer: ({ level, filter, sinks, ...options }: Partial<Parameters<typeof LogRecord.layer>[1]> & NonNullable<Parameters<typeof Otlp.layerFromConfig>[0]> = {}) =>
         LogRecord.layer(Otlp.layerFromConfig({ loggerMergeWithExisting: true, ...options }).pipe(Layer.provide(environment)), { level, filter, sinks: sinks ?? [LogRecord.make(options.resource).pipe(Logger.map(Formatter.formatJson), Logger.withLeveledConsole)] }),
 };
 

@@ -5,24 +5,22 @@ import { TestClock } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const query = Operation.make({ duration: Operation.duration('query.duration', { min: '100 millis', max: '1 second', precision: 0.35 }), count: Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }) }, { limits: { table: 2 }, attributes: { system: 'postgresql', pool: 'default' } });
+const query = Operation.make({ duration: Operation.duration('query.duration', { min: '100 millis', max: '1 second', precision: 0.2 }), count: Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }) }, { limits: { table: 2 }, attributes: { system: 'postgresql', pool: 'default' } });
 
 const recorded = (attributes: Metric.Metric.AttributeSet) => Effect.all([query.duration.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.pick(['count', 'sum']))), query.count.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.get('count')))]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
-    { failure: 'a tagged error', cause: Cause.fail({ _tag: 'NotFound' }), options: undefined, expected: 'NotFound' },
-    { failure: 'a defect', cause: Cause.die(new TypeError('invalid')), options: undefined, expected: 'TypeError' },
-    { failure: 'an error with an empty tag', cause: Cause.fail({ _tag: '' }), options: undefined, expected: '_OTHER' },
-    { failure: 'an error without a name', cause: Cause.fail('failure'), options: undefined, expected: '_OTHER' },
-    { failure: 'an interruption', cause: Cause.interrupt(1), options: undefined, expected: 'canceled' },
-    { failure: 'an error beside an interruption', cause: Cause.combine(Cause.interrupt(1), Cause.fail({ _tag: 'NotFound' })), options: undefined, expected: 'NotFound' },
-    { failure: 'a reason error with unwrapReason enabled', cause: Cause.fail({ _tag: 'RpcError', reason: { _tag: 'RateLimited' } }), options: { unwrapReason: true }, expected: 'RateLimited' },
-    { failure: 'a reason error with unwrapReason disabled', cause: Cause.fail({ _tag: 'RpcError', reason: { _tag: 'RateLimited' } }), options: undefined, expected: 'RpcError' },
-    { failure: 'an interruption with a custom label', cause: Cause.interrupt(1), options: { interrupted: '_OTHER' }, expected: '_OTHER' },
-])('names $failure $expected', ({ cause, options, expected }) => {
-    assert.strictEqual(Operation.errorType(cause, options), expected);
+    { failure: 'a tagged error', cause: Cause.fail({ _tag: 'NotFound' }), expected: 'NotFound' },
+    { failure: 'an error with a tagged reason', cause: Cause.fail({ _tag: 'RpcError', reason: { _tag: 'RateLimited' } }), expected: 'RateLimited' },
+    { failure: 'a defect', cause: Cause.die(new TypeError('invalid')), expected: 'TypeError' },
+    { failure: 'an error with an empty tag', cause: Cause.fail({ _tag: '' }), expected: '_OTHER' },
+    { failure: 'an error without a name', cause: Cause.fail('failure'), expected: '_OTHER' },
+    { failure: 'an interruption', cause: Cause.interrupt(1), expected: 'canceled' },
+    { failure: 'an error beside an interruption', cause: Cause.combine(Cause.interrupt(1), Cause.fail({ _tag: 'NotFound' })), expected: 'NotFound' },
+])('names $failure $expected', ({ cause, expected }) => {
+    assert.strictEqual(Operation.errorType(cause), expected);
 });
 
 layer(
@@ -61,7 +59,7 @@ layer(
     suite.effect(
         'records a stream once, from its first pull to its end',
         Effect.fnUntraced(function* () {
-            const pages = query.measureStream(Stream.make('first', 'second').pipe(Stream.mapEffect((page) => Effect.delay(Effect.succeed(page), '1 second'))));
+            const pages = query.measure(Stream.make('first', 'second').pipe(Stream.mapEffect((page) => Effect.delay(Effect.succeed(page), '1 second'))));
             yield* TestClock.adjust('5 seconds');
             const operation = yield* pages.pipe(Stream.runCollect, Effect.forkChild);
             yield* TestClock.adjust('2 seconds');

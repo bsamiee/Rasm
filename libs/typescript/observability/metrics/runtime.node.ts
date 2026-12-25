@@ -1,12 +1,29 @@
+import { cpus, totalmem, uptime } from 'node:os';
 import { constants, eventLoopUtilization, type EventLoopMonitorOptions, monitorEventLoopDelay, type PerformanceEntry, PerformanceObserver } from 'node:perf_hooks';
 import process from 'node:process';
 import { getHeapSpaceStatistics } from 'node:v8';
 import { ERROR_TYPE_VALUE_OTHER } from '@opentelemetry/semantic-conventions';
 import {
+    ATTR_CPU_LOGICAL_NUMBER,
+    ATTR_CPU_MODE,
+    ATTR_DISK_IO_DIRECTION,
+    ATTR_NETWORK_INTERFACE_NAME,
+    ATTR_NETWORK_IO_DIRECTION,
     ATTR_NODEJS_EVENTLOOP_STATE,
+    ATTR_PROCESS_CONTEXT_SWITCH_TYPE,
+    ATTR_SYSTEM_MEMORY_STATE,
+    ATTR_SYSTEM_PAGING_DIRECTION,
+    ATTR_SYSTEM_PAGING_FAULT_TYPE,
     ATTR_V8JS_GC_TYPE,
     ATTR_V8JS_HEAP_SPACE_NAME,
     ATTR_V8JS_RESOURCE_TYPE,
+    CPU_MODE_VALUE_IDLE,
+    CPU_MODE_VALUE_INTERRUPT,
+    CPU_MODE_VALUE_NICE,
+    CPU_MODE_VALUE_SYSTEM,
+    CPU_MODE_VALUE_USER,
+    DISK_IO_DIRECTION_VALUE_READ,
+    DISK_IO_DIRECTION_VALUE_WRITE,
     METRIC_NODEJS_EVENTLOOP_DELAY_MAX,
     METRIC_NODEJS_EVENTLOOP_DELAY_MEAN,
     METRIC_NODEJS_EVENTLOOP_DELAY_MIN,
@@ -16,6 +33,27 @@ import {
     METRIC_NODEJS_EVENTLOOP_DELAY_STDDEV,
     METRIC_NODEJS_EVENTLOOP_TIME,
     METRIC_NODEJS_EVENTLOOP_UTILIZATION,
+    METRIC_PROCESS_CONTEXT_SWITCHES,
+    METRIC_PROCESS_CPU_TIME,
+    METRIC_PROCESS_DISK_IO,
+    METRIC_PROCESS_DISK_OPERATIONS,
+    METRIC_PROCESS_MEMORY_USAGE,
+    METRIC_PROCESS_MEMORY_VIRTUAL,
+    METRIC_PROCESS_PAGING_FAULTS,
+    METRIC_PROCESS_THREAD_COUNT,
+    METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT,
+    METRIC_PROCESS_UPTIME,
+    METRIC_SYSTEM_CPU_TIME,
+    METRIC_SYSTEM_MEMORY_LIMIT,
+    METRIC_SYSTEM_MEMORY_USAGE,
+    METRIC_SYSTEM_NETWORK_ERRORS,
+    METRIC_SYSTEM_NETWORK_IO,
+    METRIC_SYSTEM_NETWORK_PACKET_COUNT,
+    METRIC_SYSTEM_NETWORK_PACKET_DROPPED,
+    METRIC_SYSTEM_PAGING_FAULTS,
+    METRIC_SYSTEM_PAGING_OPERATIONS,
+    METRIC_SYSTEM_UPTIME,
+    METRIC_V8JS_GC_DURATION,
     METRIC_V8JS_MEMORY_HEAP_SPACE_AVAILABLE_SIZE,
     METRIC_V8JS_MEMORY_HEAP_SPACE_PHYSICAL_SIZE,
     METRIC_V8JS_MEMORY_HEAP_SPACE_SIZE,
@@ -23,17 +61,47 @@ import {
     METRIC_V8JS_RESOURCE_ACTIVE,
     NODEJS_EVENTLOOP_STATE_VALUE_ACTIVE,
     NODEJS_EVENTLOOP_STATE_VALUE_IDLE,
+    PROCESS_CONTEXT_SWITCH_TYPE_VALUE_INVOLUNTARY,
+    PROCESS_CONTEXT_SWITCH_TYPE_VALUE_VOLUNTARY,
+    SYSTEM_MEMORY_STATE_VALUE_AVAILABLE,
+    SYSTEM_MEMORY_STATE_VALUE_USED,
+    SYSTEM_PAGING_DIRECTION_VALUE_IN,
+    SYSTEM_PAGING_DIRECTION_VALUE_OUT,
+    SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR,
+    SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR,
     V8JS_GC_TYPE_VALUE_INCREMENTAL,
     V8JS_GC_TYPE_VALUE_MAJOR,
     V8JS_GC_TYPE_VALUE_MINOR,
     V8JS_GC_TYPE_VALUE_WEAKCB,
 } from '@opentelemetry/semantic-conventions/incubating';
-import { Duration, Effect, Layer, Metric, MutableRef, Record, Schema } from 'effect';
-import { Series } from '#/series';
+import { Array, ByteSize, Cause, Duration, Effect, Function, Layer, Metric, MutableRef, Option, type PlatformError, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { observe } from '#/observe';
+import { Operation } from '#/operation';
+import { OsCounters } from '#/os-counters.node';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const gcTypes = new Map([
+const DELAYS = { [METRIC_NODEJS_EVENTLOOP_DELAY_P50]: 50, [METRIC_NODEJS_EVENTLOOP_DELAY_P90]: 90, [METRIC_NODEJS_EVENTLOOP_DELAY_P99]: 99 };
+const SPACES = { [METRIC_V8JS_MEMORY_HEAP_SPACE_SIZE]: 'space_size', [METRIC_V8JS_MEMORY_HEAP_USED]: 'space_used_size', [METRIC_V8JS_MEMORY_HEAP_SPACE_AVAILABLE_SIZE]: 'space_available_size', [METRIC_V8JS_MEMORY_HEAP_SPACE_PHYSICAL_SIZE]: 'physical_space_size' } as const;
+const PROCESSORS = { user: CPU_MODE_VALUE_USER, nice: CPU_MODE_VALUE_NICE, sys: CPU_MODE_VALUE_SYSTEM, idle: CPU_MODE_VALUE_IDLE, irq: CPU_MODE_VALUE_INTERRUPT } as const;
+
+const INSTRUMENTS = {
+    ...Struct.Record([METRIC_PROCESS_UPTIME, METRIC_SYSTEM_UPTIME, METRIC_NODEJS_EVENTLOOP_DELAY_MIN, METRIC_NODEJS_EVENTLOOP_DELAY_MAX, METRIC_NODEJS_EVENTLOOP_DELAY_MEAN, METRIC_NODEJS_EVENTLOOP_DELAY_STDDEV, ...Struct.keys(DELAYS)], { kind: 'gauge', unit: 's' } as const),
+    ...Struct.Record([METRIC_PROCESS_CPU_TIME, METRIC_SYSTEM_CPU_TIME, METRIC_NODEJS_EVENTLOOP_TIME], { kind: 'counter', unit: 's' } as const),
+    ...Struct.Record([METRIC_PROCESS_MEMORY_USAGE, METRIC_PROCESS_MEMORY_VIRTUAL, METRIC_SYSTEM_MEMORY_LIMIT, METRIC_SYSTEM_MEMORY_USAGE, ...Struct.keys(SPACES)], { kind: 'upDownCounter', unit: 'By' } as const),
+    ...Struct.Record([METRIC_PROCESS_DISK_IO, METRIC_SYSTEM_NETWORK_IO], { kind: 'counter', unit: 'By' } as const),
+    ...Struct.Record([METRIC_PROCESS_PAGING_FAULTS, METRIC_SYSTEM_PAGING_FAULTS], { kind: 'counter', unit: '{fault}' } as const),
+    ...Struct.Record([METRIC_PROCESS_DISK_OPERATIONS, METRIC_SYSTEM_PAGING_OPERATIONS], { kind: 'counter', unit: '{operation}' } as const),
+    ...Struct.Record([METRIC_SYSTEM_NETWORK_PACKET_COUNT, METRIC_SYSTEM_NETWORK_PACKET_DROPPED], { kind: 'counter', unit: '{packet}' } as const),
+    [METRIC_SYSTEM_NETWORK_ERRORS]: { kind: 'counter', unit: '{error}' },
+    [METRIC_PROCESS_CONTEXT_SWITCHES]: { kind: 'counter', unit: '{context_switch}' },
+    [METRIC_PROCESS_THREAD_COUNT]: { kind: 'upDownCounter', unit: '{thread}' },
+    [METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT]: { kind: 'upDownCounter', unit: '{file_descriptor}' },
+    [METRIC_V8JS_RESOURCE_ACTIVE]: { kind: 'upDownCounter', unit: '{resource}' },
+    [METRIC_NODEJS_EVENTLOOP_UTILIZATION]: { kind: 'gauge', unit: '1' },
+} as const;
+
+const COLLECTIONS = new Map([
     [constants.NODE_PERFORMANCE_GC_MAJOR, V8JS_GC_TYPE_VALUE_MAJOR],
     [constants.NODE_PERFORMANCE_GC_MINOR, V8JS_GC_TYPE_VALUE_MINOR],
     [constants.NODE_PERFORMANCE_GC_MINOR_MARK_SWEEP, V8JS_GC_TYPE_VALUE_MINOR],
@@ -41,81 +109,132 @@ const gcTypes = new Map([
     [constants.NODE_PERFORMANCE_GC_WEAKCB, V8JS_GC_TYPE_VALUE_WEAKCB],
 ]);
 
-const spaces = { [METRIC_V8JS_MEMORY_HEAP_SPACE_SIZE]: 'space_size', [METRIC_V8JS_MEMORY_HEAP_USED]: 'space_used_size', [METRIC_V8JS_MEMORY_HEAP_SPACE_AVAILABLE_SIZE]: 'space_available_size', [METRIC_V8JS_MEMORY_HEAP_SPACE_PHYSICAL_SIZE]: 'physical_space_size' } as const;
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Readings = readonly (readonly [metric: keyof typeof INSTRUMENTS, value: number | undefined, attributes?: Metric.Metric.AttributeSet])[];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const gcEntry = Schema.is(Schema.Struct({ detail: Schema.Struct({ kind: Schema.Int }) }));
+const size = UndefinedOr.map(ByteSize.toNumberUnsafe);
 
-const RuntimeMetrics = {
-    heap: Series.observe(
-        () => new Map(getHeapSpaceStatistics().map((space) => [space.space_name, space])),
-        (name, register) => Record.collect(spaces, (id, field) => register(Metric.gauge(id, { attributes: { [ATTR_V8JS_HEAP_SPACE_NAME]: name, unit: 'By' } }), (space) => ({ value: space[field] }))),
-    ),
-    resources: (maximum: number) =>
-        Effect.suspend(() => {
-            const classify = Series.limit(maximum);
-            return Series.observe(
-                () => Map.groupBy(process.getActiveResourcesInfo(), classify),
-                (type, register) => [register(Metric.gauge(METRIC_V8JS_RESOURCE_ACTIVE, { bigint: true, attributes: { [ATTR_V8JS_RESOURCE_TYPE]: type, unit: '{resource}' } }), (group) => ({ value: BigInt(group.length) }))],
-            );
-        }),
-    eventLoop: Effect.fnUntraced(function* (options?: EventLoopMonitorOptions) {
-        const delay = yield* Effect.acquireDisposable(Effect.sync(() => monitorEventLoopDelay(options)));
-        delay.enable();
-        const initial = eventLoopUtilization();
-        const previous = MutableRef.make(initial);
-        const durations = {
-            [METRIC_NODEJS_EVENTLOOP_DELAY_MIN]: () => delay.min,
-            [METRIC_NODEJS_EVENTLOOP_DELAY_MAX]: () => delay.max,
-            [METRIC_NODEJS_EVENTLOOP_DELAY_MEAN]: () => delay.mean,
-            [METRIC_NODEJS_EVENTLOOP_DELAY_STDDEV]: () => delay.stddev,
-            [METRIC_NODEJS_EVENTLOOP_DELAY_P50]: () => delay.percentile(50),
-            [METRIC_NODEJS_EVENTLOOP_DELAY_P90]: () => delay.percentile(90),
-            [METRIC_NODEJS_EVENTLOOP_DELAY_P99]: () => delay.percentile(99),
-        };
-        return yield* Series.observe(
-            () => {
-                const current = eventLoopUtilization();
-                const elapsed = eventLoopUtilization(current, initial);
-                const window = eventLoopUtilization(current, MutableRef.getAndSet(previous, current));
-                const observations = {
-                    ...Record.map(durations, (read) => (delay.count === 0 ? 0 : Duration.toSeconds({ nanoseconds: read() }))),
-                    [METRIC_NODEJS_EVENTLOOP_UTILIZATION]: window.utilization || 0,
-                    [NODEJS_EVENTLOOP_STATE_VALUE_ACTIVE]: Duration.toSeconds(elapsed.active),
-                    [NODEJS_EVENTLOOP_STATE_VALUE_IDLE]: Duration.toSeconds(elapsed.idle),
-                };
-                delay.reset();
-                return new Map(Record.toEntries(observations));
-            },
-            (key, register) => [
-                key === NODEJS_EVENTLOOP_STATE_VALUE_ACTIVE || key === NODEJS_EVENTLOOP_STATE_VALUE_IDLE
-                    ? register(Metric.counter(METRIC_NODEJS_EVENTLOOP_TIME, { incremental: true, attributes: { [ATTR_NODEJS_EVENTLOOP_STATE]: key, unit: 's' } }), (count) => ({ count, incremental: true }))
-                    : register(Metric.gauge(key, { attributes: { unit: key === METRIC_NODEJS_EVENTLOOP_UTILIZATION ? '1' : 's' } }), (value) => ({ value })),
-            ],
-        );
-    }),
-    garbageCollection: (duration: Metric.Metric<Duration.Duration, unknown>) =>
-        Layer.effectDiscard(
-            Effect.gen(function* () {
-                const context = yield* Effect.context<never>();
-                const record = (entry: PerformanceEntry) => {
-                    const kind = gcEntry(entry) ? gcTypes.get(entry.detail.kind) : undefined;
-                    Metric.withAttributes(duration, { [ATTR_V8JS_GC_TYPE]: kind ?? ERROR_TYPE_VALUE_OTHER }).updateUnsafe(Duration.millis(entry.duration), context);
-                };
-                const observer = yield* Effect.acquireRelease(
-                    Effect.sync(() => new PerformanceObserver((entries) => entries.getEntries().forEach(record))),
-                    (subscription) =>
-                        Effect.sync(() => {
-                            subscription.takeRecords().forEach(record);
-                            subscription.disconnect();
-                        }),
-                );
-                observer.observe({ entryTypes: ['gc'] });
+const counted = <A>(read: Effect.Effect<A, PlatformError.PlatformError>, absent: A) => Effect.catch(read, (error) => Effect.as(Effect.logWarning('system counters unavailable', Cause.fail(error)), absent));
+
+const readProcess = Effect.fnUntraced(function* ({ process: counters }: OsCounters['Service']) {
+    const { threads, virtual, descriptors, disk } = yield* counted(counters, {});
+    const usage = process.resourceUsage();
+    return [
+        [METRIC_PROCESS_UPTIME, process.uptime()],
+        [METRIC_PROCESS_CPU_TIME, usage.userCPUTime / 1e6, { [ATTR_CPU_MODE]: CPU_MODE_VALUE_USER }],
+        [METRIC_PROCESS_CPU_TIME, usage.systemCPUTime / 1e6, { [ATTR_CPU_MODE]: CPU_MODE_VALUE_SYSTEM }],
+        [METRIC_PROCESS_MEMORY_USAGE, process.memoryUsage.rss()],
+        [METRIC_PROCESS_MEMORY_VIRTUAL, size(virtual)],
+        [METRIC_PROCESS_THREAD_COUNT, threads],
+        [METRIC_PROCESS_UNIX_FILE_DESCRIPTOR_COUNT, descriptors],
+        [METRIC_PROCESS_PAGING_FAULTS, usage.minorPageFault, { [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR }],
+        [METRIC_PROCESS_PAGING_FAULTS, usage.majorPageFault, { [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR }],
+        [METRIC_PROCESS_CONTEXT_SWITCHES, usage.voluntaryContextSwitches, { [ATTR_PROCESS_CONTEXT_SWITCH_TYPE]: PROCESS_CONTEXT_SWITCH_TYPE_VALUE_VOLUNTARY }],
+        [METRIC_PROCESS_CONTEXT_SWITCHES, usage.involuntaryContextSwitches, { [ATTR_PROCESS_CONTEXT_SWITCH_TYPE]: PROCESS_CONTEXT_SWITCH_TYPE_VALUE_INVOLUNTARY }],
+        [METRIC_PROCESS_DISK_IO, size(disk?.[DISK_IO_DIRECTION_VALUE_READ]), { [ATTR_DISK_IO_DIRECTION]: DISK_IO_DIRECTION_VALUE_READ }],
+        [METRIC_PROCESS_DISK_IO, size(disk?.[DISK_IO_DIRECTION_VALUE_WRITE]), { [ATTR_DISK_IO_DIRECTION]: DISK_IO_DIRECTION_VALUE_WRITE }],
+        [METRIC_PROCESS_DISK_OPERATIONS, usage.fsRead, { [ATTR_DISK_IO_DIRECTION]: DISK_IO_DIRECTION_VALUE_READ }],
+        [METRIC_PROCESS_DISK_OPERATIONS, usage.fsWrite, { [ATTR_DISK_IO_DIRECTION]: DISK_IO_DIRECTION_VALUE_WRITE }],
+    ] satisfies Readings;
+});
+
+const readSystem = Effect.fnUntraced(function* ({ memory, interfaces }: OsCounters['Service']) {
+    const { used, available, paging } = yield* counted(memory, {});
+    const limit = totalmem();
+    const free = size(available) ?? UndefinedOr.map(size(used), (held) => limit - held);
+    const paged = (direction: string, type: string) => ({ [ATTR_SYSTEM_PAGING_DIRECTION]: direction, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: type });
+    return [
+        [METRIC_SYSTEM_UPTIME, uptime()],
+        ...cpus().flatMap(({ times }, index) => Record.collect(PROCESSORS, (field, mode) => [METRIC_SYSTEM_CPU_TIME, times[field] / 1000, { [ATTR_CPU_LOGICAL_NUMBER]: `${index}`, [ATTR_CPU_MODE]: mode }] as const)),
+        [METRIC_SYSTEM_MEMORY_LIMIT, limit],
+        [METRIC_SYSTEM_MEMORY_USAGE, free, { [ATTR_SYSTEM_MEMORY_STATE]: SYSTEM_MEMORY_STATE_VALUE_AVAILABLE }],
+        [METRIC_SYSTEM_MEMORY_USAGE, UndefinedOr.map(free, (unused) => limit - unused), { [ATTR_SYSTEM_MEMORY_STATE]: SYSTEM_MEMORY_STATE_VALUE_USED }],
+        [METRIC_SYSTEM_PAGING_FAULTS, UndefinedOr.map(paging, ({ faults, majorFaults = 0 }) => faults - majorFaults), paging?.majorFaults === undefined ? {} : { [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR }],
+        [METRIC_SYSTEM_PAGING_FAULTS, paging?.majorFaults, { [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR }],
+        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.pageins, paged(SYSTEM_PAGING_DIRECTION_VALUE_IN, SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR)],
+        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.pageouts, paged(SYSTEM_PAGING_DIRECTION_VALUE_OUT, SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR)],
+        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.swapins, paged(SYSTEM_PAGING_DIRECTION_VALUE_IN, SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR)],
+        [METRIC_SYSTEM_PAGING_OPERATIONS, paging?.swapouts, paged(SYSTEM_PAGING_DIRECTION_VALUE_OUT, SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR)],
+        ...(yield* counted(interfaces, [])).flatMap(({ name, traffic }) =>
+            Record.toEntries(traffic).flatMap(([direction, transfer]): Readings => {
+                const attributes = { [ATTR_NETWORK_INTERFACE_NAME]: name, [ATTR_NETWORK_IO_DIRECTION]: direction };
+                return [
+                    [METRIC_SYSTEM_NETWORK_IO, size(transfer.bytes), attributes],
+                    [METRIC_SYSTEM_NETWORK_PACKET_COUNT, transfer.packets, attributes],
+                    [METRIC_SYSTEM_NETWORK_ERRORS, transfer.errors, attributes],
+                    [METRIC_SYSTEM_NETWORK_PACKET_DROPPED, transfer.dropped, attributes],
+                ];
             }),
         ),
-};
+    ] satisfies Readings;
+});
+
+const readV8 = Effect.sync((): Readings => [
+    ...getHeapSpaceStatistics().flatMap((space) => Record.collect(SPACES, (metric, field) => [metric, space[field], { [ATTR_V8JS_HEAP_SPACE_NAME]: space.space_name }] as const)),
+    ...Array.map(Record.toEntries(Array.groupBy(process.getActiveResourcesInfo(), Function.identity)), ([type, active]) => [METRIC_V8JS_RESOURCE_ACTIVE, active.length, { [ATTR_V8JS_RESOURCE_TYPE]: type }] as const),
+]);
+
+const watchEventLoop = Effect.fnUntraced(function* (options: EventLoopMonitorOptions) {
+    const delay = yield* Effect.acquireDisposable(Effect.sync(() => monitorEventLoopDelay(options)));
+    delay.enable();
+    const previous = MutableRef.make(eventLoopUtilization());
+    return (): Readings => {
+        const current = eventLoopUtilization();
+        const { utilization } = eventLoopUtilization(current, MutableRef.getAndSet(previous, current));
+        const seconds = (nanoseconds: number) => (delay.count === 0 ? 0 : nanoseconds / 1e9);
+        const readings: Readings = [
+            [METRIC_NODEJS_EVENTLOOP_DELAY_MIN, seconds(delay.min)],
+            [METRIC_NODEJS_EVENTLOOP_DELAY_MAX, seconds(delay.max)],
+            [METRIC_NODEJS_EVENTLOOP_DELAY_MEAN, seconds(delay.mean)],
+            [METRIC_NODEJS_EVENTLOOP_DELAY_STDDEV, seconds(delay.stddev)],
+            ...Record.collect(DELAYS, (metric, percentile) => [metric, seconds(delay.percentile(percentile))] as const),
+            [METRIC_NODEJS_EVENTLOOP_UTILIZATION, utilization || 0],
+            [METRIC_NODEJS_EVENTLOOP_TIME, current.active / 1000, { [ATTR_NODEJS_EVENTLOOP_STATE]: NODEJS_EVENTLOOP_STATE_VALUE_ACTIVE }],
+            [METRIC_NODEJS_EVENTLOOP_TIME, current.idle / 1000, { [ATTR_NODEJS_EVENTLOOP_STATE]: NODEJS_EVENTLOOP_STATE_VALUE_IDLE }],
+        ];
+        delay.reset();
+        return readings;
+    };
+});
+
+const isCollection = Schema.is(Schema.Struct({ detail: Schema.Struct({ kind: Schema.Int }) }));
+
+const recordCollections = Effect.fnUntraced(function* (boundaries: Parameters<typeof Operation.duration>[1]) {
+    const context = yield* Effect.context<never>();
+    const duration = Operation.duration(METRIC_V8JS_GC_DURATION, boundaries);
+    const record = (entry: PerformanceEntry) => {
+        Metric.withAttributes(duration, { [ATTR_V8JS_GC_TYPE]: (isCollection(entry) ? COLLECTIONS.get(entry.detail.kind) : undefined) ?? ERROR_TYPE_VALUE_OTHER }).updateUnsafe(Duration.millis(entry.duration), context);
+    };
+    const observer = yield* Effect.acquireRelease(
+        Effect.sync(() => new PerformanceObserver((entries) => entries.getEntries().forEach(record))),
+        (subscription) =>
+            Effect.sync(() => {
+                subscription.takeRecords().forEach(record);
+                subscription.disconnect();
+            }),
+    );
+    observer.observe({ entryTypes: ['gc'] });
+});
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const runtimeMetrics = ({
+    fibers = true,
+    v8 = true,
+    eventLoop = {},
+    garbageCollection = { min: '1 milli', max: '10 seconds' },
+    system = false,
+}: { readonly fibers?: boolean; readonly v8?: boolean; readonly eventLoop?: false | EventLoopMonitorOptions; readonly garbageCollection?: false | Parameters<typeof Operation.duration>[1]; readonly system?: boolean } = {}) =>
+    Effect.gen(function* () {
+        const counters = Option.getOrElse(yield* Effect.serviceOption(OsCounters), () => OsCounters.fromProc());
+        yield* garbageCollection === false ? Effect.void : recordCollections(garbageCollection);
+        const reads = [readProcess(counters), ...(v8 ? [readV8] : []), ...(eventLoop === false ? [] : [Effect.sync(yield* watchEventLoop(eventLoop))]), ...(system ? [readSystem(counters)] : [])];
+        return Layer.merge(observe(INSTRUMENTS, Effect.map(Effect.all(reads), Array.flatten)), fibers ? Metric.enableRuntimeMetricsLayer : Layer.empty);
+    }).pipe(Layer.unwrap);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { RuntimeMetrics };
+export { runtimeMetrics };

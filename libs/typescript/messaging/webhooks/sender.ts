@@ -77,7 +77,7 @@ const Broadcast = Schema.Struct({ concurrency: Schema.Int.check(Schema.isGreater
 
 class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never, RLoad = never, ESign = never, ERetry = never, RRetry = never, EBreaker = never> {
     static readonly metrics = Operation.make(
-        { duration: Operation.duration(METRIC_MESSAGING_CLIENT_OPERATION_DURATION, { min: '5 millis', max: '10 seconds', precision: 0.35 }), count: Metric.counter(METRIC_MESSAGING_CLIENT_SENT_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
+        { duration: Operation.duration(METRIC_MESSAGING_CLIENT_OPERATION_DURATION, { min: '5 millis', max: '10 seconds' }), count: Metric.counter(METRIC_MESSAGING_CLIENT_SENT_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
         { attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_SEND } },
     );
 
