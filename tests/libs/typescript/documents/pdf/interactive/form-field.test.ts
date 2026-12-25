@@ -37,19 +37,19 @@ const values = (document: PdfDocument) =>
 const FILLED = { code: 'A1B2C', agree: true, plan: 'basic', country: 'DE', tags: ['alpha', 'gamma'] };
 const form = samplePdf({}).pipe(
     Effect.tap((document) => {
-        const at = (row: number, { x = 50, width = 30 } = {}) => ({ page: 0, bounds: Box.make({ x, y: 50 + 40 * row, width, height: 18 }) });
+        const widgetAt = (row: number, { x = 50, width = 30 } = {}) => ({ page: 0, bounds: Box.make({ x, y: 50 + 40 * row, width, height: 18 }) });
         return FormField.create(document, [
-            FormField.Definition.Text({ name: 'code', maxLength: 5, widgets: [at(0, { width: 80 })] }),
-            FormField.Definition.Checkbox({ name: 'agree', widgets: [at(1)] }),
+            FormField.Definition.Text({ name: 'code', maxLength: 5, widgets: [widgetAt(0, { width: 80 })] }),
+            FormField.Definition.Checkbox({ name: 'agree', widgets: [widgetAt(1)] }),
             FormField.Definition.Radio({
                 name: 'plan',
                 widgets: [
-                    { ...at(2), option: 'basic' },
-                    { ...at(2, { x: 90 }), option: 'pro' },
+                    { ...widgetAt(2), option: 'basic' },
+                    { ...widgetAt(2, { x: 90 }), option: 'pro' },
                 ],
             }),
-            FormField.Definition.ComboBox({ name: 'country', options: ['US', 'DE', 'JP'], widgets: [at(3)] }),
-            FormField.Definition.ListBox({ name: 'tags', options: ['alpha', 'beta', 'gamma'], multiSelect: true, widgets: [at(4)] }),
+            FormField.Definition.ComboBox({ name: 'country', options: ['US', 'DE', 'JP'], widgets: [widgetAt(3)] }),
+            FormField.Definition.ListBox({ name: 'tags', options: ['alpha', 'beta', 'gamma'], multiSelect: true, widgets: [widgetAt(4)] }),
             FormField.Definition.Signature({ name: 'approval' }),
         ]);
     }),
@@ -111,9 +111,9 @@ describe('form fields', () => {
             const blank = yield* values(document);
             yield* FormField.fill(document, FILLED);
             yield* FormField.reset(document, ['code']);
-            const named = yield* values(document);
+            const afterNamedReset = yield* values(document);
             yield* FormField.reset(document);
-            assert.deepStrictEqual([named, yield* values(document)], [{ ...FILLED, code: '' }, blank]);
+            assert.deepStrictEqual([afterNamedReset, yield* values(document)], [{ ...FILLED, code: '' }, blank]);
         }),
     );
 

@@ -4,7 +4,9 @@ import { Option, Schema, Tuple } from 'effect';
 
 type Role = typeof Role.Type;
 
-const decodeHeading = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['H', Schema.Int]));
+const Level = Schema.Int.check(Schema.isGreaterThan(0));
+
+const decodeHeading = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['H', Level]));
 
 const Role = Object.assign(
     Schema.Union([
@@ -61,7 +63,7 @@ const Role = Object.assign(
             'BibEntry',
             'Code',
         ]),
-        Schema.TemplateLiteral(['H', Schema.Int.check(Schema.isGreaterThan(0))]),
+        Schema.TemplateLiteral(['H', Level]),
     ]),
     { level: (role: string): Option.Option<number> => Option.map(decodeHeading(role), Tuple.get(1)) },
 );

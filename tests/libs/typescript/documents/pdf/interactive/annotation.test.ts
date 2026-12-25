@@ -31,8 +31,8 @@ describe('page annotations', () => {
             assert.containSubset(listed, annotations);
             assert.isFalse(listed.some((annotation) => 'callout' in annotation));
             const read = yield* readWithQpdf(saved);
-            const written = (index: number, ...path: readonly string[]) => read('pages', 0, 'object', '/Annots', index, ...path);
-            assert.deepStrictEqual([written(0, '/C'), written(0, '/IC'), written(0, '/BS', '/D'), written(1, '/L'), written(1, '/LE'), written(2, '/Rect'), written(2, '/Q')], [[1, 0, 0], [0, 1, 0], [4, 2], [40, 592, 220, 592], ['/None', '/ClosedArrow'], [50, 496, 230, 532], 1]);
+            const readEntry = (index: number, ...path: readonly string[]) => read('pages', 0, 'object', '/Annots', index, ...path);
+            assert.deepStrictEqual([readEntry(0, '/C'), readEntry(0, '/IC'), readEntry(0, '/BS', '/D'), readEntry(1, '/L'), readEntry(1, '/LE'), readEntry(2, '/Rect'), readEntry(2, '/Q')], [[1, 0, 0], [0, 1, 0], [4, 2], [40, 592, 220, 592], ['/None', '/ClosedArrow'], [50, 496, 230, 532], 1]);
         }),
     );
 
@@ -48,9 +48,9 @@ describe('page annotations', () => {
             const line = [Point.of(10, 20), Point.of(60, 45), Point.of(110, 45)] as const;
             yield* Annotation.add(page, Annotation.cases.FreeText.make({ rect: Box.make({ x: 110, y: 30, width: 80, height: 30 }), contents: 'Weld', intent: 'FreeTextCallout', callout: { line, style: 'OpenArrow' } }));
             const [listed] = yield* Annotation.list(page);
-            const written = (yield* readWithQpdf(document))('pages', 0, 'object', '/Annots', 0, '/CL');
+            const coordinates = (yield* readWithQpdf(document))('pages', 0, 'object', '/Annots', 0, '/CL');
             assert.containSubset(listed, { callout: { line, style: 'OpenArrow' } });
-            assert.deepStrictEqual(written, [70, 30, 95, 80, 95, 130]);
+            assert.deepStrictEqual(coordinates, [70, 30, 95, 80, 95, 130]);
         }),
     );
 
@@ -61,8 +61,8 @@ describe('page annotations', () => {
             const page = yield* document.page(0);
             yield* Effect.forEach(['Keep', 'Drop', 'Drop'], (contents) => Annotation.add(page, Annotation.cases.Square.make({ rect: Box.make({ x: 50, y: 50, width: 20, height: 20 }), contents })));
             const removed = yield* Annotation.remove(page, ({ contents }) => contents === 'Drop');
-            const kept = yield* Annotation.list(page);
-            assert.deepStrictEqual([removed, kept.map(({ contents }) => contents)], [2, ['Keep']]);
+            const remaining = yield* Annotation.list(page);
+            assert.deepStrictEqual([removed, remaining.map(({ contents }) => contents)], [2, ['Keep']]);
         }),
     );
 
@@ -83,13 +83,13 @@ describe('page annotations', () => {
         Effect.fnUntraced(function* () {
             const document = yield* samplePdf({ lines: ['SECRET', 'MARKED', 'KEPT'] });
             const page = yield* document.page(0);
-            const row = (at: number) => Box.make({ x: 60, y: 55 + 24 * at, width: 200, height: 20 });
+            const row = (index: number) => Box.make({ x: 60, y: 55 + 24 * index, width: 200, height: 20 });
             yield* Annotation.add(page, Annotation.cases.Redact.make({ rect: row(1), quads: [Quad.fromBox(row(1))] }));
             yield* Annotation.redact(page, { areas: [row(0)], text: 'Remove' });
-            const given = yield* pageTexts(document);
+            const textsOutside = yield* pageTexts(document);
             yield* Annotation.redact(page, { text: 'Remove' });
             const readable = new TextDecoder('latin1').decode(yield* document.save({ streams: 'decompressed' }));
-            assert.deepStrictEqual([given.map((text) => text.split(/\s+/v)), yield* pageTexts(document), ['SECRET', 'MARKED', 'KEPT'].map((word) => readable.includes(word)), yield* Annotation.list(page)], [[['MARKED', 'KEPT']], ['KEPT'], [false, false, true], []]);
+            assert.deepStrictEqual([textsOutside.map((text) => text.split(/\s+/v)), yield* pageTexts(document), ['SECRET', 'MARKED', 'KEPT'].map((word) => readable.includes(word)), yield* Annotation.list(page)], [[['MARKED', 'KEPT']], ['KEPT'], [false, false, true], []]);
         }),
     );
 
@@ -148,10 +148,10 @@ describe('page annotations', () => {
                     [50, 65],
                 ].map(([x = 0, y = 0]) => data[(y * 100 + x) * 4] === 0);
             });
-            const shown = yield* blue();
+            const beforeHiding = yield* blue();
             yield* OptionalContent.show(document, { object }, false);
             assert.deepStrictEqual(
-                [shown, yield* blue()],
+                [beforeHiding, yield* blue()],
                 [
                     [true, false],
                     [false, false],

@@ -17,7 +17,7 @@ describe('page rasters', () => {
             });
             const [page, recorded] = yield* Effect.all([document.page(0), document.page(0, { recorded: true })]);
             const [whole, replayed, trimmed] = yield* Effect.all([Raster.render(page, { resolution: 144 }), Raster.render(recorded, { resolution: 144 }), Raster.render(page, { resolution: 72, box: 'TrimBox' })]);
-            const red = whole.data.reduce((count, sample, at) => count + Number(at % 4 === 1 && sample === 0), 0);
+            const red = whole.data.reduce((count, sample, index) => count + Number(index % 4 === 1 && sample === 0), 0);
             assert.deepStrictEqual([whole.width, whole.height, whole.resolution, red], [144, 72, { x: 144, y: 144 }, 40 * 20]);
             assert.deepStrictEqual(replayed, whole);
             assert.deepStrictEqual([trimmed.width, trimmed.height, trimmed.x, trimmed.y, [...trimmed.data.subarray(0, 4)]], [20, 10, 10, 16, [255, 0, 0, 255]]);

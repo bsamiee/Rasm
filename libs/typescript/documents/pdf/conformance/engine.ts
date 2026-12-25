@@ -1,12 +1,14 @@
-import { Array, Context, DateTime, Duration, Effect, Exit, Match, Option, Record, Schema, type Scope } from 'effect';
+import { Array, Context, DateTime, Duration, Effect, Exit, Match, Number, Option, Record, Schema, SchemaTransformation, type Scope } from 'effect';
 import type { KuraOptions } from 'kura-pdf-wasm';
 import { Finding } from '#/conformance/finding';
 import { Standard } from '#/conformance/standard';
-import { PdfObject } from '#/engines/object';
+import type { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/object';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const ENGINE = 'kura' as const satisfies Finding['source'];
 const REJECTIONS = new Map<string, 'Malformed' | 'Missing' | 'Unavailable' | 'PasswordRequired' | 'Unsupported' | 'Nonconforming'>(
     Record.collect(
         {
@@ -46,23 +48,33 @@ type Job = {
     };
     readonly check: boolean;
     readonly profile?: string;
-    readonly vars?: Readonly<Record<string, string>>;
+    readonly variables?: Readonly<Record<string, string>>;
 };
 
-const Entries = Schema.Array(Finding).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+const Issues = Schema.Struct({
+    code: Schema.NonEmptyString,
+    detail: Schema.String,
+    severity: Schema.Literals([1, 2, 3]).transform(Finding.Severity.literals),
+    pages: Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: Number.decrement, encode: Number.increment })))),
+    fixed: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+    clause: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
+}).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])));
 
 const Rejection = Schema.Struct({ ok: Schema.Literal(false), errorCode: Schema.NonEmptyString, error: Schema.String, suggestedLevel: Schema.String.pipe(Schema.NullOr, Schema.optionalKey) });
 
-const Accepted = Schema.Struct({ ok: Schema.Literal(true), compliant: Schema.optionalKey(Schema.Boolean), pdf: Schema.optionalKey(Schema.Uint8Array), issues: Entries, analysis: Entries });
+const Accepted = Schema.Struct({ ok: Schema.Literal(true), compliant: Schema.optionalKey(Schema.Boolean), pdf: Schema.optionalKey(Schema.Uint8Array), issues: Issues, analysis: Issues });
 
 class ConformanceEngine extends Context.Reference<(input: Uint8Array, job: Job) => Effect.Effect<unknown, PdfError, Scope.Scope>>('@rasm/pdf/conformance/engine/ConformanceEngine', { defaultValue: () => wasm }) {
-    static readonly run = Effect.fnUntraced(function* (input: Uint8Array, job: Job) {
+    static readonly engine = ENGINE;
+
+    static readonly run = Effect.fnUntraced(function* (document: PdfDocument, { options, ...job }: Omit<Job, 'options'> & { readonly options?: Omit<Job['options'], 'password'> }) {
         const execute = yield* ConformanceEngine;
+        const { password } = document;
         const subject = Option.match(Option.filter(job.level, isStandard), { onNone: () => 'document', onSome: Standard.designation });
-        const raw = yield* execute(input, job);
+        const raw = yield* execute(yield* document.bytes, { ...job, options: { ...options, ...(password !== undefined && { password }) } });
         return yield* Option.match(decodeRejected(raw), {
-            onNone: () => decodeAccepted(raw).pipe(Effect.mapBoth({ onFailure: PdfError.from({ _tag: 'Failed', engine: 'kura' }, subject), onSuccess: ({ issues, analysis, ...outcome }) => ({ ...outcome, findings: [...issues, ...analysis] }) })),
-            onSome: (rejected) => Effect.fail(PdfError.of(reason(rejected, job.options.password), subject, rejected)),
+            onNone: () => decodeAccepted(raw).pipe(Effect.mapBoth({ onFailure: PdfError.from({ _tag: 'Failed', engine: ENGINE }, subject), onSuccess: ({ issues, analysis, ...outcome }) => ({ ...outcome, findings: [...issues, ...analysis].map((issue) => Finding.make({ ...issue, source: ENGINE })) }) })),
+            onSome: (rejected) => Effect.fail(PdfError.of(reason(rejected, password), subject, rejected)),
         });
     }, Effect.scoped);
 }
@@ -79,20 +91,20 @@ const reason = ({ errorCode, suggestedLevel }: typeof Rejection.Type, password: 
     Match.value(REJECTIONS.get(errorCode) ?? 'Failed').pipe(
         Match.withReturnType<PdfError['reason']>(),
         Match.when('PasswordRequired', () => ({ _tag: password === undefined ? 'PasswordRequired' : 'PasswordRejected' })),
-        Match.when('Nonconforming', (_tag) => ({ _tag, engine: 'kura', ...Record.getSomes({ suggested: decodeStandard(suggestedLevel) }) })),
-        Match.whenOr('Unsupported', 'Failed', (_tag) => ({ _tag, engine: 'kura' })),
+        Match.when('Nonconforming', (_tag) => ({ _tag, engine: ENGINE, ...Record.getSomes({ suggested: decodeStandard(suggestedLevel) }) })),
+        Match.whenOr('Unsupported', 'Failed', (_tag) => ({ _tag, engine: ENGINE })),
         Match.orElse((_tag) => ({ _tag })),
     );
 
 const module = Effect.runSync(Effect.tryPromise({ try: () => import('kura-pdf-wasm/engine/kura.js').then(({ default: create }) => create()), catch: PdfError.from({ _tag: 'Unavailable' }, 'kura-pdf-wasm') }).pipe(Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero))));
 
-const wasm = Effect.fnUntraced(function* (input: Uint8Array, { level, options: { convertObjects, embedSource = false, native, ...options }, check, profile, vars }: Job) {
-    yield* native === undefined ? Effect.void : PdfError.of({ _tag: 'Unsupported', engine: 'kura' }, 'native engine options');
+const wasm = Effect.fnUntraced(function* (input: Uint8Array, { level, options: { convertObjects, embedSource = false, native, ...options }, check, profile, variables }: Job) {
+    yield* native === undefined ? Effect.void : PdfError.of({ _tag: 'Unsupported', engine: ENGINE }, 'native engine options');
     const engine = yield* module;
     const now = encodeDate(yield* DateTime.now);
-    const given = {
+    const settings = {
         ...options,
-        ...Record.getSomes<string, unknown>({ profile: Option.fromUndefinedOr(profile), vars: Option.fromUndefinedOr(vars), convertObjects: Option.map(Option.fromUndefinedOr(convertObjects), (objects) => Array.ensure(objects).join(',')) }),
+        ...Record.getSomes<string, unknown>({ profile: Option.fromUndefinedOr(profile), vars: Option.fromUndefinedOr(variables), convertObjects: Option.map(Option.fromUndefinedOr(convertObjects), (objects) => Array.ensure(objects).join(',')) }),
         ...(embedSource && { embedSource: input }),
         ...(check && { check }),
         now,
@@ -102,9 +114,9 @@ const wasm = Effect.fnUntraced(function* (input: Uint8Array, { level, options: {
             engine.convert(
                 input,
                 Option.getOrElse(level, () => ''),
-                given,
+                settings,
             ),
-        catch: PdfError.from({ _tag: 'Failed', engine: 'kura' }, 'document'),
+        catch: PdfError.from({ _tag: 'Failed', engine: ENGINE }, 'document'),
     });
 });
 

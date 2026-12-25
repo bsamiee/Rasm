@@ -22,6 +22,6 @@ runMain(
                 },
                 options,
             ),
-        paddleLayer: Paddle.layer,
+        recognizer: Paddle,
     }).pipe(Effect.ensuring(Effect.sync(() => globalThis.close()))),
 );

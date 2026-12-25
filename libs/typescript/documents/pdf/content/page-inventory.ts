@@ -1,17 +1,16 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Array, Chunk, Data, Effect, Filter, HashSet, Match, MutableRef, Option, Order, Schema, String, Struct } from 'effect';
-import type { BlendMode, ColorSpace, ColorSpaceType, Image, Matrix, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Rect } from 'mupdf';
+import type { BlendMode, ColorSpace, Image, Matrix, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Rect } from 'mupdf';
 import type { Mupdf } from '#/engines/mupdf';
-import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/object';
 import { Page } from '#/page';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SUBSET = /^[A-Z]{6}\+/v;
 const POINTS_PER_INCH = Length.of(1, 'in').to('pt');
-const DEVICE = { Gray: ({ DeviceGray }) => DeviceGray, RGB: ({ DeviceRGB }) => DeviceRGB, CMYK: ({ DeviceCMYK }) => DeviceCMYK } satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
 const MEDIA = { DCTDecode: 'image/jpeg', JPXDecode: 'image/jp2' } as const;
 const PROCESS: ReadonlySet<string> = new Set(['Cyan', 'Magenta', 'Yellow', 'Black', 'All', 'None']);
 const BLENDS = { Normal: true, Multiply: true, Screen: true, Overlay: true, Darken: true, Lighten: true, ColorDodge: true, ColorBurn: true, HardLight: true, SoftLight: true, Difference: true, Exclusion: true, Hue: true, Saturation: true, Color: true, Luminosity: true } as const satisfies Record<BlendMode, true>;
@@ -62,14 +61,18 @@ type Own = Parameters<Parameters<Page['use']>[0]>[3];
 
 type Mark = Data.TaggedEnum<{
     Paint: { readonly bounds: Box; readonly alpha: number; readonly space: ColorSpace | null; readonly width: Option.Option<number> };
-    Image: { readonly bounds: Box; readonly alpha: number; readonly space: ColorSpace | null; readonly pointer: number; readonly attributes: ReturnType<typeof sampled>; readonly resolution: { readonly x: number; readonly y: number } };
+    Image: { readonly bounds: Box; readonly alpha: number; readonly space: ColorSpace | null; readonly pointer: number; readonly attributes: ReturnType<typeof readImageAttributes>; readonly resolution: { readonly x: number; readonly y: number } };
     Group: typeof Group.Type & { readonly bounds: Box; readonly alpha: number };
     Mask: { readonly bounds: Box };
 }>;
 
 const Mark = Data.taggedEnum<Mark>();
 
-const ColorSpaceFamily = Schema.TaggedUnion({ Device: { model: Schema.Literals(Struct.keys(DEVICE)) }, CIEBased: { model: Schema.Literals(['Gray', 'RGB', 'CMYK', 'Lab']) }, Indexed: {}, Separation: {}, DeviceN: { colorants: Schema.Int } });
+const FontSubtype = Schema.Literals(['Type1', 'MMType1', 'TrueType', 'Type3', 'CIDFontType0', 'CIDFontType2']);
+
+const OverprintMode = Schema.Literals([0, 1]);
+
+const ColorSpaceFamily = Schema.TaggedUnion({ Device: { model: Schema.Literals(['Gray', 'RGB', 'CMYK']) }, CIEBased: { model: Schema.Literals(['Gray', 'RGB', 'CMYK', 'Lab']) }, Indexed: {}, Separation: {}, DeviceN: { colorants: Schema.Int } });
 
 const Group = Schema.Struct({ isolated: Schema.Boolean, knockout: Schema.Boolean, blend: Schema.Literals(Struct.keys(BLENDS)) });
 
@@ -93,12 +96,12 @@ class PageInventory extends Schema.Class<PageInventory, { readonly brand: unique
     rotation: Page.Rotation,
     label: Schema.String,
     annotations: Schema.Array(Schema.Struct({ type: Schema.Literals(Struct.keys(ANNOTATIONS)), bounds: Box, contents: Schema.Option(Schema.String), author: Schema.Option(Schema.String) })),
-    fonts: Schema.Array(Schema.Struct({ resource: Schema.String, baseFont: Schema.Option(Schema.String), subtype: Schema.Option(Schema.Literals(['Type1', 'MMType1', 'TrueType', 'Type3', 'CIDFontType0', 'CIDFontType2'])), embedded: Schema.Boolean, subset: Schema.Boolean, toUnicode: Schema.Boolean })),
+    fonts: Schema.Array(Schema.Struct({ resource: Schema.String, baseFont: Schema.Option(Schema.String), subtype: Schema.Option(FontSubtype), embedded: Schema.Boolean, subset: Schema.Boolean, toUnicode: Schema.Boolean })),
     images: Schema.Array(Placement),
     colorSpaces: Schema.Array(ColorSpaceFamily),
     spotColorants: Schema.ReadonlySet(Schema.String),
     transparency: Schema.Struct({ softMask: Schema.Boolean, blendModes: Schema.ReadonlySet(Group.fields.blend), alpha: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), groups: Schema.Array(Group) }),
-    overprint: Schema.Struct({ fill: Schema.Boolean, stroke: Schema.Boolean, modes: Schema.ReadonlySet(Schema.Literals([0, 1])) }),
+    overprint: Schema.Struct({ fill: Schema.Boolean, stroke: Schema.Boolean, modes: Schema.ReadonlySet(OverprintMode) }),
     strokes: Schema.Array(Schema.Struct({ width: Box.Extent, bounds: Box })),
     paintedBounds: Schema.Option(Box),
 }) {
@@ -107,12 +110,12 @@ class PageInventory extends Schema.Class<PageInventory, { readonly brand: unique
     static readonly of = Effect.fn('PageInventory.of')((page: Page) =>
         page
             .use((loaded, pdf, library, own) => {
-                const marks = painted(loaded, library, own);
+                const marks = collectMarks(loaded, library, own);
                 const paints = Array.filterMap(marks, Filter.tagged('Paint'));
-                const placed = Array.filterMap(marks, Filter.tagged('Image'));
+                const placements = Array.filterMap(marks, Filter.tagged('Image'));
                 const groups = Array.filterMap(marks, Filter.tagged('Group'));
-                const { sources, ...resources } = held(loaded, pdf, own);
-                const drawn = [...paints, ...placed];
+                const { sources, ...resources } = readResources(loaded, pdf, own);
+                const visibleMarks = [...paints, ...placements];
                 const { boundaries, declaredBoundaries, rotation, label } = page;
                 return {
                     boundaries,
@@ -120,17 +123,17 @@ class PageInventory extends Schema.Class<PageInventory, { readonly brand: unique
                     rotation,
                     label,
                     ...resources,
-                    annotations: loaded.getAnnotations().map((annotation) => ({ type: annotation.getType(), bounds: Box.fromTuple(annotation.getBounds()), contents: written(annotation.getContents()), author: written(annotation.getAuthor()) })),
-                    images: placed.map(({ bounds, space, pointer, attributes, resolution }) => ({ ...attributes, bounds, resolution, colorSpace: family(space, library), source: Option.fromUndefinedOr(sources.get(pointer)) })),
-                    colorSpaces: Array.dedupe(Array.getSomes(drawn.map(({ space }) => family(space, library)))),
+                    annotations: loaded.getAnnotations().map((annotation) => ({ type: annotation.getType(), bounds: Box.fromTuple(annotation.getBounds()), contents: nonEmptyText(annotation.getContents()), author: nonEmptyText(annotation.getAuthor()) })),
+                    images: placements.map(({ bounds, space, pointer, attributes, resolution }) => ({ ...attributes, bounds, resolution, colorSpace: family(space, library), source: Option.fromUndefinedOr(sources.get(pointer)) })),
+                    colorSpaces: Array.dedupe(Array.getSomes(visibleMarks.map(({ space }) => family(space, library)))),
                     transparency: {
                         softMask: marks.some(Mark.$is('Mask')),
                         blendModes: new Set(groups.map(Struct.get('blend')).filter((blend) => blend !== library.Device.BLEND_NORMAL)),
-                        alpha: [...drawn, ...groups].reduce((lowest, { alpha }) => Math.min(lowest, alpha), 1),
+                        alpha: [...visibleMarks, ...groups].reduce((lowest, { alpha }) => Math.min(lowest, alpha), 1),
                         groups: Array.dedupe(groups.map(Struct.pick(Struct.keys(Group.fields)))),
                     },
                     strokes: paints.flatMap(({ width, bounds }) => Option.toArray(width).map((points) => ({ width: points, bounds }))),
-                    paintedBounds: Box.unionAll(drawn.map(Struct.get('bounds'))),
+                    paintedBounds: Box.unionAll(visibleMarks.map(Struct.get('bounds'))),
                 };
             })
             .pipe(Effect.flatMap((attributes) => Effect.mapError(decodeInventory(attributes), PdfError.from({ _tag: 'Malformed' }, `page ${page.index + 1}`)))),
@@ -163,24 +166,30 @@ class PageInventory extends Schema.Class<PageInventory, { readonly brand: unique
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeInventory = Schema.decodeUnknownEffect(PageInventory);
+const decodeFontSubtype = Schema.decodeUnknownOption(FontSubtype);
+const decodeOverprintMode = Schema.decodeUnknownOption(OverprintMode);
 
-const written = Option.liftPredicate(String.isNonEmpty);
+const nonEmptyText = Option.liftPredicate(String.isNonEmpty);
 
 const expansion = ([a, b, c, d]: Matrix): number => Math.sqrt(Math.abs(a * d - b * c));
 
-const sampled = (image: Image) => ({ width: image.getWidth(), height: image.getHeight(), bitsPerComponent: image.getBitsPerComponent(), components: image.getNumberOfComponents(), mask: image.getImageMask() });
+const readImageAttributes = (image: Image) => ({ width: image.getWidth(), height: image.getHeight(), bitsPerComponent: image.getBitsPerComponent(), components: image.getNumberOfComponents(), mask: image.getImageMask() });
 
-const family = (space: ColorSpace | null, { ColorSpace: spaces }: Library): Option.Option<{ readonly _tag: string; readonly model?: string; readonly colorants?: number }> =>
+const family = (space: ColorSpace | null, { ColorSpace: spaces }: Library) =>
     Option.map(Option.fromNullOr(space), (painting) => {
-        const model = painting.getType();
-        const colorants = painting.getNumberOfComponents();
-        const named = { Indexed: { _tag: 'Indexed' }, Separation: colorants === 1 ? { _tag: 'Separation' } : { _tag: 'DeviceN', colorants } };
-        return model in named ? named[model === 'Indexed' ? model : 'Separation'] : { _tag: Object.values(DEVICE).some((device) => device(spaces).pointer === painting.pointer) ? 'Device' : 'CIEBased', model };
+        const components = painting.getNumberOfComponents();
+        const isDevice = [spaces.DeviceGray, spaces.DeviceRGB, spaces.DeviceCMYK].some(({ pointer }) => pointer === painting.pointer);
+        return Match.value(painting.getType()).pipe(
+            Match.withReturnType<{ readonly _tag: string; readonly model?: string; readonly colorants?: number }>(),
+            Match.when('Indexed', (_tag) => ({ _tag })),
+            Match.when('Separation', (_tag) => (components === 1 ? { _tag } : { _tag: 'DeviceN', colorants: components })),
+            Match.orElse((model) => ({ _tag: isDevice ? 'Device' : 'CIEBased', model })),
+        );
     });
 
 // --- [PAINTING]
 
-const painted = (page: PDFPage, { Device, Matrix: matrices, Rect: rects }: Library, own: Own): readonly Mark[] => {
+const collectMarks = (page: PDFPage, { Device, Matrix: matrices, Rect: rects }: Library, own: Own): readonly Mark[] => {
     const deviceState = MutableRef.make({ clips: [Option.some(Box.fromTuple(page.getBounds('MediaBox')))], tiles: Array.empty<Rect>(), masks: 0, marks: Chunk.empty<Mark>() });
     const change = (update: (state: (typeof deviceState)['current']) => Partial<(typeof deviceState)['current']>): void => {
         MutableRef.update(deviceState, (state) => ({ ...state, ...update(state) }));
@@ -208,7 +217,7 @@ const painted = (page: PDFPage, { Device, Matrix: matrices, Rect: rects }: Libra
     const clip = (visible: Option.Option<Box>): void => change(({ clips }) => ({ clips: [...clips, visible] }));
     const paint = (rect: Rect, space: ColorSpace | null, alpha: number, width = Option.none<number>()): void => record(region(rect), (bounds) => Mark.Paint({ bounds, space, alpha, width }));
     const place = (image: Image, space: ColorSpace | null, ctm: Matrix, alpha: number): void => {
-        const attributes = sampled(image);
+        const attributes = readImageAttributes(image);
         record(placement(ctm), (bounds) => Mark.Image({ bounds, alpha, space, attributes, pointer: Number(image.pointer), resolution: { x: (attributes.width * POINTS_PER_INCH) / Math.hypot(ctm[0], ctm[1]), y: (attributes.height * POINTS_PER_INCH) / Math.hypot(ctm[2], ctm[3]) } }));
     };
     const device = own(
@@ -248,9 +257,9 @@ const painted = (page: PDFPage, { Device, Matrix: matrices, Rect: rects }: Libra
 
 const scopes = (visited: HashSet.HashSet<number>, resources: PDFObject): readonly [HashSet.HashSet<number>, readonly PDFObject[]] => {
     const owners = [...['XObject', 'Pattern', 'Font'].flatMap((category) => PdfObject.entries(resources.get(category)).map(([, owner]) => owner)), ...PdfObject.entries(resources.get('ExtGState')).map(([, state]) => state.get('SMask', 'G'))].filter((owner) => !owner.isNull() && !owner.get('Resources').isNull());
-    const [reached, nested] = Array.mapAccum(owners, visited, (seen, owner) => {
+    const [reached, nested] = Array.mapAccum(owners, visited, (visitedNumbers, owner) => {
         const number = owner.asIndirect();
-        return number > 0 && HashSet.has(seen, number) ? ([seen, []] as const) : scopes(number > 0 ? HashSet.add(seen, number) : seen, owner.get('Resources'));
+        return number > 0 && HashSet.has(visitedNumbers, number) ? ([visitedNumbers, []] as const) : scopes(number > 0 ? HashSet.add(visitedNumbers, number) : visitedNumbers, owner.get('Resources'));
     });
     return [reached, [resources, ...nested.flat()]];
 };
@@ -264,13 +273,13 @@ const colorants = (space: PDFObject): readonly string[] =>
         Match.orElse(() => []),
     );
 
-const held = (page: PDFPage, pdf: PDFDocument, own: Own) => {
-    const [, reached] = scopes(HashSet.empty(), page.getObject().getInheritable('Resources'));
+const readResources = (page: PDFPage, pdf: PDFDocument, own: Own) => {
+    const reached = Option.toArray(PdfObject.present(page.getObject().getInheritable('Resources'))).flatMap((resources) => scopes(HashSet.empty(), resources)[1]);
     const entries = (category: string) => reached.flatMap((scope) => PdfObject.entries(scope.get(category)));
     const states = entries('ExtGState').map(([, state]) => {
         const stroke = state.get('OP');
         const fill = PdfObject.present(state.get('op')).pipe(Option.getOrElse(() => stroke));
-        return { stroke: stroke.asBoolean(), fill: fill.asBoolean(), mode: state.get('OPM') };
+        return { stroke: stroke.asBoolean(), fill: fill.asBoolean(), mode: Option.flatMap(PdfObject.present(state.get('OPM')), (mode) => decodeOverprintMode(mode.valueOf())) };
     });
     const images = entries('XObject').filter(([, object]) => object.isStream() && object.get('Subtype').asName() === 'Image');
     return {
@@ -280,8 +289,8 @@ const held = (page: PDFPage, pdf: PDFDocument, own: Own) => {
                 const baseFont = font.get('BaseFont').asName();
                 return {
                     resource,
-                    baseFont: written(baseFont),
-                    subtype: Option.liftPredicate(program.get('Subtype').asName(), (subtype) => ['Type1', 'MMType1', 'TrueType', 'Type3', 'CIDFontType0', 'CIDFontType2'].includes(subtype)),
+                    baseFont: nonEmptyText(baseFont),
+                    subtype: decodeFontSubtype(program.get('Subtype').asName()),
                     embedded: [['CharProcs'], ['FontDescriptor', 'FontFile'], ['FontDescriptor', 'FontFile2'], ['FontDescriptor', 'FontFile3']].some((path) => !program.get(...path).isNull()),
                     subset: SUBSET.test(baseFont),
                     toUnicode: !font.get('ToUnicode').isNull(),
@@ -289,7 +298,7 @@ const held = (page: PDFPage, pdf: PDFDocument, own: Own) => {
             }),
         ),
         spotColorants: new Set([...entries('ColorSpace').map(([, space]) => space), ...[...entries('XObject'), ...entries('Shading')].map(([, owner]) => owner.get('ColorSpace')), ...entries('Pattern').map(([, pattern]) => pattern.get('Shading', 'ColorSpace'))].flatMap(colorants).filter((name) => !PROCESS.has(name))),
-        overprint: { fill: states.some(Struct.get('fill')), stroke: states.some(Struct.get('stroke')), modes: new Set(states.filter(({ fill, stroke, mode }) => (fill || stroke) && [0, 1].includes(mode.asNumber()) && mode.isNumber()).map(({ mode }) => mode.asNumber())) },
+        overprint: { fill: states.some(Struct.get('fill')), stroke: states.some(Struct.get('stroke')), modes: new Set(states.flatMap(({ fill, stroke, mode }) => (fill || stroke ? Option.toArray(mode) : []))) },
         sources: new Map(images.map(([resource, object]) => [Number(own(pdf.loadImage(object)).pointer), { object: object.asIndirect(), resource, filters: PdfObject.items(object.get('Filter')).map((filter) => filter.asName()) }])),
     };
 };

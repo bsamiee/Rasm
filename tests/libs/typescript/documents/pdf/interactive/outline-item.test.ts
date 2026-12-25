@@ -8,7 +8,7 @@ import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const at = (page: number) => Destination.cases.Internal.make({ page, view: Destination.View.cases.Fit.make({}) });
+const toPage = (page: number) => Destination.cases.Internal.make({ page, view: Destination.View.cases.Fit.make({}) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ describe('document outline', () => {
             const document = yield* samplePdf({}, {});
             yield* OutlineItem.write(document, [OutlineItem.make({ title: 'Former', open: false, children: [] })]);
             const outline = [
-                OutlineItem.make({ title: 'Cover', destination: at(0), open: true, children: [OutlineItem.make({ title: 'Chapter', destination: at(1), open: false, children: [OutlineItem.make({ title: 'Section', open: false, children: [] })] })] }),
+                OutlineItem.make({ title: 'Cover', destination: toPage(0), open: true, children: [OutlineItem.make({ title: 'Chapter', destination: toPage(1), open: false, children: [OutlineItem.make({ title: 'Section', open: false, children: [] })] })] }),
                 OutlineItem.make({ title: 'Reference', destination: Destination.cases.External.make({ uri: new URL('https://example.com/spec') }), open: false, children: [] }),
             ];
             yield* OutlineItem.write(document, outline);
@@ -47,11 +47,11 @@ describe('document outline', () => {
         'refuses a page the document lacks and keeps its outline until emptied',
         Effect.fnUntraced(function* () {
             const document = yield* samplePdf({});
-            const held = [OutlineItem.make({ title: 'Held', open: false, children: [] })];
-            yield* OutlineItem.write(document, held);
-            const beyond = OutlineItem.make({ title: 'Parent', open: true, children: [OutlineItem.make({ title: 'Beyond', destination: at(1), open: false, children: [] })] });
+            const outline = [OutlineItem.make({ title: 'Held', open: false, children: [] })];
+            yield* OutlineItem.write(document, outline);
+            const beyond = OutlineItem.make({ title: 'Parent', open: true, children: [OutlineItem.make({ title: 'Beyond', destination: toPage(1), open: false, children: [] })] });
             const { reason } = yield* Effect.flip(OutlineItem.write(document, [beyond]));
-            assert.deepStrictEqual([reason, yield* OutlineItem.read(document)], [{ _tag: 'Missing' }, held]);
+            assert.deepStrictEqual([reason, yield* OutlineItem.read(document)], [{ _tag: 'Missing' }, outline]);
             yield* OutlineItem.write(document, []);
             assert.deepStrictEqual(yield* OutlineItem.read(document), []);
         }),

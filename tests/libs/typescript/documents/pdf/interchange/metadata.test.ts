@@ -8,8 +8,6 @@ import { vi } from 'vitest';
 import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readPacket = (document: PdfDocument) => document.use('packet', (pdf) => pdf.getTrailer().get('Root', 'Metadata').readStream().asString());

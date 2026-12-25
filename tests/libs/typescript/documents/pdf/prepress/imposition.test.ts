@@ -48,9 +48,9 @@ describe('sheet imposition', () => {
             const fitted = Result.getOrThrow(Imposition.fit(trim, sheet, { ...spacing, rotate }));
             const holds = (side: number, available: number) => Array.range(1, Math.floor(available / side)).filter((count) => count * (side + 2 * bleed) + (count - 1) * gutter + 2 * margin <= available).length;
             const upright = [holds(trim.width, sheet.width), holds(trim.height, sheet.height)];
-            const turned = [holds(trim.height, sheet.width), holds(trim.width, sheet.height)];
-            const chosen = rotate && Number.multiplyAll(turned) > Number.multiplyAll(upright) ? turned : upright;
-            assert.deepStrictEqual([fitted.columns, fitted.rows], chosen);
+            const rotatedCounts = [holds(trim.height, sheet.width), holds(trim.width, sheet.height)];
+            const counts = rotate && Number.multiplyAll(rotatedCounts) > Number.multiplyAll(upright) ? rotatedCounts : upright;
+            assert.deepStrictEqual([fitted.columns, fitted.rows], counts);
             assert.closeTo(fitted.waste * sheet.width * sheet.height, sheet.width * sheet.height - fitted.columns * fitted.rows * trim.width * trim.height, 1e-6);
         },
     );
@@ -124,8 +124,8 @@ describe('sheet imposition', () => {
             const [{ P1: [origin] = [] } = {}] = yield* corners(source);
             const imposed = yield* Imposition.make({ sheet: { width: 400, height: 600 }, spacing: { bleed: 0, gutter: 0, margin: 0 }, scheme }).impose(source);
             const read = yield* readWithQpdf(imposed);
-            const placed = (yield* corners(imposed)).map(Record.map((found) => found.map(({ x, y }) => [Math.round(x - (origin?.x ?? 0)), Math.round(y - (origin?.y ?? 0))])));
-            assert.deepStrictEqual<unknown>([placed, read('pages', 0, 'object', '/MediaBox')], [sheets, [0, 0, 400, 600]]);
+            const positions = (yield* corners(imposed)).map(Record.map((points) => points.map(({ x, y }) => [Math.round(x - (origin?.x ?? 0)), Math.round(y - (origin?.y ?? 0))])));
+            assert.deepStrictEqual<unknown>([positions, read('pages', 0, 'object', '/MediaBox')], [sheets, [0, 0, 400, 600]]);
         }),
     );
 

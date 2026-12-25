@@ -41,12 +41,11 @@ class WebCapture extends Context.Service<WebCapture>()('@rasm/pdf/conversion/web
                             }),
                         Svg: ({ svg }) => navigate(page, `data:image/svg+xml,${encodeURIComponent(svg)}`, 'SVG source'),
                     });
-                    const printed = yield* Effect.tryPromise({ try: () => page.pdf({ ...options, tagged: true, outline: true }), catch: PdfError.from(FAILED, 'print') }).pipe(Effect.map((buffer) => new Uint8Array(buffer)));
-                    return printed;
+                    return yield* Effect.tryPromise({ try: () => page.pdf({ ...options, tagged: true, outline: true }), catch: PdfError.from(FAILED, 'print') }).pipe(Effect.map((buffer) => new Uint8Array(buffer)));
                 },
                 Effect.scoped,
                 Effect.flatMap((bytes) => PdfDocument.open(bytes)),
-                (printing, _, { standard } = {}) => Effect.tap(printing, (document) => (standard === undefined ? Effect.void : claimed(document, standard))),
+                (printing, _, { standard } = {}) => Effect.tap(printing, (document) => (standard === undefined ? Effect.void : claimStandard(document, standard))),
             ),
         } as const;
     }),
@@ -56,10 +55,10 @@ class WebCapture extends Context.Service<WebCapture>()('@rasm/pdf/conversion/web
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const claimed = Effect.fnUntraced(function* (document: PdfDocument, standard: Standard) {
+const claimStandard = Effect.fnUntraced(function* (document: PdfDocument, standard: Standard) {
     const { info, language } = yield* Metadata.read(document);
-    const absent = Record.keys(Record.filter({ 'document title': info.Title === undefined, 'document language': Option.isNone(language) }, (missing) => missing));
-    yield* Array.isReadonlyArrayNonEmpty(absent) ? PdfError.of(NONCONFORMING, absent[0]) : Effect.void;
+    const missingProperties = Record.keys(Record.filter({ 'document title': info.Title === undefined, 'document language': Option.isNone(language) }, (missing) => missing));
+    yield* Array.isReadonlyArrayNonEmpty(missingProperties) ? PdfError.of(NONCONFORMING, missingProperties[0]) : Effect.void;
     yield* Metadata.write(document, { info, claims: [standard], displayTitle: true });
 });
 

@@ -1,13 +1,13 @@
 import { Length } from '@rasm/vector/primitives/length';
-import { Array, Data, Option } from 'effect';
+import { Array, Data, Option, Record } from 'effect';
 import { find, get, type PaperSize, series } from 'papersizes-guide';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Paper extends Data.Class<{ readonly width: number; readonly height: number }> {
-    static readonly named = (name: string): Option.Option<Paper> => Option.map(Option.fromNullOr(get(name)), ({ widthPt, heightPt }) => new Paper({ width: widthPt, height: heightPt }));
+    static readonly byName = (name: string): Option.Option<Paper> => Option.map(Option.fromNullOr(get(name)), inPoints);
 
-    static readonly series = (slug: string): readonly PaperSize[] => series(slug);
+    static readonly series = (slug: string): Record.ReadonlyRecord<string, Paper> => Record.fromIterableWith(series(slug), (size) => [size.name, inPoints(size)]);
 
     format(tolerance: number): Option.Option<{ readonly size: PaperSize; readonly deviation: number; readonly rotated: boolean }> {
         return Option.liftThrowable(find)(this.width, this.height, { unit: 'pt', limit: 1 }).pipe(
@@ -22,6 +22,10 @@ class Paper extends Data.Class<{ readonly width: number; readonly height: number
         return meters(this.width) * meters(this.height) * grammage;
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const inPoints = ({ widthPt, heightPt }: PaperSize): Paper => new Paper({ width: widthPt, height: heightPt });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

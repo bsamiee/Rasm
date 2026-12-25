@@ -69,11 +69,11 @@ const Ghostscript = {
         const { stdout, stderr } = printed();
         yield* code === 0 ? Effect.void : PdfError.of({ ...FAILED, code }, subject, stderr);
         const gs = yield* Effect.fromOption(MutableRef.get(module), () => PdfError.of(FAILED, subject));
-        const written = yield* decodeListing(gs.FS.readdir(ROOT.output)).pipe(
+        const fileNames = yield* decodeListing(gs.FS.readdir(ROOT.output)).pipe(
             Effect.flatMap((names) => Effect.filter(names, (name) => Effect.map(decodeEntry(gs.FS.stat(`${ROOT.output}/${name}`)), ({ mode }) => gs.FS.isFile(mode)))),
             Effect.orDie,
         );
-        const files = yield* decodeFiles(Record.fromIterableWith(written, (name) => [name, gs.FS.readFile(`${ROOT.output}/${name}`)])).pipe(Effect.orDie);
+        const files = yield* decodeFiles(Record.fromIterableWith(fileNames, (name) => [name, gs.FS.readFile(`${ROOT.output}/${name}`)])).pipe(Effect.orDie);
         return { files, stdout, stderr };
     }),
 } as const;

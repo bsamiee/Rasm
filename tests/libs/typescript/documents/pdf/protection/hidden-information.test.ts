@@ -69,8 +69,8 @@ describe('hidden information', () => {
     it.effect(
         'counts each thing a category hides once, with hidden layers and earlier revisions',
         Effect.fnUntraced(function* () {
-            const { found, hiddenGroupCount, earlierRevisions } = yield* HiddenInformation.find(yield* sampleWithEverything);
-            assert.deepStrictEqual([Record.fromEntries(found), hiddenGroupCount, earlierRevisions], [Record.map(TRACES, ({ length }) => length), 1, 1]);
+            const { counts, hiddenGroupCount, earlierRevisions } = yield* HiddenInformation.find(yield* sampleWithEverything);
+            assert.deepStrictEqual([Record.fromEntries(counts), hiddenGroupCount, earlierRevisions], [Record.map(TRACES, ({ length }) => length), 1, 1]);
         }),
     );
 

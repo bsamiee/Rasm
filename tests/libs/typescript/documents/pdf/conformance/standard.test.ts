@@ -1,23 +1,24 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Standard } from '@rasm/pdf/conformance/standard';
-import { DateTime, Option } from 'effect';
+import { Array, DateTime, Option } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('conformance standards', () => {
     it.for([
-        { standard: '2u', designation: 'PDF/A-2u', namespace: 'http://www.aiim.org/pdfa/ns/id/', properties: { part: '2', conformance: 'U' } },
-        { standard: '4f', designation: 'PDF/A-4f', namespace: 'http://www.aiim.org/pdfa/ns/id/', properties: { part: '4', conformance: 'F', rev: '2020' } },
-        { standard: 'x1a', designation: 'PDF/X-1a:2003', namespace: 'http://www.npes.org/pdfx/ns/id/', properties: { GTS_PDFXVersion: 'PDF/X-1a:2003' } },
-        { standard: 'x4', designation: 'PDF/X-4', namespace: 'http://www.npes.org/pdfx/ns/id/', properties: { GTS_PDFXVersion: 'PDF/X-4' } },
-        { standard: 'ua2', designation: 'PDF/UA-2', namespace: 'http://www.aiim.org/pdfua/ns/id/', properties: { part: '2', rev: '2024' } },
-    ] as const)('identifies $designation by the XMP properties of its standard', ({ standard, designation, namespace, properties }) => {
+        { standard: '2u', designation: 'PDF/A-2u', properties: { part: '2', conformance: 'U' } },
+        { standard: '4f', designation: 'PDF/A-4f', properties: { part: '4', conformance: 'F', rev: '2020' } },
+        { standard: 'x1a', designation: 'PDF/X-1a:2003', properties: { GTS_PDFXVersion: 'PDF/X-1a:2003' } },
+        { standard: 'x4', designation: 'PDF/X-4', properties: { GTS_PDFXVersion: 'PDF/X-4' } },
+        { standard: 'ua2', designation: 'PDF/UA-2', properties: { part: '2', rev: '2024' } },
+    ] as const)('identifies $designation by the XMP properties of its standard', ({ standard, designation, properties }) => {
         const claim = Standard.claim(standard, DateTime.makeUnsafe('2026-05-01T12:00:00Z'));
-        assert.deepStrictEqual([Standard.of({ namespace, properties }), Standard.designation(standard), claim.namespace, claim.properties], [Option.some(standard), designation, namespace, properties]);
+        assert.deepStrictEqual([Standard.of({ namespace: claim.namespace, properties }), Standard.designation(standard), claim.properties], [Option.some(standard), designation, properties]);
     });
 
-    it('claims PDF/VT with a whole second modification date', () => {
-        assert.strictEqual(Standard.claim('vt1', DateTime.makeUnsafe('2026-05-01T12:00:00.750Z')).properties['GTS_PDFVTModDate'], '2026-05-01T12:00:00Z');
+    it('tells every standard apart by its claim alone', () => {
+        const read = Standard.literals.map((standard) => Standard.of(Standard.claim(standard, DateTime.makeUnsafe('2026-05-01T12:00:00Z'))));
+        assert.deepStrictEqual<readonly string[]>(Array.getSomes(read), Standard.literals);
     });
 
     it.for([

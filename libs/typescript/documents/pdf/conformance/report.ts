@@ -9,7 +9,7 @@ import { PdfError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENGINE = 'page-validation';
+const ENGINE = 'page-validation' as const satisfies Finding['source'];
 const STRUCTURAL = { x4: ({ validatePdfX }) => validatePdfX, ua1: ({ validatePdfUA }) => validatePdfUA } as const satisfies Partial<Record<Standard, (checks: { readonly validatePdfX: typeof validatePdfX; readonly validatePdfUA: typeof validatePdfUA }) => (bytes: Uint8Array) => PdfXValidationResult>>;
 const FAILURES = { input_io: { _tag: 'Failed', engine: ENGINE }, parser: { _tag: 'Malformed' }, safety_limit: { _tag: 'Unsupported', engine: ENGINE }, profile: { _tag: 'Unsupported', engine: ENGINE }, unknown: { _tag: 'Failed', engine: ENGINE } } as const satisfies Record<ValidationErrorKind, PdfError['reason']>;
 
@@ -37,18 +37,18 @@ const Profile = Schema.StructWithRest(
 class ConformanceReport extends Schema.Class<ConformanceReport, { readonly brand: unique symbol }>('ConformanceReport')({ compliant: Schema.Boolean, findings: Schema.Array(Finding) }) {
     static readonly Profile = Schema.fromJsonString(Profile);
 
-    static readonly convert = Effect.fn('ConformanceReport.convert')(function* (document: PdfDocument, standard: Standard, options: Omit<Parameters<typeof ConformanceEngine.run>[1]['options'], 'password'> = {}) {
-        const { pdf, findings } = yield* ConformanceEngine.run(yield* document.bytes, { level: Option.some(standard), options: { ...options, ...unlocked(document) }, check: false });
-        const converted = yield* Effect.fromOption(Option.fromUndefinedOr(pdf), () => PdfError.of({ _tag: 'Failed', engine: 'kura' }, Standard.designation(standard)));
+    static readonly convert = Effect.fn('ConformanceReport.convert')(function* (document: PdfDocument, standard: Standard, options: NonNullable<Parameters<typeof ConformanceEngine.run>[1]['options']> = {}) {
+        const { pdf, findings } = yield* ConformanceEngine.run(document, { level: Option.some(standard), options, check: false });
+        const converted = yield* Effect.fromOption(Option.fromUndefinedOr(pdf), () => PdfError.of({ _tag: 'Failed', engine: ConformanceEngine.engine }, Standard.designation(standard)));
         return { document: yield* PdfDocument.open(converted), findings };
     });
 
     static readonly validate = Effect.fn('ConformanceReport.validate')(function* (document: PdfDocument, standard: Standard, { limits }: Pick<ValidationOptions, 'limits'> = {}) {
         const subject = Standard.designation(standard);
-        const [bytes, decrypted] = yield* Effect.all([document.bytes, document.decrypted]);
+        const decrypted = yield* document.decrypted;
         const engine = yield* Effect.tryPromise({ try: () => import('#/conformance/page-validation'), catch: PdfError.from({ _tag: 'Unavailable' }, ENGINE) });
         const profile = Record.values(engine.ValidationProfile).find((value: string) => value === standard);
-        const checked = ConformanceEngine.run(bytes, { level: Option.some(standard), options: unlocked(document), check: true }).pipe(
+        const checked = ConformanceEngine.run(document, { level: Option.some(standard), check: true }).pipe(
             Effect.map(({ compliant = false, findings }) => [{ compliant, findings }]),
             Effect.catchReason('PdfError', 'Unsupported', (_, error) => (profile === undefined ? Effect.fail(error) : Effect.succeed([]))),
         );
@@ -72,11 +72,11 @@ class ConformanceReport extends Schema.Class<ConformanceReport, { readonly brand
         return ConformanceReport.make({ compliant: verdicts.every(({ compliant }) => compliant), findings: verdicts.flatMap(({ findings }) => findings) });
     });
 
-    static readonly preflight = Effect.fn('ConformanceReport.preflight')(function* (document: PdfDocument, profile: typeof Profile.Type, { pages, variables }: { readonly variables?: Readonly<Record<string, string>>; readonly pages?: readonly number[] } = {}) {
+    static readonly preflight = Effect.fn('ConformanceReport.preflight')(function* (document: PdfDocument, profile: typeof Profile.Type, { pages, ...options }: Pick<Parameters<typeof ConformanceEngine.run>[1], 'variables'> & { readonly pages?: readonly number[] } = {}) {
         const text = yield* encodeProfile(profile).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'preflight profile')));
-        const { findings } = yield* ConformanceEngine.run(yield* document.bytes, { level: Option.none(), options: unlocked(document), check: true, profile: text, ...(variables !== undefined && { vars: variables }) });
-        const kept = pages === undefined ? findings : findings.filter((finding) => finding.pages.length === 0 || finding.pages.some((page) => pages.includes(page)));
-        return ConformanceReport.make({ compliant: kept.every(({ severity }) => severity !== 'Error'), findings: kept });
+        const { findings } = yield* ConformanceEngine.run(document, { ...options, level: Option.none(), check: true, profile: text });
+        const pageFindings = findings.filter((finding) => pages === undefined || finding.pages.length === 0 || finding.pages.some((page) => pages.includes(page)));
+        return ConformanceReport.make({ compliant: pageFindings.every(({ severity }) => severity !== 'Error'), findings: pageFindings });
     });
 
     get counts(): Record<(typeof Finding.Severity.literals)[number], number> {
@@ -88,8 +88,6 @@ class ConformanceReport extends Schema.Class<ConformanceReport, { readonly brand
 
 const decodeRule = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.NonEmptyString, ':', Schema.NonEmptyString, ':', Schema.Int]));
 const encodeProfile = Schema.encodeEffect(ConformanceReport.Profile);
-
-const unlocked = ({ password }: PdfDocument) => (password === undefined ? {} : { password });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

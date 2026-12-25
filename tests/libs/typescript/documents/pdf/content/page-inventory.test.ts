@@ -22,9 +22,11 @@ const JPEG = new Pixmap(ColorSpace.DeviceRGB, [0, 0, 1, 1], false).asJPEG(80).sl
 
 describe('page inspection', () => {
     it.effect(
-        'finds nothing painted on a blank page',
+        'finds nothing painted on a blank page that names no resources',
         Effect.fnUntraced(function* () {
-            const inventory = yield* Effect.flatMap(drawPage(''), PageInventory.of);
+            const page = yield* drawPage('');
+            yield* page.use((loaded) => loaded.getObject().delete('Resources'));
+            const inventory = yield* PageInventory.of(page);
             assertNone(inventory.paintedBounds);
             assertNone(inventory.thinnest);
             assert.isFalse(inventory.hasTransparency);

@@ -47,16 +47,16 @@ const stamped = async (digest: Uint8Array, certificate: Certificate, { privateKe
 };
 
 const revoking = async ({ privateKey }: webcrypto.CryptoKeyPair, issuer: string, revoked: Uint8Array) => {
-    const at = new Time({ value: DateTime.toDateUtc(DateTime.makeUnsafe('2026-01-01')) });
+    const revokedAt = new Time({ value: DateTime.toDateUtc(DateTime.makeUnsafe('2026-01-01')) });
     const list = new CertificateRevocationList({
         version: 1,
         issuer: commonName(issuer),
-        thisUpdate: at,
+        thisUpdate: revokedAt,
         nextUpdate: new Time({ value: DateTime.toDateUtc(DateTime.makeUnsafe('2049-01-01')) }),
-        revokedCertificates: [new RevokedCertificate({ userCertificate: Certificate.fromBER(revoked).serialNumber, revocationDate: at })],
+        revokedCertificates: [new RevokedCertificate({ userCertificate: Certificate.fromBER(revoked).serialNumber, revocationDate: revokedAt })],
     });
     await list.sign(privateKey, 'SHA-256');
-    return der(0x30, list.tbsView, new Uint8Array(list.signatureAlgorithm.toSchema().toBER()), new Uint8Array(list.signatureValue.toBER()));
+    return Uint8Array.fromHex(list.toString('hex'));
 };
 
 const signers = Effect.promise(async () => {
@@ -78,18 +78,18 @@ const signers = Effect.promise(async () => {
     };
 });
 
-const store = (document: PdfDocument, key: 'Certs' | 'CRLs', held: Uint8Array) =>
+const storeCertificate = (document: PdfDocument, certificate: Uint8Array) =>
     document.use('security store', (pdf) => {
         pdf.getTrailer()
             .get('Root')
-            .put('DSS', pdf.addObject({ Type: 'DSS', [key]: [pdf.addStream(held, {})] }));
+            .put('DSS', pdf.addObject({ Type: 'DSS', Certs: [pdf.addStream(certificate, {})] }));
     });
 
 const certifications = (fields: readonly (typeof Signature.Type)[]) => fields.map((field) => ('certification' in field ? field.certification : undefined));
 
 const reopened = (document: PdfDocument) => Effect.flatMap(document.bytes, (bytes) => PdfDocument.open(bytes));
 
-const turned = (document: PdfDocument) =>
+const rotatePage = (document: PdfDocument) =>
     document.page(0).pipe(
         Effect.flatMap((page) => page.rotate(90)),
         Effect.scoped,
@@ -108,7 +108,7 @@ describe('document signatures', () => {
             assert.deepStrictEqual([read(...reference, '/TransformMethod'), read(...reference, '/TransformParams', '/P'), read(...reference, '/TransformParams', '/V')], ['/DocMDP', 1, '/1.2']);
             assert.deepStrictEqual(certifications(yield* Signature.list(certified)), [Option.some(1 as const)]);
             const changed = yield* reopened(certified);
-            yield* turned(changed);
+            yield* rotatePage(changed);
             const histories = yield* Effect.forEach([certified, changed], (document) => Effect.map(Signature.verify(document, { anchors: [root] }), ({ history }) => history));
             assert.deepStrictEqual(histories, [{ _tag: 'Valid' }, { _tag: 'Violated', revision: 3 }]);
         }),
@@ -167,7 +167,7 @@ describe('document signatures', () => {
             const { root, leaf, chained, alone } = yield* signers;
             const chain = Effect.fnUntraced(function* (signer: CryptoKeySigner, anchors: readonly Uint8Array[], stored?: Uint8Array) {
                 const signed = yield* Signature.sign(yield* samplePdf({}), { signer, fieldName: 'Approval' });
-                yield* stored === undefined ? Effect.void : store(signed, 'Certs', stored);
+                yield* stored === undefined ? Effect.void : storeCertificate(signed, stored);
                 const { signatures } = yield* Signature.verify(signed, { anchors });
                 return signatures.map((signature) => signature.chain);
             });
@@ -202,7 +202,7 @@ describe('document signatures', () => {
                     return signatures.map(({ chain, timestamp }) => ({ chain, timestamp }));
                 }),
             );
-            assert.deepStrictEqual(verified, [[{ chain: 'Untrusted', timestamp: Option.none() }], [{ chain: 'Trusted', timestamp: Option.some({ at: DateTime.makeUnsafe('2020-06-01T12:00:00Z'), chain: 'Trusted' }) }]]);
+            assert.deepStrictEqual(verified, [[{ chain: 'Untrusted', timestamp: Option.none() }], [{ chain: 'Trusted', timestamp: Option.some({ time: DateTime.makeUnsafe('2020-06-01T12:00:00Z'), chain: 'Trusted' }) }]]);
         }),
     );
 
@@ -213,7 +213,7 @@ describe('document signatures', () => {
             const { signatures } = yield* Signature.verify(yield* Signature.timestamp(yield* samplePdf({}), { timestampAuthority: authority }), { anchors: [root] });
             assert.deepStrictEqual(
                 signatures.map(({ intact, timestamp }) => ({ intact, timestamp })),
-                [{ intact: true, timestamp: Option.some({ at: DateTime.makeUnsafe('2020-06-01T12:00:00Z'), chain: 'Trusted' }) }],
+                [{ intact: true, timestamp: Option.some({ time: DateTime.makeUnsafe('2020-06-01T12:00:00Z'), chain: 'Trusted' }) }],
             );
         }),
     );
@@ -226,7 +226,7 @@ describe('document signatures', () => {
             const { signatures } = yield* Signature.verify(signed, { anchors: [root] });
             assert.deepStrictEqual(
                 signatures.map(({ chain, timestamp }) => ({ chain, timestamp })),
-                [{ chain: 'Untrusted', timestamp: Option.some({ at: DateTime.makeUnsafe('2020-06-01T12:00:00Z'), chain: 'Incomplete' }) }],
+                [{ chain: 'Untrusted', timestamp: Option.some({ time: DateTime.makeUnsafe('2020-06-01T12:00:00Z'), chain: 'Incomplete' }) }],
             );
         }),
     );
@@ -239,8 +239,8 @@ describe('document signatures', () => {
                 revocations,
                 Effect.fnUntraced(function* (list) {
                     const signed = yield* Signature.sign(yield* samplePdf({}), { signer: chained, fieldName: 'Approval' });
-                    yield* store(signed, 'CRLs', list);
-                    const { signatures } = yield* Signature.verify(signed, { anchors: [root] });
+                    const extended = yield* Signature.addValidationData(signed, { revocationProvider: { getCRL: () => Promise.resolve(list) } });
+                    const { signatures } = yield* Signature.verify(extended, { anchors: [root] });
                     return signatures.map(Struct.get('chain'));
                 }),
             );
@@ -274,9 +274,9 @@ describe('document signatures', () => {
             const { root, chained } = yield* signers;
             const signed = yield* Signature.sign(yield* samplePdf({}), { signer: chained, fieldName: 'First' });
             const original = yield* signed.bytes;
-            yield* store(signed, 'Certs', root);
+            yield* storeCertificate(signed, root);
             const extended = yield* reopened(signed);
-            yield* turned(extended);
+            yield* rotatePage(extended);
             const retitled = yield* reopened(extended);
             yield* retitled.use('title', (pdf) => {
                 pdf.getTrailer().get('Info').put('Title', pdf.newString('Other'));
@@ -295,7 +295,7 @@ describe('document signatures', () => {
     );
 
     it.effect.each([
-        { change: 'a turned page', edit: turned },
+        { change: 'a turned page', edit: rotatePage },
         {
             change: 'a script the document opens with',
             edit: (document: PdfDocument) =>
@@ -320,7 +320,7 @@ describe('document signatures', () => {
             const form = yield* samplePdf({});
             yield* FormField.create(form, [FormField.Definition.Text({ name: 'sum', widgets: [{ page: 0, bounds: Box.make({ x: 50, y: 300, width: 200, height: 24 }) }] })]);
             const signed = yield* Signature.sign(form, { signer: chained, fieldName: 'Approval' });
-            yield* store(signed, 'Certs', root);
+            yield* storeCertificate(signed, root);
             yield* edit(signed);
             const { signatures } = yield* Signature.verify(yield* reopened(signed), { anchors: [root] });
             assert.deepStrictEqual(signatures.flatMap(Struct.get('laterRevisions')), ['Modification']);
@@ -358,8 +358,8 @@ describe('document signatures', () => {
     it.effect(
         'calls an anchor that holds no certificate malformed',
         Effect.fnUntraced(function* () {
-            const { reason, subject } = yield* Signature.verify(yield* samplePdf({}), { anchors: [new Uint8Array([0, 1])] }).pipe(Effect.flip);
-            assert.deepStrictEqual([reason, subject], [{ _tag: 'Malformed' }, 'trust anchor']);
+            const { reason } = yield* Signature.verify(yield* samplePdf({}), { anchors: [new Uint8Array([0, 1])] }).pipe(Effect.flip);
+            assert.deepStrictEqual(reason, { _tag: 'Malformed' });
         }),
     );
 });

@@ -6,8 +6,8 @@ import { Array, DateTime, Effect, Number, Option, pipe, Predicate, Record, Schem
 import type { AnnotColor, ColorSpace, Device, PDFAnnotation, PDFAnnotationBorderEffect, PDFAnnotationBorderStyle, PDFAnnotationIntent, PDFAnnotationLineEndingStyle, PDFAnnotationType, PDFPage } from 'mupdf';
 import { PdfDocument } from '#/document';
 import { Mupdf } from '#/engines/mupdf';
-import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/object';
 import type { Page } from '#/page';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -79,6 +79,7 @@ const Stamp = Schema.Struct({ content: StampContent, placement: Box.NonEmpty, op
 
 const isColor = Schema.is(Color);
 const isCalloutLine = Schema.is(CalloutLine);
+const isQuad = Schema.is(Quad);
 
 const text = (value: string | null): Option.Option<string> => Option.filter(Option.fromNullOr(value), String.isNonEmpty);
 
@@ -140,14 +141,7 @@ const FIELDS = {
     defaultAppearance: field(Schema.Struct({ font: Schema.NonEmptyString, size: Box.Extent, color: Schema.optionalKey(Color) }), {
         read: (annotation) => {
             const { font, size, color: spelled } = annotation.getDefaultAppearance();
-            return Option.some({
-                font,
-                size,
-                ...color(spelled).pipe(
-                    Option.map((value) => ({ color: value })),
-                    Option.getOrUndefined,
-                ),
-            });
+            return Option.some({ font, size, ...Record.getSomes({ color: color(spelled) }) });
         },
         write: (annotation, { font, size, color: value }) => annotation.setDefaultAppearance(font, size, value === undefined ? [] : [...value]),
     }),
@@ -163,7 +157,7 @@ const FIELDS = {
         read: (annotation, _, { transform }) =>
             PdfObject.present(annotation.getObject().get('CL')).pipe(
                 Option.filter(() => annotation.getIntent() === INTENTS.FreeTextCallout.engine),
-                Option.map((held) => Array.chunksOf(PdfObject.elements(held), 2).map(([x, y = x]) => transform.apply(Point.of(x.asNumber(), y.asNumber())))),
+                Option.map((coordinates) => Array.chunksOf(PdfObject.elements(coordinates), 2).map(([x, y = x]) => transform.apply(Point.of(x.asNumber(), y.asNumber())))),
                 Option.filter(isCalloutLine),
                 Option.map((line) => ({ line, style: annotation.getCalloutStyle() })),
             ),
@@ -241,12 +235,12 @@ type AnnotationValue = Schema.TaggedUnion<{ readonly [K in keyof typeof CASES]: 
 const Annotation = Object.assign(Schema.TaggedUnion(CASES), {
     StampContent,
     Stamp,
-    list: Effect.fn('Annotation.list')((page: Page) => Effect.map(held(page), Array.map(Struct.get('annotation')))),
+    list: Effect.fn('Annotation.list')((page: Page) => Effect.map(readAnnotations(page), Array.map(Struct.get('annotation')))),
     add: Effect.fn('Annotation.add')(function* (page: Page, annotation: AnnotationValue, { group }: { readonly group?: number } = {}) {
-        const written: Partial<Values> = yield* decodeAnnotation(annotation).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, `${annotation._tag} annotation`)));
+        const values: Partial<Values> = yield* decodeAnnotation(annotation).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, `${annotation._tag} annotation`)));
         yield* page.use((loaded, pdf, library) => {
             const target = loaded.createAnnotation(annotation._tag);
-            Struct.keys(ACCESS).forEach(<K extends keyof Values>(key: K) => Array.fromNullishOr(written[key]).forEach((value) => ACCESS[key].write(target, value, library, page)));
+            Struct.keys(ACCESS).forEach(<K extends keyof Values>(key: K) => Array.fromNullishOr(values[key]).forEach((value) => ACCESS[key].write(target, value, library, page)));
             Array.fromNullishOr(group).forEach((object) => {
                 target.getObject().put('OC', pdf.newIndirect(object));
             });
@@ -254,18 +248,18 @@ const Annotation = Object.assign(Schema.TaggedUnion(CASES), {
         });
     }),
     remove: Effect.fn('Annotation.remove')(function* (page: Page, predicate: (annotation: AnnotationValue) => boolean) {
-        const matching = (yield* held(page)).filter(({ annotation }) => predicate(annotation));
+        const matching = (yield* readAnnotations(page)).filter(({ annotation }) => predicate(annotation));
         yield* page.use((loaded) => matching.forEach(({ handle }) => loaded.deleteAnnotation(handle)));
         return matching.length;
     }),
     redact: Effect.fn('Annotation.redact')(
         (page: Page, { areas, blackBoxes, images, lineArt, text: glyphs }: { readonly areas?: Array.NonEmptyReadonlyArray<Box | Quad>; readonly blackBoxes?: boolean; readonly images?: keyof typeof IMAGES; readonly lineArt?: keyof typeof LINE_ART; readonly text?: keyof typeof TEXT } = {}) =>
             page.use((loaded, _, { PDFPage: statics }) => {
-                const methods = [images === undefined ? undefined : IMAGES[images](statics), lineArt === undefined ? undefined : LINE_ART[lineArt](statics), glyphs === undefined ? undefined : TEXT[glyphs](statics)] as const;
+                const methods = [UndefinedOr.map(images, (method) => IMAGES[method](statics)), UndefinedOr.map(lineArt, (method) => LINE_ART[method](statics)), UndefinedOr.map(glyphs, (method) => TEXT[method](statics))] as const;
                 UndefinedOr.match(areas, {
                     onUndefined: () => loaded.applyRedactions(blackBoxes, ...methods),
-                    onDefined: (given) => {
-                        const quads = Array.map(given, (area) => ('upperLeft' in area ? area : Quad.fromBox(area)));
+                    onDefined: (regions) => {
+                        const quads = Array.map(regions, (area) => (isQuad(area) ? area : Quad.fromBox(area)));
                         const target = loaded.createAnnotation('Redact');
                         target.setRect(Box.unionAll(Array.map(quads, ({ bounds }) => bounds)).value.toTuple());
                         target.setQuadPoints(quads.map((quad) => quad.toTuple()));
@@ -278,20 +272,20 @@ const Annotation = Object.assign(Schema.TaggedUnion(CASES), {
         const { content, placement, opacity = 1, angle = 0, behind = false, group } = yield* decodeStamp(stamp).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'stamp')));
         const source = yield* StampContent.match(content, {
             Image: ({ bytes }) =>
-                sheet(document, placement, { _tag: 'Malformed' }, (device, library, own) => {
+                drawSheet(document, placement, { _tag: 'Malformed' }, (device, library, own) => {
                     const image = own(new library.Image(bytes));
                     const natural = { width: image.getWidth() / image.getXResolution(), height: image.getHeight() / image.getYResolution() };
                     const scale = Math.min(placement.width / natural.width, placement.height / natural.height);
                     device.fillImage(image, [natural.width * scale, 0, 0, natural.height * scale, (placement.width - natural.width * scale) / 2, (placement.height - natural.height * scale) / 2], 1);
                 }),
-            Text: ({ text: shown, font, size, program, color: paint = [0] as const }) =>
-                sheet(document, placement, { _tag: program === undefined ? 'Missing' : 'Malformed' }, (device, library, own) => {
+            Text: ({ text: string, font, size, program, color: paint = [0] as const }) =>
+                drawSheet(document, placement, { _tag: program === undefined ? 'Missing' : 'Malformed' }, (device, library, own) => {
                     const glyphs = own(new library.Text());
-                    glyphs.showString(own(program === undefined ? new library.Font(font) : new library.Font(font, program)), [size, 0, 0, -size, 0, 0], shown);
+                    glyphs.showString(own(program === undefined ? new library.Font(font) : new library.Font(font, program)), [size, 0, 0, -size, 0, 0], string);
                     const { center } = Box.fromTuple(glyphs.getBounds(null, library.Matrix.identity));
                     device.fillText(glyphs, library.Matrix.translate(placement.width / 2 - center.x, placement.height / 2 - center.y), SPACES[paint.length](library.ColorSpace), [...paint], 1);
                 }),
-            Page: ({ document: drawn, index }) => Effect.succeed({ document: drawn, index }),
+            Page: ({ _tag, ...page }) => Effect.succeed(page),
         });
         const [embedded] = yield* document.embed(source.document, [source.index]);
         const { form, bounds, transform } = yield* Effect.fromNullishOr(embedded).pipe(Effect.orDie);
@@ -302,9 +296,9 @@ const Annotation = Object.assign(Schema.TaggedUnion(CASES), {
                 (page) =>
                     page.paint(
                         (register) => {
-                            const matrix = [fitted, Transform.rotate((angle * Math.PI) / 180, placement.center), page.user].reduce((placed, next) => placed.compose(next), transform).toTuple();
-                            const drawn = `/${register('ExtGState', state)} gs ${PdfObject.operands(matrix)} cm /${register('XObject', form)} Do`;
-                            return group === undefined ? drawn : `/OC /${register('Properties', group)} BDC ${drawn} EMC`;
+                            const matrix = [fitted, Transform.rotate((angle * Math.PI) / 180, placement.center), page.user].reduce((product, next) => product.compose(next), transform).toTuple();
+                            const operators = `/${register('ExtGState', state)} gs ${PdfObject.operands(matrix)} cm /${register('XObject', form)} Do`;
+                            return group === undefined ? operators : `/OC /${register('Properties', group)} BDC ${operators} EMC`;
                         },
                         { behind },
                     ),
@@ -321,7 +315,7 @@ const decodeStamp = Schema.decodeEffect(Schema.toType(Stamp));
 
 const decodeAnnotation = Schema.decodeUnknownEffect(Schema.toType(Schema.TaggedUnion(CASES)));
 
-const held = Effect.fnUntraced(function* (page: Page) {
+const readAnnotations = Effect.fnUntraced(function* (page: Page) {
     const read = yield* page.use((loaded, _, library) =>
         loaded.getAnnotations().map((handle) => {
             const shape = Option.fromNullishOr(SHAPES[handle.getType()]);
@@ -332,7 +326,7 @@ const held = Effect.fnUntraced(function* (page: Page) {
     return yield* Effect.forEach(read, ({ handle, value }) => Effect.mapBoth(decodeAnnotation(value), { onFailure: PdfError.from({ _tag: 'Malformed' }, `page ${page.index + 1} ${value._tag} annotation`), onSuccess: (annotation) => ({ handle, annotation }) }));
 });
 
-const sheet = (document: PdfDocument, { width, height }: Box, reason: PdfError['reason'], draw: (device: Device, library: Library, own: Parameters<Parameters<Page['use']>[0]>[3]) => void) =>
+const drawSheet = (document: PdfDocument, { width, height }: Box, reason: PdfError['reason'], draw: (device: Device, library: Library, own: Parameters<Parameters<Page['use']>[0]>[3]) => void) =>
     document
         .use(
             'stamp',
@@ -344,7 +338,7 @@ const sheet = (document: PdfDocument, { width, height }: Box, reason: PdfError['
         )
         .pipe(
             Effect.flatMap((bytes) => PdfDocument.open(bytes)),
-            Effect.map((made) => ({ document: made, index: 0 })),
+            Effect.map((sheet) => ({ document: sheet, index: 0 })),
         );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

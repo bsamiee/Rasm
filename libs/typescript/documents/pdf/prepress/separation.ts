@@ -14,9 +14,9 @@ const SAMPLE_MAX = 0xff;
 
 const Plate = Schema.TaggedUnion({ Process: { ink: Schema.Literals(['Cyan', 'Magenta', 'Yellow', 'Black']) }, Spot: { name: Schema.String } });
 
-const Colorant = Schema.String.pipe(
-    Schema.decodeTo(Plate, { decode: SchemaGetter.transform((name) => (Schema.is(Plate.cases.Process.fields.ink)(name) ? { _tag: 'Process' as const, ink: name } : { _tag: 'Spot' as const, name })), encode: SchemaGetter.transform(Plate.match({ Process: ({ ink }) => ink, Spot: ({ name }) => name })) }),
-);
+const isProcessInk = Schema.is(Plate.cases.Process.fields.ink);
+
+const Colorant = Schema.String.pipe(Schema.decodeTo(Plate, { decode: SchemaGetter.transform((name) => (isProcessInk(name) ? { _tag: 'Process' as const, ink: name } : { _tag: 'Spot' as const, name })), encode: SchemaGetter.transform(Plate.match({ Process: ({ ink }) => ink, Spot: ({ name }) => name })) }));
 
 const Options = Schema.Struct({ resolution: Raster.Options.fields.resolution, pages: Schema.optionalKey(Schema.Natural.pipe(Schema.NonEmptyArray)) });
 
@@ -29,13 +29,13 @@ class Separation extends Schema.Class<Separation, { readonly brand: unique symbo
         const selected = Array.dedupe(Array.sort(pages, Order.Number));
         yield* Effect.forEach(selected, (index) => Effect.scoped(document.page(index)), { discard: true });
         const { files } = yield* Ghostscript.run({ device: 'tiffsep', input: yield* document.decrypted, output: `${FILE.prefix}%d${FILE.suffix}`, parameters: { DEVICEXRESOLUTION: resolution, DEVICEYRESOLUTION: resolution, PageList: selected.map(Number.increment).join(',') } });
-        const written = Record.toEntries(files);
+        const entries = Record.toEntries(files);
         const plates = Map.groupBy(
-            written.flatMap(([name, tiff]) => Option.toArray(decodeSeparation(name)).map(([, ordinal, , plate]) => ({ ordinal, plate, tiff }))),
+            entries.flatMap(([name, tiff]) => Option.toArray(decodeSeparation(name)).map(([, ordinal, , plate]) => ({ ordinal, plate, tiff }))),
             ({ ordinal }) => ordinal,
         );
         const composites = Array.sortWith(
-            written.flatMap(([name, composite]) => Option.toArray(decodeComposite(name)).map(([, ordinal]) => ({ ordinal, composite }))),
+            entries.flatMap(([name, composite]) => Option.toArray(decodeComposite(name)).map(([, ordinal]) => ({ ordinal, composite }))),
             ({ ordinal }) => ordinal,
             Order.Number,
         );
@@ -50,8 +50,8 @@ class Separation extends Schema.Class<Separation, { readonly brand: unique symbo
                 pixmap.invert();
                 return pixmap;
             });
-            const { inks, total } = tallied(pixmaps.map((pixmap) => pixmap.getPixels()));
-            return { plates: Array.zipWith(this.plates, inks, ({ plate }, counts) => ({ plate, ...measured(counts, 0) })), total: measured(total, limit * SAMPLE_MAX) };
+            const { inks, total } = countLevels(pixmaps.map((pixmap) => pixmap.getPixels()));
+            return { plates: Array.zipWith(this.plates, inks, ({ plate }, counts) => ({ plate, ...measureCoverage(counts, 0) })), total: measureCoverage(total, limit * SAMPLE_MAX) };
         });
     });
 }
@@ -62,33 +62,33 @@ const decodeOptions = Schema.decodeEffect(Schema.toType(Options));
 const decodeComposite = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, FILE.suffix]));
 const decodeSeparation = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, '(', Colorant, `)${FILE.suffix}`]));
 
-const tallied = (sheets: readonly Uint8ClampedArray[]) => {
+const countLevels = (sheets: readonly Uint8ClampedArray[]) => {
     const levels = SAMPLE_MAX + 1;
     const inks = new Uint32Array(sheets.length * levels);
     const total = new Uint32Array(sheets.length * SAMPLE_MAX + 1);
     sheets[0]?.forEach((_, pixel) => {
-        const sum = sheets.reduce((held, samples, sheet) => {
+        const sum = sheets.reduce((coverage, samples, sheet) => {
             const sample = samples[pixel] ?? 0;
-            const at = sheet * levels + sample;
-            inks[at] = (inks[at] ?? 0) + 1;
-            return held + sample;
+            const offset = sheet * levels + sample;
+            inks[offset] = (inks[offset] ?? 0) + 1;
+            return coverage + sample;
         }, 0);
         total[sum] = (total[sum] ?? 0) + 1;
     });
     return { inks: sheets.map((_, sheet) => inks.subarray(sheet * levels, (sheet + 1) * levels)), total };
 };
 
-const measured = (counts: Uint32Array, above: number) => {
-    const { pixels, sum, area } = counts.reduce((held, count, level) => ({ pixels: held.pixels + count, sum: held.sum + count * level, area: held.area + (level > above ? count : 0) }), { pixels: 0, sum: 0, area: 0 });
-    const over = Math.max(1, pixels);
+const measureCoverage = (counts: Uint32Array, threshold: number) => {
+    const { pixels, sum, area } = counts.reduce((totals, count, level) => ({ pixels: totals.pixels + count, sum: totals.sum + count * level, area: totals.area + (level > threshold ? count : 0) }), { pixels: 0, sum: 0, area: 0 });
+    const divisor = Math.max(1, pixels);
     return {
-        mean: sum / (over * SAMPLE_MAX),
+        mean: sum / (divisor * SAMPLE_MAX),
         peak:
             Math.max(
                 0,
                 counts.findLastIndex((count) => count > 0),
             ) / SAMPLE_MAX,
-        area: area / over,
+        area: area / divisor,
     };
 };
 

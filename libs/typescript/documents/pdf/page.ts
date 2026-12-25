@@ -4,8 +4,8 @@ import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect
 import type { DisplayList, PageBox, PDFObject, PDFPage, Rotate } from 'mupdf';
 import type { PdfDocument } from '#/document';
 import { Mupdf } from '#/engines/mupdf';
-import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/object';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -61,8 +61,8 @@ class Page {
     }
 
     get rotation(): typeof Rotation.Type {
-        const turned = this.#load().getObject().getInheritable('Rotate').asNumber();
-        return Rotation.literals.find((angle) => (turned - angle) % 360 === 0) ?? 0;
+        const rotation = this.#load().getObject().getInheritable('Rotate').asNumber();
+        return Rotation.literals.find((angle) => (rotation - angle) % 360 === 0) ?? 0;
     }
 
     get label(): string {
@@ -93,24 +93,24 @@ class Page {
     paint(content: (register: (category: 'ColorSpace' | 'ExtGState' | 'Font' | 'Pattern' | 'Properties' | 'Shading' | 'XObject', resource: PDFObject | number) => string, ...access: Access) => string, { behind = false }: { readonly behind?: boolean } = {}): Effect.Effect<void, PdfError> {
         return this.use((page, pdf, library, own) => {
             const owner = page.getObject();
-            const drawn = content(
-                (category, given) => {
-                    const resource = Predicate.isNumber(given) ? pdf.newIndirect(given) : given;
-                    const held = PdfObject.dictionary(PdfObject.dictionary(owner, 'Resources'), category);
-                    const entries = PdfObject.entries(held);
+            const operators = content(
+                (category, reference) => {
+                    const resource = Predicate.isNumber(reference) ? pdf.newIndirect(reference) : reference;
+                    const resources = PdfObject.dictionary(PdfObject.dictionary(owner, 'Resources'), category);
+                    const entries = PdfObject.entries(resources);
                     const name = Array.findFirst(entries, ([, value]) => PdfObject.isSame(value, resource)).pipe(
                         Option.map(([key]) => key),
                         Option.getOrElse(() =>
                             Array.getUnsafe(
                                 Array.difference(
-                                    Array.makeBy(entries.length + 1, (at) => `${category}${at}`),
+                                    Array.makeBy(entries.length + 1, (suffix) => `${category}${suffix}`),
                                     entries.map(([key]) => key),
                                 ),
                                 0,
                             ),
                         ),
                     );
-                    held.put(name, resource);
+                    resources.put(name, resource);
                     return name;
                 },
                 pdf,
@@ -118,7 +118,7 @@ class Page {
                 own,
             );
             const existing = PdfObject.items(owner.get('Contents'));
-            owner.put('Contents', behind ? [pdf.addStream(`q\n${drawn}\nQ\n`, {}), ...existing] : [pdf.addStream('q\n', {}), ...existing, pdf.addStream(`\nQ\nq\n${drawn}\nQ\n`, {})]);
+            owner.put('Contents', behind ? [pdf.addStream(`q\n${operators}\nQ\n`, {}), ...existing] : [pdf.addStream('q\n', {}), ...existing, pdf.addStream(`\nQ\nq\n${operators}\nQ\n`, {})]);
         });
     }
 }

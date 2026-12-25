@@ -81,29 +81,29 @@ describe('page text', () => {
             const document = yield* samplePdf({ lines: ['Cafe summary, RESUME 2026', 'Invoice #4291 due'] });
             const { blocks, words } = yield* Effect.flatMap(document.page(0), (page) => TextLayout.of(page));
             const lines = blocks.filter(TextLayout.Block.guards.Text).flatMap((block) => block.lines);
-            const spelled = (found: typeof words) => found.map(({ text, characters }) => [text, characters.map((character) => character.text).join('')]);
+            const charactersByWord = (list: typeof words) => list.map(({ text, characters }) => [text, characters.map((character) => character.text).join('')]);
             const expected = [['Cafe', 'summary', 'RESUME', '2026'].map((word) => [word, word]), ['Invoice', '4291', 'due'].map((word) => [word, word])];
-            assert.deepStrictEqual([spelled(words), lines.map((line) => spelled(TextLayout.words([line])))], [expected.flat(), expected]);
+            assert.deepStrictEqual([charactersByWord(words), lines.map((line) => charactersByWord(TextLayout.words([line])))], [expected.flat(), expected]);
         }),
     );
 
     it.effect.each([
-        { query: 'resume', matching: {}, found: 0 },
-        { query: /CAFE/v, matching: { ignoreCase: true }, found: 1 },
-        { query: 'caf\u{E9}', matching: { ignoreCase: true }, found: 0 },
-        { query: 'caf\u{E9}', matching: { ignoreCase: true, ignoreDiacritics: true }, found: 1 },
-        { query: 'summary   RESUME #4291', matching: {}, found: 1 },
-        { query: /#\d{4}/v, matching: {}, found: 2 },
-        { query: '#.', matching: {}, found: 0 },
-        { query: 'i', matching: { ignoreCase: true }, found: 1 },
-        { query: '', matching: { ignoreCase: true }, found: 0 },
+        { query: 'resume', matching: {}, matchCount: 0 },
+        { query: /CAFE/v, matching: { ignoreCase: true }, matchCount: 1 },
+        { query: 'caf\u{E9}', matching: { ignoreCase: true }, matchCount: 0 },
+        { query: 'caf\u{E9}', matching: { ignoreCase: true, ignoreDiacritics: true }, matchCount: 1 },
+        { query: 'summary   RESUME #4291', matching: {}, matchCount: 1 },
+        { query: /#\d{4}/v, matching: {}, matchCount: 2 },
+        { query: '#.', matching: {}, matchCount: 0 },
+        { query: 'i', matching: { ignoreCase: true }, matchCount: 1 },
+        { query: '', matching: { ignoreCase: true }, matchCount: 0 },
     ])(
-        'finds $query $found times under $matching',
-        Effect.fnUntraced(function* ({ query, matching, found }) {
+        'finds $query $matchCount times under $matching',
+        Effect.fnUntraced(function* ({ query, matching, matchCount }) {
             const document = yield* samplePdf({ lines: ['Cafe summary RESUME'], draw: (page) => page.drawText('#4291 and #8820', { x: 72, y: 792 - 72 - 14 }) });
             yield* Annotation.stamp(document, [0], { content: Annotation.StampContent.cases.Text.make({ text: '\u{130}', font: 'Helvetica', size: 24 }), placement: Box.make({ x: 72, y: 400, width: 100, height: 60 }) });
             const layout = yield* Effect.flatMap(document.page(0), (page) => TextLayout.of(page));
-            assert.strictEqual(layout.search(query, matching).length, found);
+            assert.strictEqual(layout.search(query, matching).length, matchCount);
         }),
     );
 
@@ -111,13 +111,13 @@ describe('page text', () => {
         'finds digits and letters another keyboard writes, and reads the page as it is written for a pattern',
         Effect.fnUntraced(function* () {
             const document = yield* samplePdf({});
-            const words = Array.map(['علي', '۱۲۳', 'Straße', 'café'], (text, at) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(Box.make({ x: 72, y: 72 + 40 * at, width: 100, height: 20 })) }));
+            const words = Array.map(['علي', '۱۲۳', 'Straße', 'café'], (text, index) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(Box.make({ x: 72, y: 72 + 40 * index, width: 100, height: 20 })) }));
             const blocks = [Recognition.Block.cases.Paragraph.make({ lines: words.map((word) => Recognition.Line.make({ confidence: 1, words: [word] })) })];
             const layout = yield* Effect.flatMap(document.page(0), (page) => Effect.andThen(Recognition.make({ width: 612, height: 792, x: 0, y: 0, resolution: { x: 72, y: 72 }, rotation: 0, blocks }).write(page), TextLayout.of(page)));
             const everything = { ignoreCase: true, ignoreDiacritics: true };
             assert.deepStrictEqual(
                 [layout.search('علی'), layout.search('123'), layout.search('١٢٣'), layout.search('STRASSE', everything), layout.search('cafe', everything), layout.search('strasse'), layout.search('cafe'), layout.search(/۱۲۳/v), layout.search(/123/v), layout.search(/É/v, { ignoreCase: true })].map(
-                    (found) => found.length,
+                    (quads) => quads.length,
                 ),
                 [1, 1, 1, 1, 1, 0, 0, 1, 0, 1],
             );
@@ -130,7 +130,7 @@ describe('page text', () => {
             const document = yield* samplePdf({ lines: ['Invoice one'] }, { lines: ['Letter'] }, { lines: ['Invoice two'] });
             const matches = yield* Effect.forEach([{}, { pages: [2, 1, 0] }], (options) => Stream.runCollect(TextLayout.search(document, 'Invoice', options)));
             assert.deepStrictEqual(
-                matches.map((held) => held.map(({ page }) => page)),
+                matches.map((pageMatches) => pageMatches.map(({ page }) => page)),
                 [
                     [0, 2],
                     [2, 0],

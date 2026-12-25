@@ -65,9 +65,9 @@ describe('pages', () => {
             yield* document.use('rotation', (pdf) => {
                 pdf.getTrailer().get('Root', 'Pages').put('Rotate', 180);
             });
-            const inherited = yield* Effect.map(document.page(0), ({ rotation }) => rotation);
+            const inheritedRotation = yield* Effect.map(document.page(0), ({ rotation }) => rotation);
             yield* Effect.flatMap(document.page(0), (page) => page.rotate(270));
-            assert.deepStrictEqual([inherited, (yield* readWithQpdf(document))('pages', 0, 'object', '/Rotate')], [180, 90]);
+            assert.deepStrictEqual([inheritedRotation, (yield* readWithQpdf(document))('pages', 0, 'object', '/Rotate')], [180, 90]);
         }),
     );
 });

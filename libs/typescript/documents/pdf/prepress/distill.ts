@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { Standard } from '#/conformance/standard';
 import { PdfDocument } from '#/document';
 import { Ghostscript } from '#/engines/ghostscript';
@@ -46,31 +46,30 @@ const Options = Schema.Struct({
 
 const decodeOptions = Schema.decodeEffect(Schema.toType(Options));
 
-const named = Option.map((name: string) => ({ name }));
+const isOutputIntent = Schema.is(OutputIntent);
+
+const pdfName = (name?: string) => UndefinedOr.map(name, (value) => ({ name: value }));
 
 const parameters = ({ preset, version, colorConversion, processColorModel, violations, embedFonts, subsetFonts, images = {} }: typeof Options.Type) =>
-    Record.getSomes<string, NonNullable<Parameters<typeof Ghostscript.run>[0]['parameters']>[string]>({
-        PDFSETTINGS: named(Option.fromUndefinedOr(preset)),
-        CompatibilityLevel: Option.fromUndefinedOr(version),
-        ColorConversionStrategy: named(Option.fromUndefinedOr(colorConversion)),
-        ProcessColorModel: named(Option.fromUndefinedOr(processColorModel)),
-        PDFACompatibilityPolicy: Option.map(Option.fromUndefinedOr(violations), (policy) => POLICIES[policy]),
-        EmbedAllFonts: Option.fromUndefinedOr(embedFonts),
-        SubsetFonts: Option.fromUndefinedOr(subsetFonts),
-        ...Object.fromEntries(
-            Struct.keys(images).flatMap((name) => {
-                const kind = String.capitalize(name);
-                const { downsample, method, resolution, filter, autoFilter } = images[name] ?? {};
-                return Record.toEntries<string, Option.Option<boolean | number | { readonly name: string }>>({
-                    [`Downsample${kind}Images`]: Option.fromUndefinedOr(downsample),
-                    [`${kind}ImageDownsampleType`]: named(Option.fromUndefinedOr(method)),
-                    [`${kind}ImageResolution`]: Option.fromUndefinedOr(resolution),
-                    [`${kind}ImageFilter`]: named(Option.fromUndefinedOr(filter)),
-                    [`AutoFilter${kind}Images`]: Option.fromUndefinedOr(autoFilter),
-                });
-            }),
-        ),
-    });
+    Record.filter(
+        {
+            PDFSETTINGS: pdfName(preset),
+            CompatibilityLevel: version,
+            ColorConversionStrategy: pdfName(colorConversion),
+            ProcessColorModel: pdfName(processColorModel),
+            PDFACompatibilityPolicy: UndefinedOr.map(violations, (policy) => POLICIES[policy]),
+            EmbedAllFonts: embedFonts,
+            SubsetFonts: subsetFonts,
+            ...Object.fromEntries(
+                Struct.keys(images).flatMap((name) => {
+                    const kind = String.capitalize(name);
+                    const { downsample, method, resolution, filter, autoFilter } = images[name] ?? {};
+                    return Record.toEntries({ [`Downsample${kind}Images`]: downsample, [`${kind}ImageDownsampleType`]: pdfName(method), [`${kind}ImageResolution`]: resolution, [`${kind}ImageFilter`]: pdfName(filter), [`AutoFilter${kind}Images`]: autoFilter });
+                }),
+            ),
+        },
+        Predicate.isNotUndefined,
+    );
 
 const distill = Object.assign(
     Effect.fn('distill')(function* (source: PdfDocument | { readonly postScript: Uint8Array }, options: typeof Options.Type = {}) {
@@ -79,14 +78,14 @@ const distill = Object.assign(
             ? source.use('structure tags', (pdf) => !pdf.getTrailer().get('Root', 'StructTreeRoot').isNull() || pdf.getTrailer().get('Root', 'MarkInfo', 'Marked').asBoolean()).pipe(Effect.flatMap((tagged) => (tagged ? PdfError.of({ _tag: 'Unsupported', engine: 'ghostscript' }, 'tagged document') : source.decrypted)))
             : Effect.succeed(source.postScript);
         const { output } = decoded;
-        const intent = output === undefined || output instanceof Uint8Array ? [] : [output];
-        const definition = output === undefined || output instanceof Uint8Array ? {} : TARGETS[output.standard].definition;
+        const intent = Option.liftPredicate(output, isOutputIntent);
+        const definition = Option.match(intent, { onNone: () => ({}), onSome: ({ standard }) => TARGETS[standard].definition });
         const profile = output instanceof Uint8Array ? output : output?.profile;
         const { files } = yield* Ghostscript.run({ device: 'pdfwrite', input, output: 'distilled.pdf', parameters: { ...parameters(decoded), ...definition, ...(profile !== undefined && { OutputICCProfile: { file: profile } }) } });
-        const written = yield* Effect.fromOption(Array.head(Record.values(files)), () => PdfError.of({ _tag: 'Failed', engine: 'ghostscript' }, 'distilled document'));
-        const document = yield* PdfDocument.open(written);
+        const fileBytes = yield* Effect.fromOption(Array.head(Record.values(files)), () => PdfError.of({ _tag: 'Failed', engine: 'ghostscript' }, 'distilled document'));
+        const document = yield* PdfDocument.open(fileBytes);
         yield* Effect.forEach(
-            intent,
+            Option.toArray(intent),
             Effect.fnUntraced(function* ({ standard, profile: bytes, identifier, condition, registry, info }) {
                 const target = TARGETS[standard];
                 yield* document.use(

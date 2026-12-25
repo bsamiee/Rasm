@@ -4,8 +4,8 @@ import { Data, Effect, Option, type Record, Result, Stream } from 'effect';
 import type { PageBox } from 'mupdf';
 import { buildPrinterMarksOps, type PrinterMarksOptions, type PrintOptions, resolvePrintBoxes, validatePrintOptions } from 'pdfnative';
 import type { PdfDocument } from '#/document';
-import { PdfObject } from '#/engines/object';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/object';
 import type { Page } from '#/page';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,9 +20,9 @@ class PrinterMarks extends Data.Class<PrinterMarksOptions & { readonly bleed?: n
             try: () => {
                 validatePrintOptions(print, media.width, media.height, tagged);
                 const { trim } = resolvePrintBoxes(print, media.width, media.height);
-                const placed = (corners: readonly [number, number, number, number] | null | undefined, otherwise: Box) => Option.match(Option.fromNullishOr(corners), { onNone: () => otherwise, onSome: (given) => Box.fromTuple(given).transform(Transform.translate(media)) });
-                const crop = placed(print.cropBox, media);
-                return { MediaBox: media, CropBox: crop, BleedBox: placed(print.bleedBox, print.bleed === undefined ? crop : media), TrimBox: placed(trim, crop), ArtBox: placed(print.artBox, crop) };
+                const toBox = (corners: readonly [number, number, number, number] | null | undefined, otherwise: Box) => Option.match(Option.fromNullishOr(corners), { onNone: () => otherwise, onSome: (tuple) => Box.fromTuple(tuple).transform(Transform.translate(media)) });
+                const crop = toBox(print.cropBox, media);
+                return { MediaBox: media, CropBox: crop, BleedBox: toBox(print.bleedBox, print.bleed === undefined ? crop : media), TrimBox: toBox(trim, crop), ArtBox: toBox(print.artBox, crop) };
             },
             catch: PdfError.from({ _tag: 'Invalid' }, 'print boxes'),
         });
@@ -50,8 +50,8 @@ class PrinterMarks extends Data.Class<PrinterMarksOptions & { readonly bleed?: n
                             const trim = page.boundaries.TrimBox.transform(user);
                             yield* page.paint((register) => {
                                 const operators = buildPrinterMarksOps([trim.minX - sheet.minX, trim.minY - sheet.minY, trim.maxX - sheet.minX, trim.maxY - sheet.minY], sheet.width, sheet.height, this, registration.length > 0, isTagged);
-                                const drawn = registration.reduce((written, space) => written.replaceAll('/CSReg', `/${register('ColorSpace', space)}`), operators);
-                                return `1 0 0 1 ${PdfObject.operands([sheet.minX, sheet.minY])} cm\n${drawn}`;
+                                const marks = registration.reduce((content, space) => content.replaceAll('/CSReg', `/${register('ColorSpace', space)}`), operators);
+                                return `1 0 0 1 ${PdfObject.operands([sheet.minX, sheet.minY])} cm\n${marks}`;
                             });
                         }),
                         pages,

@@ -152,8 +152,8 @@ describe('ppu-paddle-ocr patch', () => {
         const item = { kind: 'text' as const, text: 'Amount', box: { x: 15, y: 25, width: 60, height: 18 }, confidence: 1 };
         const box = { x: 10, y: 20, width: 100, height: 40 };
         const cells = fillCells([{ row: 0, column: 0, rowSpan: 1, columnSpan: 1, header: true, box }], [item]);
-        const moved = moveBlock({ type: 'table', label: 'table', box, text: 'Amount', cells, html: '', confidence: 1 }, (from) => ({ ...from, x: from.x + 100, y: from.y + 200 }));
-        assert.containSubset(moved, { cells: [{ text: 'Amount', box: { x: 110, y: 220 }, lines: [[{ ...item, box: { x: 115, y: 225, width: 60, height: 18 } }]] }] });
+        const shiftedTable = moveBlock({ type: 'table', label: 'table', box, text: 'Amount', cells, html: '', confidence: 1 }, (from) => ({ ...from, x: from.x + 100, y: from.y + 200 }));
+        assert.containSubset(shiftedTable, { cells: [{ text: 'Amount', box: { x: 110, y: 220 }, lines: [[{ ...item, box: { x: 115, y: 225, width: 60, height: 18 } }]] }] });
     });
 
     it.for([
