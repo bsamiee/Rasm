@@ -135,9 +135,52 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
 
     var extent: CGRect { Self.bounds(of: [start] + relays + [end]) }
 
+    var reach: CGRect {
+        switch style {
+        case .obstacleAware(_, let requested, let smooth):
+            {
+                let corridor = Self.corridor(along: [start] + relays + [end], clearance: requested ?? clearance, edgeStyle: edgeStyle)
+                return smooth ? corridor.insetBy(dx: -corridor.width / 6, dy: -corridor.height / 6) : corridor
+            }()
+        case .bezier, .orthogonal, .straight: (try? GraphEdgeRouter.route(self).get().boundingBox) ?? extent
+        }
+    }
+
+    static func corridor(along points: [CGPoint], clearance requested: CGFloat?, edgeStyle: GraphStyle.Edge) -> CGRect {
+        let support = edgeStyle.searchMargin + clearance(requested, default: edgeStyle.obstacleClearance) * 1.5
+        return bounds(of: points).insetBy(dx: -support, dy: -support)
+    }
+
     static func bounds(of points: some Sequence<CGPoint>) -> CGRect { points.reduce(.null) { bounds, point in bounds.union(CGRect(origin: point, size: .zero)) } }
 
     static func clearance(_ proposed: CGFloat?, default fallback: CGFloat) -> CGFloat { max(2, proposed.flatMap { $0.isFinite ? $0 : nil } ?? fallback) }
+}
+
+struct GraphRouteRequests<EdgeID: Hashable & Sendable>: Equatable, Sendable {
+    private final class Settled: Sendable {
+        let requests: [EdgeID: GraphRouteRequest]
+        let reach: SpatialIndex<EdgeID>
+
+        init(_ requests: [EdgeID: GraphRouteRequest]) {
+            self.requests = requests
+            reach = SpatialIndex(requests.map { id, request in (id: id, bounds: request.reach) })
+        }
+    }
+
+    private let settled: Settled
+    var moved: [EdgeID: GraphRouteRequest] = [:]
+
+    init(_ requests: [EdgeID: GraphRouteRequest]) { settled = Settled(requests) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.settled === rhs.settled && lhs.moved == rhs.moved }
+
+    subscript(id: EdgeID) -> GraphRouteRequest? { moved[id] ?? settled.requests[id] }
+
+    var count: Int { settled.requests.count }
+
+    var all: some Sequence<(key: EdgeID, value: GraphRouteRequest)> { chain(moved, settled.requests.lazy.filter { [moved] entry in moved[entry.key] == nil }) }
+
+    func edges(near rect: CGRect) -> [EdgeID] { rect.isNull ? [] : settled.reach.entries(intersecting: rect).map(\.id) + moved.keys }
 }
 
 public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable {
@@ -168,16 +211,18 @@ public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable 
         }
     }
 
-    @concurrent func resolving(_ requests: [EdgeID: GraphRouteRequest]) async -> Self {
-        var updated = self
-        updated.prune(keeping: Set(requests.keys))
-        return requests.lazy.prefix { _ in !Task.isCancelled }.reduce(into: updated) { cache, entry in _ = cache.resolve(edgeID: entry.key, request: entry.value) }
+    @concurrent func resolving(_ requests: GraphRouteRequests<EdgeID>) async -> Self {
+        let unanswered = requests.all.lazy.filter { entry in cachedOutcome(for: entry.key, request: entry.value) == nil }
+        return unanswered.prefix { _ in !Task.isCancelled }.reduce(into: Self()) { found, next in
+            let outcome = GraphEdgeRouter.route(next.value, previous: cachedRoute(for: next.key))
+            found.entries[next.key] = Task.isCancelled ? nil : Entry(request: next.value, outcome: outcome)
+        }
     }
 
-    func adding(_ found: Self, since started: Self) -> Self {
-        var merged = self
-        merged.entries.merge(found.entries.filter { id, _ in entries[id] == started.entries[id] }) { _, resolved in resolved }
-        return merged
+    mutating func add(_ found: Self, since started: Self, for requests: GraphRouteRequests<EdgeID>) {
+        let current = found.entries.filter { id, _ in entries[id] == started.entries[id] }
+        entries.merge(current) { _, resolved in resolved }
+        entries = entries.count > requests.count ? entries.filter { requests[$0.key] != nil } : entries
     }
 
     public mutating func invalidate(_ edgeIDs: some Sequence<EdgeID>) { edgeIDs.forEach { entries.removeValue(forKey: $0) } }

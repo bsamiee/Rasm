@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import AppKit
 public import CoreGraphics
 internal import Desktop
 internal import Effects
@@ -176,6 +177,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.canvasReservedKeys) private var reservedKeys
+    @Environment(\.canvasReservedModifiers) private var reservedModifiers
 
     private let contentBounds: CGRect?
     private let limits: CanvasLimits
@@ -270,7 +272,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             \.canvasPlacementViewport, displayed
         ).environment(\.canvasFit, fit).environment(\.canvasLimits, limits).background {
             Color.clear.overlay { background(requested) }.contentShape(.interaction, Rectangle()).pointerDrag(
-                .init(minimumDistance: canvasStyle.panDragMinimumDistance), coordinateSpace: .canvasViewport, isEnabled: navigable && navigation.contains(.pan), onTransition: receivePointerDrag
+                .init(minimumDistance: canvasStyle.panDragMinimumDistance), coordinateSpace: .canvasViewport, isEnabled: navigable && navigation.contains(.pan),
+                shouldBegin: { _ in reservedModifiers.isDisjoint(with: EventModifiers(appKitFlags: NSEvent.modifierFlags)) }, onTransition: receivePointerDrag
             ).gesture(touchPanGesture, isEnabled: navigable && navigation.contains(.pan)).simultaneousGesture(selectionGesture, isEnabled: navigable && onSelection != nil)
         }.simultaneousGesture(transformGesture, isEnabled: navigable && !navigation.isDisjoint(with: [.magnify, .rotate])).background {
             TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: !animating)) { frame in
@@ -901,4 +904,5 @@ extension EnvironmentValues {
     @Entry var canvasFit = CanvasFit()
     @Entry var canvasLimits = CanvasLimits.content
     @Entry var canvasReservedKeys: Set<KeyEquivalent> = []
+    @Entry var canvasReservedModifiers: EventModifiers = []
 }
