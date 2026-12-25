@@ -2,7 +2,6 @@ internal import CoreGraphics
 internal import CoreImage
 internal import CustomDump
 internal import Fixtures
-internal import Host
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import TestSupport
