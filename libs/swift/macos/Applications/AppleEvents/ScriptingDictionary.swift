@@ -306,7 +306,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         try listing.encode(commands.filter { command in !command.isHidden }, forKey: .command)
         try declarations.forEach { kind, terms in try listing.encode(terms.filter { term in !term.isHidden }, forKey: kind) }
         var derived = encoder.container(keyedBy: Field.self)
-        try derived.encodeIfPresent(command(.script)[case: \.success], forKey: .script)
+        try derived.encodeIfPresent(Result { () throws(ApplicationError) in try command(.script) }[case: \.success], forKey: .script)
         try derived.encodeIfPresent(commands.first { command in command.eventClass == AEEventClass(kCoreEventClass) && command.eventID == AEEventID(kAEOpenDocuments) }, forKey: .open)
     }
 }

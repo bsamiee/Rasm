@@ -197,14 +197,12 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
     public var missing: PrivacyError? { missing(for: status()) }
 
     public func missing(for access: Status) -> PrivacyError? {
-        let reason: PrivacyError? =
-            switch (access, Self.responsible) {
-            case (.granted, _): nil
-            case (.restricted, _): .denied(Denial(permission: self, access: .restricted))
-            case (.denied, .failure(let error)), (.notDetermined, .failure(let error)): .system(error)
-            case (.denied, .success(let responsible)): .denied(Denial(permission: self, access: .denied(responsible: ProcessInstance.name(of: responsible))))
-            case (.notDetermined, .success(let responsible)): .denied(Denial(permission: self, access: .notDetermined(responsible: ProcessInstance.name(of: responsible))))
-            }
-        return reason.map(PrivacyError.init)
+        switch (access, Self.responsible) {
+        case (.granted, _): nil
+        case (.restricted, _): .denied(Denial(permission: self, access: .restricted))
+        case (.denied, .failure(let error)), (.notDetermined, .failure(let error)): .system(error)
+        case (.denied, .success(let responsible)): .denied(Denial(permission: self, access: .denied(responsible: ProcessInstance.name(of: responsible))))
+        case (.notDetermined, .success(let responsible)): .denied(Denial(permission: self, access: .notDetermined(responsible: ProcessInstance.name(of: responsible))))
+        }
     }
 }

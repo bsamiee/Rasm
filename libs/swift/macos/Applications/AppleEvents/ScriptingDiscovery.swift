@@ -121,7 +121,7 @@ package actor DictionaryCache {
     }
 
     private func dictionary(from sources: DefinitionSources) -> ScriptingDictionary? {
-        entries.value(forKey: sources.installation.url).flatMap { entry in entry.sources == sources ? entry.dictionary : nil }
+        entries[sources.installation.url].flatMap { entry in entry.sources == sources ? entry.dictionary : nil }
     }
 
     private func keep(_ dictionary: ScriptingDictionary, from sources: DefinitionSources) {
