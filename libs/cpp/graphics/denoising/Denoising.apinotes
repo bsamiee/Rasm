@@ -25,6 +25,11 @@ Tags:
       Fields:
           - { Name: input_scale, SwiftName: inputScale }
           - { Name: memory_budget_mib, SwiftName: memoryBudgetMiB }
+    - Name: metal_denoiser_interface
+      SwiftName: DenoiserInterface
+      Fields:
+          - { Name: error_message_read, SwiftName: errorMessage }
+          - { Name: error_destroy, SwiftName: destroyError }
 
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 

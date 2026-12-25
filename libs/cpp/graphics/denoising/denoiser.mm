@@ -558,3 +558,16 @@ extern "C" metal_status metal_denoiser_execute(metal_denoiser* _Nullable denoise
 extern "C" metal_status metal_denoiser_sync(metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error) noexcept {
     return boundary(error, [denoiser] { return denoiser != nullptr ? denoiser->serialized<&metal_denoiser::sync>() : invalid("missing denoiser"); }).error_or(metal_status_done);
 }
+
+extern "C" const metal_denoiser_interface* metal_denoiser_interface_read() noexcept {
+    static constexpr metal_denoiser_interface table{
+        .digest = denoising_interface_digest,
+        .error_message_read = metal_error_message_read,
+        .error_destroy = metal_error_destroy,
+        .create = metal_denoiser_create,
+        .destroy = metal_denoiser_destroy,
+        .execute = metal_denoiser_execute,
+        .sync = metal_denoiser_sync,
+    };
+    return &table;
+}

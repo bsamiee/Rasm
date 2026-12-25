@@ -58,9 +58,21 @@ typedef struct metal_error metal_error;
 
 typedef struct metal_denoiser metal_denoiser;
 
+typedef struct metal_denoiser_interface {
+    uint64_t digest;
+    const char* _Nonnull (*_Nonnull error_message_read)(const metal_error* _Nullable error);
+    void (*_Nonnull error_destroy)(const metal_error* _Nullable error);
+    metal_status (*_Nonnull create)(uint64_t interface_digest, void* _Nullable command_queue, metal_denoiser* _Nullable* _Nullable denoiser, const metal_error* _Nullable* _Nullable error);
+    void (*_Nonnull destroy)(metal_denoiser* _Nullable denoiser);
+    metal_status (*_Nonnull execute)(metal_denoiser* _Nullable denoiser, const metal_denoise_request* _Nullable request, const metal_error* _Nullable* _Nullable error);
+    metal_status (*_Nonnull sync)(metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error);
+} metal_denoiser_interface;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] uint64_t metal_denoiser_interface_digest();
+
+[[gnu::nothrow]] const metal_denoiser_interface* metal_denoiser_interface_read();
 
 [[gnu::nothrow]] const char* metal_error_message_read(const metal_error* _Nullable error);
 
