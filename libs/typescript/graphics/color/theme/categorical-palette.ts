@@ -10,41 +10,45 @@ const CANDIDATES = { tones: 12, orders: 48, drifts: [0, 1 / 8, -1 / 8, 1 / 4, -1
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Surface = { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly lightness: { readonly minimum: number; readonly maximum: number }; readonly level?: typeof Color.Contrast.Type | undefined; readonly view?: Parameters<Color['margin']>[2] };
+type Mark = { readonly faintest: Color; readonly strongest: Color; readonly reads: (color: Color) => boolean };
 
-type Settings = { readonly count: number; readonly gamut: ColorSpace; readonly chroma: { readonly minimum: number; readonly target: number }; readonly separation: { readonly normal: number; readonly deficient: number }; readonly deficiencies: readonly Deficiency[]; readonly anyOrder: number };
+type Settings = { readonly count: number; readonly gamut: ColorSpace; readonly chroma: { readonly minimum: number; readonly target: number }; readonly separation: { readonly normal: number; readonly deficient: number }; readonly deficiencies: readonly Deficiency[]; readonly anyOrder: number; readonly spread: number };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const categoricalPalette = <Name extends string>(
     seed: Color,
-    surfaces: Record.ReadonlyRecord<Name, Surface>,
-    { count = 8, gamut = spaces.sRGB, chroma = { minimum: 0.1, target: 0.17 }, separation = { normal: 0.15, deficient: 0.08 }, deficiencies = DICHROMACIES, anyOrder = 3 }: { readonly [Setting in keyof Settings]?: Settings[Setting] | undefined } = {},
+    surfaces: Record.ReadonlyRecord<Name, { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly level?: typeof Color.Contrast.Type | undefined; readonly view?: Parameters<Color['margin']>[2] }>,
+    { count = 8, gamut = spaces.sRGB, chroma = { minimum: 0.1, target: 0.17 }, separation = { normal: 0.15, deficient: 0.08 }, deficiencies = DICHROMACIES, anyOrder = 3, spread = 0.26 }: { readonly [Setting in keyof Settings]?: Settings[Setting] | undefined } = {},
 ): readonly Record.ReadonlyRecord<Name, Color>[] => {
     const names = Record.keys(surfaces);
     const hue = Array.lastNonEmpty(seed.to(spaces.OKLCH).coords);
-    const slots = hue === null ? grays(Record.values(surfaces), { count, gamut, separation }) : hues(hue, Record.values(surfaces), { count, gamut, chroma, separation, deficiencies, anyOrder });
+    const marks = Record.values(surfaces).map(({ backdrops, level = Color.levels.ui, view }) => {
+        const ground = Array.headNonEmpty(backdrops);
+        const faintest = ground.withOklch({ chroma: Function.constant(0) }, gamut).withContrast(backdrops, { level, gamut, view });
+        return { faintest, strongest: faintest.luminance() > ground.luminance() ? Color.white : Color.black, reads: (color: Color) => color.meetsMinimum(backdrops, level, view) };
+    });
+    const settings = { count, gamut, chroma, separation, deficiencies, anyOrder, spread };
+    const slots = hue === null ? grays(marks, settings) : hues(hue, marks, settings);
     return slots.map((colors) => Record.map(surfaces, (_surface, name) => Array.getUnsafe(colors, names.indexOf(name))));
 };
 
-const grays = (surfaces: readonly Surface[], { count, gamut, separation }: Pick<Settings, 'count' | 'gamut' | 'separation'>): readonly (readonly Color[])[] => {
-    const ends = surfaces.map(({ backdrops, level = Color.levels.ui, view }) => {
-        const ground = Array.headNonEmpty(backdrops);
-        const faintest = ground.withOklch({ chroma: Function.constant(0) }, gamut).withContrast(backdrops, { level, gamut, view });
-        const pole = faintest.luminance() > ground.luminance() ? 1 : 0;
-        return { faintest, farthest: Color.of(gamut, [pole, pole, pole]) };
-    });
-    const reach = Number.ReducerMin.combineAll(ends.map(({ faintest, farthest }) => faintest.deltaE(farthest, 'OK')));
+const grays = (marks: readonly Mark[], { count, gamut, separation }: Settings): readonly (readonly Color[])[] => {
+    const reach = Number.ReducerMin.combineAll(marks.map(({ faintest, strongest }) => faintest.deltaE(strongest, 'OK')));
     const steps = Number.min(Math.floor(reach / separation.normal), count - 1);
-    return Array.makeBy(steps + 1, (step) => ends.map(({ faintest, farthest }) => faintest.mix(farthest, { ratio: step / Number.max(steps, 1) }).to(gamut)));
+    return Array.makeBy(steps + 1, (step) => marks.map(({ faintest, strongest }) => faintest.mix(strongest, { ratio: step / Number.max(steps, 1) }).to(gamut)));
 };
 
-const hues = (hue: number, surfaces: readonly Surface[], { count, gamut, chroma, separation, deficiencies, anyOrder }: Settings): readonly (readonly Color[])[] => {
+const hues = (hue: number, marks: readonly Mark[], { count, gamut, chroma, separation, deficiencies, anyOrder, spread }: Settings): readonly (readonly Color[])[] => {
     const visions = Function.memoize((color: Color) => [{ seen: color, minimum: separation.normal }, ...deficiencies.map((deficiency) => ({ seen: Deficiency.simulate(deficiency, color), minimum: separation.deficient }))]);
     const apart = (a: Color, b: Color) => Number.ReducerMin.combineAll(Array.zipWith(visions(a), visions(b), (left, right) => left.seen.deltaE(right.seen, 'OK') / left.minimum));
     const candidates = (turn: number) =>
-        surfaces.map(({ backdrops, lightness: { minimum, maximum }, level = Color.levels.ui, view }) =>
-            Array.makeBy(CANDIDATES.tones, (tone) => Color.of(spaces.OKLCH, [minimum + ((maximum - minimum) * (tone + 0.5)) / CANDIDATES.tones, chroma.target, constrain(hue + turn * 360)]).withOklch({}, gamut)).filter((color) => (color.coords[1] ?? 0) >= chroma.minimum && color.meetsMinimum(backdrops, level, view)),
+        marks.map(({ faintest, strongest, reads }) =>
+            Array.makeBy(CANDIDATES.tones, (tone) => faintest.mix(strongest, { ratio: (spread * (tone + 0.5)) / CANDIDATES.tones }))
+                .map(({ coords: [lightness] }) => Color.of(spaces.OKLCH, [lightness, chroma.target, constrain(hue + turn * 360)]).withOklch({}, gamut))
+                .filter((color) => (color.coords[1] ?? 0) >= chroma.minimum)
+                .map((color) => color.quantize(gamut))
+                .filter(reads),
         );
     const families = Array.makeBy(count, (family) =>
         Option.getOrElse(
@@ -52,7 +56,7 @@ const hues = (hue: number, surfaces: readonly Surface[], { count, gamut, chroma,
                 Iterable.map(CANDIDATES.drifts, (drift) => candidates((family + drift) / count)),
                 (tones) => tones.every(Array.isArrayNonEmpty),
             ),
-            () => surfaces.map(() => Array.empty<Color>()),
+            () => marks.map(() => Array.empty<Color>()),
         ),
     );
     const openings = families.map((family, at) => Array.getSomes(Array.makeBy(CANDIDATES.tones, (tone) => Option.map(Option.all(family.map((tones) => Array.get(tones, tone))), (first) => ({ used: [at], slots: [first], weakest: Number.Number.POSITIVE_INFINITY, total: 0 }))))).find((starts) => starts.length > 0);
@@ -63,10 +67,10 @@ const hues = (hue: number, surfaces: readonly Surface[], { count, gamut, chroma,
             Array.flatMap(([{ used, slots, weakest, total }, [at, family]]) => {
                 const against = placed < anyOrder ? slots : slots.slice(-1);
                 return Option.all(
-                    family.map((tones, surface) =>
+                    family.map((tones, mark) =>
                         Option.map(Option.liftPredicate(tones, Array.isArrayNonEmpty), (held) =>
                             Array.max(
-                                Array.map(held, (color) => ({ color, gap: Number.ReducerMin.combineAll(against.map((slot) => apart(Array.getUnsafe(slot, surface), color))) })),
+                                Array.map(held, (color) => ({ color, gap: Number.ReducerMin.combineAll(against.map((slot) => apart(Array.getUnsafe(slot, mark), color))) })),
                                 BY_GAP,
                             ),
                         ),

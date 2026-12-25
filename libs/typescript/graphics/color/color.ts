@@ -138,6 +138,10 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     static readonly of = (space: ColorSpace, coords: Color['coords'], alpha: Color['alpha'] = 1) => Color.make({ space, coords, alpha });
 
+    static readonly black = Color.of(spaces.sRGB, [0, 0, 0]);
+
+    static readonly white = Color.of(spaces.sRGB, [1, 1, 1]);
+
     static readonly fromPlain = ({ space, coords, alpha }: PlainColorObject): Color => sanitized(space, coords, alpha);
 
     static readonly parse = (input: string): Result.Result<Color, ColorError> => Result.try({ try: () => Color.fromPlain(getColor(input.trim())), catch: ColorError.from({ _tag: 'Parse' }, input) });
@@ -147,6 +151,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     static readonly fromWavelength = (wavelength: number, alpha: Color['alpha'] = 1) => measured(colorSpace.wavelength.xyz(wavelength), alpha);
 
     static readonly fromIlluminant = (illuminant: typeof Color.Illuminant.Type, observer: keyof typeof whitepoint = 2): Color => fromXyz100(Struct.get(whitepoint[observer], illuminant), 1);
+
+    static readonly lightDark = ({ light, dark }: { readonly light: Color; readonly dark: Color }, options?: SerializeOptions): string => (light.equals(dark) ? light.toCss(options) : `light-dark(${light.toCss(options)}, ${dark.toCss(options)})`);
 
     // --- [MIXING]
 
@@ -348,7 +354,25 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         );
     }
 
+    quantize(space: ColorSpace, bits = 8): Color {
+        const steps = 2 ** bits - 1;
+        return sanitized(
+            space,
+            this.to(space).coords.map((coord) => Math.round((coord ?? 0) * steps) / steps),
+            this.alpha,
+        );
+    }
+
     // --- [SOLVING]
+
+    static readonly mostReadable = (
+        backdrops: Array.NonEmptyReadonlyArray<Color>,
+        { candidates = [Color.black, Color.white], level = Color.levels.text, view }: { readonly candidates?: Array.NonEmptyReadonlyArray<Color> | undefined; readonly level?: typeof Color.Contrast.Type | undefined; readonly view?: ((color: Color) => Color) | undefined } = {},
+    ): Color =>
+        Array.max(
+            candidates,
+            Order.mapInput(Number.Order, (candidate) => candidate.margin(backdrops, level, view)),
+        );
 
     static readonly solve = <A>(curve: (position: number) => A, accepts: (value: A) => boolean, { start, end, samples = 1 }: { readonly start: number; readonly end: number; readonly samples?: number }): Option.Option<A> =>
         Option.orElse(Option.liftPredicate(curve(start), accepts), () => {

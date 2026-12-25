@@ -32,6 +32,7 @@ import { Array, Bytes, Effect, Formatter, Match, Number, Option, Order, Predicat
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import type { Raster } from '#/image/raster';
+import type { ColorScheme } from '#/theme/scheme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -85,6 +86,8 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                 Swatch.make({ name: DEGREES.format(rotation), value: { _tag: 'Color', color: seed.withOklch({ hue: (hue) => hue + rotation }).to(seed.space) } }),
             ),
         });
+
+    static readonly fromScheme = (scheme: ColorScheme): Palette => Palette.make({ groups: Struct.keys(scheme.viewing).map((mode) => ({ name: mode, swatches: Record.collect(scheme.tokens(), (token, pair) => Swatch.make({ name: token, value: { _tag: 'Color', color: pair[mode] }, kind: 'global' })) })) });
 
     static readonly fromPixels = (raster: Raster, { count }: { readonly count: number }) =>
         Result.gen(function* () {

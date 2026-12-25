@@ -71,6 +71,11 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 
     static readonly srgb = ViewingConditions.of({ white: Color.of(spaces.sRGB, [1, 1, 1]), luminance: 80, surround: (64 * 0.2) / Math.PI, glare: 0.01 }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
 
+    withBackground(background: Color): ViewingConditions {
+        const luminance = this.adapting / this.background;
+        return ViewingConditions.of({ white: this.white, luminance, surround: this.surround * luminance, glare: this.glare }, background);
+    }
+
     // --- [APPEARANCE]
 
     correlates(color: Color, { _tag }: (typeof ViewingConditions.Model)['Type'] = DEFAULT_MODEL): typeof Correlates.Type {
