@@ -290,14 +290,7 @@ extension Overlay {
         let (away, present) = ordered.filter { $0.request.isInWindow || schedule.sharesPanel($0) }.partitioned(by: \.isLive)
         let shown = present.filter { _ in schedule.host.isAttached }
         let drawn = Set((shown + away.filter { $0.handoff?.keepsLeavingCard == true }).map(\.id))
-        let following = ordered.filter { drawn.contains($0.id) }.compactMap { entry in
-            let isInPanel = !entry.request.isInWindow
-            return (isInPanel ? .center : entry.overlay.placement.point).map { point in
-                Card(
-                    id: entry.id, slot: entry.slot, lane: schedule.lane(entry.overlay.lane), placement: point, isBlocked: !isInPanel && schedule.isBlocked(entry.id, by: next), handoff: entry.handoff,
-                    isLeaving: !entry.isLive, isInPanel: isInPanel)
-            }
-        }
+        let following = ordered.filter { drawn.contains($0.id) }.compactMap { card(for: $0, beneath: next) }
         let leaving = away.filter { !departing.contains($0.id) }
         let arriving = shown.filter { $0.phase == .presenting && !standing.contains($0.id) }
         let changed = leaving + arriving
@@ -315,6 +308,16 @@ extension Overlay {
         } completion: { [weak self] in
             leaving.forEach { self?.send(.removed($0.id)) }
             arriving.forEach { self?.send(.presented($0.id)) }
+        }
+    }
+
+    private func card(for entry: OverlaySchedule.Entry, beneath modal: Overlay.Presentation.ID?) -> Card? {
+        let isInPanel = !entry.request.isInWindow
+        let placement: UnitPoint? = isInPanel ? .center : entry.overlay.placement.point
+        return placement.map { point in
+            Card(
+                id: entry.id, slot: entry.slot, lane: schedule.lane(entry.overlay.lane), placement: point, isBlocked: !isInPanel && schedule.isBlocked(entry.id, by: modal), handoff: entry.handoff,
+                isLeaving: !entry.isLive, isInPanel: isInPanel)
         }
     }
 
