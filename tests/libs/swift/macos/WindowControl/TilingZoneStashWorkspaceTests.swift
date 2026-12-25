@@ -4,6 +4,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
 internal import Foundation
+internal import IdentifiedCollections
 internal import System
 internal import Tagged
 internal import TestSupport
@@ -146,13 +147,13 @@ struct TilingZoneStashWorkspaceTests {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 40, pid: 400, bundleID: "com.example.Notes", frame: initialFrame, spaceID: 10), dragged])
 
         let stashEffects = state.reduce(.execute(command: .stash(edge: .left)))
-        let isStashed = state.stash.entries[40] != nil
+        let isStashed = state.stash[id: 40] != nil
         #expect(isStashed)
         let stashWrites = stashEffects.compactMap { effect in effect[case: \.writeFrames] }.flatMap(\.self)
         expectNoDifference(stashWrites.first?.lane, .park)
 
         let hoverSchedule = state.reduce(.input(.pointerMoved(location: CGPoint(x: 4, y: 250), timestamp: .milliseconds(100))))
-        expectNoDifference(state.stash.entries[40]?.isRevealed, false)
+        expectNoDifference(state.stash[id: 40]?.isRevealed, false)
         expectNoDifference(hoverSchedule, [.scheduleStashReveal(windowID: 40, delay: .milliseconds(80))])
 
         let throttledEffects = state.reduce(.input(.pointerMoved(location: CGPoint(x: 900, y: 250), timestamp: .milliseconds(105))))
@@ -163,18 +164,18 @@ struct TilingZoneStashWorkspaceTests {
 
         _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: 4, y: 250), timestamp: .milliseconds(300))))
         let revealEffects = state.reduce(.stashRevealDue(windowID: 40))
-        expectNoDifference(state.stash.entries[40]?.isRevealed, true)
+        expectNoDifference(state.stash[id: 40]?.isRevealed, true)
         #expect(revealEffects.contains { effect in effect.is(\.writeFrames) })
 
         _ = state.reduce(.input(.pointerMoved(location: CGPoint(x: 900, y: 250), timestamp: .milliseconds(400))))
-        expectNoDifference(state.stash.entries[40]?.isRevealed, false)
+        expectNoDifference(state.stash[id: 40]?.isRevealed, false)
 
         _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 600, y: 250), phase: .began))))
         _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .changed))))
-        expectNoDifference(state.stash.entries[40]?.isRevealed, true)
+        expectNoDifference(state.stash[id: 40]?.isRevealed, true)
 
         _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 800, y: 250), phase: .changed))))
-        expectNoDifference(state.stash.entries[40]?.isRevealed, false)
+        expectNoDifference(state.stash[id: 40]?.isRevealed, false)
 
         _ = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .changed))))
         let dropEffects = state.reduce(.input(.dragHover(DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .ended))))
@@ -194,10 +195,10 @@ struct TilingZoneStashWorkspaceTests {
 
         _ = state.reduce(.execute(command: .stash(edge: .left), target: .window(id: 40)))
         _ = state.reduce(.windowServer(.frontmostApplicationChanged(pid: 400)))
-        expectNoDifference(state.stash.entries[40]?.isRevealed, true)
+        expectNoDifference(state.stash[id: 40]?.isRevealed, true)
 
         let shutdownEffects = state.reduce(.shutdown)
-        #expect(state.stash.entries.isEmpty)
+        #expect(state.stash.isEmpty)
         expectNoDifference(state.windows[40]?.frame, initialFrame)
         #expect(shutdownEffects.contains(.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: initialFrame, lane: .closing)])))
     }

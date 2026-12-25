@@ -90,7 +90,7 @@ extension WindowControlRequest {
     case displays(items: [Display])
     case focusedWindow(window: WindowSnapshot?)
     case zones(store: ZoneStore)
-    case stashed(entries: [StashEntry<WindowSnapshot.ID>])
+    case stashed(entries: [StashedWindow<WindowSnapshot.ID>])
     case workspaces(current: [WorkspaceSnapshot], layouts: [WorkspaceLayoutSnapshot], active: LogicalWorkspaceKey?, placement: WorkspacePlacementProgress?)
     case interactionMode(mode: DesktopSnapshot.Mode)
 }

@@ -404,7 +404,7 @@ extension ApplicationSession {
             events.filter { event in event.window.container == nil || ![.created, .destroyed, .moved, .resized].contains(event.change) }.forEach { event in
                 emit(.window(change: event.change, window: event.window))
             }
-            arrangement = arrangement.removing(destroyed)
+            destroyed.forEach { number in arrangement.remove(number) }
             shut(open.values.filter { container in container.window.map { number in destroyed.contains(number) || (container.kind == .menu && hidden.contains(number)) } ?? false })
             switch state.running {
             case let held?: publish(.running(activity(held.status, usage: held.usage)))
@@ -462,9 +462,7 @@ extension ApplicationSession {
                 : await Result { () async throws(AutomationError) -> InstanceState.Activity in
                     let noticed: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)]? =
                         reconciling ? Dictionary(uniqueKeysWithValues: pendingNotifications.withLock { queued in exchange(&queued, with: [:]) }.map { entry in (entry.key.element, entry.value) }) : nil
-                    arrangement =
-                        noticed.map { noticed in arrangement.removing(arrangement.arrangementWindows.filter { _, element in noticed[element]?.names.contains(.uiElementDestroyed) == true }.keys) }
-                        ?? arrangement
+                    arrangement.elements.filter { _, element in noticed?[element]?.names.contains(.uiElementDestroyed) == true }.keys.forEach { number in arrangement.remove(number) }
                     let marked: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)] =
                         noticed.map { noticed in
                             exchange(&reconciliation.deferredNotifications, with: [:]).merging(noticed) { deferred, arrived in

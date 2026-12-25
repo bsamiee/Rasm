@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
+internal import SwiftUI
 internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -23,7 +24,8 @@ struct ResizeAndDynamicsRegressionTests {
             1: CGRect(x: 200, y: 180, width: 300, height: 320), 2: CGRect(x: 0, y: 0, width: 195, height: 176), 3: CGRect(x: 0, y: 180, width: 195, height: 320),
             4: CGRect(x: 505, y: 180, width: 160, height: 320), 5: CGRect(x: 505, y: 180, width: 295, height: 320)
         ]
-        let resized = frames.resizingCooperatively(1, to: CGRect(x: 20, y: 30, width: 680, height: 470), in: CGRect(x: 0, y: 0, width: 800, height: 600), minSize: CGSize(width: 120, height: 90))
+        let resized = frames.resizingCooperatively(
+            1, to: CGRect(x: 20, y: 30, width: 680, height: 470), in: CGRect(x: 0, y: 0, width: 800, height: 600), minimumSize: { _ in CGSize(width: 120, height: 90) })
         expectNoDifference(resized[1], CGRect(x: 125, y: 94, width: 415, height: 406))
         expectNoDifference(resized[2], CGRect(x: 0, y: 0, width: 120, height: 90))
         expectNoDifference(resized[3], CGRect(x: 0, y: 180, width: 120, height: 320))

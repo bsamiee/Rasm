@@ -118,11 +118,11 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     private let extent: StripExtent
 
     public init(
-        columns: IdentifiedArrayOf<StripColumn<WindowID>> = [], viewport: StripViewport = StripViewport(), in size: CGSize = .zero, axis: LayoutAxis? = nil, gap: Double = 8, columnGap: Double? = nil,
+        columns: [StripColumn<WindowID>] = [], viewport: StripViewport = StripViewport(), in size: CGSize = .zero, axis: LayoutAxis? = nil, gap: Double = 8, columnGap: Double? = nil,
         policy: StripLayoutPolicy = StripLayoutPolicy()
     ) {
         self.init(
-            columns: columns, viewport: viewport,
+            columns: IdentifiedArray(columns) { first, _ in first }, viewport: viewport,
             extent: StripExtent(size: size.isPositiveFinite ? size : .zero, chosenAxis: axis, gap: max(0, gap), columnGap: max(0, columnGap ?? gap), policy: policy))
     }
 
@@ -198,7 +198,8 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     public func fitted(to size: CGSize, axis: LayoutAxis? = nil, gap: Double? = nil, columnGap: Double? = nil, policy: StripLayoutPolicy? = nil) -> Self {
         let next = Self(
-            columns: columns, viewport: viewport, in: size, axis: axis ?? extent.chosenAxis, gap: gap ?? extent.gap, columnGap: columnGap ?? gap ?? extent.columnGap, policy: policy ?? extent.policy)
+            columns: Array(columns), viewport: viewport, in: size, axis: axis ?? extent.chosenAxis, gap: gap ?? extent.gap, columnGap: columnGap ?? gap ?? extent.columnGap,
+            policy: policy ?? extent.policy)
         return next.extent == extent ? self : next.aligning(viewport.activeColumnIndex, with: self).focusingColumn()
     }
 

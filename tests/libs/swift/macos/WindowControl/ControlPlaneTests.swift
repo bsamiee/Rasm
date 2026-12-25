@@ -149,8 +149,8 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(beforeDelay?.isRevealed, false)
 
         scheduled.answer()
-        let afterDelay = await snapshots.first { snapshot in snapshot.stashed.contains { $0.windowID == 77 && $0.isRevealed } }
-        expectNoDifference(afterDelay?.stashed.first?.windowID, 77)
+        let afterDelay = await snapshots.first { snapshot in snapshot.stashed.contains { $0.id == 77 && $0.isRevealed } }
+        expectNoDifference(afterDelay?.stashed.first?.id, 77)
 
         _ = await controller.dispatch(.execute(command: .workspace(action: .capture(named: "Daily"))))
         let saved = layouts.withLock { $0 }
@@ -161,7 +161,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(missingLayout?.reason[case: \.layoutNotFound], "Nonexistent")
 
         try await controller.shutdown()
-        #expect(await controller.state.stash.entries.isEmpty)
+        #expect(await controller.state.stash.isEmpty)
     }
 
     @Test func windowControllerExecutesAndSnapshotsDesktop() async throws {

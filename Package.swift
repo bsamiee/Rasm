@@ -192,7 +192,8 @@ let exported: [(target: Target, suite: Suite?)] = [
             "Automation", "libs/swift/macos/Automation",
             [
                 "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Pointer", "Privacy", "Processes", "Rendering", "Search", "WindowServer",
-                "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "Logging", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tagged", "VisionRecognition"
+                "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "IdentifiedCollections", "Logging", "OrderedCollections", "ServiceLifecycle", "Subprocess",
+                "Tagged", "VisionRecognition"
             ]),
         [
             "Applications", "Desktop", "Encoding", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore", "Clocks", "OrderedCollections",
@@ -200,8 +201,10 @@ let exported: [(target: Target, suite: Suite?)] = [
         ]
     ),
     (
-        library("Desktop", "libs/swift/macos/Desktop", ["Concurrency", "Encoding", "Host", "Keyboard", "Algorithms", "AsyncAlgorithms", "CasePaths", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"]),
-        ["PropertyBased", "Tagged"]
+        library(
+            "Desktop", "libs/swift/macos/Desktop",
+            ["Concurrency", "Encoding", "Host", "Keyboard", "Algorithms", "AsyncAlgorithms", "CasePaths", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections", "Tagged"]),
+        ["IdentifiedCollections", "PropertyBased", "Tagged"]
     ),
     (
         library(
@@ -224,7 +227,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         Suite(
             [
                 "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
-                "CasePaths", "CasePathsCore", "Tagged"
+                "CasePaths", "CasePathsCore", "IdentifiedCollections", "Tagged"
             ], metal: ["Color", "Desktop", "Effects", "OverlayLayout", "Rendering", "AsyncAlgorithms"])
     ),
     (

@@ -607,8 +607,7 @@ extension ApplicationSession {
             case (nil, let number?): number
             }
         let owned: CGWindowID? = element.process == instance.process.pid ? window : nil
-        arrangement = owned.map { number in arrangement.holding(element, at: number) } ?? arrangement
-        let initial: CGRect? = owned.flatMap { number in arrangement.windowLedger.entries[number]?.lastAppliedFrame } ?? read.frame
+        let initial: CGRect? = owned.flatMap { number in arrangement.elements[number].map { held in held == element } == false ? nil : arrangement.histories[number]?.appliedFrame } ?? read.frame
         let restorations = Mutex<[AutomationError]>([])
         let written = await Result { () async throws(AutomationError) -> CGRect in
             try await applyFrame(frame, to: target, on: element, through: worker(for: element), role: read.role, displays: displays, policy: policy.frameWrite) { failure in
@@ -621,14 +620,12 @@ extension ApplicationSession {
             case .rect(let actual)?: actual
             case .bool?, .number?, .text?, .date?, nil: nil
             }
-        arrangement =
-            switch (owned, initial, written) {
-            case (let number?, let initial?, .success(let after)) where initial != after:
-                (Display.greatestOverlap(for: initial, in: displays) ?? Display.stackTarget(for: after, in: displays)).map { display in
-                    arrangement.recording(after, from: initial, of: element, at: number, in: display)
-                } ?? arrangement
-            case (.some, .some, _), (nil, _, _), (_, nil, _): arrangement
-            }
+        switch (owned, initial, written, initial.flatMap { initial in Display.greatestOverlap(for: initial, in: displays) } ?? Display.stackTarget(for: frame, in: displays)) {
+        case (let number?, let initial?, .success(let after), let display?) where initial != after:
+            arrangement.adopt(element, at: number)
+            arrangement.histories[number, default: WindowHistory(from: initial, in: display.usableBounds)].record(after, after: initial)
+        case (_, _, _, _): ()
+        }
         return switch (written, observed, restored) {
         case (.success(let after), _, _): ActionStep.Planned(window: named, plan: .proven(.value), frame: after, restored: restored)
         case (.failure(let failure), nil, nil): throw failure

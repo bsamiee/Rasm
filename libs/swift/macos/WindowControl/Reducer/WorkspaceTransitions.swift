@@ -4,6 +4,7 @@ public import Desktop
 internal import Encoding
 internal import Files
 public import Foundation
+internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
 internal import System
@@ -415,7 +416,7 @@ extension DesktopState {
         let surface = workspaceSurface(for: window)
         return switch (home, surface) {
         case _ where !window.nativeMembershipConfirmed: nil
-        case (let key?, _) where layoutParkedWindows.contains(window.id) || stash.entries[window.id] != nil: key
+        case (let key?, _) where layoutParkedWindows.contains(window.id) || stash[id: window.id] != nil: key
         case (let key?, let observed?) where key.surface == observed: key
         case (_, let observed?): workspaceKey(on: observed)
         case (let key?, nil): key
@@ -439,7 +440,7 @@ extension DesktopState {
 
     func workspaceMembershipSource(for window: WindowSnapshot) -> LogicalWorkspaceKey? {
         let sharesNativeTab = window.tabGroupID.map { group in windows.values.contains { other in other.id != window.id && other.pid == window.pid && other.tabGroupID == group } } ?? false
-        return window.isVisible && !window.isFullscreen && !window.isSticky && stash.entries[window.id] == nil && !scratchpads.values.contains(window.id) && !sharesNativeTab
+        return window.isVisible && !window.isFullscreen && !window.isSticky && stash[id: window.id] == nil && !scratchpads.values.contains(window.id) && !sharesNativeTab
             ? workspaceKey(for: window) : nil
     }
 
@@ -500,7 +501,7 @@ extension DesktopState {
             let workspace = replacement ?? layoutWorkspaces[key]
             let bounds = display.paddedBounds(using: policy.padding)
             let gap = policy.padding.windowGap
-            let members = (members ?? workspaceMembers(key)).filter { window in window.isVisible && !window.isFullscreen && stash.entries[window.id] == nil }
+            let members = (members ?? workspaceMembers(key)).filter { window in window.isVisible && !window.isFullscreen && stash[id: window.id] == nil }
             let nativeGroups = Dictionary(
                 grouping: members.compactMap { window in window.tabGroupID.map { group in (window, group) } }, by: { entry in NativeTabGroup(pid: entry.0.pid, group: entry.1) })
             let nativeTabs = Set(
@@ -725,7 +726,7 @@ extension DesktopState {
     }
 
     private func workspacePlacementWindows(for plan: WorkspacePlacementPlan) -> [WindowSnapshot] {
-        projectedWindows { window in !window.isFullscreen && stash.entries[window.id] == nil && plan.expectsWindow(bundleID: window.bundleID, pid: window.pid) }
+        projectedWindows { window in !window.isFullscreen && stash[id: window.id] == nil && plan.expectsWindow(bundleID: window.bundleID, pid: window.pid) }
     }
 
     private mutating func placeWorkspaceWindow(_ window: WindowSnapshot, at index: Int) -> FrameWriteRequest? {

@@ -1,6 +1,7 @@
 internal import CasePaths
 internal import CoreGraphics
 internal import Desktop
+internal import IdentifiedCollections
 internal import Tagged
 internal import WindowServer
 
@@ -113,7 +114,8 @@ struct DragSession: Equatable, Sendable {
                         ? origins
                         : proposed.map { frame in
                             origins.resizingCooperatively(
-                                windowID, to: frame, in: bounds, tolerance: state.policy.cooperativeResizeTolerance, minSize: base, minimumSizes: minima, maximumSizes: maxima, moving: edges)
+                                windowID, to: frame, in: bounds, tolerance: state.policy.cooperativeResizeTolerance, minimumSize: { id in minima[id] ?? base }, maximumSize: { id in maxima[id] },
+                                moving: edges)
                         } ?? [:]
                     return (frames, display, bounds)
                 }
@@ -179,7 +181,7 @@ extension DesktopState {
             let restored: WindowPlacement? =
                 switch (event.dragKind, source) {
                 case (.move, let display?) where policy.restoreWindowFrameOnDrag:
-                    ledger.initialFrame(for: window.id, mappedTo: display).map { frame in
+                    histories[window.id]?.initialFrame(in: display.usableBounds).map { frame in
                         let grip = window.frame.width > 0 ? min(max((event.cursor.x - window.frame.minX) / window.frame.width, 0), 1) : 0.5
                         let target = CGRect(
                             x: event.cursor.x - frame.width * grip, y: event.cursor.y - min(max(0, event.cursor.y - window.frame.minY), frame.height), width: frame.width, height: frame.height)
@@ -298,7 +300,7 @@ extension DesktopState {
             return locate(.window(id: windowID)).map { anchor, display in
                 let origins = cooperativeFrames(around: anchor)
                 let bounds = display.paddedBounds(using: policy.padding)
-                let frames = origins.resizingCooperatively(windowID, to: proposedFrame, in: bounds, tolerance: policy.cooperativeResizeTolerance, minSize: policy.minimumWindowSize)
+                let frames = origins.resizingCooperatively(windowID, to: proposedFrame, in: bounds, tolerance: policy.cooperativeResizeTolerance, minimumSize: { _ in policy.minimumWindowSize })
                 return commitFrames(frames.filter { id, frame in origins[id] != frame }, on: display) { id, frame in
                     origins[id].map { original in WindowPlacement(frame: frame, bounds: bounds, preservingEdgesOf: original) }
                 }
@@ -313,8 +315,8 @@ extension DesktopState {
         return Dictionary(
             uniqueKeysWithValues: windows.values.compactMap { window in
                 let eligible =
-                    window.spaceID == anchor.spaceID && window.displayID == anchor.displayID && window.isVisible && !window.isFullscreen && stash.entries[window.id] == nil
-                    && !hidden.contains(window.id) && window.nativeMembershipConfirmed && (window.isSticky || workspaceKey(for: window) == home)
+                    window.spaceID == anchor.spaceID && window.displayID == anchor.displayID && window.isVisible && !window.isFullscreen && stash[id: window.id] == nil && !hidden.contains(window.id)
+                    && window.nativeMembershipConfirmed && (window.isSticky || workspaceKey(for: window) == home)
                 return eligible ? (window.id, window.id == anchor.id ? origin ?? window.frame : window.frame) : nil
             })
     }

@@ -1,5 +1,6 @@
 internal import CasePathsCore
 internal import Desktop
+internal import IdentifiedCollections
 internal import Tagged
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -166,7 +167,7 @@ extension DesktopState {
         windows[window.id]?.isHidden = false
         windows[window.id]?.isMinimized = false
         let scratch = scratchpads.values.contains(window.id)
-        let stashed = stash.entries[window.id] != nil
+        let stashed = stash[id: window.id] != nil
         let dedicated = key.flatMap { key in !scratch && !stashed && isWorkspaceVisible(workspaceKey(on: key.surface)) ? key : nil }
         return dedicated.map { key in
             let tabs = zoneTabs.filter { slot, group in slot.surface == key.surface && group.windowIDs.contains(window.id) }

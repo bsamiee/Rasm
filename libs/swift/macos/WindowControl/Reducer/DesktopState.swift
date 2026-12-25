@@ -4,6 +4,7 @@ public import CoreGraphics
 public import Desktop
 internal import Encoding
 public import Foundation
+internal import IdentifiedCollections
 public import Interface
 public import Keyboard
 internal import Processes
@@ -203,7 +204,7 @@ struct InZoneTabGroup: Equatable, Sendable {
 }
 
 public struct StashInteractionPolicy: Hashable, Codable, Sendable {
-    public var geometry = StashPolicy.standard
+    public var geometry = StashPolicy()
     public var hoverRevealDebounce = Duration.milliseconds(80)
     public var hoverThrottle = Duration.milliseconds(32)
     public var revealOnApplicationActivate = true
@@ -245,8 +246,9 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var repositionOnDisplayChange = true
     public var displayOrder = DisplaySelector.Order.clockwise
     public var wrapDisplays = true
-    public var cascade = WindowArrangement.CascadeMetrics.standard
+    public var cascade = WindowArrangement.Cascade()
     public var fallbackWindowCornerRadii = BezelRadii.uniform(16)
+    public var undoDepth = 128
     public var openWindowOnActiveMonitor = false
     public var cursorFollowFocus = false
     public var cooperativeResizeTolerance = 6.0
@@ -300,9 +302,9 @@ struct DesktopState: Equatable, Sendable {
     var activeWorkspaceSlots: [ZoneSurfaceKey: Tagged<VirtualWorkspace, Int>] = [:]
     var windowMembership: [WindowSnapshot.ID: LogicalWorkspaceKey] = [:]
     var layoutParkedWindows: Set<WindowSnapshot.ID> = []
-    var ledger = WindowLedger<WindowSnapshot.ID>()
-    var cycles = CycleProgressStore<WindowSnapshot.ID, String, WindowCommand, UUID>()
-    var stash = StashLedger<WindowSnapshot.ID>()
+    var histories: [WindowSnapshot.ID: WindowHistory] = [:]
+    var cycles: [WindowSnapshot.ID: CycleProgress<String, WindowCommand, UUID>] = [:]
+    var stash: IdentifiedArrayOf<StashedWindow<WindowSnapshot.ID>> = []
     var pendingStashReveals: Set<WindowSnapshot.ID> = []
     var deferredUnstashFrames: [WindowSnapshot.ID: CGRect] = [:]
     var deferredStashEdges: [WindowSnapshot.ID: DisplayDirection] = [:]

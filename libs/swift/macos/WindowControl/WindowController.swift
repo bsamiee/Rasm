@@ -9,6 +9,7 @@ internal import Desktop
 internal import Encoding
 internal import Files
 public import Foundation
+internal import IdentifiedCollections
 internal import Interface
 public import Keyboard
 public import Logging
@@ -397,7 +398,7 @@ public actor WindowController: Service {
                 state.layoutParkedWindows.remove(id)
             default: ()
             }
-            switch state.stash.entries[id]?.restoredFrame ?? state.deferredUnstashFrames[id] {
+            switch state.stash[id: id]?.restoredFrame ?? state.deferredUnstashFrames[id] {
             case let frame? where frame != window.frame:
                 let request = FrameWriteRequest(windowID: record.id, pid: window.pid, targetFrame: frame)
                 var next = state
@@ -1031,7 +1032,7 @@ public actor WindowController: Service {
                 let id = WindowSnapshot.ID(rawValue: request.windowID)
                 let source = previous.windowMembership[id]?.surface ?? previous.windows[id].flatMap(previous.workspaceSurface(for:))
                 let target = next.windows[id].flatMap(next.workspaceSurface(for:))
-                return source != nil && source != target && next.stash.entries[id] == nil ? request.windowID : nil
+                return source != nil && source != target && next.stash[id: id] == nil ? request.windowID : nil
             })
         let records: [WindowRecord] = transfers.isEmpty ? [] : session?.connection.windows(Array(transfers), reading: [.spaces]) ?? []
         let arrivals = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

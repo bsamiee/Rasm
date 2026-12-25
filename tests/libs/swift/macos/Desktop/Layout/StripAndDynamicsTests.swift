@@ -70,7 +70,7 @@ struct StripAndDynamicsTests {
 
     @Test func refittingAndFilteringKeepTheActiveColumnWhereItIs() {
         let strip = StripWorkspace(
-            columns: .init(uniqueElements: (1...4).map { member in StripColumn(members: [member], width: .points(value: 300)) }), viewport: StripViewport(activeColumnIndex: 2, offset: 500),
+            columns: (1...4).map { member in StripColumn(members: [member], width: .points(value: 300)) }, viewport: StripViewport(activeColumnIndex: 2, offset: 500),
             in: CGSize(width: 800, height: 600), gap: 10)
         expectNoDifference(strip.frames()[3]?.minX, 120)
         expectNoDifference(strip.fitted(to: CGSize(width: 800, height: 600), gap: 30).frames()[3]?.minX, 120)
@@ -83,21 +83,19 @@ struct StripAndDynamicsTests {
 
     @Test func fullWidthCascadeWrapsOnlyAfterRunningOutOfVerticalSpace() {
         let bounds = CGRect(x: 10, y: 50, width: 300, height: 400)
-        let arrangement = WindowArrangement.cascade(offset: CGVector(dx: 0, dy: -80), size: CGSize(width: bounds.width, height: 150))
-        let windows: [(id: Int, frame: CGRect, minSize: CGSize, maxSize: CGSize?)] = (1...5).map { id in (id, .zero, .zero, nil) }
-        let frames = arrangement.frames(of: windows, in: bounds)
-        expectNoDifference(windows.compactMap { window in frames[window.id]?.minY }, [300, 220, 140, 60, 300])
-        let metrics = WindowArrangement.CascadeMetrics(offset: CGVector(dx: 0, dy: -80), widthRatio: 1, heightRatio: 0.375)
-        let configured = WindowArrangement.cascade().frames(of: windows, in: bounds, cascadeMetrics: metrics)
-        expectNoDifference(configured, frames)
-        let constrained = windows.map { ($0.id, $0.frame, CGSize(width: 0, height: 300), $0.maxSize) }
-        let fitted = arrangement.frames(of: constrained, in: bounds)
-        expectNoDifference(windows.compactMap { fitted[$0.id]?.minY }, [150, 70, 150, 70, 150])
+        let windows: [(id: Int, frame: CGRect)] = (1...5).map { id in (id, .zero) }
+        let heights: [ProportionalSize] = [.points(value: 150), .fraction(ratio: 0.375)]
+        heights.forEach { height in
+            let arrangement = WindowArrangement.cascade(.init(offset: CGVector(dx: 0, dy: -80), width: .fillRemaining, height: height))
+            let frames = arrangement.frames(of: windows, in: bounds)
+            expectNoDifference(windows.compactMap { window in frames[window.id] }, [300, 220, 140, 60, 300].map { y in CGRect(x: 10, y: y, width: 300, height: 150) })
+            let fitted = arrangement.frames(of: windows, in: bounds, minimumSize: { _ in CGSize(width: 0, height: 300) })
+            expectNoDifference(windows.compactMap { window in fitted[window.id]?.minY }, [150, 70, 150, 70, 150])
+        }
     }
 
     @Test func activeApplicationTilesOnlySelectedWindowsAcrossRows() {
-        let windows: [(id: Int, frame: CGRect, minSize: CGSize, maxSize: CGSize?)] = (1...5).map { id in (id, .zero, .zero, nil) }
-        let tiled = WindowArrangement.tile(columns: 2).frames(of: windows.filter { window in [1, 3, 4].contains(window.id) }, in: CGRect(x: 50, y: 40, width: 410, height: 250), gap: 10)
+        let tiled = WindowArrangement.tile(columns: 2).frames(of: [1, 3, 4].map { id in (id, .zero) }, in: CGRect(x: 50, y: 40, width: 410, height: 250), gap: 10)
         expectNoDifference(tiled, [1: CGRect(x: 50, y: 40, width: 200, height: 120), 3: CGRect(x: 260, y: 40, width: 200, height: 120), 4: CGRect(x: 50, y: 170, width: 410, height: 120)])
     }
 }

@@ -160,19 +160,6 @@ struct WindowPlacementAndSnapTests {
         expectNoDifference(resized.frame, CGRect(x: 70, y: 140, width: 330, height: 230))
     }
 
-    @Test func tilesGridWithConstrainedMinMaxSpansAndResizesSharedBorderCooperatively() {
-        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
-        let tiled = WindowArrangement.tile(columns: 2).frames(
-            of: [(id: 1, frame: .zero, minSize: CGSize(width: 500, height: 200), maxSize: nil), (id: 2, frame: .zero, minSize: CGSize(width: 200, height: 200), maxSize: nil)], in: bounds)
-        expectNoDifference(tiled[1]?.width, 600)
-        expectNoDifference(tiled[2]?.width, 600)
-
-        let resized = tiled.resizingCooperatively(1, to: CGRect(x: 0, y: 0, width: 750, height: 800), in: bounds)
-        expectNoDifference(resized[1]?.maxX, 750)
-        expectNoDifference(resized[2]?.minX, 750)
-        expectNoDifference(resized[2]?.width, 450)
-    }
-
     // --- [SNAPPING]
 
     @Test func detectsSquareThirdsAndSuppressesEdgeSnapWhenCrossingMonitorSeam() throws {

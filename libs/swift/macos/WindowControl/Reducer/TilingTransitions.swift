@@ -2,7 +2,9 @@ internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
+internal import IdentifiedCollections
 internal import OrderedCollections
+internal import SwiftUI
 internal import Tagged
 internal import WindowServer
 
@@ -211,7 +213,7 @@ extension DesktopState {
     func tileDrop(_ target: DragDropTarget, dragging windowID: WindowSnapshot.ID) -> TileDropPlan? {
         switch (windows[windowID], windows[target.id]) {
         case (let source?, let destination?)
-        where source.id != destination.id && !source.isFullscreen && stash.entries[source.id] == nil && !layoutParkedWindows.contains(source.id) && destination.pid == target.ownerPID
+        where source.id != destination.id && !source.isFullscreen && stash[id: source.id] == nil && !layoutParkedWindows.contains(source.id) && destination.pid == target.ownerPID
             && destination.nativeMembershipConfirmed && !layoutParkedWindows.contains(destination.id):
             return workspaceKey(for: source).flatMap { key in
                 let shown = isWorkspaceVisible(key) ? projection(for: key) : nil
@@ -263,7 +265,7 @@ extension DesktopState {
 
     mutating func drop(_ plan: TileDropPlan) -> [DesktopEffect] {
         let shown = projection(for: plan.workspace)
-        let source = windows[plan.windowID].flatMap { window in isProjectedVisible(window) && !window.isFullscreen && stash.entries[window.id] == nil ? workspaceKey(for: window) : nil }
+        let source = windows[plan.windowID].flatMap { window in isProjectedVisible(window) && !window.isFullscreen && stash[id: window.id] == nil ? workspaceKey(for: window) : nil }
         let current = layoutWorkspaces[plan.workspace]
         return windows[plan.targetID]?.creationRank == plan.targetCreationRank && shown?.display == plan.display && shown?.frames[plan.targetID] == plan.targetFrame && source == plan.workspace
             && current?.layout == plan.previous && isWorkspaceVisible(plan.workspace)
@@ -299,7 +301,7 @@ extension DesktopState {
         let mode = layoutMode(for: plan.workspace)
         switch (current, mode) {
         case (let window?, .bsp), (let window?, .dwindle), (let window?, .containers):
-            return window.isVisible && isWorkspaceVisible(plan.workspace) && stash.entries[window.id] == nil && layoutWorkspaces[plan.workspace]?.tiling.isFloating(window.id) != true
+            return window.isVisible && isWorkspaceVisible(plan.workspace) && stash[id: window.id] == nil && layoutWorkspaces[plan.workspace]?.tiling.isFloating(window.id) != true
                 ? editLayout(in: plan.workspace, includingDragged: plan.nativeAnchor == nil, retainingFrameOf: plan.nativeAnchor, recordingHistory: false) { workspace in
                     workspace.tiling = plan.resizing(workspace.tiling, to: position)
                 } : []
@@ -315,10 +317,9 @@ extension DesktopState {
 
     mutating func finishSplitResize(_ plan: SplitResizePlan, at position: SplitResizePlan.Position) -> [DesktopEffect] {
         let effects = resizeSplit(plan, to: position)
-        let depth = ledger.undoDepth
         layoutWorkspaces[plan.workspace] = layoutWorkspaces[plan.workspace].map { current in
             let before = plan.restoring(current.tiling)
-            return current.recording(before: .init(mode: current.mode, tiling: before, strip: current.strip), depth: depth)
+            return current.recording(before: .init(mode: current.mode, tiling: before, strip: current.strip), depth: policy.undoDepth)
         }
         return effects
     }
@@ -336,7 +337,7 @@ extension DesktopState {
             let before = workspace.layout
             workspace.mode = mode
             workspace.stripMotion = nil
-            layoutWorkspaces[key] = workspace.recording(before: before, depth: ledger.undoDepth)
+            layoutWorkspaces[key] = workspace.recording(before: before, depth: policy.undoDepth)
             seed(members, in: key)
             let current = layoutWorkspaces[key] ?? workspace
             let preferred = focused ?? current.focused ?? (mode == .strip ? projection(for: key)?.strip?.activeMember : nil)
@@ -402,7 +403,7 @@ extension DesktopState {
         next.stripMotion = invalidatedMotion ? nil : next.stripMotion
         let focused = member.map { id in rememberingLayoutFocus(id, in: next, on: key) } ?? next
         let changed = focused != previous
-        layoutWorkspaces[key] = changed ? (recordingHistory ? focused.recording(before: previous.layout, depth: ledger.undoDepth) : focused) : layoutWorkspaces[key]
+        layoutWorkspaces[key] = changed ? (recordingHistory ? focused.recording(before: previous.layout, depth: policy.undoDepth) : focused) : layoutWorkspaces[key]
         let retainedFrames = Set([retained].compactMap(\.self))
         return changed || member.map({ id in focusedWindowID != id }) == true ? reconcile(key, focusing: member, includingDragged: includingDragged, retainingFramesOf: retainedFrames) : []
     }
@@ -777,7 +778,7 @@ extension DesktopState {
 
     private mutating func loseNativeMembership(of id: WindowSnapshot.ID, in space: Tagged<Space, UInt64>) -> [DesktopEffect] {
         switch windowMembership[id] {
-        case let key? where key.surface.spaceID == space && !layoutParkedWindows.contains(id) && stash.entries[id] == nil && windows[id]?.nativeMembershipConfirmed == true:
+        case let key? where key.surface.spaceID == space && !layoutParkedWindows.contains(id) && stash[id: id] == nil && windows[id]?.nativeMembershipConfirmed == true:
             windows[id]?.nativeMembershipConfirmed = false
             evict(id, from: key, retainingFloating: true)
             let focus = focusedWindowID == id ? observeFocus(nil) : []
@@ -816,8 +817,8 @@ extension DesktopState {
     private mutating func forget(_ windowID: WindowSnapshot.ID, reconciling: Bool = true) -> [DesktopEffect] {
         let released = forgetStash([windowID])
         let removed = windows.removeValue(forKey: windowID)
-        ledger = ledger.removing(windowID)
-        cycles = cycles.removing(windowID)
+        histories[windowID] = nil
+        cycles[windowID] = nil
         zoneTabs = zoneTabs.compactMapValues { group in group.retaining { id in id != windowID } }
         let home = windowMembership.removeValue(forKey: windowID)
         layoutParkedWindows.remove(windowID)

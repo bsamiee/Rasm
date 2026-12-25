@@ -4,27 +4,21 @@ public import CoreGraphics
 
 extension Dictionary where Value == CGRect {
     public func resizingCooperatively(
-        _ anchor: Key, to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat = 6, minSize: CGSize = CGSize(width: 100, height: 100), minimumSizes: [Key: CGSize] = [:],
-        maximumSizes: [Key: CGSize] = [:], moving edges: Set<DisplayDirection>? = nil
+        _ anchor: Key, to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat = 6, minimumSize: (Key) -> CGSize = { _ in CGSize(width: 100, height: 100) },
+        maximumSize: (Key) -> CGSize? = { _ in nil }, moving edges: Set<DisplayDirection>? = nil
     ) -> Self {
-        let resized = { (direction: DisplayDirection, minimum: CGFloat) -> Self in
-            self[anchor].flatMap { original -> Self? in
-                switch (original.isFiniteNonEmpty, proposed.isFiniteNonEmpty, bounds.isFiniteNonEmpty) {
-                case (true, true, true):
-                    let length = direction.axis.lanes.length
-                    let near = direction.opposite
-                    let pinsEnd = edges.map { $0.contains(near) && !$0.contains(direction) }
-                    return original.resizing(anchor, along: direction, among: self, to: proposed, in: bounds, tolerance: tolerance.isFinite ? Swift.max(0, tolerance) : 0, pinEnd: pinsEnd) { id in
-                        let lower = minimumSizes[id]?[keyPath: length] ?? minimum
-                        let upper = maximumSizes[id]?[keyPath: length] ?? .infinity
-                        return SpanConstraint(min: Double(lower), max: Double(upper))
-                    }
-                case (_, _, _): return nil
-                }
+        let resized = { (direction: DisplayDirection) -> Self in
+            let length = direction.axis.lanes.length
+            let pinsEnd = edges.map { edges in edges.contains(direction.opposite) && !edges.contains(direction) }
+            return self[anchor].flatMap { original -> Self? in
+                [original, proposed, bounds].allSatisfy(\.isFiniteNonEmpty)
+                    ? original.resizing(anchor, along: direction, among: self, to: proposed, in: bounds, tolerance: Swift.max(0, tolerance), pinEnd: pinsEnd) { id in
+                        SpanConstraint(min: Double(minimumSize(id)[keyPath: length]), max: Double(maximumSize(id)?[keyPath: length] ?? .infinity))
+                    } : nil
             } ?? [:]
         }
-        return merging(resized(.right, minSize.width)) { original, x in CGRect(x: x.minX, y: original.minY, width: x.width, height: original.height) }.merging(resized(.down, minSize.height)) {
-            current, y in CGRect(x: current.minX, y: y.minY, width: current.width, height: y.height)
+        return merging(resized(.right)) { original, x in CGRect(x: x.minX, y: original.minY, width: x.width, height: original.height) }.merging(resized(.down)) { current, y in
+            CGRect(x: current.minX, y: y.minY, width: current.width, height: y.height)
         }
     }
 }

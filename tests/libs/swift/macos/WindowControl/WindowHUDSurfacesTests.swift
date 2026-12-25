@@ -167,7 +167,7 @@ struct WindowHUDSurfacesTests {
 
     @Test func stripEdgePeekIdentifiesTheOffscreenColumnAndPositionsItsBandInsideTheMargin() throws {
         let display = CGSize(width: 1000, height: 800)
-        let workspace = StripWorkspace(columns: .init(uniqueElements: (101...103).map { member in StripColumn(members: [member], width: .points(value: 700)) }), in: display, gap: 16)
+        let workspace = StripWorkspace(columns: (101...103).map { member in StripColumn(members: [member], width: .points(value: 700)) }, in: display, gap: 16)
         let config = WorkspaceNavigationConfiguration(peekSize: 4, marginRatio: 0.1)
         let trailing = try #require(workspace.edgePeeks().first { peek in peek.index == 2 })
         expectNoDifference(trailing.edge, .right)

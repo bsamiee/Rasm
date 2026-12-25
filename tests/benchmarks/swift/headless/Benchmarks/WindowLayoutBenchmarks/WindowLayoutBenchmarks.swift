@@ -3,6 +3,7 @@ internal import BenchmarkSupport
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
+internal import IdentifiedCollections
 internal import Interface
 internal import Tagged
 
@@ -33,10 +34,9 @@ private func requests(_ count: Int) -> [SpanConstraint] {
 
 private func strip(_ count: Int) -> StripWorkspace<Int> {
     StripWorkspace(
-        columns: .init(
-            uniqueElements: (0..<count).map { index in
-                StripColumn(members: [index * 2, index * 2 + 1], style: index.isMultiple(of: 4) ? .tabbed : .normal, width: index.isMultiple(of: 2) ? .fraction(ratio: 0.35) : .points(value: 640))
-            }), in: displayBounds.size, columnGap: 10)
+        columns: (0..<count).map { index in
+            StripColumn(members: [index * 2, index * 2 + 1], style: index.isMultiple(of: 4) ? .tabbed : .normal, width: index.isMultiple(of: 2) ? .fraction(ratio: 0.35) : .points(value: 640))
+        }, in: displayBounds.size, columnGap: 10)
 }
 
 private func tiling(_ count: Int) -> TilingWorkspace<Int> {
@@ -45,27 +45,27 @@ private func tiling(_ count: Int) -> TilingWorkspace<Int> {
 
 private func zones(_ count: Int) -> ZoneLayout { ZoneLayout(name: "zones-\(count)", kind: .grid(GridZoneModel.priorityGrid(count: count)), overlappingAlgorithm: .closestCenter) }
 
-private func stashed(_ count: Int) -> [(id: Int, edge: DisplayDirection, frame: CGRect)] {
+private func stashed(_ count: Int) -> [StashedWindow<Int>] {
     let directions = DisplayDirection.allCases
     let size = CGSize(width: 640, height: 380)
-    let spacing = StashPolicy.standard.coexistenceGap + 1
+    let spacing = StashPolicy().coexistenceGap + 1
     return (0..<count).map { index in
         let slot = Double(index / directions.count)
-        return (id: index, edge: directions[index % directions.count], frame: .init(origin: CGPoint(x: slot * (size.width + spacing), y: slot * (size.height + spacing)), size: size))
+        return StashedWindow(
+            id: index, edge: directions[index % directions.count], restoredFrame: .init(origin: CGPoint(x: slot * (size.width + spacing), y: slot * (size.height + spacing)), size: size), displayID: 1)
     }
 }
 
-private func stash(_ windows: some Collection<(id: Int, edge: DisplayDirection, frame: CGRect)>, on display: Display) -> StashLedger<Int> {
-    let ledger = windows.reduce(StashLedger<Int>()) { ledger, window in ledger.stashing(window.id, edge: window.edge, restoredFrame: window.frame, on: display).ledger }
-    precondition(ledger.entries.count == windows.count, "Stash fixtures must coexist at their declared size")
-    return ledger
+private func stash(_ windows: [StashedWindow<Int>]) -> IdentifiedArrayOf<StashedWindow<Int>> {
+    let stash = windows.reduce(into: IdentifiedArrayOf<StashedWindow<Int>>()) { stash, window in stash.stash(window, in: displayBounds) }
+    precondition(stash.count == windows.count, "Stash fixtures must coexist at their declared size")
+    return stash
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
     Benchmark.defaultConfiguration = Measurement.current.configuration()
-    let display = Display(unobstructed: .init(id: 1, bounds: displayBounds, isMain: true))
     [8, 64].forEach { count in
         Benchmark("WindowPlacement", configuration: .init(tags: ["action": "fill", "obstacles": "\(count)"])) { _, avoided in
             blackHole(WindowPlacement(.fill(avoiding: avoided), in: displayBounds, padding: PaddingPolicy(windowGap: 8)))
@@ -137,17 +137,17 @@ let benchmarks: @Sendable () -> Void = {
     }
     [4, 16].forEach { count in
         let tags = ["windows": "\(count)"]
-        Benchmark("StashLedger.stashing", configuration: .init(tags: tags)) { _, fixture in
-            blackHole(fixture.ledger.stashing(count, edge: fixture.incoming.edge, restoredFrame: fixture.incoming.frame, on: display))
+        Benchmark("IdentifiedArray.stash", configuration: .init(tags: tags)) { _, fixture in
+            var stash = fixture.stash
+            blackHole(stash.stash(fixture.incoming, in: displayBounds))
         } setup: {
             let windows = stashed(count)
-            return (ledger: stash(windows, on: display), incoming: windows[0])
+            return (stash: stash(windows), incoming: StashedWindow(id: count, edge: windows[0].edge, restoredFrame: windows[0].restoredFrame, displayID: 1))
         }
-        Benchmark("StashLedger.updatingReveal", configuration: .init(tags: tags.merging(["probes": "\(probes.count)"]) { _, stated in stated })) { _, fixture in
-            blackHole(probes.reduce(fixture.ledger) { current, cursor in fixture.ids.reduce(current) { revealed, id in revealed.updatingReveal(for: id, cursor: cursor, in: display.usableBounds) } })
+        Benchmark("StashedWindow.isHovered", configuration: .init(tags: tags.merging(["probes": "\(probes.count)"]) { _, stated in stated })) { _, stash in
+            blackHole(probes.map { cursor in stash.count { window in window.isHovered(at: cursor, in: displayBounds) } })
         } setup: {
-            let ledger = stash(stashed(count), on: display)
-            return (ledger: ledger, ids: ledger.entries.keys.sorted())
+            stash(stashed(count))
         }
     }
     Benchmark("RadialState.moving", configuration: .init(tags: ["frames": "\(frameTimes.count)"])) { _, pointers in

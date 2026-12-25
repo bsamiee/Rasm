@@ -12,6 +12,7 @@ internal import Encoding
 internal import Files
 public import Foundation
 internal import Hosting
+internal import IdentifiedCollections
 internal import Logging
 internal import OrderedCollections
 internal import Processes
@@ -145,33 +146,22 @@ public actor ApplicationSession {
     }
 
     struct ArrangementState {
-        var windowLedger = WindowLedger<CGWindowID>()
-        var cycleStore = CycleProgressStore<CGWindowID, String, Int, Never>()
-        var stashLedger = StashLedger<CGWindowID>()
-        var arrangementWindows: [CGWindowID: AXUIElement] = [:]
+        var histories: [CGWindowID: WindowHistory] = [:]
+        var cycles: [CGWindowID: CycleProgress<String, Int, Never>] = [:]
+        var stash: IdentifiedArrayOf<StashedWindow<CGWindowID>> = []
+        var elements: [CGWindowID: AXUIElement] = [:]
 
-        func removing(_ numbers: some Sequence<CGWindowID>) -> Self {
-            numbers.reduce(self) { state, number in
-                Self(
-                    windowLedger: state.windowLedger.removing(number), cycleStore: state.cycleStore.removing(number), stashLedger: state.stashLedger.unstashing(number).ledger,
-                    arrangementWindows: state.arrangementWindows.filter { held, _ in held != number })
+        mutating func remove(_ number: CGWindowID) {
+            (histories[number], cycles[number], elements[number]) = (nil, nil, nil)
+            stash.remove(id: number)
+        }
+
+        mutating func adopt(_ element: AXUIElement, at number: CGWindowID) {
+            switch elements[number] {
+            case let held? where held != element: remove(number)
+            case .some, nil: ()
             }
-        }
-
-        func holding(_ element: AXUIElement, at number: CGWindowID) -> Self { arrangementWindows[number].map { held in held != element } == true ? removing([number]) : self }
-
-        func adopting(_ element: AXUIElement, at number: CGWindowID) -> Self {
-            let held = holding(element, at: number)
-            return Self(
-                windowLedger: held.windowLedger, cycleStore: held.cycleStore, stashLedger: held.stashLedger,
-                arrangementWindows: held.arrangementWindows.merging([number: element]) { _, element in element })
-        }
-
-        func recording(_ frame: CGRect, from initial: CGRect, of element: AXUIElement, at number: CGWindowID, in display: Display) -> Self {
-            let adopted = adopting(element, at: number)
-            return Self(
-                windowLedger: adopted.windowLedger.recording(frame, previousFrame: initial, for: number, in: display), cycleStore: adopted.cycleStore, stashLedger: adopted.stashLedger,
-                arrangementWindows: adopted.arrangementWindows)
+            elements[number] = element
         }
     }
 

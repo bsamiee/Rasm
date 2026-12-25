@@ -3,6 +3,7 @@ internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
 internal import Foundation
+internal import IdentifiedCollections
 internal import Tagged
 internal import WindowServer
 
@@ -134,8 +135,8 @@ extension DesktopState {
         let repositioned =
             (policy.repositionOnDisplayChange ? activeDisplay : nil).map { (fallback: Display) -> [DesktopEffect] in
                 let moved: [FrameWriteRequest?] = projectedWindows { window in !layoutParkedWindows.contains(window.id) }.sorted { lhs, rhs in lhs.id < rhs.id }.map { window in
-                    switch stash.entries[window.id] {
-                    case let entry?: reanchor(window, entry, display: successorDisplay(of: entry.displayID, after: previous) ?? fallback)
+                    switch stash[id: window.id] {
+                    case let stashed?: reanchor(stashed, display: successorDisplay(of: stashed.displayID, after: previous) ?? fallback)
                     case nil: relocate(window, to: successorDisplay(of: window.displayID, after: previous) ?? fallback, after: previous)
                     }
                 }
@@ -159,10 +160,11 @@ extension DesktopState {
         return move(window.id, to: fitted ?? window.frame, on: display)
     }
 
-    private mutating func reanchor(_ window: WindowSnapshot, _ entry: StashEntry<WindowSnapshot.ID>, display source: Display) -> FrameWriteRequest? {
-        let display = Display.outerEdgeDisplay(for: entry.edge, in: displays, from: source.id) ?? source
-        stash = stash.reanchoring(window.id, to: display, frame: entry.restoredFrame.clamped(to: display.usableBounds, minSize: policy.minimumWindowSize))
-        return park(window.id, lane: .park)
+    private mutating func reanchor(_ stashed: StashedWindow<WindowSnapshot.ID>, display source: Display) -> FrameWriteRequest? {
+        let display = Display.outerEdgeDisplay(for: stashed.edge, in: displays, from: source.id) ?? source
+        stash[id: stashed.id]?.displayID = display.id
+        stash[id: stashed.id]?.restoredFrame = stashed.restoredFrame.clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
+        return park(stashed.id, lane: .park)
     }
 
     private func successorDisplay(of id: Display.ID, after previous: [Display.ID: Display]) -> Display? { previous[id].flatMap { prior in display(uuid: prior.uuid) } ?? display(id: id) }
