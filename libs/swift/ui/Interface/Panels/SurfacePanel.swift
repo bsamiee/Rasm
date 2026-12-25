@@ -3,7 +3,6 @@ private import Concurrency
 public import Desktop
 internal import MemberwiseInit
 internal import Pointer
-internal import QuartzCore
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,17 +40,16 @@ public import SwiftUI
     var shown: Content?
     var windowScope: WindowScope?
     var notchBehavior: NotchBehavior?
-    var notchOutline: NotchIslandShape?
-    var notchOffset: CGFloat = 0
-    var notchKeepsContentVisible = true
+    let transition: SurfaceTransitionConfiguration?
     var effectiveCornerRadii: RectangleCornerRadii?
     var isPinned = false
 
     var theme: Theme
     var profile: PanelProfile
 
-    init(content: Content?, theme: Theme, profile: PanelProfile) {
+    init(content: Content?, theme: Theme, profile: PanelProfile, transition: SurfaceTransitionConfiguration?) {
         standing = content
+        self.transition = transition
         self.theme = theme
         self.profile = profile
     }
@@ -61,7 +59,7 @@ public import SwiftUI
     func chrome(reduceTransparency: Bool) -> (resolved: PanelChromeConfiguration, native: PanelChromeConfiguration?) {
         let theme = panelTheme
         let chrome = profile.chrome.resolved(in: theme)
-        return (chrome, notchOutline == nil && chrome.usesNativeGlass(in: theme, reduceTransparency: reduceTransparency) ? chrome : nil)
+        return (chrome, notchBehavior == nil && chrome.usesNativeGlass(in: theme, reduceTransparency: reduceTransparency) ? chrome : nil)
     }
 }
 
@@ -86,50 +84,41 @@ private struct SurfacePanelRootView<Content: View>: View {
         let theme = box.panelTheme
         let (chrome, native) = box.chrome(reduceTransparency: reduceTransparency)
         let allowsGlass = theme.surface.usesGlass(reduceTransparency: reduceTransparency)
-        let notch = box.notchOutline
         let drawsSurface = native == nil && chrome.glassStyle != nil
         let layer = theme.surface[keyPath: chrome.layer]
         let customGlass = allowsGlass ? layer.glass : nil
-        let notchRadii = notch.map { RectangleCornerRadii(bottomLeading: $0.bottomCornerRadius, bottomTrailing: $0.bottomCornerRadius) }
-        let resolvedRadii = notchRadii ?? box.effectiveCornerRadii ?? chrome.resolvedCornerRadii(in: theme, direction: direction)
+        let resolvedRadii = box.effectiveCornerRadii ?? chrome.resolvedCornerRadii(in: theme, direction: direction)
         let containerShape = UnevenRoundedRectangle(cornerRadii: resolvedRadii, style: .continuous)
-        let isGlass = allowsGlass && (native != nil || drawsSurface || notch != nil && box.notchKeepsContentVisible)
+        let isGlass = allowsGlass && (native != nil || drawsSurface || box.notchBehavior?.stage == .open)
         let surfaceOutline = chrome.outline(in: direction)
         let heldHeight: CGFloat? = box.profile.sizing == .tallest ? .infinity : nil
-        let clip = notch.map { AnyShape($0) } ?? (drawsSurface && customGlass == nil ? AnyShape(surfaceOutline) : AnyShape(Rectangle()))
+        let clip = drawsSurface && customGlass == nil ? AnyShape(surfaceOutline) : AnyShape(Rectangle())
         let isPinnable = box.profile.allowsPinning
-        let isFolded = notch != nil && !box.notchKeepsContentVisible
-        let hidesStrip = box.notchBehavior?.hidesStrip == true && !box.notchKeepsContentVisible
         let takesKey = box.profile.allowsKeyWindow && box.profile.takesKeyOnPresentation
-        let rooted = WindowRoot(overlays: overlays) { panelContent.grounded(on: notch.map { _ in AdaptiveColor(theme.surface.notch.compactFill) }).environment(\.isOnGlass, isGlass) }.frame(
-            maxHeight: heldHeight, alignment: .top
-        ).background {
-            switch (drawsSurface, customGlass, notch) {
-            case (true, let treatment?, _):
+        let rooted = WindowRoot(overlays: overlays) { panelContent.environment(\.isOnGlass, isGlass) }.frame(maxHeight: heldHeight, alignment: .top).background {
+            switch (drawsSurface, customGlass) {
+            case (true, let treatment?):
                 let glass = treatment.interactive(chrome.isInteractive == true)
                 Color.clear.glassEffect(chrome.tint.map { glass.tint($0) } ?? glass, in: surfaceOutline)
-            case (true, nil, _): surfaceOutline.fill(theme.colors[layer.opaqueFill]).overlay { chrome.tint.map { surfaceOutline.fill($0) } }
-            case (false, _, let notch?): Color.clear.surface(.notch(isExpanded: box.notchKeepsContentVisible), in: notch).allowsHitTesting(false)
-            default: EmptyView()
+            case (true, nil): surfaceOutline.fill(theme.colors[layer.opaqueFill]).overlay { chrome.tint.map { surfaceOutline.fill($0) } }
+            case (false, _): EmptyView()
             }
         }
-        return rooted.modifier(EditingRegionReader(report: onEditingRegionChange)).clipShape(clip).opacity(hidesStrip ? 0 : 1).contentShape(containerShape).gesture(
-            WindowDragGesture(), isEnabled: isPinnable
-        ).gesture(TapGesture().onEnded { box.notchBehavior?.click() }, isEnabled: isFolded).allowsWindowActivationEvents(isPinnable ? true : nil).containerShape(containerShape).environment(
-            \.containerCornerRadii, resolvedRadii
-        ).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).transformEnvironment(\.appearsActive) { isActive in isActive = isActive || !takesKey }.onChange(of: native, initial: true)
-        { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(\.windowObserver, windowObserver).modifier(WindowActivity(observer: windowObserver))
-            .environment(\.panelAvailableSize, availableSize).environment(\.panelPin, isPinnable ? pin : nil).environment(\.panelPresentation, presentation).onChange(of: direction) { _, _ in
-                onDirectionChange()
-            }.inheritedWindowScope(scope)
+        return rooted.modifier(EditingRegionReader(report: onEditingRegionChange)).clipShape(clip).contentShape(containerShape).gesture(WindowDragGesture(), isEnabled: isPinnable)
+            .allowsWindowActivationEvents(isPinnable ? true : nil).containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(
+                \.theme, theme
+            ).transformEnvironment(\.appearsActive) { isActive in isActive = isActive || !takesKey }.onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(
+                \.renderActivity, sleepGate.activity
+            ).environment(\.windowObserver, windowObserver).modifier(WindowActivity(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(
+                \.panelPin, isPinnable ? pin : nil
+            ).environment(\.panelPresentation, presentation).onChange(of: direction) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
     }
 
-    private var panelContent: some View {
-        let notch = box.notchBehavior.map { behavior in
-            NotchCompanionLayerLayout(geometry: behavior.geometry, notchOffset: box.notchOffset, flare: box.notchOutline?.flare ?? 0, spacing: box.panelTheme.spacing.sm)
+    @ContentBuilder private var panelContent: some View {
+        switch box.notchBehavior {
+        case let behavior?: NotchIsland(behavior: behavior, transition: box.transition, content: box.shown ?? box.standing).environment(behavior)
+        case nil: box.shown ?? box.standing
         }
-        let layout = notch.map { AnyLayout($0) } ?? AnyLayout(VStackLayout())
-        return layout { box.shown ?? box.standing }.environment(box.notchBehavior).accessibilityHidden(notch != nil && !box.notchKeepsContentVisible)
     }
 }
 
@@ -162,7 +151,7 @@ private struct EditingRegionReader: ViewModifier {
 
         var fitsContent: Bool {
             switch self {
-            case .placement(.notch, _, _): true
+            case .placement(.notch, _, _): false
             case .placement, .control: explicitSize == nil
             }
         }
@@ -206,7 +195,6 @@ private struct EditingRegionReader: ViewModifier {
     private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void
     private let presenter: SurfacePanelPresenter
     private let transitionAnimator = SurfaceTransitionAnimator()
-    private let transitionConfiguration: SurfaceTransitionConfiguration?
     private var hostingView: RegionHostingView<SurfacePanelRootView<Content>>?
     private var dragOverlayView: DragInterceptingView?
     private var source: Source?
@@ -220,9 +208,6 @@ private struct EditingRegionReader: ViewModifier {
     weak var focusOwner: NSWindow?
     private var pendingFocusRestore: FocusTarget?
     private var previousActiveApplication: NSRunningApplication?
-    private var notchRegion: CGRect?
-    private var notchAnimation: FramePacer?
-    private var notchDynamics: SecondOrderDynamics.State<AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>>>?
     private var notchKeyboardPin: NotchSurfacePin?
     private var activityTask: Task<Void, Never>?
     private var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
@@ -232,14 +217,13 @@ private struct EditingRegionReader: ViewModifier {
         overlays: OverlayController? = nil, makePanel: (@MainActor () -> SurfacePanelWindow)? = nil, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
         presenter: SurfacePanelPresenter = .live, @ContentBuilder content: () -> Content? = { Content?.none }
     ) {
-        self.transitionConfiguration = transitionConfiguration
         sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(staysAboveLockScreen: profile.staysAboveLockScreen, isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
         self.notchBehavior = notchBehavior
         self.makePanel = makePanel
         self.overlays = overlays ?? OverlayController(spaceBinder: spaceBinder, presenter: presenter)
         self.spaceBinder = spaceBinder
         self.presenter = presenter
-        self.contentBox = SurfacePanelContentBox(content: content(), theme: theme, profile: profile)
+        self.contentBox = SurfacePanelContentBox(content: content(), theme: theme, profile: profile, transition: transitionConfiguration)
     }
 
     isolated deinit {
@@ -310,6 +294,10 @@ private struct EditingRegionReader: ViewModifier {
         return max(system, profile.motionPolicy, inheritedScope?.motionPolicy ?? .system)
     }
 
+    private var direction: LayoutDirection {
+        inheritedScope?.environment.layoutDirection ?? (presenter.offscreen == nil && NSApplication.shared.userInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
+    }
+
     private var anchorsTransitionAtTop: Bool {
         switch source {
         case .control, nil: true
@@ -317,7 +305,7 @@ private struct EditingRegionReader: ViewModifier {
         }
     }
 
-    private var resolvedTransition: SurfaceTransitionConfiguration { .resolved(for: motionPolicy, scale: contentBox.panelTheme.motion, configuration: transitionConfiguration) }
+    private var resolvedTransition: SurfaceTransitionConfiguration { .resolved(for: motionPolicy, scale: contentBox.panelTheme.motion, configuration: contentBox.transition) }
 
     // --- [CONTENT]
 
@@ -409,7 +397,7 @@ private struct EditingRegionReader: ViewModifier {
     @discardableResult package func refit(pressedAt point: CGPoint? = nil) -> CGRect? {
         let wasNotch = contentBox.notchBehavior != nil
         switch source {
-        case .placement(.notch(let geometry, let bleed), let size, let screen): fitNotch(geometry, bleed: bleed, size: size, screen: screen)
+        case .placement(.notch(let choice, let bleed), let size, let screen): fitNotch(on: choice, bleed: bleed, size: size, screen: screen)
         case .some:
             switch fitting(pressedAt: point) {
             case let fitting?:
@@ -436,8 +424,6 @@ private struct EditingRegionReader: ViewModifier {
             source = .control(control, anchor: anchor)
             return fitting
         case (.placement(let placement, _, let screen), _):
-            let direction: LayoutDirection =
-                inheritedScope?.environment.layoutDirection ?? (presenter.offscreen == nil && NSApplication.shared.userInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight)
             return PanelPlacementResolver.fitting(placement, referenceScreen: screen, direction: direction, constrained: profile.constrainToVisibleFrame, offscreen: presenter.offscreen)
         case (nil, _): return nil
         }
@@ -447,9 +433,9 @@ private struct EditingRegionReader: ViewModifier {
         let next = followedSize(within: hostingView?.rootView.availableSize)
         switch phase {
         case _ where next.value == fittedSize.value: fittedSize = next
-        case .presented where notchAnimation == nil: refit()
-        case .hidden where next.value != nil && contentBox.notchBehavior == nil: refit()
-        case .hidden, .presented, .leaving: break
+        case .presented: refit()
+        case .hidden where next.value != nil: refit()
+        case .hidden, .leaving: break
         }
     }
 
@@ -541,19 +527,7 @@ private struct EditingRegionReader: ViewModifier {
     private func startActivityObservation() {
         activityTask.take()?.cancel()
         let stream = sleepGate.activities()
-        activityTask = Task { @MainActor [weak self] in
-            await stream.forEach { activity in
-                switch self {
-                case let panel?:
-                    panel.transitionAnimator.updateActivity(activity)
-                    switch activity {
-                    case .paused: panel.layoutNotch(animate: false)
-                    case .active, .throttled: panel.notchAnimation?.updateActivity(activity)
-                    }
-                case nil: break
-                }
-            }
-        }
+        activityTask = Task { @MainActor [weak self] in await stream.forEach { activity in self?.transitionAnimator.updateActivity(activity) } }
     }
 
     public func dismiss(reason: DismissReason = .programmatic, animated: Bool = true) {
@@ -859,7 +833,7 @@ private struct EditingRegionReader: ViewModifier {
             }
         case .resignedKey where isPresented: scheduleFocusCheck()
         case .willMove where isPresented && profile.allowsPinning: isPinned = true
-        case .didEndSheet where isPresented: layoutNotch(animate: false)
+        case .didEndSheet where isPresented: frameNotch()
         case .screenParametersChanged where isPresented && contentBox.notchBehavior == nil: refit()
         case .changedBackingProperties where contentBox.notchBehavior == nil: admitPointer()
         case .activeSpaceChanged where isPresented, .changedScreen where isPresented:
@@ -948,17 +922,17 @@ private struct EditingRegionReader: ViewModifier {
     }
 
     private func allowsPointer(at point: CGPoint, in bounds: CGRect) -> Bool {
-        let inOutline = contentBox.notchOutline.map { $0.path(in: bounds).contains(point) } ?? true
+        let inOutline = contentBox.notchBehavior.map { $0.scene.contains(point, in: $0.stage, of: $0.envelope) } ?? true
         return inOutline && (hitRegion?(point, bounds) ?? true)
     }
 
     private var foldingNotch: NotchBehavior? { profile.notchPresentation != .expanded && !profile.ignoresMouseEvents ? contentBox.notchBehavior : nil }
 
-    private var tracksPointer: Bool { !profile.ignoresMouseEvents && (hitRegion != nil || contentBox.notchOutline != nil || foldingNotch != nil) }
+    private var tracksPointer: Bool { !profile.ignoresMouseEvents && (hitRegion != nil || contentBox.notchBehavior != nil) }
 
     private func followPointer() {
         let point = NSEvent.mouseLocation
-        (isPresented ? foldingNotch : nil)?.follow(point, within: notchAnimation == nil ? nil : notchRegion) { isOverOwnWindow(point) }
+        (isPresented ? foldingNotch : nil)?.follow(point) { isOverOwnWindow(point) }
         admitPointer()
     }
 
@@ -971,7 +945,7 @@ private struct EditingRegionReader: ViewModifier {
         case (let window?, let host?):
             let point = NSEvent.mouseLocation
             let ignores: Bool =
-                switch (ignoresPointerInput, hitRegion == nil && contentBox.notchOutline == nil, window.attachedSheet) {
+                switch (ignoresPointerInput, hitRegion == nil && contentBox.notchBehavior == nil, window.attachedSheet) {
                 case (true, _, _): true
                 case (_, true, _), (_, _, .some): false
                 default:
@@ -988,106 +962,27 @@ private struct EditingRegionReader: ViewModifier {
 
     // --- [NOTCH]
 
-    private func fitNotch(_ geometry: NotchGeometry, bleed: CGFloat, size: CGSize?, screen: NSScreen?) {
+    private func fitNotch(on choice: DisplayChoice, bleed: CGFloat, size: CGSize?, screen: NSScreen?) {
         _ = ensureWindow()
         let behavior = notchBehavior ?? NotchBehavior()
-        notchBehavior = behavior
-        contentBox.notchBehavior = behavior
-        behavior.onChange = nil
-        let requestedSize = size.flatMap { $0.isPositiveFinite ? $0 : nil }
-        let describedSize = geometry.expandedSize != NotchGeometry.defaultExpandedSize ? geometry.expandedSize : nil
-        let dwell = profile.ignoresMouseEvents ? nil : profile.notchPresentation.dwell
-        let fitting = requestedSize ?? behavior.requestedSize ?? describedSize ?? behavior.initialSize ?? followedSize(within: geometry.screenFrame.size).value ?? geometry.expandedSize
-        behavior.place(geometry, size: fitting, bleed: bleed, fallback: screen, dwell: dwell, offscreen: presenter.offscreen != nil)
-        behavior.onChange = { [weak self] isSameGeometry in
-            switch self {
-            case let owner? where owner.isPresented: owner.layoutNotch(animate: isSameGeometry)
-            case .some, nil: break
-            }
-        }
-        layoutNotch(animate: false)
+        (notchBehavior, contentBox.notchBehavior) = (behavior, behavior)
+        behavior.onChange = { [weak self] in self?.frameNotch() }
+        behavior.place(
+            on: choice, reference: screen, size: size, bleed: bleed, presentation: profile.notchPresentation, ignoresPointer: profile.ignoresMouseEvents, theme: contentBox.panelTheme,
+            direction: direction, offscreen: presenter.offscreen)
+        frameNotch()
     }
 
-    private func layoutNotch(animate: Bool) {
-        switch (contentBox.notchBehavior, panelWindow, source) {
-        case (let behavior?, let window, .placement(.notch(_, let bleed), _, _)) where window?.attachedSheet == nil:
-            let geometry = behavior.geometry
-            let expanded = profile.notchPresentation == .expanded || behavior.isExpanded
-            let destination = expanded ? geometry.expandedFrame(bleed: bleed) : geometry.collapsedFrame()
-            let previous = notchRegion
-            let configuration = resolvedTransition
-            let duration = expanded ? configuration.openDuration : configuration.closeDuration
-            let scale = geometry.backingScaleFactor
-            let apply: @MainActor (CGRect, CGRect) -> Void = { [weak self, weak window] region, envelope in
-                switch self {
-                case let owner?:
-                    owner.notchRegion = region
-                    owner.contentBox.notchKeepsContentVisible = expanded
-                    owner.contentBox.notchOffset = geometry.notchCenterX - envelope.midX
-                    owner.measure(within: geometry.screenFrame.size)
-                    let notch = owner.contentBox.panelTheme.surface.notch
-                    var outline = NotchIslandShape(
-                        topCornerRadius: geometry.hasHardwareNotch ? notch.concaveTopCornerRadius : notch.convexTopCornerRadius, bottomCornerRadius: notch.bottomCornerRadius)
-                    outline.viewport = CGRect(x: region.minX - envelope.minX, y: envelope.maxY - region.maxY, width: region.width, height: region.height)
-                    owner.contentBox.notchOutline = outline
-                    owner.applyFrame(envelope, to: window)
-                default: break
-                }
-            }
-            notchAnimation.take()?.stop()
-            let animatedScreen = animate && motionPolicy == .system && !sleepGate.activity.isPaused && duration > 0 ? window?.screen : nil
-            switch (previous, animatedScreen) {
-            case (let previous?, let screen?) where previous != destination:
-                let encode: (CGRect) -> AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> = { rect in
-                    AnimatablePair(AnimatablePair(Double(rect.minX), Double(rect.minY)), AnimatablePair(Double(rect.width), Double(rect.height)))
-                }
-                let decode: (AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>>) -> CGRect = { pair in
-                    CGRect(x: pair.first.first, y: pair.first.second, width: max(1, pair.second.first), height: max(1, pair.second.second))
-                }
-                let reserved = previous.union(destination).pixelAligned(scale: scale)
-                let start = CACurrentMediaTime()
-                let target = encode(destination)
-                let initialVelocity = notchDynamics?.velocity ?? .zero
-                let dynamics = SecondOrderDynamics(frequency: max(1, 0.9 / duration), damping: 0.96) ?? .snappy
-                notchDynamics = SecondOrderDynamics.State(position: encode(previous), velocity: initialVelocity, at: start, target: target)
-                let pacer = FramePacer { [weak self] tick in
-                    switch self {
-                    case let owner?:
-                        let current = owner.notchDynamics ?? SecondOrderDynamics.State(position: encode(previous), velocity: .zero, at: start, target: target)
-                        let next = dynamics.sample(target: target, at: tick.targetTimestamp, from: current)
-                        owner.notchDynamics = next
-                        let finished = next.isAtRest || (tick.targetTimestamp - start) >= max(duration * 3.0, 0.05)
-                        switch finished ? Optional(destination) : nil {
-                        case let settled?:
-                            owner.notchAnimation.take()?.stop()
-                            owner.notchDynamics = nil
-                            apply(settled, settled)
-                        case nil: apply(decode(next.position).pixelAligned(scale: scale), reserved)
-                        }
-                    case nil: break
-                    }
-                }
-                pacer.updateActivity(sleepGate.activity)
-                notchAnimation = pacer
-                apply(previous, reserved)
-                switch notchAnimation {
-                case let active? where active === pacer: pacer.attach(to: screen)
-                default: break
-                }
-            default:
-                notchDynamics = nil
-                switch destination {
-                case let frame where frame.isFiniteNonEmpty: apply(frame, frame)
-                default: break
-                }
-            }
-        default: break
+    private func frameNotch() {
+        switch (contentBox.notchBehavior, panelWindow?.attachedSheet) {
+        case (let behavior?, nil):
+            measure(within: behavior.geometry.screenFrame.size)
+            applyFrame(behavior.envelope, to: panelWindow)
+        case (.some, .some), (nil, _): break
         }
     }
 
     private func stopNotchMonitoring() {
-        notchAnimation.take()?.stop()
-        notchDynamics = nil
         contentBox.notchBehavior?.onChange = nil
         dragOverlayView?.finishDrag()
         notchKeyboardPin.take()?.invalidate()
@@ -1099,10 +994,6 @@ private struct EditingRegionReader: ViewModifier {
         case .some:
             stopNotchMonitoring()
             contentBox.notchBehavior = nil
-            contentBox.notchOutline = nil
-            contentBox.notchKeepsContentVisible = true
-            notchRegion = nil
-            notchDynamics = nil
         case nil: break
         }
     }

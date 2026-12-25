@@ -53,8 +53,8 @@ public import SwiftUI
             .init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(0.60), location: 0.45), .init(color: .black.opacity(0.35), location: 0.8), .init(color: .clear, location: 1)
         ])
         public var concaveTopCornerRadius: CGFloat = -12
-        public var convexTopCornerRadius: CGFloat = 8
         public var bottomCornerRadius: CGFloat = 18
+        public var floatingGap: CGFloat = 8
         public var exteriorShadow: Elevation.Shadow = .init(radius: 14, yOffset: 4, opacity: 0.45)
     }
 

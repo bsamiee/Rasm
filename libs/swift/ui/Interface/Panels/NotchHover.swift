@@ -29,11 +29,11 @@ struct NotchHover: Equatable, Sendable {
 
     func acceptsPress(at time: TimeInterval, after delay: Duration) -> Bool { pointerOpenedAt.map { opened in .seconds(time - opened) >= delay } ?? true }
 
-    mutating func receive(_ event: Event, in region: CGRect, dwell: HoverDwell?, at time: TimeInterval) {
+    mutating func receive(_ event: Event, in regions: [CGRect], dwell: HoverDwell?, at time: TimeInterval) {
         let wasOpen = isOpen
         switch (event, dwell) {
-        case (.moved(let place, let isOverOwnWindow), let dwell?): point(inside: region.includes(place) || (wasOpen && isOverOwnWindow), dwell)
-        case (.regionChanged(let place), let dwell?): point(inside: intent.isInside || region.includes(place), dwell)
+        case (.moved(let place, let isOverOwnWindow), let dwell?): point(inside: regions.contains { $0.includes(place) } || (wasOpen && isOverOwnWindow), dwell)
+        case (.regionChanged(let place), let dwell?): point(inside: intent.isInside || regions.contains { $0.includes(place) }, dwell)
         case (.dwelled(let target), let dwell?): intent = intent.next(on: .dwellCompleted(target: target), dwell: dwell).state
         case (.moved, nil), (.regionChanged, nil), (.dwelled, nil): break
         case (.clicked, _), (.opened, _): (mustLeave, isOpened) = (false, true)

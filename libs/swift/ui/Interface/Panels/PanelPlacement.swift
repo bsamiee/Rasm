@@ -23,9 +23,7 @@ public struct NotchGeometry: Equatable, Sendable {
     public let notchCenterX: CGFloat
     public let backingScaleFactor: CGFloat
     public private(set) var expandedSize: CGSize
-    public var floatingGap: CGFloat = 8
-    package private(set) var displayID: CGDirectDisplayID?
-    package private(set) var clearance: MenuBarClearance?
+    public var floatingGap: CGFloat = SurfaceStyle.Notch().floatingGap
 
     public init(
         displayUUID: UUID? = nil, screenFrame: CGRect = .zero, notchWidth: CGFloat = 0, notchHeight: CGFloat = 0, menuBarHeight: CGFloat = Self.defaultMenuBarHeight, leftWingWidth: CGFloat = 0,
@@ -62,12 +60,9 @@ public struct NotchGeometry: Equatable, Sendable {
         let occupied = available.map { sample in (left: max(frame.minX, sample.leftOccupiedMaxX), right: min(frame.maxX, sample.rightOccupiedMinX)) } ?? (left: frame.minX, right: frame.maxX)
         let leftWing = occupied.left <= leftEdge && occupied.right >= leftEdge ? leftEdge - occupied.left : 0
         let rightWing = occupied.left <= rightEdge && occupied.right >= rightEdge ? occupied.right - rightEdge : 0
-        var geometry = Self(
+        return Self(
             displayUUID: screen.display()?.uuid, screenFrame: frame, notchWidth: rightEdge - leftEdge, notchHeight: notchHeight, menuBarHeight: barHeight, leftWingWidth: leftWing,
             rightWingWidth: rightWing, expandedSize: expandedSize, notchCenterX: (leftEdge + rightEdge) * 0.5, backingScaleFactor: screen.backingScaleFactor)
-        geometry.displayID = id
-        geometry.clearance = available
-        return geometry
     }
 
     public func collapsedFrame(backingScaleFactor: CGFloat? = nil) -> CGRect {
@@ -86,10 +81,11 @@ public struct NotchGeometry: Equatable, Sendable {
         return next
     }
 
-    private func frame(width: CGFloat, height: CGFloat, scale: CGFloat) -> CGRect {
+    private func frame(width: CGFloat, height: CGFloat, scale: CGFloat) -> CGRect { hanging(from: notchCenterX - width * 0.5, to: notchCenterX + width * 0.5, height: height, scale: scale) }
+
+    func hanging(from minX: CGFloat, to maxX: CGFloat, height: CGFloat, scale: CGFloat? = nil) -> CGRect {
         let top = hasHardwareNotch ? screenFrame.maxY : screenFrame.maxY - menuBarHeight - floatingGap
-        let rect = CGRect(x: notchCenterX - width * 0.5, y: top - height, width: width, height: height)
-        return rect.clamped(to: screenFrame).pixelAligned(scale: scale)
+        return CGRect(x: minX, y: top - height, width: maxX - minX, height: height).clamped(to: screenFrame).pixelAligned(scale: scale ?? backingScaleFactor)
     }
 }
 
@@ -103,7 +99,7 @@ public enum PanelPlacement: Equatable, Sendable {
     case screen(UnitPoint = .center, inset: CGSize = .zero, displayID: CGDirectDisplayID? = nil)
     case cursor(at: CGPoint? = nil, offset: CGSize = .zero)
     case anchored(rect: CGRect, edge: Edge = .bottom, alignment: UnitPoint = .center, margin: CGFloat = Self.defaultAnchorMargin, flipIfOverflow: Bool = true)
-    case notch(geometry: NotchGeometry, bleed: CGFloat = 0)
+    case notch(on: DisplayChoice = .housing, bleed: CGFloat = 0)
     case frame(CGRect)
 
     public static let defaultAnchorMargin: CGFloat = 6
@@ -299,8 +295,8 @@ extension Edge {
         let screens = NSScreen.screens
         return switch placement {
         case .frame(let rect), .anchored(let rect, _, _, _, _): targetScreen(for: rect, in: screens, fallback: referenceScreen)
-        case .cursor(let point, _): point.flatMap { pointer in screens.first { $0.frame.contains(pointer) } } ?? matchedScreen(uuid: nil, displayID: nil, in: screens, fallback: referenceScreen)
-        case .screen(_, _, let id): matchedScreen(uuid: nil, displayID: id, in: screens, fallback: referenceScreen)
+        case .cursor(let point, _): point.flatMap { pointer in screens.first { $0.frame.contains(pointer) } } ?? matchedScreen(displayID: nil, in: screens, fallback: referenceScreen)
+        case .screen(_, _, let id): matchedScreen(displayID: id, in: screens, fallback: referenceScreen)
         case .notch: nil
         }
     }
@@ -310,15 +306,11 @@ extension Edge {
             let overlap = rect.intersection(screen.frame)
             return overlap.isNull || overlap.isEmpty ? nil : (screen, overlap.width * overlap.height)
         }.max { lhs, rhs in lhs.area < rhs.area }
-        return best?.screen ?? screens.first { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) } ?? matchedScreen(uuid: nil, displayID: nil, in: screens, fallback: fallback)
+        return best?.screen ?? screens.first { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) } ?? matchedScreen(displayID: nil, in: screens, fallback: fallback)
     }
 
-    internal static func matchedScreen(uuid: UUID?, displayID: CGDirectDisplayID?, in screens: [NSScreen], fallback: NSScreen?) -> NSScreen? {
-        let requested: NSScreen? =
-            switch uuid {
-            case let uuid?: screens.first { $0.display()?.uuid == uuid }
-            case nil: displayID.flatMap { target in screens.first { $0.cgDirectDisplayID == target } }
-            }
+    internal static func matchedScreen(displayID: CGDirectDisplayID?, in screens: [NSScreen], fallback: NSScreen?) -> NSScreen? {
+        let requested = displayID.flatMap { target in screens.first { $0.cgDirectDisplayID == target } }
         return requested ?? fallback.flatMap { previous in
             let id = previous.cgDirectDisplayID
             return screens.first { $0 === previous || (id != nil && $0.cgDirectDisplayID == id) }

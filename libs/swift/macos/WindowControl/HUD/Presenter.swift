@@ -364,7 +364,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         let screen = settings.notchToasts ? NSScreen.screens.first { screen in screen.cgDirectDisplayID == displayID?.rawValue } ?? NSScreen.main : nil
         let (toast, placement, obsolete): (SurfacePanel<FlashToast>, PanelPlacement, SurfacePanel<FlashToast>) =
             switch screen {
-            case let screen? where screen.safeAreaInsets.top > 0: (notchToast, .notch(geometry: NotchGeometry.resolve(for: screen, clearance: clearance)), self.toast)
+            case let screen? where screen.safeAreaInsets.top > 0: (notchToast, .notch(on: screen.display().map { .id($0.uuid) } ?? .housing), self.toast)
             case .some, nil:
                 (
                     self.toast,

@@ -62,7 +62,7 @@ public struct Overlay: Sendable {
     public static let banner = Self(Self(lane: .banner)) { $0.placement = .window(.top) }
     public static let hud = Self(Self(lane: .hud)) { ($0.placement, $0.interaction) = (.panel(.hud, at: .screen(.top, inset: CGSize(width: 0, height: 12))), .passive) }
     public static let floating = Self(Self(lane: .floating)) { $0.placement = .panel(.launcher, at: .screen()) }
-    public static let notch = Self(Self(lane: .notch)) { $0.placement = .panel(.notch, at: .notch(geometry: NotchGeometry())) }
+    public static let notch = Self(Self(lane: .notch)) { $0.placement = .panel(.notch, at: .notch()) }
     public static let peek = Self(Self(lane: .notch)) { ($0.placement, $0.timeout) = (.inline, .seconds(3)) }
     public static let tooltip = Self(Self(lane: .tooltip)) { ($0.placement, $0.interaction) = (.panel(.tooltip, at: .cursor()), .passive) }
 }
