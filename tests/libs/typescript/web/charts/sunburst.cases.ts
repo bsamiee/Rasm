@@ -1,4 +1,5 @@
 import { chart } from '@rasm/web-charts/chart';
+import { Hierarchy } from '@rasm/web-charts/hierarchy';
 import { nestedSunburst } from '@rasm/web-charts/nested-sunburst';
 import { defineChart } from '@tanstack/charts/scene';
 import { Record, Schema } from 'effect';
@@ -11,11 +12,7 @@ const Teams = Schema.Struct({ rows: Schema.Array(Schema.Struct({ path: Schema.St
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const SunburstChart = chart({
-    name: 'SunburstChart',
-    data: Teams,
-    definition: ({ rows, root }, { theme }) => defineChart({ marks: [nestedSunburst(rows, { path: ({ path }) => path, value: 'people', root, rings: { innerRadius: ({ radius }) => radius * 0.25, ringPadding: 2, stroke: theme.background, strokeWidth: 1 } })], scales: { x: null, y: null }, focusRing: false }),
-});
+const SunburstChart = chart({ name: 'SunburstChart', data: Teams, definition: ({ rows, root }) => defineChart({ marks: [nestedSunburst(Hierarchy.of(rows, { path: ({ path }) => path, value: 'people' }).open(root), { innerRadius: ({ radius }) => radius * 0.25 })], scales: { x: null, y: null }, focusRing: false }) });
 
 const teams = (people: Record.ReadonlyRecord<string, number>) => Record.collect(people, (path, count) => ({ path, people: count }));
 

@@ -266,6 +266,7 @@ it.live(
 
 it.live.each([
     { chart: 'slices', drawn: drawChart(DonutCases.visits), table: ['Value', 'Chrome 6,400', 'Safari 1,900', 'Firefox 700'] },
+    { chart: 'slices of pages, the first of them /', drawn: drawChart(DonutCases.pages), table: ['Value', '/ 97', '/about 2', '/work 1'] },
     { chart: 'stacked bars', drawn: drawChart(StackedBarCases.sales), table: ['Desktop Mobile Partner', 'Jan €3,200 €1,800 €900'] },
 ])(
     'lists $chart with one column for each value a row holds',
@@ -284,18 +285,18 @@ it.live.each([
 );
 
 it.live(
-    'gives an amount below zero no slice, and its real amount in the legend, in the table and aloud',
+    'gives an amount below zero or missing no slice, and lists and speaks it as it is',
     Effect.fnUntraced(function* () {
         const { act, container, keys, surface } = yield* drawChart(DonutCases.refunded);
         const texts = (parts: string) => [...container.querySelectorAll(parts)].map(({ textContent }) => textContent);
         yield* act(() => userEvent.click(container.querySelector('summary') ?? container));
         surface.focus();
-        const walked = yield* Effect.forEach(['{Home}', '{ArrowRight}', '{ArrowRight}'], (key) => Effect.map(keys(key), () => surface.getAttribute('aria-valuetext')));
+        const walked = yield* Effect.forEach(['{Home}', '{ArrowRight}', '{ArrowRight}', '{ArrowRight}'], (key) => Effect.map(keys(key), () => surface.getAttribute('aria-valuetext')));
 
         assert.sameMembers(texts('.part-Chart-marks text'), ['Sales 80%', 'Fees 20%']);
-        assert.deepStrictEqual(texts('.part-Chart-legendItem'), ['Sales', 'Refunds', 'Fees']);
-        assert.deepStrictEqual(texts('tbody tr'), ['Sales800', 'Refunds-300', 'Fees200']);
-        assert.sameMembers(walked, ['Sales: 800', 'Refunds: -300', 'Fees: 200']);
+        assert.deepStrictEqual(texts('.part-Chart-legendItem'), ['Sales', 'Refunds', 'Fees', 'Gifts']);
+        assert.deepStrictEqual(texts('tbody tr'), ['Sales800', 'Refunds-300', 'Fees200', 'GiftsNo data']);
+        assert.sameMembers(walked, ['Sales: 800', 'Refunds: -300', 'Fees: 200', 'Gifts: No data']);
     }),
 );
 

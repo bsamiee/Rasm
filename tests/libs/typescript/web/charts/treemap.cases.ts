@@ -1,4 +1,5 @@
 import { chart } from '@rasm/web-charts/chart';
+import { Hierarchy } from '@rasm/web-charts/hierarchy';
 import { nestedTreemap } from '@rasm/web-charts/nested-treemap';
 import { defineChart } from '@tanstack/charts/scene';
 import { Record, Schema } from 'effect';
@@ -14,7 +15,8 @@ const Files = Schema.Struct({ rows: Schema.Array(Schema.Struct({ path: Schema.St
 const TreemapChart = chart({
     name: 'TreemapChart',
     data: Files,
-    definition: ({ rows, root, levels }, { format, theme }) => defineChart({ marks: [nestedTreemap(rows, { theme, path: ({ path }) => path, value: ({ bytes }) => bytes, detail: ({ value }) => format.number(value), root, ...(levels !== undefined && { levels }) })], scales: { x: null, y: null }, focusRing: false }),
+    definition: ({ rows, root, levels }, { format, theme }) =>
+        defineChart({ marks: [nestedTreemap(Hierarchy.of(rows, { path: ({ path }) => path, value: 'bytes' }).open(root), { theme, detail: ({ amount }) => format.number(amount), ...(levels !== undefined && { levels }) })], scales: { x: null, y: null }, focusRing: false }),
 });
 
 const files = (sizes: Record.ReadonlyRecord<string, number>) => Record.collect(sizes, (path, bytes) => ({ path, bytes }));

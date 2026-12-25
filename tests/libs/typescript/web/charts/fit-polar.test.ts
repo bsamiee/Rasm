@@ -1,7 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import { fitPolar } from '@rasm/web-charts/fit-polar';
-import { pieSlices } from '@rasm/web-charts/pie-slices';
-import { polar, radialArc } from '@tanstack/charts/polar';
+import { Hierarchy } from '@rasm/web-charts/hierarchy';
+import { nestedSunburst } from '@rasm/web-charts/nested-sunburst';
 import { Array, Number, Schema } from 'effect';
 import { compileScene, overlaps } from '#/fixtures/compile-scene';
 
@@ -12,22 +11,12 @@ const Slice = Schema.Struct({ letters: Schema.Int.check(Schema.isBetween({ minim
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 180, maximum: 900 }));
 
 const slices = (rows: readonly (typeof Slice.Type)[], { hole = 0, sweep: [startAngle, endAngle] = [0, 2 * Math.PI] }: { readonly hole?: number; readonly sweep?: readonly [number, number] } = {}) =>
-    fitPolar(
-        polar({
-            marks: [
-                radialArc(
-                    pieSlices(
-                        rows.map(({ letters, value }, index) => ({ name: 'n'.repeat(letters), value, index })),
-                        { value: 'value', startAngle, endAngle },
-                    ),
-                    { innerRadius: ({ radius }) => radius * hole, key: 'index' },
-                ),
-            ],
-            scales: { angle: null, radius: null },
-            startAngle,
-            endAngle,
-        }),
-        { name: ({ name }) => name, value: ({ value }) => value },
+    nestedSunburst(
+        Hierarchy.of(
+            rows.map(({ letters, value }, index) => ({ name: 'n'.repeat(letters), value, index })),
+            { id: ({ index }) => `${index}`, name: ({ row }) => row?.name ?? '', value: 'value' },
+        ),
+        { innerRadius: ({ radius }) => radius * hole, startAngle, endAngle },
     );
 
 const isWithin = (length: number, position: number) => Number.between(position, { minimum: -1, maximum: length + 1 });
@@ -36,6 +25,15 @@ const circleOf = ({ leaves }: ReturnType<typeof compileScene>) => {
     const arcs = leaves.flatMap(({ node, dx, dy }) => (node.kind === 'area' ? node.points.map(([x, y]) => ({ x: x + dx, y: y + dy, radius: Math.hypot(x, y), centerX: dx, centerY: dy })) : []));
     return { arcs, centerX: arcs[0]?.centerX ?? 0, centerY: arcs[0]?.centerY ?? 0, radius: Number.ReducerMax.combineAll(arcs.map(({ radius }) => radius)) };
 };
+
+const arcsOf = ({ leaves }: ReturnType<typeof compileScene>) => leaves.flatMap(({ node }) => (node.kind === 'area' ? [node] : []));
+
+const sweepOf = (points: readonly (readonly [number, number])[]) => {
+    const angles = points.map(([x, y]) => (Math.atan2(x, -y) + 2 * Math.PI) % (2 * Math.PI));
+    return Number.ReducerMax.combineAll(angles) - Number.ReducerMin.combineAll(angles);
+};
+
+const colorsOf = (mark: ReturnType<typeof nestedSunburst<{ readonly path: string; readonly people: number }>>) => new Map(compileScene(mark, { width: 400, height: 300 }).scene.points.map(({ datum, color }) => [datum.data.id, color]));
 
 const leadersOf = ({ leaves }: ReturnType<typeof compileScene>) => leaves.flatMap(({ node }) => (node.kind === 'polyline' && node.key.endsWith(':leader') ? [Array.zip(node.points, node.points.slice(1))] : []));
 
@@ -120,6 +118,41 @@ it('tells each slice by name and amount, and leaves a chart without rows empty',
     assert.lengthOf(compileScene(slices([]), { width: 400, height: 300 }).scene.points, 0);
 });
 
+it('takes the gap alike from equal amounts, and at most half of a slice thinner than the gap', () => {
+    const compiled = compileScene(slices([1000, 1, 1].map((value) => ({ letters: 1, value }))), { width: 400, height: 300 });
+    const [, ...thin] = arcsOf(compiled).map(({ points }) => sweepOf(points.filter(([x, y]) => Math.hypot(x, y) > 100)));
+
+    assert.lengthOf(thin, 2);
+    thin.forEach((sweep) => assert.approximately(sweep, Math.PI / 1002, 1e-6));
+});
+
+it('draws one amount that is the whole as a full ring without a gap', () => {
+    const compiled = compileScene(
+        slices(
+            [5, -3].map((value) => ({ letters: 1, value })),
+            { hole: 0.6 },
+        ),
+        { width: 400, height: 300 },
+    );
+
+    assert.notInclude(arcsOf(compiled)[0]?.path, 'L');
+});
+
+it('opens and sorts a team in the color it had among all', () => {
+    const whole = Hierarchy.of(
+        [
+            { path: 'Design/Brand', people: 3 },
+            { path: 'Sales/Asia', people: 4 },
+            { path: 'Sales/Europe', people: 12 },
+        ],
+        { path: ({ path }) => path, value: 'people' },
+    );
+    const colors = colorsOf(nestedSunburst(whole, {}));
+
+    [nestedSunburst(whole.open('/Sales'), {}), nestedSunburst(whole, { sort: (one, other) => other.data.amount - one.data.amount })].forEach((mark) => colorsOf(mark).forEach((color, id) => assert.strictEqual(color, colors.get(id), id)));
+    assert.notStrictEqual(colors.get('/Sales'), colors.get('/Design'));
+});
+
 it.each([
     { width: 600, labels: ['Chrome 60%', 'Safari 30%', 'Firefox 10%'] },
     { width: 300, labels: ['Chrome', 'Safari', 'Firefox'] },
@@ -129,7 +162,7 @@ it.each([
         { browser: 'Safari', visits: 30 },
         { browser: 'Firefox', visits: 10 },
     ];
-    const named = fitPolar(polar({ marks: [radialArc(pieSlices(rows, { value: 'visits' }), { key: 'browser' })], scales: { angle: null, radius: null } }), { name: ({ browser }) => browser, value: ({ visits }) => visits, detail: ({ visits }) => `${visits}%`, place: 'outside' });
+    const named = nestedSunburst(Hierarchy.of(rows, { id: ({ browser }) => browser, value: 'visits' }), { detail: ({ amount }) => `${amount}%`, place: 'outside' });
 
     assert.sameMembers(
         compileScene(named, { width, height: 300 }).names.map(({ text }) => text),

@@ -386,7 +386,8 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             const valueText = (point: ChartPoint<D, X, Y>, textAxis: 'x' | 'y') => {
                 const presentation = shape.scales[textAxis]?.axis;
                 const ticks = presentation === false ? undefined : presentation?.ticks;
-                const write: (value: ChartValue) => string = ticks === false || ticks?.format === undefined ? text : ticks.format;
+                const print: (value: ChartValue) => string = ticks === false || ticks?.format === undefined ? text : ticks.format;
+                const write = (own: ChartValue) => (globalThis.Number.isNaN(own) ? words.missing : print(own));
                 const [low, high] = textAxis === 'y' ? [point.y1Value, point.y2Value] : [point.x1Value, point.x2Value];
                 const isRange = (textAxis === 'y' ? point.yInterval : point.xInterval) === 'range' && low !== undefined && high !== undefined && !Equal.equals(low, high);
                 return isRange ? Array.dedupe([write(low), write(high)]).join(' – ') : write(point[`${textAxis}Value`]);
