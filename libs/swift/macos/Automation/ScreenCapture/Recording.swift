@@ -112,10 +112,10 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     private let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let stopped = AsyncStream<AutomationError>.makeStream(bufferingPolicy: .bufferingOldest(1))
     private let state = Mutex(State())
-    private let receiver: StreamedWindowFrame.Receiver
+    private let scope: StreamedWindowFrame.Scope
     private let anchor = (date: Date.now, time: CMClock.hostTimeClock.time)
 
-    init(scope: StreamedWindowFrame.Scope) { receiver = StreamedWindowFrame.Receiver(scope: scope) }
+    init(scope: StreamedWindowFrame.Scope) { self.scope = scope }
 
     var arrivals: some AsyncSequence<Arrival, Never> { updates.stream.compactMap { [self] _ in state.withLock { held in held.arrival.take() } } }
 
@@ -167,7 +167,7 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         switch (type, ScreenFrameInfo(sample)) {
         case (.screen, let info?) where info.status == .complete || info.status == .started:
-            do throws(WindowServerError) { publish(try receiver.frame(sample, info: info)) } catch { finishFrames(failing: AutomationError(error)) }
+            do throws(WindowServerError) { publish(try StreamedWindowFrame(sample, info: info, scope: scope)) } catch { finishFrames(failing: AutomationError(error)) }
         case (.screen, let info?) where info.status == .idle || info.status == .blank || info.status == .suspended:
             state.withLock { held in
                 switch held.phase {
@@ -182,7 +182,7 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     }
 
     private func publish(_ frame: StreamedWindowFrame) {
-        let displayed = frame.info?.displayTime.map(CMClock.convertSystemUnitsToHostTime)
+        let displayed = frame.info.displayTime.map(CMClock.convertSystemUnitsToHostTime)
         let observed = date(of: displayed ?? CMClock.hostTimeClock.time)
         let dirty = frame.dirtyBounds ?? frame.bounds
         state.withLock { held in

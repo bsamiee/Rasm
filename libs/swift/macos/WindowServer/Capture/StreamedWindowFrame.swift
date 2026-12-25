@@ -1,27 +1,26 @@
-package import CoreGraphics
-@unsafe @preconcurrency package import CoreImage
-package import CoreMedia
+public import CoreGraphics
+@unsafe @preconcurrency public import CoreImage
+public import CoreMedia
 internal import CoreVideo
 internal import Desktop
 internal import Encoding
 internal import Foundation
-@unsafe @preconcurrency package import IOSurface
-@unsafe @preconcurrency package import ScreenCaptureKit
-internal import Synchronization
+@unsafe @preconcurrency public import IOSurface
+@unsafe @preconcurrency public import ScreenCaptureKit
 internal import VideoToolbox
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package struct ScreenFrameInfo: Sendable {
-    package let status: SCFrameStatus
-    package let screenRect: CGRect?
-    package let contentRect: CGRect?
-    package let scaleFactor: CGFloat?
-    package let contentScale: CGFloat?
-    package let displayTime: UInt64?
-    package let dirtyRects: [CGRect]
+public struct ScreenFrameInfo: Sendable {
+    public let status: SCFrameStatus
+    public let screenRect: CGRect?
+    public let contentRect: CGRect?
+    public let scaleFactor: CGFloat?
+    public let contentScale: CGFloat?
+    public let displayTime: UInt64?
+    public let dirtyRects: [CGRect]
 
-    package init?(_ sample: CMSampleBuffer) {
+    public init?(_ sample: CMSampleBuffer) {
         let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
         switch (info?[.status] as? Int).flatMap(SCFrameStatus.init(rawValue:)) {
         case let status?: self.status = status
@@ -45,12 +44,12 @@ package struct ScreenFrameInfo: Sendable {
     }
 }
 
-package struct StreamedWindowFrame: Sendable {
-    package enum Scope: Sendable {
+public struct StreamedWindowFrame: Sendable {
+    public enum Scope: Sendable {
         case window(CGWindowID, initialBounds: CGRect)
         case region(CGRect)
 
-        package func bounds(for info: ScreenFrameInfo?) -> CGRect {
+        public func bounds(for info: ScreenFrameInfo?) -> CGRect {
             switch self {
             case .window(_, let initialBounds): info?.screenRect ?? initialBounds
             case .region(let bounds): bounds
@@ -58,112 +57,69 @@ package struct StreamedWindowFrame: Sendable {
         }
     }
 
-    private enum Backing: Sendable {
-        case surface(IOSurfaceRef)
-        case pixels(CVReadOnlyPixelBuffer)
-    }
+    public let scope: Scope
+    public let info: ScreenFrameInfo
+    private let pixels: CVReadOnlyPixelBuffer
 
-    package final class Receiver: Sendable {
-        private let scope: Scope
-        private let storage = Mutex<(session: VTPixelTransferSession?, pool: CVMutablePixelBuffer.Pool?)>((nil, nil))
+    private init(scope: Scope, info: ScreenFrameInfo, pixels: CVReadOnlyPixelBuffer) { (self.scope, self.info, self.pixels) = (scope, info, pixels) }
 
-        package init(scope: Scope) { self.scope = scope }
-
-        deinit {
-            storage.withLock { held in
-                switch held.session {
-                case let session?: VTPixelTransferSessionInvalidate(session)
-                case nil: ()
-                }
-            }
-        }
-
-        package func frame(_ sample: CMSampleBuffer, info: ScreenFrameInfo) throws(WindowServerError) -> StreamedWindowFrame {
-            let source =
-                switch sample.isValid && sample.dataReadiness == .ready ? sample.imageBuffer : nil {
-                case let buffer?: buffer
-                case nil: throw WindowServerError(.absent)
-                }
-            try WindowServerError.check(scope.bounds(for: info).isFiniteNonEmpty ? .success : .illegalArgument)
-            let size = CVImageSize(width: CVPixelBufferGetWidth(source), height: CVPixelBufferGetHeight(source))
-            let format = CVPixelFormatType(rawValue: CVPixelBufferGetPixelFormatType(source))
-            let pixels = try WindowServerError.catching {
-                try storage.withLock { held in
-                    let status = unsafe held.session == nil ? VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &held.session) : noErr
-                    let transfer =
-                        switch (status, held.session) {
-                        case (noErr, let session?): session
-                        default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
-                        }
-                    let pool: CVMutablePixelBuffer.Pool
-                    switch held.pool {
-                    case let current? where current.pixelBufferAttributes.size == size && current.pixelBufferAttributes.pixelFormatType == format: pool = current
-                    default:
-                        var attributes = CVPixelBufferCreationAttributes(pixelFormatType: format, size: size, compatibility: .metalTexture)
-                        attributes.backing = .ioSurface
-                        pool = try CVMutablePixelBuffer.Pool(pixelBufferAttributes: attributes)
-                        held.pool = pool
-                    }
-                    let destination = try pool.makeMutablePixelBuffer()
-                    try destination.withUnsafeBuffer { target in
-                        let copied = VTPixelTransferSessionTransferImage(transfer, from: source, to: target)
-                        switch copied {
-                        case noErr: CVBufferCopyAttachments(source, .shouldNotPropagate).map { CVBufferSetAttachments(target, $0, .shouldNotPropagate) }
-                        default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(copied))
-                        }
-                    }
-                    return CVReadOnlyPixelBuffer(destination)
-                }
-            }
-            return StreamedWindowFrame(scope: scope, info: info, pixels: pixels)
+    public init(_ sample: CMSampleBuffer, info: ScreenFrameInfo, scope: Scope) throws(WindowServerError) {
+        switch sample.isValid && sample.dataReadiness == .ready ? sample.imageBuffer : nil {
+        case let source? where scope.bounds(for: info).isFiniteNonEmpty:
+            nonisolated(unsafe) let pixels = source
+            self.init(scope: scope, info: info, pixels: unsafe CVReadOnlyPixelBuffer(unsafeBuffer: pixels))
+        case .some: throw WindowServerError(CGError.illegalArgument)
+        case nil: throw WindowServerError(.absent)
         }
     }
 
-    package let scope: Scope
-    package let info: ScreenFrameInfo?
-    private let backing: Backing
-
-    package init(windowID: CGWindowID, bounds: CGRect, surface: IOSurfaceRef) { (scope, info, backing) = (.window(windowID, initialBounds: bounds), nil, .surface(surface)) }
-
-    private init(scope: Scope, info: ScreenFrameInfo, pixels: CVReadOnlyPixelBuffer) { (self.scope, self.info, backing) = (scope, info, .pixels(pixels)) }
-
-    package var surface: IOSurfaceRef? {
-        switch backing {
-        case .surface(let surface): surface
-        case .pixels(let pixels): pixels.withUnsafeBuffer { buffer in unsafe CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() }
+    public func detached() throws(WindowServerError) -> Self {
+        try WindowServerError.catching {
+            let copy = try pixels.withUnsafeBuffer { source in
+                var attributes = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: CVPixelBufferGetPixelFormatType(source)), size: pixels.size, compatibility: .metalTexture)
+                attributes.backing = .ioSurface
+                let destination = try CVMutablePixelBuffer(attributes)
+                var session: VTPixelTransferSession?
+                let created = unsafe VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &session)
+                let copied = destination.withUnsafeBuffer { target in
+                    CVBufferCopyAttachments(source, .shouldNotPropagate).map { attachments in CVBufferSetAttachments(target, attachments, .shouldNotPropagate) }
+                    return session.map { session in
+                        defer { VTPixelTransferSessionInvalidate(session) }
+                        return VTPixelTransferSessionTransferImage(session, from: source, to: target)
+                    } ?? created
+                }
+                return switch copied {
+                case noErr: CVReadOnlyPixelBuffer(destination)
+                default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(copied))
+                }
+            }
+            return Self(scope: scope, info: info, pixels: copy)
         }
     }
 
-    package var bounds: CGRect { scope.bounds(for: info) }
+    public var surface: IOSurfaceRef? { pixels.withUnsafeBuffer { buffer in unsafe CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() } }
 
-    package var image: CIImage {
-        let raster =
-            switch backing {
-            case .surface(let surface): CIImage(ioSurface: surface)
-            case .pixels(let pixels): pixels.withUnsafeBuffer { CIImage(cvPixelBuffer: $0) }
-            }
+    public var bounds: CGRect { scope.bounds(for: info) }
+
+    public var image: CIImage {
+        let raster = pixels.withUnsafeBuffer { buffer in CIImage(cvPixelBuffer: buffer) }
         let content = contentPixels(in: raster.extent)
         let crop = CGRect(x: content.minX, y: raster.extent.maxY - content.maxY, width: content.width, height: content.height)
         return crop == raster.extent ? raster : raster.cropped(to: crop)
     }
 
-    package var dirtyBounds: CGRect? {
+    public var dirtyBounds: CGRect? {
         let region = bounds
-        let size =
-            switch backing {
-            case .surface(let surface): CGSize(width: IOSurfaceGetWidth(surface), height: IOSurfaceGetHeight(surface))
-            case .pixels(let pixels): CGSize(pixels.size)
-            }
-        let content = contentPixels(in: CGRect(origin: .zero, size: size))
+        let content = contentPixels(in: CGRect(origin: .zero, size: CGSize(pixels.size)))
         let placing = CGAffineTransform(translationX: region.minX, y: region.minY).scaledBy(x: region.width / content.width, y: region.height / content.height).translatedBy(
             x: -content.minX, y: -content.minY)
-        let dirty = (info?.dirtyRects ?? []).map { $0.applying(placing).intersection(region) }.reduce(CGRect.null) { joint, rect in joint.union(rect) }
+        let dirty = info.dirtyRects.map { $0.applying(placing).intersection(region) }.reduce(CGRect.null) { joint, rect in joint.union(rect) }
         return dirty.isFiniteNonEmpty ? dirty : nil
     }
 
     private func contentPixels(in extent: CGRect) -> CGRect {
-        let density = info?.scaleFactor ?? 1
-        let region = info?.contentRect?.applying(CGAffineTransform(scaleX: density, y: density)).integral.intersection(extent)
+        let density = info.scaleFactor ?? 1
+        let region = info.contentRect?.applying(CGAffineTransform(scaleX: density, y: density)).integral.intersection(extent)
         return region.flatMap { $0.isFiniteNonEmpty ? $0 : nil } ?? extent
     }
 }

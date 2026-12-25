@@ -7,7 +7,6 @@ package import CoreMedia
 internal import Desktop
 internal import Encoding
 internal import Foundation
-@unsafe @preconcurrency package import IOSurface
 internal import MacOSSPI
 @unsafe @preconcurrency package import Metal
 package import Rendering
@@ -40,11 +39,6 @@ package struct CapturedWindowFrame: Sendable {
     package let image: CGImage
     package let bounds: CGRect
     package let children: [CGWindowID]
-    package let surface: IOSurfaceRef?
-
-    package init(windowID: CGWindowID, image: CGImage, bounds: CGRect, children: [CGWindowID] = [], surface: IOSurfaceRef? = nil) {
-        (self.windowID, self.image, self.bounds, self.children, self.surface) = (windowID, image, bounds, children, surface)
-    }
 }
 
 struct Shot: Sendable {
@@ -211,14 +205,11 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
     }
 
     private let terminal = Mutex<Lifetime>(.running)
-    private let receiver: StreamedWindowFrame.Receiver
+    private let scope: StreamedWindowFrame.Scope
     private let sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?
     private let output = ResultStream<StreamedWindowFrame, WindowServerError>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
-    init(scope: StreamedWindowFrame.Scope, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?) {
-        receiver = StreamedWindowFrame.Receiver(scope: scope)
-        self.sound = sound
-    }
+    init(scope: StreamedWindowFrame.Scope, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?) { (self.scope, self.sound) = (scope, sound) }
 
     var frames: ResultStream<StreamedWindowFrame, WindowServerError> { output.stream }
 
@@ -234,7 +225,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
             switch ScreenFrameInfo(sample) {
             case let info? where info.status == .complete || info.status == .started:
                 do throws(WindowServerError) {
-                    let frame = try receiver.frame(sample, info: info)
+                    let frame = try StreamedWindowFrame(sample, info: info, scope: scope)
                     terminal.withLock { state in
                         switch state {
                         case .running: output.continuation.yield(frame)
@@ -497,22 +488,11 @@ package struct CaptureService: Sendable {
     package func makeTexture(from image: CGImage) async throws(WindowServerError) -> any MTLTexture { try await texture(of: CIImage(cgImage: image)) }
 
     package func makeTexture(from frame: CapturedWindowFrame, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {
-        switch frame.surface {
-        case let surface?: try texture(of: surface, pixelFormat: pixelFormat)
-        case nil: try await texture(of: CIImage(cgImage: frame.image), pixelFormat: pixelFormat)
-        }
+        try await texture(of: CIImage(cgImage: frame.image), pixelFormat: pixelFormat)
     }
 
     package func makeTexture(from frame: StreamedWindowFrame, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {
-        switch frame.info == nil ? frame.surface : nil {
-        case let surface?: try texture(of: surface, pixelFormat: pixelFormat)
-        case nil: try await texture(of: frame.image, pixelFormat: pixelFormat)
-        }
-    }
-
-    private func texture(of surface: IOSurfaceRef, pixelFormat: MTLPixelFormat?) throws(WindowServerError) -> any MTLTexture {
-        let queue = try imaging
-        return try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) in try queue.makeTexture(from: surface, pixelFormat: pixelFormat) }
+        try await texture(of: frame.image, pixelFormat: pixelFormat)
     }
 
     private func texture(of image: CIImage, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {

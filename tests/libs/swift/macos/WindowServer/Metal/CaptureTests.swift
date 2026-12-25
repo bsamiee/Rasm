@@ -1,6 +1,12 @@
 internal import CoreGraphics
+internal import CoreImage
+internal import CoreMedia
+internal import CoreVideo
 internal import CustomDump
+internal import Foundation
+internal import IOSurface
 internal import Rendering
+@preconcurrency internal import ScreenCaptureKit
 internal import Synchronization
 internal import TestSupport
 internal import Testing
@@ -113,6 +119,30 @@ struct CaptureTests {
         expectNoDifference(pixels[135, 80], SIMD4(0, 255, 0, 255))
         expectNoDifference(pixels[175, 20], SIMD4(255, 0, 0, 255))
         expectNoDifference(pixels[235, 20], .zero)
+    }
+
+    @Test func streamedFramesHoldTheStreamsOwnBufferUntilDetached() throws {
+        var buffer: CVPixelBuffer?
+        let options = [kCVPixelBufferIOSurfacePropertiesKey: [String: Any](), kCVPixelBufferMetalCompatibilityKey: true] as [CFString: Any]
+        #expect(unsafe CVPixelBufferCreate(nil, 8, 4, kCVPixelFormatType_32BGRA, options as CFDictionary, &buffer) == kCVReturnSuccess)
+        let source = try #require(buffer)
+        let color = CIColor(red: 1, green: 0, blue: 0)
+        CIContext().render(CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 4)), to: source)
+        let format = try CMVideoFormatDescription(imageBuffer: source)
+        let sample = try CMSampleBuffer(imageBuffer: source, formatDescription: format, sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid))
+        let attachments = try #require(CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary])
+        attachments.first?[SCStreamFrameInfo.status.rawValue] = SCFrameStatus.complete.rawValue
+
+        let info = try #require(ScreenFrameInfo(sample))
+        let frame = try StreamedWindowFrame(sample, info: info, scope: .region(CGRect(x: 10, y: 20, width: 8, height: 4)))
+        let own = try #require(unsafe CVPixelBufferGetIOSurface(source)?.takeUnretainedValue())
+        #expect(frame.surface === own)
+        let detached = try frame.detached()
+        let copied = try #require(detached.surface)
+        #expect(copied !== own)
+        expectNoDifference(detached.bounds, frame.bounds)
+        let (before, after) = (try #require(CIContext().createCGImage(frame.image, from: frame.image.extent)), try #require(CIContext().createCGImage(detached.image, from: detached.image.extent)))
+        expectNoDifference(try after.premultipliedRGBA8(in: CGColorSpace.sRGB)[3, 2], try before.premultipliedRGBA8(in: CGColorSpace.sRGB)[3, 2])
     }
 
     @Test func wallpaperPaletteExpiresAtItsMaximumAge() async throws {
