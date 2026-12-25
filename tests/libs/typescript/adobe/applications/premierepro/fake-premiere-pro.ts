@@ -32,13 +32,16 @@ class Sequence {
 }
 
 class Project {
-    readonly name = 'Edit.prproj';
+    readonly name: string;
+    readonly guid: Sequence['guid'];
     readonly sequences: readonly Sequence[];
     readonly bins: string[] = [];
     readonly executed: (string | undefined)[] = [];
     #lock = {};
 
-    constructor(sequences: readonly Sequence[]) {
+    constructor(guid: string, sequences: readonly Sequence[]) {
+        this.name = `${guid}.prproj`;
+        this.guid = { toString: () => guid };
         this.sequences = sequences;
     }
 
@@ -76,8 +79,8 @@ class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-pre
             ExportArea: { IN_TO_OUT: 0, FULL: 1, WORK_AREA: 2 },
             ExportType: { IMMEDIATELY: 2, QUEUE_TO_AME: 0 },
         };
-        const project = new Project(sequences);
-        const other = new Project([]);
+        const project = new Project('edit', sequences);
+        const other = new Project('trailer', [new Sequence('Teaser', 'c3', 1, { width: 1280, height: 720 })]);
         const files = new Map<string, object>();
         const write = (path: string, content: object) => Promise.resolve(!path.startsWith('/locked/') && files.set(path, content) === files);
         const emitter = new FakeEventTarget([...Record.values(Constants.ProjectEvent), Constants.SequenceEvent.ACTIVATED, Constants.SequenceEvent.CLOSED]);
