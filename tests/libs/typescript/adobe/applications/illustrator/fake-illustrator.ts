@@ -20,8 +20,8 @@ class Document {
         const picture = new DataView(new ArrayBuffer(27));
         picture.setUint32(16, ((right - left) * resolution) / 72);
         picture.setUint32(20, ((top - bottom) * resolution) / 72);
-        [red, green, blue].forEach((channel, at) => {
-            picture.setUint8(24 + at, channel);
+        [red, green, blue].forEach((channel, index) => {
+            picture.setUint8(24 + index, channel);
         });
         Object.assign(file, { read: () => Promise.resolve(picture.buffer) });
     });

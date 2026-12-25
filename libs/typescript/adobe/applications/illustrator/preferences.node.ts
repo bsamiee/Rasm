@@ -9,8 +9,8 @@ const decodeRunConfig = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(
 const readIllustratorPreferences = Effect.fnUntraced(function* <S extends Schema.Constraint>(application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'channel' | 'version'>, schema: S) {
     const decodePreferences = Schema.decodeEffect(Dictionary.pipe(Schema.decodeTo(schema)));
     const [path, files, { settings }] = yield* Effect.all([Path.Path, FileSystem.FileSystem, AdobeInstallation]);
-    const [configs, written] = yield* Effect.all([settings(application, '*/.runConfig'), settings(application, '*/Adobe Illustrator {Prefs,環境設定}')]);
-    const matching = yield* Effect.filter(configs, (file) =>
+    const [runConfigs, preferenceFiles] = yield* Effect.all([settings(application, '*/.runConfig'), settings(application, '*/Adobe Illustrator {Prefs,環境設定}')]);
+    const matching = yield* Effect.filter(runConfigs, (file) =>
         files.readFileString(file).pipe(
             Effect.flatMap(decodeRunConfig),
             Effect.map((versions) => Option.exists(application.version, (version) => Record.has(versions, version))),
@@ -18,7 +18,7 @@ const readIllustratorPreferences = Effect.fnUntraced(function* <S extends Schema
     );
     const folders = new Set(matching.map(path.dirname));
     return yield* Effect.forEach(
-        written.filter((file) => folders.has(path.dirname(file))),
+        preferenceFiles.filter((file) => folders.has(path.dirname(file))),
         (file) =>
             files.readFileString(file).pipe(
                 Effect.flatMap(decodePreferences),
