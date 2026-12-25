@@ -129,3 +129,27 @@ extension RenderingError {
         }
     }
 }
+
+extension RenderingError {
+    private enum RepeatableFault: Int {
+        case innocentVictim = 5
+        case outOfMemory = 8
+    }
+
+    public var refusesResubmission: Bool {
+        switch self {
+        case .submissionFailed(_, let error): !Self.permitsRepetition(of: error)
+        default: false
+        }
+    }
+
+    private static func permitsRepetition(of error: NSError, depth: Int = 0) -> Bool {
+        let causes = error.underlyingErrors
+        return switch (error.domain, depth) {
+        case ("IOGPUCommandQueueErrorDomain", _): RepeatableFault(rawValue: error.code) != nil
+        case (_, 4...): false
+        case _ where causes.isEmpty: (error as? MTL4CommandQueueError)?.code == .outOfMemory
+        default: causes.allSatisfy { cause in permitsRepetition(of: cause as NSError, depth: depth + 1) }
+        }
+    }
+}

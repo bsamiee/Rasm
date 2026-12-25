@@ -33,7 +33,6 @@ private struct SurfaceHostState: Sendable {
     var demand = SurfaceDemand()
     var encoding: SurfaceAttempt?
     var waitingForCapacity = false
-    var recoveredGeneration: UInt64?
 
     mutating func advanceGeneration() {
         generation &+= 1
@@ -136,13 +135,11 @@ private struct SurfaceHostState: Sendable {
     }
 
     public var lastPipelineError: RenderingError? {
-        switch background {
-        case let active?: active.delegate.lastError
-        case nil:
-            switch preparation {
-            case .failed(_, let error): error
-            default: pipelineError
-            }
+        switch (requests.refusal, background, preparation) {
+        case (let refusal?, _, _): refusal
+        case (nil, let active?, _): active.delegate.lastError
+        case (nil, nil, .failed(_, let error)): error
+        case (nil, nil, _): pipelineError
         }
     }
 
@@ -253,9 +250,18 @@ private struct SurfaceHostState: Sendable {
         let isPolicyStale = self.budget != budget || self.renderActivity != renderActivity || previousConfiguration.emptyFrame != configuration.emptyFrame
         let invalidatesDemand = content.redraws(after: self.content) || isContextStale || isPolicyStale
 
+        let isProgramReplaced = isRescheduled || self.pipelines != pipelines
+        let isValueChanged = self.content.state != content.state || self.content.invalidation != content.invalidation
         self.content = content
         self.configuration = configuration
         requests.update(content.cadence)
+        requests.recordFaults { faults in
+            switch (isProgramReplaced, isValueChanged) {
+            case (true, _): faults.replaceProgram()
+            case (false, true): faults.changeValue()
+            case (false, false): ()
+            }
+        }
         self.context = context
         clock = budget.isPaused ? clock.paused : clock
         self.budget = budget
@@ -277,6 +283,7 @@ private struct SurfaceHostState: Sendable {
     }
 
     public func requestRedraw() {
+        requests.recordFaults { faults in faults.replaceProgram() }
         switch (cadence, content.program.execution, preparation, pipelineError) {
         case (.display, _, _, _): ()
         case (_, nil, .failed, _), (_, nil, _, .some):
@@ -477,6 +484,7 @@ private struct SurfaceHostState: Sendable {
             layer.drawableSize = pixels
             CATransaction.commit()
             hostState.drawableSize = pixels
+            requests.recordFaults { faults in faults.changeValue() }
             onResize()
             return true
         default: return false
@@ -711,7 +719,7 @@ private struct SurfaceHostState: Sendable {
                 hostState.waitingForCapacity = true
                 displayLink?.isPaused = true
             case _ where clock.admits(tick, configuration: configuration) && (cadence == .display ? circuitBreaker.shouldAttemptFrame() : hostState.demand.needsFrame):
-                let attempt = SurfaceAttempt(generation: hostState.generation, revision: hostState.demand.revision)
+                let attempt = SurfaceAttempt(generation: hostState.generation, revision: hostState.demand.revision, content: requests.content)
                 let (content, configuration) = (content, configuration)
                 hostState.encoding = attempt
                 hostState.waitingForCapacity = false
@@ -798,10 +806,11 @@ private struct SurfaceHostState: Sendable {
 
     private func handleCompletion(_ result: Result<GPUCommitMetrics, RenderingError>, job: SurfaceCompletion) {
         switch result {
-        case .failure:
+        case .failure(let error):
             requests.retry(job.attempt)
+            requests.recordFaults { faults in faults.fail(error, of: job.attempt.content) }
             hostState.demand.retry(job.attempt)
-        case .success: ()
+        case .success: requests.recordFaults { faults in faults.complete() }
         }
         switch frameRing {
         case let ring? where ring === job.ring && hostState.generation == job.attempt.generation: recordResult(result, on: ring, available: job.available)
@@ -831,16 +840,15 @@ private struct SurfaceHostState: Sendable {
         case .failure(let error) where error != .cancelled:
             pipelineError = error
             circuitBreaker.recordCommitDuration(circuitBreaker.frameBudgetSeconds.nextUp)
-            switch (ring.faultedSubmissionID, recovery, hostState.recoveredGeneration) {
-            case (.some, nil, let previous) where previous != hostState.generation:
-                let generation = hostState.generation
+            switch (ring.faultedSubmissionID, recovery) {
+            case (.some, nil):
                 let id = UUID()
-                hostState.recoveredGeneration = generation
+                requests.recordFaults { faults in faults.recover(from: error) }
                 recovery = (
                     id,
                     Task<Void, Never> { @MainActor [weak self] in
                         let result = await Result { () async throws(RenderingError) in try await ring.recoverFromFault() }
-                        self?.finishRecovery(result, id: id, generation: generation)
+                        self?.finishRecovery(result, id: id)
                     }
                 )
             default: ()
@@ -850,7 +858,7 @@ private struct SurfaceHostState: Sendable {
         publishStatus()
     }
 
-    private func finishRecovery(_ result: Result<Void, RenderingError>, id: UUID, generation: UInt64) {
+    private func finishRecovery(_ result: Result<Void, RenderingError>, id: UUID) {
         switch recovery?.id {
         case id?:
             recovery = nil
@@ -859,10 +867,9 @@ private struct SurfaceHostState: Sendable {
                 pipelineError = nil
                 circuitBreaker.reset()
                 syncScheduling(invalidatingDemand: true)
-            case .failure(let error) where hostState.generation == generation:
-                pipelineError = error
+            case .failure(let error):
+                requests.recordFaults { faults in faults.refuse(error) }
                 publishStatus()
-            case .failure: armMainDisplayLink()
             }
         default: ()
         }

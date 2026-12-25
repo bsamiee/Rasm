@@ -1,0 +1,72 @@
+internal import Foundation
+internal import Rendering
+internal import Testing
+
+@testable internal import Effects
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+struct SurfaceFaultTests {
+    private static let hang = RenderingError.submissionFailed(1, NSError(domain: "IOGPUCommandQueueErrorDomain", code: 3))
+    private static let shortage = RenderingError.submissionFailed(1, NSError(domain: "IOGPUCommandQueueErrorDomain", code: 8))
+
+    private static func draws(_ requests: SurfacePresentationRequests) -> Bool { requests.needsFrame(for: .display) }
+
+    @Test func aFrameThatHungIsNotSentAgainWhenItsWindowComesBack() {
+        let requests = SurfacePresentationRequests(.display)
+        requests.recordFaults { faults in
+            faults.fail(Self.hang, of: faults.content)
+            faults.recover(from: Self.hang)
+            faults.complete()
+        }
+        requests.reset()
+        requests.update(.demand)
+        requests.update(.display)
+        #expect(!Self.draws(requests))
+        #expect(requests.refusal == Self.hang)
+    }
+
+    @Test func anotherValueIsDrawnOnceMoreAndASecondHangEndsTheProgram() {
+        let requests = SurfacePresentationRequests(.display)
+        let answers = (0..<3).map { _ in
+            requests.recordFaults { faults in faults.fail(Self.hang, of: faults.content) }
+            let hung = Self.draws(requests)
+            requests.recordFaults { faults in faults.changeValue() }
+            return [hung, Self.draws(requests)]
+        }
+        #expect(answers == [[false, true], [false, false], [false, false]])
+        requests.recordFaults { faults in faults.replaceProgram() }
+        #expect(Self.draws(requests))
+    }
+
+    @Test func framesInFlightBehindAHangCountByTheirOwnValue() {
+        let requests = SurfacePresentationRequests(.display)
+        requests.recordFaults { faults in
+            faults.fail(Self.hang, of: faults.content)
+            faults.fail(Self.hang, of: faults.content)
+            faults.changeValue()
+        }
+        #expect(Self.draws(requests))
+        requests.recordFaults { faults in
+            faults.changeValue()
+            faults.fail(Self.hang, of: faults.content - 1)
+        }
+        #expect(!Self.draws(requests))
+    }
+
+    @Test func missingMemoryIsTriedAgainAFewTimesInARow() {
+        let requests = SurfacePresentationRequests(.display)
+        let answers = [false, false, true, false, false, false, false].map { completes in
+            requests.recordFaults { faults in
+                faults.fail(Self.shortage, of: faults.content)
+                faults.recover(from: Self.shortage)
+                switch completes {
+                case true: faults.complete()
+                case false: ()
+                }
+            }
+            return Self.draws(requests)
+        }
+        #expect(answers == [true, true, true, true, true, true, false])
+    }
+}

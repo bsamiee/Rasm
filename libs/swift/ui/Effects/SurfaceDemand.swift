@@ -1,0 +1,120 @@
+internal import Rendering
+internal import Synchronization
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct FrameFaults: Sendable {
+    let refusedContents: Int
+    let recoveries: Int
+    private(set) var refusal: RenderingError?
+    private(set) var content: UInt64 = 0
+    private var refused: (count: Int, latest: UInt64)?
+    private var recovered = 0
+
+    init(refusedContents: Int = 2, recoveries: Int = 3) { (self.refusedContents, self.recoveries) = (refusedContents, recoveries) }
+
+    mutating func fail(_ error: RenderingError, of content: UInt64) {
+        switch error.refusesResubmission && refused?.latest != content {
+        case true:
+            let count = (refused?.count ?? 0) + 1
+            refused = (count, content)
+            refusal = content == self.content || count >= refusedContents ? error : refusal
+        case false: ()
+        }
+    }
+
+    mutating func recover(from error: RenderingError) {
+        recovered += 1
+        refusal = refusal ?? (recovered > recoveries ? error : nil)
+    }
+
+    mutating func refuse(_ error: RenderingError) { refusal = refusal ?? error }
+
+    mutating func complete() { recovered = 0 }
+
+    mutating func changeValue() {
+        content += 1
+        refusal = (refused?.count ?? 0) < refusedContents ? nil : refusal
+    }
+
+    mutating func replaceProgram() {
+        let next = content + 1
+        self = Self(refusedContents: refusedContents, recoveries: recoveries)
+        content = next
+    }
+}
+
+final class SurfaceAttempt: Sendable {
+    let generation: UInt64
+    let revision: UInt64
+    let content: UInt64
+    private let invalidated = Atomic(false)
+
+    init(generation: UInt64, revision: UInt64, content: UInt64) { (self.generation, self.revision, self.content) = (generation, revision, content) }
+
+    var isValid: Bool { !invalidated.load(ordering: .acquiring) }
+
+    func invalidate() { invalidated.store(true, ordering: .releasing) }
+}
+
+struct SurfaceDemand: Sendable {
+    private(set) var revision: UInt64 = 0
+    private var accepted: SurfaceAttempt?
+
+    var needsFrame: Bool { accepted == nil }
+
+    mutating func invalidate() {
+        revision &+= 1
+        accepted = nil
+    }
+
+    mutating func accept(_ attempt: SurfaceAttempt) { accepted = attempt.revision == revision ? attempt : accepted }
+
+    @discardableResult mutating func retry(_ attempt: SurfaceAttempt) -> Bool {
+        switch accepted === attempt {
+        case true:
+            accepted = nil
+            return true
+        case false: return false
+        }
+    }
+}
+
+final class SurfacePresentationRequests: Sendable {
+    private let state: Mutex<(cadence: EffectPass.Cadence, attempt: SurfaceAttempt?, faults: FrameFaults)>
+
+    init(_ cadence: EffectPass.Cadence, faults: FrameFaults = FrameFaults()) { state = Mutex((cadence, nil, faults)) }
+
+    var content: UInt64 { state.withLock { current in current.faults.content } }
+
+    var refusal: RenderingError? { state.withLock { current in current.faults.refusal } }
+
+    func recordFaults(_ change: (inout FrameFaults) -> Void) { state.withLock { current in change(&current.faults) } }
+
+    func update(_ cadence: EffectPass.Cadence) { state.withLock { current in current = current.cadence == cadence ? current : (cadence, nil, current.faults) } }
+
+    func needsFrame(for cadence: EffectPass.Cadence, claiming attempt: SurfaceAttempt? = nil) -> Bool {
+        state.withLock { current in
+            switch (current.faults.refusal, current.cadence == cadence, cadence, current.attempt) {
+            case (nil, true, .display, _), (nil, true, .demand, _): return true
+            case (nil, true, .request(.some), nil):
+                current.attempt = attempt
+                return true
+            default: return false
+            }
+        }
+    }
+
+    @discardableResult func retry(_ attempt: SurfaceAttempt) -> Bool {
+        state.withLock { current in
+            switch current.attempt === attempt {
+            case true:
+                current.attempt = nil
+                return true
+            case false: return false
+            }
+        }
+    }
+
+    func reset() { state.withLock { current in current.attempt = nil } }
+}

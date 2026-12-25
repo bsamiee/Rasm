@@ -2,7 +2,6 @@ public import Foundation
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency internal import QuartzCore
 internal import Rendering
-internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -152,17 +151,17 @@ struct SurfaceTick: Sendable {
     }
 }
 
-final class SurfaceAttempt: Sendable {
-    let generation: UInt64
-    let revision: UInt64
-    private let invalidated = Atomic(false)
+struct SurfaceCompletion: Sendable {
+    let ticket: GPUSubmission
+    let ring: FrameRing
+    let session: ComputeEffectSession?
+    let attempt: SurfaceAttempt
+    let available: TimeInterval
+}
 
-    init(generation: UInt64, revision: UInt64) { (self.generation, self.revision) = (generation, revision) }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    var isValid: Bool { !invalidated.load(ordering: .acquiring) }
-
-    func invalidate() { invalidated.store(true, ordering: .releasing) }
-
+extension SurfaceAttempt {
     func validate(_ tick: SurfaceTick, for cadence: EffectPass.Cadence, requests: SurfacePresentationRequests) throws(RenderingError) {
         switch tick.deadline {
         case let deadline where deadline > CACurrentMediaTime() && isValid && !Task.isCancelled && requests.needsFrame(for: cadence): ()
@@ -171,70 +170,8 @@ final class SurfaceAttempt: Sendable {
     }
 }
 
-struct SurfaceDemand: Sendable {
-    private(set) var revision: UInt64 = 0
-    private var accepted: SurfaceAttempt?
-
-    var needsFrame: Bool { accepted == nil }
-
-    mutating func invalidate() {
-        revision &+= 1
-        accepted = nil
-    }
-
-    mutating func accept(_ attempt: SurfaceAttempt) { accepted = attempt.revision == revision ? attempt : accepted }
-
-    @discardableResult mutating func retry(_ attempt: SurfaceAttempt) -> Bool {
-        switch accepted === attempt {
-        case true:
-            accepted = nil
-            return true
-        case false: return false
-        }
-    }
-}
-
-final class SurfacePresentationRequests: Sendable {
-    private let state: Mutex<(cadence: EffectPass.Cadence, attempt: SurfaceAttempt?)>
-
-    init(_ cadence: EffectPass.Cadence) { state = Mutex((cadence, nil)) }
-
-    func update(_ cadence: EffectPass.Cadence) { state.withLock { current in current = current.cadence == cadence ? current : (cadence, nil) } }
-
+extension SurfacePresentationRequests {
     func claim(_ attempt: SurfaceAttempt, during encoding: SurfaceAttempt?, tick: SurfaceTick, for cadence: EffectPass.Cadence) -> SurfaceAttempt? {
         encoding === attempt && !tick.isStale && !Task.isCancelled && needsFrame(for: cadence, claiming: attempt) ? attempt : nil
     }
-
-    func needsFrame(for cadence: EffectPass.Cadence, claiming attempt: SurfaceAttempt? = nil) -> Bool {
-        state.withLock { current in
-            switch (current.cadence == cadence, cadence, current.attempt) {
-            case (true, .display, _), (true, .demand, _): return true
-            case (true, .request(.some), nil):
-                current.attempt = attempt
-                return true
-            default: return false
-            }
-        }
-    }
-
-    @discardableResult func retry(_ attempt: SurfaceAttempt) -> Bool {
-        state.withLock { current in
-            switch current.attempt === attempt {
-            case true:
-                current.attempt = nil
-                return true
-            case false: return false
-            }
-        }
-    }
-
-    func reset() { state.withLock { $0.attempt = nil } }
-}
-
-struct SurfaceCompletion: Sendable {
-    let ticket: GPUSubmission
-    let ring: FrameRing
-    let session: ComputeEffectSession?
-    let attempt: SurfaceAttempt
-    let available: TimeInterval
 }

@@ -47,7 +47,6 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
         var demand = SurfaceDemand()
         var encoding: SurfaceAttempt?
         var waitingForCapacity = false
-        var recoveredGeneration: UInt64?
         var recovery: Task<Void, Never>?
         var wakeLink: (@Sendable () -> Void)?
         var workers: [Task<Void, Never>] = []
@@ -164,7 +163,7 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
                 wantsFrame && !atCapacity && !tick.isStale && active.visibleExtent == tick.extent && current.clock.admits(tick, configuration: active.configuration)
                 && (!active.isContinuous || current.circuitBreaker.shouldAttemptFrame())
                 && scheduler?.admit(id: surfaceID, targetTimestamp: tick.presentation, maxTicksPerTurn: active.execution.maxTicksPerTurn) != false
-            let attempt = canStart ? SurfaceAttempt(generation: current.generation, revision: current.demand.revision) : nil
+            let attempt = canStart ? SurfaceAttempt(generation: current.generation, revision: current.demand.revision, content: requests.content) : nil
             current.encoding = attempt ?? current.encoding
             current.waitingForCapacity = atCapacity || (attempt == nil && current.waitingForCapacity)
             let pause = !wantsFrame || atCapacity ? true : attempt.map { _ in !active.isContinuous }
@@ -257,6 +256,12 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
     // --- [COMPLETION]
 
     private func finish(_ result: Result<GPUCommitMetrics, RenderingError>, job: SurfaceCompletion) {
+        requests.recordFaults { faults in
+            switch result {
+            case .success: faults.complete()
+            case .failure(let error): faults.fail(error, of: job.attempt.content)
+            }
+        }
         let (wake, changed) = lifecycle.withLock { current -> ((@Sendable () -> Void)?, Bool) in
             let previousError = current.error
             switch result {
@@ -292,8 +297,8 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
                 current.circuitBreaker.recordCommitDuration(current.circuitBreaker.frameBudgetSeconds.nextUp)
                 (current.encoding === attempt ? attempt : nil).map { current.demand.accept($0) }
                 switch fault {
-                case .some where current.recoveredGeneration != generation && current.recovery == nil:
-                    current.recoveredGeneration = generation
+                case .some where current.recovery == nil:
+                    requests.recordFaults { faults in faults.recover(from: error) }
                     current.recovery = Task { [weak self, frameRing] in
                         let result = await Result { () async throws(RenderingError) in try await frameRing.recoverFromFault() }
                         self?.finishRecovery(result, generation: generation)
@@ -312,13 +317,14 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
             current.recovery = nil
             switch result {
             case _ where current.isStopped: return (nil, false)
-            case _ where current.generation != generation: return (current.wakeLink, false)
+            case .success where current.generation != generation: return (current.wakeLink, false)
             case .success:
                 current.circuitBreaker.reset()
                 current.error = nil
                 current.demand.invalidate()
                 return (current.wakeLink, previousError != nil)
             case .failure(let failure):
+                requests.recordFaults { faults in faults.refuse(failure) }
                 current.error = failure
                 return (nil, previousError != failure)
             }
