@@ -124,6 +124,11 @@ extension Overlay {
             case replacesOldest
         }
 
+        public enum Panels: Hashable, Sendable {
+            case separate(cascade: CGFloat = 24)
+            case shared
+        }
+
         public static let dialog = Self(id: "dialog", waitsForDeparture: true)
         public static let palette = Self(id: "palette", waitsForDeparture: true)
         public static let drawer = Self(id: "drawer", waitsForDeparture: true)
@@ -144,6 +149,7 @@ extension Overlay {
         public var waitingLimit: Int = 32
         public var arrangement: Arrangement = .column()
         public var expandedCapacity: Int? = nil
+        public var panels: Panels = .separate()
     }
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Debounce: Hashable, Sendable {

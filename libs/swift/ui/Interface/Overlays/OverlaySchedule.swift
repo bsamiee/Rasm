@@ -194,18 +194,11 @@ extension OverlaySchedule {
         }
 
         fileprivate var occupiesSlot: Bool { departure?.holdsSlot ?? true }
-        fileprivate var group: Group {
-            switch overlay.placement {
-            case .window(let point): .window(overlay.lane.band, point)
-            case .inline: .inline(overlay.lane.id)
-            case .panel: .panel(id)
-            }
-        }
     }
 
     fileprivate enum Group: Hashable {
         case window(Overlay.Band, UnitPoint)
-        case inline(Overlay.Lane.ID)
+        case lane(Overlay.Lane.ID)
         case panel(Overlay.Presentation.ID)
     }
 }
@@ -299,6 +292,16 @@ extension OverlaySchedule {
         var lane = configured(stated)
         lane.capacity = expanded.contains(lane.id) ? max(lane.capacity, lane.expandedCapacity ?? 0) : lane.capacity
         return lane
+    }
+
+    func sharesPanel(_ entry: Entry) -> Bool { !entry.request.isInWindow && lane(entry.overlay.lane).panels == .shared }
+
+    private func group(of entry: Entry) -> Group {
+        switch entry.overlay.placement {
+        case .window(let point): .window(entry.overlay.lane.band, point)
+        case .inline: .lane(entry.overlay.lane.id)
+        case .panel: sharesPanel(entry) ? .lane(entry.overlay.lane.id) : .panel(entry.id)
+        }
     }
 
     private func exceedsItsCapacity(_ id: Overlay.Lane.ID) -> Bool {
@@ -618,12 +621,12 @@ extension OverlaySchedule {
         let modal = modal?.id
         let live = entries.filter(\.isLive).map { ($0, exposure(of: $0, blockedBy: modal)) }
         live.forEach { entry, exposure in entries[id: entry.id]?.presence?.isHovered = entry.presence?.isHovered == true && exposure.acceptsInput }
-        let held = Set(entries.lazy.filter { $0.presence?.isHovered == true || $0.presence?.isReadingHeld == true }.map(\.group))
-        let decks = Dictionary(grouping: ordered.filter { $0.isLive && lane($0.overlay.lane).arrangement.deck != nil }, by: \.group)
+        let held = Set(entries.lazy.filter { $0.presence?.isHovered == true || $0.presence?.isReadingHeld == true }.map { group(of: $0) })
+        let decks = Dictionary(grouping: ordered.filter { $0.isLive && lane($0.overlay.lane).arrangement.deck != nil }) { group(of: $0) }
         let covered = Set(decks.values.lazy.flatMap { $0.dropLast() }.map(\.id))
         return live.flatMap { entry, exposure -> [Effect] in
             let isReadable = exposure.isReadable && (exposure.acceptsInput || !entry.overlay.interaction.acceptsInput) && !host.isSuspended && entry.phase == .presented
-            entries[id: entry.id]?.presence?.budget = entry.presence?.budget?.running(isReadable && !held.contains(entry.group) && !covered.contains(entry.id), at: time)
+            entries[id: entry.id]?.presence?.budget = entry.presence?.budget?.running(isReadable && !held.contains(group(of: entry)) && !covered.contains(entry.id), at: time)
             let announcement = isReadable ? entries[id: entry.id]?.presence?.announcement.take() : nil
             return announcement.map { [.announce($0)] } ?? []
         }

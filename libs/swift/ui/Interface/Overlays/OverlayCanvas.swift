@@ -140,12 +140,12 @@ private struct OverlayCanvas: View {
     let takesKeys: Bool
 
     var body: some View {
-        let groups = OrderedDictionary(grouping: controller.cards) { OverlayGroup(band: $0.lane.band, placement: $0.placement) }
+        let groups = OrderedDictionary(grouping: controller.cards.filter { !$0.isInPanel }) { OverlayGroup(band: $0.lane.band, placement: $0.placement) }
         ZStack {
             controller.backdrop.map { backdrop in OverlayBackdrop(controller: controller, backdrop: backdrop).zIndex(Double(Overlay.Band.backdrop.rawValue) - 0.5).transition(.opacity) }
             ForEach(groups.elements, id: \.key) { group, cards in
                 Placed(placement: group.placement, bars: bars, gap: theme.spacing.sm) {
-                    OverlayStack(controller: controller, placement: group.placement, cards: cards, focusStack: focusStack, takesKeys: takesKeys)
+                    OverlayStack(controller: controller, placement: group.placement, cards: cards, focusStack: focusStack, takesKeys: takesKeys, exposure: controller.host.exposure)
                 }.zIndex(Double(group.band.rawValue))
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background { ScreenAnchorProbe(anchor: controller.canvas).allowsHitTesting(false).accessibilityHidden(true) }.coordinateSpace(
@@ -188,7 +188,7 @@ private struct SlotLayout: Layout {
     }
 }
 
-private struct OverlayStack: View {
+struct OverlayStack: View {
     private struct Slot: Identifiable {
         let id: Tagged<OverlaySchedule.Slot, UUID>
         let depth: Int
@@ -206,6 +206,7 @@ private struct OverlayStack: View {
     let cards: [OverlayController.Card]
     let focusStack: FocusRestoreStack
     let takesKeys: Bool
+    let exposure: OverlaySchedule.Exposure
 
     var body: some View {
         let slots = OrderedDictionary(grouping: cards, by: \.slot).elements
@@ -231,11 +232,34 @@ private struct OverlayStack: View {
         SlotLayout {
             ForEach(slot.cards) { card in
                 controller.presentation(card.id).map {
-                    OverlayCard(controller: controller, card: card, presentation: $0, focusStack: focusStack, takesKeys: takesKeys, isCovered: deck != nil && slot.depth > 0)
+                    OverlayCard(controller: controller, card: card, presentation: $0, focusStack: focusStack, takesKeys: takesKeys, exposure: exposure, isCovered: deck != nil && slot.depth > 0)
                 }.zIndex(card.isLeaving && card.handoff == .fadeOut ? 1 : 0).layoutValue(key: LeavingCard.self, value: card.isLeaving)
             }
         }.scaleEffect(deck?.scale(at: slot.depth) ?? 1, anchor: placement.y < 0.5 ? .bottom : .top).opacity(deck?.shows(slot.depth) == false ? 0 : 1).zIndex(-Double(slot.depth)).layoutValue(
             key: OverlayDepth.self, value: slot.depth)
+    }
+}
+
+struct OverlayPanelStack: View {
+    private struct Shown: Equatable {
+        let cards: [Overlay.Presentation.ID]
+        let exposure: OverlaySchedule.Exposure
+    }
+
+    @Environment(\.windowObserver) private var windowObserver
+    @Environment(\.renderActivity) private var renderActivity
+    @State private var focusStack = FocusRestoreStack()
+
+    weak var controller: OverlayController?
+    let lane: Overlay.Lane.ID
+    let placement: UnitPoint
+
+    var body: some View {
+        let cards = controller?.cards.filter { $0.isInPanel && $0.lane.id == lane } ?? []
+        let isVisible = windowObserver.map { $0.isVisible && !$0.isOccluded } == true
+        let exposure: OverlaySchedule.Exposure = isVisible ? .visible(acceptsInput: true, activity: renderActivity) : .hidden
+        controller.map { OverlayStack(controller: $0, placement: placement, cards: cards, focusStack: focusStack, takesKeys: false, exposure: exposure) }.coordinateSpace(.named(OverlaySpace.canvas))
+            .onChange(of: Shown(cards: cards.map(\.id), exposure: exposure), initial: true) { _, shown in shown.cards.forEach { controller?.expose(shown.exposure, panel: $0) } }
     }
 }
 
@@ -316,13 +340,14 @@ private struct OverlayCard: View {
     let presentation: Overlay.Presentation
     let focusStack: FocusRestoreStack
     let takesKeys: Bool
+    let exposure: OverlaySchedule.Exposure
     let isCovered: Bool
 
     var body: some View {
         let overlay = presentation.overlay
         let isModal = overlay.interaction.isModal
-        let isExposed = controller.host.exposure.isVisible && !card.isBlocked
-        let isInteractive = isExposed && !isCovered && !card.isLeaving && overlay.interaction.acceptsInput && controller.host.exposure.acceptsInput
+        let isExposed = exposure.isVisible && !card.isBlocked
+        let isInteractive = isExposed && !isCovered && !card.isLeaving && overlay.interaction.acceptsInput && exposure.acceptsInput
         let isFront = isInteractive && isModal && controller.modal == card.id
         let own =
             overlay.transition.map { motionPolicy == .system ? $0() : motionPolicy == .reduced ? AnyTransition(OpacityTransition()) : AnyTransition(IdentityTransition()) }
@@ -341,7 +366,7 @@ private struct OverlayCard: View {
             }.onChange(of: hasFocus) { _, focused in (focused ? nil : controller)?.disarmEscape(card.id) }.onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .named(OverlaySpace.canvas))
             } action: { frame in
-                controller.place(card.id, at: frame)
+                (card.isInPanel ? nil : controller)?.place(card.id, at: frame)
             }.opacity(card.isLeaving && card.handoff?.fadesLeavingCard == true ? 0 : 1).transition(transition).environment(\.overlayPresentation, presentation)
     }
 }

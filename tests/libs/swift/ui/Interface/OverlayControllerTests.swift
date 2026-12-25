@@ -91,6 +91,17 @@ internal import Testing
     expectNoDifference(presentation.phase, .finished(.dismissed(.programmatic)))
 }
 
+@MainActor @Test(arguments: [(Overlay.Lane.Panels.shared, 1), (.separate(), 2)]) func laneOpensAPanelForAllItsCardsOrForEach(_ panels: Overlay.Lane.Panels, count: Int) {
+    let calls = Mutex<[String]>([])
+    let host = PanelHost(offscreen: .detached, present: { _, _ in calls.withLock { $0.append("present") } }, dismiss: { _ in calls.withLock { $0.append("dismiss") } })
+    let controller = attachedController(host: host)
+    let notice = Overlay(.toast) { ($0.placement, $0.lane.panels) = (.panel(.hud, at: .screen(.top)), panels) }
+    let shown = (0..<2).map { _ in controller.present(notice, animated: false) { Text("Saved") } }
+    expectNoDifference(shown.map(\.phase.isLive), [true, true])
+    controller.invalidate()
+    expectNoDifference(calls.withLock(\.self), Array(repeating: "present", count: count) + Array(repeating: "dismiss", count: count))
+}
+
 @MainActor @Test(.timeLimit(.minutes(1))) func cardDrawnByItsReaderIsPresentedAndOpensNoPanel() async {
     let controller = attachedController(host: PanelHost(offscreen: .detached, present: { _, _ in Issue.record("A panel opened") }))
     let presentation = controller.present(.peek, animated: false) { Text("Volume") }
