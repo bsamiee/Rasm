@@ -27,9 +27,9 @@ const InDesignProduct = {
                     `if (typeof value?.then === 'function') { value.then(undefined, () => undefined); throw { _tag: 'IllegalArgument', message: 'body returned a promise: do script runs synchronously' }; } return { result: value }; }, ${Formatter.formatJson(label)})), { describe: ${String(
                         (value: object): { readonly type: string; readonly specifier: string; readonly valid: boolean; readonly name?: string } | undefined => {
                             try {
-                                const held: Partial<Pick<InDesignDOMObject<unknown>, 'constructorName' | 'isValid' | 'toSpecifier'>> & { readonly name?: unknown } = value;
-                                const specifier = typeof held.toSpecifier === 'function' ? held.toSpecifier() : undefined;
-                                return specifier === undefined || held.constructorName === undefined || held.isValid === undefined ? undefined : { type: held.constructorName, specifier, valid: held.isValid, ...(held.isValid && typeof held.name === 'string' && { name: held.name }) };
+                                const object: Partial<Pick<InDesignDOMObject<unknown>, 'constructorName' | 'isValid' | 'toSpecifier'>> & { readonly name?: unknown } = value;
+                                const specifier = typeof object.toSpecifier === 'function' ? object.toSpecifier() : undefined;
+                                return specifier === undefined || object.constructorName === undefined || object.isValid === undefined ? undefined : { type: object.constructorName, specifier, valid: object.isValid, ...(object.isValid && typeof object.name === 'string' && { name: object.name }) };
                             } catch {
                                 return undefined;
                             }

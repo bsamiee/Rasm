@@ -161,7 +161,7 @@ const handleFindChange = Effect.fn('InDesignTools.find_change')(function* (reque
     } = request;
     const query = yield* Effect.all(Record.map(Struct.pick(request, ['find', 'change', 'options']), resolveOptional));
     const scopes = yield* request.scope.pipe(Option.map(InDesign.resolveAll), Effect.transposeOption);
-    const { found, changed, matches } = yield* findChange(mode, { ...query, scopes: Option.getOrUndefined(scopes) });
+    const { found, changed, matches } = yield* findChange(mode, { ...query, targets: Option.getOrUndefined(scopes) });
     return { count: { matches: found, changes: changed }, matches: matches.slice(offset, offset + limit) };
 });
 const adjustText = Effect.fn('InDesignTools.adjust_text')(function* ({ target, adjustment }: Tool.Parameters<typeof InDesignTools.tools.adjust_text>) {

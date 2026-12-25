@@ -99,34 +99,40 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
 }) {
     // --- [KINDS]
 
-    static readonly #owning =
+    static readonly #hasMember =
         <T extends InDesignDOMObject<unknown>>(member: keyof T & string) =>
         (value: unknown): value is T =>
             Predicate.hasProperty(value, 'toSpecifier') && Predicate.hasProperty(value, member);
     static readonly is = {
-        Object: InDesign.#owning<InDesignDOMObject<unknown>>('toSpecifier'),
-        Named: InDesign.#owning<ReadonlyNamedDOMObject<unknown>>('name'),
+        Object: InDesign.#hasMember<InDesignDOMObject<unknown>>('toSpecifier'),
+        Named: InDesign.#hasMember<ReadonlyNamedDOMObject<unknown>>('name'),
         Collection: (value: unknown): value is BaseCollection<unknown, unknown, InDesignDOMObject<unknown, 'plural'> & { readonly getElements: () => InDesignDOMObject<unknown>[] }> & Pick<InDesignDOMObject<unknown>, 'constructorName'> => Predicate.hasProperty(value, 'everyItem'),
         Enumerator: (value: unknown): value is Enumerator => value instanceof indesign.Enumerator,
-        Application: InDesign.#owning<Application>('menuActions'),
-        Document: InDesign.#owning<Document>('createTOC'),
-        Page: InDesign.#owning<Page>('documentOffset'),
-        Spread: InDesign.#owning<Spread>('spreadHidden'),
-        MasterSpread: InDesign.#owning<MasterSpread>('namePrefix'),
-        Layer: InDesign.#owning<indesign.Layer>('layerColor'),
-        Link: InDesign.#owning<Link>('linkResourceURI'),
-        Swatch: InDesign.#owning<AnySwatch>('parentColorGroup'),
-        PageItem: InDesign.#owning<PageItem>('itemLayer'),
-        Story: InDesign.#owning<Story | XmlStory>('textContainers'),
-        Text: InDesign.#owning<Text>('parentTextFrames'),
+        Application: InDesign.#hasMember<Application>('menuActions'),
+        Document: InDesign.#hasMember<Document>('createTOC'),
+        Page: InDesign.#hasMember<Page>('documentOffset'),
+        Spread: InDesign.#hasMember<Spread>('spreadHidden'),
+        MasterSpread: InDesign.#hasMember<MasterSpread>('namePrefix'),
+        Layer: InDesign.#hasMember<indesign.Layer>('layerColor'),
+        Link: InDesign.#hasMember<Link>('linkResourceURI'),
+        Swatch: InDesign.#hasMember<AnySwatch>('parentColorGroup'),
+        PageItem: InDesign.#hasMember<PageItem>('itemLayer'),
+        Story: InDesign.#hasMember<Story | XmlStory>('textContainers'),
+        Text: InDesign.#hasMember<Text>('parentTextFrames'),
         TextDefault: (value: unknown): value is TextDefault => InDesign.is.Object(value) && value.constructorName === ('TextDefault' satisfies TextDefault['constructorName']),
-        TextFrame: InDesign.#owning<TextFrame | TextPath>('textFrameIndex'),
-        Style: InDesign.#owning<ParagraphStyle | CharacterStyle | ObjectStyle | TableStyle | CellStyle>('basedOn'),
-        ParagraphStyle: InDesign.#owning<ParagraphStyle>('nestedGrepStyles'),
-        Font: InDesign.#owning<Font>('postscriptName'),
-        MenuAction: InDesign.#owning<MenuAction>('invoke'),
-        EventListener: InDesign.#owning<EventListener>('handler'),
-        PreflightProcess: InDesign.#owning<PreflightProcess>('aggregatedResults'),
+        TextFrame: InDesign.#hasMember<TextFrame | TextPath>('textFrameIndex'),
+        Style: InDesign.#hasMember<ParagraphStyle | CharacterStyle | ObjectStyle | TableStyle | CellStyle>('basedOn'),
+        ParagraphStyle: InDesign.#hasMember<ParagraphStyle>('nestedGrepStyles'),
+        Font: InDesign.#hasMember<Font>('postscriptName'),
+        MenuAction: InDesign.#hasMember<MenuAction>('invoke'),
+        EventListener: InDesign.#hasMember<EventListener>('handler'),
+        PreflightProcess: InDesign.#hasMember<PreflightProcess>('aggregatedResults'),
+    };
+    static readonly has = {
+        parentStory: InDesign.#hasMember<InDesignDOMObject<unknown> & Pick<Text, 'parentStory'>>('parentStory'),
+        textHasOverrides: InDesign.#hasMember<InDesignDOMObject<unknown> & Pick<Text, 'textHasOverrides'>>('textHasOverrides'),
+        texts: InDesign.#hasMember<InDesignDOMObject<unknown> & Pick<Text, 'texts'>>('texts'),
+        textStyleRanges: InDesign.#hasMember<InDesignDOMObject<unknown> & Pick<Text, 'textStyleRanges'>>('textStyleRanges'),
     };
     static readonly hasMember =
         <const K extends Extract<keyof Document | keyof Text, string>>(member: K) =>

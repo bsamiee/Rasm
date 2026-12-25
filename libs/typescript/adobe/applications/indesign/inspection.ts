@@ -240,7 +240,7 @@ const readBase = Effect.fnUntraced(function* (style: Predicate.Refinement.Out<ty
 });
 const readUses = Effect.fnUntraced(function* (face: indesign.Font) {
     const open = Option.toArray(yield* Effect.option(InDesign.currentDocument));
-    const searched = yield* Effect.forEach(open, (document) => findChange('Text', { find: { appliedFont: face }, options: { includeFootnotes: true, includeHiddenLayers: true, includeLockedLayersForFind: true, includeLockedStoriesForFind: true, includeMasterPages: true }, scopes: [document] }));
+    const searched = yield* Effect.forEach(open, (document) => findChange('Text', { find: { appliedFont: face }, options: { includeFootnotes: true, includeHiddenLayers: true, includeLockedLayersForFind: true, includeLockedStoriesForFind: true, includeMasterPages: true }, targets: [document] }));
     const styles = yield* attempt(face, 'uses', () =>
         open
             .flatMap((document) => [...document.allParagraphStyles, ...document.allCharacterStyles])
