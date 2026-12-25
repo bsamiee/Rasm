@@ -65,6 +65,7 @@ enum WindowCommandAdmission: Equatable {
     @ObservationIgnored private var reportedCollisions: Set<ShortcutCollision> = []
     @ObservationIgnored private var recentLimit = 0
     @ObservationIgnored fileprivate var hints = ShortcutHintPolicy()
+    @ObservationIgnored private var shortcuts: [CommandID: [CommandShortcut]] = [:]
     @ObservationIgnored private var storage: String?
     @ObservationIgnored var onFailure: (@MainActor (any Error) -> Void)?
 
@@ -135,7 +136,7 @@ enum WindowCommandAdmission: Equatable {
         let retired = runners.filter { key, _ in registrations[key.source]?.commands[id: key.id] == nil }
         routes = next
         let routed = Dictionary(uniqueKeysWithValues: ranked.map { contribution, _ in (contribution.source, contribution.commands.filter { next[$0.id]?.source == contribution.source }) })
-        inventory = CommandInventory(ranked.flatMap { contribution, _ in routed[contribution.source] ?? [] })
+        inventory = CommandInventory(ranked.flatMap { contribution, _ in routed[contribution.source] ?? [] }, shortcuts: shortcuts)
         retired.values.forEach { $0.cancel() }
         let collisions = Set(inventory.collisions).subtracting(reportedCollisions)
         reportedCollisions.formUnion(collisions)
@@ -156,8 +157,8 @@ enum WindowCommandAdmission: Equatable {
         windowCommands?.reconcile()
     }
 
-    func configure(overlays: OverlayController?, recentLimit: Int, storage: String?, hints: ShortcutHintPolicy) {
-        (self.overlays, self.hints) = (overlays, hints)
+    func configure(overlays: OverlayController?, recentLimit: Int, storage: String?, hints: ShortcutHintPolicy, shortcuts: [CommandID: [CommandShortcut]]) {
+        (self.overlays, self.hints, self.shortcuts) = (overlays, hints, shortcuts)
         self.recentLimit = max(0, recentLimit)
         let recents = self.storage == storage ? recent : storage.flatMap { UserDefaults.standard.stringArray(forKey: $0) }?.map(CommandID.init(rawValue:)) ?? []
         recent = Array(recents.prefix(self.recentLimit))

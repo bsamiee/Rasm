@@ -284,7 +284,7 @@ enum ShortcutDisplayFormatter: Sendable {
     private static let specialSymbols: [CGKeyCode: (label: String, isFunctionKey: Bool)] = Dictionary(
         uniqueKeysWithValues: Key.Special.allCases.map { special in (special.codes.key, specialDisplay(for: special)) })
 
-    private static let equivalents: [KeyEquivalent: Key.Special] = [
+    static let equivalents: [KeyEquivalent: Key.Special] = [
         .return: .return, .tab: .tab, .space: .space, .delete: .delete, .backspace: .delete, .deleteForward: .forwardDelete, .escape: .escape, .clear: .clear, .home: .home, .end: .end,
         .pageUp: .pageUp, .pageDown: .pageDown, .leftArrow: .left, .rightArrow: .right, .upArrow: .up, .downArrow: .down
     ]

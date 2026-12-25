@@ -48,6 +48,7 @@ private struct WindowCommandPalette: ViewModifier {
         let recentStorage: String?
         let modal: Overlay.Presentation.ID?
         let hints: ShortcutHintPolicy
+        let shortcuts: [CommandID: [CommandShortcut]]
     }
 
     let overlays: OverlayController
@@ -57,12 +58,14 @@ private struct WindowCommandPalette: ViewModifier {
     @Environment(\.windowObserver) private var windowObserver
     @Environment(\.commandPaletteConfiguration) private var configuration
     @Environment(\.shortcutHints) private var hints
+    @Environment(\.commandShortcuts) private var shortcuts
     @Environment(\.reportActionFailure) private var reportActionFailure
     @State private var dispatch = CommandDispatch()
 
     func body(content: Content) -> some View {
         let isAttached = overlays.isAttached
-        let installation = Installation(isAttached: isAttached, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, modal: overlays.modal, hints: hints)
+        let installation = Installation(
+            isAttached: isAttached, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, modal: overlays.modal, hints: hints, shortcuts: shortcuts)
         let (scale, commandPaletteSize) = (theme.motion.scaleFadeFactor, theme.panels.commandPaletteSize)
         let palette = Overlay(.palette) { palette in
             palette.maxWidth = .points(configuration.maxWidth ?? commandPaletteSize.width)
@@ -92,7 +95,7 @@ private struct WindowCommandPalette: ViewModifier {
         }.environment(\.commandCenter, center).onChange(of: windowObserver.map(ObjectIdentifier.init), initial: true) { dispatch.attach(to: windowObserver?.window, center: center) }.onChange(
             of: installation, initial: true
         ) { [overlays] in
-            center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage, hints: installation.hints)
+            center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage, hints: installation.hints, shortcuts: installation.shortcuts)
             center.rebuild()
         }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
     }

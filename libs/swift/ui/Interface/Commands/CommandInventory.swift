@@ -12,7 +12,7 @@ private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CommandID: RawRepresentable, Hashable, Codable, Sendable, ExpressibleByStringLiteral {
+public struct CommandID: RawRepresentable, Hashable, Codable, CodingKeyRepresentable, Sendable, ExpressibleByStringLiteral {
     public static let palette: Self = "interface.commands.palette"
 
     public let rawValue: String
@@ -189,8 +189,13 @@ struct CommandInventory: Sendable {
     let collisions: [ShortcutCollision]
     private let searchIndexes = SearchIndexes()
 
-    init(_ commands: [Command]) {
-        let index = IdentifiedArray(commands, uniquingIDsWith: { _, latest in latest })
+    init(_ commands: [Command], shortcuts: [CommandID: [CommandShortcut]] = [:]) {
+        let stating = commands.map { command in
+            var command = command
+            command.shortcuts = shortcuts[command.id] ?? command.shortcuts
+            return command
+        }
+        let index = IdentifiedArray(stating, uniquingIDsWith: { _, latest in latest })
         self.commands = index
 
         let stated = index.enumerated().flatMap { ordinal, command in
@@ -213,6 +218,8 @@ struct CommandInventory: Sendable {
         let matches = held.compactMap { candidate in bindings[.physical(candidate)].map { binding in (id: binding.id, rank: (binding.rank.0, -candidate.specificity, binding.rank.1)) } }
         return matches.min { left, right in left.rank < right.rank }.flatMap { self[$0.id] }
     }
+
+    func command(runBy shortcut: CommandShortcut) -> Command? { bindings[shortcut.chord].flatMap { self[$0.id] } }
 
     func command(matching key: KeyEquivalent, modifiers: EventModifiers) -> Command? { bindings[.key(key, modifiers: modifiers)].flatMap { self[$0.id] } }
 

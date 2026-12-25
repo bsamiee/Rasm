@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 internal import CustomDump
+internal import Foundation
 internal import IOKit.hidsystem
 internal import Keyboard
 internal import SwiftUI
@@ -172,5 +173,14 @@ struct CommandsTests {
         let steps: [(held: EventModifiers, isUsed: Bool)] = [(.option, false), ([.command, .option], false), (.command, true), (.command, false), ([], false), (.command, false)]
         let phases = steps.reductions(ShortcutHintPhase.idle) { phase, step in phase.next(holding: step.held, isUsed: step.isUsed, under: policy) }
         expectNoDifference(phases, [.idle, .idle, .waiting, .spent, .spent, .idle, .waiting])
+    }
+
+    @Test func aChangedShortcutLeavesItsOldKeyToAnotherCommandAndSurvivesItsFile() throws {
+        let commands = [Command("find", "Find", shortcuts: [.key("f")]) {}, Command("filter", "Filter", shortcuts: [.key("f")]) {}, Command("close", "Close", shortcuts: [.key("w")]) {}]
+        let space = PhysicalShortcut(SystemShortcut(keyCode: Key.Special.space.codes.key, modifiers: [.command]))
+        let changed: [CommandID: [CommandShortcut]] = ["find": [.key("k", modifiers: [.command, .shift]), .physical(space)], "close": []]
+        let inventory = try CommandInventory(commands, shortcuts: JSONDecoder().decode([CommandID: [CommandShortcut]].self, from: JSONEncoder().encode(changed)))
+        expectNoDifference([.key("f"), .key("k", modifiers: [.command, .shift]), .physical(space), .key("w")].map { inventory.command(runBy: $0)?.id }, ["filter", "find", "find", nil])
+        expectNoDifference(inventory.collisions, [])
     }
 }
