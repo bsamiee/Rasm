@@ -51,12 +51,3 @@ public struct OutlineRows<Item: Identifiable, Row: View>: View where Item.ID: Se
         }.reorderable(collectionID: parent)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Set {
-    public subscript(contains member: Element) -> Bool {
-        get { contains(member) }
-        set { self = newValue ? union([member]) : subtracting([member]) }
-    }
-}

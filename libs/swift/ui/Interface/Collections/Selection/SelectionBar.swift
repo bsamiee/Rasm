@@ -33,8 +33,19 @@ public struct SelectionBar<ID: Hashable & Sendable>: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension View {
+    public func prunesSelection<ID: Hashable & Sendable>(_ selection: Binding<Set<ID>>, to rows: Set<ID>) -> some View {
+        onChange(of: rows, initial: true) { _, rows in
+            switch selection.wrappedValue.isSubset(of: rows) {
+            case true: ()
+            case false: selection.wrappedValue.formIntersection(rows)
+            }
+        }
+    }
+}
+
 extension Binding {
-    public func within<ID: Hashable>(_ visible: Set<ID>) -> Self where Value == Set<ID> {
+    public func within<ID: Hashable & Sendable>(_ visible: Set<ID>) -> Self where Value == Set<ID> {
         Self(get: { wrappedValue.intersection(visible) }, set: { ids, transaction in self.transaction(transaction).wrappedValue = wrappedValue.subtracting(visible).union(ids.intersection(visible)) })
     }
 }

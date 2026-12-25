@@ -93,18 +93,18 @@ public struct Outline<Item: Identifiable> where Item.ID: Sendable {
     // --- [REORDERING]
 
     public func steps(for id: Item.ID) -> [ReorderStep<Item.ID, Item.ID?>] {
-        entries[id].flatMap { row in
+        entries[id].map { row in
             let siblings = children(of: row.parent)
-            return siblings.firstIndex(of: id).map { index in
-                let previous = siblings[..<index].last
-                let next = siblings[index...].dropFirst().first
-                return [
-                    previous.map { ReorderStep(edge: .top, title: .moveUp, destination: .init(position: .before($0), collectionID: row.parent)) },
-                    next.map { ReorderStep(edge: .bottom, title: .moveDown, destination: destination(after: $0, in: row.parent)) },
-                    row.parent.map { ReorderStep(edge: .leading, title: .outdent, destination: destination(after: $0, in: entries[$0]?.parent)) },
-                    previous.flatMap { entries[$0]?.isBranch == true ? $0 : nil }.map { ReorderStep(edge: .trailing, title: .indent, destination: .init(position: .end, collectionID: $0)) }
-                ].compactMap(\.self)
-            }
+            let index = siblings.firstIndex(of: id) ?? 0
+            let previous = siblings[..<index].last
+            let next = siblings.dropFirst(index + 1).first
+            let above = previous.map { ReorderDifference<Item.ID, Item.ID?>.Destination(position: .before($0), collectionID: row.parent) }
+            let inside = previous.flatMap { entries[$0]?.isBranch == true ? $0 : nil }.map { ReorderDifference<Item.ID, Item.ID?>.Destination(position: .end, collectionID: $0) }
+            let steps: [(Edge, LocalizedStringResource, ReorderDifference<Item.ID, Item.ID?>.Destination?)] = [
+                (.top, .moveUp, above), (.bottom, .moveDown, next.map { destination(after: $0, in: row.parent) }),
+                (.leading, .outdent, row.parent.map { destination(after: $0, in: entries[$0]?.parent) }), (.trailing, .indent, inside)
+            ]
+            return steps.compactMap { edge, title, destination in destination.map { ReorderStep(edge: edge, title: title, destination: $0) } }
         } ?? []
     }
 
