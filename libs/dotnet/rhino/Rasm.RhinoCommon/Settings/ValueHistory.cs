@@ -66,8 +66,10 @@ public closed record HistoryScope {
             DocumentScope { Doc: var doc } => Of(doc),
         };
 
-    internal static IO<Atom<HashMap<Guid, ValueHistory>>> Of(RhinoDoc doc)
-        => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>()))).OnMainThread;
+    internal static IO<Atom<HashMap<Guid, ValueHistory>>> Of(RhinoDoc doc) => Saved(doc).OnMainThread;
+
+    internal static IO<Atom<HashMap<Guid, ValueHistory>>> Saved(RhinoDoc doc)
+        => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>())));
 }
 
 public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now) {
@@ -75,8 +77,8 @@ public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now) {
         0x4849_5354u, DictionaryCodec.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 3), HashMap<Guid, ValueHistory>(),
         static (doc, options) => options.WriteAsTemplate
             ? IO.pure(HashMap<Guid, ValueHistory>())
-            : HistoryScope.Of(doc).Bind(static registry => registry.ValueIO),
-        static (doc, histories) => HistoryScope.Of(doc).Bind(registry => registry.SwapIO(held => histories + held)).Map(unit));
+            : HistoryScope.Saved(doc).Bind(static registry => registry.ValueIO),
+        static (doc, histories) => HistoryScope.Saved(doc).Bind(registry => registry.SwapIO(held => histories + held)).Map(unit));
 
     public HistoryBinding Bind(RhinoDoc doc, Guid id, string caption, BindingGroup group, Option<Redraw> redraw = default)
         => new(id, caption, group, new HistoryScope.DocumentScope(doc, redraw), Limits, Now);
