@@ -112,8 +112,8 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
             }
         }
         switch tier {
-        case .panel: return layer(style.panel, onGlass: nil)
-        case .clearPanel: return layer(style.clearPanel, onGlass: nil)
+        case .panel: return layer(style.panel, onGlass: AnyShapeStyle(colors[style.panel.opaqueFill]))
+        case .clearPanel: return layer(style.clearPanel, onGlass: AnyShapeStyle(colors[style.clearPanel.opaqueFill]))
         case .control(let isInteractive): return layer(style.control, onGlass: AnyShapeStyle(.fill.tertiary), isInteractive: isInteractive ?? style.isInteractive)
         case .field(let isFocused):
             var drawing = layer(style.field, onGlass: AnyShapeStyle(.fill.quaternary), isInteractive: style.isInteractive)

@@ -93,9 +93,10 @@ private struct SurfacePanelRootView<Content: View>: View {
         let customGlass = allowsGlass ? layer.glass : nil
         let resolvedRadii = box.effectiveCornerRadii ?? chrome.resolvedCornerRadii(in: theme, direction: direction)
         let containerShape = UnevenRoundedRectangle(cornerRadii: resolvedRadii, style: .continuous)
+        let isGlass = allowsGlass && (native != nil || drawsSurface || notch != nil && box.notchKeepsContentVisible)
         let surfaceOutline = chrome.outline(in: direction)
         let heldHeight: CGFloat? = box.profile.sizing == .tallest ? .infinity : nil
-        let rooted = WindowRoot(overlays: overlays) { panelContent(in: direction) }.frame(maxHeight: heldHeight, alignment: .top).background {
+        let rooted = WindowRoot(overlays: overlays) { panelContent(in: direction).environment(\.isOnGlass, isGlass) }.frame(maxHeight: heldHeight, alignment: .top).background {
             switch (drawsSurface, customGlass, notch) {
             case (true, let treatment?, _):
                 let glass = treatment.interactive(chrome.isInteractive == true)
