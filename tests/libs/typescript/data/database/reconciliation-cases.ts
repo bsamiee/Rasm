@@ -26,6 +26,12 @@ const sides = Schema.Literals(['left', 'middle', 'right']);
 const ringed = Table.make('rings', { id: Schema.String, one: Schema.String, two: sides, three: sides });
 const turned = Table.make('rings', { id: Schema.String, one: sides, two: Schema.String, three: sides }, { renamed: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] });
 const uniform = Table.make('rings', { id: Schema.String, one: sides, two: sides, three: sides }, { renamed: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] });
+const left = 'leftxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+const right = 'rightxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+const spent = 'spentxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+const spare = 'sparexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+const longNamed = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [spent]: Schema.String, [spare]: Schema.String }, { indexes: [{ columns: [left] }, { columns: [right] }] });
+const longTraded = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [spent]: Schema.String }, { renamed: { [left]: right, [right]: left, [spent]: spare }, retired: [spent], indexes: [{ columns: [left] }, { columns: [right] }] });
 const unions = Table.make('unions', { id: Schema.String, real: Schema.Union([Schema.Literal(1), Schema.Finite]), whole: Schema.Union([Schema.Literal(1), Schema.Int]), text: Schema.Union([Schema.FiniteFromString, Schema.String]) });
 const kinds = {
     text: Schema.String,
@@ -156,6 +162,13 @@ const transitions = [
         steps: [{ declared: [ringed], written: { rings: [{ id: 'r', one: 'middle', two: 'left', three: 'right' }] } }, { declared: [turned] }, { declared: [turned] }, { declared: [uniform] }],
         tables: ['rings'],
         stored: { rings: [{ id: 'r', one: 'right', two: 'middle', three: 'left' }] },
+        undeclared: nothingUndeclared,
+    },
+    {
+        label: 'trades two names of 63 bytes and gives a third to another column in one release',
+        steps: [{ declared: [longNamed], written: { lengths: [{ id: 'r', [left]: 'a', [right]: 'b', [spent]: 'c', [spare]: 'd' }] } }, { declared: [longTraded] }],
+        tables: ['lengths'],
+        stored: { lengths: [{ id: 'r', [left]: 'b', [right]: 'a', [spent]: 'd' }] },
         undeclared: nothingUndeclared,
     },
     {
