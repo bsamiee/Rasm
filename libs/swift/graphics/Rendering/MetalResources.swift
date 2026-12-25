@@ -28,7 +28,10 @@ extension MTLDevice {
         return try allocated(makeBuffer(length: length, options: options), .buffer(bytes: length), label: label)
     }
 
-    package func buffer(copying value: borrowing some BitwiseCopyable, label: String? = nil) throws(RenderingError) -> any MTLBuffer { try buffer(copying: Span(ofOne: value), label: label) }
+    package func buffer<Value: BitwiseCopyable>(copying value: Value, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
+        let held: [1 of Value] = [value]
+        return try buffer(copying: held.span, label: label)
+    }
 
     package func buffer<Element: BitwiseCopyable>(copying values: Span<Element>, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
         switch values.isEmpty {
