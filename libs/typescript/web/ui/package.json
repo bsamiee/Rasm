@@ -33,6 +33,7 @@
         "./collection/focus-strip": "./collection/focus-strip.ts",
         "./collection/listbox": "./collection/listbox.ts",
         "./collection/reorderable": "./collection/reorderable.ts",
+        "./collections/calendar": "./collections/calendar.ts",
         "./collections/carousel": "./collections/carousel.ts",
         "./collections/hero": "./collections/hero.ts",
         "./collections/pagination": "./collections/pagination.ts",

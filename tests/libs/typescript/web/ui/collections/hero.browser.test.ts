@@ -36,7 +36,7 @@ it.effect(
 
         yield* Effect.promise(() => expect.element(next).toBeVisible());
 
-        expect(page.getByRole('button', { name: 'previous item' }).query()).toBeNull();
+        expect(page.getByRole('button', { name: 'previous item', exact: false }).query()).toBeNull();
 
         yield* waitForLayout;
 
