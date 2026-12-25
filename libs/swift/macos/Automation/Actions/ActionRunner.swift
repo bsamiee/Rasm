@@ -227,7 +227,7 @@ extension ApplicationSession {
                 outcome.map { delivery in delivery.with { updated in updated.popUps = opened.map { number in ActionStep.StepOutcome.PopUp(window: number, closed: !open.contains(number)) } } }
             }
             let state = await update(reconciling: false)
-            let stalled = (state[case: \.running]?.status ?? .responding) != .responding
+            let stalled = (state.running?.status ?? .responding) != .responding
             let missed = outcomes.contains { outcome in (outcome[case: \.success]?.proof ?? .unanswered) == .unanswered }
             let diagnosis: PerformedAction.Diagnosis? =
                 switch (stalled || missed, started) {
