@@ -3,13 +3,8 @@ import { testRule } from '#/test-rule';
 // --- [TESTS] ---------------------------------------------------------------------------
 
 testRule('no-unmatched-scroll-state', {
-    accept: {
-        'scroll-state() with matching container-type': '.sticky { container-type: scroll-state; } @container scroll-state(stuck: top) { .bar { opacity: 0.9; } }',
-        'named scroll-state container query': '@container header scroll-state(stuck: top) { .bar { opacity: 0.9; } }',
-    },
-    reject: {
-        'unnamed scroll-state() without container-type: scroll-state': { code: '«@container scroll-state(stuck: top) { .bar { opacity: 0.9; } }»', messages: /scroll-state\(\)/v },
-    },
+    accept: { 'scroll-state() with matching container-type': '.sticky { container-type: scroll-state; } @container scroll-state(stuck: top) { .bar { opacity: 0.9; } }', 'named scroll-state container query': '@container header scroll-state(stuck: top) { .bar { opacity: 0.9; } }' },
+    reject: { 'unnamed scroll-state() without container-type: scroll-state': { code: '«@container scroll-state(stuck: top) { .bar { opacity: 0.9; } }»', messages: /scroll-state\(\)/v } },
 });
 
 testRule('prefer-state-pseudo-class', {

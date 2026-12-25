@@ -88,7 +88,7 @@ const stylelintConfig: Config = {
     ignoreFiles: IGNORED.map((glob) => join(WORKSPACE_ROOT, glob)),
 
     extends: ['stylelint-config-standard', '@double-great/stylelint-a11y/strict', taraz],
-    plugins: [...rulePlugins, '@csstools/stylelint-no-invalid-at-import-rules-when-bundling', '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-high-performance-animation', 'stylelint-order'],
+    plugins: [...rulePlugins, '@csstools/stylelint-no-invalid-at-import-rules-when-bundling', '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-order'],
 
     rules: {
         // --- [PLUGIN_RULES]
@@ -99,14 +99,12 @@ const stylelintConfig: Config = {
         'defensive-css/require-dynamic-viewport-height': [true, { properties: { 'min-block-size': true }, severity: 'error' }],
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,
-        'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['display'] }],
 
         // --- [CORE_RULES]
 
         'alpha-value-notation': 'number',
         'at-rule-property-required-list': { 'font-face': ['font-family', 'src'] },
         'custom-property-pattern': /^[a-z][0-9a-z]*(?:-(?:-\d+|[0-9a-z]+))*$/v,
-        'declaration-property-value-disallowed-list': { '/^transition(?:-property)?$/i': [/(?<![\w\-])all(?![\w\-])/iv] },
         'display-notation': 'short',
         'font-weight-notation': ['numeric', { ignore: ['relative'] }],
         'function-disallowed-list': [VENDOR_PREFIX, new RegExp(`^(?:${colorFunctions}|device-cmyk)$`, 'iu')],

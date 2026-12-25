@@ -21,9 +21,7 @@ const conditions = [
         options: {},
         check: ({ sheet, registry, found }) => {
             const queries = HashSet.has(registry.containerTypes, 'scroll-state') ? [] : sheet.calls('scroll-state').map(({ value }) => value);
-            return [...new Set(queries)]
-                .filter(({ node, parts: [first] }) => Nodes.isAt('container')(node) && (Option.isNone(Value.ident(first)) || Value.isIdent('and', 'not', 'or')(first)))
-                .map(({ node }) => found('rejected', node));
+            return [...new Set(queries)].filter(({ node, parts: [first] }) => Nodes.isAt('container')(node) && (Option.isNone(Value.ident(first)) || Value.isIdent('and', 'not', 'or')(first))).map(({ node }) => found('rejected', node));
         },
     }),
 

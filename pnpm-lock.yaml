@@ -930,9 +930,6 @@ catalogs:
     stylelint-declaration-block-no-ignored-properties:
       specifier: 3.1.0
       version: 3.1.0
-    stylelint-high-performance-animation:
-      specifier: 2.1.0
-      version: 2.1.0
     stylelint-order:
       specifier: 9.0.0
       version: 9.0.0
@@ -1314,9 +1311,6 @@ importers:
       stylelint-declaration-block-no-ignored-properties:
         specifier: 'catalog:'
         version: 3.1.0(stylelint@18.3.0)
-      stylelint-high-performance-animation:
-        specifier: 'catalog:'
-        version: 2.1.0(stylelint@18.3.0)
       stylelint-order:
         specifier: 'catalog:'
         version: 9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.3.0)
@@ -15832,11 +15826,6 @@ packages:
     peerDependencies:
       stylelint: ^17.0.0 || ^18.0.0
 
-  stylelint-high-performance-animation@2.1.0:
-    resolution: {integrity: sha512-VmWdi9ImcvwO45ub+rvrayYTnTdz582QTmFs+B0vG/JUtFwCnXQzhE/tQmdlnl9bL6r/ZNctSN/nytpHbncehA==}
-    peerDependencies:
-      stylelint: ^17.0.0 || ^18.0.0
-
   stylelint-order@9.0.0:
     resolution: {integrity: sha512-zcDFbwWU6yDpjkhsiZiv3T27nLYqleYZJS/pSe0pdwp3lHLeR8eXFjRUHyr0D/iEVkZ4yFSGoAS3nesPeggzTg==}
     engines: {node: '>=20.19.0'}
@@ -24977,11 +24966,6 @@ snapshots:
 
   stylelint-declaration-block-no-ignored-properties@3.1.0(stylelint@18.3.0):
     dependencies:
-      stylelint: 18.3.0
-
-  stylelint-high-performance-animation@2.1.0(stylelint@18.3.0):
-    dependencies:
-      postcss-value-parser: 4.2.0
       stylelint: 18.3.0
 
   stylelint-order@9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.3.0):

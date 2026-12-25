@@ -79,13 +79,8 @@ testRule('no-overflowing-grid-tracks', {
 });
 
 testRule('no-unbounded-field-sizing', {
-    accept: {
-        'field-sizing on select bounded by its options': 'select { field-sizing: content; }',
-        'field-sizing: content bounded by max-inline-size': 'textarea { field-sizing: content; max-inline-size: 40ch; }',
-    },
-    reject: {
-        'unbounded field-sizing: content': { code: 'input { «field-sizing: content;» }', messages: /maximum size/v },
-    },
+    accept: { 'field-sizing on select bounded by its options': 'select { field-sizing: content; }', 'field-sizing: content bounded by max-inline-size': 'textarea { field-sizing: content; max-inline-size: 40ch; }' },
+    reject: { 'unbounded field-sizing: content': { code: 'input { «field-sizing: content;» }', messages: /maximum size/v } },
 });
 
 testRule('require-ellipsis-overflow', {

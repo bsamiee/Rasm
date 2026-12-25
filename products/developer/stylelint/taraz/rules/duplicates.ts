@@ -85,7 +85,13 @@ const functionKey = (node: AtRule, signature: Option.Option.Value<ReturnType<typ
         const body = yield* functionBody(node);
         const names = signature.parameters.map((parameter) => parameter.getName());
         const slots = (from: readonly string[]): ReadonlyMap<string, number> => new Map(Array.dedupe(from).map((name, slot) => [name, slot]));
-        const scope = slots([...names, ...body.map(({ decl }) => decl).filter(Nodes.isCustom).map(Nodes.property)]);
+        const scope = slots([
+            ...names,
+            ...body
+                .map(({ decl }) => decl)
+                .filter(Nodes.isCustom)
+                .map(Nodes.property),
+        ]);
         const parameters = yield* Option.all(
             signature.parameters.map((parameter) => {
                 const initial = parameter.getDefaultValue();
@@ -147,9 +153,7 @@ const isNumeric = ({ parts }: Value): boolean => Value.collect(parts, (item) => 
 const lineThrough = ([from, to, ...rest]: readonly Point[]) =>
     Option.all([Option.fromUndefinedOr(from), Option.fromUndefinedOr(to)]).pipe(
         Option.map(([start, next]) => ({ start, run: BigDecimal.subtract(next.index, start.index), rise: BigDecimal.subtract(next.value, start.value), points: [start, next, ...rest] })),
-        Option.filter(({ start, run, rise, points }) =>
-            points.every(({ unit, value, index }) => unit === start.unit && BigDecimal.equals(value.pipe(BigDecimal.subtract(start.value), BigDecimal.multiply(run)), index.pipe(BigDecimal.subtract(start.index), BigDecimal.multiply(rise)))),
-        ),
+        Option.filter(({ start, run, rise, points }) => points.every(({ unit, value, index }) => unit === start.unit && BigDecimal.equals(value.pipe(BigDecimal.subtract(start.value), BigDecimal.multiply(run)), index.pipe(BigDecimal.subtract(start.index), BigDecimal.multiply(rise))))),
     );
 
 const formula = ({ start, run, rise }: Option.Option.Value<ReturnType<typeof lineThrough>>, operand: string): Option.Option<string> =>
@@ -284,18 +288,16 @@ const duplicates = [
                         const isRun = !Nodes.isCustom(decl) && uses.every((use, index) => use.rule.nodes.length === 1 && (index === 0 || use.rule.prev() === uses[index - 1]?.rule));
                         const fix = (isRun ? line : Option.none()).pipe(
                             Option.flatMap((held) => formula(held, position?.operand ?? '')),
-                            Option.map(
-                                (value): FixObject => ({
-                                    node: rule.parent ?? rule,
-                                    apply: () => {
-                                        rule.assign({ selectors: uses.map((use) => use.rule.selector) });
-                                        decl.assign({ value });
-                                        uses.slice(1).forEach((use) => {
-                                            use.rule.remove();
-                                        });
-                                    },
-                                }),
-                            ),
+                            Option.map((value): FixObject => ({
+                                node: rule.parent ?? rule,
+                                apply: () => {
+                                    rule.assign({ selectors: uses.map((use) => use.rule.selector) });
+                                    decl.assign({ value });
+                                    uses.slice(1).forEach((use) => {
+                                        use.rule.remove();
+                                    });
+                                },
+                            })),
                             Option.getOrUndefined,
                         );
                         const hooks = Nodes.isCustom(decl) ? [] : [found('indexedHooks', rule, count, property, family)];

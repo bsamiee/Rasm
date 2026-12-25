@@ -16,9 +16,7 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
     static readonly #held = new WeakMap<Root, Stylesheet>();
     static readonly #calls = Function.memoize(({ nodes }: Stylesheet) =>
         Map.groupBy(
-            nodes
-                .flatMap((node) => ((node.type === 'decl' && node.value.includes('(')) || (node.type === 'atrule' && node.params.includes('(')) ? [Value.of(node)] : []))
-                .flatMap((value) => value.calls.map((call) => ({ value, call }))),
+            nodes.flatMap((node) => ((node.type === 'decl' && node.value.includes('(')) || (node.type === 'atrule' && node.params.includes('(')) ? [Value.of(node)] : [])).flatMap((value) => value.calls.map((call) => ({ value, call }))),
             ({ call }) => Value.callee(call),
         ),
     );
@@ -81,6 +79,14 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
 
     get keyframes(): readonly AtRule[] {
         return [...this.#atRules.values()].flat().filter(Nodes.isKeyframes);
+    }
+
+    frames(decl: Declaration): readonly Declaration[] {
+        const { idents } = Value.of(decl);
+        return (/^animation(?:-name)?$/v.test(Nodes.property(decl)) ? this.keyframes : [])
+            .filter(({ params }) => idents.has(params.trim().toLowerCase()))
+            .flatMap(Nodes.descendants)
+            .filter((node) => node.type === 'decl');
     }
 
     calls(...names: readonly string[]): readonly { readonly value: Value; readonly call: FunctionNode }[] {
@@ -181,11 +187,7 @@ class Stylesheet extends Data.Class<{ readonly root: Root; readonly nodes: reado
                   Option.flatMap(Array.head),
                   Option.map((parameter) => ({ names: [parameter.getName()], syntax: { text: parameter.getParameterType(), value: undefined }, initialValue: parameter.colon === null ? undefined : { value: prelude, nodes: parseListOfComponentValues(parameter.defaultValue) } })),
               )
-            : Option.some({
-                  names: Array.getSomes(prelude.nodes.map(Value.dashed)).map(({ name }) => name),
-                  syntax: isTokenNode(string) && isTokenString(string.value) ? { text: string.value[4].value.trim(), value: syntax } : undefined,
-                  initialValue: initialValue && { value: initialValue, nodes: initialValue.nodes },
-              });
+            : Option.some({ names: Array.getSomes(prelude.nodes.map(Value.dashed)).map(({ name }) => name), syntax: isTokenNode(string) && isTokenString(string.value) ? { text: string.value[4].value.trim(), value: syntax } : undefined, initialValue: initialValue && { value: initialValue, nodes: initialValue.nodes } });
     }
 }
 

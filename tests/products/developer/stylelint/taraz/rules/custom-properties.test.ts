@@ -1,10 +1,10 @@
-import plugin from 'stylelint-taraz';
-import stylelint from 'stylelint';
-import { describe, expect, it } from 'vitest';
-import { join } from 'node:path';
 import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
-import { testRule } from '#/test-rule';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import stylelint from 'stylelint';
+import plugin from 'stylelint-taraz';
+import { describe, expect, it } from 'vitest';
+import { testRule } from '#/test-rule';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -82,16 +82,10 @@ testRule('no-shadow-root-at-property', {
         'document @property alongside ::part selector': '@property --tone { syntax: "<color>"; inherits: false; initial-value: black; } x-card::part(title) { color: var(--tone); }',
         'shared document and shadow stylesheet with @property': ':root, :host { color: red; } @property --tone { syntax: "<color>"; inherits: false; initial-value: black; }',
     },
-    reject: {
-        '@property inside :host shadow stylesheet': { code: ':host { display: block; } «@property --tone { syntax: "<color>"; inherits: false; initial-value: black; }»', messages: /@property "--tone"/v },
-    },
+    reject: { '@property inside :host shadow stylesheet': { code: ':host { display: block; } «@property --tone { syntax: "<color>"; inherits: false; initial-value: black; }»', messages: /@property "--tone"/v } },
 });
 
-testRule('no-shadow-root-at-property', {
-    setting: [true, { allowSharedSheets: String.raw`/shared\.css$/` }],
-    file: '/repo/shared.css',
-    accept: { 'a registration in a sheet allowSharedSheets matches': ':host { display: block; } @property --tone { syntax: "<color>"; inherits: false; initial-value: black; }' },
-});
+testRule('no-shadow-root-at-property', { setting: [true, { allowSharedSheets: String.raw`/shared\.css$/` }], file: '/repo/shared.css', accept: { 'a registration in a sheet allowSharedSheets matches': ':host { display: block; } @property --tone { syntax: "<color>"; inherits: false; initial-value: black; }' } });
 
 testRule('no-shadow-root-at-property', {
     setting: [true, { allowSharedSheets: [String.raw`/shared\.css$/`] }],

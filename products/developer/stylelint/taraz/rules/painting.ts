@@ -1,7 +1,7 @@
-import type { DSNode, Lexer } from 'css-tree';
 import { type ColorData, colorDataFitsDisplayP3_Gamut, colorDataFitsRGB_Gamut, serializeRGB } from '@csstools/css-color-parser';
 import { type ComponentValue, isFunctionNode, isSimpleBlockNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenNumber, isTokenPercentage } from '@csstools/css-tokenizer';
+import type { DSNode, Lexer } from 'css-tree';
 import { Array, Option } from 'effect';
 import type { Declaration } from 'postcss';
 import { Nodes } from '#/ast/nodes';
@@ -35,12 +35,7 @@ const fitsRgb = (color: ColorData): boolean => colorDataFitsRGB_Gamut(color) || 
 
 const colors = (nodes: readonly ComponentValue[]) =>
     nodes.flatMap((node): readonly { readonly node: ComponentValue; readonly fits: readonly boolean[] }[] =>
-        Value.color(node).pipe(
-            Option.match({
-                onSome: (color) => [{ node, fits: [fitsRgb(color), colorDataFitsDisplayP3_Gamut(color)] }],
-                onNone: () => ((isFunctionNode(node) && !Value.isCall('url')(node)) || isSimpleBlockNode(node) ? colors(node.value) : []),
-            }),
-        ),
+        Value.color(node).pipe(Option.match({ onSome: (color) => [{ node, fits: [fitsRgb(color), colorDataFitsDisplayP3_Gamut(color)] }], onNone: () => ((isFunctionNode(node) && !Value.isCall('url')(node)) || isSimpleBlockNode(node) ? colors(node.value) : []) })),
     );
 
 const gamut = (decl: Declaration): number =>
@@ -68,25 +63,17 @@ const painting = [
     defineRule('no-nested-backdrop-filter', {
         messages: { rejected: (property: string) => `This backdrop-filter reads the group its ancestor's "${property}" isolates, not the page. Move one of the two to ::before or ::after` },
         options: {},
-        check: ({ sheet, found }) => {
-            const animated = (decl: Declaration): readonly Declaration[] =>
-                ['animation', 'animation-name'].includes(Nodes.property(decl))
-                    ? sheet.keyframes
-                          .filter(({ params }) => Value.of(decl).idents.has(params.trim().toLowerCase()))
-                          .flatMap(Nodes.descendants)
-                          .filter((node) => node.type === 'decl')
-                    : [];
-            return sheet
+        check: ({ sheet, found }) =>
+            sheet
                 .declared('backdrop-filter')
                 .filter(isActive)
                 .flatMap((decl) => {
                     const isolating = Array.fromOption(Nodes.owner(decl))
                         .flatMap((owner) => sheet.related(owner).enclosing.filter((outer) => Selector.of(owner).descendsFrom(Selector.of(outer)) && !Selector.of(outer).has('::before', '::after', ':before', ':after')))
                         .flatMap(Nodes.declarations)
-                        .find((outer) => [outer, ...animated(outer)].some(isBackdropRoot));
+                        .find((outer) => [outer, ...sheet.frames(outer)].some(isBackdropRoot));
                     return isolating === undefined ? [] : [found('rejected', decl, isolating.prop)];
-                });
-        },
+                }),
     }),
 
     defineRule('no-out-of-gamut-colors', {

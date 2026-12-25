@@ -1,9 +1,9 @@
-import type { Lexer } from 'css-tree';
 import { type ColorData, SyntaxFlag } from '@csstools/css-color-parser';
 import { type ComponentValue, type FunctionNode, isFunctionNode, isSimpleBlockNode, isTokenNode, parseListOfComponentValues, stringify } from '@csstools/css-parser-algorithms';
 import { isTokenDimension, isTokenIdent } from '@csstools/css-tokenizer';
 import { parseDashedFunctionArguments } from '@csstools/custom-function-parser';
 import { isMediaFeatureBoolean, type MediaFeature } from '@csstools/media-query-list-parser';
+import type { Lexer } from 'css-tree';
 import { Array, Effect, Function, Graph, HashSet, Match, Number, Option, Record, Schema, Struct } from 'effect';
 import type { AtRule } from 'postcss';
 import { Nodes } from '#/ast/nodes';
@@ -19,13 +19,7 @@ import { Patterns } from '#/patterns';
 const COLOR = 'color';
 const EASING = 'easing-function';
 const NATIVE = { hex: ['color-no-hex', true], named: ['color-named', 'never'] } as const;
-const SYNTAXES = {
-    combinator: [SyntaxFlag.ColorMix, SyntaxFlag.ColorMixVariadic, SyntaxFlag.ContrastColor],
-    relative: [SyntaxFlag.RelativeColorSyntax, SyntaxFlag.RelativeAlphaSyntax],
-    hex: [SyntaxFlag.Hex],
-    named: [SyntaxFlag.NamedColor],
-    keyword: [SyntaxFlag.ColorKeyword],
-} as const;
+const SYNTAXES = { combinator: [SyntaxFlag.ColorMix, SyntaxFlag.ColorMixVariadic, SyntaxFlag.ContrastColor], relative: [SyntaxFlag.RelativeColorSyntax, SyntaxFlag.RelativeAlphaSyntax], hex: [SyntaxFlag.Hex], named: [SyntaxFlag.NamedColor], keyword: [SyntaxFlag.ColorKeyword] } as const;
 
 // --- [TYPES] -------------------------------------------------------------------------
 
@@ -365,11 +359,7 @@ const customProperties = [
                     const site = nodes.length === 0 ? value.at({ start: value.text.length, end: value.text.length }) : value.on([...nodes]);
                     return name === undefined
                         ? []
-                        : [
-                              ...(reserved && syntax?.value !== undefined ? [found('invalidSyntax', syntax.value.at(), name, type)] : []),
-                              ...(isMismatched ? [found('mismatchedInitialValue', site, name, type)] : []),
-                              ...dependent.map((part) => found('dependentInitialValue', value.on(part), part.toString(), name)),
-                          ];
+                        : [...(reserved && syntax?.value !== undefined ? [found('invalidSyntax', syntax.value.at(), name, type)] : []), ...(isMismatched ? [found('mismatchedInitialValue', site, name, type)] : []), ...dependent.map((part) => found('dependentInitialValue', value.on(part), part.toString(), name))];
                 });
             const blocks = new Set(sheet.declared('transition', 'transition-property').flatMap(({ parent }) => Array.fromNullishOr(parent)));
             const untyped = [...blocks]

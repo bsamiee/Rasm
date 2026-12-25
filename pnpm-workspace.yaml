@@ -259,7 +259,6 @@ catalog:
     stylelint-config-recess-order: 7.10.2
     stylelint-config-standard: 41.1.0
     stylelint-declaration-block-no-ignored-properties: 3.1.0
-    stylelint-high-performance-animation: 2.1.0 # Forbids animating layout-triggering properties inside @keyframes and transitions
     stylelint-order: 9.0.0
     stylelint-plugin-defensive-css: 3.0.0-rc.3
     tsrs: 7.1.0 # Type-aware oxlint backend, pinned to the newest release `@effect/tsgo` patches
