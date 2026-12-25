@@ -250,6 +250,17 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         }),
     );
 
+    it.effect(
+        'names each call a run makes and no candidate states',
+        Effect.fnUntraced(function* () {
+            const { leaves, records, unmatched } = yield* analyzeBesideRun('bash', 'rec first; rec second');
+            const made = records.map(({ cwd, program, args, input }) => [cwd, program, ...args, input]);
+            assert.lengthOf(made, 2);
+            assert.deepStrictEqual(unmatched([]), made);
+            assert.deepStrictEqual(unmatched(leaves.slice(1)), made.slice(0, 1));
+        }),
+    );
+
     it.effect.prop(
         'foresees every call of any program',
         { shell: Schema.Literals(['bash', 'zsh']), source: scripts },
