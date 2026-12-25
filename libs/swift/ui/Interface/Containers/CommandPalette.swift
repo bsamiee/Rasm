@@ -81,7 +81,8 @@ private struct WindowCommandPalette: ViewModifier {
         ) { [overlays] in
             center.onFailure =
                 configuration.onFailure ?? { [weak overlays] error in
-                    overlays?.presentHUD(LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle")
+                    overlays?.presentHUD(
+                        LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle", tone: .destructive)
                 }
             center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage)
             center.rebuild()
