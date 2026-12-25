@@ -138,7 +138,15 @@ public struct CommandButton: View {
     public init(_ id: CommandID) { self.id = id }
 
     public var body: some View {
-        center.flatMap { center in center.inventory[id].map { command in CommandControl(command: command, center: center).disabled(scopeDepth == nil && (center.routes[id]?.scopeDepth ?? 0) > 0) } }
+        switch (center, center?.inventory[id]) {
+        case (let center?, let command?):
+            let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
+            CommandControl(command: command, center: center).disabled(scopeDepth == nil && (center.routes[id]?.scopeDepth ?? 0) > 0).help(
+                shortcut.map { Text("\(Text(command.title)) (\(Text(verbatim: $0)))", bundle: .module) } ?? Text(command.title))
+        case (let center?, nil) where center.inventory.commands.isEmpty: EmptyView()
+        case (_, _):
+            Button(id.rawValue) {}.disabled(true).onAppear { commandLogger.warning("\(center == nil ? "No WindowRoot stands above the button of" : "No view offers") the command \(id.rawValue)") }
+        }
     }
 }
 
