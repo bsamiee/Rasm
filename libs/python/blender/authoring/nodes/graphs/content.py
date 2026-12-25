@@ -80,8 +80,9 @@ class Edited(NodeSettings, frozen=True, kw_only=True):
     """Curve or ramp in a native editor, whose later edits by hand stay until its declaration changes."""
 
     editor: ClassVar[type[Struct]]
-    closures: ClassVar[Mapping["rna_enums.SocketClosureTypeItems", int]]
-    """Point collections each kind of closure socket uses, fewest first."""
+    if TYPE_CHECKING:
+        closures: ClassVar[Mapping[rna_enums.SocketClosureTypeItems, int]]
+        """Point collections each kind of closure socket uses, fewest first."""
 
     @property
     def closure_type(self) -> "rna_enums.SocketClosureTypeItems":
