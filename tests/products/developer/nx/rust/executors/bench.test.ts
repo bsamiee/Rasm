@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { platform } from 'node:process';
 import { Comparison } from '@rasm/benchmark/comparison';
 import rust from '@rasm/nx-rust';
-import { bench } from '@rasm/nx-rust/executors/bench/executor';
+import { benchExecutor } from '@rasm/nx-rust/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -37,12 +37,12 @@ const it = test.extend('measured', async ({ workspace, cargo }) => {
     cargo('generate-lockfile');
     const task = { graph, project: 'kernels', target: 'bench' };
     const git = workspace.nested(task).committed();
-    const { outputPath } = await workspace.targetOptions(bench.options, task);
+    const { outputPath } = await workspace.targetOptions(benchExecutor.options, task);
     const reports = join(workspace.root, outputPath ?? '');
     return {
         sha: git('rev-parse', 'HEAD').toString().trim(),
         report: (name: string) => decodeReport(readFileSync(join(reports, `kernels-${name}.bench.json`), 'utf-8')),
-        run: (configuration?: string, overrides: object = {}) => workspace.execute(bench, { ...task, ...(configuration !== undefined && { configuration }) }, { base: 'main', ...overrides }),
+        run: (configuration?: string, overrides: object = {}) => workspace.execute(benchExecutor, { ...task, ...(configuration !== undefined && { configuration }) }, { base: 'main', ...overrides }),
     };
 });
 

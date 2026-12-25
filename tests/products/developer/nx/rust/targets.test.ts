@@ -3,10 +3,10 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
 import rust from '@rasm/nx-rust';
-import { runCargo } from '@rasm/nx-rust/executors/cargo/executor';
-import { installPrograms } from '@rasm/nx-rust/executors/install/executor';
-import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
-import { upgrade } from '@rasm/nx/executors/upgrade/executor';
+import { cargoExecutor } from '@rasm/nx-rust/executors/cargo/executor';
+import { installExecutor } from '@rasm/nx-rust/executors/install/executor';
+import { releasePublishExecutor } from '@rasm/nx/executors/release-publish/executor';
+import { upgradeExecutor } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -61,7 +61,7 @@ describe('build', () => {
         const before = workspace.files('.cache');
         const task = { graph, project: 'app', target: 'build', configuration };
 
-        const { success } = await workspace.execute(runCargo, task);
+        const { success } = await workspace.execute(cargoExecutor, task);
 
         const target = relative(workspace.root, decodeMetadata(cargo('metadata', '--no-deps', '--format-version', '1').stdout).target_directory);
         const [binary = '', ...others] = workspace.cached(task);
@@ -95,7 +95,7 @@ describe('build', () => {
 
         const { units } = decodeUnits(cargo('build', '--package', 'app', '--unit-graph', '-Zunstable-options').stdout);
 
-        const folders = Workspace.outputs({ graph, project: 'app', target: 'build' }).map((at) => dirname(dirname(at)));
+        const folders = Workspace.outputs({ graph, project: 'app', target: 'build' }).map((output) => dirname(dirname(output)));
 
         expect(new Set(folders)).toStrictEqual(new Set(units.map(({ platform }) => join('target', platform ?? ''))));
     });
@@ -109,7 +109,7 @@ describe('check', () => {
         const graph = await crates(PACKAGES).write(files).graph(rust);
         cargo('generate-lockfile');
 
-        await expect(workspace.execute(runCargo, { graph, project, target: 'check--clippy' })).resolves.toMatchObject({ success: true });
+        await expect(workspace.execute(cargoExecutor, { graph, project, target: 'check--clippy' })).resolves.toMatchObject({ success: true });
     });
 
     test.for([
@@ -124,7 +124,7 @@ describe('check', () => {
 
         const checked = await Promise.all(
             ['check--clippy', 'check--rustdoc'].map(async (target) => {
-                const batch = await workspace.batch(runCargo, { graph, projects: ['kit'], target });
+                const batch = await workspace.batch(cargoExecutor, { graph, projects: ['kit'], target });
                 return batch[`kit:${target}`];
             }),
         );
@@ -139,7 +139,7 @@ describe('check', () => {
             .write({ 'Cargo.toml': LINTED })
             .graph(rust);
 
-        const { commands } = await workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'fix' });
+        const { commands } = await workspace.targetOptions(cargoExecutor.options, { graph, project: 'kit', target: 'fix' });
         const checks = Record.keys(graph.nodes['kit']?.data.targets ?? {}).filter((target) => target.startsWith('check--'));
 
         expect([checks.toSorted(), commands.map(({ args }) => args[0])]).toStrictEqual([
@@ -164,7 +164,7 @@ describe('test', () => {
         cargo('generate-lockfile');
 
         const suites = Record.keys(Record.filter(graph.nodes['kit']?.data.targets ?? {}, ({ executor }, target) => target.startsWith('test') && executor === '@rasm/nx-rust:cargo'));
-        const results = await Promise.all(suites.map((target) => workspace.execute(runCargo, { graph, project: 'kit', target })));
+        const results = await Promise.all(suites.map((target) => workspace.execute(cargoExecutor, { graph, project: 'kit', target })));
 
         expect(results.every(({ success }) => success)).toBe(true);
         expect(Record.map(ran, (_, name) => existsSync(join(workspace.root, 'crates/kit', name)))).toStrictEqual(ran);
@@ -176,7 +176,7 @@ describe('bench', () => {
         const graph = await crates({ kit: { manifest: '\n[[bench]]\nname = "kernel"\nharness = false\n', files: { 'src/lib.rs': ONE, 'benches/kernel.rs': 'fn main() {\n    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/benched"), "").unwrap();\n}\n' } } }).graph(rust);
         cargo('generate-lockfile');
 
-        const { success } = await workspace.execute(runCargo, { graph, project: 'kit', target: 'bench' });
+        const { success } = await workspace.execute(cargoExecutor, { graph, project: 'kit', target: 'bench' });
 
         expect([success, existsSync(join(workspace.root, 'crates/kit/benched'))]).toStrictEqual([true, true]);
     });
@@ -192,9 +192,9 @@ describe('install', () => {
             .write({ 'Cargo.toml': `${WORKSPACE}\n[profile.dev]\ndebug-assertions = false\n\n[profile.release]\ndebug-assertions = true\n` })
             .graph(rust);
         cargo('generate-lockfile');
-        await workspace.execute(runCargo, { graph, project: 'cli', target: 'build', configuration: 'release' });
+        await workspace.execute(cargoExecutor, { graph, project: 'cli', target: 'build', configuration: 'release' });
 
-        const { success } = await workspace.execute(installPrograms, { graph, project: 'cli', target: 'install' });
+        const { success } = await workspace.execute(installExecutor, { graph, project: 'cli', target: 'install' });
 
         expect(success).toBe(true);
         expect(['cli', 'second'].map((binary) => execFileSync(join(workspace.root, '.install/bin', binary), { encoding: 'utf-8' }))).toStrictEqual(['true\n', 'second\n']);
@@ -203,10 +203,10 @@ describe('install', () => {
     test('fails where a file stands in place of the bin folder, after the build succeeds', async ({ workspace, crates, cargo }) => {
         const graph = await crates(PACKAGES).write({ '.install/bin': '' }).graph(rust);
         cargo('generate-lockfile');
-        const built = await workspace.execute(runCargo, { graph, project: 'app', target: 'build', configuration: 'release' });
+        const buildResult = await workspace.execute(cargoExecutor, { graph, project: 'app', target: 'build', configuration: 'release' });
 
-        await expect(workspace.execute(installPrograms, { graph, project: 'app', target: 'install' })).rejects.toThrow(/^AlreadyExists: FileSystem\.makeDirectory \(.*\.install\/bin\)/v);
-        expect(built).toMatchObject({ success: true });
+        await expect(workspace.execute(installExecutor, { graph, project: 'app', target: 'install' })).rejects.toThrow(/^AlreadyExists: FileSystem\.makeDirectory \(.*\.install\/bin\)/v);
+        expect(buildResult).toMatchObject({ success: true });
     });
 });
 
@@ -216,7 +216,7 @@ describe('pack', () => {
         cargo('generate-lockfile');
         const task = { graph, project: 'app', target: 'pack' };
 
-        const { success } = await workspace.execute(runCargo, task);
+        const { success } = await workspace.execute(cargoExecutor, task);
 
         const [archive = ''] = workspace.cached(task);
 
@@ -268,7 +268,7 @@ describe('nx-release-publish', () => {
         vi.stubEnv(credential, 'token');
         const requested = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
 
-        await workspace.execute(releasePublish, { graph, project: 'app', target: 'nx-release-publish' });
+        await workspace.execute(releasePublishExecutor, { graph, project: 'app', target: 'nx-release-publish' });
 
         expect(requested.mock.calls.map(([input, init]) => new Request(input, init).url)).toStrictEqual([index]);
         expect(recorded(workspace.root)).toStrictEqual([command]);
@@ -285,7 +285,7 @@ describe('upgrade', () => {
             .graph(rust);
         workspace.commands(RECORDING, { path: '' });
 
-        const { success } = await workspace.execute(upgrade, { graph, project: 'repo', target: 'upgrade' });
+        const { success } = await workspace.execute(upgradeExecutor, { graph, project: 'repo', target: 'upgrade' });
 
         expect(success).toBe(true);
         expect(recorded(workspace.root).map((line) => line.split(' ')[0])).toStrictEqual(commands);

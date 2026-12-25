@@ -10,9 +10,9 @@ import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { CargoConfig } from '#/cargo-config';
-import type { runCargo } from '#/executors/cargo/executor';
-import type { installPrograms } from '#/executors/install/executor';
-import type { resolveUnits } from '#/executors/resolve/executor';
+import type { cargoExecutor } from '#/executors/cargo/executor';
+import type { installExecutor } from '#/executors/install/executor';
+import type { resolveExecutor } from '#/executors/resolve/executor';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -74,23 +74,23 @@ const isForeignProject = (entry: string) => !/^[\p{XID_Start}_][\p{XID_Continue}
 const plugin = Plugin({
     module: import.meta.url,
     glob: `**/${MANIFEST}`,
-    options: Schema.Struct({ benchOutputPath: Schema.optionalKey(Schema.NonEmptyString) }),
+    options: Schema.Struct({ benchmarkPath: Schema.optionalKey(Schema.NonEmptyString) }),
     technology: 'rust',
     versionActions: true,
     dependencies: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { workspaceRoot, configFiles, options, executor, nxExecutor, isProject } = context;
-        const { bench } = yield* Effect.promise(() => import('#/executors/bench/executor'));
-        const decodeProfile = Schema.decodeUnknownOption(bench.Profile);
+        const { benchExecutor } = yield* Effect.promise(() => import('#/executors/bench/executor'));
+        const decodeProfile = Schema.decodeUnknownOption(benchExecutor.Profile);
         const realRoot = realpathSync(workspaceRoot);
-        const relativize = (at: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(realRoot, at), NxWorkspace.isContained), () => context.relativize(at));
+        const relativize = (path: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(realRoot, path), NxWorkspace.isContained), () => context.relativize(path));
 
         const inferWorkspace = Effect.fnUntraced(function* (file: string, described: string) {
             const { workspace_root, target_directory, metadata, packages } = yield* NxWorkspace.decode(Metadata, file)(described);
             const cwd = relativize(workspace_root);
             const manifest = posix.join(cwd, MANIFEST);
             const targetDir = relativize(target_directory);
-            const crates = packages.map(({ manifest_path, metadata: stated, targets, dependencies, readme, ...pkg }) => {
+            const crates = packages.map(({ manifest_path, metadata: packageMetadata, targets, dependencies, readme, ...pkg }) => {
                 const manifestPath = relativize(manifest_path);
                 const root = NxWorkspace.normalizeRoot(posix.dirname(manifestPath));
                 const grouped = Array.groupBy(targets, ({ kind: [kind] }) => (NAMED_KINDS.has(kind) ? kind : 'lib'));
@@ -101,15 +101,15 @@ const plugin = Plugin({
                     root,
                     targetsOf,
                     artifactTargets: targetsOf('lib', 'bin').filter((target) => Array.difference(target.crate_types, INTERMEDIATES).length > 0),
-                    nx: stated?.nx ?? { implicitDependencies: [], tags: [], platforms: [], targets: {} },
-                    sheared: stated?.['cargo-shear'] !== undefined,
+                    nx: packageMetadata?.nx ?? { implicitDependencies: [], tags: [], platforms: [], targets: {} },
+                    sheared: packageMetadata?.['cargo-shear'] !== undefined,
                     dependencies: new Set(dependencies.map(Struct.get('name'))),
                     pathDependencies: dependencies.flatMap(({ path }) => Array.fromNullishOr(path).map(relativize)),
                     normalizable: dependencies.every(({ kind, req, source }) => kind === 'dev' || req !== '*' || source?.startsWith('git+') === false),
                     versioned: pkg.version !== '0.0.0' || pkg.publish === null,
                     folders: Array.dedupe(targets.map(({ src_path }) => relativize(posix.dirname(NxWorkspace.normalizeRoot(src_path))))),
                     readmes: Array.fromNullishOr(readme)
-                        .map((at) => posix.join(root, at))
+                        .map((readmeFile) => posix.join(root, readmeFile))
                         .filter(NxWorkspace.isContained),
                 };
             });
@@ -132,8 +132,8 @@ const plugin = Plugin({
             const roots = crates.map(Struct.get('root'));
             const manifests = Array.dedupe([manifest, ...crates.map(Struct.get('manifestPath'))]);
             const lockFiles = [lockfile].filter(NxWorkspace.isContained);
-            const resolved = unified && NxWorkspace.isContained(targetDir) && lockFiles.length > 0 && (isProject(cwd) || roots.includes(cwd));
-            const identity = (folder: string, features: 'product' | 'development') => (resolved ? [{ dependentTasksOutputFiles: posix.join(escapeGlob(resolveDir), escapeGlob(folder), features) }] : []);
+            const hasDigests = unified && NxWorkspace.isContained(targetDir) && lockFiles.length > 0 && (isProject(cwd) || roots.includes(cwd));
+            const identity = (folder: string, features: 'product' | 'development') => (hasDigests ? [{ dependentTasksOutputFiles: posix.join(escapeGlob(resolveDir), escapeGlob(folder), features) }] : []);
             const libraries = metadata?.dylint?.libraries ?? [];
             const dylint = libraries.length > 0 && process.platform !== 'win32';
             const [libraryFolders, gitLibraries] = Array.partition(dylint ? libraries : [], (row) => ('path' in row ? Result.succeed(NxWorkspace.normalizeRoot(posix.join(cwd, row.path))) : Result.fail(posix.basename(row.pattern))));
@@ -141,8 +141,8 @@ const plugin = Plugin({
                 libraryFolders,
                 (folder) =>
                     NxWorkspace.decodeFile(CargoManifest, posix.join(folder, MANIFEST), { root: workspaceRoot, parse: Toml.parse }).pipe(
-                        Effect.map((held) => {
-                            const name = held.package?.name ?? posix.basename(folder);
+                        Effect.map((libraryManifest) => {
+                            const name = libraryManifest.package?.name ?? posix.basename(folder);
                             const projects = [context.readProjectName(folder, String.kebabToSnake(name))];
                             const inputs: NonNullable<TargetConfiguration['inputs']> = roots.includes(folder) ? [{ input: 'default', projects }, { input: 'default', projects, dependencies: true }, ...identity(folder, 'product')] : [...NxWorkspace.filesIn(folder)];
                             return { name, inputs };
@@ -152,30 +152,30 @@ const plugin = Plugin({
             );
             const moduleFilesEnvPrefixes = [...gitLibraries, ...localLibraries.map(Struct.get('name'))].map((name) => `${name.replaceAll('-', '_').toUpperCase()}_MODULE_FILES_`);
             const above = (folder: string, names: readonly string[]) => Array.cartesianWith(NxWorkspace.ancestorsOrSelf(folder), names, posix.join);
-            const clippyFiles = (folder: string) => Option.match(config.clippyConfDir, { onNone: () => above(folder, CONFIGS.clippy), onSome: (at) => CONFIGS.clippy.map((name) => posix.join(at, name)).filter(NxWorkspace.isContained) });
+            const clippyFiles = (folder: string) => Option.match(config.clippyConfDir, { onNone: () => above(folder, CONFIGS.clippy), onSome: (configFolder) => CONFIGS.clippy.map((name) => posix.join(configFolder, name)).filter(NxWorkspace.isContained) });
             const candidates = Array.dedupe([...above(cwd, CONFIGS.toolchain), ...[...CONFIGS.dylint, ...CONFIGS.nextest, ...CONFIGS.mutants, ...CONFIGS.insta].map((name) => posix.join(cwd, name)), ...roots.flatMap(clippyFiles)]);
-            const found = new Set(candidates.filter((at) => existsSync(join(workspaceRoot, at))));
-            const first = (files: readonly string[]) =>
+            const existingFiles = new Set(candidates.filter((candidate) => existsSync(join(workspaceRoot, candidate))));
+            const firstExisting = (files: readonly string[]) =>
                 Array.take(
-                    files.filter((at) => found.has(at)),
+                    files.filter((candidate) => existingFiles.has(candidate)),
                     1,
                 );
-            const rooted = (names: readonly string[]) => first(names.map((name) => posix.join(cwd, name)));
-            const filesets = Array.map((at: string) => NxWorkspace.fileset(at));
-            const toolchainFiles = first(above(cwd, CONFIGS.toolchain));
-            const nextest = rooted(CONFIGS.nextest);
-            const [mutants] = yield* Effect.forEach(rooted(CONFIGS.mutants), (at) => NxWorkspace.decodeFile(Mutants, at, { root: workspaceRoot, parse: Toml.parse }).pipe(Effect.map(({ output }) => ({ input: NxWorkspace.fileset(at), output }))));
+            const workspaceConfig = (names: readonly string[]) => firstExisting(names.map((name) => posix.join(cwd, name)));
+            const filesets = Array.map((path: string) => NxWorkspace.fileset(path));
+            const toolchainFiles = firstExisting(above(cwd, CONFIGS.toolchain));
+            const nextest = workspaceConfig(CONFIGS.nextest);
+            const [mutants] = yield* Effect.forEach(workspaceConfig(CONFIGS.mutants), (configFile) => NxWorkspace.decodeFile(Mutants, configFile, { root: workspaceRoot, parse: Toml.parse }).pipe(Effect.map(({ output }) => ({ input: NxWorkspace.fileset(configFile), output }))));
             const graph = Traversal(
                 roots,
                 crates.flatMap(({ root, pathDependencies }) => pathDependencies.map((path) => [root, path] as const)),
             );
             const sheared = metadata?.['cargo-shear'] !== undefined || crates.some(Struct.get('sheared'));
             const targetDirs = [targetDir].filter(NxWorkspace.isContained);
-            const dependsOnDigest = resolved ? { dependsOn: [{ projects: [NxWorkspace.projectSelector(cwd)], target: context.targetName('resolve') }] } : {};
-            const cargoTarget = (help: string, stated: (typeof runCargo)['options']['Encoded'], extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
+            const dependsOnDigest = hasDigests ? { dependsOn: [{ projects: [NxWorkspace.projectSelector(cwd)], target: context.targetName('resolve') }] } : {};
+            const cargoTarget = (help: string, cargoOptions: (typeof cargoExecutor)['options']['Encoded'], extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
                 executor: executor('cargo'),
                 weight: context.cores,
-                options: stated,
+                options: cargoOptions,
                 inputs: SOURCES,
                 metadata: { help: Plugin.help(`cargo ${help} --help`, '--verbose') },
                 ...dependsOnDigest,
@@ -185,7 +185,7 @@ const plugin = Plugin({
             const linker = process.platform === 'linux' ? [{ runtime: 'cc -print-file-name=libc.so.6' }, { runtime: 'cc -print-file-name=libgcc_s.so.1' }] : [];
             const configs = filesets(Array.dedupe([...config.files, ...toolchainFiles]));
             const graphInputs = [...filesets([...manifests, ...lockFiles]), ...configs];
-            const patched = Record.values(patch).flatMap((table) => Record.values(table).flatMap((row) => (Predicate.isObject(row) && row.path !== undefined ? [NxWorkspace.fileset(NxWorkspace.normalizeRoot(posix.join(cwd, row.path)), '**/*')] : [])));
+            const patchInputs = Record.values(patch).flatMap((table) => Record.values(table).flatMap((row) => (Predicate.isObject(row) && row.path !== undefined ? [NxWorkspace.fileset(NxWorkspace.normalizeRoot(posix.join(cwd, row.path)), '**/*')] : [])));
             const lockInputs = filesets([...(unified ? manifests : [manifest]), ...lockFiles]);
             const shear = (fix: readonly string[]) => ({
                 executor: nxExecutor('run'),
@@ -193,7 +193,7 @@ const plugin = Plugin({
                 inputs: [...graphInputs, ...roots.map((root) => NxWorkspace.fileset(root, '**/*.rs')), { runtime: 'cargo shear --version' }],
                 metadata: { help: Plugin.help('cargo shear --help', '--expand') },
             });
-            const dylintInputs = dylint ? [...localLibraries.flatMap(Struct.get('inputs')), ...filesets(rooted(CONFIGS.dylint)), { env: 'DYLINT_LIBRARY_PATH' }, { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] : [];
+            const dylintInputs = dylint ? [...localLibraries.flatMap(Struct.get('inputs')), ...filesets(workspaceConfig(CONFIGS.dylint)), { env: 'DYLINT_LIBRARY_PATH' }, { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] : [];
             const cleaning = (scope: readonly string[]) => ({ cwd, commands: [Array.make('cargo', 'clean', ...scope)], parallelism: false, metadata: { help: Plugin.help('cargo clean --help', '--dry-run') } });
             const upgrades = Array.map(Array.make(Array.make('cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false'), Array.make('cargo', 'update')), (apply) => ({ apply, preview: Array.append(apply, '--dry-run') }));
             const workspaceTargets: readonly Plugin['TargetRow'][] = [
@@ -203,16 +203,16 @@ const plugin = Plugin({
                           { verb: 'fix', merge: true, technology: 'cargo-shear', target: shear(['--fix']) },
                       ]
                     : []),
-                ...(resolved
+                ...(hasDigests
                     ? [
                           {
                               verb: 'resolve',
                               target: {
                                   executor: executor('resolve'),
                                   cache: true,
-                                  inputs: [...graphInputs, ...patched, ...compiler],
+                                  inputs: [...graphInputs, ...patchInputs, ...compiler],
                                   outputs: [NxWorkspace.fileset(resolveDir)],
-                                  options: { cwd, outputDir: resolveDir } satisfies (typeof resolveUnits)['options']['Encoded'],
+                                  options: { cwd, outputDir: resolveDir } satisfies (typeof resolveExecutor)['options']['Encoded'],
                                   metadata: { description: 'Digests what Cargo resolves for each crate, which keys its tasks in place of the lockfile', help: Plugin.help('cargo help build', '--unit-graph') },
                               },
                           },
@@ -223,45 +223,47 @@ const plugin = Plugin({
             const projects = Record.fromIterableWith(crates, (crate): readonly [string, Plugin['ProjectDefinition']] => {
                 const { name, root, version, versioned, publish, targetsOf, artifactTargets, nx } = crate;
                 const projectName = String.kebabToSnake(name);
-                const [registry] = publish?.length === 1 ? publish.filter((stated) => stated !== 'crates-io') : [];
+                const [registry] = publish?.length === 1 ? publish.filter((registryName) => registryName !== 'crates-io') : [];
                 const registryFlags = registry === undefined ? [] : ['--registry', registry];
-                const produced = (profileName: string) =>
+                const producedOutputs = (profileName: string) =>
                     Array.cartesian(targetDirs, config.triples(packageTables[root])).flatMap(([artifact, triple]) => artifactTargets.flatMap((product) => [product.name, `${product.name}.!(d)`, `lib${product.name}.!(d)`].map((output) => NxWorkspace.fileset(artifact, triple, profileName, output))));
                 const flagsOf = (field: 'doc' | 'name') => [...(targetsOf('lib').some((target) => target[field]) ? ['--lib'] : []), ...(targetsOf('bin').some((target) => target[field]) ? ['--bins'] : [])];
-                const tested = targetsOf('lib', 'bin', 'test', 'bench').some(Struct.get('test'));
-                const doctested = targetsOf('lib').some(Struct.get('doctest'));
-                const testFlags = targetsOf('example').some(Struct.get('test')) ? targetsOf('test').flatMap((target) => (target.test ? ['--test', target.name] : [])) : Array.fromNullishOr(tested ? '--tests' : null);
+                const hasTests = targetsOf('lib', 'bin', 'test', 'bench').some(Struct.get('test'));
+                const hasDoctests = targetsOf('lib').some(Struct.get('doctest'));
+                const testFlags = targetsOf('example').some(Struct.get('test')) ? targetsOf('test').flatMap((target) => (target.test ? ['--test', target.name] : [])) : Array.fromNullishOr(hasTests ? '--tests' : null);
                 const benchFlags = targetsOf('bench').length > 0 ? ['--benches'] : [];
                 const defaultTargetFlags = flagsOf('name');
                 const docFlags = flagsOf('doc');
                 const lintTargets = [...defaultTargetFlags, ...testFlags, ...benchFlags];
                 const benchmarks = targetsOf('bench').map((target) => ({ name: target.name, profile: Option.getOrElse(decodeProfile(target.name), () => 'timing' as const) }));
-                const measured = benchmarks.some(({ profile: harness }) => harness !== 'timing') || crate.dependencies.has('criterion');
+                const usesHarness = benchmarks.some(({ profile: harness }) => harness !== 'timing') || crate.dependencies.has('criterion');
                 const installable = versioned && targetsOf('bin').length > 0;
                 const releaseProfile = installable && 'dist' in profile ? 'dist' : 'release';
-                const reached = new Set(graph.reachable([root]));
-                const linked = crates.filter((other) => other !== crate && reached.has(other.root));
-                const bundle = Record.fromIterableWith([...linked, crate], (held) => [held.name, held.root]);
+                const reachableRoots = new Set(graph.reachable([root]));
+                const linkedCrates = crates.filter((other) => other !== crate && reachableRoots.has(other.root));
+                const bundle = Record.fromIterableWith([...linkedCrates, crate], (member) => [member.name, member.root]);
                 const selected = { cwd, ...(warningsDenied && { warnings: 'deny' as const }), packages: { [name]: root }, ...(!unified && { batchGroup: name }) };
-                const mutated = crates.flatMap((other) => (tested && crate.pathDependencies.includes(other.root) && other.versioned && !other.targetsOf('lib', 'bin', 'test', 'bench').some(Struct.get('test')) ? ['--package', other.name] : []));
-                const mutation = mutated.length > 0 ? mutants : undefined;
+                const mutatedPackages = crates.flatMap((other) => (hasTests && crate.pathDependencies.includes(other.root) && other.versioned && !other.targetsOf('lib', 'bin', 'test', 'bench').some(Struct.get('test')) ? ['--package', other.name] : []));
+                const mutation = mutatedPackages.length > 0 ? mutants : undefined;
                 const mutationOutput = mutation?.output === undefined ? [] : [posix.join(mutation.output, projectName)];
-                const packable = versioned && crate.normalizable && linked.every((other) => other.normalizable && other.publish?.length !== 0);
+                const packable = versioned && crate.normalizable && linkedCrates.every((other) => other.normalizable && other.publish?.length !== 0);
                 const selection = [...lintTargets, ...FEATURES, ...CARGO_FLAGS];
                 const allTargetInputs = [...SOURCES, ...(targetsOf('lib', 'bin').length > 0 ? identity(root, 'development') : [])];
                 const lintSources = testFlags.length + benchFlags.length > 0 ? allTargetInputs : SOURCES;
                 const benchInputs = [...allTargetInputs, ...config.overrides('run')];
                 const suiteInputs = [
                     ...benchInputs,
-                    ...(crate.dependencies.has('insta') ? [...filesets(rooted(CONFIGS.insta)), ...['INSTA_UPDATE', 'INSTA_FORCE_UPDATE', 'INSTA_FORCE_PASS', 'INSTA_REQUIRE_FULL_MATCH', 'INSTA_GLOB_FILTER', 'INSTA_WORKSPACE_ROOT'].map((env) => ({ env }))] : []),
+                    ...(crate.dependencies.has('insta') ? [...filesets(workspaceConfig(CONFIGS.insta)), ...['INSTA_UPDATE', 'INSTA_FORCE_UPDATE', 'INSTA_FORCE_PASS', 'INSTA_REQUIRE_FULL_MATCH', 'INSTA_GLOB_FILTER', 'INSTA_WORKSPACE_ROOT'].map((env) => ({ env }))] : []),
                     ...Array.fromNullishOr(mutation?.input),
                 ];
                 const mutating = mutation !== undefined && {
-                    configurations: { mutants: { packages: {}, commands: [{ args: Array.make('mutants', ...mutated, '--test-package', name, ...mutationOutput.flatMap((at) => ['--output', at])) }], outputs: filesets([posix.join(cwd, ...mutationOutput, 'mutants.out')].filter(NxWorkspace.isContained)) } },
+                    configurations: {
+                        mutants: { packages: {}, commands: [{ args: Array.make('mutants', ...mutatedPackages, '--test-package', name, ...mutationOutput.flatMap((outputDir) => ['--output', outputDir])) }], outputs: filesets([posix.join(cwd, ...mutationOutput, 'mutants.out')].filter(NxWorkspace.isContained)) },
+                    },
                 };
-                const nextested = nextest.length > 0 && tested;
+                const usesNextest = nextest.length > 0 && hasTests;
                 const suites = [
-                    ...(nextested
+                    ...(usesNextest
                         ? [
                               {
                                   technology: 'nextest',
@@ -282,41 +284,43 @@ const plugin = Plugin({
                               },
                           ]
                         : []),
-                    ...(doctested || (tested && !nextested)
+                    ...(hasDoctests || (hasTests && !usesNextest)
                         ? [
                               {
                                   technology: 'libtest',
                                   target: cargoTarget(
                                       'test',
                                       { ...selected, batchGroup: name, commands: [{ args: Array.make('test', ...(nextest.length > 0 ? ['--doc'] : []), '--locked', '--no-fail-fast', ...FEATURES) }] },
-                                      { cache: true, inputs: [...suiteInputs, ...(doctested ? config.overrides('rustdoc') : [])], ...(!nextested && mutating) },
+                                      { cache: true, inputs: [...suiteInputs, ...(hasDoctests ? config.overrides('rustdoc') : [])], ...(!usesNextest && mutating) },
                                   ),
                               },
                           ]
                         : []),
                 ];
-                const clippyInputs = [...filesets(first(clippyFiles(root))), { env: 'CLIPPY_CONF_DIR' }];
+                const clippyInputs = [...filesets(firstExisting(clippyFiles(root))), { env: 'CLIPPY_CONF_DIR' }];
                 const checks = [
                     { technology: 'clippy', target: cargoTarget('clippy', { ...selected, commands: [{ args: Array.make('clippy', ...selection) }] }, { cache: true, inputs: [...lintSources, ...clippyInputs] }) },
                     ...(dylint ? [{ technology: 'dylint', target: cargoTarget('dylint', { ...selected, commands: [{ args: Array.make('dylint', '--all', '--fail-on-no-libraries'), passthroughArgs: selection, moduleFilesEnvPrefixes }] }, { cache: true, inputs: [...lintSources, ...dylintInputs] }) }] : []),
                     ...(docFlags.length > 0 ? [{ technology: 'rustdoc', target: cargoTarget('doc', { ...selected, commands: [{ args: Array.make('doc', '--no-deps', ...docFlags, ...FEATURES, ...CARGO_FLAGS) }] }, { cache: true, inputs: [...SOURCES, ...config.overrides('rustdoc')] }) }] : []),
                 ];
-                const joined = sheared && root === cwd;
+                const joinsWorkspace = sheared && root === cwd;
                 const fixes = Array.make({ args: Array.make('clippy', '--fix', '--allow-dirty', ...selection) }, ...(dylint ? [{ args: Array.make('dylint', '--all', '--fail-on-no-libraries', '--fix'), passthroughArgs: ['--allow-dirty', ...selection], moduleFilesEnvPrefixes }] : []));
                 const lintRows: readonly Plugin['TargetRow'][] =
-                    lintTargets.length === 0 ? [] : [...checks.map((row) => ({ verb: 'check', merge: joined || checks.length > 1, ...row })), { verb: 'fix', merge: joined, target: cargoTarget('clippy --fix', { ...selected, commands: fixes }, { inputs: [...lintSources, ...clippyInputs, ...dylintInputs] }) }];
+                    lintTargets.length === 0
+                        ? []
+                        : [...checks.map((row) => ({ verb: 'check', merge: joinsWorkspace || checks.length > 1, ...row })), { verb: 'fix', merge: joinsWorkspace, target: cargoTarget('clippy --fix', { ...selected, commands: fixes }, { inputs: [...lintSources, ...clippyInputs, ...dylintInputs] }) }];
                 const baseDefault = getNamedInputs(join(workspaceRoot, root), context)['default'] ?? (crate.folders.includes(root) ? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'] : [NxWorkspace.fileset(crate.manifestPath), ...crate.folders.flatMap(NxWorkspace.filesIn)]);
                 const implicit = nx.implicitDependencies.filter(Predicate.not(isForeignProject));
                 const rows: readonly Plugin['TargetRow'][] = [
                     ...(benchmarks.length === 0
                         ? []
                         : [
-                              measured
+                              usesHarness
                                   ? Plugin.bench(context, {
                                         weight: context.cores,
                                         inputs: benchInputs,
                                         ...dependsOnDigest,
-                                        options: { cwd, package: name, targets: benchmarks, outputPath: context.resolveOutput(options.benchOutputPath ?? posix.join(targetDir, 'bench', '{projectName}'), root, projectName) },
+                                        options: { cwd, package: name, targets: benchmarks, outputPath: context.resolveOutput(options.benchmarkPath ?? posix.join(targetDir, 'bench', '{projectName}'), root, projectName) },
                                         configurations: Record.fromIterableWith(benchmarks, ({ profile: mode }) => [mode, { profile: mode }]),
                                     })
                                   : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { parallelism: false, inputs: benchInputs }) },
@@ -328,8 +332,8 @@ const plugin = Plugin({
                                   verb: 'build',
                                   target: cargoTarget(
                                       'build',
-                                      { ...selected, commands: [{ args: Array.make('build', ...FEATURES, ...CARGO_FLAGS) }], outputs: produced('debug') },
-                                      { cache: targetDirs.length > 0, configurations: { release: { commands: [{ args: Array.make('build', ...CARGO_FLAGS, '--profile', releaseProfile) }], outputs: produced(releaseProfile) } } },
+                                      { ...selected, commands: [{ args: Array.make('build', ...FEATURES, ...CARGO_FLAGS) }], outputs: producedOutputs('debug') },
+                                      { cache: targetDirs.length > 0, configurations: { release: { commands: [{ args: Array.make('build', ...CARGO_FLAGS, '--profile', releaseProfile) }], outputs: producedOutputs(releaseProfile) } } },
                                   ),
                               },
                           ]),
@@ -339,7 +343,7 @@ const plugin = Plugin({
                         ? [
                               context.install({
                                   dependsOn: [{ target: context.targetName('build'), configuration: 'release' }],
-                                  options: { cwd, programs: targetsOf('bin').map(Struct.get('name')) } satisfies (typeof installPrograms)['options']['Encoded'],
+                                  options: { cwd, programs: targetsOf('bin').map(Struct.get('name')) } satisfies (typeof installExecutor)['options']['Encoded'],
                                   metadata: { description: 'Copies the programs of its release build into bin of the Cargo install root' },
                               }),
                           ]
@@ -352,7 +356,7 @@ const plugin = Plugin({
                                   target: cargoTarget(
                                       'package',
                                       { cwd, packages: bundle, batchGroup: name, commands: [{ args: Array.make('package', '--no-verify', '--locked') }] },
-                                      { weight: 1, cache: true, inputs: [...SOURCES, ...filesets(Array.dedupe([manifest, ...lockFiles, ...[crate, ...linked].flatMap(Struct.get('readmes'))]))], outputs: [NxWorkspace.fileset(posix.join(targetDir, 'package', `${name}-${version}.crate`))] },
+                                      { weight: 1, cache: true, inputs: [...SOURCES, ...filesets(Array.dedupe([manifest, ...lockFiles, ...[crate, ...linkedCrates].flatMap(Struct.get('readmes'))]))], outputs: [NxWorkspace.fileset(posix.join(targetDir, 'package', `${name}-${version}.crate`))] },
                                   ),
                               },
                           ]
@@ -364,7 +368,7 @@ const plugin = Plugin({
                                   options: {
                                       cwd,
                                       commands: [Array.make('cargo', 'publish', '--package', name, ...registryFlags, '--locked')],
-                                      preview: [Array.make('cargo', 'publish', ...Record.keys(bundle).flatMap((held) => ['--package', held]), ...registryFlags, '--dry-run', '--locked')],
+                                      preview: [Array.make('cargo', 'publish', ...Record.keys(bundle).flatMap((packageName) => ['--package', packageName]), ...registryFlags, '--dry-run', '--locked')],
                                       credentials: [registry === undefined ? 'CARGO_REGISTRY_TOKEN' : `CARGO_REGISTRIES_${String.kebabToSnake(registry).toUpperCase()}_TOKEN`],
                                   },
                                   help: 'cargo publish --help',
@@ -381,8 +385,8 @@ const plugin = Plugin({
                     {
                         name: projectName,
                         metadata: { ...(nx.platforms.length > 0 && { platforms: nx.platforms }), ...Struct.pick(nx, ['host']) },
-                        namedInputs: { default: [...baseDefault, ...(resolved ? [] : lockInputs), ...configs, ...patched, ...compiler, ...linker, ...(crate.folders.length === 0 && resolved ? lockInputs : identity(root, targetsOf('lib', 'bin').length > 0 ? 'product' : 'development'))] },
-                        implicitDependencies: [...implicit, ...Array.dedupe(crate.pathDependencies.filter((at) => roots.includes(at) || configFiles.includes(posix.join(at, MANIFEST)))).map(NxWorkspace.projectSelector)],
+                        namedInputs: { default: [...baseDefault, ...(hasDigests ? [] : lockInputs), ...configs, ...patchInputs, ...compiler, ...linker, ...(crate.folders.length === 0 && hasDigests ? lockInputs : identity(root, targetsOf('lib', 'bin').length > 0 ? 'product' : 'development'))] },
+                        implicitDependencies: [...implicit, ...Array.dedupe(crate.pathDependencies.filter((dependencyRoot) => roots.includes(dependencyRoot) || configFiles.includes(posix.join(dependencyRoot, MANIFEST)))).map(NxWorkspace.projectSelector)],
                         ...(versioned && { release: { version: { versionActionsOptions: { workspace: manifest, ...(registry !== undefined && { registry }) } } } }),
                         ...(nx.tags.length > 0 && { tags: Array.dedupe(nx.tags) }),
                         clean: cleaning(root === cwd ? [] : ['--package', name, '--locked']),
@@ -409,9 +413,9 @@ const plugin = Plugin({
         const owners = yield* Effect.reduce(
             Array.sortWith(missed, (file) => NxWorkspace.ancestors(file).length, Order.Number),
             () => new Map<string, Result.Result<Inference, Error>>(),
-            (held, file) =>
-                held.has(file)
-                    ? Effect.succeed(held)
+            (ownersByManifest, file) =>
+                ownersByManifest.has(file)
+                    ? Effect.succeed(ownersByManifest)
                     : runProcess(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: join(workspaceRoot, posix.dirname(file)) }).pipe(
                           Effect.asSome,
                           Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
@@ -419,7 +423,7 @@ const plugin = Plugin({
                               Option.match(described, { onNone: () => Effect.succeed<Inference>({ manifest: file, manifests: missed, result: { warnings: [`no project from any ${MANIFEST}: no cargo on PATH`] } }), onSome: ({ stdout }) => Effect.map(inferWorkspace(file, stdout), (owner): Inference => owner) }),
                           ),
                           Effect.result,
-                          Effect.map((owner) => new Map([...held, ...[file, ...Result.match(owner, { onFailure: Array.empty<string>, onSuccess: Struct.get('manifests') })].map((at) => [at, owner] as const)])),
+                          Effect.map((owner) => new Map([...ownersByManifest, ...[file, ...Result.match(owner, { onFailure: Array.empty<string>, onSuccess: Struct.get('manifests') })].map((manifestFile) => [manifestFile, owner] as const)])),
                       ),
         );
         return (file: string) =>

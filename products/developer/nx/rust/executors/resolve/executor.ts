@@ -29,7 +29,7 @@ const UnitGraph = Schema.fromJsonString(Schema.Struct({ roots: Schema.Array(Sche
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const resolveUnits = executor(
+const resolveExecutor = executor(
     Schema.Struct({ cwd: Schema.NonEmptyString.annotate({ description: 'Cargo workspace root relative to the Nx workspace root' }), outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root holding a digest per crate folder and feature set' }) }).annotate({
         description: 'Digests the packages, revisions, features, and platforms Cargo compiles into each crate',
     }),
@@ -51,35 +51,35 @@ const resolveUnits = executor(
             ],
             { concurrency: 'unbounded' },
         );
-        const shared = hashObject({ profile, workspace: Struct.omit(workspace, ['default-members', 'dependencies', 'exclude', 'members', 'metadata']) });
-        const locked = Map.groupBy(lock.package, (row) => hashObject(Struct.pick(row, ['name', 'version', 'source'])));
+        const workspaceDigest = hashObject({ profile, workspace: Struct.omit(workspace, ['default-members', 'dependencies', 'exclude', 'members', 'metadata']) });
+        const lockRows = Map.groupBy(lock.package, (row) => hashObject(Struct.pick(row, ['name', 'version', 'source'])));
         const identities = new Map(
             packages.map(({ id, manifest_path, ...pkg }) => {
                 const folder = pkg.source === null ? NxWorkspace.relativize(root, dirname(manifest_path)) : undefined;
-                const checksums = (locked.get(hashObject(pkg)) ?? []).map(({ checksum = '' }) => checksum).toSorted();
+                const checksums = (lockRows.get(hashObject(pkg)) ?? []).map(({ checksum = '' }) => checksum).toSorted();
                 return [id, { folder, digest: hashObject({ ...pkg, folder, checksums }) }] as const;
             }),
         );
-        const written = yield* Effect.forEach(
+        const digestFiles = yield* Effect.forEach(
             Record.toEntries(graphs),
             Effect.fnUntraced(function* ([features, { roots, units }]) {
-                const compiled = yield* Effect.forEach(units, ({ pkg_id, dependencies, ...unit }) =>
+                const compiledUnits = yield* Effect.forEach(units, ({ pkg_id, dependencies, ...unit }) =>
                     Effect.fromNullishOr(identities.get(pkg_id)).pipe(Effect.mapBoth({ onFailure: () => NxError.of({ _tag: 'Missing', expected: `cargo metadata package ${pkg_id}` }, lockfile), onSuccess: ({ folder, digest }) => ({ folder, dependencies, key: hashObject({ ...unit, digest }) }) })),
                 );
-                const digests = compiled.map(({ key, dependencies }) => hashObject({ key, dependencies: dependencies.map(({ index, ...edge }) => hashObject({ ...edge, key: compiled[index]?.key })).toSorted() }));
+                const digests = compiledUnits.map(({ key, dependencies }) => hashObject({ key, dependencies: dependencies.map(({ index, ...edge }) => hashObject({ ...edge, key: compiledUnits[index]?.key })).toSorted() }));
                 const graph = Traversal(
                     [...units.keys()],
                     units.flatMap(({ dependencies }, source) => dependencies.map(({ index }) => [source, index] as const)),
                 );
                 return yield* Effect.forEach(
-                    [...Map.groupBy(roots, (index) => compiled[index]?.folder)].flatMap(([crate, own]) => (crate !== undefined && NxWorkspace.isContained(crate) ? [{ own, destination: join(output, crate, features) }] : [])),
+                    [...Map.groupBy(roots, (index) => compiledUnits[index]?.folder)].flatMap(([crate, own]) => (crate !== undefined && NxWorkspace.isContained(crate) ? [{ own, destination: join(output, crate, features) }] : [])),
                     ({ own, destination }) =>
                         fs.makeDirectory(dirname(destination), { recursive: true }).pipe(
                             Effect.andThen(
                                 fs.writeFileString(
                                     destination,
                                     hashArray([
-                                        shared,
+                                        workspaceDigest,
                                         ...graph
                                             .reachable(own)
                                             .flatMap((index) => Array.fromNullishOr(digests[index]))
@@ -94,13 +94,13 @@ const resolveUnits = executor(
             }),
             { concurrency: 'unbounded' },
         );
-        const held = yield* fs.glob('**/{product,development}', { root: output });
+        const existingDigests = yield* fs.glob('**/{product,development}', { root: output });
         yield* Effect.forEach(
             Array.difference(
-                held.map((at) => join(output, at)),
-                written.flat(),
+                existingDigests.map((file) => join(output, file)),
+                digestFiles.flat(),
             ),
-            (at) => fs.remove(at),
+            (file) => fs.remove(file),
             { discard: true },
         );
     },
@@ -108,4 +108,4 @@ const resolveUnits = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { resolveUnits };
+export { resolveExecutor };

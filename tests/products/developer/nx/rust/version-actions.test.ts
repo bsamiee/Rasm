@@ -21,7 +21,7 @@ const app = crate('app');
 const kit = crate('kit');
 const GRAPH: ProjectGraph = { nodes: Record.fromIterableWith([app, kit], ({ name, root }) => [name, { name, type: 'lib', data: { root, release: { version: { versionActionsOptions: { workspace: 'Cargo.toml' } } } } }]), dependencies: {} };
 
-const written = (files: Readonly<Record<string, string>>) => {
+const treeOf = (files: Readonly<Record<string, string>>) => {
     const tree = createTreeWithEmptyWorkspace();
     Record.toEntries({ 'Cargo.toml': WORKSPACE, [kit.path]: kit.text, ...files }).forEach(([file, text]) => tree.write(file, text));
     return tree;
@@ -33,7 +33,7 @@ const actionsOf = (tree: Tree, project: string, preserveMatchingDependencyRanges
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('dependency requirements', () => {
-    const tree = written({ [app.path]: app.text });
+    const tree = treeOf({ [app.path]: app.text });
     const initialized = actionsOf(tree, 'app', false);
 
     effect.prop(
@@ -65,7 +65,7 @@ describe('dependency requirements', () => {
         const unrelated = crate('unrelated');
         const manifests = { 'Cargo.toml': sharing('^1.0.0'), [app.path]: member, [unrelated.path]: unrelated.text };
         const graph = await workspace.write({ ...manifests, [kit.path]: kit.text, 'crates/app/src/lib.rs': '', 'crates/kit/src/lib.rs': '', 'crates/unrelated/src/lib.rs': '' }).graph(rust);
-        const inherited = written(manifests);
+        const inherited = treeOf(manifests);
         const actions = await actionsOf(inherited, 'app', false);
 
         const dependencies = await actions.readDependencies(inherited, graph);
@@ -84,20 +84,20 @@ describe('preserveMatchingDependencyRanges', () => {
     const sharing = `${WORKSPACE}\n[workspace.dependencies]\nshared = { package = "kit", path = "crates/kit", version = "^1.0.0" }\n`;
 
     test.for([
-        { scope: 'every table', preserved: true, moved: { exact: '1.5.0' } },
-        { scope: 'the tables it lists', preserved: ['dependencies' as const, 'devDependencies' as const], moved: { exact: '1.5.0', optional: '1.5.0' } },
-    ])('keeps each range of $scope that holds the new version, rewrites the rest, and refuses a version no kept range holds', async ({ preserved, moved }) => {
-        const tree = written({ 'Cargo.toml': sharing, [app.path]: requiring({}) });
+        { scope: 'every table', preserved: true, changed: { exact: '1.5.0' } },
+        { scope: 'the tables it lists', preserved: ['dependencies' as const, 'devDependencies' as const], changed: { exact: '1.5.0', optional: '1.5.0' } },
+    ])('keeps each range of $scope that holds the new version, rewrites the rest, and refuses a version no kept range holds', async ({ preserved, changed }) => {
+        const tree = treeOf({ 'Cargo.toml': sharing, [app.path]: requiring({}) });
         const actions = await actionsOf(tree, 'app', preserved);
 
         await actions.updateProjectDependencies(tree, GRAPH, { kit: '1.5.0' });
 
-        expect([tree.read(app.path, 'utf-8'), tree.read('Cargo.toml', 'utf-8')]).toStrictEqual([requiring(moved), sharing]);
+        expect([tree.read(app.path, 'utf-8'), tree.read('Cargo.toml', 'utf-8')]).toStrictEqual([requiring(changed), sharing]);
         await expect(actions.updateProjectDependencies(tree, GRAPH, { kit: '2.0.0' })).rejects.toThrow(/"2\.0\.0" is outside the current range "1\.0\.0"/v);
     });
 
     test('still refuses an inherited range once the crate it names has moved its own version', async () => {
-        const tree = written({ 'Cargo.toml': sharing, [app.path]: `${app.text}\n[dependencies]\nshared.workspace = true\n` });
+        const tree = treeOf({ 'Cargo.toml': sharing, [app.path]: `${app.text}\n[dependencies]\nshared.workspace = true\n` });
         const [dependency, dependent] = await Promise.all([actionsOf(tree, kit.name, true), actionsOf(tree, app.name, true)]);
 
         await dependency.updateProjectVersion(tree, '2.0.0');
@@ -109,7 +109,7 @@ describe('preserveMatchingDependencyRanges', () => {
 
 describe('package version', () => {
     const stating = (version: string) => `# kept\n[package]\nname = "app"\nversion = "${version}"\n\n[dependencies]\nserde = "1.0.0"\n`;
-    const tree = written({ [app.path]: stating('1.0.0') });
+    const tree = treeOf({ [app.path]: stating('1.0.0') });
     const initialized = actionsOf(tree, 'app');
 
     effect.prop(
@@ -128,7 +128,7 @@ describe('package version', () => {
     );
 
     test('reads the version a crate inherits from the workspace manifest, and refuses an independent release group for it', async () => {
-        const inheriting = written({ 'Cargo.toml': `${WORKSPACE}\n[workspace.package]\nversion = "3.2.1"\n`, [app.path]: '[package]\nname = "app"\nversion.workspace = true\n' });
+        const inheriting = treeOf({ 'Cargo.toml': `${WORKSPACE}\n[workspace.package]\nversion = "3.2.1"\n`, [app.path]: '[package]\nname = "app"\nversion.workspace = true\n' });
         const actions = await actionsOf(inheriting, 'app');
 
         await expect(actions.readCurrentVersionFromSourceManifest(inheriting)).resolves.toStrictEqual({ manifestPath: 'Cargo.toml', currentVersion: '3.2.1' });
@@ -150,7 +150,7 @@ describe('sparse index', () => {
         { name: 'Abc', path: '3/a/abc' },
         { name: 'Serde-Json', path: 'se/rd/serde-json' },
     ])('reads the newest version of $name that is not yanked at $path', async ({ name, path }) => {
-        const tree = written({ [app.path]: crate(name).text });
+        const tree = treeOf({ [app.path]: crate(name).text });
         const requested = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(index));
         const actions = await actionsOf(tree, 'app');
 
@@ -159,7 +159,7 @@ describe('sparse index', () => {
     });
 
     test.for([{ status: 404 }, { status: 410 }, { status: 451 }])('reads no version where the index answers $status', async ({ status }) => {
-        const tree = written({ [app.path]: app.text });
+        const tree = treeOf({ [app.path]: app.text });
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status }));
         const actions = await actionsOf(tree, 'app');
 
@@ -167,7 +167,7 @@ describe('sparse index', () => {
     });
 
     test('fails where the index answers 503, which says nothing of the version', async () => {
-        const tree = written({ [app.path]: app.text });
+        const tree = treeOf({ [app.path]: app.text });
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }));
         const actions = await actionsOf(tree, 'app');
 
