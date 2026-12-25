@@ -35,17 +35,17 @@ describe(listen, () => {
         'hears events through its filter until its scope closes, in the order they arrive',
         Effect.fnUntraced(function* () {
             const event = new ChromeEvent<[tag: string], [filter: { readonly tag: string }]>();
-            const heard = yield* Queue.unbounded<string>();
+            const received = yield* Queue.unbounded<string>();
             yield* Effect.scoped(
                 Effect.gen(function* () {
-                    yield* listen(event, (tag) => Queue.offer(heard, tag), { tag: 'main' });
+                    yield* listen(event, (tag) => Queue.offer(received, tag), { tag: 'main' });
                     assert.deepStrictEqual(event.filters, [[{ tag: 'main' }]]);
                     event.emit('first');
                     event.emit('second');
                 }),
             );
             event.emit('late');
-            assert.deepStrictEqual(yield* Queue.clear(heard), ['first', 'second']);
+            assert.deepStrictEqual(yield* Queue.clear(received), ['first', 'second']);
         }),
     );
 
