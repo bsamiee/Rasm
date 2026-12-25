@@ -42,16 +42,30 @@ struct FrameScheduleTests {
         #expect(frames.schedule.completedThrough == second)
     }
 
-    @Test func failsWorkSentBehindAFailureAndTakesNoMoreUntilItIsCleared() async throws {
+    @Test func aFailureTakesTheFramesBehindItAndNoneBefore() throws {
         let frames = Frames()
         let (before, failed, after) = (try frames.send(), try frames.send(), try frames.send())
         frames.finish(failed, 3)
-        #expect(throws: RenderingError.ringFaulted(failed)) { try frames.schedule.tryAcquire() }
-        #expect(throws: RenderingError.ringFaulted(failed)) { try frames.schedule.clearFault() }
         frames.finish(before)
         frames.finish(after)
         #expect(frames.results == [before: [nil], failed: [.submissionFailed(failed, NSError.gpu(3))], after: [.ringFaulted(failed)]])
-        #expect(frames.signalCount == 3, "Another queue waits for a frame that ended")
+    }
+
+    @Test func aFrameThatFailsLetsTheQueuesWaitingForItGoOn() throws {
+        let frames = Frames()
+        let (failed, behind) = (try frames.send(), try frames.send())
+        frames.finish(failed, 3)
+        frames.finish(behind)
+        #expect(frames.signalCount == 2)
+    }
+
+    @Test func takesNoFrameAfterAFailureUntilTheOthersEndedAndItIsCleared() async throws {
+        let frames = Frames()
+        let (running, failed) = (try frames.send(), try frames.send())
+        frames.finish(failed, 3)
+        #expect(throws: RenderingError.ringFaulted(failed)) { try frames.schedule.clearFault() }
+        frames.finish(running)
+        #expect(throws: RenderingError.ringFaulted(failed)) { try frames.schedule.tryAcquire() }
         try await frames.recover()
         #expect(try frames.schedule.tryAcquire() != nil)
     }
