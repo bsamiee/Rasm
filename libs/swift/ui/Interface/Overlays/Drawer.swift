@@ -127,23 +127,9 @@ struct DrawerScrollHandoff: Equatable, Sendable {
 
     init(isAtScrollBoundary: Bool = true) { self.isAtScrollBoundary = isAtScrollBoundary }
 
-    fileprivate init(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection) {
-        let tolerance = Self.boundaryTolerance
-        isAtScrollBoundary =
-            switch (edge, layoutDirection) {
-            case (.bottom, _): geometry.contentOffset.y + geometry.contentInsets.top <= tolerance
-            case (.top, _):
-                geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom <= geometry.containerSize.height + tolerance
-                    || geometry.visibleRect.maxY >= geometry.contentSize.height + geometry.contentInsets.bottom - tolerance
-            case (.trailing, .leftToRight), (.leading, .rightToLeft): geometry.contentOffset.x + geometry.contentInsets.leading <= tolerance
-            case (.leading, .leftToRight), (.trailing, .rightToLeft):
-                geometry.contentSize.width + geometry.contentInsets.leading + geometry.contentInsets.trailing <= geometry.containerSize.width + tolerance
-                    || geometry.visibleRect.maxX >= geometry.contentSize.width + geometry.contentInsets.trailing - tolerance
-            @unknown default: geometry.contentOffset.y + geometry.contentInsets.top <= tolerance
-            }
+    init(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection = .leftToRight) {
+        isAtScrollBoundary = geometry.distance(to: edge.opposite, layoutDirection: layoutDirection) <= Self.boundaryTolerance
     }
-
-    mutating func updateScrollGeometry(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection = .leftToRight) { self = Self(geometry, edge: edge, layoutDirection: layoutDirection) }
 
     func canBeginDrawerDrag(outwardDelta: CGFloat) -> Bool { isAtScrollBoundary && outwardDelta > 0 }
 

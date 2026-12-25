@@ -1,9 +1,27 @@
 internal import AppKit
 internal import CustomDump
+internal import Observation
 internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+@MainActor @Observable private final class Feed {
+    var length: CGFloat = 200
+    var next: Int? = 1
+    var loading: Int?
+    var pages: [Int?] = []
+}
+
+private struct FeedList: View {
+    @Bindable var feed: Feed
+    let load: @Sendable (Int) async throws -> Int
+
+    var body: some View { ScrollView { Color.clear.frame(height: feed.length) }.scrollPrefetch(feed.next, loading: $feed.loading, load: load) { _, page in feed.pages.append(try? page.get()) } }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -53,50 +71,43 @@ struct ScrollingTests {
         expectNoDifference(projection.clampedOffset(for: 20, viewportLength: .nan, contentLength: 400, allowsElasticity: false), 0)
     }
 
-    private func nearItsEnd() -> ScrollPrefetchState<Int, String> {
-        var state = ScrollPrefetchState<Int, String>()
-        state.setNear(true, edge: .bottom, attachment: 0)
-        return state
+    @MainActor @Test(.timeLimit(.minutes(1))) func aPageKeepsLoadingWhenAPersonLeavesTheEnd() async throws {
+        let feed = Feed()
+        let (calls, load) = Call<Int, Int>.held()
+        let host = Offscreen().host(FeedList(feed: feed, load: load), size: CGSize(width: 100, height: 100))
+        var requests = calls.makeAsyncIterator()
+        let page = try #require(await requests.next())
+        #expect(feed.loading == 1)
+        feed.length = 10_000
+        host.layoutSubtreeIfNeeded()
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        page.answer(10)
+        _ = await Observations { feed.loading == nil }.contains(true)
+        #expect(feed.pages == [10])
     }
 
-    @Test func aPageIsLoadedOnce() throws {
-        var state = nearItsEnd()
-        let page = try #require(state.candidate(generation: 1, cursor: "page-2", isLoading: false))
-        let begins = [state.canBegin(page, current: page, isLoading: false), state.canBegin(page, current: page, isLoading: false)]
-        #expect(begins == [true, false])
-        let isApplied = state.complete(page, current: page, succeeded: true)
-        #expect(isApplied)
-        expectNoDifference(state.candidate(generation: 1, cursor: "page-2", isLoading: false), nil)
+    @MainActor @Test(.timeLimit(.minutes(1))) func aPageOfTheListBeforeARefreshIsDropped() async throws {
+        let feed = Feed()
+        let (calls, load) = Call<Int, Int>.held()
+        let host = Offscreen().host(FeedList(feed: feed, load: load), size: CGSize(width: 100, height: 100))
+        var requests = calls.makeAsyncIterator()
+        let old = try #require(await requests.next())
+        feed.next = 2
+        host.layoutSubtreeIfNeeded()
+        let new = try #require(await requests.next())
+        old.answer(10)
+        new.answer(20)
+        _ = await Observations { feed.loading == nil }.contains(true)
+        #expect(feed.pages == [20])
     }
 
-    @Test func anAnswerToTheListBeforeARefreshIsDropped() throws {
-        var state = nearItsEnd()
-        let old = try #require(state.candidate(generation: 1, cursor: "page-2", isLoading: false))
-        _ = state.canBegin(old, current: old, isLoading: false)
-        let isApplied = state.complete(old, current: state.currentRequest(generation: 2, cursor: "page-2"), succeeded: true)
-        #expect(!isApplied)
-        let new = try #require(state.candidate(generation: 2, cursor: "page-2", isLoading: false))
-        let begins = state.canBegin(new, current: new, isLoading: false)
-        #expect(begins)
-    }
-
-    @Test func aCanceledPageCanBeLoadedAgain() throws {
-        var state = nearItsEnd()
-        let page = try #require(state.candidate(generation: 1, cursor: "page-2", isLoading: false))
-        _ = state.canBegin(page, current: page, isLoading: false)
-        state.cancel(page)
-        let again = try #require(state.candidate(generation: 1, cursor: "page-2", isLoading: false))
-        let begins = state.canBegin(again, current: again, isLoading: false)
-        #expect(begins)
-    }
-
-    @Test func aMeasurementOfAViewThatLeftIsIgnored() {
-        var state = nearItsEnd()
-        state.invalidateOnDisappear()
-        state.setNear(true, edge: .bottom, attachment: 0)
-        #expect(!state.isNear)
-        state.setNearEdges([.bottom], attachment: state.attachment)
-        #expect(state.isNear)
+    @Test(arguments: [(600, -52, 0, 0), (600, -112, 60, 0), (600, 320, 0, 0), (600, 350, 0, 30), (100, -52, 0, 0), (100, -72, 20, 0), (100, -32, 0, 20)] as [(CGFloat, CGFloat, CGFloat, CGFloat)])
+    func aPullIsMeasuredFromWhereThePageRestsUnderItsBars(height: CGFloat, offset: CGFloat, top: CGFloat, bottom: CGFloat) {
+        let geometry = ScrollGeometry(
+            contentOffset: CGPoint(x: 0, y: offset), contentSize: CGSize(width: 200, height: height), contentInsets: EdgeInsets(top: 52, leading: 0, bottom: 20, trailing: 0),
+            containerSize: CGSize(width: 200, height: 300))
+        #expect([geometry.overscroll(past: .top), geometry.overscroll(past: .bottom)] == [top, bottom])
     }
 
     @Test func scrollProximityUsesViewportDistanceAndLogicalEdges() {
@@ -106,7 +117,12 @@ struct ScrollingTests {
         #expect(geometry.isNear(.trailing, within: 0.25, layoutDirection: .rightToLeft))
         #expect(!geometry.isNear(.bottom, within: 0.49))
         #expect(geometry.isNear(.bottom, within: 0.5))
-        #expect(!geometry.isNear(.bottom, within: .infinity))
+        #expect(geometry.isNear(.bottom, within: .infinity))
+    }
+
+    @Test func aListWithoutASizeIsNearNoEnd() {
+        let geometry = ScrollGeometry(contentOffset: .zero, contentSize: .zero, contentInsets: EdgeInsets(), containerSize: .zero)
+        #expect(!Edge.allCases.contains { edge in geometry.isNear(edge, within: .infinity) })
     }
 
     @Test func scrollTokenDeliversWriteOncePerGeneration() {

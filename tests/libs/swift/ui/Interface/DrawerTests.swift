@@ -75,34 +75,21 @@ internal import Testing
     #expect(!handoff.canBeginDrawerDrag(outwardDelta: 12))
 }
 
-@Test func drawerScrollHandoffUpdatesBoundaryAcrossEdges() {
-    var handoff = DrawerScrollHandoff(isAtScrollBoundary: false)
+@Test(
+    arguments: [
+        (.bottom, CGPoint(x: 0, y: -10), true), (.top, CGPoint(x: 0, y: -10), false), (.top, CGPoint(x: 0, y: 320), true), (.bottom, CGPoint(x: 0, y: 320), false), (.leading, .zero, true),
+        (.trailing, .zero, true), (.trailing, CGPoint(x: 1, y: 0), false)
+    ] as [(Edge, CGPoint, Bool)]) func aDrawerFollowsADragOnceItsContentIsAtTheEndFacingIt(edge: Edge, offset: CGPoint, isAtEnd: Bool)
+{
+    let geometry = ScrollGeometry(
+        contentOffset: offset, contentSize: CGSize(width: 200, height: 600), contentInsets: EdgeInsets(top: 10, leading: 0, bottom: 20, trailing: 0), containerSize: CGSize(width: 200, height: 300))
+    #expect(DrawerScrollHandoff(geometry, edge: edge).isAtScrollBoundary == isAtEnd)
+}
 
-    let atTop = ScrollGeometry(
-        contentOffset: CGPoint(x: 0, y: -10), contentSize: CGSize(width: 200, height: 600), contentInsets: EdgeInsets(top: 10, leading: 0, bottom: 20, trailing: 0),
-        containerSize: CGSize(width: 200, height: 300))
-    handoff.updateScrollGeometry(atTop, edge: .bottom)
-    #expect(handoff.isAtScrollBoundary)
-
-    handoff.updateScrollGeometry(atTop, edge: .top)
-    #expect(!handoff.isAtScrollBoundary)
-
-    let atBottom = ScrollGeometry(
-        contentOffset: CGPoint(x: 0, y: 320), contentSize: CGSize(width: 200, height: 600), contentInsets: EdgeInsets(top: 10, leading: 0, bottom: 20, trailing: 0),
-        containerSize: CGSize(width: 200, height: 300))
-    handoff.updateScrollGeometry(atBottom, edge: .top)
-    #expect(handoff.isAtScrollBoundary)
-
-    let fittingContent = ScrollGeometry(contentOffset: .zero, contentSize: CGSize(width: 100, height: 100), contentInsets: EdgeInsets(), containerSize: CGSize(width: 200, height: 300))
-    handoff.updateScrollGeometry(fittingContent, edge: .leading, layoutDirection: .leftToRight)
-    #expect(handoff.isAtScrollBoundary)
-
-    let scrolledAway = ScrollGeometry(contentOffset: CGPoint(x: 50, y: 0), contentSize: CGSize(width: 500, height: 200), contentInsets: EdgeInsets(), containerSize: CGSize(width: 200, height: 200))
-    handoff.updateScrollGeometry(scrolledAway, edge: .trailing, layoutDirection: .leftToRight)
-    #expect(!handoff.isAtScrollBoundary)
-
-    handoff.updateScrollGeometry(scrolledAway, edge: .leading, layoutDirection: .rightToLeft)
-    #expect(!handoff.isAtScrollBoundary)
+@Test(arguments: [(Edge.trailing, LayoutDirection.leftToRight, false), (.leading, .rightToLeft, false), (.leading, .leftToRight, true), (.trailing, .rightToLeft, true)])
+func aSideDrawerReadsTheEndOfItsOwnSide(edge: Edge, direction: LayoutDirection, isAtEnd: Bool) {
+    let geometry = ScrollGeometry(contentOffset: CGPoint(x: 300, y: 0), contentSize: CGSize(width: 500, height: 200), contentInsets: EdgeInsets(), containerSize: CGSize(width: 200, height: 200))
+    #expect(DrawerScrollHandoff(geometry, edge: edge, layoutDirection: direction).isAtScrollBoundary == isAtEnd)
 }
 
 @Test func drawerScrollHandoffTracksWheelSequenceThroughUpdateFinishAndCancel() throws {
