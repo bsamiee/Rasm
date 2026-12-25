@@ -1,4 +1,3 @@
-internal import Concurrency
 internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -6,86 +5,59 @@ public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ViewportSplats: Sendable {
-    public enum Harmonics: UInt32, Sendable {
-        case constant
-        case linear
-        case quadratic
-        case cubic
+extension ViewportGaussian {
+    public struct Harmonics: Sendable {
+        public enum Degree: UInt32, Sendable {
+            case constant
+            case linear
+            case quadratic
+            case cubic
 
-        var coefficients: Int { Int((rawValue + 1) * (rawValue + 1)) }
+            public var coefficients: Int { Int((rawValue + 1) * (rawValue + 1)) }
+        }
+
+        public let coefficients: ViewportGeometryBuffer<SIMD4<Float>>
+        public let degree: Degree
+
+        public init(_ coefficients: ViewportGeometryBuffer<SIMD4<Float>>, degree: Degree) {
+            self.coefficients = coefficients
+            self.degree = degree
+        }
     }
 
     @MemberwiseInit(.public) public struct Crop: Sendable {
-        public let minimum: SIMD3<Float>
-        public let maximum: SIMD3<Float>
+        public var minimum = SIMD3<Float>(repeating: -.infinity)
+        public var maximum = SIMD3<Float>(repeating: .infinity)
     }
+}
 
-    private let keyGeneration: any MTLComputePipelineState
-    private let blockSorting: any MTLComputePipelineState
-    private let exchanges: [any MTLComputePipelineState]
-    private let drawing: any MTLRenderPipelineState
-    private let format: MTLPixelFormat
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    public static func prepare(using library: PipelineLibrary, format: MTLPixelFormat) async throws(RenderingError) -> Self {
-        try await Self(
-            keyGeneration: library.computePipeline(functionName: "viewport_splat_keys", reflection: PipelineLibrary.bindingReflection),
-            blockSorting: library.computePipeline(functionName: DescendingKeySort.blocks.function, reflection: PipelineLibrary.bindingReflection),
-            exchanges: DescendingKeySort.exchanges.concurrentMap { kernel async throws(RenderingError) in
-                try await library.computePipeline(functionName: kernel.function, reflection: PipelineLibrary.bindingReflection)
-            }, drawing: library.renderPipeline(vertexFunction: "viewport_splat_vertex", fragmentFunction: "viewport_splat_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
-            format: format)
-    }
-
-    public func draw(
-        _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>, degree: Harmonics, camera: ViewportCamera, opaquePositions: any MTLTexture,
-        supportSigma: Float, minimumPixelVariance: Float, to target: any MTLTexture, into graph: inout PassGraph, crop: Crop? = nil, load: MTLLoadAction = .load
-    ) throws(RenderingError) {
-        try validateViewportRender(target, inputs: [opaquePositions], device: graph.commandQueue.device, pipelineDevice: drawing.device, buffers: [splats.buffer, harmonics.buffer], format: format)
-        try RenderingError.require(harmonics.count / degree.coefficients >= splats.count, .parameters)
-        let count = splats.count
-        let minBounds = crop?.minimum ?? SIMD3(repeating: -.infinity)
-        let maxBounds = crop?.maximum ?? SIMD3(repeating: .infinity)
+extension ViewportGeometryBuffer where Element == ViewportGaussian {
+    public func splats(
+        colored harmonics: ViewportGaussian.Harmonics, supportSigma: Float = 3, minimumPixelVariance: Float = 0.3, crop: ViewportGaussian.Crop = .init(), over positions: any MTLTexture,
+        camera: ViewportCamera, into target: any MTLTexture, load: MTLLoadAction = .load, in graph: inout PassGraph
+    ) throws(RenderingError) -> [Pass] {
+        try requireMatchingExtent([positions], as: target)
+        try RenderingError.require(harmonics.coefficients.count / harmonics.degree.coefficients >= count, .parameters)
         let support = min(max(Float.ulpOfOne.squareRoot(), supportSigma), 8)
         let extent = SIMD4(Float(target.width), Float(target.height), support, max(0, minimumPixelVariance))
-        let settings = SplatViewRecord(camera: camera.uniforms, counts: SIMD4(UInt32(count), degree.rawValue, 0, 0), lower: SIMD4(minBounds, 0), upper: SIMD4(maxBounds, 0), extent: extent)
-        let constants = try graph.scratch.allocate(settings)
+        let settings = Pass.Argument.value(
+            SplatViewRecord(
+                camera: camera.uniforms, counts: SIMD4(UInt32(count), harmonics.degree.rawValue, 0, 0), lower: SIMD4(crop.minimum, 0), upper: SIMD4(crop.maximum, 0), extent: extent))
         let indirect = try graph.scratch.allocate(MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0))
-        let order = try sorted(splats, harmonics: harmonics, uniforms: constants, indirect: indirect, into: &graph)
-        let arguments = try graph.argumentTable(buffers: [.buffer(constants.buffer, offset: constants.offset), .buffer(order.projections), .buffer(order.keys)], textures: [opaquePositions])
-        let usages =
-            renderReads([opaquePositions], vertexBuffers: [order.projections, order.keys, indirect.buffer]) + [
-                PassResourceUsage(resource: constants.buffer, access: .read(stages: [.vertex, .fragment]))
-            ]
-        try graph.renderPass(descriptor: .color(target, load: load), label: "Viewport.GaussianSplats", usages: usages) { scope throws(RenderingError) in
-            scope.setRenderPipelineState(drawing)
-            scope.setArgumentTable(arguments, atStages: [.vertex, .fragment])
-            try scope.drawPrimitives(primitiveType: .triangleStrip, indirectBuffer: indirect.buffer, indirectOffset: indirect.offset)
-        }
-    }
-
-    private func sorted(
-        _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>, uniforms: ScratchSlice, indirect: ScratchSlice, into graph: inout PassGraph
-    ) throws(RenderingError) -> (keys: any MTLBuffer, projections: any MTLBuffer) {
-        let padded = DescendingKeySort.paddedLength(for: splats.count)
-        let device = graph.commandQueue.device
-        let keys = try device.buffer(of: SIMD2<UInt32>.self, count: padded)
-        let projections = try device.buffer(of: SIMD4<Float>.self, count: 3 * max(1, splats.count))
-        let generate = Pass(
-            pipeline: keyGeneration,
-            bindings: Pass.bindings(buffers: [
-                .buffer(keys), .buffer(splats.buffer), .buffer(uniforms.buffer, offset: uniforms.offset), .buffer(harmonics.buffer), .buffer(projections),
-                .buffer(indirect.buffer, offset: indirect.offset)
-            ]), grid: .threads(MTLSize(width: padded, height: 1, depth: 1)))
-        let passes = DescendingKeySort.passes(keys, length: padded) { kernel, buffers, grid in
-            let pipeline =
-                switch kernel {
-                case .blocks: blockSorting
-                case .exchange(let bits): exchanges[bits - 1]
-                }
-            return Pass(pipeline: pipeline, bindings: Pass.bindings(buffers: buffers), grid: grid)
-        }
-        try graph.encode([generate] + passes, label: "Viewport.Splats.Sort")
-        return (keys, projections)
+        let padded = DescendingKeySort.paddedLength(for: count)
+        let keys = try graph.buffer(of: SIMD2<UInt32>.self, count: padded, label: "Viewport.Splats.Keys")
+        let projections = try graph.buffer(of: SIMD4<Float>.self, count: 3 * max(1, count), label: "Viewport.Splats.Projections")
+        let project = EffectLibrary.pass(
+            "viewport_splat_keys",
+            buffers: [
+                .buffer(keys), .buffer(buffer), settings, .buffer(harmonics.coefficients.buffer), .buffer(projections), .buffer(indirect.buffer, offset: indirect.offset)
+            ], grid: .threads(MTLSize(width: padded, height: 1, depth: 1)))
+        let sort = DescendingKeySort.passes(keys, length: padded) { kernel, buffers, grid in EffectLibrary.pass(kernel.function, buffers: buffers, grid: grid) }
+        let quads = Pass.RenderCommand.draw(
+            .viewport("viewport_splat_vertex", "viewport_splat_fragment"), .indirect(.triangleStrip, arguments: indirect.buffer, offset: indirect.offset),
+            vertexBindings: [.buffer(1): .buffer(projections), .buffer(2): .buffer(keys)], fragmentBindings: [.texture(0): .texture(positions)], sharedBindings: [.buffer(0): settings])
+        return [project] + sort + [Pass.render(descriptor: .color(target, load: load), label: "Viewport.GaussianSplats", [quads])]
     }
 }

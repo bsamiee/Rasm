@@ -357,7 +357,7 @@ internal func makeMeshVertices(triangles: Int, device: any MTLDevice) throws(Ren
 }
 
 internal func makeGaussians(
-    count: Int, degree: ViewportSplats.Harmonics, device: any MTLDevice
+    count: Int, degree: ViewportGaussian.Harmonics.Degree, device: any MTLDevice
 ) throws(RenderingError) -> (splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>) {
     var lcg = DeterministicLCG(seed: workloadSeed ^ 0x3333 ^ UInt32(count))
     let axes = simd_float3x3(columns: (SIMD3(0.08, 0, 0), SIMD3(0, 0.08, 0), SIMD3(0, 0, 0.08)))

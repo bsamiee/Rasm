@@ -190,6 +190,7 @@ private enum PreparedPass: Sendable {
         case .render(let render, let attachments, let commands):
             let tables = try commands.map { command throws(RenderingError) in try command.arguments.map { argument throws(RenderingError) in try argument.bindings.makeTable(in: &graph) } }
             try render.descriptor.withLock { descriptor throws(RenderingError) in
+                descriptor.imageblockSampleLength = commands.reduce(descriptor.imageblockSampleLength) { length, command in max(length, command.pipeline.imageblockSampleLength) }
                 try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages) { scope throws(RenderingError) in
                     scope.configure(render.rasterization)
                     _ = try zip(commands, tables).map { command, tables throws(RenderingError) in try command.encode(tables: tables, into: &scope) }

@@ -735,31 +735,90 @@ Tags:
           - { Name: tail_depth_falloff, SwiftName: tailDepthFalloff }
           - { Name: tail_opacity, SwiftName: tailOpacity }
     - { Name: shader_splat_view, SwiftName: SplatViewRecord }
-    - { Name: shader_view_style, SwiftName: ViewStyleRecord }
-    - { Name: shader_occlusion, SwiftName: OcclusionRecord }
-    - { Name: shader_contact_shadow, SwiftName: ContactShadowRecord }
-    - { Name: shader_occluded_ghost, SwiftName: OccludedGhostRecord }
-    - { Name: shader_view_history, SwiftName: ViewHistoryRecord }
-    - Name: shader_ground_reflection
-      SwiftName: GroundReflectionRecord
+    - { Name: shader_angle_measure, SwiftName: AngleMeasure, EnumKind: CFClosedEnum }
+    - { Name: shader_daylight_statistic, SwiftName: DaylightStatistic, EnumKind: CFClosedEnum }
+    - Name: shader_ambient_occlusion
+      SwiftName: AmbientOcclusion
       Fields:
+          - { Name: filter_distance, SwiftName: filterDistance }
+          - { Name: filter_sharpness, SwiftName: filterSharpness }
+          - { Name: filter_stride, SwiftName: filterStride }
+    - Name: shader_cavity_shade
+      SwiftName: CavityShade
+      Fields:
+          - { Name: ridge_gain, SwiftName: ridgeGain }
+          - { Name: valley_gain, SwiftName: valleyGain }
+          - { Name: maximum_depth, SwiftName: maximumDepth }
+    - Name: shader_eye_dome
+      SwiftName: EyeDomeShade
+      Fields:
+          - { Name: long_range_influence, SwiftName: longRangeInfluence }
+          - { Name: short_radius, SwiftName: shortRadius }
+          - { Name: long_radius, SwiftName: longRadius }
+    - Name: shader_contact_shadow
+      SwiftName: ContactShadow
+      Fields:
+          - { Name: depth_fade, SwiftName: depthFade }
+          - { Name: normal_bias, SwiftName: normalBias }
+          - { Name: fade_from, SwiftName: fadeFrom }
+    - Name: shader_occluded_ghost
+      SwiftName: OccludedGhost
+      Fields:
+          - { Name: relative_depth_bias, SwiftName: relativeDepthBias }
+          - { Name: dot_radius, SwiftName: dotRadius }
+          - { Name: outline_width, SwiftName: outlineWidth }
+    - { Name: shader_view_motion, SwiftName: ViewMotionRecord }
+    - Name: shader_view_history
+      SwiftName: ViewHistoryRecord
+      Fields:
+          - { Name: disocclusion_distance, SwiftName: disocclusionDistance }
+    - Name: shader_ground_reflection
+      SwiftName: GroundReflection
+      Fields:
+          - { Name: maximum_distance, SwiftName: maximumDistance }
+          - { Name: plane_tolerance, SwiftName: planeTolerance }
+          - { Name: normal_bias, SwiftName: normalBias }
+          - { Name: edge_fade, SwiftName: edgeFade }
           - { Name: normal_alignment, SwiftName: normalAlignment }
           - { Name: distance_fade_start, SwiftName: distanceFadeStart }
-    - { Name: shader_surface_print, SwiftName: SurfacePrintRecord }
+    - Name: shader_surface_print
+      SwiftName: SurfacePrint
+      Fields:
+          - { Name: cross_threshold, SwiftName: crossThreshold }
+          - { Name: line_share, SwiftName: lineShare }
+          - { Name: cross_softness, SwiftName: crossSoftness }
+          - { Name: maximum_radius, SwiftName: maximumRadius }
     - Name: shader_reference_grid
-      SwiftName: ReferenceGridRecord
+      SwiftName: ReferenceGrid
       Fields:
-          - { Name: major_width, SwiftName: majorWidth }
+          - { Name: line_width, SwiftName: lineWidth }
+          - { Name: major_width_scale, SwiftName: majorWidthScale }
+          - { Name: fade_distance, SwiftName: fadeDistance }
     - Name: shader_isoline_band
-      SwiftName: IsolineBandRecord
+      SwiftName: IsolineShade
       Fields:
-          - { Name: index_width, SwiftName: indexWidth }
-    - { Name: shader_angle_map, SwiftName: AngleMapRecord }
-    - { Name: shader_cool_warm, SwiftName: CoolWarmRecord }
-    - { Name: shader_reflection_lines, SwiftName: ReflectionLinesRecord }
-    - { Name: shader_sun_shadow, SwiftName: SunShadowRecord }
+          - { Name: line_width, SwiftName: lineWidth }
+          - { Name: index_width_scale, SwiftName: indexWidthScale }
+          - { Name: index_every, SwiftName: indexEvery }
+    - { Name: shader_material_capture, SwiftName: MaterialCapture }
+    - { Name: shader_angle_map, SwiftName: AngleMap }
+    - Name: shader_cool_warm
+      SwiftName: CoolWarmShade
+      Fields:
+          - { Name: material_influence, SwiftName: materialInfluence }
+    - { Name: shader_reflection_lines, SwiftName: ReflectionLines }
+    - Name: shader_ray_options
+      SwiftName: RayOptions
+      Fields:
+          - { Name: normal_bias, SwiftName: normalBias }
+          - { Name: maximum_distance, SwiftName: maximumDistance }
+    - Name: shader_sun_shadow
+      SwiftName: SunShadowRecord
+      Fields:
+          - { Name: angular_radius, SwiftName: angularRadius }
     - { Name: shader_sunlight, SwiftName: SunlightRecord }
     - { Name: shader_sky_exposure, SwiftName: SkyExposureRecord }
+    - { Name: shader_daylight_ramp, SwiftName: DaylightRampRecord }
 
     # --- [VISUALIZATION]
 
@@ -816,6 +875,10 @@ Tags:
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
+
+    # --- [VIEWPORT]
+
+    - { Name: shader_daylight_ray_limit, SwiftName: SunlightRecord.rayLimit }
 
     # --- [LIGHTING]
 

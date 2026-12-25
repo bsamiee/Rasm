@@ -151,18 +151,6 @@ static inline auto ambient_occlusion(const metal::texture2d<float, metal::access
     return center.w > 0.0F && parameters.radius > 0.0F && parameters.thickness > 0.0F && parameters.steps > 0U ? shade() : 0.0F;
 }
 
-template <typename Unproject, typename Project>
-static inline auto ambient_occlusion(const metal::texture2d<float, metal::access::read> positions,
-    const metal::texture2d<float, metal::access::read> normals,
-    const uint2 position,
-    const float4 style,
-    const uint steps,
-    const uint seed,
-    const Unproject unproject,
-    const Project project) -> float {
-    return ambient_occlusion(positions, normals, position, {style.x, style.y, style.z, uint(style.w), steps, seed}, unproject, project);
-}
-
 static inline auto filtered_occlusion(const metal::texture2d<float, metal::access::read> occlusion,
     const metal::texture2d<float, metal::access::read> positions,
     const metal::texture2d<float, metal::access::read> normals,
@@ -231,7 +219,8 @@ static inline auto contact_occlusion(const metal::texture2d<float, metal::access
     const uint steps,
     const float jitter,
     const Project project,
-    const Depth depth) -> float {
+    const Depth depth,
+    const float2 depth_fade) -> float {
     const uint2 size = texture_extent(positions);
     const auto fraction = [&](const uint index) { return (float(index) + metal::saturate(jitter)) / float(steps); };
     const auto read = [&](const float2 at) {
@@ -240,7 +229,7 @@ static inline auto contact_occlusion(const metal::texture2d<float, metal::access
     };
     const auto covered = [&](const uint index, const float projected, const float surface) {
         const float delta = projected - surface;
-        const float within = metal::smoothstep(0.0F, 0.15F * thickness, delta) * (1.0F - metal::smoothstep(0.6F * thickness, thickness, delta));
+        const float within = metal::smoothstep(0.0F, metal::max(depth_fade.x * thickness, FLT_MIN), delta) * (1.0F - metal::smoothstep(metal::min(depth_fade.y, 0.999F) * thickness, thickness, delta));
         const float falloff = fade < 1.0F ? 1.0F - metal::smoothstep(fade, 1.0F, fraction(index)) : 1.0F;
         return within * falloff;
     };
