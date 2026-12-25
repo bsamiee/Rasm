@@ -1,45 +1,44 @@
-import { Array, Number, Option, Schema } from 'effect';
+import { Array, Number, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Pane = Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite, collapsed: Schema.optionalKey(Schema.Finite) });
+const Layout = Schema.Struct({ panes: Schema.Array(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite, collapsedSize: Schema.optionalKey(Schema.Finite) })), sizes: Schema.Array(Schema.Finite) }).check(Schema.makeFilter(({ panes, sizes }) => panes.length === sizes.length || 'one size for each pane'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fit = (size: number, { minimum, maximum, collapsed }: typeof Pane.Type): number => (collapsed !== undefined && size < (minimum + collapsed) / 2 ? collapsed : Number.clamp(size, { minimum, maximum }));
+const distribute = ({ panes, sizes }: typeof Layout.Type, order: readonly number[], amount: number) =>
+    Array.reduce(order, { absorbed: 0, sizes }, (total, index) => {
+        const { minimum = 0, maximum = 0, collapsedSize = minimum } = panes[index] ?? {};
+        const size = total.sizes[index] ?? 0;
+        const wanted = size - (amount - total.absorbed);
+        const next = wanted < (minimum + collapsedSize) / 2 ? collapsedSize : Number.clamp(wanted, { minimum, maximum });
+        return { absorbed: total.absorbed + size - next, sizes: total.sizes.with(index, next) };
+    });
 
-const draw = (sizes: readonly number[], panes: readonly (typeof Pane.Type)[], order: readonly number[], amount: number) =>
-    Array.reduce(order, { taken: 0, sizes }, (held, index) =>
-        Option.match(Option.all([Array.get(held.sizes, index), Array.get(panes, index)]), {
-            onNone: () => held,
-            onSome: ([size, pane]) => {
-                const next = fit(size - (amount - held.taken), pane);
-                return { taken: held.taken + size - next, sizes: held.sizes.with(index, next) };
-            },
-        }),
-    );
-
-const Panes = {
-    Pane,
-    resize: (sizes: readonly number[], panes: readonly (typeof Pane.Type)[], separator: number, delta: number): readonly number[] => {
+class Panes extends Schema.Class<Panes, { readonly Panes: unique symbol }>('Panes')(Layout) {
+    resize(separator: number, delta: number): Panes {
+        const { panes, sizes } = this;
         const before = Array.makeBy(separator + 1, (index) => separator - index);
-        const after = Array.makeBy(sizes.length - separator - 1, (index) => separator + 1 + index);
+        const after = Array.range(separator + 1, sizes.length - 1);
         const [growing, shrinking] = delta > 0 ? [before, after] : [after, before];
-        const room = draw(sizes, panes, growing, -Math.abs(delta)).taken;
-        const shrunk = draw(sizes, panes, shrinking, -room);
-        const grown = draw(shrunk.sizes, panes, growing, -shrunk.taken);
-        return Math.abs(grown.taken + shrunk.taken) < 1e-6 ? grown.sizes : sizes;
-    },
-    step: (sizes: readonly number[], panes: readonly (typeof Pane.Type)[], separator: number, delta: number): readonly number[] => {
-        const moved = Panes.resize(sizes, panes, separator, delta);
-        const { minimum = 0, collapsed = minimum } = panes[separator] ?? {};
-        return moved[separator] === sizes[separator] && minimum !== collapsed ? Panes.resize(sizes, panes, separator, Math.sign(delta) * (minimum - collapsed)) : moved;
-    },
-    limits: (sizes: readonly number[], panes: readonly (typeof Pane.Type)[], separator: number) => {
-        const reach = (delta: number) => Panes.resize(sizes, panes, separator, delta)[separator] ?? 0;
-        return { minimum: reach(-Infinity), maximum: reach(Infinity) };
-    },
-} as const;
+        const available = distribute(this, growing, -Math.abs(delta)).absorbed;
+        const shrunk = distribute(this, shrinking, -available);
+        const grown = distribute({ panes, sizes: shrunk.sizes }, growing, -shrunk.absorbed);
+        const drift = globalThis.Number.EPSILON * sizes.length * Number.sumAll(sizes);
+        return Math.abs(grown.absorbed + shrunk.absorbed) <= drift ? Panes.make({ panes, sizes: grown.sizes }) : this;
+    }
+
+    step(separator: number, delta: number): Panes {
+        const folds = this.panes.slice(separator, separator + 2).flatMap(({ minimum, collapsedSize = minimum }) => (minimum === collapsedSize ? [] : [Math.sign(delta) * (minimum - collapsedSize)]));
+        const moved = [delta, ...folds].map((by) => this.resize(separator, by)).find(({ sizes }) => sizes[separator] !== this.sizes[separator]);
+        return moved ?? this;
+    }
+
+    limits(separator: number): { readonly minimum: number; readonly maximum: number } {
+        const sizeAfter = (delta: number) => this.resize(separator, delta).sizes[separator] ?? 0;
+        return { minimum: sizeAfter(-Infinity), maximum: sizeAfter(Infinity) };
+    }
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

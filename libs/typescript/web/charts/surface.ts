@@ -33,7 +33,7 @@ const zooms = (node: HTMLElement, options: NonNullable<(typeof Args.Type)['zoom'
 
 const Surface = Object.assign(
     Mount.makeStream('ChartSurface', { args: Args }, (node: HTMLElement, args, changes) => {
-        const move = ({ axes }: typeof Args.Type) => ({ hover: true, threshold: 4, axis: ({ x: 'inline', y: 'block', xy: undefined } as const)[axes] });
+        const move = ({ axes, zoom }: typeof Args.Type) => ({ hover: true, pinch: zoom === null, axis: ({ x: 'inline', y: 'block', xy: undefined } as const)[axes] });
         return Stream.mergeAll<typeof Message.Type, never, never>(
             [
                 HtmlMount.size(node).pipe(Stream.map((size) => Message.Measured({ ...size, font: getComputedStyle(node).fontFamily }))),

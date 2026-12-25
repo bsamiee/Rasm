@@ -24,14 +24,14 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
     const isActive = () => node.matches(':focus-within') && ownerDocument.activeElement?.matches(':read-write') !== true && ownerDocument.getSelection()?.isCollapsed !== false;
     const canCopy = ({ items, allowCut }: typeof Args.Type, cut: boolean) => isActive() && items.length > 0 && (!cut || allowCut === true);
     const canPaste = ({ accept }: typeof Args.Type) => isActive() && accept !== undefined;
-    const enable = (test: (args: typeof Args.Type) => boolean) => (state: null, _event: ClipboardEvent, now: typeof Args.Type) => (test(now) ? { state, take: true } : undefined);
+    const enable = (test: (args: typeof Args.Type) => boolean) => (state: null, _event: ClipboardEvent, now: typeof Args.Type) => (test(now) ? { state, consume: true } : undefined);
     const send =
         (cut: boolean) =>
         (state: null, { clipboardData }: ClipboardEvent, now: typeof Args.Type) =>
             Option.fromNullOr(canCopy(now, cut) ? clipboardData : null).pipe(
                 Option.map((data) => {
                     ClipboardItems.write(data, now.items);
-                    return { state, emit: [cut ? Event.Cut() : Event.Copied()], take: true };
+                    return { state, emit: [cut ? Event.Cut() : Event.Copied()], consume: true };
                 }),
                 Option.getOrUndefined,
             );
@@ -48,7 +48,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
                             Option.fromNullOr(canPaste(now) ? clipboardData : null).pipe(
                                 Option.map((data) => ({ items: ClipboardItems.read(data), files: Array.fromIterable(data.files) })),
                                 Option.filter(({ items, files }) => files.length > 0 || items.some((item) => now.accept?.some((type) => type in item) === true)),
-                                Option.map((pasted) => ({ state, emit: [Event.Pasted(pasted)], take: true })),
+                                Option.map((pasted) => ({ state, emit: [Event.Pasted(pasted)], consume: true })),
                                 Option.getOrUndefined,
                             ),
                         beforecopy: enable((now) => canCopy(now, false)),

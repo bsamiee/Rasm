@@ -1,4 +1,4 @@
-import { FocusWithin } from '@rasm/web-interaction/focus/within';
+import { FocusFirst } from '@rasm/web-interaction/focus/first';
 import { EditKeys } from '@rasm/web-interaction/keyboard/edit';
 import { Option, Schema } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
@@ -20,13 +20,13 @@ const Sheet = Schema.Struct({ number: Schema.String, note: Schema.String });
 const SheetTitle = Html.component({ name: 'SheetTitle', props: Sheet, model: Schema.Struct({ saved: Sheet, draft: Schema.Option(Sheet), wrong: Schema.Boolean }), message: Message }).make({
     init: ($) => ({ saved: { ...$.props }, draft: Option.none(), wrong: false }),
     update: {
-        Began: ($) => $.evolve({ draft: Option.some($.model.saved), wrong: false }).run(FocusWithin.make({ ref: Box })),
+        Began: ($) => $.evolve({ draft: Option.some($.model.saved), wrong: false }).run(FocusFirst.make({ ref: Box })),
         Typed: ($, { field, text }) => $.evolve({ draft: Option.map($.model.draft, (draft) => ({ ...draft, [field]: text })) }),
         Reported: ($, { event }) => {
             const saved = Option.getOrElse($.model.draft, () => $.model.saved);
             const wrong = !/^A-\d{3}$/v.test(saved.number);
             const kept = wrong ? $.evolve({ wrong }) : $.set({ saved, draft: Option.none(), wrong });
-            return (EditKeys.Event.guards.Committed(event) ? kept : $.set({ saved: $.model.saved, draft: Option.none(), wrong: false })).run(FocusWithin.make({ ref: Box }));
+            return (EditKeys.Event.guards.Committed(event) ? kept : $.set({ saved: $.model.saved, draft: Option.none(), wrong: false })).run(FocusFirst.make({ ref: Box }));
         },
     },
     view: (h, { saved, draft, wrong }) =>

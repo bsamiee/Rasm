@@ -1,24 +1,24 @@
 import { assert, describe, it } from '@effect/vitest';
 import { ListSelection } from '@rasm/web-interaction/selection/list';
-import { Array, HashSet } from 'effect';
+import { Array, HashSet, Number, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { Action } = ListSelection;
+const { Event } = ListSelection;
 
-const rules = { ids: ['plan', 'section', 'elevation', 'detail', 'schedule'], mode: 'multiple', behavior: 'replace' } as const;
+const rules = { ids: ['plan', 'section', 'elevation', 'detail', 'schedule'], behavior: 'replace' } as const;
 
-const listed = ({ selected }: typeof ListSelection.State.Type, { ids }: Pick<Parameters<typeof ListSelection.apply>[2], 'ids'> = rules) => ids.filter((id) => HashSet.has(selected, id));
+const listed = ({ selected }: ListSelection, { ids }: Pick<Parameters<ListSelection['transition']>[1], 'ids'> = rules) => ids.filter((id) => HashSet.has(selected, id));
 
-const after = (actions: readonly (typeof Action.Type)[], given: Parameters<typeof ListSelection.apply>[2] = rules) =>
+const after = (events: readonly (typeof Event.Type)[], given: Parameters<ListSelection['transition']>[1] = rules) =>
     listed(
-        Array.reduce(actions, ListSelection.empty, (state, action) => ListSelection.apply(state, action, given)),
+        Array.reduce(events, ListSelection.empty, (state, event) => state.transition(event, given)),
         given,
     );
 
 const mouse = { shift: false, ctrl: false, meta: false, pointerType: 'mouse' };
 
-const press = (id: string, held: Partial<Parameters<typeof ListSelection.ofPress>[1]> = {}, given: Parameters<typeof ListSelection.apply>[2] = rules) => ListSelection.ofPress(id, { ...mouse, ...held }, given);
+const press = (id: string, held: Partial<Parameters<typeof ListSelection.ofPress>[1]> = {}, given: Parameters<ListSelection['transition']>[1] = rules) => ListSelection.ofPress(id, { ...mouse, ...held }, given);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -43,14 +43,14 @@ describe('extension', () => {
     });
 
     it('starts where the pointer was last after everything was cleared', () => {
-        assert.deepStrictEqual(after([press('section'), Action.Replaced({ ids: [] }), press('elevation', { shift: true })]), ['section', 'elevation']);
+        assert.deepStrictEqual(after([press('section'), Event.Replaced({ ids: [] }), press('elevation', { shift: true })]), ['section', 'elevation']);
     });
 
     it('starts at the pressed row where its anchor left the list', () => {
         const fewer = { ...rules, ids: ['plan', 'section', 'elevation'] };
-        const state = ListSelection.apply(ListSelection.apply(ListSelection.empty, press('detail'), rules), Action.Reconciled(), fewer);
+        const state = ListSelection.empty.transition(press('detail'), rules).transition(Event.Reconciled({ previous: [] }), fewer);
 
-        assert.deepStrictEqual(listed(ListSelection.apply(state, press('section', { shift: true }), fewer)), ['section']);
+        assert.deepStrictEqual(listed(state.transition(press('section', { shift: true }), fewer)), ['section']);
     });
 });
 
@@ -65,7 +65,7 @@ describe('press', () => {
     });
 
     it('holds one row in a list of single choice, with Shift too', () => {
-        const single = { ...rules, mode: 'single' } as const;
+        const single = { ...rules, limit: 1 };
         assert.deepStrictEqual(after([press('plan', {}, single), press('detail', { shift: true }, single)], single), ['detail']);
     });
 
@@ -75,33 +75,85 @@ describe('press', () => {
     });
 
     it('selects the row last used where one is required and the selection leaves', () => {
-        assert.deepStrictEqual(after([press('detail'), Action.Replaced({ ids: [] })], { ...rules, required: true }), ['detail']);
+        assert.deepStrictEqual(after([press('detail'), Event.Replaced({ ids: [] })], { ...rules, required: true }), ['detail']);
     });
 });
 
 describe('box', () => {
-    const covered = (ids: readonly string[], combine: 'replace' | 'add' | 'invert') => Action.Covered({ ids, combine });
+    const covered = (ids: readonly string[], combine: 'replace' | 'add' | 'invert') => Event.Covered({ ids, combine });
 
     it.each([
         { combine: 'replace' as const, selected: ['plan'] },
         { combine: 'add' as const, selected: ['plan', 'section'] },
         { combine: 'invert' as const, selected: ['plan', 'section'] },
     ])('that shrinks to one row leaves $selected by $combine', ({ combine, selected }) => {
-        assert.deepStrictEqual(after([press('section'), covered(['plan', 'section', 'elevation'], combine), covered(['plan'], combine), Action.Settled()]), selected);
+        assert.deepStrictEqual(after([press('section'), covered(['plan', 'section', 'elevation'], combine), covered(['plan'], combine), Event.Settled()]), selected);
     });
 
     it('puts back what it began with', () => {
-        assert.deepStrictEqual(after([press('section'), covered(['plan', 'detail'], 'replace'), Action.Restored()]), ['section']);
+        assert.deepStrictEqual(after([press('section'), covered(['plan', 'detail'], 'replace'), Event.Restored()]), ['section']);
     });
 });
 
 it('keeps a selected row a filter hides, and drops one that left', () => {
-    const state = Array.reduce([press('schedule'), press('plan', { meta: true }), press('detail', { meta: true })], ListSelection.empty, (held, action) => ListSelection.apply(held, action, rules));
-    const filtered = ListSelection.apply(state, Action.Reconciled(), { ...rules, ids: ['plan'], exists: (id) => id === 'detail' });
+    const state = Array.reduce([press('schedule'), press('plan', { meta: true }), press('detail', { meta: true })], ListSelection.empty, (held, event) => held.transition(event, rules));
+    const filtered = state.transition(Event.Reconciled({ previous: rules.ids }), { ...rules, ids: ['plan'], exists: (id) => id === 'detail' });
 
     assert.deepStrictEqual(listed(filtered), ['plan', 'detail']);
 });
 
 it('selects no more rows than its limit, first come first', () => {
-    assert.deepStrictEqual(after([press('detail'), Action.All()], { ...rules, limit: 3 }), ['plan', 'section', 'detail']);
+    assert.deepStrictEqual(after([press('detail'), Event.SelectedAll()], { ...rules, limit: 3 }), ['plan', 'section', 'detail']);
 });
+
+it.each([
+    { by: 'a key at the row walked to', extends: ListSelection.ofMove({ id: 'schedule', shift: true, keepSelection: false }, { behavior: 'toggle' }), selected: ['plan', 'detail', 'schedule'] },
+    { by: 'a press at the anchor', extends: press('schedule', { shift: true }, { ...rules, behavior: 'toggle' }), selected: ['plan', 'section', 'elevation', 'detail', 'schedule'] },
+])('begins a range by $by, in a list that toggles', ({ extends: extension, selected }) => {
+    const toggling = { ...rules, behavior: 'toggle' } as const;
+    const walked = ['section', 'elevation', 'detail'].map((id) => ListSelection.ofMove({ id, shift: false, keepSelection: false }, toggling));
+    assert.deepStrictEqual(after([press('plan', {}, toggling), ...walked, extension], toggling), selected);
+});
+
+it.each([
+    { closed: 'elevation', next: 'detail' },
+    { closed: 'schedule', next: 'detail' },
+])('goes from a closed $closed to its neighbour where one is required', ({ closed, next }) => {
+    const left = { ...rules, ids: rules.ids.filter((id) => id !== closed), required: true };
+    const state = ListSelection.empty.transition(press(closed), rules);
+    assert.deepStrictEqual(listed(state.transition(Event.Reconciled({ previous: rules.ids }), left), left), [next]);
+});
+
+it('goes to the first row it may take where one is required and a locked one was pressed', () => {
+    assert.deepStrictEqual(after([press('section'), press('elevation')], { ...rules, required: true, locked: (id) => id === 'elevation' }), ['plan']);
+});
+
+it.prop(
+    'holds its limit, keeps a locked row as it was and is never empty where one is required, whatever a person does',
+    {
+        events: Schema.Array(Schema.Struct({ does: Schema.Literals(['replace', 'toggle', 'extend', 'cover', 'add', 'invert', 'restore', 'all', 'walk']), id: Schema.Literals(rules.ids), other: Schema.Literals(rules.ids) })).check(Schema.isMinLength(4), Schema.isMaxLength(12)),
+        limit: Schema.Literals([2, 3, 5]),
+        chosen: Schema.Boolean,
+    },
+    ({ events, limit, chosen }) => {
+        const held = { ...rules, limit, required: true, locked: (id: string) => id === 'elevation' };
+        const first = ListSelection.make({ ...ListSelection.empty, selected: HashSet.fromIterable(chosen ? ['elevation'] : ['plan']) });
+        Array.scan(events, first, (state: ListSelection, { does, id, other }) => {
+            const event = {
+                replace: Event.Replaced({ ids: [id] }),
+                toggle: Event.Toggled({ ids: [id, other] }),
+                extend: Event.Extended({ id, adds: true, from: 'focus' }),
+                cover: Event.Covered({ ids: [id, other], combine: 'replace' }),
+                add: Event.Covered({ ids: [id], combine: 'add' }),
+                invert: Event.Covered({ ids: rules.ids, combine: 'invert' }),
+                restore: Event.Restored(),
+                all: Event.SelectedAll(),
+                walk: Event.Passed({ id }),
+            }[does];
+            return state.transition(event, held);
+        }).forEach(({ selected }) => {
+            assert.strictEqual(HashSet.has(selected, 'elevation'), chosen);
+            assert.isTrue(Number.between(HashSet.size(selected), { minimum: 1, maximum: limit }));
+        });
+    },
+);

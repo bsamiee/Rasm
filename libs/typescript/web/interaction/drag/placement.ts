@@ -1,5 +1,5 @@
 import { Array, Equal, Equivalence, HashSet, Number, Option, Order, Record, Schema, Struct } from 'effect';
-import { Rects } from '#/rects';
+import { Boxes } from '#/boxes';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -61,7 +61,7 @@ const share = (value: number, start: number, end: number) => (end > start ? (val
 const sequence = (places: readonly Place[], axis: 'inline' | 'block', { x, y }: Point, rtl: boolean): string | null => {
     const sign = rtl ? -1 : 1;
     const [at, center] = axis === 'block' ? [y, ({ rect }: Place) => (rect.top + rect.bottom) / 2] : [x * sign, ({ rect }: Place) => ((rect.left + rect.right) / 2) * sign];
-    const lines = Array.match(places, { onEmpty: () => [], onNonEmpty: Array.groupWith((next, first) => axis === 'block' || Rects.sameRow(next.rect, first.rect)) });
+    const lines = Array.match(places, { onEmpty: () => [], onNonEmpty: Array.groupWith((next, first) => axis === 'block' || Boxes.sameRow(next.rect, first.rect)) });
     const away = (line: Array.NonEmptyReadonlyArray<Place>) => Number.max(0, Number.max(Number.ReducerMin.combineAll(line.map(({ rect }) => rect.top)) - y, y - Number.ReducerMax.combineAll(line.map(({ rect }) => rect.bottom))));
     const nearest = lines.reduce((best, line, index) => (away(line) <= best.distance ? { index, distance: away(line) } : best), { index: 0, distance: Infinity }).index;
     const next = lines[nearest]?.find((place) => at < center(place)) ?? lines[nearest + 1]?.[0];

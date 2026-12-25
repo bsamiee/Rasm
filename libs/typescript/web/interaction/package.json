@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-interaction",
     "version": "0.1.0",
-    "description": "Pointer, keyboard, focus, selection, scrubbing, scrolling and clipboard input as typed events and state for effect/ui",
+    "description": "Pointer, keyboard, focus, drag and drop, selection, scrubbing, pane resizing, scrolling and clipboard input as typed events and state for effect/ui",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -20,7 +20,7 @@
         "./drag/transfer": "./drag/transfer.ts",
         "./focus/roving": "./focus/roving.ts",
         "./focus/scope": "./focus/scope.ts",
-        "./focus/within": "./focus/within.ts",
+        "./focus/first": "./focus/first.ts",
         "./keyboard/edit": "./keyboard/edit.ts",
         "./keyboard/shortcuts": "./keyboard/shortcuts.ts",
         "./keyboard/switcher-session": "./keyboard/switcher-session.ts",

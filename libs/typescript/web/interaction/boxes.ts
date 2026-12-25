@@ -1,0 +1,112 @@
+import { Array, Number, Option, Order, Struct } from 'effect';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const sides = { inline: ['left', 'right'], block: ['top', 'bottom'] } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Box {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+}
+
+interface Search {
+    readonly boxes: readonly Box[];
+    readonly origin: Box;
+    readonly view: Box;
+    readonly rtl: boolean;
+    readonly wrap: boolean;
+}
+
+interface Extent {
+    readonly near: number;
+    readonly far: number;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const extentOf = (box: Box, axis: keyof typeof sides, sign: 1 | -1 = 1): Extent => {
+    const [start, end] = sides[axis];
+    return sign > 0 ? { near: box[start], far: box[end] } : { near: -box[end], far: -box[start] };
+};
+
+const half = (one: Extent, other: Extent): number => Number.min(one.far - one.near, other.far - other.near) / 2;
+
+const follows = (one: Extent, other: Extent): boolean => one.near - other.far >= -half(one, other);
+
+const apart = (one: Extent, other: Extent): number => Number.max(one.near, other.near) - Number.min(one.far, other.far);
+
+const sameRow = (one: Box, other: Box): boolean => {
+    const here = extentOf(one, 'block');
+    const there = extentOf(other, 'block');
+    return apart(here, there) < -half(here, there);
+};
+
+const least = <A>(places: readonly A[], ...measures: readonly ((place: A) => number)[]): Option.Option<A> => Option.map(Option.liftPredicate(places, Array.isReadonlyArrayNonEmpty), Array.min(Order.combineAll(measures.map((measure) => Order.mapInput(Number.Order, measure)))));
+
+const listEnd =
+    (end: 'start' | 'end') =>
+    ({ boxes }: Search): Option.Option<number> =>
+        Option.liftPredicate(end === 'start' ? 0 : boxes.length - 1, (index) => index in boxes);
+
+const toward =
+    (axis: keyof typeof sides, sign: 1 | -1) =>
+    ({ boxes, origin, wrap }: Search): Option.Option<number> => {
+        const across = axis === 'block' ? 'inline' : 'block';
+        const from = extentOf(origin, axis, sign);
+        const places = boxes.flatMap((box, index) => (axis === 'block' || sameRow(box, origin) ? [{ index, along: extentOf(box, axis, sign), aside: apart(extentOf(box, across), extentOf(origin, across)) }] : []));
+        const nearest = (ahead: typeof places) =>
+            Option.flatMap(
+                least(ahead, ({ along }) => along.far),
+                (first) =>
+                    least(
+                        ahead.filter((place) => place === first || !follows(place.along, first.along)),
+                        ({ aside }) => aside,
+                        ({ along }) => along.near,
+                    ),
+            );
+        return nearest(places.filter(({ along }) => follows(along, from))).pipe(
+            Option.orElse(() => (wrap ? nearest(places) : Option.none())),
+            Option.map(({ index }) => index),
+        );
+    };
+
+const Boxes = {
+    sameRow,
+    intersects: (one: Box, other: Box): boolean => Math.round(one.left) < other.right && Math.round(one.right) > other.left && Math.round(one.top) < other.bottom && Math.round(one.bottom) > other.top,
+    meet: Struct.makeReducer<Box>({ left: Number.ReducerMax, top: Number.ReducerMax, right: Number.ReducerMin, bottom: Number.ReducerMin }).combineAll,
+    toward,
+    listEnd,
+    rowEnd: (end: 'start' | 'end') => (search: Search) => {
+        const { boxes, origin, rtl } = search;
+        const isColumn = !Array.zip(boxes, boxes.slice(1)).some(([one, next]) => sameRow(one, next));
+        const row = boxes.flatMap((box, index) => (sameRow(box, origin) ? [{ index, outward: (end === 'start') === rtl ? -box.right : box.left }] : []));
+        return isColumn
+            ? listEnd(end)(search)
+            : Option.map(
+                  least(row, ({ outward }) => outward),
+                  ({ index }) => index,
+              );
+    },
+    page: (sign: 1 | -1) => (search: Search) => {
+        const { boxes, origin, view } = search;
+        const within = boxes.map((box, index) => ({ index, box, aside: apart(extentOf(box, 'inline'), extentOf(origin, 'inline')), along: sign * (box.top - origin.top) })).filter(({ box, along }) => along > 0 && along <= view.bottom - view.top && !sameRow(box, origin));
+        return least(within, ({ along }) => -along).pipe(
+            Option.flatMap((last) =>
+                least(
+                    within.filter(({ box }) => sameRow(box, last.box)),
+                    ({ aside }) => aside,
+                ),
+            ),
+            Option.map(({ index }) => index),
+            Option.orElse(() => toward('block', sign)({ ...search, wrap: false })),
+        );
+    },
+} as const;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Boxes };

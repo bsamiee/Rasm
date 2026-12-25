@@ -1,38 +1,42 @@
-import { Array, Effect, MutableHashMap, Number, Schema, Stream, UndefinedOr } from 'effect';
-import { Mount, UiSchema } from 'effect/ui';
+import { Array, Duration, Effect, MutableHashMap, Number, Schema, Stream, UndefinedOr } from 'effect';
+import { Mount } from 'effect/ui';
+import { Boxes } from '#/boxes';
 import { Move } from '#/pointer/move';
-import { Rects } from '#/rects';
 import { EdgeScroll } from '#/scroll/edge';
+import { ListSelection } from '#/selection/list';
 import { withLatest } from '#/with-latest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Args = Schema.Struct({ item: Schema.String, ignore: Schema.optional(Schema.String), disabled: Schema.optional(Schema.Boolean) });
-
-const Event = UiSchema.TaggedEnum({ Covered: { ids: Schema.Array(Schema.String), combine: Schema.Literals(['replace', 'add', 'invert']) }, Settled: {}, Restored: {} });
+const Args = Schema.Struct({ item: Schema.String, ignore: Schema.optional(Schema.String), threshold: Schema.optional(Schema.Finite), hold: Schema.optional(Schema.Duration), disabled: Schema.optional(Schema.Boolean) });
 
 interface Point {
     readonly x: number;
     readonly y: number;
 }
 
+interface Drawing {
+    readonly from: Point;
+    readonly itemBoxes: MutableHashMap.MutableHashMap<string, DOMRect>;
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inContent = (node: Element, { x, y }: Point): Point => {
+const originOf = (node: Element): Point => {
     const { left, top } = node.getBoundingClientRect();
-    return { x: x - left - node.clientLeft + node.scrollLeft, y: y - top - node.clientTop + node.scrollTop };
+    return { x: node.scrollLeft - left - node.clientLeft, y: node.scrollTop - top - node.clientTop };
 };
 
-const box = (from: Point, to: Point) => ({ x: Number.min(from.x, to.x), y: Number.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) });
-
-const cover = (node: Element, item: string, known: MutableHashMap.MutableHashMap<string, DOMRect>, { x, y, width, height }: ReturnType<typeof box>): readonly string[] => {
+const findCovered = (node: Element, item: string, { from, itemBoxes }: Drawing, to: Point) => {
+    const origin = originOf(node);
+    const x = to.x + origin.x;
+    const y = to.y + origin.y;
+    const box = new DOMRect(Number.min(from.x, x), Number.min(from.y, y), Math.abs(x - from.x), Math.abs(y - from.y));
     node.querySelectorAll(`[${CSS.escape(item)}]`).forEach((element) => {
-        const rect = element.getBoundingClientRect();
-        const at = inContent(node, { x: rect.left, y: rect.top });
-        MutableHashMap.set(known, element.getAttribute(item) ?? '', new DOMRect(at.x, at.y, rect.width, rect.height));
+        const { left, top, width, height } = element.getBoundingClientRect();
+        MutableHashMap.set(itemBoxes, element.getAttribute(item) ?? '', new DOMRect(left + origin.x, top + origin.y, width, height));
     });
-    const covered = new DOMRect(x, y, width, height);
-    return Array.fromIterable(known).flatMap(([id, rect]) => (Rects.crosses(rect, covered) ? [id] : []));
+    return { box, ids: Array.fromIterable(itemBoxes).flatMap(([id, held]) => (Boxes.intersects(held, box) ? [id] : [])) };
 };
 
 const combine = ({ shift, ctrl, meta }: { readonly shift: boolean; readonly ctrl: boolean; readonly meta: boolean }) => {
@@ -40,32 +44,35 @@ const combine = ({ shift, ctrl, meta }: { readonly shift: boolean; readonly ctrl
     return ctrl === meta ? plain : 'invert';
 };
 
-const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> => {
-    const drags = ({ item, ignore = `[${CSS.escape(item)}]`, disabled }: typeof Args.Type) => ({ threshold: 4, ignore, disabled });
-    const paint = (drawn: Partial<ReturnType<typeof box>>) =>
-        (['x', 'y', 'width', 'height'] as const).forEach((name) => {
-            node.style.setProperty(`--marquee-${name}`, UndefinedOr.match(drawn[name], { onUndefined: () => null, onDefined: (length) => `${length}px` }));
-        });
-    const moves = EdgeScroll.stream(node, Move.stream(node, drags(args), Stream.map(changes, drags)), (move) => (Move.Event.guards.Started(move) || Move.Event.guards.Moved(move) ? { x: move.x, y: move.y, over: node } : undefined));
+const paint = (node: HTMLElement, box: Partial<Record<'x' | 'y' | 'width' | 'height', number>>): void =>
+    (['x', 'y', 'width', 'height'] as const).forEach((name) => {
+        node.style.setProperty(`--marquee-${name}`, UndefinedOr.match(box[name], { onUndefined: () => null, onDefined: (length) => `${length}px` }));
+    });
+
+const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof ListSelection.Event.Type> => {
+    const moveArgs = ({ item, ignore = `[${CSS.escape(item)}]`, threshold, hold = Duration.millis(250), disabled }: typeof Args.Type) => ({ threshold, ignore, hold, disabled });
+    const moves = EdgeScroll.stream(node, Move.stream(node, moveArgs(args), Stream.map(changes, moveArgs)), (move) => (Move.Event.guards.Started(move) || Move.Event.guards.Moved(move) ? { x: move.x, y: move.y, over: node } : undefined));
     return withLatest(args, changes, moves).pipe(
         Stream.mapAccum(
-            (): { readonly from: Point; readonly known: MutableHashMap.MutableHashMap<string, DOMRect> } => ({ from: { x: 0, y: 0 }, known: MutableHashMap.empty() }),
-            (drawing, [move, { item }]) => {
-                const covers = (held: Point & Parameters<typeof combine>[0]) => {
-                    const drawn = box(drawing.from, inContent(node, held));
-                    paint(drawn);
-                    return Event.Covered({ ids: cover(node, item, drawing.known, drawn), combine: combine(held) });
+            (): Drawing => ({ from: { x: 0, y: 0 }, itemBoxes: MutableHashMap.empty() }),
+            (last, [move, { item }]) => {
+                const origin = originOf(node);
+                const drawing = Move.Event.guards.Started(move) ? { from: { x: move.x + origin.x, y: move.y + origin.y }, itemBoxes: MutableHashMap.empty<string, DOMRect>() } : last;
+                const coverTo = (held: Point & Parameters<typeof combine>[0]) => {
+                    const { box, ids } = findCovered(node, item, drawing, held);
+                    paint(node, box);
+                    return ListSelection.Event.Covered({ ids, combine: combine(held) });
                 };
-                const reports: readonly (typeof Event.Type)[] = Move.Event.matchOrElse(move, { Moved: (moved) => [covers(moved)], Ended: (ended) => [covers(ended), Event.Settled()], Cancelled: () => [Event.Restored()] }, () => []);
-                return [Move.Event.guards.Started(move) ? { from: inContent(node, move), known: MutableHashMap.empty<string, DOMRect>() } : drawing, reports] as const;
+                const reports: readonly (typeof ListSelection.Event.Type)[] = Move.Event.matchOrElse(move, { Moved: (moved) => [coverTo(moved)], Ended: (ended) => [coverTo(ended), ListSelection.Event.Settled()], Cancelled: () => [ListSelection.Event.Restored()] }, () => []);
+                return [drawing, reports] as const;
             },
         ),
-        Stream.changesWith((one, other) => Event.guards.Covered(one) && Event.guards.Covered(other) && one.combine === other.combine && Array.makeEquivalence<string>(Object.is)(one.ids, other.ids)),
-        Stream.tap((event) => (Event.guards.Covered(event) ? Effect.void : Effect.sync(() => paint({})))),
+        Stream.changesWith((one, other) => one._tag === 'Covered' && other._tag === 'Covered' && one.combine === other.combine && Array.makeEquivalence<string>(Object.is)(one.ids, other.ids)),
+        Stream.tap(({ _tag }) => (_tag === 'Covered' ? Effect.void : Effect.sync(() => paint(node, {})))),
     );
 };
 
-const MarqueeSelection = Object.assign(Mount.makeStream('MarqueeSelection', { args: Args }, stream), { Args, Event, stream });
+const MarqueeSelection = Object.assign(Mount.makeStream('MarqueeSelection', { args: Args }, stream), { Args, stream });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -233,7 +233,7 @@ const make = <Data extends object, D, X extends ChartValue, Y extends ChartValue
                 Moved: ({ event }) =>
                     Move.Event.match(event, {
                         Hovered: ({ local }) => point(local),
-                        Left: leave,
+                        Exited: leave,
                         Started: ({ local }) => (brush === undefined ? point(local) : $.evolve({ drag: { from: local, to: local } })),
                         Moved: ({ local }) => ($.model.drag === null ? point(local) : $.evolve({ drag: { from: $.model.drag.from, to: local } })),
                         Ended: ({ local }) => ($.model.drag === null ? $.model : select({ from: $.model.drag.from, to: local })),
