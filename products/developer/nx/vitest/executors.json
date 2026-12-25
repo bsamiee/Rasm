@@ -1,7 +1,6 @@
 {
     "executors": {
         "test": { "implementation": "./dist/executors/run/executor#run", "batchImplementation": "./dist/executors/run/executor#run", "schema": "./executors/run/schema.json", "preferBatch": true, "description": "Runs each Nx task in its own Vitest process, on as many workers as its weight" },
-        "browser": { "implementation": "./dist/executors/run/executor#run", "batchImplementation": "./dist/executors/run/executor#run", "schema": "./executors/run/schema.json", "preferBatch": true, "description": "Runs each Nx task in its own Vitest process, on as many workers as its weight" },
         "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs Vitest 5 benchmarks in alternating merge-base and head rounds and compares the two sides with @rasm/benchmark statistics" }
     }
 }
