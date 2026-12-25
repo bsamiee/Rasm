@@ -78,6 +78,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
         let value = criterion.wrappedValue
         let summary = value.condition.summary(of: field.map { Text($0.title) } ?? Text(.unavailableFilter), options: field?.kind.options(in: locale) ?? [])
         let (tone, appearance): (SolvedColorScheme.Role, BadgeAppearance) = value.isEnabled ? (.accent, .subtle) : (.secondary, .outline)
+        let locked = Text("This filter cannot be removed.", bundle: .module)
         return HStack(spacing: theme.spacing.xxs) {
             Button {
                 editing = value.id
@@ -86,7 +87,7 @@ public struct FilterBar<Record, FieldID: Hashable & Sendable>: View {
             }.buttonStyle(.plain).contentShape(.focusEffect, theme.surfaceShape(.pill)).accessibilityHint(Text(.editFilter)).disabled(field == nil)
             Group {
                 switch value.isLocked {
-                case true: Image(systemName: "lock.fill").help(Text("This filter cannot be removed.", bundle: .module))
+                case true: Image(systemName: "lock.fill").accessibilityLabel(locked).help(locked)
                 case false: IconButton(Text("Remove \(summary)", bundle: .module), systemImage: "xmark") { query.criteria.remove(id: value.id) }
                 }
             }.imageScale(.small).foregroundStyle(.theme(.muted))

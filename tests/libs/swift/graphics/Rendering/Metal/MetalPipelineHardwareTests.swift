@@ -199,13 +199,13 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
 
     @Test func anArchiveHoldsThePipelinesThatWereMade() async {
         await #expect(processExitsWith: .success) {
-            try await GPU.withoutShaderValidation { gpu in
-                try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveHoldsWhatWasMade(on: gpu.device, in: folder.url) }
+            try await GPU.withoutShaderValidation { gpu in try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveHoldsWhatWasMade(on: gpu.device, in: folder.url) }
             }
         }
     }
 
-    @Test(.temporaryFolder, arguments: [Array("no archive".utf8), [], [0xCB, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]] as [[UInt8]]) func drawsWhenItsPipelineArchiveCannotBeRead(_ content: [UInt8]) async throws {
+    @Test(.temporaryFolder, arguments: [Array("no archive".utf8), [], [0xCB, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]] as [[UInt8]]) func drawsWhenItsPipelineArchiveCannotBeRead(_ content: [UInt8]) async throws
+    {
         let folder = try TemporaryFolder.current.url
         let stale = try PipelineArchives(of: .rendering, in: folder).next()
         try Data(content).write(to: stale)
@@ -216,9 +216,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
 
     @Test func eachRunAddsItsPipelinesToTheArchivesOfTheRunsBefore() async {
         await #expect(processExitsWith: .success) {
-            try await GPU.withoutShaderValidation { gpu in
-                try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveOfEachRun(on: gpu.device, in: folder.url) }
-            }
+            try await GPU.withoutShaderValidation { gpu in try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveOfEachRun(on: gpu.device, in: folder.url) } }
         }
     }
 

@@ -265,8 +265,8 @@ extension FoilRelief {
     }
 }
 
-extension FoilRelief: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
-extension Grating: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension FoilRelief { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension Grating { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension Scatter {
     public static let foilStars = Self(spacing: 0.025, size: 0.0012, density: 0.22, brightness: -2, levels: 3, rise: 0.65)

@@ -54,6 +54,7 @@ Tags:
           - { Name: wander_rate, SwiftName: wanderRate }
     - Name: metal_cluster_parameters
       SwiftName: ClusterParameters
+      SwiftConformsTo: Swift.Equatable
       Fields:
           - { Name: knot_radius, SwiftName: knotRadius }
           - { Name: knot_count, SwiftName: knotCount }
@@ -114,7 +115,7 @@ Tags:
 
     - { Name: metal_iris_parameters, SwiftName: IrisParameters }
     - { Name: metal_lens_distortion_parameters, SwiftName: LensDistortionParameters }
-    - { Name: metal_lens_glass, SwiftName: LensGlass }
+    - { Name: metal_lens_glass, SwiftName: LensGlass, SwiftConformsTo: Swift.Equatable }
     - Name: metal_light
       SwiftName: LightRecord
       Fields:
@@ -149,7 +150,7 @@ Tags:
     - { Name: metal_dielectric, SwiftName: Dielectric }
     - { Name: metal_conductor, SwiftName: Conductor }
     - { Name: metal_film_layer, SwiftName: FilmLayer }
-    - { Name: metal_grating, SwiftName: Grating }
+    - { Name: metal_grating, SwiftName: Grating, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_fiber, SwiftName: Fiber }
     - Name: metal_measured_lobe
       SwiftName: MeasuredLobe

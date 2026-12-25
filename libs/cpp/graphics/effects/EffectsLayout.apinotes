@@ -28,6 +28,7 @@ Tags:
     - { Name: shader_stroke_position, SwiftName: StrokePosition, EnumKind: CFClosedEnum }
     - Name: shader_foil_relief
       SwiftName: FoilRelief
+      SwiftConformsTo: Swift.Equatable
       Fields:
           - { Name: cross_lines, SwiftName: crossLines }
     - { Name: shader_foil, SwiftName: Foil }

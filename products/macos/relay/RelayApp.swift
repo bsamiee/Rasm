@@ -35,9 +35,7 @@ internal import UserNotifications
     init(
         store: AccountStore, opensAtLogin: Bool = true, loginStatus: SMAppService.Status = .notRegistered, limitAlert: Double = UsageLevel.critical.rawValue,
         notifications: NotificationDelivery? = nil, widgets: UsageFile? = nil
-    ) {
-        (self.store, self.opensAtLogin, self.loginStatus, self.limitAlert, self.notifications, self.widgets) = (store, opensAtLogin, loginStatus, limitAlert, notifications, widgets)
-    }
+    ) { (self.store, self.opensAtLogin, self.loginStatus, self.limitAlert, self.notifications, self.widgets) = (store, opensAtLogin, loginStatus, limitAlert, notifications, widgets) }
 
     private var highestUse: (account: AccountModel, fraction: Double)? {
         store.accounts.filter { model in model.isActive && model.usage != nil && !model.usageIsStale }.map { model in (account: model, fraction: model.usedFraction(at: store.signInsCheckedAt)) }.max {
@@ -77,18 +75,14 @@ internal import UserNotifications
         }
         let signIns = Observations { [self] in panel.isPresented ? [] : [store.signIn.flatMap(AccountNotice.init(signIn:))].compactMap(\.self) }.removeDuplicates()
         let resets = Observations { [store] in store.resetNotices }.removeDuplicates()
-        let usage = Observations { [store] in
-            store.phase.is(\.ready) && !store.accounts.contains { model in model.running?.kind == .refresh } ? UsageEntry.changes(of: store.accounts) : nil
-        }
+        let usage = Observations { [store] in store.phase.is(\.ready) && !store.accounts.contains { model in model.running?.kind == .refresh } ? UsageEntry.changes(of: store.accounts) : nil }
         let names = Observations { [store] in store.accounts.map(\.account.identifyingName) }.removeDuplicates()
         await withDiscardingTaskGroup { group in
             let clockChanges = NotificationCenter.default.signals(of: Date.self, for: .systemClockDidChange)
             group.addTask(name: "Clock changes") { await clockChanges.cancelOnGracefulShutdown().forEach { _ in await self.store.reschedule() } }
             group.addTask(name: "Sign-in notices") { await signIns.cancelOnGracefulShutdown().forEach { notices in await self.deliver(notices, in: "sign-in") } }
             group.addTask(name: "Reset notices") { await resets.cancelOnGracefulShutdown().forEach { notices in await self.deliver(notices, in: "reset") } }
-            group.addTask(name: "Widgets") {
-                await usage.compactMap { @Sendable entries in entries }.removeDuplicates().cancelOnGracefulShutdown().forEach { entries in await self.publish(entries) }
-            }
+            group.addTask(name: "Widgets") { await usage.compactMap { @Sendable entries in entries }.removeDuplicates().cancelOnGracefulShutdown().forEach { entries in await self.publish(entries) } }
             group.addTask(name: "Shortcut parameters") { await names.cancelOnGracefulShutdown().forEach { _ in RelayShortcuts.updateAppShortcutParameters() } }
             group.addTask(name: "Notification responses") { [notifications] in
                 await notifications?.responses.cancelOnGracefulShutdown().forEach { response in await self.answer(response, in: session) }
@@ -141,9 +135,7 @@ internal import UserNotifications
 
     // --- [WIDGETS]
 
-    private func publish(_ entries: [UsageEntry]) {
-        do { try widgets?.publish(entries) } catch { Logger(label: String(reflecting: Self.self)).error("widget usage not written", error: error) }
-    }
+    private func publish(_ entries: [UsageEntry]) { do { try widgets?.publish(entries) } catch { Logger(label: String(reflecting: Self.self)).error("widget usage not written", error: error) } }
 
     // --- [LOGIN_ITEM]
 
@@ -185,7 +177,8 @@ extension UsageEntry.Account {
             meters: windows.map { window in
                 let isCurrent = !model.usageIsStale && usage?.isCurrent(window) == true
                 let hasReset = isCurrent && window.hasReset(at: date)
-                return UsageEntry.Meter(id: "\(window.kind)", name: window.name, fraction: hasReset ? 0 : window.fraction, resetsAt: hasReset || !isCurrent ? nil : window.resetsAt, isCurrent: isCurrent)
+                return UsageEntry.Meter(
+                    id: "\(window.kind)", name: window.name, fraction: hasReset ? 0 : window.fraction, resetsAt: hasReset || !isCurrent ? nil : window.resetsAt, isCurrent: isCurrent)
             })
     }
 }
@@ -224,10 +217,16 @@ nonisolated extension RefreshSchedule.Conditions {
 
 public func runRelay() -> Never {
     let keys = MenuBar.defaultsKeys
-    let (opensAtLogin, limitAlert) = (UserDefaults.standard.object(forKey: keys.opensAtLogin) as? Bool ?? true, UserDefaults.standard.object(forKey: keys.limitAlert) as? Double ?? UsageLevel.critical.rawValue)
+    let (opensAtLogin, limitAlert) = (
+        UserDefaults.standard.object(forKey: keys.opensAtLogin) as? Bool ?? true, UserDefaults.standard.object(forKey: keys.limitAlert) as? Double ?? UsageLevel.critical.rawValue
+    )
     let notifications = NotificationDelivery()
     var app = AppLifecycle(scopes: [MenuBar.self]) {
-        [MenuBar(store: AccountStore(state: AppIdentity.current.state), opensAtLogin: opensAtLogin, loginStatus: LaunchdService.mainApp.status, limitAlert: limitAlert, notifications: notifications, widgets: .shared)]
+        [
+            MenuBar(
+                store: AccountStore(state: AppIdentity.current.state), opensAtLogin: opensAtLogin, loginStatus: LaunchdService.mainApp.status, limitAlert: limitAlert, notifications: notifications,
+                widgets: .shared)
+        ]
     }
     app.loginItems = { _ in opensAtLogin ? [.mainApp] : [] }
     app.observability = .process(logging: .init(file: .init(age: .seconds(45 * 86_400))))

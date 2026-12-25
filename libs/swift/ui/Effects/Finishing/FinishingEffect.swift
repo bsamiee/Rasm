@@ -260,7 +260,7 @@ public enum FinishingEffect: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EngravedLines: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension EngravedLines { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension Angle { internal var turned: Float { radians.isFinite ? Float(radians.truncatingRemainder(dividingBy: 2 * .pi)) : 0 } }
 

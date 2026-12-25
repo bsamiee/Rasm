@@ -310,7 +310,9 @@ extension ApplicationSession {
         let closed = OrderedSet(containers.map(\.ref)).compactMap { ref in open[ref] }
         let refs = Set(closed.map(\.ref))
         switch refs.isEmpty {
-        case true: return pruneHandles()
+        case true:
+            pruneHandles()
+            return
         case false: ()
         }
         open.removeAll { ref, _ in refs.contains(ref) }

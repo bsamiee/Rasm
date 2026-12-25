@@ -197,7 +197,7 @@ extension ClusterParameters {
     public static let open = Self(core: 0.4, falloff: 1, flattening: 0.4, segregation: 0, knots: 0.35, knotRadius: 0.22, edge: 0.5, knotCount: 4)
 }
 
-extension ClusterParameters: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension ClusterParameters { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension SurfaceEffect where Self == Starfield {
     public static var starfield: Self { Self() }

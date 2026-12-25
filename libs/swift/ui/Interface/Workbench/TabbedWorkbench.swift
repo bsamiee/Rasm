@@ -383,12 +383,12 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let inset = metrics.tabHorizontalPadding ?? theme.spacing.sm
         let closeSpace = (metrics.tabContentSpacing ?? theme.spacing.sm) + theme.spacing.xl
         let closes: @MainActor () -> Void = { Task { await close(tab.id) } }
-        let (pin, trailing, onClose): (Image?, CGFloat, (@MainActor () -> Void)?) = pinned ? (Image(systemName: "pin.fill"), inset, nil) : (nil, closeSpace, closes)
+        let (trailing, onClose): (CGFloat, (@MainActor () -> Void)?) = pinned ? (inset, nil) : (closeSpace, closes)
         let selection = theme.colors.selected.swiftUIColor.opacity(isActivePane && appearsActive ? 1 : theme.controls.inactiveOpacity)
         let (traits, fill): (AccessibilityTraits, SwiftUI::Color) = isSelected ? (.isSelected, selection) : ([], .clear)
         let label = HStack(spacing: metrics.tabLabelSpacing ?? theme.spacing.xs) {
             PanelLabel(panel: panel, spacing: metrics.tabLabelSpacing, isPreview: tab.kind == .preview)
-            pin.map { $0.accessibilityLabel(Text(.pinned)) }
+            pinned ? Image(systemName: "pin.fill").accessibilityLabel(Text(.pinned)) : nil
         }.padding(.leading, inset).padding(.trailing, trailing).padding(.vertical, metrics.tabVerticalPadding ?? theme.spacing.xs).contentShape(tabShape)
         let button = Button {
             select(tab.id, in: pane)

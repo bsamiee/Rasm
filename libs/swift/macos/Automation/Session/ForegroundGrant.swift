@@ -173,8 +173,7 @@ struct PermittedFront: Sendable {
         let running = NSWorkspace.shared.observe(\.runningApplications) { _, _ in launched.yield(nil) }
         let listed = await Self.listed()
         let fresh = Held(
-            list: list, lock: lock, launching: launching, running: running, joining: Task { await launches.forEach { launch in await self.join(launch) } },
-            applications: listed[case: \.success] ?? [])
+            list: list, lock: lock, launching: launching, running: running, joining: Task { await launches.forEach { launch in await self.join(launch) } }, applications: listed[case: \.success] ?? [])
         switch listed {
         case .success: return fresh
         case .failure(let failure): throw failure.adding([fresh.end()])

@@ -72,7 +72,7 @@ public struct StarRating: View {
                     Image(systemName: theme.rating.filledSymbol).resizable().scaledToFit().foregroundStyle(isEnabled ? theme.rating.tint ?? theme.colors.warning : theme.colors.disabled).mask(
                         alignment: .leading
                     ) { Rectangle().frame(width: size * fill) }
-                }.frame(width: size, height: size).motionAnimation(.micro, value: fill)
+                }.frame(width: size, height: size).motionAnimation(.micro, value: fill).accessibilityHidden(true)
             }
         }
     }

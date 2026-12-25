@@ -115,6 +115,7 @@ disabled_rules:
     - prefer_nimble # Swift Testing `#expect`
     - trailing_closure # OnlyOneTrailingClosureArgument for APIs taking several closures
     # Report correct code
+    - accessibility_trait_for_button # Reads no conditional trait, `accessibilityRepresentation`, or control inside the tapped view
     - capture_variable # Views and locks copy a property into a closure on purpose, and `weak` needs the list
     - convenience_type # Macro-attributed types such as `@MemberwiseInit` expand to instances, `no-convenience-type` reads attributes
     - direct_return # Typed bindings a `switch` expression needs to infer its cases
@@ -163,6 +164,9 @@ discouraged_direct_init:
         - NumberFormatter
         - PersonNameComponentsFormatter
         - RelativeDateTimeFormatter
+empty_count:
+    # A bare `count` is the number an `isEmpty` reads
+    only_after_dot: true
 legacy_objc_type:
     # `NSDictionary` compares a property list, which `[String: Any]` cannot, and `NSArray` is what a C callback hands over
     allowed_types: [NSArray, NSDictionary, NSNumber, NSString, NSURL]

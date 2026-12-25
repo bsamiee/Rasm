@@ -59,9 +59,7 @@ extension RunningApplication {
 
     @MainActor public static var listed: [NSRunningApplication] { NSWorkspace.shared.runningApplications.map(\.self) }
 
-    public static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) async throws(ApplicationError) -> [Self] {
-        try await listed.filter(filter).map(live).compactMap(\.self)
-    }
+    public static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) async throws(ApplicationError) -> [Self] { try await listed.filter(filter).map(live).compactMap(\.self) }
 
     static func live(_ application: NSRunningApplication) throws(ApplicationError) -> Self? {
         switch Result(catching: { () throws(ApplicationError) in try Self(application) }) {

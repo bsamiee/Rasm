@@ -308,8 +308,7 @@ public final class Renderer: Sendable {
             case nil:
                 let archives = pipelineArchive.map { folder in PipelineArchives(of: key, in: folder) }
                 let library = try PipelineLibrary(
-                    device: device, bundle: key, capture: archives == nil ? [] : .captureBinaries,
-                    lookupArchives: archives?.load { url in try? device.pipelineArchive(at: url) } ?? [])
+                    device: device, bundle: key, capture: archives == nil ? [] : .captureBinaries, lookupArchives: archives?.load { url in try? device.pipelineArchive(at: url) } ?? [])
                 libraries[key] = library
                 return library
             }

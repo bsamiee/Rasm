@@ -162,7 +162,7 @@ public struct MaterialPattern: Sendable {
     }
 
     public convenience init(contentsOf url: URL, in library: MaterialLibrary, loading load: (Image) throws(RenderingError) -> (any MTLTexture)? = { _ in nil }) throws(RenderingError) {
-        let text = try RenderingError.bridging(as: { .libraryNotFound(url, $0) }) { try String(contentsOf: url, encoding: .utf8) }
+        let text = try RenderingError.bridging(as: { .libraryNotFound(url, $0) }, { try String(contentsOf: url, encoding: .utf8) })
         try self.init(text, in: library, loading: load)
     }
 

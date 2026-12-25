@@ -105,9 +105,7 @@ struct LayoutsAndFeedbackTests {
 
     @Test(arguments: [(0.79, nil), (0.8, .warning), (0.97, .destructive), (-1, nil), (.nan, nil)] as [(Double, SolvedColorScheme.Role?)]) func aMeterShowsTheHighestThresholdItReached(
         fraction: Double, role: SolvedColorScheme.Role?
-    ) {
-        expectNoDifference(MeterOptions(thresholds: [.destructive: 0.95, .warning: 0.8]).threshold(reachedBy: fraction), role)
-    }
+    ) { expectNoDifference(MeterOptions(thresholds: [.destructive: 0.95, .warning: 0.8]).threshold(reachedBy: fraction), role) }
 
     @Test func aFinishedMarqueeStartsAgainWhenAskedAndRestsWhenThePointerLeaves() {
         let run = MarqueeLaps.Run(distance: 120, travelTime: .seconds(4), pause: .seconds(1), returns: false)

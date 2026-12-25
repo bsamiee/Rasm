@@ -28,9 +28,15 @@ private struct ChoiceCard<Item: Identifiable & Sendable, Row: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             Text(title).textRole(.headline).accessibilityAddTraits(.isHeader).padding([.horizontal, .top], theme.spacing.sm)
-            List(selection: $selection) { ForEach(items) { item in row(item).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect).onTapGesture { choose(item) } } }.contextMenu(
-                forSelectionType: Item.ID.self
-            ) { _ in
+            List(selection: $selection) {
+                ForEach(items) { item in
+                    Button {
+                        choose(item)
+                    } label: {
+                        row(item).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                    }.buttonStyle(.plain)
+                }
+            }.contextMenu(forSelectionType: Item.ID.self) { _ in
             } primaryAction: { ids in
                 items.first { ids.contains($0.id) }.map { choose($0) }
             }.scrollContentBackground(.hidden).frame(height: theme.panels.choiceMaxHeight)

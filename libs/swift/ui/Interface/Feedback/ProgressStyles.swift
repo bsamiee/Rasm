@@ -401,7 +401,7 @@ private struct ReadingLabels<Label: View, Value: View>: View {
 
     private func readingValue(role: Typography.Role) -> some View {
         HStack(spacing: theme.spacing.xxs) {
-            status.flatMap { role in role.status.symbol.map { Image(systemName: $0).foregroundStyle(.theme(role)) } }
+            status.flatMap { role in role.status.symbol.map { Image(systemName: $0).foregroundStyle(.theme(role)).accessibilityHidden(true) } }
             value?.monospacedDigit().foregroundStyle(theme.colors[valueTone]).contentTransition(.opacity)
         }.font(theme.typography.font(for: role))
     }

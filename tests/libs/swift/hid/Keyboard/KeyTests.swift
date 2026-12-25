@@ -17,9 +17,8 @@ struct KeyTests {
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(Key.self, from: Data(stored.utf8)) }
     }
 
-    @Test(arguments: [("\u{F700}", Key.special(.up)), ("\u{F708}", .special(.f5)), ("\u{F717}", .special(.f20)), ("\u{F728}", .special(.forwardDelete)), ("l", .character("l"))]) func readsTheCharacterAppKitGivesAFunctionKey(
-        character: Character, key: Key
-    ) { expectNoDifference(Key(character), key) }
+    @Test(arguments: [("\u{F700}", Key.special(.up)), ("\u{F708}", .special(.f5)), ("\u{F717}", .special(.f20)), ("\u{F728}", .special(.forwardDelete)), ("l", .character("l"))])
+    func readsTheCharacterAppKitGivesAFunctionKey(character: Character, key: Key) { expectNoDifference(Key(character), key) }
 
     @Test func writesEqualChordsAsEqualBytes() throws {
         let chord = #"{"key":"k","modifiers":["command","shift","option","control"]}"#

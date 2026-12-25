@@ -107,7 +107,7 @@ private struct ProviderTabs: View {
     @Binding var provider: Provider
 
     var body: some View {
-        TabRow("Providers", Provider.allCases, selection: $provider) { provider in PickerOption(provider.name, icon: .image(Image(provider.symbol))) }.labelStyle(.iconOnly).tabRowStyle(
+        TabRow("Providers", Provider.allCases, selection: $provider) { provider in PickerOption(provider.name, icon: .image(Image(decorative: provider.symbol))) }.labelStyle(.iconOnly).tabRowStyle(
             TabRowStyle(glyphSize: theme.spacing.lg + theme.spacing.xxs, height: theme.spacing.xxl + theme.spacing.xs))
     }
 }
@@ -301,12 +301,17 @@ struct AccountCard: View {
         let store = menuBar.store
         let extent = metrics.minimumDimension
         let size = max(0, extent - 2 * metrics.padding.height)
-        let (image, title, isEnabled, act): (Image, LocalizedStringKey, Bool, (AccountModel) -> Void) =
+        let (title, isEnabled, act): (LocalizedStringKey, Bool, (AccountModel) -> Void) =
             switch signIn {
-            case .some: (Image(systemName: "person.crop.circle"), "Sign in", store.canSignIn(model), store.signIn)
-            case nil: (Image(model.provider.symbol), model.isActive ? "Active account" : "Switch account", store.canActivate(model), store.activate)
+            case .some: ("Sign in", store.canSignIn(model), store.signIn)
+            case nil: (model.isActive ? "Active account" : "Switch account", store.canActivate(model), store.activate)
             }
-        let mark = image.resizable().scaledToFit().accessibilityHidden(true).frame(width: size, height: size)
+        let mark = Group {
+            switch signIn {
+            case .some: Image(systemName: "person.crop.circle").resizable()
+            case nil: Image(model.provider.symbol).resizable()
+            }
+        }.scaledToFit().accessibilityHidden(true).frame(width: size, height: size)
         return ZStack {
             switch (signIn, model.isActive) {
             case (nil, true): mark.frame(width: extent, height: extent).surface(.accent(), in: Circle()).help(Text(title)).accessibilityElement(children: .ignore).accessibilityLabel(Text(title))

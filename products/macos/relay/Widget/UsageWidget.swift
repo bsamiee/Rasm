@@ -22,7 +22,7 @@ public struct ShowUsageIntent: AppIntent {
 
     public init() {}
 
-    @MainActor public func perform() async -> some IntentResult {
+    @MainActor public func perform() -> some IntentResult {
         presenter.present()
         return .result()
     }
@@ -40,13 +40,13 @@ struct UsageProvider: TimelineProvider, ControlValueProvider {
         }
     }
 
-    func placeholder(in context: Context) -> UsageEntry { .sample }
+    func placeholder(in _: Context) -> UsageEntry { .sample }
 
     func getSnapshot(in context: Context, completion: @escaping @Sendable (UsageEntry) -> Void) { completion(context.isPreview ? .sample : timeline.first ?? .sample) }
 
-    func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<UsageEntry>) -> Void) { completion(Timeline(entries: timeline, policy: .never)) }
+    func getTimeline(in _: Context, completion: @escaping @Sendable (Timeline<UsageEntry>) -> Void) { completion(Timeline(entries: timeline, policy: .never)) }
 
-    func currentValue() async -> UsageEntry { timeline.first ?? .sample }
+    func currentValue() -> UsageEntry { timeline.first ?? .sample }
 }
 
 // --- [VIEWS] ---------------------------------------------------------------------------
@@ -69,7 +69,9 @@ private struct MeterView: View {
             HStack(spacing: 4) {
                 Text(meter.name)
                 Spacer(minLength: 0)
-                meter.resetsAt.map { reset in Text(reset, style: .relative).foregroundStyle(.secondary).multilineTextAlignment(.trailing).accessibilityLabel(Text("Resets in \(reset, style: .relative)")) }
+                meter.resetsAt.map { reset in
+                    Text(reset, style: .relative).foregroundStyle(.secondary).multilineTextAlignment(.trailing).accessibilityLabel(Text("Resets in \(reset, style: .relative)"))
+                }
                 Text(meter.fraction.formattedUse(in: locale)).monospacedDigit()
             }.font(.caption).lineLimit(1)
         }.gaugeStyle(.accessoryLinearCapacity).tint(tint).opacity(meter.isCurrent ? 1 : 0.5).widgetAccentable()
@@ -120,8 +122,9 @@ struct UsageWidget: Widget {
     nonisolated static let kind = String(describing: Self.self)
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: UsageProvider()) { entry in UsageView(entry: entry) }
-            .configurationDisplayName("Usage").description("Shows how much of its limits each active account has used.").supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        StaticConfiguration(kind: Self.kind, provider: UsageProvider()) { entry in UsageView(entry: entry) }.configurationDisplayName("Usage").description(
+            "Shows how much of its limits each active account has used."
+        ).supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 

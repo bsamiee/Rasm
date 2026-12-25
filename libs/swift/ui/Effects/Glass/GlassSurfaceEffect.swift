@@ -228,7 +228,7 @@ extension RefractiveIndex {
 
 internal func identical<Value: BitwiseCopyable>(_ left: Value, _ right: Value) -> Bool { Data(elements: [left]) == Data(elements: [right]) }
 
-extension LensGlass: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension LensGlass { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension MaterialLighting {
     internal var glassLightColors: [Color] { lights.map(\.color) + [sky, horizon, strip] }

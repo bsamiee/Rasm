@@ -71,7 +71,9 @@ internal import Testing
         let file = try TemporaryFolder.current.url.appending(component: "turn.lock")
         try await MachineLock(file).withLock {
             await #expect(processExitsWith: .success) { [file = file as URL] in try await Watchdog(limit: .seconds(10)).run("The first child") { try await MachineLock(file).withLock {} } }
-            await #expect(processExitsWith: .exitCode(7)) { [file = file as URL] in try await Watchdog(limit: .seconds(10)).run("The second child") { try await MachineLock(file).withLock { _exit(7) } } }
+            await #expect(processExitsWith: .exitCode(7)) { [file = file as URL] in
+                try await Watchdog(limit: .seconds(10)).run("The second child") { try await MachineLock(file).withLock { _exit(7) } }
+            }
             await #expect(processExitsWith: .success) { [file = file as URL] in try await Watchdog(limit: .seconds(10)).run("The third child") { try await MachineLock(file).withLock {} } }
         }
         try await MachineLock(file).withLock(recover: refuse) {}

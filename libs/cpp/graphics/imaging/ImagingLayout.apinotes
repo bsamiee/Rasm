@@ -521,7 +521,7 @@ Tags:
           - { Name: alternate_offset, SwiftName: alternateOffset }
     - { Name: Light_leak, SwiftName: LightLeakParameters }
     - { Name: Engraving, SwiftName: EngravingParameters }
-    - { Name: Engraved_lines, SwiftName: EngravedLines }
+    - { Name: Engraved_lines, SwiftName: EngravedLines, SwiftConformsTo: Swift.Equatable }
     - Name: Render_occlusion
       SwiftName: OcclusionRenderingParameters
       Fields:

@@ -95,6 +95,4 @@ extension Double {
     }
 }
 
-extension [UsageEntry] {
-    func timeline(at now: Date) -> Self { [(last { entry in entry.date <= now } ?? UsageEntry(date: now, accounts: [])).dated(now)] + filter { entry in entry.date > now } }
-}
+extension [UsageEntry] { func timeline(at now: Date) -> Self { [(last { entry in entry.date <= now } ?? UsageEntry(date: now, accounts: [])).dated(now)] + filter { entry in entry.date > now } } }

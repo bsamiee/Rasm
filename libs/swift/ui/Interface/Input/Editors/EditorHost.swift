@@ -188,7 +188,7 @@ internal import os
         textView.onAssistance = { [weak self] chosen in self?.editor?.behavior.assistance?.wrappedValue = chosen }
         rotors.textView = textView
         rotors.landmarks = { [weak self] kind in self?.landmarks(kind) ?? [] }
-        textView.rotors = { [weak self] in self.map { controller in controller.rotors.offered(in: controller.editor?.locale ?? .current) } ?? [] }
+        textView.rotors = { [weak self] in self?.rotors.offered(in: self?.editor?.locale ?? .current) ?? [] }
         textView.onLineCommand = { [weak self] command in self?.perform(command) ?? false }
         textView.openLink = { [weak self] index in
             switch (self?.editor?.mode, self?.highlighting.markdownRuns.first { run in NSLocationInRange(index, run.range) }?.target) {
@@ -301,16 +301,14 @@ internal import os
         gutterView.diagnostics = presentation.diagnostics
         gutterView.folds = presentation.position.folds
         nativeFolds = presentation.position.folds
-        let actions: [(title: LocalizedStringResource, isOffered: Bool, act: @MainActor (EditorTextController) -> Bool)] = [
-            (LocalizedStringResource.toggleBreakpoint, requested.isEnabled && requested.breakpoints != nil, { $0.toggleBreakpoint() }),
-            (LocalizedStringResource.toggleFold, true, { $0.perform(.toggleFold) }), (LocalizedStringResource.unfoldAll, !presentation.position.folds.isEmpty, { $0.perform(.unfoldAll) }),
-            (LocalizedStringResource.nextProblem, !presentation.diagnostics.isEmpty, { $0.perform(.nextProblem) }),
-            (LocalizedStringResource.previousProblem, !presentation.diagnostics.isEmpty, { $0.perform(.previousProblem) })
+        let actions: [(title: LocalizedStringResource, isOffered: Bool, act: @MainActor (EditorTextController?) -> Bool?)] = [
+            (LocalizedStringResource.toggleBreakpoint, requested.isEnabled && requested.breakpoints != nil, { $0?.toggleBreakpoint() }),
+            (LocalizedStringResource.toggleFold, true, { $0?.perform(.toggleFold) }), (LocalizedStringResource.unfoldAll, !presentation.position.folds.isEmpty, { $0?.perform(.unfoldAll) }),
+            (LocalizedStringResource.nextProblem, !presentation.diagnostics.isEmpty, { $0?.perform(.nextProblem) }),
+            (LocalizedStringResource.previousProblem, !presentation.diagnostics.isEmpty, { $0?.perform(.previousProblem) })
         ]
         textView.setAccessibilityCustomActions(
-            actions.filter(\.isOffered).map { action in
-                NSAccessibilityCustomAction(name: action.title.resolved(in: locale)) { [weak self] in self.map { controller in action.act(controller) } ?? false }
-            })
+            actions.filter(\.isOffered).map { action in NSAccessibilityCustomAction(name: action.title.resolved(in: locale)) { [weak self] in action.act(self) ?? false } })
     }
 
     private func toggleBreakpoint() -> Bool { gutterView.toggleBreakpoint(atLine: gutterView.lineIndex.lineIndex(atUTF16Offset: textView.selectedRange().location)) }

@@ -77,10 +77,11 @@ internal import Observation
             case nil: isActive ? min(active, spacing) : spacing
             case let failure?: isActive || failure.cause.isTransient ? active : max(active, spacing)
             }
-        return running == nil && (usageReadAt ?? usage?.observedAt).map { read in
-            let spaced = read.addingTimeInterval(interval / .seconds(1))
-            return !(read..<min(spaced, pendingReset ?? spaced)).contains(now)
-        } ?? true
+        return running == nil
+            && (usageReadAt ?? usage?.observedAt).map { read in
+                let spaced = read.addingTimeInterval(interval / .seconds(1))
+                return !(read..<min(spaced, pendingReset ?? spaced)).contains(now)
+            } ?? true
     }
 
     // --- [ENCODING]

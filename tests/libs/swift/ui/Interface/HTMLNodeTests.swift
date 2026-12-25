@@ -18,8 +18,7 @@ private let clips: [(String, String)] = [
         "| a | b | c |\n| --- | --: | :-: |\n| 1\\|2 | 3<br>4 |  |"
     ), ("<b style=\"font-weight:normal\"><p>a</p><ul><li><span style=\"font-weight: 700; font-style: italic\">b </span>c</li></ul></b>", "a\n\n- ***b*** c"),
     ("<h1>a</h1><unknown-tag>1. b</unknown-tag><style>p{}</style><p># c</p><p>- d *e* [f]</p>", "# a\n\n1\\. b\n\n\\# c\n\n\\- d \\*e\\* \\[f\\]"), ("<h1>\u{1F680} é</h1>", "# \u{1F680} é"),
-    ("<pre><button>Copy</button><code>let a = 1</code></pre>", "```\nlet a = 1\n```"),
-    ("<h1>a<br>b</h1><p>c<br># d<br>---</p><p>&gt;e &amp;lt;</p>", "# a b\n\nc\\\n\\# d\\\n\\---\n\n\\>e \\&lt;")
+    ("<pre><button>Copy</button><code>let a = 1</code></pre>", "```\nlet a = 1\n```"), ("<h1>a<br>b</h1><p>c<br># d<br>---</p><p>&gt;e &amp;lt;</p>", "# a b\n\nc\\\n\\# d\\\n\\---\n\n\\>e \\&lt;")
 ]
 
 // --- [TESTS] ---------------------------------------------------------------------------

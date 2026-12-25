@@ -435,14 +435,16 @@ extension ProcessInstance {
 extension ProcessInstance.Record {
     fileprivate init(_ process: proc_bsdinfo) {
         self.init(
-            instance: ProcessInstance(process), user: (process.pbi_uid, process.pbi_ruid), terminal: dev_t(bitPattern: process.e_tdev), hasEnded: Int32(process.pbi_status) == SZOMB || process.pbi_flags & UInt32(PROC_FLAG_INEXIT) != 0)
+            instance: ProcessInstance(process), user: (process.pbi_uid, process.pbi_ruid), terminal: dev_t(bitPattern: process.e_tdev),
+            hasEnded: Int32(process.pbi_status) == SZOMB || process.pbi_flags & UInt32(PROC_FLAG_INEXIT) != 0)
     }
 
     fileprivate init(_ entry: kinfo_proc) {
         let (process, session) = unsafe (entry.kp_proc, entry.kp_eproc)
         let started = unsafe UInt64(process.p_starttime.tv_sec) * USEC_PER_SEC + UInt64(process.p_starttime.tv_usec)
         unsafe self.init(
-            instance: ProcessInstance(pid: process.p_pid, started: started), user: (session.e_ucred.cr_uid, session.e_pcred.p_ruid), terminal: session.e_tdev, hasEnded: Int32(process.p_stat) == SZOMB || process.p_flag & P_WEXIT != 0)
+            instance: ProcessInstance(pid: process.p_pid, started: started), user: (session.e_ucred.cr_uid, session.e_pcred.p_ruid), terminal: session.e_tdev,
+            hasEnded: Int32(process.p_stat) == SZOMB || process.p_flag & P_WEXIT != 0)
     }
 }
 

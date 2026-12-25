@@ -225,7 +225,7 @@ Metal compilation:
 |  [01]   | `Rasm-Package`        | `.config/xcode/Rasm.xcworkspace` | `build`, `check`, `build-for-testing`, `test`, `upgrade`, `clean`  |
 |  [02]   | App projects          | App folder                       | `codegen`, `build`, `check`, `install`, `archive`, `pack`, `clean` |
 |  [03]   | Suites with a host    | Suite folder                     | `test-host`, with `metadata.host` `metal` or `vision`              |
-|  [04]   | Benchmark packages    | Package folder                   | `upgrade`, `clean`                                                 |
+|  [04]   | Benchmark packages    | Package folder                   | `check`, `upgrade`, `clean`                                        |
 |  [05]   | Benchmark executables | Target folder                    | `build`, `bench`, with `metadata.host` `metal` when Metal-bound    |
 |  [06]   | C and ObjC++ modules  | Module folder                    | `check` and `fix` through `clang-tidy`                             |
 |  [07]   | Swift modules         | Module folder                    | `check` through `swiftlint analyze`                                |
@@ -260,7 +260,7 @@ Inference rules:
 - Producers run `build` and `codegen` before the app runs `build`, `install` or `archive`
 - Package `build` defaults to release where `package.json` `files` publishes a product or a product is a dynamic library, which dependents receive
 - Package `build` caches each product file with its dSYM, bundles, and frameworks where every product is an executable or dynamic library
-- Other packages build uncached, and their `check` caches the diagnostics of that build
+- Other packages build uncached, and their `check` caches the diagnostics of that build, or of a debug build with suites where a package has any
 - C modules in a folder holding `CMakeLists.txt` (`libs/cpp/graphics/*`) take their checks from that C++ project
 - Manifest executable products get `install` into `~/.local/bin` and `pack` when they have an `Info.plist`
 - Suites and benchmarks linking `Metal` or `MetalFX`, and benchmarks depending on a target holding `.metal` sources, take `metadata.host` `metal`
@@ -278,7 +278,7 @@ Commands:
 - `nx test-host DarwinExportsVisionTests` -> runs text and document recognition uncached
 - Runs of a test plan end after 600 seconds, as one blocked test holds its whole suite, and sanitizer runs end by the allowance of each test
 - Runs whose test process ends early start again with each test alone, which names the test, fails the check and keeps every other result
-- `nx check <container>` -> analyzes each scheme, then runs the `check` of each Swift module
+- `nx check <container>` -> analyzes each scheme, compiles its test plans, then runs the `check` of each Swift module
 - `nx build <App>` / `nx archive <App>` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
 - `nx install <App>` -> stages an app and symbols using intermediates in `.artifacts/swift/<App>/installation/<scheme>/<configuration>`
 - `nx install <App> -c debug` -> stages an unstripped Debug app
