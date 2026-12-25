@@ -4,6 +4,7 @@ valid:
     - 'func close() { switch isOpen ? readNext() : nil { case let next?: end(next); case nil: () } }'
     - 'func close() { switch isOpen ? view : sheet { case let shown?: end(shown); case nil: () } }'
     - 'func close() { switch isOpen { case true: end(view); case false: () } }'
+    - 'func close() async throws { switch isOpen ? await turnOff() : nil { case let failure?: throw failure; case nil: () } }'
 invalid:
     - 'func close() { switch isOpen ? view : nil { case let view?: end(view); case nil: () } }'
     - 'func close() { switch next == tree ? nil : next { case let next?: apply(next); case nil: break } }'

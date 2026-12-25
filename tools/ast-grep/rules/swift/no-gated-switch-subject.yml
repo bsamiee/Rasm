@@ -13,5 +13,5 @@ rule:
         - has: { field: expr, kind: ternary_expression, has: { field: condition, pattern: $CONDITION } }
         - any:
               - has: { field: expr, any: [{ all: [{ has: { field: if_true, kind: nil_literal } }, { has: { field: if_false, matches: settled } }] }, { all: [{ has: { field: if_false, kind: nil_literal } }, { has: { field: if_true, matches: settled } }] }] }
-              - { has: { field: expr, has: { kind: nil_literal } }, all: [{ has: { matches: thrown } }] }
+              - { has: { field: expr, has: { kind: nil_literal }, not: { has: { kind: await_expression } } }, all: [{ has: { matches: thrown } }] }
 message: 'This `switch` asks again what `$CONDITION` decided, through a `nil` made for it. Match the condition with the optional at once (`case (true, let value?)` over a tuple), or the condition alone where the value is always there'

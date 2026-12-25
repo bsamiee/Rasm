@@ -240,8 +240,10 @@ public enum ImageTransition: Equatable, Sendable {
         func shader(_ record: some TransitionRecord & BitwiseCopyable) -> Shader {
             Shader(
                 function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "transition_\(type(of: record).name)_\(variant)"),
-                arguments: [.boundingRect, .data(withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }), .float(transitionProgress(progress)), .float(share == .arriving ? 1 : 0), .floatArray(resolved.grid?.values ?? []), grid]
-                    + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + image)
+                arguments: [
+                    .boundingRect, .data(withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }), .float(transitionProgress(progress)), .float(share == .arriving ? 1 : 0),
+                    .floatArray(resolved.grid?.values ?? []), grid
+                ] + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + image)
         }
         return .layer(shader(resolved.record), maxSampleOffset: CGSize(width: resolved.reach.x, height: resolved.reach.y))
     }
@@ -320,8 +322,8 @@ public enum ImageTransition: Equatable, Sendable {
         case .geometricGrid(let cell, let stagger, let feather, let order):
             Resolved(
                 GeometricGrid(
-                    order: sampled ? .sampled : order.record(at: context.time, over: extent), cell: max(Float(context.pixelLength), positive(cell)), stagger: positive(stagger), feather: positive(feather)),
-                reach: SIMD2(repeating: Double(positive(cell))), grid: order.grid)
+                    order: sampled ? .sampled : order.record(at: context.time, over: extent), cell: max(Float(context.pixelLength), positive(cell)), stagger: positive(stagger),
+                    feather: positive(feather)), reach: SIMD2(repeating: Double(positive(cell))), grid: order.grid)
         case .fluidDust(let drift, let frequency, let seed, let noise, let feather):
             Resolved(
                 FluidDust(drift: positive(drift), noise: transitionProgress(noise), feather: positive(feather), frequency: positive(frequency), seed: seed),
@@ -330,9 +332,9 @@ public enum ImageTransition: Equatable, Sendable {
         case .mapWipe(let map, let softness, let edge, let inverted):
             Resolved(
                 MapWipe(
-                    leading: ink(edge?.leading, .arriving), trailing: ink(edge?.trailing, .arriving),
-                    map: sampled ? .sampled : map.record(at: context.time, over: extent), softness: Float(max(0, softness)), edge: edge.map { edge in Float(max(0, edge.width)) } ?? 0, inverted: inverted ? 1 : 0,
-                    refraction: positive(edge?.refraction ?? 0)), reach: SIMD2(repeating: Double(positive(edge?.refraction ?? 0))), grid: map.grid)
+                    leading: ink(edge?.leading, .arriving), trailing: ink(edge?.trailing, .arriving), map: sampled ? .sampled : map.record(at: context.time, over: extent),
+                    softness: Float(max(0, softness)), edge: edge.map { edge in Float(max(0, edge.width)) } ?? 0, inverted: inverted ? 1 : 0, refraction: positive(edge?.refraction ?? 0)),
+                reach: SIMD2(repeating: Double(positive(edge?.refraction ?? 0))), grid: map.grid)
         case .containerMorph(let from, let to, let fromRadius, let toRadius, let overlap, let shadow, let feather):
             Resolved(
                 ContainerMorph(
@@ -411,11 +413,12 @@ private struct Turn {
 
     init(about center: SIMD2<Float>, over extent: SIMD2<Double>, from stated: Angle, clockwise: Bool = true) {
         let center = SIMD2<Double>(center) * extent
-        let corners: [Double] = [SIMD2(0, 0), SIMD2(extent.x, 0), extent, SIMD2(0, extent.y)].filter { corner in corner != center }.map { corner in atan2(corner.y - center.y, corner.x - center.x) }.sorted()
+        let corners: [Double] = [SIMD2(0, 0), SIMD2(extent.x, 0), extent, SIMD2(0, extent.y)].filter { corner in corner != center }.map { corner in atan2(corner.y - center.y, corner.x - center.x) }
+            .sorted()
         let gaps = zip(corners, corners.dropFirst() + corners.prefix(1).map { first in first + 2 * .pi }).map { near, far in (near: near, far: far) }
         let isInside = center.x > 0 && center.x < extent.x && center.y > 0 && center.y < extent.y
         let margin = 1e-4
-        switch gaps.max(by: { $0.far - $0.near < $1.far - $1.near }) {
+        switch gaps.max(by: { first, second in first.far - first.near < second.far - second.near }) {
         case let hidden? where !isInside:
             start = Float(clockwise ? hidden.far - margin : hidden.near + margin)
             span = Float(2 * .pi - (hidden.far - hidden.near) + 2 * margin)

@@ -42,9 +42,9 @@ snapshots:
       style: secondary
       start: 65
       end: 68
-    - source: nil
+    - source: "isStale ? Refused.closed(at: now) : nil"
       style: secondary
-      start: 65
+      start: 29
       end: 68
   "func close() throws { switch isStale ? Refused.stale : nil { case let refusal?: throw refusal; case nil: () } }":
     labels:

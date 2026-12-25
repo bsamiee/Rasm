@@ -86,15 +86,17 @@ struct TelemetryConfigurationTests {
         try Data("error".utf8).write(to: file)
         let (filter, logger) = (LogFilter(roots: []), Logger(label: "reload") { _ in InMemoryLogHandler() })
         let (levels, level) = AsyncStream<Logger.Level>.makeStream()
-        let service = Telemetry.reloadSettings(watching: file, filter: filter, reporting: logger, didReload: { level.yield(filter.level(for: "Net")) }) {
-            LogFilter.Rules(
-                others: FileManager.default.contents(atPath: file.path(percentEncoded: false)).flatMap { text in Logger.Level(rawValue: String(decoding: text, as: UTF8.self)) } ?? .critical)
-        }
+        let service = Telemetry.reloadSettings(
+            watching: file, filter: filter, reporting: logger, didReload: { level.yield(filter.level(for: "Net")) },
+            {
+                LogFilter.Rules(
+                    others: FileManager.default.contents(atPath: file.path(percentEncoded: false)).flatMap { text in Logger.Level(rawValue: String(decoding: text, as: UTF8.self)) } ?? .critical)
+            })
         let group = ServiceGroup(services: [service], logger: logger)
         async let running: Void = group.run()
-        #expect(await levels.first { level in level == .error } != nil)
+        #expect(await levels.contains { level in level == .error })
         try Data("trace".utf8).write(to: file)
-        #expect(await levels.first { level in level == .trace } != nil)
+        #expect(await levels.contains { level in level == .trace })
         await group.triggerGracefulShutdown()
         try await running
     }

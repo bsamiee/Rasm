@@ -13,7 +13,7 @@ public protocol ShaderRecord: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ShaderRecord {
-    public func validate(into target: any MTLTexture) throws(RenderingError) {}
+    public func validate(into _: any MTLTexture) throws(RenderingError) {}
 
     public func with(_ edit: (inout Self) -> Void) -> Self {
         var record = self
