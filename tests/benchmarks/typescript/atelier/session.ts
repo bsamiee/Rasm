@@ -1,5 +1,5 @@
 import { BenchmarkError } from '@rasm/benchmark/errors';
-import { AtelierSession } from '@rasm/testing/adobe/atelier-session';
+import { AtelierSession } from '@rasm/testing-adobe/atelier-session';
 import { Array, type Cause, Duration, Effect, Formatter, Record, Schema } from 'effect';
 import { McpSchema } from 'effect/ai';
 

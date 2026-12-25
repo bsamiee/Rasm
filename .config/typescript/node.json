@@ -2,11 +2,11 @@
     "extends": "./base.json",
     "compilerOptions": { "allowArbitraryExtensions": true, "checkJs": true, "types": ["node"] },
     "files": [
-        "../../tests/libs/typescript/adobe/applications/acrobat/conformance.ts",
-        "../../tests/libs/typescript/adobe/applications/acrobat/conformance.test.ts",
+        "../../tests/libs/typescript/adobe/applications/acrobat/contract.test.ts",
         "../../tests/libs/typescript/adobe/applications/acrobat/script.test.ts",
         "../../tests/libs/typescript/adobe/applications/acrobat/suppress-dialogs.test.ts",
-        "../../tests/libs/typescript/ai/claude-harness/plugin/vite.node.test.ts"
+        "../../tests/libs/typescript/ai/claude-harness/plugin/vite.node.test.ts",
+        "../../tests/support/typescript/adobe/contracts/acrobat.ts"
     ],
     "include": [
         "../../*.ts",
@@ -50,6 +50,7 @@
         "../../tests/libs/typescript/web/media/view/model-viewer.test.ts",
         "../../tests/libs/typescript/web/ui/form/field.test.ts",
         "../../tests/products/apps/chrome",
+        "../../tests/support/typescript/adobe/contracts",
         "../../tests/support/typescript/testing/playwright",
         "../../tests/support/typescript/testing/web/accessibility.ts",
         "../../tests/support/typescript/testing/web/animations-of.ts",

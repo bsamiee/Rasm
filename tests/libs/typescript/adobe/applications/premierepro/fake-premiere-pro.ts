@@ -1,7 +1,7 @@
 import { layer } from '@effect/vitest';
 import { PremierePro } from '@rasm/premierepro/application';
-import { HostEmitter } from '@rasm/testing/adobe/host-emitter';
-import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { HostEmitter } from '@rasm/testing-adobe/host-emitter';
+import { hostRequire } from '@rasm/testing-adobe/host-require';
 import { Context, Effect, Layer, Path, Record } from 'effect';
 import { vi } from 'vitest';
 

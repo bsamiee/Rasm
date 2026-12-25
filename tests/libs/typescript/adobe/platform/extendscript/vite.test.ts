@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { bundleScript } from '@rasm/extendscript/vite';
-import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
+import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { Cause, Effect, Formatter, Path, Schema } from 'effect';
 

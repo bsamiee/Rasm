@@ -1,5 +1,5 @@
-import { HostCases } from '@rasm/testing/adobe/host-cases';
 import { Schema } from 'effect';
+import { HostContract } from '#/host-contract';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ declare const SaveOptions: { readonly DONOTSAVECHANGES: unknown };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const conformance = new HostCases({
+const illustrator = new HostContract({
     application: 'ILST',
     module: 'illustrator',
     state: Schema.Struct({ document: Schema.String, item: Schema.String }),
@@ -58,4 +58,4 @@ const conformance = new HostCases({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { conformance };
+export { illustrator };

@@ -4,7 +4,7 @@ import { Illustrator } from '@rasm/illustrator/application';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
-import { hostValue } from '@rasm/testing/adobe/host-value';
+import { hostValue } from '@rasm/testing-adobe/host-value';
 import type { File } from 'adobe:uxp';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { vi } from 'vitest';

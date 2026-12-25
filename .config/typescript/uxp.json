@@ -17,12 +17,14 @@
         "../../products/apps/adobe",
         "../../tests/e2e/atelier",
         "../../tests/libs/typescript/adobe/applications",
-        "../../tests/libs/typescript/adobe/platform/uxp"
+        "../../tests/libs/typescript/adobe/platform/uxp",
+        "../../tests/support/typescript/adobe/contracts"
     ],
     "exclude": [
         "../../libs/typescript/adobe/applications/acrobat",
         "../../products/apps/adobe/atelier",
         "../../tests/libs/typescript/adobe/applications/acrobat",
+        "../../tests/support/typescript/adobe/contracts/acrobat.ts",
         "../../libs/typescript/graphics/vector/painting/hatch.ts",
         "../../libs/typescript/observability/telemetry/browser.ts",
         "../../libs/typescript/observability/telemetry/node.ts",

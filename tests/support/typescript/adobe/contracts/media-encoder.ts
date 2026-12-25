@@ -1,5 +1,5 @@
-import { HostCases } from '@rasm/testing/adobe/host-cases';
 import { Schema } from 'effect';
+import { HostContract } from '#/host-contract';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ declare const resolve: (specifier: string) => Preset;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const conformance = new HostCases({
+const mediaEncoder = new HostContract({
     application: 'AME',
     module: 'mediaencoder',
     state: Schema.Struct({ format: Schema.String }),
@@ -34,4 +34,4 @@ const conformance = new HostCases({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { conformance };
+export { mediaEncoder };

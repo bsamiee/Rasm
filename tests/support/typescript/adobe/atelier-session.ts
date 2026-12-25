@@ -13,11 +13,11 @@ import { searchForWorkspaceRoot } from 'vite';
 const Opened = Schema.Struct({ handle: Schema.NonEmptyString });
 const Reply = Schema.Struct({ result: Schema.optionalKey(Schema.Json) });
 
-class AtelierSession extends Context.Service<AtelierSession>()('@rasm/testing/adobe/atelier-session/AtelierSession', {
+class AtelierSession extends Context.Service<AtelierSession>()('@rasm/testing-adobe/atelier-session/AtelierSession', {
     make: Effect.fnUntraced(function* (application: string) {
         const config = pathToFileURL(join(searchForWorkspaceRoot(import.meta.dirname), 'plugins', 'shared', 'adobe', '.mcp.json'));
         const url = yield* ServerConfig.serverUrl(config, 'atelier').pipe(Effect.provide(layer), Effect.orDie);
-        const client = yield* McpClient.layerHttp({ name: '@rasm/testing', version: '0.1.0', url: url.href, protocol: McpProtocol.v2026_07_28 }).pipe(Layer.provide(layerUndici), Layer.build, Effect.map(Context.get(McpClient.McpClient)));
+        const client = yield* McpClient.layerHttp({ name: '@rasm/testing-adobe', version: '0.1.0', url: url.href, protocol: McpProtocol.v2026_07_28 }).pipe(Layer.provide(layerUndici), Layer.build, Effect.map(Context.get(McpClient.McpClient)));
         const tools = Record.fromIterableBy(yield* client.listTools(), Struct.get('name'));
         const tool = (name: string) => Effect.fromOption(Record.get(tools, name), () => SearchError.of({ subject: 'Atelier tool', query: Option.some(name), candidates: Record.keys(tools) }));
         const [opening, script, view] = yield* Effect.orDie(Effect.all([tool('applications'), tool('execute_script'), tool('view')]));

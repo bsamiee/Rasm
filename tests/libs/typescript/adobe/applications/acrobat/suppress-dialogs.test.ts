@@ -1,6 +1,6 @@
 import { assert, layer } from '@effect/vitest';
 import { bundleScript } from '@rasm/extendscript/vite';
-import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
+import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { Cause, Context, Effect, Function, Layer, Record } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------

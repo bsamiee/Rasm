@@ -2,7 +2,7 @@ import { assert, layer } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Photoshop } from '@rasm/photoshop/application';
-import { hostValue } from '@rasm/testing/adobe/host-value';
+import { hostValue } from '@rasm/testing-adobe/host-value';
 import type { File } from 'adobe:uxp';
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from 'effect';
 import { FakePhotoshop } from '#/fake-photoshop';

@@ -2,10 +2,10 @@ import { runInNewContext } from 'node:vm';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
 import { InDesignScript } from '@rasm/indesign/script.node';
-import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { inDesign } from '@rasm/testing-adobe/contracts/indesign';
+import { hostRequire } from '@rasm/testing-adobe/host-require';
 import indesign from 'adobe:indesign';
 import { Context, Effect, Layer, Option, Predicate, type Record, Schema } from 'effect';
-import { conformance } from '#/conformance';
 import { FakeInDesign } from '#/fake-indesign';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -13,7 +13,7 @@ import { FakeInDesign } from '#/fake-indesign';
 const DOCUMENT = '/document[@id=7]';
 const decode = ExtendScript.decode(Schema.Struct({ result: Schema.Json }), 'InDesign double');
 
-class Scripts extends Context.Service<Scripts>()('@rasm/test-indesign/conformance.test/Scripts', {
+class Scripts extends Context.Service<Scripts>()('@rasm/test-indesign/contract.test/Scripts', {
     make: Effect.gen(function* () {
         const { app } = yield* FakeInDesign;
         const host = yield* Effect.promise(() => bundleScript.call({ id: import.meta.filename }, '@rasm/extendscript/host.es5', 'host'));
@@ -39,4 +39,4 @@ class Scripts extends Context.Service<Scripts>()('@rasm/test-indesign/conformanc
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-conformance.onDouble(Layer.effect(Scripts, Scripts.make).pipe(Layer.provide(Layer.effect(FakeInDesign, FakeInDesign.make))), { execute: (code, label) => Scripts.use(({ run }) => run(code, label)), state: Effect.succeed({ document: 7, page: 11 }) });
+inDesign.onDouble(Layer.effect(Scripts, Scripts.make).pipe(Layer.provide(Layer.effect(FakeInDesign, FakeInDesign.make))), { execute: (code, label) => Scripts.use(({ run }) => run(code, label)), state: Effect.succeed({ document: 7, page: 11 }) });

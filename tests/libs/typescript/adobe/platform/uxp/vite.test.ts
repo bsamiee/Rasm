@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { hostRequire } from '@rasm/testing-adobe/host-require';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { uxpConfig } from '@rasm/uxp/vite.node';
 import { Array, Cause, Effect, FileSystem, Formatter, Path, Predicate, Result, Schema, Struct, UndefinedOr } from 'effect';

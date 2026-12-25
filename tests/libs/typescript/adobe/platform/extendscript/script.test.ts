@@ -2,7 +2,7 @@ import { runInNewContext } from 'node:vm';
 import { assert, describe, it } from '@effect/vitest';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
+import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { Array, Effect, Match, Option, Predicate, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------

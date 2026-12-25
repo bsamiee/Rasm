@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { AlertSuppression } from '@rasm/illustrator/alert-suppression.es5';
-import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
+import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { Effect } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------

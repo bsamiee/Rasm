@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { ExtendScriptDebugSession } from '@rasm/extendscript/debug-adapter';
-import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
+import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import type { DebugProtocol } from '@vscode/debugprotocol';
 import { Array, Cause, Context, Deferred, Effect, FileSystem, Layer, Number, Option, Path, Predicate, Queue, Ref, Result, Schema, Struct, Tuple } from 'effect';

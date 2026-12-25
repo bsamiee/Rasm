@@ -1,7 +1,7 @@
 {
     "name": "@rasm/testing",
     "private": true,
-    "description": "Shared test configs and environments for Vitest, Playwright, container images, temporary folders, web pages, synthetic fonts, and Adobe hosts",
+    "description": "Shared test configs and environments for Vitest, Playwright, container images, temporary folders, web pages, and synthetic fonts",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -9,12 +9,6 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./adobe/atelier-session": "./adobe/atelier-session.ts",
-        "./adobe/host-cases": "./adobe/host-cases.ts",
-        "./adobe/host-emitter": "./adobe/host-emitter.ts",
-        "./adobe/host-require": "./adobe/host-require.ts",
-        "./adobe/host-value": "./adobe/host-value.ts",
-        "./adobe/run-ecmascript": "./adobe/run-ecmascript.ts",
         "./container-images": "./container-images.ts",
         "./playwright/accessibility": "./playwright/accessibility.ts",
         "./playwright/chrome-extension": "./playwright/chrome-extension.ts",
@@ -35,9 +29,6 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/mcp": "workspace:*",
-        "@rasm/search": "workspace:*",
-        "acorn": "catalog:",
         "opentype.js": "catalog:"
     },
     "devDependencies": {

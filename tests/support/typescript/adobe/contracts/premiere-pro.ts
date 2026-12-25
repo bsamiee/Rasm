@@ -1,7 +1,7 @@
 import type { Action, premierepro, Sequence } from '@adobe/premierepro';
-import { HostCases } from '@rasm/testing/adobe/host-cases';
 import type uxp from 'adobe:uxp';
 import { Schema } from 'effect';
+import { HostContract } from '#/host-contract';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,14 +10,14 @@ declare const resolve: (specifier: string) => Sequence;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const conformance = new HostCases({
+const premierePro = new HostContract({
     application: 'PPRO',
     module: 'premierepro',
     state: Schema.Struct({ project: Schema.String, sequence: Schema.String }),
     open: async ({ Project }: premierepro) => {
         const folder = await require('uxp').storage.localFileSystem.getTemporaryFolder();
-        const project = await Project.createProject(`${folder.nativePath}/Conformance ${performance.now()}.prproj`);
-        const sequence = await project.createSequence('Conformance');
+        const project = await Project.createProject(`${folder.nativePath}/Contract ${performance.now()}.prproj`);
+        const sequence = await project.createSequence('Contract');
         return { project: project.guid.toString(), sequence: sequence.guid.toString() };
     },
     close: async ({ Project }, { project }) =>
@@ -49,7 +49,7 @@ const conformance = new HostCases({
                     const current = root.createBinAction('Current', true);
                     project.executeTransaction((compound) => {
                         Object.assign(answers, { earlier: compound.addAction(made.earlier ?? current), current: compound.addAction(current) });
-                    }, 'Conformance');
+                    }, 'Contract');
                 });
                 return answers;
             },
@@ -65,4 +65,4 @@ const conformance = new HostCases({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { conformance };
+export { premierePro };

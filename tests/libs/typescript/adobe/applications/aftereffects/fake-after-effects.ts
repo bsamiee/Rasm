@@ -1,6 +1,6 @@
 import { layer } from '@effect/vitest';
 import { AfterEffects } from '@rasm/aftereffects/application';
-import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { hostRequire } from '@rasm/testing-adobe/host-require';
 import { Context, Effect, Layer } from 'effect';
 import { vi } from 'vitest';
 

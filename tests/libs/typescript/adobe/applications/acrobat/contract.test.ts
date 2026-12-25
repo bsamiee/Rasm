@@ -1,16 +1,16 @@
 import { AcrobatScript } from '@rasm/acrobat/script.node';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
-import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
+import { acrobat } from '@rasm/testing-adobe/contracts/acrobat';
+import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { Context, Effect, Layer, Option, Schema } from 'effect';
-import { conformance } from '#/conformance';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const TITLE = 'Lot schedule';
 const decode = ExtendScript.decode(Schema.Struct({ result: Schema.Json }), 'Acrobat double');
 
-class Scripts extends Context.Service<Scripts>()('@rasm/test-acrobat/conformance.test/Scripts', {
+class Scripts extends Context.Service<Scripts>()('@rasm/test-acrobat/contract.test/Scripts', {
     make: Effect.gen(function* () {
         const bundle = (entry: string, name: string) => Effect.promise(() => bundleScript.call({ id: import.meta.filename }, entry, name));
         const { engine, program, wrap } = AcrobatScript.envelope(yield* Effect.all({ host: bundle('@rasm/extendscript/host.es5', 'host'), dialogs: bundle('@rasm/acrobat/suppress-dialogs.es5', 'dialogs') }, { concurrency: 'unbounded' }));
@@ -28,4 +28,4 @@ class Scripts extends Context.Service<Scripts>()('@rasm/test-acrobat/conformance
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-conformance.onDouble(Layer.effect(Scripts, Scripts.make), { execute: (code) => Scripts.use(({ run }) => run(code)), state: Effect.succeed({ title: TITLE }) });
+acrobat.onDouble(Layer.effect(Scripts, Scripts.make), { execute: (code) => Scripts.use(({ run }) => run(code)), state: Effect.succeed({ title: TITLE }) });

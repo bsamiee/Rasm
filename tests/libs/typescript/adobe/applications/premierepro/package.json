@@ -6,10 +6,6 @@
     "imports": {
         "#/*": "./*.ts"
     },
-    "exports": {
-        "./conformance": "./conformance.ts",
-        "./package.json": "./package.json"
-    },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
         "@adobe/premierepro": "catalog:",
@@ -17,7 +13,7 @@
         "@rasm/object-model": "workspace:*",
         "@rasm/premierepro": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/testing": "workspace:*",
+        "@rasm/testing-adobe": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

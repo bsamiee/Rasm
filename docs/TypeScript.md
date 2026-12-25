@@ -141,6 +141,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - Files read its value by `inject(key)`, declared in `ProvidedContext` of `vitest`, and each opens its own database or bucket on it
 - `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
 - Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
+- Each Adobe contract (`@rasm/testing-adobe/contracts/<application>`) holds cases its suite runs on the double (`onDouble`), and `tests/e2e/atelier` in the application (`inApplication`)
 - Browser suites run in Chromium and Firefox. `browser: { engines: ['chromium'] }` of `vitestConfig` names others, and every other key there is a Vite option
 - `emulateMedia` of `@rasm/testing/web/emulate-media` sets color scheme, reduced motion, contrast or forced colors in every engine until its scope ends
 - `animationsOf(root)` of `@rasm/testing/web/animations-of` pauses transitions and animations under an element at a time (`seek`) or ends them (`finish`)

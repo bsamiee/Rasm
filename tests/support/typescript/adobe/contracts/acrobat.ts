@@ -1,5 +1,5 @@
-import { HostCases } from '@rasm/testing/adobe/host-cases';
 import { Schema } from 'effect';
+import { HostContract } from '#/host-contract';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,12 +13,12 @@ interface Document {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const conformance = new HostCases({
+const acrobat = new HostContract({
     application: 'com.adobe.Acrobat.Pro',
     state: Schema.Struct({ title: Schema.String }),
     open: (app: { readonly activeDocs: readonly Document[]; readonly alert: (message: string, icon: number, type: number) => number; readonly newDoc: () => Document & { disclosed: boolean } }) => {
         const document = app.newDoc();
-        const title = 'Conformance lots';
+        const title = 'Contract lots';
         document.info.Title = title;
         document.disclosed = true;
         document.addField('Lot', 'text', 0, [72, 740, 280, 716]);
@@ -55,4 +55,4 @@ const conformance = new HostCases({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { conformance };
+export { acrobat };

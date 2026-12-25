@@ -4,7 +4,7 @@ import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
 import { InDesignScript } from '@rasm/indesign/script.node';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { hostRequire } from '@rasm/testing-adobe/host-require';
 import { Array, Cause, Context, Effect, Formatter, Function, Layer, Option, Result, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 

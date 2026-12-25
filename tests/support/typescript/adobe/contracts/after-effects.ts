@@ -1,5 +1,5 @@
-import { HostCases } from '@rasm/testing/adobe/host-cases';
 import { Schema } from 'effect';
+import { HostContract } from '#/host-contract';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,7 +12,7 @@ declare const resolve: (specifier: string) => { readonly id: number };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const conformance = new HostCases({
+const afterEffects = new HostContract({
     application: 'AEFT',
     module: 'aftereffects',
     state: Schema.Struct({ composition: Schema.Int, layer: Schema.Int }),
@@ -29,7 +29,7 @@ const conformance = new HostCases({
         };
         readonly ToolType: Readonly<Record<string, number>>;
     }) => {
-        const composition = app.project.items.addComp('Conformance', 64, 48, 1, 1, 24);
+        const composition = app.project.items.addComp('Contract', 64, 48, 1, 1, 24);
         return { composition: composition.id, layer: composition.layers.addNull().id };
     },
     close: ({ app }, { composition }) => {
@@ -46,4 +46,4 @@ const conformance = new HostCases({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { conformance };
+export { afterEffects };

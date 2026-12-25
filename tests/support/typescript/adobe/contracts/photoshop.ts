@@ -1,7 +1,7 @@
-import { HostCases } from '@rasm/testing/adobe/host-cases';
 import { Schema } from 'effect';
 import type { action, app, constants, core } from 'photoshop';
 import type { Layer } from 'photoshop/dom/Layer';
+import { HostContract } from '#/host-contract';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,7 +9,7 @@ declare const resolve: (specifier: string) => Layer;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const conformance = new HostCases({
+const photoshop = new HostContract({
     application: 'PHSP',
     module: 'photoshop',
     state: Schema.Struct({ document: Schema.Int, group: Schema.Int, layer: Schema.Int }),
@@ -30,7 +30,7 @@ const conformance = new HostCases({
             },
             expected: ({ group }) => [group, null],
         },
-        { name: 'names the class of a document and a layer in typename', run: ({ app: photoshop }, { document }) => photoshop.documents.filter(({ id }) => id === document).flatMap((held) => [held.typename, held.layers[0]?.typename]), expected: () => ['Document', 'Layer'] },
+        { name: 'names the class of a document and a layer in typename', run: ({ app: { documents } }, { document }) => documents.filter(({ id }) => id === document).flatMap((held) => [held.typename, held.layers[0]?.typename]), expected: () => ['Document', 'Layer'] },
         {
             name: 'answers a read of no element with an error descriptor in the reply, not a rejection',
             run: async ({ action: actions }) => {
@@ -52,4 +52,4 @@ const conformance = new HostCases({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { conformance };
+export { photoshop };

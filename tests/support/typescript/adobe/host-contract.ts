@@ -1,10 +1,10 @@
 import { assert, layer } from '@effect/vitest';
 import { Data, Effect, Formatter, Layer, Option, Schema } from 'effect';
-import { AtelierSession } from '#/adobe/atelier-session';
+import { AtelierSession } from '#/atelier-session';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class HostCases<Module, State extends Schema.Json> extends Data.Class<{
+class HostContract<Module, State extends Schema.Json> extends Data.Class<{
     readonly application: string;
     readonly module?: string;
     readonly state: Schema.Decoder<State>;
@@ -46,4 +46,4 @@ class HostCases<Module, State extends Schema.Json> extends Data.Class<{
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { HostCases };
+export { HostContract };

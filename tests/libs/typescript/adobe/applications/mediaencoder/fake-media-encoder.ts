@@ -1,7 +1,7 @@
 import { layer } from '@effect/vitest';
 import { MediaEncoder } from '@rasm/mediaencoder/application';
-import { HostEmitter } from '@rasm/testing/adobe/host-emitter';
-import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { HostEmitter } from '@rasm/testing-adobe/host-emitter';
+import { hostRequire } from '@rasm/testing-adobe/host-require';
 import { Context, Effect, Layer } from 'effect';
 import { vi } from 'vitest';
 

@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert } from '@effect/vitest';
 import { InDesign } from '@rasm/indesign/application';
 import { Specifier } from '@rasm/object-model/specifier';
-import { hostValue } from '@rasm/testing/adobe/host-value';
+import { hostValue } from '@rasm/testing-adobe/host-value';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { UxpHost } from '@rasm/uxp/host';
 import { Array, Effect, Option, Path } from 'effect';

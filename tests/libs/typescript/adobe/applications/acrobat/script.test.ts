@@ -3,7 +3,7 @@ import { AcrobatScript } from '@rasm/acrobat/script.node';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
+import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { Context, Effect, Layer, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

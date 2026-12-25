@@ -6,10 +6,6 @@
     "imports": {
         "#/*": "./*.ts"
     },
-    "exports": {
-        "./conformance": "./conformance.ts",
-        "./package.json": "./package.json"
-    },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
         "@effect/platform-node": "catalog:",
@@ -18,6 +14,7 @@
         "@rasm/indesign": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/testing": "workspace:*",
+        "@rasm/testing-adobe": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

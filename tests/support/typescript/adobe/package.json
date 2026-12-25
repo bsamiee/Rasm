@@ -1,0 +1,43 @@
+{
+    "name": "@rasm/testing-adobe",
+    "private": true,
+    "description": "Adobe test harness: contracts run against a host double and the installed application, Atelier sessions, host module doubles, and ES3 and ES5 script runs",
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./atelier-session": "./atelier-session.ts",
+        "./contracts/acrobat": "./contracts/acrobat.ts",
+        "./contracts/after-effects": "./contracts/after-effects.ts",
+        "./contracts/illustrator": "./contracts/illustrator.ts",
+        "./contracts/indesign": "./contracts/indesign.ts",
+        "./contracts/media-encoder": "./contracts/media-encoder.ts",
+        "./contracts/photoshop": "./contracts/photoshop.ts",
+        "./contracts/premiere-pro": "./contracts/premiere-pro.ts",
+        "./host-contract": "./host-contract.ts",
+        "./host-emitter": "./host-emitter.ts",
+        "./host-require": "./host-require.ts",
+        "./host-value": "./host-value.ts",
+        "./run-ecmascript": "./run-ecmascript.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/mcp": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "acorn": "catalog:"
+    },
+    "devDependencies": {
+        "@adobe-uxp-types/uxp": "catalog:",
+        "@adobe/premierepro": "catalog:",
+        "@types/node": "catalog:",
+        "@types/photoshop": "catalog:",
+        "effect": "catalog:",
+        "indesign-uxp-types": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    }
+}

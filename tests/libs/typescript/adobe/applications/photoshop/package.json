@@ -6,10 +6,6 @@
     "imports": {
         "#/*": "./*.ts"
     },
-    "exports": {
-        "./conformance": "./conformance.ts",
-        "./package.json": "./package.json"
-    },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
         "@effect/platform-node": "catalog:",
@@ -19,6 +15,7 @@
         "@rasm/photoshop": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/testing": "workspace:*",
+        "@rasm/testing-adobe": "workspace:*",
         "@types/node": "catalog:",
         "@types/photoshop": "catalog:",
         "ag-psd": "catalog:",
