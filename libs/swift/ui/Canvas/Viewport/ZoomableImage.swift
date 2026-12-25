@@ -111,19 +111,21 @@ public struct ZoomableImage: View {
 
     private let source: Source
     private let pixelSize: CGSize?
+    private let interactions: ImageInteractions?
     private let shortcuts: CanvasZoomShortcuts
 
     public init(_ image: Image, size: CGSize, scale: Binding<CGFloat>, shortcuts: CanvasZoomShortcuts = .init()) {
-        self.init(source: .display(image), pixelSize: size, scale: scale, shortcuts: shortcuts)
+        self.init(source: .display(image), pixelSize: size, scale: scale, interactions: nil, shortcuts: shortcuts)
     }
 
-    public init(_ raster: RasterRevision, scale: Binding<CGFloat>, shortcuts: CanvasZoomShortcuts = .init()) {
-        self.init(source: .raster(raster), pixelSize: raster.bounds.size, scale: scale, shortcuts: shortcuts)
+    public init(_ raster: RasterRevision, scale: Binding<CGFloat>, interactions: ImageInteractions? = nil, shortcuts: CanvasZoomShortcuts = .init()) {
+        self.init(source: .raster(raster), pixelSize: raster.bounds.size, scale: scale, interactions: interactions, shortcuts: shortcuts)
     }
 
-    private init(source: Source, pixelSize: CGSize, scale: Binding<CGFloat>, shortcuts: CanvasZoomShortcuts) {
+    private init(source: Source, pixelSize: CGSize, scale: Binding<CGFloat>, interactions: ImageInteractions?, shortcuts: CanvasZoomShortcuts) {
         self.source = source
         self.pixelSize = pixelSize.isPositiveFinite ? pixelSize : nil
+        self.interactions = interactions
         self.shortcuts = shortcuts
         _scale = scale
         let initial = scale.wrappedValue.isFinite ? scale.wrappedValue : 1
@@ -162,8 +164,10 @@ public struct ZoomableImage: View {
             let extent = max(imageBounds.width, imageBounds.height) * region.effectiveBackingScale
             let needsDetail = viewport.heading == nil && min(extent, max(revision.bounds.width, revision.bounds.height)) > CGFloat(preview.maximumPixelDimension)
             let tiles = needsDetail ? RasterTile.covering(region.world, of: revision.bounds, shownIn: imageBounds, pixelsPerPoint: region.effectiveBackingScale) : []
-            TiledRaster(revision: revision, previewDimension: preview.maximumPixelDimension, tiles: tiles, bounds: imageBounds, scale: region.scale, interpolation: interpolation).canvasPlacement(
-                .bounds(imageBounds))
+            let analyzed = ThumbnailRequest(raster: revision, maximumPixelDimension: limit)
+            TiledRaster(revision: revision, previewDimension: preview.maximumPixelDimension, tiles: tiles, bounds: imageBounds, scale: region.scale, interpolation: interpolation).imageInteractions(
+                region.rotation == .zero ? interactions : nil, in: analyzed
+            ).canvasPlacement(.bounds(imageBounds))
         }
         switch (style.pixelGrid, pixelScale) {
         case (let grid?, viewport.pixelGridMinimumZoom...) where pixelScale.isFinite:
