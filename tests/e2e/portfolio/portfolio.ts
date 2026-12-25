@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import { type Page, test } from '@playwright/test';
-import { Presigned } from '@rasm/object-storage/presigned';
+import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { startApp } from '@rasm/testing/web/start-app';
 import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
@@ -32,7 +32,7 @@ const publish = Effect.fnUntraced(function* (origin: string, { files, portfolio 
         files,
         Effect.fnUntraced(function* ({ asset, bytes }) {
             const { attempt, objects } = yield* Effect.flatMap(owner.post('/api/assets', { body: HttpBody.jsonUnsafe(asset) }), HttpClientResponse.schemaBodyJson(Upload));
-            const signed = yield* Effect.forEach(objects, ({ key }) => Effect.flatMap(owner.post('/api/assets/signatures', { body: HttpBody.jsonUnsafe({ method: 'PUT', key }) }), HttpClientResponse.schemaBodyJson(Presigned)));
+            const signed = yield* Effect.forEach(objects, ({ key }) => Effect.flatMap(owner.post('/api/assets/signatures', { body: HttpBody.jsonUnsafe(PresignedUrl.Upload.cases.PutObject.make({ key })) }), HttpClientResponse.schemaBodyJson(PresignedUrl)));
             yield* Effect.forEach(signed, ({ url, headers }) => client.put(url, { headers, body: HttpBody.uint8Array(bytes, asset.mime) }), { discard: true });
             yield* owner.post(`/api/assets/${asset.id}/uploads/${attempt}`);
         }),

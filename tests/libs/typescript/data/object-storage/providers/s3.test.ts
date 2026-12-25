@@ -1,39 +1,36 @@
 import { assert, layer } from '@effect/vitest';
-import { Presigned } from '@rasm/object-storage/presigned';
+import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { S3 } from '@rasm/object-storage/providers/s3';
+import { SignatureV4 } from '@rasm/object-storage/signature-v4';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { ByteSize, Config, Effect, Function, Option, Redacted } from 'effect';
+import { ByteSize, Config, Effect, Option, Redacted } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
 import { rustfs } from '#/rustfs';
+import { signingCases } from '#/signing-cases';
 import { storageCases } from '#/storage-cases';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const { AbortMultipartUpload, CreateMultipartUpload, GetObject, ListParts, PutObject } = Presigned.Request.cases;
+const { AbortMultipartUpload, CreateMultipartUpload, GetObject, ListParts, PutObject } = PresignedUrl.Request.cases;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const settings = Config.all({ bucket: Config.NonEmptyString('BUCKET'), ...SignatureV4.environment });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const send = Effect.fnUntraced(function* (target: typeof Presigned.Request.Type, body?: string, size?: number) {
-    const payload = HttpBody.text(body ?? '');
-    const { url, headers } = yield* ObjectStorage.use((storage) => storage.sign(target, { size: ByteSize.bytes(size ?? payload.contentLength), contentType: payload.contentType }));
-    const response = yield* HttpClient.execute(HttpClientRequest.make(target.method)(url).pipe(body === undefined ? Function.identity : HttpClientRequest.setBody(payload), HttpClientRequest.setHeaders(headers)));
+const send = Effect.fnUntraced(function* (target: typeof PresignedUrl.Request.Type, body?: string, size?: number) {
+    const { method, url, headers } = yield* ObjectStorage.use((storage) => storage.sign(target, { ...(size !== undefined && { size: ByteSize.bytes(size) }) }));
+    const response = yield* HttpClient.execute(HttpClientRequest.make(method)(url).pipe(HttpClientRequest.setBody(body === undefined ? HttpBody.empty : HttpBody.text(body)), HttpClientRequest.setHeaders(headers)));
     return { status: response.status, body: yield* response.text };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(rustfs, { excludeTestServices: true })('S3', (it) => {
-    storageCases(it);
+    storageCases(it, { deleteLimit: 1000 });
 
-    it.effect(
-        'lets a presigned upload create its object once',
-        Effect.fnUntraced(function* () {
-            const target = PutObject.make({ key: 'presigned/once.txt' });
-            assert.strictEqual((yield* send(target, 'first')).status, 200);
-            assert.strictEqual((yield* send(target, 'again')).status, 412);
-            assert.deepStrictEqual(yield* send(GetObject.make({ key: target.key })), { status: 200, body: 'first' });
-        }),
-    );
+    signingCases(it);
 
     it.effect(
         'refuses a presigned upload of another size than it was signed for',
@@ -41,15 +38,6 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
             const target = PutObject.make({ key: 'presigned/resized.txt' });
             assert.strictEqual((yield* send(target, 'twelve bytes', 11)).status, 403);
             assert.deepStrictEqual(yield* ObjectStorage.use((storage) => storage.head(target.key)), Option.none());
-        }),
-    );
-
-    it.effect(
-        'signs a key of characters URLs reserve',
-        Effect.fnUntraced(function* () {
-            const key = "presigned/a!b'c(d)e*f g+h%i.txt";
-            yield* ObjectStorage.use((storage) => storage.put(key, 'reserved'));
-            assert.deepStrictEqual(yield* send(GetObject.make({ key })), { status: 200, body: 'reserved' });
         }),
     );
 
@@ -74,7 +62,7 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
         'reports a missing bucket as unavailable storage, and an object missing from one it has as not found',
         Effect.fnUntraced(function* () {
             const absent = ObjectStorage.use((storage) => Effect.flip(storage.get('absent')));
-            const [bucket, object] = yield* Effect.all([absent.pipe(Effect.provide(S3.env('absent-bucket'))), absent]);
+            const [bucket, object] = yield* Effect.all([absent.pipe(Effect.provide(S3.layerConfig(Config.map(settings, (held) => ({ ...held, bucket: 'absent-bucket' }))))), absent]);
             assert.deepStrictEqual([bucket.reason._tag, object.reason._tag], ['Unavailable', 'NotFound']);
         }),
     );
@@ -82,9 +70,18 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
     it.effect(
         'reports a wrong secret as denied access',
         Effect.fnUntraced(function* () {
-            const denied = S3.layerConfig(Config.map(ObjectStorage.awsEnvConfig, (config) => ({ ...config, bucket: 'objects', secretAccessKey: Redacted.make('another-secret') })));
+            const denied = S3.layerConfig(Config.map(settings, (held) => ({ ...held, credentials: { ...held.credentials, secretAccessKey: Redacted.make('another-secret') } })));
             const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.get('denied'))).pipe(Effect.provide(denied));
             assert.strictEqual(error.reason._tag, 'AccessDenied');
+        }),
+    );
+
+    it.effect(
+        'signs with the credentials its client resolves',
+        Effect.fnUntraced(function* () {
+            yield* ObjectStorage.use((storage) => storage.put('resolved.txt', 'held'));
+            const resolving = S3.layerConfig(Config.map(settings, ({ credentials, ...held }) => ({ ...held, client: { credentials: () => Promise.resolve({ accessKeyId: Redacted.value(credentials.accessKeyId), secretAccessKey: Redacted.value(credentials.secretAccessKey) }) } })));
+            assert.deepStrictEqual(yield* send(GetObject.make({ key: 'resolved.txt' })).pipe(Effect.provide(resolving)), { status: 200, body: 'held' });
         }),
     );
 });

@@ -44,16 +44,15 @@ const serveApp = Function.flow(
                 bindings: (variable: string) => ({
                     Sqlite: () => Effect.all([decode(Database, variable), Effect.promise(() => import('@rasm/database/dialects/sqlite/d1'))]).pipe(Effect.map(([db, { D1 }]) => D1.layer({ db }))),
                     Bucket: () =>
-                        Effect.all([
-                            Config.Literals(Struct.keys(App.environments), App.variables.environment).pipe(Config.withDefault('production')),
-                            decode(Bucket, variable),
-                            Effect.promise(() => import('@rasm/object-storage/storage')).pipe(
-                                Effect.flatMap(({ ObjectStorage }) => ObjectStorage.awsEnvConfig),
-                                Effect.when(Config.NonEmptyString('AWS_ENDPOINT_URL_S3').pipe(Config.option, Config.map(Option.isSome))),
-                                Effect.map(Option.getOrUndefined),
+                        Effect.all([Config.Literals(Struct.keys(App.environments), App.variables.environment).pipe(Config.withDefault('production')), decode(Bucket, variable), Effect.promise(() => import('@rasm/object-storage/signature-v4')), Effect.promise(() => import('@rasm/object-storage/providers/r2'))]).pipe(
+                            Effect.flatMap(([environment, bucket, { SignatureV4 }, { R2 }]) =>
+                                Config.all({ bucket: Config.succeed(app.resourceName(environment, variable)), ...SignatureV4.environment }).pipe(
+                                    Effect.map((settings) => new SignatureV4(settings)),
+                                    Effect.when(SignatureV4.environment.endpoint.pipe(Config.option, Config.map(Option.isSome))),
+                                    Effect.map((signature) => R2.layer({ bucket, signature: Option.getOrUndefined(signature) })),
+                                ),
                             ),
-                            Effect.promise(() => import('@rasm/object-storage/providers/r2')),
-                        ]).pipe(Effect.map(([environment, bucket, signing, { R2 }]) => R2.layer({ bucket, name: app.resourceName(environment, variable), signing }))),
+                        ),
                     Postgres: () => Effect.map(decode(Postgres, variable), ({ connectionString }) => Redacted.make(connectionString)),
                     Kv: () => Effect.map(decode(Kv, variable), WorkersKv.layer),
                     Json: ({ value }: Parameters<typeof App.Binding.Json>[0]) => Effect.map(decode(Schema.UndefinedOr(Schema.Json), variable), (held) => held ?? value),

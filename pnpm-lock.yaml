@@ -4339,9 +4339,6 @@ importers:
       '@rasm/database':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/data/database
-      '@rasm/object-storage':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/data/object-storage
       '@rasm/quran':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/data/quran

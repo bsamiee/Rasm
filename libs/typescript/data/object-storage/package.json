@@ -1,7 +1,7 @@
 {
     "name": "@rasm/object-storage",
     "version": "0.1.0",
-    "description": "Effect object storage service with S3, R2, GCS, Azure Blob, local directory, and memory providers, HTTP range serving, presigned URLs, and resumable presigned browser uploads",
+    "description": "Effect object storage service with S3, R2, GCS, Azure Blob, local directory, and memory providers, a contract for further providers, HTTP range serving, presigned URLs, and resumable presigned browser uploads",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -13,13 +13,16 @@
     },
     "exports": {
         "./errors": "./errors.ts",
-        "./presigned": "./presigned.ts",
+        "./object-info": "./object-info.ts",
+        "./presigned-url": "./presigned-url.ts",
+        "./provider": "./provider.ts",
         "./providers/azure.node": "./providers/azure.node.ts",
         "./providers/directory": "./providers/directory.ts",
         "./providers/gcs.node": "./providers/gcs.node.ts",
         "./providers/memory": "./providers/memory.ts",
         "./providers/r2": "./providers/r2.ts",
         "./providers/s3": "./providers/s3.ts",
+        "./signature-v4": "./signature-v4.ts",
         "./storage": "./storage.ts",
         "./upload-object": "./upload-object.ts",
         "./package.json": "./package.json"

@@ -10,42 +10,25 @@ class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readon
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {
-    static readonly #is = Schema.is(ObjectStorageError);
     static readonly #severity = { NotFound: 'Info', PreconditionFailed: 'Info', RangeNotSatisfiable: 'Info', InvalidKey: 'Warn', ExpiryOutOfRange: 'Warn', Unsupported: 'Warn', Throttled: 'Warn', AccessDenied: 'Error', Unavailable: 'Error' } as const satisfies Record<
         ObjectStorageError['reason']['_tag'],
         LogLevel.Severity
     >;
     static readonly #retryAfter = (reason: ObjectStorageError['reason']) => ObjectStorageError.fields.reason.matchOrElse(reason, { Throttled: ({ retryAfter }) => Option.map(retryAfter, Headers.formatRetryAfter) }, Option.none);
 
-    static readonly of =
-        (reason: ObjectStorageError['reason'], operation: ObjectStorageError['operation'], key?: string) =>
-        (cause?: unknown): ObjectStorageError =>
-            ObjectStorageError.make({
-                reason,
-                operation,
-                key: Option.fromUndefinedOr(key),
-                ...(cause !== undefined && { cause }),
-                message: [
-                    operation,
-                    ...Array.fromNullishOr(key),
-                    String.noCase(reason._tag),
-                    ...ObjectStorageError.#retryAfter(reason).pipe(
-                        Option.map((delay) => `retry after ${delay}`),
-                        Option.toArray,
-                    ),
-                ].join(' '),
-            });
+    static readonly of = ({ cause, key: refused, ...reason }: ObjectStorageError['reason'] & { readonly cause?: unknown; readonly key?: string | undefined }, operation: ObjectStorageError['operation'], requested?: string): ObjectStorageError => {
+        const key = refused ?? requested;
+        const delay = Option.map(ObjectStorageError.#retryAfter(reason), (after) => `retry after ${after}`);
+        return ObjectStorageError.make({ reason, operation, key: Option.fromUndefinedOr(key), ...(cause !== undefined && { cause }), message: [operation, ...Array.fromNullishOr(key), String.noCase(reason._tag), ...Option.toArray(delay)].join(' ') });
+    };
+
     static readonly classify = (codes: Record.ReadonlyRecord<string, ObjectStorageError['reason']['_tag']>, read: (cause: unknown) => { readonly status?: number | undefined; readonly code?: string | undefined; readonly headers?: Headers.Input | undefined }) => {
         const reasons = new Map(Record.toEntries<string, ObjectStorageError['reason']['_tag']>({ 401: 'AccessDenied', 403: 'AccessDenied', 404: 'NotFound', 412: 'PreconditionFailed', 416: 'RangeNotSatisfiable', 429: 'Throttled', 503: 'Throttled', ...codes }));
-        return (operation: ObjectStorageError['operation'], key?: string) =>
-            (cause: unknown): ObjectStorageError =>
-                Option.liftPredicate(cause, ObjectStorageError.#is).pipe(
-                    Option.getOrElse(() => {
-                        const { status, code, headers } = read(cause);
-                        const tag = (code === undefined ? undefined : reasons.get(code)) ?? (status === undefined ? undefined : reasons.get(`${status}`)) ?? 'Unavailable';
-                        return ObjectStorageError.of(tag === 'Throttled' ? { _tag: tag, retryAfter: Headers.get(Headers.fromInput(headers), 'retry-after').pipe(Option.flatMap((value) => Result.getSuccess(Headers.parseRetryAfter(value)))) } : { _tag: tag }, operation, key)(cause);
-                    }),
-                );
+        return (cause: unknown): Parameters<typeof ObjectStorageError.of>[0] => {
+            const { status, code, headers } = read(cause);
+            const tag = reasons.get(`${code}`) ?? reasons.get(`${status}`) ?? 'Unavailable';
+            return tag === 'Throttled' ? { _tag: tag, cause, retryAfter: Headers.get(Headers.fromInput(headers), 'retry-after').pipe(Option.flatMap((value) => Result.getSuccess(Headers.parseRetryAfter(value)))) } : { _tag: tag, cause };
+        };
     };
 
     override get [ErrorReporter.ignore]() {

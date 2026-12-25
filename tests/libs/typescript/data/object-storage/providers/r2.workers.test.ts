@@ -23,8 +23,8 @@ declare global {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(R2.layer({ bucket: BUCKET, name: 'objects' }), { excludeTestServices: true })('R2', (it) => {
-    storageCases(it);
+layer(R2.layer({ bucket: BUCKET }), { excludeTestServices: true })('R2', (it) => {
+    storageCases(it, { deleteLimit: 1000 });
 
     it.effect.each([0, 5 * 1024 * 1024])(
         'stores a stream of unstated size ending on a multipart part boundary, at %i bytes',
@@ -54,12 +54,13 @@ layer(R2.layer({ bucket: BUCKET, name: 'objects' }), { excludeTestServices: true
     );
 
     it.effect(
-        'drops an open multipart upload, after which it cannot complete',
+        'drops an open multipart upload, after which it cannot complete and dropping it again succeeds',
         Effect.fnUntraced(function* () {
             const upload = yield* Effect.promise(() => BUCKET.createMultipartUpload('abandoned'));
             const part = yield* Effect.promise(() => upload.uploadPart(1, 'part'));
             yield* ObjectStorage.use((storage) => storage.abortUpload('abandoned', upload.uploadId));
             yield* Effect.promise(() => expect(upload.complete([part])).rejects.toThrow('The specified multipart upload does not exist.'));
+            yield* ObjectStorage.use((storage) => storage.abortUpload('abandoned', upload.uploadId));
         }),
     );
 });

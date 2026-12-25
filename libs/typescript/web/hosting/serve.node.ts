@@ -44,7 +44,8 @@ const serveApp = Function.flow(
                     const stored = <A, E>(layer: Layer.Layer<A, E, SqlClient.SqlClient | Digest.Digest>) => Effect.map(sqlite, (database) => Layer.provide(layer, [database, Digest.layerWebCrypto]));
                     return {
                         Sqlite: () => sqlite,
-                        Bucket: () => Effect.all([Config.NonEmptyString(variable), Effect.promise(() => import('@rasm/object-storage/providers/s3'))]).pipe(Effect.map(([bucket, { S3 }]) => S3.env(bucket))),
+                        Bucket: () =>
+                            Effect.map(Effect.all([Effect.promise(() => import('@rasm/object-storage/providers/s3')), Effect.promise(() => import('@rasm/object-storage/signature-v4'))]), ([{ S3 }, { SignatureV4 }]) => S3.layerConfig(Config.all({ bucket: Config.NonEmptyString(variable), ...SignatureV4.environment }))),
                         Postgres: () => Config.Redacted(variable),
                         Kv: () => stored(KeyValueStore.layerSql()),
                         Queue: () => stored(queue),

@@ -1,110 +1,226 @@
-import { ByteSize, Cause, Config, Context, type DateTime, type Duration, Effect, Option, pipe, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Array, ByteSize, Cause, type Config, Context, DateTime, Duration, Effect, ErrorReporter, Function, Layer, Option, Order, Predicate, Record, Ref, Result, Schema, type Scope, Stream, String, Struct, type Types, UndefinedOr } from 'effect';
 import { Headers, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import type { ObjectStore } from 'partial-content';
+import { buildContentDisposition, ObjectChangedError, ObjectNotFoundError, type ObjectStore, representationCoding, StoreUnavailableError, parseRetryAfterSeconds, toObjectBody } from 'partial-content';
 import { type ServeContext, type ServeObjectOptions, serveObject } from 'partial-content/web';
 import { ObjectStorageError } from '#/errors';
-import type { Presigned } from '#/presigned';
+import { ObjectInfo } from '#/object-info';
+import { PresignedUrl } from '#/presigned-url';
+import type { Provider } from '#/provider';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const encoder = new TextEncoder();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface ObjectInfo {
-    readonly key: string;
-    readonly size: ByteSize.ByteSize;
-    readonly contentType?: string | undefined;
-    readonly etag?: string | undefined;
-    readonly lastModified?: DateTime.Utc | undefined;
-    readonly contentEncoding?: string | undefined;
-    readonly digest?: string | undefined;
-    readonly metadata?: Record.ReadonlyRecord<string, string> | undefined;
-}
-interface Backend {
-    readonly objects: ObjectStore;
-    readonly endpoint?: Effect.Effect<URL, ObjectStorageError>;
-    readonly head: (key: string) => Effect.Effect<Option.Option<ObjectInfo>, ObjectStorageError>;
-    readonly get: (key: string, options: { readonly range?: typeof ByteRange.Type | undefined; readonly ifMatch?: string | undefined }) => Effect.Effect<{ readonly info: ObjectInfo; readonly stream: Stream.Stream<Uint8Array, ObjectStorageError> }, ObjectStorageError>;
-    readonly put: (
-        key: string,
-        stream: Stream.Stream<Uint8Array, ObjectStorageError>,
-        options: { readonly size?: ByteSize.ByteSize | undefined; readonly contentType?: string | undefined; readonly contentEncoding?: string | undefined; readonly cacheControl?: string | undefined; readonly metadata?: Record.ReadonlyRecord<string, string> | undefined } & (
-            | { readonly ifNoneMatch?: '*' | undefined; readonly ifMatch?: never }
-            | { readonly ifMatch?: string | undefined; readonly ifNoneMatch?: never }
-        ),
-    ) => Effect.Effect<ObjectInfo, ObjectStorageError>;
-    readonly delete: (key: string) => Effect.Effect<void, ObjectStorageError>;
-    readonly deleteMany?: (keys: readonly string[]) => Effect.Effect<void, ObjectStorageError>;
-    readonly copy?: (sourceKey: string, destinationKey: string, options: { readonly contentType?: string | undefined; readonly ifNoneMatch?: '*' | undefined; readonly metadata?: Record.ReadonlyRecord<string, string> | undefined }) => Effect.Effect<void, ObjectStorageError>;
-    readonly list: (options: { readonly prefix?: string | undefined; readonly delimiter?: string | undefined; readonly limit: number }) => Stream.Stream<ObjectInfo | string, ObjectStorageError>;
-    readonly abortUpload?: (key: string, uploadId: string) => Effect.Effect<void, ObjectStorageError>;
-    readonly sign?: (request: typeof Presigned.Request.Type, options: { readonly expiresIn?: Duration.Input | undefined; readonly size?: ByteSize.ByteSize | undefined; readonly contentType?: string | undefined }) => Effect.Effect<Presigned, ObjectStorageError>;
-}
+type Attributes = typeof ObjectInfo.Attributes.Encoded;
 
 const ByteRange = Schema.Struct({ start: Schema.Natural, end: Schema.optional(Schema.Natural) }).check(Schema.makeFilter(({ start, end = start }) => end >= start));
 
 class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-storage/storage/ObjectStorage', {
-    make: ({
-        objects,
-        endpoint = ObjectStorageError.of({ _tag: 'Unsupported' }, 'endpoint')(),
-        get,
-        put,
-        list,
-        deleteMany,
-        copy,
-        abortUpload = (key) => ObjectStorageError.of({ _tag: 'Unsupported' }, 'abort', key)(),
-        sign = (target) => ObjectStorageError.of({ _tag: 'Unsupported' }, 'sign', target.key)(),
-        ...operations
-    }: Backend) =>
-        Effect.succeed({
-            ...operations,
-            endpoint,
-            abortUpload,
-            get: (key: string, options: Parameters<Backend['get']>[1] = {}) =>
-                (options.range !== undefined && !isByteRange(options.range) ? ObjectStorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)() : Effect.void).pipe(
-                    Effect.andThen(get(key, options)),
-                    Effect.map(({ info, stream }) => ({ info, stream, bytes: Stream.mkUint8Array(stream) })),
-                ),
-            put: (key: string, body: Uint8Array | string | Stream.Stream<Uint8Array, ObjectStorageError>, options: Parameters<Backend['put']>[2] = {}) => {
-                const bytes = Predicate.isString(body) ? new TextEncoder().encode(body) : body;
-                return Stream.isStream(bytes) ? put(key, bytes, options) : put(key, Stream.make(bytes), { ...options, size: ByteSize.bytes(bytes.byteLength) });
+    make: (provider: Provider) => {
+        const fail = (operation: ObjectStorageError['operation'], key?: string) => (failure: Parameters<typeof ObjectStorageError.of>[0]) => ObjectStorageError.of(failure, operation, key);
+        const supported = <A>(capability: A | undefined, operation: ObjectStorageError['operation'], key?: string) => Effect.fromOption(Option.fromUndefinedOr(capability), () => ObjectStorageError.of({ _tag: 'Unsupported' }, operation, key));
+        const stat = (operation: ObjectStorageError['operation'], key: string) => provider.head(key).pipe(Effect.flatMap(decodeInfo), Effect.mapError(fail(operation, key)));
+        const find = (operation: ObjectStorageError['operation'], key: string) =>
+            stat(operation, key).pipe(
+                Effect.asSome,
+                Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.succeedNone),
+            );
+
+        const get = Effect.fn('ObjectStorage.get')(function* (key: string, { range, ifMatch }: { readonly range?: typeof ByteRange.Type | undefined; readonly ifMatch?: string | undefined } = {}) {
+            const refuse = fail('get', key);
+            yield* range === undefined || isByteRange(range) ? Effect.void : refuse({ _tag: 'RangeNotSatisfiable' });
+            const held = yield* Effect.mapError(provider.get(key, { ...(range !== undefined && { range }), ...(ifMatch !== undefined && { ifMatch }) }), refuse);
+            const info = yield* Effect.mapError(decodeInfo(held.info), refuse);
+            const stream = Stream.mapError(held.stream, refuse);
+            return { info, range: held.range, stream, bytes: Stream.mkUint8Array(stream) };
+        });
+
+        const put = Effect.fn('ObjectStorage.put')(function* <E = never, R = never>(
+            key: string,
+            body: Uint8Array | string | Stream.Stream<Uint8Array, E, R>,
+            {
+                partSize,
+                concurrency = 4,
+                size,
+                ifMatch,
+                ifNoneMatch,
+                ...options
+            }: Attributes & { readonly size?: ByteSize.ByteSize | undefined; readonly partSize?: ByteSize.ByteSize | undefined; readonly concurrency?: number | undefined } & (
+                    | { readonly ifNoneMatch?: '*' | undefined; readonly ifMatch?: never }
+                    | { readonly ifMatch?: string | undefined; readonly ifNoneMatch?: never }
+                ) = {},
+        ): Effect.fn.Return<ObjectInfo, ObjectStorageError | Types.NoInfer<E>, Types.NoInfer<R>> {
+            const [context, broken, attributes] = yield* Effect.all([Effect.context<R>(), Ref.make(Option.none<E>()), decodeAttributes(options)]);
+            const bytes = Predicate.isString(body) ? encoder.encode(body) : body;
+            const [stream, length] = Stream.isStream(bytes)
+                ? [
+                      bytes.pipe(
+                          Stream.tapError((error) => Ref.set(broken, Option.some(error))),
+                          Stream.mapError((cause) => ({ _tag: 'Unavailable' as const, cause })),
+                          Stream.provideContext(context),
+                      ),
+                      UndefinedOr.map(size, ByteSize.toNumberUnsafe),
+                  ]
+                : [Stream.make(bytes), bytes.byteLength];
+            return yield* provider.put(key, stream, { attributes, size: length, partSize: PresignedUrl.partSize(length, partSize), concurrency, condition: { ...(ifMatch !== undefined && { ifMatch }), ...(ifNoneMatch !== undefined && { ifNoneMatch }) } }).pipe(
+                Effect.flatMap(decodeInfo),
+                Effect.catch((error) => Effect.flatMap(Ref.get(broken), Option.match({ onNone: (): Effect.Effect<never, E | ObjectStorageError> => fail('put', key)(error), onSome: Effect.fail }))),
+            );
+        });
+
+        const sign = Effect.fn('ObjectStorage.sign')(function* (
+            target: typeof PresignedUrl.Request.Type,
+            { expiresIn = Duration.minutes(15), size, overwrite = false, ...options }: Attributes & { readonly expiresIn?: Duration.Input | undefined; readonly size?: ByteSize.ByteSize | undefined; readonly overwrite?: boolean | undefined } = {},
+        ) {
+            const { maxExpiry, run } = yield* supported(provider.sign, 'sign', target.key);
+            const lifetime = yield* Duration.fromInputUnsafe(expiresIn).pipe(
+                Duration.max(Duration.seconds(1)),
+                Option.liftPredicate(Predicate.and(Duration.isFinite, Duration.isLessThanOrEqualTo(maxExpiry))),
+                Effect.fromOption(() => ObjectStorageError.of({ _tag: 'ExpiryOutOfRange' }, 'sign', target.key)),
+            );
+            const [signedAt, attributes] = yield* Effect.all([DateTime.now, decodeAttributes(options)]);
+            const signed = yield* Effect.mapError(run(target, { attributes, size: UndefinedOr.map(size, ByteSize.toNumberUnsafe), overwrite, signedAt, expiresAt: DateTime.addDuration(signedAt, lifetime) }), fail('sign', target.key));
+            return PresignedUrl.make({ ...signed, method: PresignedUrl.methods[target._tag] });
+        });
+
+        return Effect.succeed({
+            get,
+            put,
+            sign,
+            head: Effect.fn('ObjectStorage.head')((key: string) => find('head', key)),
+            list: ({
+                prefix = '',
+                delimiter = '',
+                limit = Number.POSITIVE_INFINITY,
+                pageSize = limit,
+                concurrency = 16,
+            }: { readonly prefix?: string | undefined; readonly delimiter?: string | undefined; readonly limit?: number | undefined; readonly pageSize?: number | undefined; readonly concurrency?: number | undefined } = {}) => {
+                const refuse = fail('list', prefix);
+                const group = (key: string) => (delimiter === '' ? Option.none<string>() : Option.map(String.indexOf(delimiter, prefix.length)(key), (at) => key.slice(0, at + delimiter.length)));
+                const entries: Stream.Stream<ObjectInfo | string, ObjectStorageError> =
+                    'entries' in provider.list
+                        ? provider.list.entries(Record.filter({ prefix, delimiter }, String.isNonEmpty), Math.min(limit, pageSize)).pipe(
+                              Stream.mapEffect((entry): Effect.Effect<ObjectInfo | string, Effect.Error<ReturnType<typeof decodeInfo>>> => (Predicate.isString(entry) ? Effect.succeed(entry) : decodeInfo(entry))),
+                              Stream.mapError(refuse),
+                          )
+                        : provider.list.keys(prefix).pipe(
+                              Effect.mapBoth({
+                                  onFailure: refuse,
+                                  onSuccess: (keys) =>
+                                      keys
+                                          .filter((key) => key.startsWith(prefix))
+                                          .toSorted(Order.String)
+                                          .map((key) => Option.getOrElse(group(key), () => key)),
+                              }),
+                              Effect.map(Array.dedupeAdjacent),
+                              Stream.fromIterableEffect,
+                              Stream.mapEffect((entry): Effect.Effect<Option.Option<ObjectInfo | string>, ObjectStorageError> => (Option.isSome(group(entry)) ? Effect.succeedSome(entry) : find('list', entry)), { concurrency }),
+                              Stream.filterMap(Result.fromOption(Function.constVoid)),
+                          );
+                return entries.pipe(Stream.take(limit), Stream.withSpan('ObjectStorage.list'));
             },
-            list: ({ limit = Number.POSITIVE_INFINITY, prefix, delimiter }: Partial<Parameters<Backend['list']>[0]> = {}) => Stream.take(list({ ...Record.filter({ prefix, delimiter }, Predicate.isTruthy), limit: Math.floor(limit) }), limit),
-            deleteMany: (keys: readonly string[]) => deleteMany?.(keys) ?? Effect.forEach(keys, operations.delete, { concurrency: 16, discard: true }),
-            copy: (sourceKey: string, destinationKey: string, options: Parameters<NonNullable<Backend['copy']>>[2] = {}) =>
-                pipe(
-                    copy?.(sourceKey, destinationKey, options) ??
-                        Effect.flatMap(get(sourceKey, {}), ({ info, stream }) => put(destinationKey, stream, { size: info.size, contentType: options.contentType ?? info.contentType, contentEncoding: info.contentEncoding, ifNoneMatch: options.ifNoneMatch, metadata: options.metadata ?? info.metadata })),
-                    Effect.andThen(operations.head(destinationKey)),
-                    Effect.flatMap(Effect.fromOption(ObjectStorageError.of({ _tag: 'Unavailable' }, 'copy', destinationKey))),
-                    Effect.mapError(({ reason, key, cause }) => ObjectStorageError.of(reason, 'copy', Option.getOrUndefined(key))(cause)),
+            copy: Effect.fn('ObjectStorage.copy')(
+                function* (sourceKey: string, destinationKey: string, { ifNoneMatch, ...options }: Attributes & { readonly ifNoneMatch?: '*' | undefined } = {}) {
+                    const overrides = yield* decodeAttributes(options);
+                    const replaced = Array.isReadonlyArrayNonEmpty(Struct.keys(overrides)) ? { ...(yield* Effect.flatMap(stat('copy', sourceKey), decodeAttributes)), ...overrides } : undefined;
+                    yield* provider.copy === undefined
+                        ? Effect.flatMap(get(sourceKey), ({ info, stream }) => put(destinationKey, stream, { ...info, ...replaced, ifNoneMatch }))
+                        : provider.copy(sourceKey, destinationKey, { attributes: replaced, condition: { ...(ifNoneMatch !== undefined && { ifNoneMatch }) } }).pipe(Effect.mapError((failure) => fail('copy', failure._tag === 'NotFound' ? sourceKey : destinationKey)(failure)));
+                    return yield* stat('copy', destinationKey);
+                },
+                Effect.mapError(({ reason, cause, key }) => ObjectStorageError.of({ ...reason, cause }, 'copy', Option.getOrUndefined(key))),
+            ),
+            delete: Effect.fn('ObjectStorage.delete')((keys: string | readonly string[], { concurrency = 16 }: { readonly concurrency?: number | undefined } = {}) =>
+                Effect.forEach(Array.chunksOf(Array.ensure(keys), provider.delete.limit), (chunk) => Effect.mapError(provider.delete.run(chunk), fail('delete', chunk.length === 1 ? chunk[0] : undefined)), { concurrency, discard: true }),
+            ),
+            abortUpload: Effect.fn('ObjectStorage.abortUpload')((key: string, uploadId: string) =>
+                supported(provider.abortUpload, 'abort', key).pipe(
+                    Effect.flatMap((abort) => Effect.mapError(abort(key, uploadId), fail('abort', key))),
+                    Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.void),
+                    Effect.asVoid,
                 ),
-            sign: (target: typeof Presigned.Request.Type, options: Parameters<NonNullable<Backend['sign']>>[1] = {}) => sign(target, options),
+            ),
+            endpoint: Effect.flatMap(supported(provider.endpoint, 'endpoint'), Effect.mapError(fail('endpoint'))),
+
             serve: Effect.fn('ObjectStorage.serve')(function* (object: ServeContext, options: Omit<ServeObjectOptions, 'onError'> = {}) {
                 const [request, context] = yield* Effect.all([HttpServerRequest.HttpServerRequest, Effect.context<never>()]);
-                const served = serveObject(objects, {
+                const read = <A>(key: string, effect: Effect.Effect<A, ObjectStorageError>, signal: AbortSignal | undefined) =>
+                    effect.pipe(
+                        Effect.mapError((error) =>
+                            ObjectStorageError.fields.reason.matchOrElse(
+                                error.reason,
+                                {
+                                    NotFound: () => new ObjectNotFoundError(key, error),
+                                    PreconditionFailed: () => new ObjectChangedError(key, error),
+                                    Throttled: ({ retryAfter }) => new StoreUnavailableError(key, { cause: error, ...Record.getSomes({ retryAfterSeconds: Option.flatMapNullishOr(retryAfter, (after) => parseRetryAfterSeconds(Headers.formatRetryAfter(after), { allowHttpDate: true })) }) }),
+                                },
+                                () => error,
+                            ),
+                        ),
+                        (reading) => Effect.runPromiseWith(context)(reading, { signal }),
+                    );
+                const store: ObjectStore = {
+                    pinsReads: true,
+                    authoritativeRange: true,
+                    headObject: (key, { signal } = {}) => read(key, Effect.map(stat('head', key), toStoreMetadata), signal),
+                    getObject: (key, { range, ifMatch, signal } = {}) =>
+                        read(
+                            key,
+                            Effect.map(get(key, { range, ifMatch }), (held) => {
+                                const metadata = toStoreMetadata(held.info);
+                                return { ...metadata, totalSize: metadata.contentLength, ...(held.range !== undefined && { range: held.range, contentLength: held.range.end - held.range.start + 1 }), body: held.stream.pipe(Stream.toReadableStreamWith(context, { signal }), toObjectBody) };
+                            }),
+                            signal,
+                        ),
+                    ...(provider.sign !== undefined && {
+                        createSignedUrl: (key, { expiresInSeconds, downloadFilename = 'download', cacheControl, signal }) =>
+                            read(
+                                key,
+                                sign(PresignedUrl.Request.cases.GetObject.make({ key }), { expiresIn: Duration.seconds(expiresInSeconds), contentType: 'application/octet-stream', contentDisposition: buildContentDisposition(downloadFilename, { type: 'attachment' }), cacheControl }).pipe(
+                                    Effect.map(({ url }) => ({ ok: true as const, url })),
+                                ),
+                                signal,
+                            ),
+                    }),
+                };
+                const served = serveObject(store, {
                     ...options,
-                    onError: (error, { operation, key }) => {
-                        ObjectStorageError.of({ _tag: 'Unavailable' }, isOperation(operation) ? operation : 'get', key)(error).pipe(Cause.fail, Effect.logError, Effect.runSyncWith(context)<void, never>);
+                    onError: (error) => {
+                        const cause = Predicate.hasProperty(error, 'cause') && isStorageError(error.cause) ? error.cause : error;
+                        const severity = isStorageError(cause) ? cause[ErrorReporter.severity] : 'Error';
+                        Effect.runSyncWith(context)(severity === 'Info' ? Effect.void : Effect.logWithLevel(severity)(Cause.fail(cause)));
                     },
                 });
                 const signals = Option.toArray(Option.liftPredicate(request.source, (source) => source instanceof globalThis.Request)).map(Struct.get('signal'));
                 return HttpServerResponse.fromWeb(yield* Effect.promise((signal) => served({ method: request.method, headers: { get: (name) => Option.getOrNull(Headers.get(request.headers, name)) }, signal: AbortSignal.any([signal, ...signals]) }, object)));
             }),
-        }),
+        });
+    },
 }) {
-    static readonly awsEnvConfig = Config.all({
-        endpoint: Config.NonEmptyString('AWS_ENDPOINT_URL_S3'),
-        publicEndpoint: Config.option(Config.NonEmptyString('S3_PUBLIC_ENDPOINT_URL')),
-        region: Config.NonEmptyString('AWS_REGION'),
-        accessKeyId: Config.Redacted('AWS_ACCESS_KEY_ID'),
-        secretAccessKey: Config.Redacted('AWS_SECRET_ACCESS_KEY'),
-        sessionToken: Config.option(Config.Redacted('AWS_SESSION_TOKEN')),
+    static readonly driver = <C, E, R>(open: (config: C) => Effect.Effect<Provider, E, R | Scope.Scope>) => ({
+        layer: (config: C) => open(config).pipe(Effect.flatMap(ObjectStorage.make), Layer.effect(ObjectStorage)),
+        layerConfig: (config: Config.Config<C>) => config.pipe(Effect.flatMap(open), Effect.flatMap(ObjectStorage.make), Layer.effect(ObjectStorage)),
     });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isStorageError = Schema.is(ObjectStorageError);
 const isByteRange = Schema.is(ByteRange);
-const isOperation = Schema.is(ObjectStorageError.fields.operation);
+const decodeAttributes = Function.flow(Schema.decodeEffect(ObjectInfo.Attributes), Effect.orDie);
+const decodeInfo = Function.flow(
+    Schema.decodeEffect(ObjectInfo),
+    Effect.mapError((cause) => ({ _tag: 'Unavailable' as const, cause })),
+);
+
+const toStoreMetadata = ({ size, lastModified, contentEncoding, ...info }: ObjectInfo) => ({
+    ...Struct.pick(info, ['etag', 'digest', 'contentType']),
+    contentLength: ByteSize.toNumberUnsafe(size),
+    ...Record.getSomes({ contentEncoding: Option.fromUndefinedOr(representationCoding(contentEncoding)), lastModified: Option.map(Option.fromUndefinedOr(lastModified), DateTime.formatIso) }),
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type ObjectInfo, ObjectStorage };
+export { ObjectStorage };

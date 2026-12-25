@@ -4,7 +4,7 @@ import { layerServer } from '@effect/platform-node/NodeHttpServer';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it, vi } from '@effect/vitest';
 import { Storage, type StorageOptions } from '@google-cloud/storage';
-import { Presigned } from '@rasm/object-storage/presigned';
+import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { Gcs } from '@rasm/object-storage/providers/gcs.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { ByteSize, Context, Duration, Effect, ErrorReporter, FileSystem, Formatter, Layer, Path } from 'effect';
@@ -22,7 +22,7 @@ const PORT = 4443;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const { GetObject, PutObject, UploadPart } = Presigned.Request.cases;
+const { GetObject, PutObject, UploadPart } = PresignedUrl.Request.cases;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ const signer = Layer.unwrap(
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(gcs, { excludeTestServices: true })('Google Cloud Storage', (suite) => {
-    storageCases(suite, { conditionalCopy: false, declaredType: false });
+    storageCases(suite, { conditionalCopy: false });
 
     suite.effect(
         'reads the digest of an object from the metadata key its layer names',
@@ -86,11 +86,11 @@ it.live.each([
 
 it.layer(signer, { excludeTestServices: true, buildPerTest: true })('Google Cloud Storage signing', (suite) => {
     suite.effect(
-        'signs a read for the seconds it was asked to last',
+        'signs a read for the seconds it was asked to last, under the headers it is to answer with',
         Effect.fnUntraced(function* () {
-            const { url, headers } = yield* ObjectStorage.use((storage) => storage.sign(GetObject.make({ key: 'doc.txt' }), { expiresIn: Duration.minutes(5) }));
-            assert.strictEqual(new URL(url).searchParams.get('X-Goog-Expires'), '300');
-            assert.deepStrictEqual(headers, {});
+            const { url, headers } = yield* ObjectStorage.use((storage) => storage.sign(GetObject.make({ key: 'doc.txt' }), { expiresIn: Duration.minutes(5), contentDisposition: 'inline' }));
+            const { searchParams } = new URL(url);
+            assert.deepStrictEqual([searchParams.get('X-Goog-Expires'), searchParams.get('response-content-disposition'), headers], ['300', 'inline', {}]);
         }),
     );
 
@@ -99,7 +99,7 @@ it.layer(signer, { excludeTestServices: true, buildPerTest: true })('Google Clou
         Effect.fnUntraced(function* () {
             const { url, headers } = yield* ObjectStorage.use((storage) => storage.sign(PutObject.make({ key: 'doc.png' }), { contentType: 'image/png', size: ByteSize.bytes(128) }));
             assert.strictEqual(new URL(url).searchParams.get('X-Goog-SignedHeaders'), 'content-length;content-type;host;x-goog-if-generation-match');
-            assert.deepStrictEqual(headers, { 'x-goog-if-generation-match': '0', 'Content-Type': 'image/png' });
+            assert.deepStrictEqual(headers, { 'x-goog-if-generation-match': '0', 'content-type': 'image/png' });
         }),
     );
 
