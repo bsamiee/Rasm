@@ -8,7 +8,6 @@
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
-        "@nx/devkit": "catalog:",
         "@rasm/bench": "workspace:*",
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",

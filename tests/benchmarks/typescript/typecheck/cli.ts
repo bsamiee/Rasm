@@ -3,13 +3,13 @@ import { basename, dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { runBenchmarks } from '@rasm/bench/runner';
+import { runBenchmarks } from '@rasm/bench/run-benchmarks';
 import { API } from '@typescript/native/async';
 import { Array, Effect, Function, Record, Result, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const modes = [] as const;
+const modes = ['profile'] as const;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ const modes = [] as const;
         ecosystem: 'typescript',
         modes,
         suites: {
-            typecheck: Effect.fnUntraced(function* ({ workspace }) {
+            typecheck: Effect.fnUntraced(function* ({ workspace, mode, profiles }) {
                 const libraries = join(workspace, 'libs', 'typescript');
                 const api = yield* Effect.acquireDisposable(Effect.sync(() => new API({ cwd: workspace })));
                 const { projectReferences = [] } = yield* Effect.promise(() => api.parseConfigFile(join(workspace, 'tsconfig.json')));
@@ -37,6 +37,12 @@ const modes = [] as const;
                         },
                     ),
                 );
+                yield* mode === 'profile'
+                    ? Effect.acquireRelease(
+                          Effect.promise(() => api.debug.startCPUProfile(profiles)),
+                          () => Effect.promise(() => api.debug.stopCPUProfile()),
+                      )
+                    : Effect.void;
                 return yield* Effect.forEach(
                     programs.flat(),
                     Effect.fnUntraced(function* ({ name, files, options }) {

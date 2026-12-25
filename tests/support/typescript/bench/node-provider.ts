@@ -5,7 +5,7 @@ import { getHeapStatistics } from 'node:v8';
 import { layer } from '@effect/platform-node/NodeFileSystem';
 import type { Suite } from '@rasm/benchmark/suite';
 import { Array, Effect, FileSystem, Formatter, Option, Schema, Struct } from 'effect';
-import { sample } from '#/sampler';
+import { sample } from '#/sample';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

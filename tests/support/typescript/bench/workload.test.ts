@@ -4,8 +4,8 @@ import { platform } from 'node:process';
 import { queryObjects } from 'node:v8';
 import { Array, identity, Number } from 'effect';
 import { assert, type BenchFnOptions, type BenchRunOptions, describe, expect, it, type TestContext } from 'vitest';
-import { openInstructions } from '#/instructions';
-import { nodeProvider } from '#/provider';
+import { nodeProvider } from '#/node-provider';
+import { openInstructions } from '#/open-instructions';
 import { Workload } from '#/workload';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

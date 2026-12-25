@@ -127,7 +127,7 @@ const sample = async <Cost extends string>(
         };
         try {
             const first = await observe(ONCE, 1);
-            const digest = await digestOf(Workload.project(fn, first.output));
+            const digest = await digestOf(Workload.stableOutput(fn, first.output));
             const cold = isColdStart(first.output);
             const batch = isolated || cold ? 1 : (batches[key] ?? (await calibrate(1)));
             const { result, metrics } = await probe({
@@ -144,7 +144,7 @@ const sample = async <Cost extends string>(
                                 Math.floor(Chunk.size(empty.costs) / 2),
                             )[cost],
                     );
-                    assert.strictEqual(await digestOf(Workload.project(fn, output)), digest, 'output changed between calls, digest takes its stable part');
+                    assert.strictEqual(await digestOf(Workload.stableOutput(fn, output)), digest, 'output changed between calls, digest takes its stable part');
                     assert.isUndefined(cold ? undefined : UndefinedOr.map(timed.latency.samples, (samples) => classifyTimerSaturation(samples, timed.latency.mad)), `timer saturated over batches of ${batch}`);
                     return { result: timed, costs: costs.pipe(Chunk.map(Record.map((count, cost) => Math.max(0, count - idle[cost] / batch))), Chunk.toReadonlyArray), allocation: Math.max(0, grown - empty.grown) / (Chunk.size(costs) * batch) };
                 },

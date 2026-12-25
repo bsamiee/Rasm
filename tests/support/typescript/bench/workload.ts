@@ -5,7 +5,7 @@ import type { BenchFnOptions, BenchResult, BenchRunOptions } from 'vitest';
 
 class Workload<I> extends Data.Class<{ readonly run: (size: number, input: I) => Promise<BenchResult> }> {
     static readonly #projections = new WeakMap<object, { of(output: unknown): unknown }>();
-    static readonly project = (fn: object, output: unknown): unknown => UndefinedOr.getOrThrowWith(Workload.#projections.get(fn), () => new Error('Register the benchmark through Workload.measure, which verifies its output')).of(output);
+    static readonly stableOutput = (fn: object, output: unknown): unknown => UndefinedOr.getOrThrowWith(Workload.#projections.get(fn), () => new Error('Register the benchmark through Workload.measure, which verifies its output')).of(output);
 
     static readonly measure = async <Input>(
         bench: (name: string, options: BenchFnOptions, fn: () => unknown) => { readonly run: (options?: BenchRunOptions) => Promise<BenchResult> },

@@ -1,9 +1,8 @@
-import { once } from 'node:events';
 import { join, relative } from 'node:path';
-import { Worker } from 'node:worker_threads';
 import { layer } from '@effect/platform-node/NodeServices';
+import { coldImport } from '@rasm/bench/cold-import';
 import { Workload } from '@rasm/bench/workload';
-import { Array, Effect, FileSystem, Order, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Order, Struct } from 'effect';
 import stylelint from 'stylelint';
 import taraz from 'stylelint-taraz';
 import { assert, describe, it } from 'vitest';
@@ -12,25 +11,11 @@ import { assert, describe, it } from 'vitest';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeImport = Schema.decodeUnknownSync(Schema.Tuple([Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)), exported: Schema.Array(Schema.String) })]));
-
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('stylelint-taraz', () => {
-    it('first import in a new worker', async ({ bench, signal }) => {
-        await Workload.measure(bench, [[1, 'stylelint-taraz']], (workload) => [
-            workload('import stylelint-taraz', {
-                work: async (specifier) => {
-                    await using worker = new Worker(new URL('cold-import.worker.ts', import.meta.url), { workerData: specifier, execArgv: [] });
-                    const [loaded] = decodeImport(await once(worker, 'message', { signal }));
-                    return loaded;
-                },
-                verify: ({ exported }) => assert.deepStrictEqual(exported, ['default']),
-                digest: Struct.get('exported'),
-            }),
-        ]);
+    it('first import in a new worker', async ({ bench }) => {
+        await Workload.measure(bench, [[1, import.meta.resolve('stylelint-taraz')]], (workload) => [workload('import stylelint-taraz', { work: coldImport, verify: ({ exported }) => assert.deepStrictEqual(exported, ['default']), digest: Struct.get('exported') })]);
     });
 
     it('preset over the pinned sheets of a package', ({ bench }) =>

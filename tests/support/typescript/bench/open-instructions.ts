@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { DynamicLibrary } from 'node:ffi';
 import { arch, platform } from 'node:process';
 import { Option, Record } from 'effect';
+import { assert } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -20,10 +21,11 @@ const openInstructions = (): Option.Option<() => number> =>
         attributes.writeUInt32LE(attributes.length, 4);
         attributes.writeBigUInt64LE(PERF.instructions, 8);
         attributes.writeBigUInt64LE(PERF.inherit | PERF.excludeKernel | PERF.excludeHypervisor, 40);
-        const descriptor = yield* Option.liftPredicate(Number(syscall(call, attributes, 0n, -1n, -1n, 0n)), (opened) => opened >= 0);
+        const descriptor = Number(syscall(call, attributes, 0n, -1n, -1n, 0n));
+        assert.isAtLeast(descriptor, 0, 'the kernel refuses to count instructions, which takes `sysctl kernel.perf_event_paranoid=2` or lower');
         const count = Buffer.alloc(8);
         return () => {
-            read(descriptor, count, BigInt(count.length));
+            assert.strictEqual(Number(read(descriptor, count, BigInt(count.length))), count.length, 'the instruction counter gave no reading');
             return Number(count.readBigUInt64LE());
         };
     });

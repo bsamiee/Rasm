@@ -4,7 +4,7 @@ import { vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const specSheets = Effect.fnUntraced(function* (pages: number, material = 'steel') {
+const samplePdf = Effect.fnUntraced(function* (pages: number, material = 'steel') {
     const source = vi.createRandom(`spec sheets ${pages}`);
     const sheets = Array.makeBy(pages, (page) =>
         Array.makeBy(8, (row) => {
@@ -29,4 +29,4 @@ const specSheets = Effect.fnUntraced(function* (pages: number, material = 'steel
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { specSheets };
+export { samplePdf };

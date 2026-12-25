@@ -1,11 +1,11 @@
-import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Workload } from '@rasm/bench/workload';
 import { bundleScript } from '@rasm/extendscript/bundle-script';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { parse } from 'acorn';
-import { Array, Effect, FileSystem, Option, Schema } from 'effect';
+import { Array, Effect, Option, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,8 +36,6 @@ const SUMMARY = [
 describe('@rasm/extendscript', () => {
     it('TypeScript lowered to ES3 and bundled', ({ bench, random }) =>
         Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-extendscript-' });
             const engine = new ExtendScript();
             const inputs = Array.map(Array.make(30, 300), (count) => {
                 const source = random.fork(`pages ${count}`);
@@ -57,9 +55,6 @@ describe('@rasm/extendscript', () => {
             });
             const services = yield* Effect.context();
             const run = Effect.runPromiseWith(services);
-            const [pages, largest] = Array.lastNonEmpty(inputs);
-            const entry = join(folder, 'pages.ts');
-            yield* fs.writeFileString(entry, `${largest.declaration}\nexport const summarize = () => ${SUMMARY}`);
             yield* Effect.promise(async () => {
                 await Workload.measure(bench, inputs, (workload) => [
                     workload('ExtendScript.compile pages', {
@@ -72,12 +67,12 @@ describe('@rasm/extendscript', () => {
                         digest: ({ source }) => [source.text],
                     }),
                 ]);
-                await Workload.measure(bench, [[pages, largest]], (workload) => [
-                    workload('bundleScript pages', {
-                        work: () => run(bundleScript([entry], 'script')),
-                        verify: (code, { expected }) => {
+                await Workload.measure(bench, [[1, fileURLToPath(import.meta.resolve('@rasm/extendscript/host.es5'))]], (workload) => [
+                    workload('bundleScript host entries', {
+                        work: (entry) => run(bundleScript([entry], 'host')),
+                        verify: (code) => {
                             assert.isNotEmpty(parseEs3(code));
-                            assert.deepStrictEqual(decodeJson(runInNewContext(`${code}\nJSON.stringify(script.summarize());`)), expected);
+                            assert.deepStrictEqual(decodeJson(runInNewContext(`${code}\nhost.ExtendScriptHost.reply(function () { return [40, 'Encre spéciale']; });`)), { _tag: 'Value', value: [40, 'Encre spéciale'] });
                         },
                     }),
                 ]);

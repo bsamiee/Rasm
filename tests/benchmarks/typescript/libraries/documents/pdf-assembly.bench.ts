@@ -4,9 +4,9 @@ import { Kura } from '@rasm/pdf/conformance/kura';
 import { Validation } from '@rasm/pdf/conformance/validation';
 import { Document } from '@rasm/pdf/document';
 import { Imposition } from '@rasm/pdf/prepress/imposition';
-import { Array, Effect, Option, Order } from 'effect';
+import { Array, Effect, Option, Order, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
-import { specSheets } from '#/spec-sheets';
+import { samplePdf } from '#/sample-pdf';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ describe('@rasm/pdf', () => {
         Effect.gen(function* () {
             const run = Effect.runPromiseWith(yield* Effect.context());
             const engine = yield* Document.mupdf;
-            const inputs = yield* Effect.forEach([4, 40], (pages) => Effect.map(specSheets(pages), ({ bytes }) => [pages, { pages, bytes }] as const));
+            const inputs = yield* Effect.forEach([4, 40], (pages) => Effect.map(samplePdf(pages), ({ bytes }) => [pages, { pages, bytes }] as const));
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
                     workload('Imposition.impose pages', {
@@ -60,12 +60,30 @@ describe('@rasm/pdf', () => {
             const context = Kura.context(yield* Kura.make());
             const run = Effect.runPromiseWith(context);
             const inputs = yield* Effect.forEach([4, 40], (pages) =>
-                specSheets(pages).pipe(
-                    Effect.flatMap(({ bytes }) => Kura.use((kura) => kura.convert(bytes, Option.some('2b')))),
-                    Effect.map(({ pdf }) => [pages, pdf] as const),
+                samplePdf(pages).pipe(
+                    Effect.flatMap(({ bytes }) =>
+                        Effect.map(
+                            Kura.use((kura) => kura.convert(bytes, Option.some('2b'))),
+                            ({ pdf }) => [pages, { archived: pdf, unembedded: bytes }] as const,
+                        ),
+                    ),
                 ),
             ).pipe(Effect.provideContext(context));
-            yield* Effect.promise(() => Workload.measure(bench, inputs, (workload) => [workload('Validation.validate pages', { work: (archived) => run(Validation.validate(archived, '2b')), verify: ({ compliant }) => assert.isTrue(compliant), digest: ({ findings }) => findings.length })]));
+            const named = ({ compliant, findings }: Effect.Success<ReturnType<typeof Validation.validate>>) => ({ compliant, clauses: Array.dedupe(Array.getSomes(findings.map(Struct.get('clause')))) });
+            yield* Effect.promise(() =>
+                Workload.measure(bench, inputs, (workload) => [
+                    workload('Validation.validate conforming pages', { work: ({ archived }) => run(Validation.validate(archived, '2b')), verify: (report) => assert.deepStrictEqual(named(report), { compliant: true, clauses: [] }), digest: named }),
+                    workload('Validation.validate pages without embedded fonts', {
+                        work: ({ unembedded }) => run(Validation.validate(unembedded, '2b')),
+                        verify: (report) => {
+                            const { compliant, clauses } = named(report);
+                            assert.isFalse(compliant);
+                            assert.include(clauses, '6.2.11.4.1');
+                        },
+                        digest: named,
+                    }),
+                ]),
+            );
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 });

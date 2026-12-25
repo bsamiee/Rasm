@@ -2,53 +2,49 @@ import { constants } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import process, { execPath, platform } from 'node:process';
-import type { ProjectFileMap, ProjectGraph } from '@nx/devkit';
 import { hyperfine } from '@rasm/benchmark/hyperfine';
 import type { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
 import { serveRemoteCache } from '@rasm/testing-nx/remote-cache';
-import { Array, Effect, FileSystem, Function, Number, Option, Order, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Number, Option, Order, Record, Result, Schema, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { hashFile } from 'nx/src/native';
-import { openNxSession } from '#/session';
+import { openNxSession } from '#/open-nx-session';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SHOW = ['show', 'projects', '--json'];
-const CACHED = /instead of running the command for (?<count>\d+) out of \k<count> tasks/v;
-const RM_SCRIPT = 'fs.rmSync(process.argv[1], { recursive: true, force: true })';
+const CACHE_HIT_LINE = /instead of running the command for (?<count>\d+) out of \k<count> tasks/v;
 const CLONE_EXCLUDES = ['!**/{.git,.artifacts,.build,.cache,.nx,.venv,.swiftpm,.vscode,node_modules,target,dist,bin,obj}/**'];
-const BATCHED = { '@rasm/nx-typescript:build': { target: 'build', limit: 20 }, '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
-const TARGETS = `--targets=${Array.dedupe(Record.values(BATCHED).map(Struct.get('target')))
+const BATCH_EXECUTORS = { '@rasm/nx-typescript:build': { target: 'build', limit: 20 }, '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
+const TARGETS = `--targets=${Array.dedupe(Record.values(BATCH_EXECUTORS).map(Struct.get('target')))
     .toSorted(Order.String)
     .join(',')}`;
 const SOURCES = { typescript: 'ts', dotnet: 'cs' } as const;
 const NON_SOURCE = /(?:^|\/)(?:benches|fixtures|tests)\/|(?:^|\/)(?:(?:bench|case|test|ui)_[^\/]+|Package|build|conftest|setup)\.\w+$|(?:Benchmarks?|Tests?|_test|\.(?:bench|config|fuzz|media|spec|test))\.\w+$/v;
-const HK_LANES = [
-    { lane: 'lint', patterns: ['tests/benchmarks/typescript/nx/package.json', 'tests/benchmarks/typescript/typecheck/package.json', 'libs/typescript/developer/benchmark/package.json'], limit: 3 },
-    { lane: 'typescript', patterns: ['libs/typescript/developer/benchmark/errors.ts', 'libs/typescript/developer/benchmark/sample.ts'], limit: 2 },
-    { lane: 'rust', patterns: ['libs/rust/**/*.rs'], limit: 2 },
-    { lane: 'python', patterns: ['libs/python/**/*.py'], limit: 2 },
-    ...(platform === 'darwin' ? [{ lane: 'swift', patterns: ['libs/swift/**/*.swift'], limit: 2 }] : []),
+const HK_FILES = [
+    { name: 'lint', patterns: ['tests/benchmarks/typescript/nx/package.json', 'tests/benchmarks/typescript/typecheck/package.json', 'libs/typescript/developer/benchmark/package.json'], limit: 3 },
+    { name: 'typescript', patterns: ['libs/typescript/developer/benchmark/errors.ts', 'libs/typescript/developer/benchmark/sample.ts'], limit: 2 },
+    { name: 'rust', patterns: ['libs/rust/**/*.rs'], limit: 2 },
+    { name: 'python', patterns: ['libs/python/**/*.py'], limit: 2 },
+    ...(platform === 'darwin' ? [{ name: 'swift', patterns: ['libs/swift/**/*.swift'], limit: 2 }] : []),
 ] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Context = Parameters<typeof openNxSession>[0] & { readonly loadGraph: Effect.Effect<{ readonly graph: ProjectGraph; readonly files: ProjectFileMap }, NxError> };
+type Context = Parameters<typeof openNxSession>[0];
+type Session = Effect.Success<ReturnType<typeof openNxSession>>;
 
 const Projects = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString);
-const Platforms = Schema.Array(Schema.String);
-const Plan = Schema.fromJsonString(Schema.Struct({ tasks: Schema.Struct({ tasks: Schema.Record(Schema.String, Schema.Struct({ target: Schema.Struct({ project: Schema.String }) })) }) }));
-const FileMap = Schema.fromJsonString(Schema.Struct({ fileMap: Schema.Struct({ projectFileMap: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ file: Schema.NonEmptyString, hash: Schema.NonEmptyString }))) }) }));
+const Plan = Schema.fromJsonString(Schema.Struct({ tasks: Schema.Struct({ tasks: Schema.Record(Schema.String, Schema.Struct({ target: Schema.Struct({ project: Schema.String }), outputs: Schema.Array(Schema.String) })) }) }));
 const HkRun = Schema.fromJsonString(Schema.Struct({ status: Schema.Literals(['passed', 'failed']), duration_ms: Schema.Finite, steps: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, status: Schema.String, duration_ms: Schema.Finite, diagnostics: Schema.Array(Schema.Unknown) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const verifyFileHash = (fs: FileSystem.FileSystem, dataDirectory: string, clone: string, project: string, file: string, name: string) =>
-    fs.readFileString(join(dataDirectory, 'file-map.json')).pipe(
-        Effect.flatMap(Schema.decodeEffect(FileMap)),
-        Effect.map(({ fileMap }) => ({ expected: hashFile(join(clone, file)), actual: Array.findFirst(fileMap.projectFileMap[project] ?? [], (entry) => entry.file === file).pipe(Option.map(Struct.get('hash'))) })),
+const verifyFileHash = (session: Session, clone: string, project: string, file: string, name: string) =>
+    session.files.pipe(
+        Effect.map((files) => ({ expected: hashFile(join(clone, file)), actual: Array.findFirst(files[project] ?? [], (entry) => entry.file === file).pipe(Option.map(Struct.get('hash'))) })),
         Effect.filterOrFail(
             ({ expected, actual }) => Option.contains(actual, expected),
             ({ expected, actual }) => NxError.of({ _tag: 'Mismatch', field: `file map hash of ${file}`, expected: expected ?? 'native file hash', actual: Option.getOrElse(actual, () => 'absent') }, name),
@@ -57,9 +53,9 @@ const verifyFileHash = (fs: FileSystem.FileSystem, dataDirectory: string, clone:
 
 const byName = Order.mapInput(Order.String, ([name]: readonly [string, unknown]) => name);
 
-const findLeaf = ({ graph, files }: Effect.Success<Context['loadGraph']>, ecosystem: keyof typeof SOURCES) => {
-    const used = new Set(Record.values(graph.dependencies).flatMap((edges) => edges.map(({ target }) => target)));
-    const hosted = Record.toEntries(graph.nodes).filter(([project, { data }]) => data.root !== '.' && !used.has(project) && Option.match(Schema.decodeUnknownOption(Platforms)(data.metadata?.['platforms']), { onNone: Function.constTrue, onSome: (platforms) => platforms.includes(platform) }));
+const findLeaf = ({ nodes, dependencies, files }: Effect.Success<Session['graph']>, ecosystem: keyof typeof SOURCES) => {
+    const used = new Set(Record.values(dependencies).flatMap((edges) => edges.map(({ target }) => target)));
+    const hosted = Record.toEntries(nodes).filter(([project, { data }]) => data.root !== '.' && !used.has(project) && (data.metadata?.platforms ?? [platform]).includes(platform));
     return Array.findFirst(hosted.toSorted(byName), ([project, { data }]) =>
         Option.all({
             project: Option.some(project),
@@ -69,7 +65,7 @@ const findLeaf = ({ graph, files }: Effect.Success<Context['loadGraph']>, ecosys
     );
 };
 
-const requireLeaf = (loaded: Effect.Success<Context['loadGraph']>, subject: string) => Effect.fromOption(findLeaf(loaded, 'typescript'), () => NxError.of({ _tag: 'Missing', expected: 'a TypeScript project no other project depends on, with a cacheable build or check' }, subject));
+const requireLeaf = (loaded: Effect.Success<Session['graph']>, subject: string) => Effect.fromOption(findLeaf(loaded, 'typescript'), () => NxError.of({ _tag: 'Missing', expected: 'a TypeScript project no other project depends on, with a cacheable build or check' }, subject));
 
 const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -96,8 +92,9 @@ const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
 const suites = {
     graph: Effect.fnUntraced(function* (context: Context) {
         const fs = yield* FileSystem.FileSystem;
-        const loaded = yield* context.loadGraph;
-        const expected = new Set(Record.keys(loaded.graph.nodes));
+        const live = yield* openNxSession(context);
+        const loaded = yield* live.graph;
+        const expected = new Set(Record.keys(loaded.nodes));
         const leaf = yield* requireLeaf(loaded, 'graph');
         const listed = ({ benchmark, output }: { readonly benchmark: { readonly name: string }; readonly output: string }) =>
             Schema.decodeEffect(Projects)(output).pipe(
@@ -107,23 +104,18 @@ const suites = {
                     (differing) => NxError.of({ _tag: 'Mismatch', field: 'project list', expected: `${expected.size} projects`, actual: `differs in ${[...differing].join(', ')}` }, benchmark.name),
                 ),
             );
-        const base = yield* Effect.gen(function* () {
-            const session = yield* openNxSession(context);
-            yield* session.run(SHOW);
-            const cold = yield* session.measure({ name: 'graph:cold', args: SHOW, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } }).pipe(Effect.tap(listed));
-            const warm = yield* session.measure({ name: 'graph:warm', args: SHOW }).pipe(Effect.tap(listed));
-            const plan = yield* session.measure({ name: 'graph:plan', args: ['run-many', TARGETS, '--graph=stdout'] }).pipe(
-                Effect.tap(({ benchmark, output }) =>
-                    Schema.decodeEffect(Plan)(output).pipe(
-                        Effect.filterOrFail(
-                            ({ tasks }) => Record.some(tasks.tasks, ({ target }) => target.project === leaf.project),
-                            ({ tasks }) => NxError.of({ _tag: 'Mismatch', field: 'planned tasks', expected: `tasks of ${leaf.project}`, actual: `${Record.size(tasks.tasks)} tasks without them` }, benchmark.name),
-                        ),
+        const cold = yield* live.measure({ name: 'graph:cold', args: SHOW, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } }).pipe(Effect.tap(listed));
+        const warm = yield* live.measure({ name: 'graph:warm', args: SHOW }).pipe(Effect.tap(listed));
+        const plan = yield* live.measure({ name: 'graph:plan', args: ['run-many', TARGETS, '--graph=stdout'] }).pipe(
+            Effect.tap(({ benchmark, output }) =>
+                Schema.decodeEffect(Plan)(output).pipe(
+                    Effect.filterOrFail(
+                        ({ tasks }) => Record.some(tasks.tasks, ({ target }) => target.project === leaf.project),
+                        ({ tasks }) => NxError.of({ _tag: 'Mismatch', field: 'planned tasks', expected: `tasks of ${leaf.project}`, actual: `${Record.size(tasks.tasks)} tasks without them` }, benchmark.name),
                     ),
                 ),
-            );
-            return [cold.benchmark, warm.benchmark, plan.benchmark];
-        }).pipe(Effect.scoped);
+            ),
+        );
         const clone = yield* cloneWorkspace(context.workspace);
         const session = yield* openNxSession({ ...context, workspace: clone });
         yield* session.run(SHOW);
@@ -135,20 +127,20 @@ const suites = {
                 const name = `graph:edited:${ext}`;
                 const measured = yield* session.measure({ name, args: SHOW, prepare: [execPath, '--eval', 'fs.writeFileSync(process.argv[1], `${fs.readFileSync(process.argv[2], "utf8")}\n// ${Date.now()}-${process.pid}\n`)', target, source] }).pipe(
                     Effect.tap(listed),
-                    Effect.tap(() => verifyFileHash(fs, session.dataDirectory, clone, project, file, name)),
+                    Effect.tap(() => verifyFileHash(session, clone, project, file, name)),
                 );
                 yield* fs.copyFile(source, target);
                 return measured.benchmark;
             }),
         );
-        return [...base, ...edited];
+        return [cold.benchmark, warm.benchmark, plan.benchmark, ...edited];
     }, Effect.scoped),
 
     affected: Effect.fnUntraced(function* (context: Context) {
         const fs = yield* FileSystem.FileSystem;
-        const loaded = yield* context.loadGraph;
-        const tsLeaf = yield* requireLeaf(loaded, 'affected');
         const clone = yield* cloneWorkspace(context.workspace);
+        const session = yield* openNxSession({ ...context, workspace: clone });
+        const tsLeaf = yield* requireLeaf(yield* session.graph, 'affected');
         const target = join(clone, tsLeaf.file);
         yield* fs.writeFileString(target, `${yield* fs.readFileString(target)}\n// bench-affected-probe\n`);
         const containsLeaf = ({ benchmark, output }: { readonly benchmark: { readonly name: string }; readonly output: string }) =>
@@ -158,7 +150,6 @@ const suites = {
                     (projects) => NxError.of({ _tag: 'Mismatch', field: 'affected projects', expected: `includes ${tsLeaf.project}`, actual: projects.join(', ') }, benchmark.name),
                 ),
             );
-        const session = yield* openNxSession({ ...context, workspace: clone });
         const args = ['show', 'projects', '--affected', '--base=HEAD', '--json'];
         yield* session.run(SHOW);
         const cold = yield* session.measure({ name: 'affected:cold', args, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } }).pipe(Effect.tap(containsLeaf));
@@ -183,29 +174,42 @@ const suites = {
     }, Effect.scoped),
 
     cache: Effect.fnUntraced(function* (context: Context) {
-        const loaded = yield* context.loadGraph;
+        const fs = yield* FileSystem.FileSystem;
         const session = yield* openNxSession(context);
-        const { project, target } = yield* requireLeaf(loaded, 'cache');
-        const args = ['run', `${project}:${target}`];
+        const { nodes, files } = yield* session.graph;
+        const bundled = Record.values(nodes).filter(({ data }) => data.metadata?.technologies?.includes('vite') === true && data.targets?.['build']?.cache === true);
+        const { name: project } = yield* Array.match(bundled, {
+            onEmpty: () => Effect.fail(NxError.of({ _tag: 'Missing', expected: 'a project Vite builds into the cache' }, 'cache')),
+            onNonEmpty: (built) =>
+                Effect.succeed(
+                    Array.max(
+                        built,
+                        Order.mapInput(Order.Number, ({ name }) => files[name]?.length ?? 0),
+                    ),
+                ),
+        });
+        const args = ['run', `${project}:build`];
+        const { tasks } = (yield* Effect.flatMap(session.run([...args, '--graph=stdout']), ({ stdout }) => Schema.decodeEffect(Plan)(stdout))).tasks;
+        const outputs = (tasks[`${project}:build`]?.outputs ?? []).map((output) => join(context.workspace, output));
         yield* session.run(args);
-        const local = yield* session.measure({ name: 'cache:hit', args }).pipe(
-            Effect.filterOrFail(
-                ({ output }) => CACHED.test(output),
-                ({ output }) => NxError.of({ _tag: 'Mismatch', field: 'task outcome', expected: 'every task read from the cache', actual: output }, 'cache:hit'),
-            ),
-        );
+        const restored = ({ output }: { readonly output: string }) =>
+            Effect.forEach(outputs, (path) => fs.exists(path)).pipe(
+                Effect.filterOrFail(
+                    (exist) => CACHE_HIT_LINE.test(output) && Array.isReadonlyArrayNonEmpty(exist) && exist.every(Boolean),
+                    () => NxError.of({ _tag: 'Mismatch', field: 'task outcome', expected: `every task read from the cache and ${outputs.join(', ')} in place`, actual: output.slice(-400) }, project),
+                ),
+            );
+        const local = yield* session.measure({ name: 'cache:hit', args, prepare: ['rm', '-rf', ...outputs] }).pipe(Effect.tap(restored));
         const remote = yield* Effect.gen(function* () {
             const server = yield* serveRemoteCache(Effect.delay('40 millis'));
-            const clearLocalCache = [execPath, '--eval', RM_SCRIPT, session.cacheDirectory] as const;
-            const clearBoth = [execPath, '--input-type=module', '--eval', `import fs from 'node:fs'; ${RM_SCRIPT}; await fetch(process.argv[2], { method: 'DELETE' })`, session.cacheDirectory, server.reset] as const;
+            const clearLocalCache = ['rm', '-rf', session.cacheDirectory, ...outputs] as const;
+            const clearBoth = [execPath, '--input-type=module', '--eval', `import fs from 'node:fs'; fs.rmSync(process.argv[1], { recursive: true, force: true }); await fetch(process.argv[2], { method: 'DELETE' })`, session.cacheDirectory, server.reset] as const;
             const store = yield* session.measure({ name: 'cache:remote:store', args, prepare: clearBoth, variables: { ...server.variables, CI: 'true' } });
             const afterStore = yield* server.transfers;
             yield* afterStore.stored.length > 0 && afterStore.served.length === 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'remote cache store', expected: 'writes and zero hits', actual: `${afterStore.stored.length} writes, ${afterStore.served.length} hits` }, store.benchmark.name));
-            const hit = yield* session.measure({ name: 'cache:remote:hit', args, prepare: clearLocalCache, variables: server.variables });
+            const hit = yield* session.measure({ name: 'cache:remote:hit', args, prepare: clearLocalCache, variables: server.variables }).pipe(Effect.tap(restored));
             const afterHit = yield* server.transfers;
-            yield* CACHED.test(hit.output) && afterHit.served.length > 0
-                ? Effect.void
-                : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'remote cache hit', expected: 'every task read from the remote cache', actual: `${afterHit.served.length} entries served, output ${hit.output.slice(0, 120)}` }, 'cache:remote:hit'));
+            yield* afterHit.served.length > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'remote cache hit', expected: 'entries served by the remote cache', actual: '0' }, 'cache:remote:hit'));
             return [
                 {
                     ...store.benchmark,
@@ -229,11 +233,11 @@ const suites = {
     }, Effect.scoped),
 
     batch: Effect.fnUntraced(function* (context: Context) {
-        const { graph } = yield* context.loadGraph;
         const session = yield* openNxSession(context);
-        const candidates = Record.toEntries(BATCHED).flatMap(([executor, { target, limit }]) => {
-            const projects = Record.values(graph.nodes)
-                .filter(({ data }) => data.root !== '.' && data.targets?.[target]?.executor === executor && data.metadata?.['host'] === undefined)
+        const { nodes } = yield* session.graph;
+        const candidates = Record.toEntries(BATCH_EXECUTORS).flatMap(([executor, { target, limit }]) => {
+            const projects = Record.values(nodes)
+                .filter(({ data }) => data.root !== '.' && data.targets?.[target]?.executor === executor && data.metadata?.host === undefined)
                 .map(Struct.get('name'))
                 .toSorted(Order.String)
                 .slice(0, limit);
@@ -257,32 +261,33 @@ const suites = {
         const workspace = yield* cloneWorkspace(context.workspace);
         const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'hk-bench-' });
         const env = { ...process.env, PATH: [join(workspace, 'node_modules/.bin'), ...Array.fromNullishOr(process.env['PATH'])].join(delimiter) };
-        const resolvedLanes = yield* Effect.forEach(
-            HK_LANES,
-            Effect.fnUntraced(function* ({ lane, patterns, limit }) {
+        const checked = yield* Effect.forEach(
+            HK_FILES,
+            Effect.fnUntraced(function* ({ name, patterns, limit }) {
                 const files = (yield* fs.glob([...patterns], { root: workspace })).toSorted(Order.String).slice(0, limit);
-                return Array.isReadonlyArrayNonEmpty(files) ? [{ lane, files }] : [];
+                return Array.isReadonlyArrayNonEmpty(files) ? [{ name, files }] : [];
             }),
         ).pipe(Effect.map(Array.flatten));
         return yield* Effect.forEach(
-            resolvedLanes,
-            Effect.fnUntraced(function* ({ lane, files }) {
-                const cacheDir = join(scratch, lane, 'cache');
-                const stateDir = join(scratch, lane, 'state');
-                const laneEnv = { ...env, HK_CACHE_DIR: cacheDir, HK_STATE_DIR: stateDir };
+            checked,
+            Effect.fnUntraced(function* ({ name, files }) {
+                const cacheDir = join(scratch, name, 'cache');
+                const stateDir = join(scratch, name, 'state');
+                const checkEnv = { ...env, HK_CACHE_DIR: cacheDir, HK_STATE_DIR: stateDir };
                 const hkArgv = ['hk', 'check', '--format=json', '--no-progress', ...files] as const;
                 const restore = ['git', 'restore', '--worktree', '--', ...files] as const;
-                const restoreCold = yield* Effect.fromResult(Result.all([CommandLine.join(restore), CommandLine.join([execPath, '--eval', RM_SCRIPT, cacheDir])]));
-                const measureHk = Effect.fnUntraced(function* (name: string, prepare: readonly [string, ...string[]]) {
-                    const output = join(scratch, `${name.replaceAll(':', '-')}.json`);
-                    const processed = yield* hyperfine(hkArgv, { name, runs: 1, output, prepare, cwd: workspace, env: laneEnv });
+                const restoreCold = yield* Effect.fromResult(Result.all([CommandLine.join(restore), CommandLine.join(['rm', '-rf', cacheDir])]));
+                const measureHk = Effect.fnUntraced(function* (state: 'cold' | 'warm', prepare: readonly [string, ...string[]]) {
+                    const series = `hk:${state}:${name}`;
+                    const output = join(scratch, `${name}-${state}.json`);
+                    const processed = yield* hyperfine(hkArgv, { name: series, runs: 1, output, prepare, cwd: workspace, env: checkEnv });
                     const parsed = yield* fs.readFileString(output).pipe(Effect.flatMap(Schema.decodeEffect(HkRun)));
                     const ran = parsed.steps.filter(({ status }) => status !== 'skipped');
                     const diagnosticCount = Number.sumAll(ran.map(({ diagnostics }) => diagnostics.length));
                     yield* parsed.status === 'passed' && diagnosticCount === 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'hk check status', expected: 'passed with 0 diagnostics', actual: `${parsed.status} (${diagnosticCount} diagnostics)` }, name));
                     const failures = processed.flatMap(({ error }) => Array.fromNullishOr(error));
                     return {
-                        name,
+                        name: series,
                         metrics: {
                             ...Record.fromEntries(processed.flatMap(({ metrics }) => Record.toEntries(metrics))),
                             ...Record.fromIterableWith(ran, ({ name: step, duration_ms }) => [`step_${step}_ns`, { samples: [duration_ms * 1e6] as const, unit: 'ns', budget: 'latency' as const, sampling: 'context' as const }]),
@@ -290,7 +295,7 @@ const suites = {
                         ...(failures.length > 0 && { error: failures.join('; ') }),
                     } satisfies (typeof Suite.Case)['Encoded'];
                 });
-                return yield* Effect.all([measureHk(`hk:cold:${lane}`, ['sh', '-c', restoreCold.join(' && ')]), measureHk(`hk:warm:${lane}`, restore)]);
+                return yield* Effect.all([measureHk('cold', ['sh', '-c', restoreCold.join(' && ')]), measureHk('warm', restore)]);
             }),
         ).pipe(Effect.map(Array.flatten));
     }, Effect.scoped),

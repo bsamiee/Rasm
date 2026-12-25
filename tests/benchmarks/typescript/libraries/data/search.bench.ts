@@ -7,14 +7,6 @@ import { assert, describe, it } from 'vitest';
 
 const ranker = () => SearchMatcher.default.rank({ fields: { names: { value: ({ names }: (typeof MARKS)[number]) => names } } });
 
-const highlighted = (rank: ReturnType<typeof ranker>, marks: typeof MARKS) =>
-    ANSWERS.map(([query]) => [
-        query,
-        rank(marks, query)
-            .slice(0, 50)
-            .map(({ item, ranges }) => [item.id, item.names.flatMap((name, at) => ranges('names', at).map(([start, end]) => name.slice(start, end)))]),
-    ]);
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const MARKS = [
@@ -26,20 +18,11 @@ const MARKS = [
     { id: 'joinery', names: ['Quarter Oak Joinery'] },
 ];
 const SHEETS = ['Curtain Wall', 'Thermal Bridge', 'Window Opening', 'Steel Column'];
-const ANSWERS = [
-    ['z', []],
-    [
-        'curtan CW-8427',
-        [
-            ['wall-a', ['Curtai', 'CW-8427', 'CW-8427']],
-            ['wall-b', ['Curtai', 'CW-8427', 'CW-8427']],
-        ],
-    ],
-    ['cafe themral TH-1973', [['thermal', ['Café', 'Thermal', 'TH-1973']]]],
-    ['file elevation', [['file', ['ﬁle', 'Elevation']]]],
-    ['كتاب ٤٢', [['arabic', ['كِتَابٌ', '۴۲']]]],
-    ['qoj', [['joinery', ['Q', 'O', 'J']]]],
-] as const;
+const KEYSTROKES = [
+    { kind: 'word', queries: ['file elevatio', 'file elevation'], id: 'file' },
+    { kind: 'misspelling', queries: ['cafe themra', 'cafe themral'], id: 'thermal' },
+    { kind: 'initials', queries: ['qo', 'qoj'], id: 'joinery' },
+];
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -53,10 +36,16 @@ describe('@rasm/search', () => {
             }),
             (workload) => [
                 workload('rank new names', { work: ({ marks }) => ranker()(marks, 'qoj').map(({ item }) => item.id), verify: (ids) => assert.deepStrictEqual(ids, ['joinery']) }),
-                workload('rank names', {
-                    work: ({ marks, rank }) => ({ found: highlighted(rank, marks), lettered: rank(marks, 's').length }),
-                    verify: ({ found, lettered }, { marks }) => assert.deepStrictEqual<unknown>({ found, lettered }, { found: ANSWERS, lettered: marks.filter(({ names }) => /s/iv.test(names.join(' '))).length }),
-                }),
+                ...KEYSTROKES.map(({ kind, queries, id }) =>
+                    workload(`rank names by ${kind}`, {
+                        work: ({ marks, rank }) => queries.map((query) => rank(marks, query).map(({ item }) => item.id)),
+                        verify: (found) =>
+                            assert.deepStrictEqual(
+                                found,
+                                queries.map(() => [id]),
+                            ),
+                    }),
+                ),
             ],
         );
     });

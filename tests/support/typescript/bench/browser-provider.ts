@@ -2,7 +2,7 @@ import type { CDPSession } from '@vitest/browser-playwright';
 import { Array, Formatter, Record, Schema } from 'effect';
 import type { BenchmarkProvider } from 'vitest';
 import { cdp } from 'vitest/browser';
-import { sample } from '#/sampler';
+import { sample } from '#/sample';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

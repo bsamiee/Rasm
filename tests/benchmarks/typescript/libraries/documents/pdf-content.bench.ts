@@ -7,7 +7,7 @@ import { Structure, StructureElement } from '@rasm/pdf/interchange/structure';
 import { Array, Effect, Iterable, Match, Option, Stream, Struct } from 'effect';
 import type { PDFObject } from 'mupdf';
 import { assert, describe, it } from 'vitest';
-import { specSheets } from '#/spec-sheets';
+import { samplePdf } from '#/sample-pdf';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -47,8 +47,8 @@ describe('@rasm/pdf', () => {
             const inputs = yield* Effect.forEach(
                 [1, 10],
                 Effect.fnUntraced(function* (pages: number) {
-                    const { bytes, words } = yield* specSheets(pages);
-                    const revised = yield* specSheets(pages, 'brass');
+                    const { bytes, words } = yield* samplePdf(pages);
+                    const revised = yield* samplePdf(pages, 'brass');
                     return [pages, { document: yield* Document.open(bytes), revised: yield* Document.open(revised.bytes), words: words.map((page) => page.toSorted()) }] as const;
                 }),
             );
@@ -98,7 +98,7 @@ describe('@rasm/pdf', () => {
 
     it('tagged structure tree', async ({ bench }) => {
         const engine = await Effect.runPromise(Document.mupdf);
-        const { bytes } = await Effect.runPromise(specSheets(TAGGED_PAGES));
+        const { bytes } = await Effect.runPromise(samplePdf(TAGGED_PAGES));
         const outline = (written: Uint8Array) => tagged(new engine.PDFDocument(written).getTrailer().get('Root', 'StructTreeRoot', 'K'));
         await Workload.measure(
             bench,

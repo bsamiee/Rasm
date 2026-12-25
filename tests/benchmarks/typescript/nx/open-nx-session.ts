@@ -19,6 +19,19 @@ const PERF_REPORT_FILE = /^(?:\d+_main|nx-perf-.+)\.json$/v;
 
 const ProcessReport = Schema.fromJsonString(Schema.Struct({ role: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('main'))), command: Schema.String, entries: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString })) }));
 
+const Listed = Schema.Struct({ file: Schema.NonEmptyString, hash: Schema.NonEmptyString });
+const FileMap = Schema.fromJsonString(Schema.Struct({ fileMap: Schema.Struct({ projectFileMap: Schema.Record(Schema.String, Schema.Array(Listed)) }) }));
+const Target = Schema.Struct({ cache: Schema.optionalKey(Schema.Boolean), executor: Schema.optionalKey(Schema.String) });
+const Node = Schema.Struct({
+    name: Schema.String,
+    data: Schema.Struct({
+        root: Schema.String,
+        targets: Schema.optionalKey(Schema.Record(Schema.String, Target)),
+        metadata: Schema.optionalKey(Schema.Struct({ host: Schema.optionalKey(Schema.String), platforms: Schema.optionalKey(Schema.Array(Schema.String)), technologies: Schema.optionalKey(Schema.Array(Schema.String)) })),
+    }),
+});
+const Graph = Schema.fromJsonString(Schema.Struct({ graph: Schema.Struct({ nodes: Schema.Record(Schema.String, Node), dependencies: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ target: Schema.String }))) }) }));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const openNxSession = Effect.fnUntraced(function* ({ workspace, mode, profiles }: { readonly workspace: string; readonly mode: 'compare' | 'profile'; readonly profiles: string }) {
@@ -33,10 +46,22 @@ const openNxSession = Effect.fnUntraced(function* ({ workspace, mode, profiles }
     const directories = NxWorkspace.isolatedDirectories(data);
     yield* fs.copy(NxWorkspace.dataDirectory(workspace, 'cpp'), join(directories.NX_WORKSPACE_DATA_DIRECTORY, 'cpp')).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
     const variables = { ...Record.filter(process.env, (_, key) => key !== 'NO_COLOR' && !INHERITED.test(key)), NX_DAEMON: 'false', ...directories, NX_SOCKET_DIR: socket, NX_TUI: 'false', NX_NO_CLOUD: 'true', NODE_COMPILE_CACHE: join(data, 'compile'), FORCE_COLOR: '0' };
+    const nxRun = (args: readonly string[], added: Record.ReadonlyRecord<string, string> = {}) => run([...nx, ...args], { cwd: workspace, env: { ...variables, ...added }, extendEnv: false });
+    const files = fs.readFileString(join(variables.NX_WORKSPACE_DATA_DIRECTORY, 'file-map.json')).pipe(
+        Effect.flatMap(Schema.decodeEffect(FileMap)),
+        Effect.map(({ fileMap }) => fileMap.projectFileMap),
+    );
+    const graph = Effect.gen(function* () {
+        const output = join(data, 'graph.json');
+        yield* Effect.andThen(nxRun(['show', 'projects']), nxRun(['graph', `--file=${output}`]));
+        const { nodes, dependencies } = (yield* Effect.flatMap(fs.readFileString(output), Schema.decodeEffect(Graph))).graph;
+        return { nodes, dependencies, files: yield* files };
+    });
     return {
-        dataDirectory: variables.NX_WORKSPACE_DATA_DIRECTORY,
         cacheDirectory: variables.NX_CACHE_DIRECTORY,
-        run: (args: readonly string[], added: Record.ReadonlyRecord<string, string> = {}) => run([...nx, ...args], { cwd: workspace, env: { ...variables, ...added }, extendEnv: false }),
+        run: nxRun,
+        files,
+        graph,
         measure: Effect.fnUntraced(function* ({ name, args, prepare, variables: added = {} }: { readonly name: string; readonly args: readonly string[]; readonly prepare?: readonly [string, ...string[]]; readonly variables?: Record.ReadonlyRecord<string, string> }) {
             const directory = join(reportsRoot, name.replaceAll(/[^\w\-.]+/gv, '-'));
             const output = join(directory, 'output.txt');
