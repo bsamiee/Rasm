@@ -20,17 +20,20 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
             (0..<length).contains(span.range.location) && (1...length - span.range.location).contains(span.range.length)
                 && [span.range.lowerBound, span.range.upperBound].allSatisfy { offset in String.Index(utf16Offset: offset, in: source).samePosition(in: source.unicodeScalars) != nil }
         }
-        let priority = valid.sorted { first, second in first.range.location < second.range.location }.reversed()
-        let resolved = priority.reduce(into: (covered: RangeSet<Int>(), spans: [CodeSyntaxSpan]())) { resolved, span in
-            let region = span.range.lowerBound..<span.range.upperBound
-            let uncovered = RangeSet(region).subtracting(resolved.covered)
-            resolved.spans.append(contentsOf: uncovered.ranges.map { CodeSyntaxSpan(range: NSRange($0), role: span.role) })
-            resolved.covered.insert(contentsOf: region)
+        let ordered = valid.sorted { first, second in first.range.location < second.range.location }
+        let ends = ordered.dropFirst().map(\.range.location) + [length]
+        let resolved = zip(ordered, ends).reduce(into: (open: [CodeSyntaxSpan](), shown: [CodeSyntaxSpan]())) { resolved, entry in
+            let (span, end) = entry
+            let open: [CodeSyntaxSpan] = [span] + resolved.open
+            let places: [Int] = open.reductions(span.range.location) { place, held in max(place, min(held.range.upperBound, end)) }
+            let pieces: [CodeSyntaxSpan] = zip(open, places.adjacentPairs()).map { held, piece in CodeSyntaxSpan(range: NSRange(location: piece.0, length: piece.1 - piece.0), role: held.role) }
+            resolved.shown += pieces.filter { piece in piece.range.length > 0 }
+            resolved.open = open.filter { held in held.range.upperBound > end }
         }
         self.source = source
-        renderingSpans = resolved.spans.sorted { first, second in first.range.location < second.range.location }.chunked { first, next in
-            first.role == next.role && first.range.upperBound == next.range.location
-        }.compactMap { run in run.first.flatMap { first in run.last.map { last in CodeSyntaxSpan(range: NSUnionRange(first.range, last.range), role: first.role) } } }
+        renderingSpans = resolved.shown.chunked { first, next in first.role == next.role && first.range.upperBound == next.range.location }.compactMap { run in
+            run.first.flatMap { first in run.last.map { last in CodeSyntaxSpan(range: NSUnionRange(first.range, last.range), role: first.role) } }
+        }
     }
 
     func matches(_ text: String) -> Bool { source.hasSameBytes(as: text) }

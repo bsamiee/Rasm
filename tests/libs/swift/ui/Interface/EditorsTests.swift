@@ -353,7 +353,8 @@ struct EditorsTests {
     @Test(
         arguments: [
             ([(0..<12, .comment), (4..<5, .variable)], [(0..<4, .comment), (4..<5, .variable), (5..<12, .comment)]), ([(0..<3, .keyword), (0..<3, .type)], [(0..<3, .type)]),
-            ([(0..<3, .keyword), (3..<6, .keyword)], [(0..<6, .keyword)])
+            ([(0..<3, .keyword), (3..<6, .keyword)], [(0..<6, .keyword)]),
+            ([(0..<8, .comment), (1..<5, .string), (2..<3, .number), (4..<6, .type)], [(0..<1, .comment), (1..<2, .string), (2..<3, .number), (3..<4, .string), (4..<6, .type), (6..<8, .comment)])
         ] as [([(Range<Int>, SyntaxRole)], [(Range<Int>, SyntaxRole)])]) func textTakesTheRoleOfTheLastSpanToStartOnIt(_ spans: [(Range<Int>, SyntaxRole)], _ expected: [(Range<Int>, SyntaxRole)])
     {
         let (given, drawn) = (spans.map { first, second in CodeSyntaxSpan(range: NSRange(first), role: second) }, expected.map { first, second in CodeSyntaxSpan(range: NSRange(first), role: second) })
