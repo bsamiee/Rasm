@@ -36,6 +36,7 @@ public import SwiftUI
     public var rating: RatingMetrics = .init()
     public var colorEditor: ColorEditorMetrics = .init()
     public var gradientEditor: GradientEditorMetrics = .init()
+    public var gridPicker: GridPickerMetrics = .init()
     public var statusItem: StatusItemMetrics = .init()
 
     public mutating func apply(_ density: Density) { (spacing, radii) = density.metrics }
