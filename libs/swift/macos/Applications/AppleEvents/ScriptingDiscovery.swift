@@ -63,8 +63,8 @@ private struct DefinitionSources: Hashable, Sendable {
         ].compactMap(\.self)
         cache = discovery.cacheDirectory.flatMap { directory in
             installation.build.map { build in
-                let fingerprint = Data((installation.url.absoluteString + "\n" + build).utf8)
-                return directory.appending(component: SHA256.hash(data: fingerprint).hexEncodedString()).appendingPathExtension("sdef")
+                let fingerprint = SHA256.hash(bytes: "\(installation.url.absoluteString)\n\(build)".utf8Span.span.bytes)
+                return directory.appending(component: fingerprint.hexEncodedString()).appendingPathExtension("sdef")
             }
         }
         fallback = discovery.fallbackDefinition(installation)
@@ -120,9 +120,7 @@ package actor DictionaryCache {
         }
     }
 
-    private func dictionary(from sources: DefinitionSources) -> ScriptingDictionary? {
-        entries[sources.installation.url].flatMap { entry in entry.sources == sources ? entry.dictionary : nil }
-    }
+    private func dictionary(from sources: DefinitionSources) -> ScriptingDictionary? { entries[sources.installation.url].flatMap { entry in entry.sources == sources ? entry.dictionary : nil } }
 
     private func keep(_ dictionary: ScriptingDictionary, from sources: DefinitionSources) {
         entries[sources.installation.url] = sources.installation.scriptingDefinitionIsDynamic ? nil : (sources, dictionary)

@@ -118,6 +118,7 @@ private struct BundleInfo: Decodable {
     public let identifier: String
     public let name: String
     public let executable: URL?
+    public let architectures: Set<Int32>?
     public let quarantine: Quarantine?
     private let info: Info
     private let plist: Data
@@ -186,7 +187,8 @@ extension Installation {
             switch (read, read?.info.identifier) {
             case ((let plist, let info)?, let identifier?) where Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: bundle):
                 Self(
-                    url: bundle, identifier: identifier, name: name, executable: info.executableName.flatMap { _ in application?.executableURL }, quarantine: quarantine, info: info, plist: plist,
+                    url: bundle, identifier: identifier, name: name, executable: info.executableName.flatMap { _ in application?.executableURL },
+                    architectures: application?.executableArchitectures.map { architectures in Set(architectures.map(\.int32Value)) }, quarantine: quarantine, info: info, plist: plist,
                     scriptability: scriptability, intents: Result { () throws(ApplicationError) in try application.map(AppIntent.declared(by:)) ?? [] })
             case (.some, .some): throw .outsideScope
             case (nil, _), (_, nil): throw .absent
