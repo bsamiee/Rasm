@@ -1,0 +1,145 @@
+import 'virtual:@rasm/web-ui/theme.css';
+import '@rasm/web-ui/styles/ui.css';
+import { assert, expect, it } from '@effect/vitest';
+import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
+import { HeadingLevel } from '@rasm/web-ui/heading-level';
+import { LocaleProvider } from '@rasm/web-ui/localization';
+import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
+import { OverlayDrawer } from '@rasm/web-ui/overlays/drawer';
+import { Effect, Schema } from 'effect';
+import { UiSchema } from 'effect/ui';
+import { BrowserHost, Html } from 'effect/ui/html';
+import { Ssr } from 'effect/ui/html/testing';
+import { TestHost } from 'effect/ui/testing';
+import { type Locator, page, userEvent } from 'vitest/browser';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const Message = UiSchema.TaggedEnum({ Requested: { open: Schema.Boolean, reason: Schema.String } });
+
+const Props = Schema.Struct({
+    kind: Schema.Literals(['dialog', 'drawer']),
+    locale: Schema.optional(Schema.String),
+    placement: Schema.optional(Schema.Literals(['center', 'top', 'full'])),
+    narrow: Schema.optional(Schema.Literals(['bottom', 'full'])),
+    side: Schema.optional(Schema.Literals(['start', 'end', 'top', 'bottom'])),
+    alert: Schema.optional(Schema.Boolean),
+    lines: Schema.optional(Schema.Int),
+});
+
+const Region = Html.component({ name: 'Region', props: Props, model: Schema.Array(Schema.String), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+    init: () => [],
+    update: ($, { open, reason }) => $.set([...$.model, `${open ? 'open' : 'close'} ${reason}`]),
+    view: (h, requests) => {
+        const { kind, side, placement, narrow, alert, lines = 1 } = h.props;
+        const shared = {
+            title: 'Export drawing',
+            description: 'Choose output format',
+            trigger: h.button.children('Open export'),
+            onOpen: (open: boolean, reason: string) => Message.Requested({ open, reason }),
+            children: () => h.section.attr('aria-label', 'Formats').children(Array.from({ length: lines }, (_, line) => h.p.key(`${line}`).children(`Format ${line}`))),
+            footer: () => h.button.attr('type', 'button').children('Export'),
+        };
+        return h.div.children(h.output.attr('aria-label', 'Requests').children(requests.join(', ')), kind === 'dialog' ? OverlayDialog(h, { ...shared, placement, narrow, alert }) : OverlayDrawer(h, { ...shared, side }));
+    },
+});
+
+const Page = Html.component({ name: 'Page', props: Props, model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => LocaleProvider(h, { props: { locale: new Intl.Locale(h.props.locale ?? 'en') }, view: (region) => h.main.attrs(region).children(HeadingLevel(h, { view: ({ heading }) => h.section.children(heading.children('Drawing'), Region(h, { props: h.props })) })) }),
+});
+
+const openPopup = Effect.fnUntraced(function* ({ width = 900, ...props }: typeof Props.Type & { readonly width?: number }) {
+    yield* Effect.promise(() => page.viewport(width, 600));
+    const container = yield* attachElement('div');
+    yield* BrowserHost.mountEffect(Page, props, container, { head: false });
+    yield* Effect.promise(() => page.getByRole('button', { name: 'Open export' }).click());
+    return container;
+});
+
+const measure = Effect.fnUntraced(function* (locator: Locator) {
+    const element = yield* Effect.promise(() => locator.findElement());
+    yield* Effect.forEach(element.getAnimations({ subtree: true }), ({ finished }) => Effect.promise(() => finished), { concurrency: 'unbounded' });
+    return element.getBoundingClientRect();
+});
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
+    'opens a $kind by its own trigger, titles it one level below the region it stands in, and gives focus back once it closes',
+    Effect.fnUntraced(function* (props) {
+        const container = yield* openPopup(props);
+        const popup = page.getByRole('dialog', { name: 'Export drawing' });
+        yield* Effect.promise(() => expect.element(popup).toBeVisible());
+        yield* Effect.promise(() => expect.element(popup).toHaveAccessibleDescription('Choose output format'));
+        yield* Effect.promise(() => expect.element(popup.getByRole('heading', { level: 3 })).toHaveTextContent('Export drawing'));
+        yield* measure(popup);
+
+        const findings = yield* Effect.promise(() => scanAccessibility(container));
+        assert.deepStrictEqual(
+            findings.filter(({ rule, outcome }) => rule !== 'aria-hidden-focus' || outcome !== 'incomplete'),
+            [],
+        );
+
+        yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
+        yield* Effect.promise(() => expect.element(popup).not.toBeInTheDocument());
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Open export' })).toHaveFocus());
+        yield* Effect.promise(() => expect.element(page.getByLabelText('Requests')).toHaveTextContent('open trigger-press, close escape-key'));
+    }),
+);
+
+it.live.each([
+    { layout: 'dialog in the middle', kind: 'dialog', width: 900, edges: { fillsWidth: false, fillsHeight: false } },
+    { layout: 'full dialog', kind: 'dialog', placement: 'full', width: 900, edges: { fillsWidth: true, fillsHeight: true } },
+    { layout: 'dialog that fills a phone', kind: 'dialog', narrow: 'full', width: 400, edges: { fillsWidth: true, fillsHeight: true } },
+    { layout: 'dialog at the foot of a phone', kind: 'dialog', narrow: 'bottom', width: 400, edges: { fillsWidth: true, fillsHeight: false } },
+    { layout: 'drawer from the bottom', kind: 'drawer', side: 'bottom', width: 900, edges: { fillsWidth: true, fillsHeight: false } },
+    { layout: 'drawer from the end', kind: 'drawer', side: 'end', width: 900, edges: { fillsWidth: false, fillsHeight: true } },
+] as const)(
+    'keeps title and actions in sight over long content: $layout',
+    Effect.fnUntraced(function* ({ width, edges, layout: _layout, ...props }) {
+        yield* openPopup({ ...props, width, lines: 80 });
+        const popup = yield* measure(page.getByRole('dialog', { name: 'Export drawing' }));
+        const parts = yield* Effect.forEach([page.getByRole('heading', { name: 'Export drawing' }), page.getByRole('button', { name: 'Export', exact: true }), page.getByRole('button', { name: 'Close' })], measure);
+
+        assert.deepStrictEqual({ fillsWidth: Math.round(popup.width) === width, fillsHeight: Math.round(popup.height) === 600 }, edges);
+        assert.isTrue(popup.top >= 0 && popup.bottom <= 600.5, `${popup.top} to ${popup.bottom}`);
+        assert.isTrue(parts.every(({ top, bottom, height }) => height > 0 && top >= popup.top && bottom <= popup.bottom + 0.5));
+    }),
+);
+
+it.live.each([
+    { locale: 'en', right: false },
+    { locale: 'fa', right: true },
+])(
+    'stands a drawer at the start of the reader’s lines, and names its close button in $locale',
+    Effect.fnUntraced(function* ({ locale, right }) {
+        yield* openPopup({ kind: 'drawer', side: 'start', locale });
+        const popup = yield* measure(page.getByRole('dialog', { name: 'Export drawing' }));
+        assert.strictEqual(Math.round(right ? popup.right : popup.left), right ? 900 : 0);
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: LocaleProvider.text(new Intl.Locale(locale)).close })).toBeVisible());
+    }),
+);
+
+it.live(
+    'leaves an alert to its answers: a press beside it changes nothing',
+    Effect.fnUntraced(function* () {
+        yield* openPopup({ kind: 'dialog', alert: true });
+        const alert = page.getByRole('alertdialog', { name: 'Export drawing' });
+        yield* measure(alert);
+        yield* Effect.promise(() => userEvent.click(document.body, { position: { x: 5, y: 5 }, force: true }));
+        yield* Effect.promise(() => expect.element(alert).toBeVisible());
+        yield* Effect.promise(() => expect.element(page.getByLabelText('Requests')).toHaveTextContent('open trigger-press'));
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Close' })).not.toBeInTheDocument());
+    }),
+);
+
+it.effect.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
+    'adopts the server’s markup around a closed $kind',
+    Effect.fnUntraced(function* (props) {
+        const { adopted } = yield* Ssr.ssr(Page, props);
+        assert.include(adopted, '/Page');
+    }, Effect.provide(TestHost.layer())),
+);
