@@ -92,8 +92,8 @@ const refuseBy = (rules: RuleRegistry, name: string, action: RuleAction | undefi
     action === undefined || name === 'ERROR'
         ? Object.assign(new ErrorAction(), {
               run: ({ rule, topic }, _message, cause) => {
-                  const [missing] = [...(rules.getExecutor(rule.type) === undefined ? [rule.type] : []), ...(action === undefined ? [name] : [])];
-                  const failure = missing === undefined ? SchemaRegistryError.of({ _tag: cause instanceof RuleConditionError ? 'ConditionFailed' : 'RuleFailed', rule: rule.name }, topic, cause) : SchemaRegistryError.of({ _tag: 'Configuration' }, missing, cause);
+                  const [missingRules] = [...(rules.getExecutor(rule.type) === undefined ? [rule.type] : []), ...(action === undefined ? [name] : [])];
+                  const failure = missingRules === undefined ? SchemaRegistryError.of({ _tag: cause instanceof RuleConditionError ? 'ConditionFailed' : 'RuleFailed', rule: rule.name }, topic, cause) : SchemaRegistryError.of({ _tag: 'Configuration' }, missingRules, cause);
                   return Promise.reject(new SerializationError(rule.name, { cause: failure }));
               },
           } satisfies Pick<RuleAction, 'run'>)
