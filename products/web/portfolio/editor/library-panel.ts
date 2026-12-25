@@ -20,23 +20,23 @@ const deleteConfirmation = Labels.confirm('Delete file', 'Deletion is permanent'
 
 const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [Labels.format.bytes(size), Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' })] }, ({ size }) => [Labels.format.bytes(size)]);
 
-const Library = <Msg>(
+const LibraryPanel = <Msg>(
     h: Html.H<Msg>,
     options: {
         readonly assets: typeof Asset.Library.Service;
         readonly portfolio: Portfolio;
         readonly published: Portfolio;
-        readonly chosenId: typeof Asset.Id.Type | null;
+        readonly selectedId: typeof Asset.Id.Type | null;
         readonly filesRef: Renderer.Ref<HTMLDivElement>;
         readonly detailRef: Renderer.Ref<HTMLHeadingElement>;
-        readonly onChoose: (id: typeof Asset.Id.Type | null) => Msg;
-        readonly onPlace: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
+        readonly onSelect: (id: typeof Asset.Id.Type | null) => Msg;
+        readonly onAddToEntry: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
         readonly onDelete: (prompt: ReturnType<typeof Labels.confirm>, id: typeof Asset.Id.Type) => Msg;
     },
 ) => {
-    const { assets, portfolio, published, chosenId, filesRef, detailRef, onChoose, onPlace, onUseHero, onDelete } = options;
-    const selected = chosenId === null ? Option.none() : Record.get(assets, chosenId);
+    const { assets, portfolio, published, selectedId, filesRef, detailRef, onSelect, onAddToEntry, onUseHero, onDelete } = options;
+    const selected = selectedId === null ? Option.none() : Record.get(assets, selectedId);
     const items = Record.values(assets);
     return h.section
         .class('library')
@@ -47,14 +47,14 @@ const Library = <Msg>(
                 h.div
                     .ref(filesRef)
                     .class('library-files')
-                    .attrs({ role: 'listbox', 'aria-label': 'Source files', tabindex: '-1', 'data-chosen': selected.pipe(Option.as(''), Option.getOrUndefined) })
+                    .attrs({ role: 'listbox', 'aria-label': 'Source files', tabindex: '-1' })
                     .onMount(
-                        RovingFocus({ current: chosenId ?? undefined, typeahead: true }).pipe(
+                        RovingFocus({ current: selectedId ?? undefined, typeahead: true }).pipe(
                             Mount.map((event) =>
                                 RovingFocus.Event.isAnyOf(['Picked', 'Toggled'])(event)
                                     ? Option.match(
                                           Array.findFirst(items, ({ id }) => id === event.id),
-                                          { onNone: () => Component.noop, onSome: ({ id }) => onChoose(id) },
+                                          { onNone: () => Component.noop, onSome: ({ id }) => onSelect(id) },
                                       )
                                     : Component.noop,
                             ),
@@ -62,23 +62,17 @@ const Library = <Msg>(
                     )
                     .children(
                         items.map((asset) => {
-                            const isSelected = chosenId === asset.id;
+                            const isSelected = selectedId === asset.id;
                             return h.div
                                 .key(asset.id)
                                 .class('library-file')
                                 .attrs({ role: 'option', 'aria-selected': `${isSelected}`, 'data-selected': isSelected ? '' : undefined, [RovingFocus.item]: asset.id })
-                                .on('click', onChoose(asset.id))
+                                .on('click', onSelect(asset.id))
                                 .children(
                                     h.div
                                         .class('library-thumb')
                                         .attrs({ 'data-center': '', 'data-surface': 'panel' })
-                                        .children(
-                                            Asset.match(asset, {
-                                                pdf: () => Icon(h, FileText),
-                                                video: () => Icon(h, Film),
-                                                image: (image) => PlacementFigure(h, { key: `lib-${image.id}`, props: { active: false, placement: Array.headNonEmpty(Placement.fromAsset(image)), presentation: 'thumbnail' } }),
-                                            }),
-                                        ),
+                                        .children(Asset.match(asset, { pdf: () => Icon(h, FileText), video: () => Icon(h, Film), image: (image) => PlacementFigure(h, { key: `lib-${image.id}`, props: { active: false, placement: Array.headNonEmpty(Placement.fromAsset(image)), presentation: 'thumbnail' } }) })),
                                     h.span.class('asset-name', 'caption').children(asset.name),
                                     h.span.class('meta', 'meta-line').children(Labels.joinDetails(summary(asset))),
                                 );
@@ -93,7 +87,7 @@ const Library = <Msg>(
                             .class('library-detail')
                             .attr('data-stack', '')
                             .children(
-                                Button(h, { onPress: onChoose(null) })
+                                Button(h, { onPress: onSelect(null) })
                                     .class('button', 'button-ghost')
                                     .children('Back to files'),
                                 h.h4.ref(detailRef).attr('tabindex', '-1').children(asset.name),
@@ -103,7 +97,12 @@ const Library = <Msg>(
                                     .children(PlacementFigure(h, { key: `detail-${asset.id}`, props: { active: true, placement, presentation: 'expandable' } })),
                                 h.div.attr('data-row', '').children(
                                     Array.isReadonlyArrayNonEmpty(portfolio.entries) &&
-                                        ActionMenu(h, { key: `add-entry-${asset.id}`, label: 'Add to entry', trigger: h.button.class('button', 'button-outline').children('Add to entry'), actions: portfolio.entries.map((entry) => ({ id: entry.id, label: Portfolio.Entry.label(entry), message: onPlace(entry.id, asset.id) })) }),
+                                        ActionMenu(h, {
+                                            key: `add-entry-${asset.id}`,
+                                            label: 'Add to entry',
+                                            trigger: h.button.class('button', 'button-outline').children('Add to entry'),
+                                            actions: portfolio.entries.map((entry) => ({ id: entry.id, label: Portfolio.Entry.label(entry), message: onAddToEntry(entry.id, asset.id) })),
+                                        }),
                                     Button(h, { onPress: onUseHero(placement) })
                                         .class('button', 'button-ghost')
                                         .children('Use as hero'),
@@ -125,4 +124,4 @@ const Library = <Msg>(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Library };
+export { LibraryPanel };

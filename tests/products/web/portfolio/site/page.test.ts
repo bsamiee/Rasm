@@ -1,7 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { Portfolio } from '@rasm/portfolio/model/portfolio';
-import { Site } from '@rasm/portfolio/site/page';
-import { SiteCases } from '@rasm/portfolio/site/page.cases';
+import { SitePage } from '@rasm/portfolio/site/page';
+import { SitePageCases } from '@rasm/portfolio/site/page.cases';
 import { SiteRoute } from '@rasm/portfolio/site/route';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { Effect, Layer, Schema } from 'effect';
@@ -11,11 +11,11 @@ import { HtmlServer } from 'effect/ui/html';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.live.each([SiteCases.visitor, SiteCases.signedIn, SiteCases.project, SiteCases.unpublishedProject, SiteCases.unknownAddress, SiteCases.empty, SiteCases.storedBlanks, SiteCases.storedPlacements, SiteCases.carouselControls])(
+it.live.each([SitePageCases.visitor, SitePageCases.signedIn, SitePageCases.project, SitePageCases.unpublishedProject, SitePageCases.unknownAddress, SitePageCases.empty, SitePageCases.storedBlanks, SitePageCases.storedPlacements, SitePageCases.carouselControls])(
     'server-renders $name into a valid HTML document without render failures',
     Effect.fnUntraced(function* ({ props }) {
         const bootstrap = yield* Effect.fromNullishOr(Effect.isEffect(props) ? undefined : props);
-        const rendered = yield* HtmlServer.renderToHtml(Site, bootstrap, { includeProps: true }).pipe(Effect.provide(Layer.merge(AtomRegistry.layer, Router.static({ routes: SiteRoute, url: SiteRoute.print(bootstrap.route) }))));
+        const rendered = yield* HtmlServer.renderToHtml(SitePage, bootstrap, { includeProps: true }).pipe(Effect.provide(Layer.merge(AtomRegistry.layer, Router.static({ routes: SiteRoute, url: SiteRoute.print(bootstrap.route) }))));
 
         expect(rendered.failures).toStrictEqual([]);
 
@@ -26,7 +26,7 @@ it.live.each([SiteCases.visitor, SiteCases.signedIn, SiteCases.project, SiteCase
 it.effect(
     'keeps the page of a placed document and the file of a placed video through an encode and decode of its document',
     Effect.fnUntraced(function* () {
-        const { props } = SiteCases.storedPlacements;
+        const { props } = SitePageCases.storedPlacements;
         const { published } = yield* Effect.fromNullishOr(Effect.isEffect(props) ? undefined : props);
         const wire = yield* Schema.encodeEffect(Portfolio.Document)(published);
         const restored = yield* Schema.decodeEffect(Portfolio.Document)(wire);

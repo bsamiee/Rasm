@@ -1,10 +1,10 @@
 import { ActionMenu } from '@rasm/web-ui/actions/menu';
 import { FeedbackProgress } from '@rasm/web-ui/feedback/progress';
 import { InputChoice } from '@rasm/web-ui/input/choice';
+import { InputSelect } from '@rasm/web-ui/input/select';
 import type { Localized } from '@rasm/web-ui/localization';
 import { Array, ByteSize, Option, Record, Result, String, Struct } from 'effect';
 import { Mime } from 'effect/http';
-import { InputSelect } from '@rasm/web-ui/input/select';
 import { Button, FileDrop, type FileDropRejectReason } from 'effect/ui/kit';
 import { EditorState } from '#/editor/state';
 import { Asset } from '#/model/asset';
@@ -26,7 +26,7 @@ const uploadProgress = EditorState.UploadStatus.match({
     Failed: ({ message }) => ({ value: 0, text: message, tone: 'danger' as const }),
 });
 
-const Uploads = <Msg>(
+const UploadQueue = <Msg>(
     h: Localized<Msg>,
     options: {
         readonly assets: typeof Asset.Library.Service;
@@ -44,10 +44,10 @@ const Uploads = <Msg>(
         readonly onRetry: (id: typeof Asset.Id.Type) => Msg;
         readonly onRemove: (id: typeof Asset.Id.Type) => Msg;
         readonly onClearDone: Msg;
-        readonly onPlace: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
+        readonly onAddToEntry: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
     },
 ) => {
-    const { assets, entries, destination, files, notices, selectedId, onDestination, onSelectFile, onFileDestination, onPicked, onRejected, onStartAll, onRetry, onRemove, onClearDone, onPlace } = options;
+    const { assets, entries, destination, files, notices, selectedId, onDestination, onSelectFile, onFileDestination, onPicked, onRejected, onStartAll, onRetry, onRemove, onClearDone, onAddToEntry } = options;
     const targets: readonly { readonly id: string; readonly value: typeof EditorState.UploadDestination.Type; readonly label: string }[] = [
         { value: EditorState.UploadDestination.cases.Library.make({}), label: 'Library' },
         { value: EditorState.UploadDestination.cases.Hero.make({}), label: 'Hero (one file)' },
@@ -58,9 +58,9 @@ const Uploads = <Msg>(
     const labelOf = (target: typeof EditorState.UploadDestination.Type) => Option.match(Record.get(byId, EditorState.destinationKey(target)), { onNone: () => 'Removed entry', onSome: Struct.get('label') });
     const queuedCount = Array.countBy(files, ({ status }) => EditorState.UploadStatus.guards.Queued(status));
     const documents = Array.filterMap(files, ({ status, destination: target }) => {
-        const asset = EditorState.UploadStatus.guards.Done(status) ? assets[status.asset] : undefined;
+        const asset = EditorState.UploadStatus.guards.Done(status) ? assets[status.assetId] : undefined;
         const entry = entries.find((candidate) => target._tag === 'Entry' && candidate.id === target.id);
-        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: { entry: entry.id, asset: asset.id }, label: Labels.joinDetails([asset.name, Portfolio.Entry.label(entry)]) }) : Result.failVoid;
+        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: { entryId: entry.id, assetId: asset.id }, label: Labels.joinDetails([asset.name, Portfolio.Entry.label(entry)]) }) : Result.failVoid;
     });
     const selectedFile = selectedId === null ? undefined : files.find((item) => item.id === selectedId);
     return [
@@ -131,7 +131,13 @@ const Uploads = <Msg>(
                       )
                     : undefined,
                 notices.map((text) => h.p.key(text).class('hint').attr('role', 'alert').children(text)),
-                Array.isReadonlyArrayNonEmpty(documents) && ActionMenu(h, { key: 'choose-uploaded-sheets', label: 'Choose uploaded sheets', trigger: h.button.class('button', 'button-outline').children('Choose uploaded sheets'), actions: documents.map(({ label, value }) => ({ id: `${value.entry}-${value.asset}`, label, message: onPlace(value.entry, value.asset) })) }),
+                Array.isReadonlyArrayNonEmpty(documents) &&
+                    ActionMenu(h, {
+                        key: 'choose-uploaded-sheets',
+                        label: 'Choose uploaded sheets',
+                        trigger: h.button.class('button', 'button-outline').children('Choose uploaded sheets'),
+                        actions: documents.map(({ label, value }) => ({ id: `${value.entryId}-${value.assetId}`, label, message: onAddToEntry(value.entryId, value.assetId) })),
+                    }),
                 h.p.class('hint').children('Images and videos place directly. Choose PDF sheets after upload'),
                 files.some(EditorState.isPendingUpload) ? h.p.class('hint').children('Keep tab open until uploads finish. Closing editor is safe') : undefined,
                 h.p.class('hint').children('Publishing any sheet makes whole PDF public'),
@@ -142,4 +148,4 @@ const Uploads = <Msg>(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Uploads };
+export { UploadQueue };

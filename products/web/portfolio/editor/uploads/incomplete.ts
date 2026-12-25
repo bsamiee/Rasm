@@ -1,8 +1,7 @@
-
 import { Array, Struct } from 'effect';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
-import { RequestAlert } from '#/editor/request-alert';
+import { RequestNotice } from '#/editor/request-notice';
 import { EditorState } from '#/editor/state';
 import type { Api } from '#/model/api';
 import { Labels } from '#/model/labels';
@@ -17,10 +16,10 @@ const discardTexts = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const UploadRecovery = <Msg>(
+const IncompleteUploads = <Msg>(
     h: Html.H<Msg>,
     options: {
-        readonly recovery: typeof EditorState.RecoveryLoad.Type;
+        readonly incompleteUploads: typeof EditorState.RecoveryLoad.Type;
         readonly discarding: boolean;
         readonly discardError: typeof EditorState.DiscardUploadOutcome.cases.Failed.Type | null;
         readonly queued: readonly (typeof EditorState.UploadItem.Type)[];
@@ -28,23 +27,23 @@ const UploadRecovery = <Msg>(
         readonly onDiscard: (prompt: ReturnType<typeof Labels.confirm>, upload: typeof Api.IncompleteUpload.Type) => Msg;
     },
 ) => {
-    const { recovery, discarding, discardError, queued, onRefresh, onDiscard } = options;
+    const { incompleteUploads, discarding, discardError, queued, onRefresh, onDiscard } = options;
     const queuedAssetIds = new Set(queued.filter(EditorState.isPendingUpload).map(Struct.get('id')));
     return h.section
-        .class('upload-recovery')
+        .class('incomplete-uploads')
         .attr('data-stack', 'xs')
         .children(
             h.header.attr('data-row', 'between').children(
-                h.h3('Upload recovery'),
-                Button(h, { props: { disabled: EditorState.RecoveryLoad.guards.Loading(recovery) || discarding }, onPress: onRefresh })
+                h.h3('Incomplete uploads'),
+                Button(h, { props: { disabled: EditorState.RecoveryLoad.guards.Loading(incompleteUploads) || discarding }, onPress: onRefresh })
                     .class('button', 'button-ghost')
                     .children('Refresh'),
             ),
             discarding ? h.output.class('hint').children('Removing upload data…') : undefined,
-            discardError === null ? undefined : h.div(h.p.class('file-name', 'hint').children(discardError.upload.name), RequestAlert(h, { error: discardError.error })),
-            EditorState.RecoveryLoad.match(recovery, {
+            discardError === null ? undefined : h.div(h.p.class('file-name', 'hint').children(discardError.upload.name), RequestNotice(h, { error: discardError.error })),
+            EditorState.RecoveryLoad.match(incompleteUploads, {
                 Loading: () => h.output.class('hint').children('Checking incomplete uploads…'),
-                Failed: ({ error }) => RequestAlert(h, { error }),
+                Failed: ({ error }) => RequestNotice(h, { error }),
                 Loaded: ({ uploads }) =>
                     Array.isReadonlyArrayEmpty(uploads)
                         ? h.p.class('hint').children('No incomplete uploads')
@@ -74,4 +73,4 @@ const UploadRecovery = <Msg>(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { UploadRecovery };
+export { IncompleteUploads };

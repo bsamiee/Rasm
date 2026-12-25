@@ -1,7 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
-import '@rasm/portfolio/site/theme.css';
+import '@rasm/portfolio/site/page.css';
 import { expect, it } from '@effect/vitest';
-import { SiteCases } from '@rasm/portfolio/site/page.cases';
+import { SitePageCases } from '@rasm/portfolio/site/page.cases';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
@@ -15,10 +15,10 @@ const INDEX_ON_GLASS = { rule: 'color-contrast', outcome: 'incomplete', target: 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { site: SiteCases.visitor, undecided: [INDEX_ON_GLASS] },
-    { site: SiteCases.signedIn, undecided: [INDEX_ON_GLASS] },
-    { site: SiteCases.empty, undecided: [] },
-    { site: SiteCases.storedBlanks, undecided: [INDEX_ON_GLASS] },
+    { site: SitePageCases.visitor, undecided: [INDEX_ON_GLASS] },
+    { site: SitePageCases.signedIn, undecided: [INDEX_ON_GLASS] },
+    { site: SitePageCases.empty, undecided: [] },
+    { site: SitePageCases.storedBlanks, undecided: [INDEX_ON_GLASS] },
 ])(
     'passes axe-core WCAG 2.2 AA for $site.name, but for the index on glass axe cannot decide',
     Effect.fnUntraced(function* ({ site, undecided }) {
@@ -30,13 +30,13 @@ it.effect.each([
 );
 
 it.effect(
-    'closes the contact sheet on Escape and returns focus to its Overview button',
+    'closes the contact sheet on Escape and returns focus to its Contact sheet button',
     Effect.fnUntraced(function* () {
         yield* Effect.promise(() => page.viewport(1280, 900));
-        yield* BrowserCase.mount(SiteCases.carouselControls, yield* attachElement('div'));
+        yield* BrowserCase.mount(SitePageCases.carouselControls, yield* attachElement('div'));
         yield* Effect.promise(async () => {
             const sheet = page.getByRole('dialog', { name: 'Contact sheet' });
-            const opener = page.getByRole('button', { name: 'Overview' });
+            const opener = page.getByRole('button', { name: 'Contact sheet' });
             await userEvent.click(opener);
 
             await expect.element(sheet).toBeVisible();
@@ -54,9 +54,9 @@ it.effect(
     'shows the composition chosen in the contact sheet by arrow and Enter',
     Effect.fnUntraced(function* () {
         yield* Effect.promise(() => page.viewport(1280, 900));
-        yield* BrowserCase.mount(SiteCases.carouselControls, yield* attachElement('div'));
+        yield* BrowserCase.mount(SitePageCases.carouselControls, yield* attachElement('div'));
         yield* Effect.promise(async () => {
-            await userEvent.click(page.getByRole('button', { name: 'Overview' }));
+            await userEvent.click(page.getByRole('button', { name: 'Contact sheet' }));
 
             await expect.element(page.getByRole('option', { name: 'Composition 1' })).toHaveFocus();
 

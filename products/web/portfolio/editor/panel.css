@@ -22,7 +22,7 @@
 
     .editor-failure { padding-block: var(--space-m); }
 
-    .request-alert[data-surface] { padding: var(--space-s); border: 0; border-inline-start: 3px solid var(--accent-active); }
+    .request-notice[data-surface] { padding: var(--space-s); border: 0; border-inline-start: 3px solid var(--accent-active); }
 
     .draft-bar {
         padding-block-end: var(--space-s);
@@ -53,7 +53,7 @@
 
     .entry-editor > .panel-heading { padding-block-end: var(--space-xs); border-block-end: var(--line); }
 
-    .entry-details > div { padding-block: var(--space-xs); }
+    .entry-fields > div { padding-block: var(--space-xs); }
 
     .editor-sequence {
         counter-reset: ordinal;
@@ -127,13 +127,13 @@
         > div:not([data-row]) { min-inline-size: 0; padding: var(--space-xs); background: var(--color-canvas); }
     }
 
-    :is(.place-preview, .library-preview) { --media-height: var(--media-preview); }
+    :is(.picker-preview, .library-preview) { --media-height: var(--media-preview); }
 
     .profile-hero { --media-height: 20rem; }
 
     /* --- [FILES] */
 
-    :is(.library, .upload-recovery, .placement-fields) { padding-block-start: var(--space-s); border-block-start: var(--line); }
+    :is(.library, .incomplete-uploads, .placement-fields) { padding-block-start: var(--space-s); border-block-start: var(--line); }
 
     .library-layout {
         display: grid;
@@ -148,7 +148,7 @@
         gap: var(--space-xs);
         align-content: start;
 
-        @media (width < 850px) { &[data-chosen] { display: none; } }
+        @media (width < 850px) { &:has([data-selected]) { display: none; } }
     }
 
     .library-file {
@@ -178,7 +178,7 @@
 
     .library-preview { padding: var(--space-xs); }
 
-    .upload-recovery li {
+    .incomplete-uploads li {
         gap: var(--space-3xs) var(--space-xs);
         padding-block: var(--space-xs);
 

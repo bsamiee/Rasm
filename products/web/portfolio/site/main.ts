@@ -3,18 +3,18 @@ import { Effect, Layer } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { BrowserRouter } from 'effect/ui/html';
 import { Labels } from '#/model/labels';
-import { Site } from '#/site/page';
+import { SitePage } from '#/site/page';
 import { SiteRoute } from '#/site/route';
 import 'virtual:@rasm/web-ui/theme.css';
-import '#/site/theme.css';
+import '#/site/page.css';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-hydrate(Site, {
+hydrate(SitePage, {
     mount: {
         fallback: (_, h) =>
             h.main
-                .class('chapter-empty')
+                .class('entry-empty')
                 .attr('role', 'alert')
                 .children(h.h1(Labels.siteName), h.p('This page stopped working'), h.a.class('button').attrs({ href: '', rel: 'external' }).children('Load page again')),
     },

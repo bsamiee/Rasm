@@ -18,7 +18,14 @@ const Trigger = Html.ref('ViewerTrigger', 'button');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const PlacementFigureProps = Schema.Struct({ placement: Schema.toType(Placement), active: Schema.Boolean, priority: Schema.optionalKey(Schema.Boolean), presentation: PlacementMedia.Presentation.pick(['expandable', 'full', 'preview', 'thumbnail']), renderMedia: Schema.optionalKey(Schema.Boolean), open: Schema.optionalKey(Schema.Boolean) });
+const PlacementFigureProps = Schema.Struct({
+    placement: Schema.toType(Placement),
+    active: Schema.Boolean,
+    priority: Schema.optionalKey(Schema.Boolean),
+    presentation: PlacementMedia.Presentation.pick(['expandable', 'full', 'preview', 'thumbnail']),
+    renderMedia: Schema.optionalKey(Schema.Boolean),
+    open: Schema.optionalKey(Schema.Boolean),
+});
 
 const PlacementFigureModel = Schema.Struct({ viewer: Schema.Literals(['closed', 'moving', 'open']), attempt: Schema.Int, near: Schema.Boolean, visible: Schema.Boolean });
 
@@ -101,20 +108,23 @@ const PlacementFigure = Html.component({ name: 'PlacementFigure', props: Placeme
                     description: viewed.kind === 'pdf' ? undefined : 'Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move',
                     onOpen: () => PlacementFigureMessage.RequestedClose(),
                     children: () =>
-                            viewed.kind === 'pdf'
-                                ? h.div.class('viewer').attr('data-stack', '2xs').style(transition(open)).children(media('expanded'))
-                                : h.div
-                                      .class('viewer')
-                                      .attr('data-stack', '2xs')
-                                      .children(
-                                          LazyImageViewer(h, {
-                                              key: `viewer-${viewed.asset.id}-${model.attempt}`,
-                                              props: { asset: viewed.asset },
-                                              slots: { content: h.div.attr('data-center', '').style(transition(open)).children(media('expanded')) },
-                                              fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset: viewed.asset, message: 'Viewer failed to load', attempt: model.attempt, onRetry: PlacementFigureMessage.ClickedRetry() }) : h.div.class('viewer-stage').attr('data-center', '').style(transition(open)).children(media('preview'))),
-                                          }),
-                                          description,
-                                      ),
+                        viewed.kind === 'pdf'
+                            ? h.div.class('viewer').attr('data-stack', '2xs').style(transition(open)).children(media('expanded'))
+                            : h.div
+                                  .class('viewer')
+                                  .attr('data-stack', '2xs')
+                                  .children(
+                                      LazyImageViewer(h, {
+                                          key: `viewer-${viewed.asset.id}-${model.attempt}`,
+                                          props: { asset: viewed.asset },
+                                          slots: { content: h.div.attr('data-center', '').style(transition(open)).children(media('expanded')) },
+                                          fallback: (result) =>
+                                              result._tag === 'Failure'
+                                                  ? MediaStatus.failure(h, { asset: viewed.asset, message: 'Viewer failed to load', attempt: model.attempt, onRetry: PlacementFigureMessage.ClickedRetry() })
+                                                  : h.div.class('viewer-stage').attr('data-center', '').style(transition(open)).children(media('preview')),
+                                      }),
+                                      description,
+                                  ),
                 }),
             );
         const caption = [placement.caption === undefined ? undefined : h.span(placement.caption), sheet, viewer];

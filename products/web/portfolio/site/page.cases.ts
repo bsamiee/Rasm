@@ -4,7 +4,7 @@ import { type Component, Router } from 'effect/ui';
 import { Case } from 'effect/ui/testing';
 import { Asset } from '#/model/asset';
 import { Portfolio } from '#/model/portfolio';
-import { Site } from '#/site/page';
+import { SitePage } from '#/site/page';
 import { SiteRoute } from '#/site/route';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -44,14 +44,14 @@ const studio = {
 
 const decodeDocument = Schema.decodeSync(Portfolio.Document);
 
-const at = (address: string, published: Component.Props<typeof Site>['published'], session: Component.Props<typeof Site>['session'] = 'signedOut') => ({
+const at = (address: string, published: Component.Props<typeof SitePage>['published'], session: Component.Props<typeof SitePage>['session'] = 'signedOut') => ({
     props: { origin: 'https://studio.example', published, route: Option.getOrThrow(SiteRoute.parse(address)), session },
     layer: Layer.merge(AtomRegistry.layer, Router.memory({ routes: SiteRoute, url: address })),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const SiteCases = Case.make(Site, {
+const SitePageCases = Case.make(SitePage, {
     visitor: at('/', studio),
     signedIn: at('/', studio, 'signedIn'),
     project: at(SiteRoute.Work.href({ search: { project: joints } }), studio),
@@ -96,4 +96,4 @@ const SiteCases = Case.make(Site, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { SiteCases };
+export { SitePageCases };

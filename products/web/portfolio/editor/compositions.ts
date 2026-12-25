@@ -26,12 +26,12 @@ const Compositions = <Msg>(
         readonly assets: typeof Asset.Library.Service;
         readonly entry: (typeof Portfolio.Entry)['Type'];
         readonly selected: (typeof Portfolio.Composition)['Type']['id'] | null;
-        readonly choosing: boolean;
+        readonly sequenceOpen: boolean;
         readonly editorRef: Renderer.Ref<HTMLDivElement>;
-        readonly onToggleChoosing: Msg;
+        readonly onToggleSequence: Msg;
         readonly onSelect: (id: (typeof Portfolio.Composition)['Type']['id']) => Msg;
         readonly onUpload: Msg;
-        readonly onPlace: Msg;
+        readonly onAddFromLibrary: Msg;
         readonly onUnpair: (id: (typeof Portfolio.Composition)['Type']['id']) => Msg;
         readonly onUpdateCompositions: (next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
         readonly onRemove: (prompt: ReturnType<typeof Labels.confirm>, next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
@@ -39,7 +39,7 @@ const Compositions = <Msg>(
         readonly onUseCover: (placement: typeof Placement.Type) => Msg;
     },
 ) => {
-    const { assets, entry, selected, choosing, editorRef, onToggleChoosing, onSelect, onUpload, onPlace, onUnpair, onUpdateCompositions, onRemove, onUseHero, onUseCover } = options;
+    const { assets, entry, selected, sequenceOpen, editorRef, onToggleSequence, onSelect, onUpload, onAddFromLibrary, onUnpair, onUpdateCompositions, onRemove, onUseHero, onUseCover } = options;
     const item = Array.findFirst(entry.compositions, (candidate) => selected !== null && candidate.id === selected).pipe(Option.orElse(() => Array.head(entry.compositions)));
     const replaceItem = (targetId: (typeof Portfolio.Composition)['Type']['id'], value: (typeof Portfolio.Composition)['Type']) => onUpdateCompositions(entry.compositions.map((candidate) => (candidate.id === targetId ? value : candidate)));
     const remaining = (removed: ReadonlySet<string>) => entry.compositions.filter((candidate) => !removed.has(candidate.id));
@@ -47,16 +47,16 @@ const Compositions = <Msg>(
         h.div.attr('data-row', '').children(
             h.h3.class('sequence-heading', 'heading').children('Sequence ', h.span.class('hint').children(Labels.format.count(entry.compositions.length, { one: 'composition', other: 'compositions' }))),
             Button(h, { onPress: onUpload }).class('button', 'button-outline').children('Add files'),
-            Button(h, { onPress: onPlace }).class('button', 'button-ghost').children('Add from library'),
-            Button(h, { onPress: onToggleChoosing })
+            Button(h, { onPress: onAddFromLibrary }).class('button', 'button-ghost').children('Add from library'),
+            Button(h, { onPress: onToggleSequence })
                 .class('button', 'button-outline', 'sequence-toggle')
-                .attrs({ 'aria-expanded': `${choosing}`, 'aria-label': 'Choose composition' })
-                .children(choosing ? 'Close' : 'Choose'),
+                .attrs({ 'aria-expanded': `${sequenceOpen}`, 'aria-label': 'Choose composition' })
+                .children(sequenceOpen ? 'Close' : 'Choose'),
         ),
         h.div.class('sequence-layout').children(
             h.div
                 .class('editor-sequence')
-                .attr('data-open', choosing ? '' : undefined)
+                .attr('data-open', sequenceOpen ? '' : undefined)
                 .children(
                     CompositionList(h, {
                         key: `compositions-${entry.id}`,

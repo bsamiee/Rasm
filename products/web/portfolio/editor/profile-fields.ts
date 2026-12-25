@@ -21,7 +21,7 @@ const profileFields = { name: { label: 'Display name', placeholder: 'Name or stu
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Profile = <Msg>(
+const ProfileFields = <Msg>(
     h: Localized<Msg>,
     options: {
         readonly portfolio: Portfolio;
@@ -68,4 +68,4 @@ const Profile = <Msg>(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Profile };
+export { ProfileFields };

@@ -24,21 +24,19 @@ const PlacementFields = <Msg, R = never>(
     options: { readonly prefix: string; readonly value: (typeof Portfolio.Composition)['Type']['items'][number]; readonly assets: typeof Asset.Library.Service; readonly onChange: (value: (typeof Portfolio.Composition)['Type']['items'][number]) => Msg; readonly children?: View.Content<Msg, R> },
 ) => {
     const { prefix, value, assets, onChange, children } = options;
-    const specific = Match.value(value).pipe(
+    const kindFields = Match.value(value).pipe(
         Match.discriminatorsExhaustive('kind')({
             pdf: (pdf) =>
-                InputSelect(h, { key: `${prefix}-sheet`, label: 'Sheet', value: pdf.page.number, options: Asset.sheets(pdf.asset).map((page) => ({ value: page.number, label: Asset.sheetLabel(page, pdf.asset) })), onCommit: (number) => onChange({ ...pdf, page: Asset.sheets(pdf.asset).find((page) => page.number === number) ?? pdf.page }) }),
-            image: (image) => [
-                InputChoice(h, {
-                    key: `${prefix}-role`,
-                    label: 'Image use',
-                    value: image.role,
-                    options: roles,
-                    onCommit: (role) => onChange({ ...Struct.pick(image, ['kind', 'asset', 'caption', 'alt', 'description']), ...(role === 'photograph' ? { role, framing: { mode: 'contain' as const } } : { role }) }),
+                InputSelect(h, {
+                    key: `${prefix}-sheet`,
+                    label: 'Sheet',
+                    value: pdf.page.number,
+                    options: Asset.sheets(pdf.asset).map((page) => ({ value: page.number, label: Asset.sheetLabel(page, pdf.asset) })),
+                    onCommit: (number) => onChange({ ...pdf, page: Asset.sheets(pdf.asset).find((page) => page.number === number) ?? pdf.page }),
                 }),
-                image.role === 'photograph'
-                ? InputChoice(h, { key: `${prefix}-framing`, label: 'Framing', value: image.framing.mode, options: { contain: 'Fit whole image', cover: 'Crop to frame' }, onCommit: (mode) => onChange({ ...image, framing: framings[mode] }) })
-                : undefined,
+            image: (image) => [
+                InputChoice(h, { key: `${prefix}-role`, label: 'Image use', value: image.role, options: roles, onCommit: (role) => onChange({ ...Struct.pick(image, ['kind', 'asset', 'caption', 'alt', 'description']), ...(role === 'photograph' ? { role, framing: { mode: 'contain' as const } } : { role }) }) }),
+                image.role === 'photograph' ? InputChoice(h, { key: `${prefix}-framing`, label: 'Framing', value: image.framing.mode, options: { contain: 'Fit whole image', cover: 'Crop to frame' }, onCommit: (mode) => onChange({ ...image, framing: framings[mode] }) }) : undefined,
                 image.role === 'photograph' && image.framing.mode === 'cover' ? FocalPoint(h, { key: `${prefix}-focus`, props: { asset: image.asset, ...Struct.pick(image.framing, ['x', 'y']) }, onEmit: { Moved: ({ x, y }) => onChange({ ...image, framing: { mode: 'cover', x, y } }) } }) : undefined,
             ],
             video: (video) => {
@@ -69,27 +67,32 @@ const PlacementFields = <Msg, R = never>(
             h.span.class('caption').children(value.asset.name),
             InputText(h, {
                 key: `${prefix}-caption`,
-                label: 'Caption', value: value.caption ?? '',
+                label: 'Caption',
+                value: value.caption ?? '',
                 onUpdate: (caption) => {
-                        const { caption: _, ...rest } = value;
-                        return onChange({ ...rest, ...present('caption', caption) });
+                    const { caption: _, ...rest } = value;
+                    return onChange({ ...rest, ...present('caption', caption) });
                 },
             }),
-            specific,
+            kindFields,
             InputText(h, {
                 key: `${prefix}-alt`,
-                label: 'Accessible description', placeholder: 'What image or sheet conveys', value: value.alt ?? '',
+                label: 'Accessible description',
+                placeholder: 'What image or sheet conveys',
+                value: value.alt ?? '',
                 onUpdate: (alt) => {
-                        const { alt: _, ...rest } = value;
-                        return onChange({ ...rest, ...present('alt', alt) });
+                    const { alt: _, ...rest } = value;
+                    return onChange({ ...rest, ...present('alt', alt) });
                 },
             }),
             InputText(h, {
                 key: `${prefix}-description`,
-                label: Placement.descriptionLabel(value), rows: 3, value: value.description ?? '',
+                label: Placement.descriptionLabel(value),
+                rows: 3,
+                value: value.description ?? '',
                 onUpdate: (description) => {
-                        const { description: _, ...rest } = value;
-                        return onChange({ ...rest, ...present('description', description) });
+                    const { description: _, ...rest } = value;
+                    return onChange({ ...rest, ...present('description', description) });
                 },
             }),
             children,

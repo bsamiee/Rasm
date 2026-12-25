@@ -5,12 +5,12 @@ import { EditorState } from '#/editor/state';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const RequestAlert = <Msg>(h: Html.H<Msg>, options: { readonly error: typeof EditorState.RequestError.Type; readonly conflict?: string | undefined; readonly onField?: ((path: readonly PropertyKey[]) => Msg) | undefined }) => {
+const RequestNotice = <Msg>(h: Html.H<Msg>, options: { readonly error: typeof EditorState.RequestError.Type; readonly conflict?: string | undefined; readonly onField?: ((path: readonly PropertyKey[]) => Msg) | undefined }) => {
     const { error, conflict, onField } = options;
     return EditorState.RequestError.guards.SchemaError(error)
         ? InputErrorSummary(h, { props: { issue: Option.some(error.issue) }, onEmit: { Selected: ({ path }) => onField?.(path) } })
         : h.div
-              .class('request-alert', 'caption')
+              .class('request-notice', 'caption')
               .attrs({ 'data-surface': 'panel', role: 'alert' })
               .children(
                   Match.valueTags(error, {
@@ -28,4 +28,4 @@ const RequestAlert = <Msg>(h: Html.H<Msg>, options: { readonly error: typeof Edi
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { RequestAlert };
+export { RequestNotice };

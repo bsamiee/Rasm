@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { it } from '#/portfolio';
+import { it } from '#/test';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -64,7 +64,7 @@ it('tells a reader without scripts what each address holds, in its status, title
     [
         { link: 'the address of a project', from: `/?project=${projects.quay}` },
         { link: 'a link of the index', from: `/?project=${projects.quay}#entry-${projects.quay}` },
-        { link: 'a link to a chapter from before', from: `/#entry-${projects.quay}` },
+        { link: 'a link to an entry from before', from: `/#entry-${projects.quay}` },
         { link: 'an address with a composition nobody can read', from: `/?project=${projects.quay}&composition=not-an-id` },
     ] as const
 ).forEach(({ link, from }) =>
@@ -188,7 +188,7 @@ it('keeps the page whole, its links working and its drawings open without what S
     await expect(page).toHaveURL(`/?project=${projects.harbour}`);
 });
 
-it('says which chapter failed in its own place, keeps the others, and still leads to it from the index', ENGINES, async ({ page }) => {
+it('says which entry failed in its own place, keeps the others, and still leads to it from the index', ENGINES, async ({ page }) => {
     await page.addInitScript((failing) => {
         IntersectionObserver.prototype.observe = new Proxy(IntersectionObserver.prototype.observe, { apply: (observe, observer, [target]: [Element]) => observe.call(target.id === failing ? null : observer, target) });
     }, `entry-${projects.timber}`);

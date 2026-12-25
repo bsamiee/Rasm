@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { it } from '#/portfolio';
+import { it } from '#/test';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -165,7 +165,7 @@ it('fills the column at full scale, narrows at medium and again at small, and se
 ).forEach(({ viewport, arrangement, beside }) =>
     it(`sets a drawing and a photograph ${arrangement} at ${viewport.width} wide, each in the shape of its file`, ENGINES, async ({ page }) => {
         await visit(page, viewport);
-        await compositions(page).getByRole('button', { name: 'Overview' }).click();
+        await compositions(page).getByRole('button', { name: 'Contact sheet' }).click();
         await page.getByRole('option', { name: 'Composition 10' }).click();
         await showComposition(page, 10);
 
@@ -180,7 +180,7 @@ it('fills the column at full scale, narrows at medium and again at small, and se
 
 it('scrolls the contact sheet to its last composition with Close in reach, and turns to the one picked', ENGINES, async ({ page }) => {
     await visit(page);
-    await compositions(page).getByRole('button', { name: 'Overview' }).click();
+    await compositions(page).getByRole('button', { name: 'Contact sheet' }).click();
     const contacts = page.getByRole('dialog', { name: 'Contact sheet' });
     const last = contacts.getByRole('option', { name: 'Composition 10' });
     await expect(contacts.getByRole('option', { name: 'Composition 01' })).toBeFocused();

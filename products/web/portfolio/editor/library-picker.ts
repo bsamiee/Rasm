@@ -15,17 +15,17 @@ import { Portfolio } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const PlaceFileProps = Schema.Struct({ assets: Schema.toType(Asset.Library.schema), assetId: Schema.NullOr(Asset.Id) });
+const LibraryPickerProps = Schema.Struct({ assets: Schema.toType(Asset.Library.schema), assetId: Schema.NullOr(Asset.Id) });
 
-const PlaceFileModel = Schema.Struct({ order: Schema.Array(Schema.String) });
+const LibraryPickerModel = Schema.Struct({ order: Schema.Array(Schema.String) });
 
-const PlaceFileMessage = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Asset.Id }, UpdatedOrder: { order: Schema.Array(Schema.String) }, ClickedAdd: {}, MadeIds: { ids: Schema.Array(Schema.String) } });
+const LibraryPickerMessage = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Asset.Id }, UpdatedOrder: { order: Schema.Array(Schema.String) }, ClickedAdd: {}, MadeIds: { ids: Schema.Array(Schema.String) } });
 
-const PlaceFileEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.NullOr(Asset.Id) }, AddedCompositions: { compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) } });
+const LibraryPickerEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.NullOr(Asset.Id) }, AddedCompositions: { compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readPlacements = ({ assets, assetId }: typeof PlaceFileProps.Type, order: readonly string[]) => {
+const readPlacements = ({ assets, assetId }: typeof LibraryPickerProps.Type, order: readonly string[]) => {
     const file = Option.fromNullOr(assetId).pipe(Option.flatMap((id) => Record.get(assets, id)));
     const placements = Option.toArray(file).flatMap(Placement.fromAsset);
     const pages = placements.filter((placement) => placement.kind === 'pdf');
@@ -34,13 +34,13 @@ const readPlacements = ({ assets, assetId }: typeof PlaceFileProps.Type, order: 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, model: PlaceFileModel, message: PlaceFileMessage, events: PlaceFileEvents, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+const LibraryPicker = Html.component({ name: 'LibraryPicker', props: LibraryPickerProps, model: LibraryPickerModel, message: LibraryPickerMessage, events: LibraryPickerEvents, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
     init: () => ({ order: [] }),
     update: {
-        SelectedAsset: ($, { assetId }) => $.evolve({ order: [] }).emit(PlaceFileEvents.SelectedAsset({ assetId })),
+        SelectedAsset: ($, { assetId }) => $.evolve({ order: [] }).emit(LibraryPickerEvents.SelectedAsset({ assetId })),
         UpdatedOrder: ($, { order }) => $.evolve({ order }),
-        ClickedAdd: ($) => $.run(Command.map(EditorState.MakeIds.make({ count: readPlacements($.props, $.model.order).placements.length }), (ids) => PlaceFileMessage.MadeIds({ ids }))),
-        MadeIds: ($, { ids }) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: Array.zipWith(ids, readPlacements($.props, $.model.order).placements, (id, placement) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(id), items: [placement] })) })),
+        ClickedAdd: ($) => $.run(Command.map(EditorState.MakeIds.make({ count: readPlacements($.props, $.model.order).placements.length }), (ids) => LibraryPickerMessage.MadeIds({ ids }))),
+        MadeIds: ($, { ids }) => $.evolve({ order: [] }).emit(LibraryPickerEvents.AddedCompositions({ compositions: Array.zipWith(ids, readPlacements($.props, $.model.order).placements, (id, placement) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(id), items: [placement] })) })),
     },
     view: (h, model) => {
         const { assets } = h.props;
@@ -49,17 +49,10 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
         const files = Record.values(assets);
         return h.div.attr('data-stack', '').children(
             pages.length > 0 ? h.p.class('hint').children('Select sheets in presentation order. Publishing any sheet makes whole PDF public') : undefined,
-            Array.isReadonlyArrayNonEmpty(files) &&
-                InputSelect(h, {
-                    key: 'source-file',
-                    label: 'Source file',
-                    value: h.props.assetId,
-                    options: files.map(({ id, name }) => ({ value: id, label: name })),
-                    onCommit: (assetId) => PlaceFileMessage.SelectedAsset({ assetId }),
-                }),
+            Array.isReadonlyArrayNonEmpty(files) && InputSelect(h, { key: 'source-file', label: 'Source file', value: h.props.assetId, options: files.map(({ id, name }) => ({ value: id, label: name })), onCommit: (assetId) => LibraryPickerMessage.SelectedAsset({ assetId }) }),
             h.div.attr('data-row', 'between').children(
                 h.p.class('hint').children(Labels.joinDetails([Labels.format.count(placements.length, { other: 'selected' }), pages.length > 0 ? Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' }) : undefined])),
-                Button(h, { props: { disabled: placements.length === 0 }, onPress: PlaceFileMessage.ClickedAdd() })
+                Button(h, { props: { disabled: placements.length === 0 }, onPress: LibraryPickerMessage.ClickedAdd() })
                     .class('button', 'button-outline')
                     .children(`Add ${Labels.format.count(placements.length, { one: 'composition', other: 'compositions' })}`),
             ),
@@ -67,14 +60,14 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
                 ? CheckboxGroup(h, {
                       key: 'sheet-order',
                       props: { value: model.order, allValues },
-                      onEmit: { Updated: ({ value }) => PlaceFileMessage.UpdatedOrder({ order: value }) },
+                      onEmit: { Updated: ({ value }) => LibraryPickerMessage.UpdatedOrder({ order: value }) },
                       view: (group) =>
                           group.root(h.div.class('sheet-grid').attr('aria-label', 'Sheets in presentation order')).children(
                               h.div.attr('data-row', '').children(
-                                  Button(h, { onPress: PlaceFileMessage.UpdatedOrder({ order: allValues }) })
+                                  Button(h, { onPress: LibraryPickerMessage.UpdatedOrder({ order: allValues }) })
                                       .class('button', 'button-ghost')
                                       .children('All sheets'),
-                                  Button(h, { onPress: PlaceFileMessage.UpdatedOrder({ order: [] }) })
+                                  Button(h, { onPress: LibraryPickerMessage.UpdatedOrder({ order: [] }) })
                                       .class('button', 'button-ghost')
                                       .children('Clear'),
                               ),
@@ -103,7 +96,7 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
                 : placements.map((placement) =>
                       h.div
                           .key(placement.asset.id)
-                          .class('place-preview')
+                          .class('picker-preview')
                           .children(PlacementFigure(h, { key: `preview-${placement.asset.id}`, props: { active: true, placement, presentation: 'expandable' } })),
                   ),
         );
@@ -112,4 +105,4 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { PlaceFile };
+export { LibraryPicker };

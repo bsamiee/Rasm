@@ -4,7 +4,7 @@ import { Color } from '@rasm/color/color';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { parseMetadata, writeMetadata } from '@uswriting/exiftool';
 import { Number, Result, Schema } from 'effect';
-import { it } from '#/portfolio';
+import { it } from '#/test';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
