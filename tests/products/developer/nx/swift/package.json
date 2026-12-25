@@ -3,12 +3,6 @@
     "private": true,
     "description": "@rasm/nx-swift suites every system runs: projects, edges and invocations inferred from SwiftPM packages and Xcode projects, the scheme generator, and version actions",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
-    "exports": {
-        "./xcode-workspace": "./xcode-workspace.ts"
-    },
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",

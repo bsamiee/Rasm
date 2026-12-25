@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '@rasm/test-nx-swift/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

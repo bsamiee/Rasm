@@ -5,7 +5,7 @@ import swiftPlugin from '@rasm/nx-swift';
 import { install } from '@rasm/nx-swift/executors/install/executor';
 import { Array } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '@rasm/test-nx-swift/xcode-workspace';
+import { installing } from '#/installed';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,7 +59,7 @@ describe(install, () => {
         expect({ status, executable: readFileSync(join(contents, 'Viewer'), 'utf-8') }).toStrictEqual({ status: failing ? 'rejected' : 'fulfilled', executable });
     });
 
-    test('installs a built application and its symbols into the folders it is given without changing user preferences', async ({ workspace, xcode, onTestFinished }) => {
+    installing('installs a built application and its symbols into the folders it is given without changing user preferences', async ({ workspace, xcode, onTestFinished }) => {
         const applications = join(workspace.root, 'installed');
         const symbols = join(workspace.root, 'symbols');
         onTestFinished(() => {

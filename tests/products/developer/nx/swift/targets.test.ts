@@ -10,7 +10,7 @@ import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
 import { describe, expect } from 'vitest';
-import { test } from '#/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

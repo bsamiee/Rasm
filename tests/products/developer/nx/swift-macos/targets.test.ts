@@ -8,7 +8,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Record, Schema } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
-import { test } from '@rasm/test-nx-swift/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

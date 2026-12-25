@@ -6,7 +6,7 @@ import { run } from '@rasm/nx-swift/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Schema, Struct } from 'effect';
 import { expect, vi } from 'vitest';
-import { test } from '@rasm/test-nx-swift/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

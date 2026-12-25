@@ -9,7 +9,7 @@ import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Formatter, Record } from 'effect';
 import { describe, expect } from 'vitest';
-import { test } from '#/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

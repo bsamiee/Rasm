@@ -1,7 +1,7 @@
 import { XcodeProject } from '@rasm/nx-swift/xcode-project';
 import { Runtime } from '@rasm/nx/runtime';
 import { describe, expect } from 'vitest';
-import { test } from '#/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

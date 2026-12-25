@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pack } from '@rasm/nx-swift/executors/pack/executor';
 import { expect, vi } from 'vitest';
-import { test } from '@rasm/test-nx-swift/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

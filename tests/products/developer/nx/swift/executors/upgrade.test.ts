@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { upgrade } from '@rasm/nx-swift/executors/upgrade/executor';
 import { Array, Formatter, Number } from 'effect';
 import { expect, vi } from 'vitest';
-import { test } from '#/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

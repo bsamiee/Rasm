@@ -4,7 +4,7 @@ import { generate } from '@rasm/nx-swift/generators/package-schemes/generator';
 import { Effect, Formatter, Predicate, Record, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { describe, expect } from 'vitest';
-import { test } from '#/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

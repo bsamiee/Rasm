@@ -6,7 +6,7 @@ import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '@rasm/test-nx-swift/xcode-workspace';
+import { installing } from '#/installed';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ const decodeReport = Schema.decodeSync(Comparison.Json);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const it = test.extend('suite', async ({ installed, benchmarks }) => {
+const it = installing.extend('suite', async ({ installed, benchmarks }) => {
     const graph = await installed.write(benchmarks).graph(swiftPlugin, { outputPath: 'reports' });
     const suite = { graph, project: 'CoreBenchmarks', target: 'bench' };
     installed.commands({

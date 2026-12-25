@@ -7409,9 +7409,6 @@ importers:
       '@rasm/nx-swift':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/swift
-      '@rasm/test-nx-swift':
-        specifier: workspace:*
-        version: link:../swift
       '@rasm/testing-nx':
         specifier: workspace:*
         version: link:../../../../support/typescript/nx

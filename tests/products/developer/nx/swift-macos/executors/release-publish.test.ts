@@ -5,7 +5,7 @@ import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '@rasm/test-nx-swift/xcode-workspace';
+import { installing } from '#/installed';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

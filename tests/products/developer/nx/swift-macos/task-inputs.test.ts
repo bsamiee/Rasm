@@ -6,7 +6,7 @@ import { pack } from '@rasm/nx-swift/executors/pack/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
 import { Array, Predicate, Record, Result, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '@rasm/test-nx-swift/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

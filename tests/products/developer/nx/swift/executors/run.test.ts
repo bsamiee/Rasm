@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { run } from '@rasm/nx-swift/executors/run/executor';
 import { Effect } from 'effect';
 import { expect } from 'vitest';
-import { test } from '#/xcode-workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
