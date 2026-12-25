@@ -47,7 +47,8 @@ public:
     ~Frame_capture() override { Disable(); }
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) noexcept -> bool override {
-        const bool outer = &pipeline == &pipeline_ && channel == CSupportChannels::SC_POSTPROCESSFRAMEBUFFER && pipeline.NestLevel() == 0;
+        const bool drawn = &pipeline == &pipeline_ || pipeline.ClonedFrom() == pipeline_.RuntimeSerialNumber();
+        const bool outer = drawn && channel == CSupportChannels::SC_POSTPROCESSFRAMEBUFFER && pipeline.NestLevel() == 0;
         const auto captured = outer ? std::optional{values::unpooled_catch(values::outcome_of, [&] { return capture_(pipeline); })} : std::nullopt;
         outcome_ = captured.value_or(outcome_);
         return true;
