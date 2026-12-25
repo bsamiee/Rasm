@@ -19,11 +19,11 @@
     "exports": {
         "./asset": "./asset.ts",
         "./errors": "./errors.ts",
-        "./ingest/conversion": "./ingest/conversion.ts",
         "./ingest/convert-file": "./ingest/convert-file.ts",
         "./ingest/decoded-image": "./ingest/decoded-image.ts",
         "./ingest/file": "./ingest/file.ts",
         "./ingest/file-metadata": "./ingest/file-metadata.ts",
+        "./ingest/media-conversion": "./ingest/media-conversion.ts",
         "./ingest/render-model.browser": "./ingest/render-model.browser.ts",
         "./ingest/rpcs": "./ingest/rpcs.ts",
         "./ingest/serve": "./ingest/serve.ts",
@@ -73,7 +73,6 @@
         "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
-        "@uswriting/exiftool": "catalog:",
         "@videojs/html": "catalog:",
         "effect": "catalog:",
         "hls.js": "catalog:",
@@ -94,7 +93,6 @@
         "@mediabunny/mp3-encoder": "catalog:peers",
         "@rasm/web-motion": "workspace:^",
         "@rasm/web-ui": "workspace:^",
-        "@uswriting/exiftool": "catalog:peers",
         "@videojs/html": "catalog:peers",
         "effect": "catalog:peers",
         "hls.js": "catalog:peers",
@@ -135,9 +133,6 @@
             "optional": true
         },
         "@rasm/web-ui": {
-            "optional": true
-        },
-        "@uswriting/exiftool": {
             "optional": true
         },
         "@videojs/html": {

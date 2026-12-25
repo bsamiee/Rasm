@@ -3,7 +3,7 @@ import { Rpc, RpcGroup } from 'effect/rpc';
 import { Transferable } from 'effect/workers';
 import { MediaAsset } from '#/asset';
 import { WebMediaError } from '#/errors';
-import { Conversion } from '#/ingest/conversion';
+import { MediaConversion } from '#/ingest/media-conversion';
 import { Ladder } from '#/ladder';
 import { WebMediaMetadata } from '#/metadata';
 import { Rendition } from '#/rendition';
@@ -20,7 +20,7 @@ const IngestRpcs = RpcGroup.make(
         success: Schema.Struct({ asset: MediaAsset, encoded: Schema.Array(Schema.Struct({ rendition: Rendition, blob })) }),
         error: WebMediaError,
     }),
-    Rpc.make('convert', { payload: { file, conversion: Conversion }, success: Conversion.Event, error: WebMediaError, stream: true }),
+    Rpc.make('convert', { payload: { file, conversion: MediaConversion }, success: MediaConversion.Event, error: WebMediaError, stream: true }),
     Rpc.make('readMetadata', { payload: { file }, success: WebMediaMetadata, error: WebMediaError }),
     Rpc.make('stripMetadata', { payload: { file }, success: file, error: WebMediaError }),
     Rpc.make('writeMetadata', { payload: { file, tags: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])) }, success: file, error: WebMediaError }),

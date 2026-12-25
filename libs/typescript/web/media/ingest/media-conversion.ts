@@ -5,10 +5,10 @@ import { Transferable } from 'effect/workers';
 
 const extent = Schema.Int.check(Schema.isGreaterThan(0));
 
-class Conversion extends Schema.Class<Conversion, { readonly brand: unique symbol }>('Conversion')({
+class MediaConversion extends Schema.Class<MediaConversion, { readonly brand: unique symbol }>('MediaConversion')({
     target: Schema.TaggedUnion({
         File: { mime: Schema.Literals(['video/mp4', 'video/webm', 'video/quicktime', 'audio/aac', 'audio/flac', 'audio/mpeg', 'audio/ogg', 'audio/wav']), width: Schema.optionalKey(extent) },
-        Hls: { widths: Schema.NonEmptyArray(extent), segment: Schema.optionalKey(Schema.DurationFromMillis) },
+        Hls: { widths: Schema.NonEmptyArray(extent), segmentDuration: Schema.optionalKey(Schema.DurationFromMillis) },
     }),
     quality: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
     frameRate: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
@@ -21,4 +21,4 @@ class Conversion extends Schema.Class<Conversion, { readonly brand: unique symbo
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Conversion };
+export { MediaConversion };

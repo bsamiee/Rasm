@@ -1,7 +1,7 @@
 import { Context, type Duration, Effect, Layer, Scope, Stream } from 'effect';
 import { RpcClient, type RpcClientError } from 'effect/rpc';
 import { WebMediaError } from '#/errors';
-import type { Conversion } from '#/ingest/conversion';
+import type { MediaConversion } from '#/ingest/media-conversion';
 import { IngestRpcs } from '#/ingest/rpcs';
 import { workerPlatform } from '#/ingest/worker-platform';
 
@@ -25,7 +25,7 @@ class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/inge
         const call = <A>(file: File, send: (client: Effect.Success<typeof started>) => Effect.Effect<A, WebMediaError | RpcClientError.RpcClientError>) => Effect.flatMap(started, send).pipe(Effect.catchTag('RpcClientError', workerLost(file)));
         return {
             ingest: (file: File, options: Omit<Parameters<Effect.Success<typeof started>['ingest']>[0], 'file'>) => call(file, ({ ingest }) => ingest({ file, ...options })),
-            convert: (file: File, conversion: Conversion) =>
+            convert: (file: File, conversion: MediaConversion) =>
                 Effect.map(started, ({ convert }) => convert({ file, conversion })).pipe(
                     Stream.unwrap,
                     Stream.catchTag('RpcClientError', (cause) => Stream.fail(workerLost(file)(cause))),

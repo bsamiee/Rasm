@@ -38,7 +38,6 @@
         "@rasm/web-media": "workspace:*",
         "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
-        "@uswriting/exiftool": "catalog:",
         "effect": "catalog:",
         "lucide": "catalog:",
         "mediabunny": "catalog:",

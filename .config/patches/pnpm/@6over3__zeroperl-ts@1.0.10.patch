@@ -1,0 +1,12 @@
+diff --git a/dist/esm/types/index.d.ts b/dist/esm/types/index.d.ts
+index 2b0db1e..b722282 100644
+--- a/dist/esm/types/index.d.ts
++++ b/dist/esm/types/index.d.ts
+@@ -1,5 +1,5 @@
+-import { MemoryFileSystem } from "./wasi/features/fd";
+-export { MemoryFileSystem } from "./wasi/features/fd";
++import { MemoryFileSystem } from "./wasi/features/fd.js";
++export { MemoryFileSystem } from "./wasi/features/fd.js";
+ /**
+  * @fileoverview zeroperl-ts.
+  *

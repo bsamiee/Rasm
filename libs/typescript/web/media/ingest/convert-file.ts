@@ -1,7 +1,7 @@
 import { Array, Duration, Effect, Option, Queue, Record, Stream, Struct } from 'effect';
-import { AdtsOutputFormat, ALL_FORMATS, BlobSource, BufferTarget, CmafOutputFormat, canEncodeAudio, FlacOutputFormat, HlsOutputFormat, Input, Conversion as MediabunnyConversion, MovOutputFormat, Mp3OutputFormat, Mp4OutputFormat, OggOutputFormat, Output, type OutputFormat, PathedTarget, Quality, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
+import { AdtsOutputFormat, ALL_FORMATS, BlobSource, BufferTarget, CmafOutputFormat, canEncodeAudio, FlacOutputFormat, HlsOutputFormat, Input, Conversion, MovOutputFormat, Mp3OutputFormat, Mp4OutputFormat, OggOutputFormat, Output, type OutputFormat, PathedTarget, Quality, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
 import { WebMediaError } from '#/errors';
-import { Conversion } from '#/ingest/conversion';
+import { MediaConversion } from '#/ingest/media-conversion';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,25 +21,25 @@ const formats = {
     'audio/wav': Effect.succeed(new WavOutputFormat()),
 };
 
-const convertFile = (file: File, { target, quality, frameRate, muted = false, metadata = 'strip', trim: { start, end } = {} }: Conversion) =>
-    Stream.callback<typeof Conversion.Event.Type, WebMediaError>(
+const convertFile = (file: File, { target, quality, frameRate, muted = false, metadata = 'strip', trim: { start, end } = {} }: MediaConversion) =>
+    Stream.callback<typeof MediaConversion.Event.Type, WebMediaError>(
         Effect.fnUntraced(function* (queue) {
             const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
             const input = yield* Effect.acquireDisposable(Effect.sync(() => new Input({ source: new BlobSource(file), formats: ALL_FORMATS })));
-            const { opening, videos, type } = Conversion.fields.target.match(target, {
+            const { opening, videos, type } = MediaConversion.fields.target.match(target, {
                 File: ({ mime, width }) => ({ opening: formats[mime], videos: [{ ...(width !== undefined && { width }) }], type: mime }),
-                Hls: ({ widths, segment }) => ({ opening: Effect.succeed(new HlsOutputFormat({ segmentFormat: new CmafOutputFormat(), ...(segment !== undefined && { targetDuration: Duration.toSeconds(segment) }) })), videos: widths.map((width) => ({ width })), type: undefined }),
+                Hls: ({ widths, segmentDuration }) => ({ opening: Effect.succeed(new HlsOutputFormat({ segmentFormat: new CmafOutputFormat(), ...(segmentDuration !== undefined && { targetDuration: Duration.toSeconds(segmentDuration) }) })), videos: widths.map((width) => ({ width })), type: undefined }),
             });
             const format = yield* opening;
             const tuned = quality !== undefined && { quality: new Quality(quality) };
             const written = new PathedTarget(
                 `${/^(?<stem>.+?)(?:\.[^.]*)?$/v.exec(file.name)?.groups?.['stem'] ?? file.name}${format.fileExtension}`,
-                ({ path, mimeType, isRoot }) => new BufferTarget({ onFinalize: (buffer) => Queue.offerUnsafe(queue, Conversion.Event.cases.Written.make({ file: new File([buffer], path, { type: type ?? mimeType }), isRoot })) }),
+                ({ path, mimeType, isRoot }) => new BufferTarget({ onFinalize: (buffer) => Queue.offerUnsafe(queue, MediaConversion.Event.cases.Written.make({ file: new File([buffer], path, { type: type ?? mimeType }), isRoot })) }),
             );
             const conversion = yield* Effect.acquireRelease(
                 Effect.tryPromise({
                     try: () =>
-                        MediabunnyConversion.init({
+                        Conversion.init({
                             input,
                             output: new Output({ format, target: written }),
                             tracks: 'primary',
@@ -55,7 +55,7 @@ const convertFile = (file: File, { target, quality, frameRate, muted = false, me
             );
             const lost = Array.difference(conversion.discardedTracks.map(Struct.get('reason')), ['discarded_by_user', 'max_track_count_reached', 'max_track_count_of_type_reached']);
             yield* conversion.isValid && lost.length === 0 ? Effect.void : WebMediaError.of({ _tag: 'Unsupported' }, file.name, lost);
-            conversion.onProgress = (progress) => Queue.offerUnsafe(queue, Conversion.Event.cases.Progressed.make({ progress }));
+            conversion.onProgress = (progress) => Queue.offerUnsafe(queue, MediaConversion.Event.cases.Progressed.make({ progress }));
             yield* Effect.tryPromise({ try: () => conversion.execute(), catch: unreadable });
             yield* Queue.end(queue);
         }),

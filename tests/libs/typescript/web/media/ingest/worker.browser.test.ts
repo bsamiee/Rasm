@@ -1,5 +1,5 @@
 import { assert, it as test, layer, vi } from '@effect/vitest';
-import { Conversion } from '@rasm/web-media/ingest/conversion';
+import { MediaConversion } from '@rasm/web-media/ingest/media-conversion';
 import { IngestWorker } from '@rasm/web-media/ingest/worker';
 import { Ladder } from '@rasm/web-media/ladder';
 import { WebMediaMetadata } from '@rasm/web-media/metadata';
@@ -86,10 +86,10 @@ layer(IngestWorker.layer(), { excludeTestServices: true })('ingest worker', (it)
         'streams the files of a conversion back',
         Effect.fnUntraced(function* () {
             const { convert } = yield* IngestWorker;
-            const events = yield* Stream.runCollect(convert(yield* sampleMedia(new WebMOutputFormat()), Conversion.make({ target: { _tag: 'File', mime: 'video/mp4', width: 32 } })));
+            const events = yield* Stream.runCollect(convert(yield* sampleMedia(new WebMOutputFormat()), MediaConversion.make({ target: { _tag: 'File', mime: 'video/mp4', width: 32 } })));
 
             assert.deepStrictEqual(
-                events.filter(Conversion.Event.guards.Written).map(({ file, isRoot }) => [file.name, isRoot]),
+                events.filter(MediaConversion.Event.guards.Written).map(({ file, isRoot }) => [file.name, isRoot]),
                 [['sample.mp4', true]],
             );
         }),

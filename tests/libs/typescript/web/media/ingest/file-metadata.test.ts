@@ -1,75 +1,122 @@
-import { layer } from '@effect/vitest';
+import { assert, layer } from '@effect/vitest';
 import { createCanvas } from '@napi-rs/canvas';
 import { FileMetadata } from '@rasm/web-media/ingest/file-metadata';
-import { parseMetadata, writeMetadata, type ExifTags } from '@uswriting/exiftool';
-import { DateTime, Effect, Option, Schema } from 'effect';
-import { expect } from 'vitest';
+import { WebMediaMetadata } from '@rasm/web-media/metadata';
+import { type ExifTags, parseMetadata, writeMetadata } from '@uswriting/exiftool';
+import { Effect, Layer, Option, Record, Result, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const tagged = Effect.fnUntraced(function* (name: string, tags: ExifTags) {
+const photograph = () => {
     const canvas = createCanvas(8, 6);
     const context = canvas.getContext('2d');
     context.fillStyle = '#9180ab';
     context.fillRect(0, 0, 8, 6);
-    const file = new File([new Uint8Array(canvas.encodeSync('jpeg'))], name, { type: 'image/jpeg', lastModified: 1_745_000_000_000 });
-    const written = yield* Effect.promise(() => writeMetadata(file, tags));
+    return new File([new Uint8Array(canvas.encodeSync('jpeg'))], 'survey.jpg', { type: 'image/jpeg', lastModified: 1_745_000_000_000 });
+};
 
-    const data = yield* written.success ? Effect.succeed(written.data) : Effect.die(written.error);
-    return new File([data], name, { type: file.type, lastModified: file.lastModified });
+const tagged = Effect.fnUntraced(function* (tags: ExifTags) {
+    const file = photograph();
+    const written = yield* Effect.promise(() => writeMetadata(file, tags));
+    return new File([yield* Effect.fromNullishOr(written.data)], file.name, { type: file.type, lastModified: file.lastModified });
 });
 
-const readGps = (source: File) => Effect.promise(() => parseMetadata(source, { args: ['-json', '-n', '-GPSLatitude', '-GPSLongitude', '-Copyright'] }));
+const readTags = Effect.fnUntraced(function* (file: File, names: readonly string[]) {
+    const { data } = yield* Effect.promise(() => parseMetadata(file, { args: ['-json', '-n', ...names.map((name) => `-${name}`)] }));
+    const [tags] = yield* decodeTags(data);
+    return Record.remove(tags, 'SourceFile');
+});
+
+const decodeTags = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Tuple([Schema.Record(Schema.String, Schema.Unknown)])));
+
+const zoned = Schema.decodeSync(Schema.DateTimeZonedFromString);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(FileMetadata.layer, { excludeTestServices: true })('file metadata', (it) => {
-    it.effect('normalizes EXIF zoned capture dates, prefers original over created, and retains complete camera identity', () =>
-        Effect.gen(function* () {
-            const file = yield* tagged('original.jpg', { DateTimeOriginal: '2024:04:13 15:42:07', OffsetTimeOriginal: '+03:30', CreateDate: '2021:01:02 01:02:03', OffsetTimeDigitized: '+00:00', Make: 'Nikon', Model: 'Z 8', LensModel: 'NIKKOR Z 24-70mm f/2.8 S', Creator: 'Architect', Copyright: 'Studio' });
-            const engine = yield* FileMetadata;
-            const result = yield* engine.read(file);
+    it.effect.each([
+        {
+            holds: 'a capture date in its own zone before the date it was digitized, and a whole camera',
+            tags: { DateTimeOriginal: '2024:04:13 15:42:07', OffsetTimeOriginal: '+03:30', CreateDate: '2021:01:02 01:02:03', OffsetTimeDigitized: '+00:00', Make: 'Nikon', Model: 'Z 8', LensModel: 'NIKKOR Z 24-70mm f/2.8 S', Creator: ['Architect', 'Surveyor'], Copyright: 'Studio' },
+            described: { capturedAt: zoned('2024-04-13T15:42:07+03:30'), camera: { make: 'Nikon', model: 'Z 8', lens: 'NIKKOR Z 24-70mm f/2.8 S' }, creator: 'Architect, Surveyor', copyright: 'Studio' },
+        },
+        { holds: 'the date it was digitized alone, and a maker without a model', tags: { CreateDate: '2024:01:02 03:04:05', OffsetTimeDigitized: '+00:00', Make: 'Canon', Creator: 'First' }, described: { capturedAt: zoned('2024-01-02T03:04:05+00:00'), creator: 'First' } },
+        { holds: 'its color profile alone', tags: {}, described: {} },
+    ])(
+        'describes a photograph that holds $holds',
+        Effect.fnUntraced(function* ({ tags, described }) {
+            const { read } = yield* FileMetadata;
 
-            expect(result.camera).toStrictEqual({ make: 'Nikon', model: 'Z 8', lens: 'NIKKOR Z 24-70mm f/2.8 S' });
-            expect(DateTime.formatIsoZoned(Option.getOrThrow(Option.fromUndefinedOr(result.captured)))).toBe('2024-04-13T15:42:07.000+03:30');
-            expect([result.creator, result.copyright]).toStrictEqual(['Architect', 'Studio']);
+            assert.deepStrictEqual(yield* read(yield* tagged(tags)), WebMediaMetadata.make({ ...described, colorProfile: 'sRGB' }));
         }),
     );
 
-    it.effect('serializes competing metadata requests without mixing their independently tagged files and omits incomplete camera pairs', () =>
-        Effect.gen(function* () {
-            const first = yield* tagged('first.jpg', { Make: 'Canon', Creator: 'First', CreateDate: '2024:01:02 03:04:05', OffsetTimeDigitized: '+00:00' });
-            const second = yield* tagged('second.jpg', { Make: 'Fujifilm', Model: 'X-T5', Creator: 'Second' });
-            const engine = yield* FileMetadata;
-            const [a, b] = yield* Effect.all([engine.read(first), engine.read(second)], { concurrency: 'unbounded' });
+    it.effect(
+        'answers for each file what an interpreter answers that saw no other, also when all are asked for at once',
+        Effect.fnUntraced(function* () {
+            const full = yield* tagged({ Title: 'Courtyard', Creator: 'First', City: 'Isfahan', GPSLatitude: 30, GPSLatitudeRef: 'N', SerialNumber: '40127', Rating: 4 });
+            const files = [full, new File([full.slice(0, 300)], 'cut.jpg'), yield* tagged({ Creator: 'Second' }), photograph(), full];
+            const answer = Effect.fnUntraced(function* (file: File) {
+                const { read, strip, write } = yield* FileMetadata;
+                const bytes = Effect.flatMap((written: File) => Effect.promise(() => written.bytes()));
+                return yield* Effect.all({ read: read(file), stripped: bytes(strip(file)), written: bytes(write(file, { Description: file.name })) }, { concurrency: 'unbounded', mode: 'result' });
+            });
+            const kept = yield* Effect.forEach(files, answer, { concurrency: 'unbounded' });
+            const fresh = yield* Effect.forEach(files, (file) => Effect.provide(answer(file), Layer.fresh(FileMetadata.layer)));
 
-            expect([a.creator, a.camera, b.creator, b.camera]).toStrictEqual(['First', undefined, 'Second', { make: 'Fujifilm', model: 'X-T5' }]);
-            expect(DateTime.formatIsoZoned(Option.getOrThrow(Option.fromUndefinedOr(a.captured)))).toBe('2024-01-02T03:04:05.000+00:00');
-            expect(b.captured).toBeUndefined();
+            assert.deepStrictEqual(kept, fresh);
+            assert.deepStrictEqual(
+                kept.map(({ read }) => Option.map(Result.getSuccess(read), ({ creator }) => creator)),
+                ['First', undefined, 'Second', undefined, 'First'].map(Option.some),
+            );
         }),
     );
 
-    it.effect('strips identifying GPS tags while keeping image file identity and ordinary photographic metadata', () =>
-        Effect.gen(function* () {
-            const file = yield* tagged('survey.jpg', { Make: 'Sony', Model: 'ILCE-7M4', Copyright: 'Studio', GPSLatitude: 30, GPSLatitudeRef: 'N', GPSLongitude: 97, GPSLongitudeRef: 'W' });
-            const before = yield* readGps(file);
-            const engine = yield* FileMetadata;
-            const stripped = yield* engine.strip(file);
-            const after = yield* readGps(stripped);
-            const tags = Schema.Struct({ GPSLatitude: Schema.optionalKey(Schema.Finite), GPSLongitude: Schema.optionalKey(Schema.Finite), Copyright: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
+    it.effect(
+        'strips the place and the serial number of a photograph and keeps its other tags, name, type and date',
+        Effect.fnUntraced(function* () {
+            const { strip } = yield* FileMetadata;
+            const names = ['GPSLatitude', 'GPSLongitude', 'SerialNumber', 'Copyright', 'Model'];
+            const file = yield* tagged({ Model: 'ILCE-7M4', SerialNumber: '40127', Copyright: 'Studio', GPSLatitude: 30, GPSLatitudeRef: 'N', GPSLongitude: 97, GPSLongitudeRef: 'W' });
+            const stripped = yield* strip(file);
 
-            expect(yield* Schema.decodeUnknownEffect(tags)(before.data)).toStrictEqual([{ GPSLatitude: 30, GPSLongitude: -97, Copyright: 'Studio' }]);
-            expect(yield* Schema.decodeUnknownEffect(tags)(after.data)).toStrictEqual([{ Copyright: 'Studio' }]);
-            expect([stripped.name, stripped.type, stripped.lastModified]).toStrictEqual([file.name, file.type, file.lastModified]);
-            expect((yield* engine.read(stripped)).camera).toStrictEqual({ make: 'Sony', model: 'ILCE-7M4' });
+            assert.deepStrictEqual(yield* Effect.forEach([file, stripped], (each) => readTags(each, names)), [
+                { GPSLatitude: 30, GPSLongitude: -97, SerialNumber: 40_127, Copyright: 'Studio', Model: 'ILCE-7M4' },
+                { Copyright: 'Studio', Model: 'ILCE-7M4' },
+            ]);
+            assert.deepStrictEqual([stripped.name, stripped.type, stripped.lastModified], [file.name, file.type, file.lastModified]);
         }),
     );
 
-    it.effect('refuses to strip a format ExifTool cannot write', () =>
-        Effect.gen(function* () {
-            const engine = yield* FileMetadata;
+    it.effect(
+        'writes numbers, lists and Persian text as another ExifTool reads them, and removes a tag given no text',
+        Effect.fnUntraced(function* () {
+            const { read, write } = yield* FileMetadata;
+            const written = yield* write(yield* tagged({ Copyright: 'Studio' }), { Title: 'حیاط مرکزی', Creator: ['نقشه‌بردار', 'Architect'], GPSLatitude: 35.6892, GPSLatitudeRef: 'N', Copyright: '' });
 
-            expect(yield* Effect.flip(engine.strip(new File(['plain text'], 'notes.txt', { type: 'text/plain' })))).toMatchObject({ subject: 'notes.txt', reason: { _tag: 'Unsupported' } });
+            assert.deepStrictEqual(yield* readTags(written, ['Title', 'Creator', 'GPSLatitude', 'Copyright']), { Title: 'حیاط مرکزی', Creator: ['نقشه‌بردار', 'Architect'], GPSLatitude: 35.6892 });
+            assert.deepStrictEqual(yield* read(written), WebMediaMetadata.make({ title: 'حیاط مرکزی', creator: 'نقشه‌بردار, Architect', colorProfile: 'sRGB' }));
+        }),
+    );
+
+    it.effect(
+        'refuses text, a photograph cut short, a tag ExifTool does not know and a file moved while it is read, each with its reason, and reads on',
+        Effect.fnUntraced(function* () {
+            const { read, strip, write } = yield* FileMetadata;
+            const whole = yield* tagged({ Creator: 'Studio' });
+            const moved = Object.assign(new File([whole], 'moved.jpg'), { slice: () => Object.assign(new Blob(), { arrayBuffer: () => Promise.reject(new DOMException('File moved', 'NotFoundError')) }) });
+            const refusals = yield* Effect.all([Effect.flip(strip(new File(['plain text'], 'notes.txt', { type: 'text/plain' }))), Effect.flip(strip(new File([whole.slice(0, 300)], 'cut.jpg'))), Effect.flip(write(whole, { NoSuchTag: 'text' })), Effect.flip(read(moved))]);
+
+            assert.deepStrictEqual(
+                refusals.map(({ reason, subject }) => [subject, reason._tag]),
+                [
+                    ['notes.txt', 'Unsupported'],
+                    ['cut.jpg', 'Unreadable'],
+                    ['survey.jpg', 'Unreadable'],
+                    ['moved.jpg', 'Unreadable'],
+                ],
+            );
+            assert.deepStrictEqual(yield* read(whole), WebMediaMetadata.make({ creator: 'Studio', colorProfile: 'sRGB' }));
         }),
     );
 });

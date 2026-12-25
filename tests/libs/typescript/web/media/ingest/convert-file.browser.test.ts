@@ -1,11 +1,11 @@
 import { assert, it } from '@effect/vitest';
 import { MediaAsset } from '@rasm/web-media/asset';
-import { Conversion } from '@rasm/web-media/ingest/conversion';
 import { convertFile } from '@rasm/web-media/ingest/convert-file';
 import { ingestFile } from '@rasm/web-media/ingest/file';
+import { MediaConversion } from '@rasm/web-media/ingest/media-conversion';
 import { Ladder } from '@rasm/web-media/ladder';
 import { Array, Duration, Effect, Number, Option, Stream, Struct } from 'effect';
-import { Conversion as MediabunnyConversion, MovOutputFormat, Mp4OutputFormat, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
+import { Conversion, MovOutputFormat, Mp4OutputFormat, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
 import { vi } from 'vitest';
 import { sampleMedia } from '#/sample-media';
 
@@ -13,7 +13,7 @@ import { sampleMedia } from '#/sample-media';
 
 const options = { ladder: Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 32 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }) } as const;
 
-const filesOf = (conversion: Conversion, file: File) => Effect.map(Stream.runCollect(convertFile(file, conversion)), (events) => events.filter(Conversion.Event.guards.Written));
+const filesOf = (conversion: MediaConversion, file: File) => Effect.map(Stream.runCollect(convertFile(file, conversion)), (events) => events.filter(MediaConversion.Event.guards.Written));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -21,14 +21,14 @@ it.effect(
     'writes a smaller, silent MP4 of the part asked for and reports its progress to the end',
     Effect.fnUntraced(function* () {
         const source = yield* sampleMedia(new WebMOutputFormat());
-        const conversion = Conversion.make({ target: { _tag: 'File', mime: 'video/mp4', width: 32 }, muted: true, trim: { start: Duration.millis(500) } });
+        const conversion = MediaConversion.make({ target: { _tag: 'File', mime: 'video/mp4', width: 32 }, muted: true, trim: { start: Duration.millis(500) } });
         const events = yield* Stream.runCollect(convertFile(source, conversion));
-        const progress = events.filter(Conversion.Event.guards.Progressed).map(Struct.get('progress'));
-        const { file, isRoot } = yield* Effect.fromOption(Array.findLast(events, Conversion.Event.guards.Written));
+        const progress = events.filter(MediaConversion.Event.guards.Progressed).map(Struct.get('progress'));
+        const { file, isRoot } = yield* Effect.fromOption(Array.findLast(events, MediaConversion.Event.guards.Written));
         const { asset } = yield* ingestFile(file, options);
         const video = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.video));
 
-        assert.deepStrictEqual([file.name, file.type.split(';')[0], isRoot, video.width, video.height, video.hasAudio], ['sample.mp4', 'video/mp4', true, 32, 24, false]);
+        assert.deepStrictEqual([file.name, file.type, isRoot, video.width, video.height, video.hasAudio], ['sample.mp4', 'video/mp4', true, 32, 24, false]);
         assert.approximately(Duration.toMillis(video.duration), 500, 30);
         assert.deepStrictEqual(progress, progress.toSorted(Number.Order));
         assert.strictEqual(progress.at(-1), 1);
@@ -38,7 +38,7 @@ it.effect(
 it.effect(
     'writes an HLS playlist of each width whose every segment is among its files',
     Effect.fnUntraced(function* () {
-        const written = yield* filesOf(Conversion.make({ target: { _tag: 'Hls', widths: [64, 32], segment: Duration.millis(500) } }), yield* sampleMedia(new WebMOutputFormat()));
+        const written = yield* filesOf(MediaConversion.make({ target: { _tag: 'Hls', widths: [64, 32], segmentDuration: Duration.millis(500) } }), yield* sampleMedia(new WebMOutputFormat()));
         const names = written.map(({ file }) => file.name);
         const main = yield* Effect.fromOption(Array.findFirst(written, Struct.get('isRoot')));
         const playlists = yield* Effect.forEach(
@@ -64,7 +64,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ format, own, other }) {
         const place = '+35.6892+051.3890/';
         const recorded = yield* sampleMedia(format, { tags: { raw: { '©xyz': place } } });
-        const conversions = [Conversion.make({ target: { _tag: 'File', mime: own } }), Conversion.make({ target: { _tag: 'File', mime: other } }), Conversion.make({ target: { _tag: 'File', mime: own }, metadata: 'keep' })];
+        const conversions = [MediaConversion.make({ target: { _tag: 'File', mime: own } }), MediaConversion.make({ target: { _tag: 'File', mime: other } }), MediaConversion.make({ target: { _tag: 'File', mime: own }, metadata: 'keep' })];
         const written = yield* Effect.forEach(conversions, (conversion) => filesOf(conversion, recorded));
         const texts = yield* Effect.forEach([recorded, ...written.flat().map(Struct.get('file'))], (file) => Effect.promise(() => file.text()));
 
@@ -84,7 +84,7 @@ it.effect.each([
 ] as const)(
     'takes the sound of a video as $mime, as long as it was',
     Effect.fnUntraced(function* ({ mime, type }) {
-        const [written] = yield* filesOf(Conversion.make({ target: { _tag: 'File', mime } }), yield* sampleMedia(new WebMOutputFormat()));
+        const [written] = yield* filesOf(MediaConversion.make({ target: { _tag: 'File', mime } }), yield* sampleMedia(new WebMOutputFormat()));
         const { asset } = yield* ingestFile((yield* Effect.fromNullishOr(written)).file, { ...options, peakCount: 1 });
         const audio = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.audio));
 
@@ -96,8 +96,8 @@ it.effect.each([
 it.effect(
     'stops the work once its reader leaves',
     Effect.fnUntraced(function* () {
-        using begun = vi.spyOn(MediabunnyConversion, 'init');
-        const conversion = Conversion.make({ target: { _tag: 'File', mime: 'video/mp4', width: 32 } });
+        using begun = vi.spyOn(Conversion, 'init');
+        const conversion = MediaConversion.make({ target: { _tag: 'File', mime: 'video/mp4', width: 32 } });
         yield* convertFile(yield* sampleMedia(new WebMOutputFormat()), conversion).pipe(Stream.take(1), Stream.runDrain);
 
         assert.containSubset(begun.mock.settledResults, [{ type: 'fulfilled', value: { state: 'canceled' } }]);
@@ -107,7 +107,7 @@ it.effect(
 it.effect(
     'refuses a file holding nothing the target can, and bytes that hold no media',
     Effect.fnUntraced(function* () {
-        const conversion = Conversion.make({ target: { _tag: 'File', mime: 'video/webm' }, muted: true });
+        const conversion = MediaConversion.make({ target: { _tag: 'File', mime: 'video/webm' }, muted: true });
         const refused = yield* Effect.forEach([yield* sampleMedia(new WavOutputFormat()), new File(['no media'], 'broken.mp4')], (file) => Effect.flip(Stream.runDrain(convertFile(file, conversion))));
 
         assert.deepStrictEqual(

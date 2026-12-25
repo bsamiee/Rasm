@@ -209,7 +209,7 @@ catalog:
 
     # --- [IMAGING]
 
-    '@6over3/zeroperl-ts': 1.0.10 # Perl interpreter compiled to WebAssembly that ExifTool runs in
+    '@6over3/zeroperl-ts': 1.0.10 # Perl interpreter with ExifTool on WebAssembly, reading and rewriting metadata of images and video without touching pixel data
     '@jsquash/avif': 2.1.1 # AVIF encoding through libavif on WebAssembly where a canvas returns PNG for image/avif
     '@jsquash/jxl': 1.3.0 # JPEG XL encoding through libjxl on WebAssembly, as no canvas encodes image/jxl
     '@jsquash/webp': 1.5.0 # WebP encoding through libwebp on WebAssembly where a canvas returns PNG for image/webp
@@ -217,7 +217,7 @@ catalog:
     '@mediabunny/flac-encoder': 1.66.8 # FLAC writing for mediabunny on WebAssembly, as Chromium and Firefox encode none and WebKit writes one no reader opens
     '@mediabunny/mp3-encoder': 1.66.8 # MP3 writing for mediabunny through LAME on WebAssembly, as Chromium and Firefox encode none and WebKit drops the end
     '@napi-rs/canvas': 1.2.1 # Skia-backed Node canvas for image test fixtures
-    '@uswriting/exiftool': 1.0.9 # ExifTool on WebAssembly, rewriting image and video metadata without touching pixel data
+    '@uswriting/exiftool': 1.0.9 # Command line of ExifTool on WebAssembly, tagging test photographs and reading them back apart from the library
     fast-png: 8.0.0 # PNG signature test, encoding, and decoding with CRC checks
     mediabunny: 1.66.8 # Media container tracks, codecs, extents, and durations parsed in plain TypeScript, so workers read them where no media element exists
     pixelmatch: 8.0.0 # Pixel difference of two equal-size RGBA images by OKLab HyAB distance, skipping anti-aliased pixels and drawing a diff mask
@@ -494,7 +494,6 @@ catalogs:
         '@types/node': ^26.6.12
         '@types/photoshop': ^27.11.0
         '@typescript/native': npm:typescript@^7.2.0-0
-        '@uswriting/exiftool': ^1.0.9
         '@videojs/html': ^10.10.0
         '@vitest/browser-playwright': ^5.2.0-0
         ag-psd: ^34.2.9
@@ -544,6 +543,7 @@ catalogs:
 
 patchesDir: .config/patches/pnpm
 patchedDependencies:
+    '@6over3/zeroperl-ts@1.0.10': .config/patches/pnpm/@6over3__zeroperl-ts@1.0.10.patch # `index.d.ts` importing the declarations of `MemoryFileSystem` by a path Node's resolution finds, where the class had no type at all, until the package writes extensions
     '@effect/platform-node-shared@4.2.2': .config/patches/pnpm/@effect__platform-node-shared@4.2.2.patch # `ENAMETOOLONG` mapped to the `BadResource` reason `ENOTDIR` and `ELOOP` take, until `handleErrnoException` maps it in a release
     '@effect/tsgo@0.80.0': .config/patches/pnpm/@effect__tsgo@0.80.0.patch # `patch` staging each replacement beside its target and swapping it in one rename, so installs of several checkouts patch a package they share at once, until upstream does
     '@google/model-viewer@4.4.0': .config/patches/pnpm/@google__model-viewer@4.4.0.patch # A failed glTF load dropped from the loader cache instead of kept as an empty model, so a retry of its URL fetches again, until a release ships merged google/model-viewer#5212. `load` fired once a frame is drawn, however long its shaders compile, until a release drops the limit of 500 ms. Decoders of Draco, KTX2 and Meshopt taken from the installed Three.js where a page names no address, in place of gstatic.com, which a content policy of `connect-src 'self'` refuses, until a release does so
