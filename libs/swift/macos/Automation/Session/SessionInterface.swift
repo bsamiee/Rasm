@@ -31,39 +31,18 @@ extension AccessibilityElement {
     }
 }
 
+extension ApplicationSession.Reach {
+    fileprivate var request: AccessibilityElement.Request {
+        switch self {
+        case .application: .windowHeader
+        case .leaf: .leaf
+        case .menu: .menu
+        case .window: .tree
+        }
+    }
+}
+
 extension ApplicationSession {
-    enum Reach: Sendable {
-        case application
-        case leaf
-        case window
-        case menu
-
-        fileprivate var rank: Int {
-            switch self {
-            case .application: 0
-            case .leaf: 1
-            case .menu: 2
-            case .window: 3
-            }
-        }
-
-        fileprivate var request: AccessibilityElement.Request {
-            switch self {
-            case .application: .windowHeader
-            case .leaf: .leaf
-            case .menu: .menu
-            case .window: .tree
-            }
-        }
-    }
-
-    private struct WalkEntry: Sendable {
-        let id: AccessibilityElement.ID
-        let parent: AccessibilityElement.ID?
-        let reach: Reach
-        let depth: Int
-    }
-
     private static let discoveredSurfaceRoles: Set<NSAccessibility.Role> = [.sheet, .drawer, .popover]
 
     // --- [SNAPSHOTS]
@@ -106,122 +85,84 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> (
         elements: [AccessibilityElement.ID: AccessibilityElement], headers: Set<AccessibilityElement.ID>, truncated: [AccessibilityElement.ID], prioritized: Set<AccessibilityElement.ID>
     ) {
-        let top: AccessibilityElement.ID = intern(applicationElement)
-        let initial = starts.map { start in WalkEntry(id: start.id, parent: nil, reach: start.reach, depth: start.depth) }
-        let walked = try await walkWave(frontier: initial, elements: [:], expanded: [:], stamped: [:], truncated: [], top: top, page: page, preferNewSurfaces: preferNewSurfaces, prioritized: [])
-        reconciliation.walked.merge(Task.isCancelled ? [:] : walked.stamped) { _, latest in latest }
-        let headers = Set(walked.elements.keys.filter { id in walked.expanded[id] == nil })
-        return (walked.elements, headers, walked.truncated, walked.prioritized)
+        var walk = Walk<AccessibilityElement>(from: starts, budget: policy.walkBudget, patience: accessibility.policy.circuitBreakerFailureThreshold, prefersNewSurfaces: preferNewSurfaces)
+        while let wave = try await visit(walk.next(isStopped: Task.isCancelled), page: page, room: walk.room) {
+            walk.record(wave.answers, unanswered: wave.unanswered, asked: wave.asked) { node in node.values[.parent]?.element }
+        }
+        reconciliation.walked.merge(Task.isCancelled ? [:] : walk.stamped) { _, latest in latest }
+        return (walk.elements, walk.headers, walk.truncated, walk.prioritized)
     }
 
-    private func walkWave(
-        frontier: [WalkEntry], elements: [AccessibilityElement.ID: AccessibilityElement], expanded: [AccessibilityElement.ID: Int], stamped: [AccessibilityElement.ID: ContinuousClock.Instant],
-        truncated: [AccessibilityElement.ID], top: AccessibilityElement.ID, page: AccessibilitySnapshot.Page?, preferNewSurfaces: Bool, prioritized: Set<AccessibilityElement.ID>, unanswered: Int = 0
-    ) async throws(AutomationError) -> (
-        elements: [AccessibilityElement.ID: AccessibilityElement], expanded: [AccessibilityElement.ID: Int], stamped: [AccessibilityElement.ID: ContinuousClock.Instant],
-        truncated: [AccessibilityElement.ID], prioritized: Set<AccessibilityElement.ID>
-    ) {
-        let merged = OrderedDictionary(frontier.map { entry in (entry.id, entry) }) { prior, entry in (prior.reach.rank, prior.depth) >= (entry.reach.rank, entry.depth) ? prior : entry }
-        let eligible = merged.values.filter { entry in elements[entry.id] == nil || (entry.reach != .application && (expanded[entry.id].map { $0 < entry.depth } ?? true)) }
-        let room = max(0, policy.walkBudget - elements.count)
-        let stalled = unanswered >= accessibility.policy.circuitBreakerFailureThreshold
-        switch (eligible.isEmpty, Task.isCancelled || stalled, room) {
-        case (true, _, _): return (elements, expanded, stamped, truncated, prioritized)
-        case (_, true, _), (_, _, ...0): return (elements, expanded, stamped, truncated + eligible.map { entry in entry.parent ?? entry.id }, prioritized)
-        case (false, false, _):
-            let wave = Array(eligible.prefix(room))
-            let overflow = Array(eligible.dropFirst(room))
-            let resolvable = wave.compactMap { entry in handleStore.handles[entry.id].map { element in (entry: entry, element: element) } }
+    private func visit(
+        _ visits: [Walk<AccessibilityElement>.Visit], page: AccessibilitySnapshot.Page?, room: Int
+    ) async throws(AutomationError) -> (answers: [(visit: Walk<AccessibilityElement>.Visit, reading: Walk<AccessibilityElement>.Reading)], unanswered: Int, asked: ContinuousClock.Instant)? {
+        switch visits.isEmpty {
+        case true: return nil
+        case false:
+            let resolvable = visits.compactMap { visit in handleStore.handles[visit.id].map { element in (visit: visit, element: element) } }
             let asked: ContinuousClock.Instant = .now
-            let batch = await readBatch(resolvable.map { item in (item.element, item.entry.reach.request) })
+            let batch = await readBatch(resolvable.map { item in (item.element, item.visit.reach.request) })
             switch batch.lazy.compactMap({ result in result[case: \.failure] }).first(where: { failure in failure.is(\.privacy) || failure[case: \.accessibility]?.code == .apiDisabled }) {
             case let denied?: throw AutomationError(denied)
             case nil: ()
             }
-            let capacity = max(0, policy.walkBudget - elements.count - resolvable.count)
-            let reaching = { (entry: WalkEntry, node: AccessibilityElement) -> (reach: Reach, depth: Int) in
-                switch (entry.reach, node.role) {
-                case (.menu, let role?) where !menuRoles.contains(role): (.window, .max)
-                case (.menu, _), (.window, _), (.leaf, _), (.application, _): (entry.reach, entry.depth)
-                }
-            }
-            let remoteQueries: [(id: AccessibilityElement.ID, element: AXUIElement)] = zip(resolvable, batch).compactMap { item, result in
+            let capacity = max(0, room - resolvable.count)
+            let remote = zip(resolvable, batch).compactMap { item, result in
                 result[case: \.success].flatMap { node in
-                    reaching(item.entry, node).reach == .window && node.role == .webAreaRole && item.element.isRemoteWebContent ? (item.entry.id, item.element) : nil
+                    reached(item.visit, node).reach == .window && node.role == .webAreaRole && item.element.isRemoteWebContent ? (id: item.visit.id, element: item.element) : nil
                 }
             }
-            let remoteReads = await accessibility.access(remoteQueries.map(\.element)) { target throws(WindowServerError) in
+            let searches = await accessibility.access(remote.map(\.element)) { target throws(WindowServerError) in
                 try target.nativeSearch([.anyTypeSearchKey], limit: capacity, visibleOnly: true) ?? []
             }
-            let remoteResults: [AccessibilityElement.ID: Result<[AXUIElement], WindowServerError>] = Dictionary(zip(remoteQueries, remoteReads).map { query, read in (query.id, read) }) { first, _ in
-                first
+            let found: [AccessibilityElement.ID: Result<[AXUIElement], WindowServerError>] = Dictionary(zip(remote, searches).map { item, search in (item.id, search) }) { first, _ in first }
+            let answers = zip(resolvable, batch).map { item, result in (visit: item.visit, reading: reading(of: result, at: item.visit, found: found[item.visit.id], capacity: capacity, page: page)) }
+            return (answers, batch.count { result in result[case: \.failure]?.isUnanswered == true }, asked)
+        }
+    }
+
+    private func reached(_ visit: Walk<AccessibilityElement>.Visit, _ node: AccessibilityElement) -> (reach: Reach, depth: Int) {
+        switch (visit.reach, node.role) {
+        case (.menu, let role?) where !menuRoles.contains(role): (.window, .max)
+        case (.menu, _), (.window, _), (.leaf, _), (.application, _): (visit.reach, visit.depth)
+        }
+    }
+
+    private func reading(
+        of result: Result<AccessibilityElement, WindowServerError>, at visit: Walk<AccessibilityElement>.Visit, found: Result<[AXUIElement], WindowServerError>?, capacity: Int,
+        page: AccessibilitySnapshot.Page?
+    ) -> Walk<AccessibilityElement>.Reading {
+        switch result {
+        case .failure(let failure) where failure == .notOpen || failure.isAbsent: return .init()
+        case .failure: return .init(truncated: [visit.parent ?? visit.id])
+        case .success(let node):
+            let (reach, depth) = reached(visit, node)
+            let hits = found?[case: \.success] ?? []
+            let visible = hits.map(intern).filter { child in child != node.id }
+            let (children, below): ([AccessibilityElement.ID], Reach)
+            switch reach {
+            case .window where visit.parent != nil && node.role == .menu: return .init()
+            case .application: (children, below) = ([], .application)
+            case .leaf: (children, below) = ([], .leaf)
+            case .window where node.role == .menuBar || node.role == .menuBarItem: (children, below) = (node.elementChildren, .menu)
+            case .window where !visible.isEmpty: (children, below) = (visible, .leaf)
+            case .window: (children, below) = (node.children(paging: page), .window)
+            case .menu: (children, below) = (depth > 0 ? node.elementChildren : [], .menu)
             }
-            let absorbed: [(stored: AccessibilityElement?, depth: Int?, next: [WalkEntry], truncated: [AccessibilityElement.ID])] = zip(resolvable, batch).map {
-                item, result -> (stored: AccessibilityElement?, depth: Int?, next: [WalkEntry], truncated: [AccessibilityElement.ID]) in
-                switch result {
-                case .success(let node):
-                    let (reach, depth) = reaching(item.entry, node)
-                    let remote = remoteResults[item.entry.id]
-                    let found = remote?[case: \.success] ?? []
-                    let visible: [AccessibilityElement.ID] = found.map(intern).filter { child in child != node.id }
-                    let stored: AccessibilityElement = visible.isEmpty ? node : node.merging([.children: .list(values: visible.map(AttributeValue.element(id:)))])
-                    let cut: [AccessibilityElement.ID] =
-                        switch remote {
-                        case .failure(let failure)? where failure[case: \.accessibility] == nil: [node.id]
-                        case .success? where found.count == capacity && !found.isEmpty: [node.id]
-                        case .success?, .failure?, nil: []
-                        }
-                    let expansion: (children: [AccessibilityElement.ID], below: Reach)? =
-                        switch reach {
-                        case .window where item.entry.parent != nil && node.role == .menu: nil
-                        case .application: ([], .application)
-                        case .leaf: ([], .leaf)
-                        case .window where node.role == .menuBar || node.role == .menuBarItem: (node.elementChildren, .menu)
-                        case .window where !visible.isEmpty: (visible, .leaf)
-                        case .window: (node.children(paging: page), .window)
-                        case .menu where depth > 0: (node.elementChildren, .menu)
-                        case .menu: ([], .menu)
-                        }
-                    return expansion.map { children, below in
-                        let ancestors: [AccessibilityElement.ID] =
-                            (node.values[.parent]?.elements ?? []) + (node.role == .sheet || node.role == .popover || node.role == .drawer ? (node.values[.window]?.elements ?? []) : [])
-                        let climb = ancestors.filter { parent in reach != .menu && node.role != .window && parent != top && parent != node.id && elements[parent] == nil }.map { parent in
-                            WalkEntry(id: parent, parent: nil, reach: .application, depth: 0)
-                        }
-                        return (stored, reach == .application ? nil : depth, climb + children.map { child in WalkEntry(id: child, parent: node.id, reach: below, depth: depth - 1) }, cut)
-                    } ?? (stored: nil, depth: nil, next: [], truncated: [])
-                case .failure(let failure) where failure == .notOpen || failure.isAbsent: return (stored: nil, depth: nil, next: [], truncated: [])
-                case .failure: return (stored: nil, depth: nil, next: [], truncated: [item.entry.parent ?? item.entry.id])
+            let isCut =
+                switch found {
+                case .failure(let failure)?: failure[case: \.accessibility] == nil
+                case .success?: hits.count == capacity && !hits.isEmpty
+                case nil: false
                 }
-            }
-            let discovered =
-                preferNewSurfaces
-                ? zip(resolvable, absorbed).filter { item, reading in
-                    let role = reading.stored?.role
-                    let known = handleStore.owners[item.entry.id].map { ref in open[ref] != nil } == true
-                    return item.entry.parent != nil && role.map { role in Self.discoveredSurfaceRoles.contains(role) } == true && !known
-                }.map { item, reading in (entry: item.entry, absorbed: reading) } : []
-            let nextUnanswered = unanswered + batch.count { result in result[case: \.failure]?.isUnanswered == true }
-            switch discovered.isEmpty ? nil : discovered {
-            case let discovered?:
-                let discoveredIDs = Set(discovered.map(\.entry.id))
-                let parentMap = Dictionary(elements.compactMap { id, node in node.values[.parent]?.element.map { parent in (id, parent) } }) { first, _ in first }
-                let ancestorIDs = Set(discovered.compactMap(\.entry.parent).flatMap { start in Array(Swift.sequence(first: start) { node in parentMap[node] }.prefix(elements.count + 1)) })
-                let kept = elements.filter { id, _ in ancestorIDs.contains(id) }.merging(discovered.compactMap { item in item.absorbed.stored.map { node in (node.id, node) } }) { _, read in read }
-                return try await walkWave(
-                    frontier: discovered.flatMap(\.absorbed.next), elements: kept,
-                    expanded: Dictionary(discovered.compactMap { item in item.absorbed.depth.map { depth in (item.entry.id, depth) } }) { held, read in max(held, read) },
-                    stamped: Dictionary(discovered.map { item in (item.entry.id, asked) }) { _, latest in latest }, truncated: discovered.flatMap(\.absorbed.truncated), top: top, page: page,
-                    preferNewSurfaces: false, prioritized: discoveredIDs, unanswered: nextUnanswered)
-            case nil:
-                let reached: [(node: AccessibilityElement, depth: Int?)] = absorbed.compactMap { entry in entry.stored.map { node in (node, entry.depth) } }
-                return try await walkWave(
-                    frontier: absorbed.flatMap(\.next), elements: elements.merging(reached.map { entry in (entry.node.id, entry.node) }) { _, read in read },
-                    expanded: expanded.merging(reached.compactMap { entry in entry.depth.map { depth in (entry.node.id, depth) } }) { held, read in max(held, read) },
-                    stamped: stamped.merging(reached.compactMap { entry in entry.depth.map { _ in (entry.node.id, asked) } }) { _, latest in latest },
-                    truncated: truncated + absorbed.flatMap(\.truncated) + overflow.map { entry in entry.parent ?? entry.id }, top: top, page: page, preferNewSurfaces: preferNewSurfaces,
-                    prioritized: prioritized, unanswered: nextUnanswered)
-            }
+            let isSurface = node.role.map(Self.discoveredSurfaceRoles.contains) == true
+            let above = (node.values[.parent]?.elements ?? []) + (isSurface ? node.values[.window]?.elements ?? [] : [])
+            let climb = reach == .menu || node.role == .window ? [] : above.filter { parent in parent != node.id && handleStore.handles[parent] != applicationElement }
+            return .init(
+                node: visible.isEmpty ? node : node.merging([.children: .list(values: visible.map(AttributeValue.element(id:)))]), depth: reach == .application ? nil : depth,
+                next: climb.map { parent in .init(id: parent, parent: nil, reach: .application, depth: 0) }
+                    + children.map { child in .init(id: child, parent: node.id, reach: below, depth: depth - 1) }, truncated: isCut ? [node.id] : [],
+                isNewSurface: isSurface && visit.parent != nil && handleStore.owners[node.id].flatMap { ref in open[ref] } == nil)
         }
     }
 
