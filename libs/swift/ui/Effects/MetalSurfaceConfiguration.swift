@@ -29,11 +29,13 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
     public var dynamicRangePreference: SurfaceDynamicRange?
     public var contentsGravity: CALayerContentsGravity
     public var emptyFrame: EmptyFrame
+    public var hiddenRetention: Duration?
 
     public init(
         pixels: PixelContract = .edr, preferredFrameRateRange: CAFrameRateRange = .default, minimumPresentationInterval: TimeInterval = 0, presentsWithTransaction: Bool = false,
         ringDepth: RingDepth = .triple, pacing: FramePacing.Limits = .init(), drawableAccess: DrawableAccess = .shaderReadWrite, preferredFrameLatency: Float? = nil,
-        maximumFrameDelta: TimeInterval? = 0.1, dynamicRangePreference: SurfaceDynamicRange? = nil, contentsGravity: CALayerContentsGravity = .resize, emptyFrame: EmptyFrame = .skip
+        maximumFrameDelta: TimeInterval? = 0.1, dynamicRangePreference: SurfaceDynamicRange? = nil, contentsGravity: CALayerContentsGravity = .resize, emptyFrame: EmptyFrame = .skip,
+        hiddenRetention: Duration? = .seconds(10)
     ) {
         self.pixels = pixels
         self.preferredFrameRateRange = preferredFrameRateRange
@@ -47,6 +49,7 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         self.dynamicRangePreference = dynamicRangePreference
         self.contentsGravity = contentsGravity
         self.emptyFrame = emptyFrame
+        self.hiddenRetention = hiddenRetention
     }
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }

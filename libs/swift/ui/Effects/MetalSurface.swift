@@ -114,7 +114,7 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
     ) { host = MetalSurfaceHost(content: content, configuration: configuration, authoredColors: authoredColors, pipelines: pipelines, onPresentation: onPresentation, statusHandler: onStatusChange) }
 
     public var body: some View {
-        host.renderActivity(isInView ? .active : .paused).onGeometryChange(for: Bool.self) { proxy in
+        host.transformEnvironment(\.showsSurfaces) { shows in shows = shows && isInView }.onGeometryChange(for: Bool.self) { proxy in
             proxy.bounds(of: .scrollView).map { viewport in viewport.intersects(CGRect(origin: .zero, size: proxy.size)) } ?? true
         } action: { shown in
             isInView = shown
@@ -195,6 +195,7 @@ private struct MetalSurfaceFallback<Content: View>: View {
 
 private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentable {
     var policy = EffectPolicy()
+    @Environment(\.showsSurfaces) private var showsSurfaces
     let content: MetalSurfaceContent<State>
     let configuration: MetalSurfaceConfiguration
     let authoredColors: Set<Color>
@@ -206,6 +207,7 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
         let environment = context.environment
         let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
         let surface = MetalSurfaceView(content: content, configuration: configuration, context: effectContext, budget: policy.budget, renderActivity: policy.effectiveActivity, pipelines: pipelines)
+        surface.isInView = showsSurfaces
         surface.onPresentation = onPresentation
         surface.onStatusChange = statusHandler
         surface.emitCurrentStatus()
@@ -215,6 +217,7 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
     func updateNSView(_ nsView: MetalSurfaceView<State>, context: Context) {
         let environment = context.environment
         let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
+        nsView.isInView = showsSurfaces
         nsView.onPresentation = onPresentation
         nsView.onStatusChange = statusHandler
         nsView.update(content: content, configuration: configuration, context: effectContext, budget: policy.budget, renderActivity: policy.effectiveActivity, pipelines: pipelines)

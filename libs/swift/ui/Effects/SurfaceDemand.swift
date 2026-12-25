@@ -69,6 +69,7 @@ final class SurfaceAttempt: Sendable {
 struct SurfaceDemand: Sendable {
     private(set) var revision: UInt64 = 0
     private var accepted: SurfaceAttempt?
+    private var retried: UInt64?
 
     var needsFrame: Bool { accepted == nil }
 
@@ -80,9 +81,9 @@ struct SurfaceDemand: Sendable {
     mutating func accept(_ attempt: SurfaceAttempt) { accepted = attempt.revision == revision ? attempt : accepted }
 
     @discardableResult mutating func retry(_ attempt: SurfaceAttempt) -> Bool {
-        switch accepted === attempt {
+        switch accepted === attempt && retried != revision {
         case true:
-            accepted = nil
+            (accepted, retried) = (nil, revision)
             return true
         case false: return false
         }
@@ -90,9 +91,9 @@ struct SurfaceDemand: Sendable {
 }
 
 final class SurfacePresentationRequests: Sendable {
-    private let state: Mutex<(cadence: EffectPass.Cadence, attempt: SurfaceAttempt?, faults: FrameFaults)>
+    private let state: Mutex<(cadence: EffectPass.Cadence, attempt: SurfaceAttempt?, drops: Int, faults: FrameFaults)>
 
-    init(_ cadence: EffectPass.Cadence, faults: FrameFaults = FrameFaults()) { state = Mutex((cadence, nil, faults)) }
+    init(_ cadence: EffectPass.Cadence, faults: FrameFaults = FrameFaults()) { state = Mutex((cadence, nil, 0, faults)) }
 
     var content: UInt64 { state.withLock { current in current.faults.content } }
 
@@ -100,7 +101,7 @@ final class SurfacePresentationRequests: Sendable {
 
     func recordFaults(_ change: (inout FrameFaults) -> Void) { state.withLock { current in change(&current.faults) } }
 
-    func update(_ cadence: EffectPass.Cadence) { state.withLock { current in current = current.cadence == cadence ? current : (cadence, nil, current.faults) } }
+    func update(_ cadence: EffectPass.Cadence) { state.withLock { current in current = current.cadence == cadence ? current : (cadence, nil, 0, current.faults) } }
 
     func needsFrame(for cadence: EffectPass.Cadence, claiming attempt: SurfaceAttempt? = nil) -> Bool {
         state.withLock { current in
@@ -120,14 +121,15 @@ final class SurfacePresentationRequests: Sendable {
 
     @discardableResult func retry(_ attempt: SurfaceAttempt) -> Bool {
         state.withLock { current in
-            switch current.attempt === attempt {
-            case true:
-                current.attempt = nil
-                return true
-            case false: return false
-            }
+            let isHeld = current.attempt === attempt
+            current.drops += isHeld ? 1 : 0
+            let retries = isHeld && current.drops == 1
+            current.attempt = retries ? nil : current.attempt
+            return retries
         }
     }
 
-    func reset() { state.withLock { current in current.attempt = nil } }
+    func hide() { state.withLock { current in (current.attempt, current.drops) = (current.drops > 1 ? nil : current.attempt, 0) } }
+
+    func reset() { state.withLock { current in (current.attempt, current.drops) = (nil, 0) } }
 }

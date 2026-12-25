@@ -243,6 +243,7 @@ struct EffectPolicy: DynamicProperty {
 extension EnvironmentValues {
     @Entry public var effectBudgets: EffectBudget.Configuration = .standard
     @Entry public var effectEnvironmentMonitor: EffectEnvironmentMonitor?
+    @Entry public var showsSurfaces = true
 }
 
 extension View {

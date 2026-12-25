@@ -1,6 +1,7 @@
 public import AppKit
 internal import Concurrency
 public import Foundation
+internal import Host
 public import Interface
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency public import QuartzCore
@@ -91,6 +92,8 @@ private struct SurfaceHostState: Sendable {
     private var pacing: FramePacing
     private var pipelineError: RenderingError?
     private var presentationGeneration: UInt64 = 0
+    private var retention = SurfaceRetention()
+    private var hiddenWait: Task<Void, Never>?
     private var lastPresentation: (order: (CFTimeInterval, Int), state: State)?
     private var completionContinuation: AsyncStream<SurfaceCompletion>.Continuation?
     private var completionDrainTask: Task<Void, Never>?
@@ -100,6 +103,7 @@ private struct SurfaceHostState: Sendable {
     private var presentationTask: Task<Void, Never>?
     private var statusContinuation: AsyncStream<MetalSurfaceStatus>.Continuation?
     private var statusTask: Task<Void, Never>?
+    var isInView = true
     var onPresentation: (@MainActor @Sendable (State?) -> Void)?
     var onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?
     public private(set) var metalLayer: CAMetalLayer?
@@ -123,7 +127,6 @@ private struct SurfaceHostState: Sendable {
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
         startScopedWorkers()
-        mountDrawableLayer()
     }
 
     public required init?(coder _: NSCoder) { nil }
@@ -147,12 +150,11 @@ private struct SurfaceHostState: Sendable {
 
     private var isAttachedToWindow: Bool { !isHiddenOrHasHiddenAncestor && (unsafe window != nil) }
 
-    private var hasVisibleDrawable: Bool {
-        isAttachedToWindow && hostState.drawableSize.width > 0 && hostState.drawableSize.height > 0 && (unsafe window?.occlusionState.contains(.visible) == true)
-            && (unsafe window?.isMiniaturized == false)
-    }
+    private var isShown: Bool { isInView && isAttachedToWindow && (unsafe window?.occlusionState.contains(.visible) == true) && (unsafe window?.isMiniaturized == false) }
 
-    private var canSubmit: Bool { hasVisibleDrawable && !renderActivity.isPaused && budget.permitsShaders && (!needsPreparation || prepared != nil) }
+    private var hasDrawableSize: Bool { hostState.drawableSize.width > 0 && hostState.drawableSize.height > 0 }
+
+    private var canSubmit: Bool { isShown && hasDrawableSize && !renderActivity.isPaused && budget.permitsShaders && (!needsPreparation || prepared != nil) }
 
     private var needsPreparation: Bool { content.program.form == .passes || !pipelines.isEmpty }
 
@@ -367,8 +369,7 @@ private struct SurfaceHostState: Sendable {
 
     public override func viewDidHide() {
         super.viewDidHide()
-        stopScheduling()
-        publishStatus()
+        syncScheduling()
     }
 
     public override func viewDidUnhide() {
@@ -414,12 +415,15 @@ private struct SurfaceHostState: Sendable {
         switch drawableLayer.device {
         case let device?:
             do throws(RenderingError) {
-                let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface")
+                let ring =
+                    switch frameRing {
+                    case let kept? where kept.device === device: kept
+                    default: try FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface")
+                    }
                 try ring.residency.attachLayer(drawableLayer, to: ring.commandQueue, owner: self, evictable: false)
-                let session = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "Effects.MetalSurface.Session")
+                _ = try activeSession(for: ring)
                 layer?.addSublayer(drawableLayer)
                 frameRing = ring
-                computeSession = session
                 pipelineError = nil
             } catch { pipelineError = error }
         case nil: pipelineError = .metal4Unsupported
@@ -509,7 +513,7 @@ private struct SurfaceHostState: Sendable {
             }
             reconcilePreparation()
             publishStatus()
-        default: ()
+        default: detachRingResources(layer: nil)
         }
     }
 
@@ -534,13 +538,44 @@ private struct SurfaceHostState: Sendable {
         }
     }
 
+    private func perform(_ step: SurfaceRetention.Step) {
+        switch step {
+        case .mount: mountDrawableLayer()
+        case .cancelWait: hiddenWait.take()?.cancel()
+        case .releaseDrawables: releaseDrawables()
+        case .release: releaseDrawableLayer()
+        case .wait(let rest, let id):
+            hiddenWait = Task { [weak self] in
+                let shortage = { @Sendable () async -> MemoryPressure? in await MemoryPressure.levels().first { level in level >= .warning } }
+                switch await Task.withDeadline(in: rest, shortage) {
+                case .some: ()
+                case nil:
+                    self?.endWait(id, isMemoryShort: false)
+                    _ = await shortage()
+                }
+                self?.endWait(id, isMemoryShort: true)
+            }
+        }
+    }
+
+    private func endWait(_ id: Int, isMemoryShort: Bool) { retention.endWait(id, isMemoryShort: isMemoryShort).forEach(perform) }
+
     private func releaseDrawableLayer() {
-        stopScheduling()
+        hiddenWait.take()?.cancel()
+        retention.clear()
+        releaseDrawables()
         resetPreparation()
-        let currentLayer = metalLayer
-        detachRingResources(layer: currentLayer)
-        currentLayer?.removeFromSuperlayer()
-        metalLayer = nil
+        detachRingResources(layer: nil)
+        publishStatus()
+    }
+
+    private func releaseDrawables() {
+        stopScheduling()
+        switch (frameRing, metalLayer) {
+        case (let ring?, let layer?): ring.residency.detachLayer(layer, from: ring.commandQueue)
+        default: ()
+        }
+        metalLayer.take()?.removeFromSuperlayer()
         hostState.drawableSize = .zero
         hostState.displaySignature = nil
         requests.reset()
@@ -595,11 +630,8 @@ private struct SurfaceHostState: Sendable {
     // --- [SCHEDULING]
 
     private func syncScheduling(invalidatingDemand: Bool = false, invalidatingPresentation: Bool = false) {
-        switch (metalLayer, budget.permitsShaders) {
-        case (nil, true) where isAttachedToWindow: mountDrawableLayer()
-        case (.some, false): releaseDrawableLayer()
-        default: ()
-        }
+        retention.update(isShown: isShown, permitsShaders: budget.permitsShaders, hiddenRetention: configuration.hiddenRetention).forEach(perform)
+        (isShown ? nil : requests)?.hide()
         switch (preparation, invalidatingDemand || invalidatingPresentation) {
         case (.failed, true): resetPreparation()
         default: ()

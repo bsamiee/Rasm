@@ -76,4 +76,31 @@ struct SurfaceFaultTests {
         try slow.validate(for: .display, requests: requests)
         #expect(requests.claim(slow, during: slow, for: .display) === slow)
     }
+
+    @Test func aStillSurfaceStopsDrawingAFrameTheScreenNeverShows() {
+        var demand = SurfaceDemand()
+        let drawn = (0..<5).map { _ in
+            let attempt = SurfaceAttempt(generation: 0, revision: demand.revision, content: 0, begun: 0)
+            let needed = demand.needsFrame
+            demand.accept(attempt)
+            demand.retry(attempt)
+            return needed
+        }
+        #expect(drawn == [true, true, false, false, false])
+        demand.invalidate()
+        #expect(demand.needsFrame)
+    }
+
+    @Test func aRequestTheScreenNeverShowsIsDrawnAgainWhenItsWindowComesBack() {
+        let request = EffectPass.Cadence.request(UUID())
+        let requests = SurfacePresentationRequests(request)
+        func draws() -> Bool {
+            let attempt = SurfaceAttempt(generation: 0, revision: 0, content: 0, begun: 0)
+            defer { requests.retry(attempt) }
+            return requests.needsFrame(for: request, claiming: attempt)
+        }
+        #expect((0..<5).map { _ in draws() } == [true, true, false, false, false])
+        requests.hide()
+        #expect(draws())
+    }
 }
