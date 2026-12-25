@@ -149,7 +149,7 @@ it('moves focus past the header by the skip link', ENGINES, async ({ page }) => 
     await expect(page.getByRole('radiogroup', { name: 'Appearance' })).toBeAttached();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('region', { name: 'Projects and studies' })).toBeFocused();
+    await expect(page.getByRole('main')).toBeFocused();
 });
 
 it('moves focus past the header by the skip link pressed before the page has started', ENGINES, async ({ page }) => {
@@ -165,7 +165,7 @@ it('moves focus past the header by the skip link pressed before the page has sta
 
     await page.goto('/');
 
-    await expect(page.getByRole('region', { name: 'Projects and studies' })).toBeFocused();
+    await expect(page.getByRole('main')).toBeFocused();
 });
 
 it('keeps the page whole, its links working and its drawings open without what Safari 18.2 and Firefox 133 lack', ENGINES, async ({ page }) => {
