@@ -1,6 +1,7 @@
 internal import AppKit
 internal import Clocks
 internal import CustomDump
+internal import Fixtures
 internal import Foundation
 internal import SwiftUI
 internal import TestSupport

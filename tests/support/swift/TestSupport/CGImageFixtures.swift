@@ -1,5 +1,6 @@
 package import CoreFoundation
 package import CoreGraphics
+internal import Fixtures
 internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------

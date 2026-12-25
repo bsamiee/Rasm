@@ -72,6 +72,13 @@
         "identifier": "EffectsMetalTests",
         "name": "EffectsMetalTests"
       }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "TestSupportMetalTests",
+        "name": "TestSupportMetalTests"
+      }
     }
   ],
   "version": 1

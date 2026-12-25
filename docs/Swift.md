@@ -27,7 +27,7 @@ Files of the Swift workspace and the change each owns:
 |  [17]   | `libs/swift/graphics/MetalShaderPlugin/`                  | Build tool plugin planning each target's `default.metallib`                 |
 |  [18]   | `libs/swift/graphics/MetalCompiler/`                      | Executable compiling the metallib and decoding `MTL_*` rows                 |
 |  [19]   | `libs/swift/system/InterfaceDigestPlugin/`                | Build tool plugin writing each linked CMake library's interface digest      |
-|  [20]   | `tests/support/swift/TestSupport/`                        | Suite fixtures, Swift Testing traits, and offscreen view rendering          |
+|  [20]   | `tests/support/swift/{Fixtures,TestSupport}/`             | Test data, and Swift Testing traits with peers, clocks and view rendering   |
 |  [21]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
 |  [22]   | `libs/swift/macos/DarwinExports/Package.swift`            | Dynamic library package with its C header module and suites                 |
 |  [23]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
@@ -285,12 +285,17 @@ Commands:
 
 Suites, fixtures, and runs:
 - Suites use Swift Testing alone, as the plan's strict interop mode refuses XCTest
-- `TestSupport` owns temporary directories, socket directories, offscreen drawing and Metal fixtures
+- `Fixtures` holds data without `Testing` (textures, rasters, dates, seeded numbers), so a benchmark reads what its test reads
+- Resource traits (`.temporaryFolder`, `.socketFolder`, `.gpu`) give each case its own value, read as `try TemporaryFolder.current`
+- New resources conform to `CaseResource`, whose `provide` sets one up, runs the case, and cleans up
+- `TestClock` moves time for code with registered sleeps, `ImmediateClock` skips each sleep, and `HeldClock` waits for a test to answer each pause
+- `ManualExecutor` runs every job to its next suspension, which makes absence exact
+- `withService` runs a service beside a body once it states it is ready, and `LinePeer` speaks to it over a real connection
 - GPU cases go in `<Target>MetalTests`, which plan `Rasm-Package-Metal` lists and the default plan leaves out
 - Plans list whole targets
-- Use `.metal4` for a Metal 4 device and `.metal4(_:supporting:)` for additional feature requirements
+- Use `.gpu` for a Metal 4 device and `.gpu(_:isMet:)` for another requirement. Cases fail on a device without it
 - Default cases pass Rendering a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
-- `MetalDevice.current` gives the case its scoped device. Construct arguments and compute expected values without acquiring a device
+- `GPU.current` gives the case its device and queue. Construct arguments and compute expected values without acquiring a device
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
 - Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` through `xcodebuild` switches
 - Results go to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<configuration>].xcresult`

@@ -2,6 +2,7 @@ internal import AppKit
 internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
+internal import Fixtures
 internal import Foundation
 internal import Hosting
 internal import IdentifiedCollections

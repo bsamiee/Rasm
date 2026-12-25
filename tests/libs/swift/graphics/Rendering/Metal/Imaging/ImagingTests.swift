@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import CoreImage
 internal import CustomDump
+internal import Fixtures
 internal import Foundation
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal

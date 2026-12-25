@@ -1,6 +1,5 @@
 internal import ImagingLayout
 package import Metal
-package import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -113,43 +112,6 @@ extension MTLTexture {
         case (0, 1, 1...extent.width, 1...extent.height) where (0...(extent.width - size.width)).contains(origin.x) && (0...(extent.height - size.height)).contains(origin.y):
             return (bounds, size.width * (try texelByteCount(type, format: pixelFormat)))
         default: throw .region(origin: SIMD3(origin.x, origin.y, origin.z), size: SIMD3(size.width, size.height, size.depth), mipmapLevel: mipmapLevel)
-        }
-    }
-}
-
-extension SIMD4 where Scalar == UInt8 {
-    package func maximumDifference(from other: Self) -> UInt8 { (pointwiseMax(self, other) &- pointwiseMin(self, other)).max() }
-    package func snapped(to reference: Self, within tolerance: UInt8) -> Self { maximumDifference(from: reference) > tolerance ? self : reference }
-}
-
-extension SIMD where Scalar: FloatingPoint {
-    package func snapped(to reference: Self, within tolerance: Scalar) -> Self { all(((self - reference) .<= tolerance) .& ((reference - self) .<= tolerance)) ? reference : self }
-}
-
-extension Collection where Element == any MTLBinding {
-    package func expectBuffer<Layout>(_: Layout.Type, at index: Int, fields: [PartialKeyPath<Layout>]? = nil, sourceLocation: SourceLocation = #Testing::sourceLocation) throws {
-        let slot: Comment = "Metal buffer \(index) for \(Layout.self)"
-        let reflected = first { $0.type == .buffer && $0.index == index } as? any MTLBufferBinding
-        let buffer = try #require(reflected, slot, sourceLocation: sourceLocation)
-        #expect(buffer.isUsed, "Binding \(buffer.name) at buffer \(index) is used by the shader", sourceLocation: sourceLocation)
-        let pointer = buffer.bufferPointerType
-        let stride = pointer?.dataSize ?? buffer.bufferDataSize
-        let alignment = pointer?.alignment ?? buffer.bufferAlignment
-        #expect(stride == MemoryLayout<Layout>.stride, "Element stride for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)
-        #expect(alignment == MemoryLayout<Layout>.alignment, "Element alignment for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)
-        switch fields {
-        case let fields?:
-            let structure = try #require(buffer.bufferStructType ?? pointer?.elementStructType(), "Missing struct layout for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)
-            let members = structure.members
-            let memberCount = members.count
-            let fieldCount = fields.count
-            let countComment: Comment = "Member count for \(buffer.name) at buffer \(index)"
-            #expect(memberCount == fieldCount, countComment, sourceLocation: sourceLocation)
-            try zip(members, fields).forEach { member, field in
-                let offset = try #require(MemoryLayout<Layout>.offset(of: field), "Missing stored offset for \(field)", sourceLocation: sourceLocation)
-                #expect(member.offset == offset, "Offset of \(member.name) against \(field) for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)
-            }
-        case nil: ()
         }
     }
 }

@@ -1,5 +1,6 @@
 package import AppKit
 internal import CoreGraphics
+package import Fixtures
 package import Foundation
 package import SwiftUI
 

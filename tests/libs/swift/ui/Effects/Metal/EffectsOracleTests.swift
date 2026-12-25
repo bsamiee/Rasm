@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import EffectsLayout
+internal import Fixtures
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering

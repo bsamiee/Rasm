@@ -35,7 +35,7 @@ let resourceSwiftSettings = languageSwiftSettings + [.treatWarning("UntypedThrow
 let suiteSwiftSettings = languageSwiftSettings + [softDeprecations]
 let swiftSettings = resourceSwiftSettings + [softDeprecations]
 
-let suiteDependencies = ["TestSupport", "CustomDump", "IssueReportingTestSupport"]
+let suiteDependencies = ["Fixtures", "TestSupport", "CustomDump", "IssueReportingTestSupport"]
 let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     // --- [ALGORITHMS]
@@ -126,8 +126,8 @@ func library(
     .target(name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, packageAccess: packageAccess, swiftSettings: swift, linkerSettings: linker, plugins: plugins)
 }
 
-func suites(of subject: Target, _ suite: Suite) -> [Target] {
-    let path = subject.path.map { "tests/\($0)" }
+func suites(of subject: Target, at folder: String? = nil, _ suite: Suite) -> [Target] {
+    let path = folder ?? subject.path.map { "tests/\($0)" }
     func target(_ name: String, at path: String?, _ dependencies: [String], exclude: [String] = [], linker: [LinkerSetting] = []) -> Target {
         .testTarget(
             name: name, dependencies: ([subject.name] + suiteDependencies + dependencies).map(dependency), path: path, exclude: exclude, swiftSettings: suiteSwiftSettings,
@@ -262,6 +262,10 @@ let exported: [(target: Target, suite: Suite?)] = [
         ["Encoding", "CasePathsCore", "Subprocess"]
     ),
 
+    // --- [TEST_SUPPORT]
+
+    (library("Fixtures", "tests/support/swift/Fixtures", []), nil),
+
     // --- [TEXT]
 
     (library("Search", "libs/swift/text/Search", ["Encoding", "Algorithms", "CasePaths", "HeapModule"]), []),
@@ -303,6 +307,8 @@ let plugins: [Target] = [
     .plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/graphics/MetalShaderPlugin")
 ]
 
+let testSupport = library("TestSupport", "tests/support/swift/TestSupport", ["Fixtures", "ImagingLayout", "Algorithms", "Files", "MemberwiseInit"], swift: suiteSwiftSettings)
+
 let internalTargets: [Target] = [
 
     // --- [BUILD_TOOLS]
@@ -328,11 +334,12 @@ let internalTargets: [Target] = [
 
     // --- [TEST_SUPPORT]
 
-    library("TestSupport", "tests/support/swift/TestSupport", ["ImagingLayout", "Algorithms", "Files"], swift: suiteSwiftSettings)
+    testSupport
 ]
 
 let package = Package(
     name: "Rasm", defaultLocalization: "en", platforms: [.macOS(.v27)],
     products: (exported.map(\.target) + layouts).map { .library(name: $0.name, targets: [$0.name]) } + plugins.map { .plugin(name: $0.name, targets: [$0.name]) },
     dependencies: catalog.map(\.dependency),
-    targets: exported.map(\.target) + layouts + plugins + internalTargets + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] }, cLanguageStandard: .c2x)
+    targets: exported.map(\.target) + layouts + plugins + internalTargets + suites(of: testSupport, at: "tests/support/swift/TestSupportTests", Suite([], metal: []))
+        + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] }, cLanguageStandard: .c2x)

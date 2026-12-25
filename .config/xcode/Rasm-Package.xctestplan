@@ -19,6 +19,13 @@
   },
   "testTargets": [
     {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "TestSupportTests",
+        "name": "TestSupportTests"
+      }
+    },
+    {
       "parallelizable": true,
       "target": {
         "containerPath": "container:../..",

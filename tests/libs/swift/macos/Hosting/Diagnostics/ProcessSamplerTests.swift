@@ -1,4 +1,5 @@
 internal import CustomDump
+internal import Fixtures
 internal import Foundation
 internal import Processes
 internal import TestSupport

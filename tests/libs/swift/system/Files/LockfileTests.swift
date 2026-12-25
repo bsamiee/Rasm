@@ -3,6 +3,7 @@ import CustomDump
 import Dispatch
 import Encoding
 import Files
+import Fixtures
 import Foundation
 import System
 import TestSupport

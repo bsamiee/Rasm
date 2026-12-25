@@ -1,6 +1,7 @@
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CustomDump
+internal import Fixtures
 internal import Foundation
 internal import Hosting
 internal import Processes

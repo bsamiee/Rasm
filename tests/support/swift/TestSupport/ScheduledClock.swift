@@ -1,11 +1,4 @@
-package import Foundation
 internal import Synchronization
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-extension Date { package static let testEpoch = Date(timeIntervalSince1970: 1_735_689_600) }
-
-extension Locale { package static let testPOSIX = Locale(identifier: "en_US_POSIX") }
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

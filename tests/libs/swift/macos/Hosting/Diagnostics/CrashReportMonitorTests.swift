@@ -1,6 +1,7 @@
 internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
+internal import Fixtures
 internal import Foundation
 internal import TestSupport
 internal import Testing

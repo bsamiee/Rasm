@@ -3,6 +3,7 @@ internal import AsyncAlgorithms
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
+internal import Fixtures
 internal import Foundation
 internal import Synchronization
 internal import System

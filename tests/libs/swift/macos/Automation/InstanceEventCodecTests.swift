@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
+internal import Fixtures
 internal import Foundation
 internal import Processes
 internal import Subprocess

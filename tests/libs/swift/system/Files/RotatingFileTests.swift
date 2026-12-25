@@ -1,5 +1,6 @@
 import CustomDump
 import Files
+import Fixtures
 import Foundation
 import TestSupport
 import Testing

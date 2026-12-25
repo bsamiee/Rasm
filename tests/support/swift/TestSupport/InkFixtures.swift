@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Fixtures
 internal import Foundation
 package import PencilKit
 

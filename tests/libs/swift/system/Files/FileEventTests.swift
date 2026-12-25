@@ -1,5 +1,6 @@
 import CoreServices.FSEvents
 import CustomDump
+import Fixtures
 import Foundation
 import System
 import TestSupport
