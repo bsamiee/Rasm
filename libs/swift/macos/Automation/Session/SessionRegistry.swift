@@ -10,6 +10,7 @@ public import Encoding
 internal import Files
 internal import Foundation
 internal import Hosting
+internal import IdentifiedCollections
 internal import Logging
 internal import OrderedCollections
 internal import Privacy
@@ -414,7 +415,7 @@ public actor SessionRegistry {
 
     private func openApplication(_ identifier: String) async throws(AutomationError) -> RunningApplication {
         let installation =
-            switch try AutomationError.catching { try Installation(bundleIdentifier: identifier) } {
+            switch try AutomationError.catching({ try Installation(bundleIdentifier: identifier) }) {
             case let installed?: installed
             case nil: throw .absent
             }

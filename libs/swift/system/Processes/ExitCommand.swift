@@ -11,7 +11,7 @@ public struct ExitCommand: ~Copyable, Sendable {
     public init(_ executable: FilePath, arguments: [String] = []) throws(Errno) {
         var ends: [2 of CInt] = [-1, -1]
         var span = ends.mutableSpan
-        try checkPOSIX(unsafe span.withUnsafeMutableBufferPointer { ends in unsafe pipe(ends.baseAddress) == 0 ? 0 : errno })
+        try checkPOSIX(span.withUnsafeMutableBufferPointer { ends in unsafe pipe(ends.baseAddress) == 0 ? 0 : errno })
         let reading = OwnedFileDescriptor(FileDescriptor(rawValue: ends[0]))
         let writing = OwnedFileDescriptor(FileDescriptor(rawValue: ends[1]))
         try reading.descriptor.preventInheritance()

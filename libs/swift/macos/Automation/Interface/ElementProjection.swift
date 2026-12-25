@@ -4,7 +4,7 @@ internal import Applications
 internal import CasePathsCore
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
-public import CoreGraphics
+internal import CoreGraphics
 internal import Encoding
 internal import Foundation
 internal import Processes

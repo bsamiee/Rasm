@@ -7,6 +7,7 @@ internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
+internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
 internal import Tagged
@@ -44,9 +45,7 @@ extension ApplicationSession {
 
     private func menu(of element: AXUIElement) async throws(AutomationError) -> AXUIElement? {
         let worker = try worker(for: element)
-        let read = try await AutomationError.catching {
-            try await worker.access(element) { target throws(WindowServerError) in try target.attributes([.role, .children]).answered() }
-        }
+        let read = try await AutomationError.catching { try await worker.access(element) { target throws(WindowServerError) in try target.attributes([.role, .children]).answered() } }
         let children = read.values.role == .menu ? [] : read.elements(.children)
         let roles = await accessibility.attributes([.role], of: children)
         let menus = try zip(children, roles).map { child, outcome throws(AutomationError) -> AXUIElement? in try outcome.available(as: AutomationError.init)?.values.role == .menu ? child : nil }

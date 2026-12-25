@@ -314,16 +314,16 @@ extension InterfaceQuery {
         let tested = tests.flatMap(\.attributes)
         let read = { (names: [NSAccessibility.Attribute]) in
             let read = element.attributes([.subrole] + names)
-            let observed = read.observations.mapValues(Results.Observation.init)
-            return (answer: read.answer, observed: observed.mapKeyedValues { name, observation in observation.guarded(name, by: observed[.subrole] ?? .malformed) })
+            let subrole = read.observations[.subrole].map(Results.Observation.init) ?? .malformed
+            let guarded = read.observations.map { name, observation in (name, Results.Observation(observation).guarded(name, by: subrole)) }
+            return (answer: read.answer, observed: Dictionary(uniqueKeysWithValues: guarded))
         }
         let first = read(tests.isEmpty ? attributes : tested)
         let isMatch = tests.allSatisfy { test in test.attributes.compactMap { name in first.observed[name]?.value }.contains(where: test.accepts) }
         let shown = isMatch && !tests.isEmpty ? read(attributes) : first
-        return (
-            isMatch ? attributes.map { name in Results.Attribute(name: name.rawValue, observation: shown.observed[name] ?? .malformed) } : nil,
-            first.answer == .success && shown.answer == .success && tested.allSatisfy { name in first.observed[name]?.isAnswered == true }
-        )
+        let projected: [Results.Attribute] = isMatch ? attributes.map { name in Results.Attribute(name: name.rawValue, observation: shown.observed[name] ?? .malformed) } : []
+        let isAnswered: Bool = tested.allSatisfy { name in first.observed[name]?.isAnswered == true }
+        return (isMatch ? projected : nil, first.answer == .success && shown.answer == .success && isAnswered)
     }
 }
 

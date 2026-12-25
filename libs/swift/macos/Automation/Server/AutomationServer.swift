@@ -6,6 +6,7 @@ internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import Host
 internal import Hosting
