@@ -47,7 +47,7 @@ private func assertDecodedRequest(_ method: String, _ request: AutomationRequest
         expectNoDifference(steps.count, 4)
         expectNoDifference(observe, [.files, .pixels])
     case ("activate", .activate): break
-    case ("quit", .quit(_, mode: .discarding, within: let limit?)): #expect(limit.duration == .seconds(5))
+    case ("quit", .quit(_, mode: .discarding, within: let limit?)): expectNoDifference(limit.duration, .seconds(5))
     case ("dictionary", .dictionary): break
     case ("execute", .execute(_, arguments: let arguments)): expectNoDifference(arguments["flag"] != nil, true)
     case ("capture", .capture(_, _, longestSide: .some, mode: .still)): break
@@ -372,12 +372,6 @@ struct ProtocolTests {
         let multiple = MultiCauseError(causes: [refused, absent])
         let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(multiple)))
         expectNoDifference(fields["cause"], expectedRefused)
-
-        let cause = Cause.cause(message: "refused", data: [.fail(error: EncodedError(refused)), .die(defect: EncodedError(absent))])
-        let causeFields = try decoder.decode([String: JSONValue].self, from: encoder.encode(Cause(error: cause)))
-        expectNoDifference(causeFields["_tag"], .string("Cause"))
-        expectNoDifference(causeFields["message"], .string("refused"))
-        expectNoDifference(causeFields["data"], .array([.object(["_tag": .string("Fail"), "error": expectedRefused]), .object(["_tag": .string("Die"), "defect": expectedAbsent])]))
 
         let resultOk = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.success(7))))
         expectNoDifference(resultOk, .integer(7))

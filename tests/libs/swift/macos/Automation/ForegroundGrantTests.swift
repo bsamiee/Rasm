@@ -75,7 +75,7 @@ private final class HeldList: Sendable {
         let grant = ForegroundGrant(lockedAt: path, limit: .seconds(30), list: held.list)
         let hold = try await grant.holding(excluding: { _ in false }, { held.isEmpty })
         expectNoDifference(hold.value.get(), false)
-        #expect(hold.released == nil)
+        expectNoDifference(hold.released, nil)
         #expect(held.isEmpty)
     }
 
@@ -98,6 +98,6 @@ private final class HeldList: Sendable {
         let seen = hold.value.get()
         expectNoDifference(seen.wasEmpty, false)
         expectNoDifference(seen.isEmpty, true)
-        #expect(hold.released == nil)
+        expectNoDifference(hold.released, nil)
     }
 }

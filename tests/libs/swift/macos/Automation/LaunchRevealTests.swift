@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Testing
 
 @testable internal import Automation
@@ -14,9 +15,11 @@ struct LaunchRevealTests {
         }.unhides
     }
 
-    @Test func undoesOneHideOfAnApplicationThatReadShownAfterItsLaunch() { #expect(unhides([(1, false, false), (5, true, false), (6, false, false), (7, true, false)]) == [false, true, false, false]) }
+    @Test func undoesOneHideOfAnApplicationThatReadShownAfterItsLaunch() {
+        expectNoDifference(unhides([(1, false, false), (5, true, false), (6, false, false), (7, true, false)]), [false, true, false, false])
+    }
 
-    @Test func leavesAnApplicationHiddenOnceItWasInFront() { #expect(unhides([(1, false, true), (2, true, false)]) == [false, false]) }
+    @Test func leavesAnApplicationHiddenOnceItWasInFront() { expectNoDifference(unhides([(1, false, true), (2, true, false)]), [false, false]) }
 
-    @Test(arguments: [(59, true), (60, false)]) func leavesAnApplicationHiddenPastTheLimit(second: Int, unhidden: Bool) { #expect(unhides([(second, true, false)]) == [unhidden]) }
+    @Test(arguments: [(59, true), (60, false)]) func leavesAnApplicationHiddenPastTheLimit(second: Int, unhidden: Bool) { expectNoDifference(unhides([(second, true, false)]), [unhidden]) }
 }

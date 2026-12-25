@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import System
 internal import Testing
 
@@ -33,13 +34,13 @@ struct AccessibilitySwitchTests {
                 return held.isSettled
             }
         }
-        #expect(settled == [[true, false, false, false], [true, true, true, false]])
+        expectNoDifference(settled, [[true, false, false, false], [true, true, true, false]])
     }
 
     @Test func reportsEachChangeOfServiceOnce() {
         var held = AccessibilitySwitch()
         held.wrote(true, acknowledged: .success(true), launched: true)
         let changes = [true, false, false, true, true].map { served in held.read(served: served) }
-        #expect(changes == [false, true, false, true, false])
+        expectNoDifference(changes, [false, true, false, true, false])
     }
 }

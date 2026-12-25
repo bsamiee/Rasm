@@ -15,11 +15,13 @@ private struct Outline: Sendable {
     func walked(
         _ traversal: InterfaceQuery.Traversal<Int, Int>, matching isMatch: @escaping (Int) -> Bool = { _ in true }
     ) -> (traversal: InterfaceQuery.Traversal<Int, Int>, visits: [Int], waves: Int) {
-        sequence(state: traversal) { traversal in
-            let wave = traversal.next()
-            traversal.record(wave.map { visit in (visit, reading(visit, matching: isMatch)) })
-            return wave.isEmpty ? nil : (traversal, wave.map(\.node))
-        }.reduce((traversal, [], 0)) { walked, wave in (wave.0, walked.visits + wave.1, walked.waves + 1) }
+        let waves: [(traversal: InterfaceQuery.Traversal<Int, Int>, visits: [Int])] = Array(
+            sequence(state: traversal) { (traversal: inout InterfaceQuery.Traversal<Int, Int>) -> (traversal: InterfaceQuery.Traversal<Int, Int>, visits: [Int])? in
+                let wave = traversal.next()
+                traversal.record(wave.map { visit in (visit, reading(visit, matching: isMatch)) })
+                return wave.isEmpty ? nil : (traversal, wave.map(\.node))
+            })
+        return (waves.last?.traversal ?? traversal, waves.flatMap(\.visits), waves.count)
     }
 
     private func reading(_ visit: InterfaceQuery.Traversal<Int, Int>.Visit, matching isMatch: (Int) -> Bool) -> InterfaceQuery.Traversal<Int, Int>.Reading? {
@@ -123,7 +125,7 @@ struct QueryTraversalTests {
 
     @Test func readsNothingInACancelledTask() async {
         let ended = await Task {
-            withUnsafeCurrentTask { task in task?.cancel() }
+            unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
             return await traversal().completed { visits in visits.map { visit in .init(children: [visit.node + 1], match: visit.node) } }
         }.value
         expectNoDifference(ended.visited, 0)

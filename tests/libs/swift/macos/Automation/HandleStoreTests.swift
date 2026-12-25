@@ -29,8 +29,8 @@ internal import Testing
         _ = table.intern(locators[1])
         try table.save()
         try table.save()
-        #expect(refs() == [2, 1, 0])
-        #expect(try Data(contentsOf: url).count { byte in byte == UInt8(ascii: "\n") } == 2)
+        expectNoDifference(refs(), [2, 1, 0])
+        expectNoDifference(try Data(contentsOf: url).count { byte in byte == UInt8(ascii: "\n") }, 2)
     }
 
     @Test(arguments: ["[{\"key\":", "[{\"key\":\n[]\n"]) func readsTheLinesBeforeADamagedOneAndWritesOnFromThere(damage: String) throws {
@@ -39,17 +39,17 @@ internal import Testing
         try table.save()
         try (Data(contentsOf: url) + Data(damage.utf8)).write(to: url)
         var repaired = LocatorTable(at: url)
-        #expect(repaired.intern(locators[1]) == 1)
+        expectNoDifference(repaired.intern(locators[1]), 1)
         try repaired.save()
-        #expect(refs() == [2, 1, 0])
+        expectNoDifference(refs(), [2, 1, 0])
     }
 
     @Test func refusesToSaveWhereNoFileCanStandAndKeepsItsReferences() throws {
         try Data().write(to: url.deletingLastPathComponent())
         var table = LocatorTable(at: url)
-        #expect(table.intern(locators[0]) == 0)
+        expectNoDifference(table.intern(locators[0]), 0)
         #expect(throws: AutomationError.self) { try table.save() }
-        #expect(table.intern(locators[0]) == 0)
+        expectNoDifference(table.intern(locators[0]), 0)
     }
 }
 
@@ -57,15 +57,15 @@ struct ReferenceSlotsTests {
     @Test func givesAHandleOneSlotUntilAnotherProcessAnswersForIt() {
         var slots = ReferenceSlots<String, Int>(limit: 8)
         let bound = [("a", 1), ("b", 1), ("a", 1), ("a", 2), ("a", 2)].map { handle, receiver in slots.bind(handle, owner: 1, receiver: receiver) }
-        #expect(bound == [0, 1, 0, 2, 2])
-        #expect((0...3).map { slot in slots.reference(in: slot)?.handle } == [nil, "b", "a", nil])
+        expectNoDifference(bound, [0, 1, 0, 2, 2])
+        expectNoDifference((0...3).map { slot in slots.reference(in: slot)?.handle }, [nil, "b", "a", nil])
     }
 
     @Test func retiresTheHandleBoundLongestAgoPastItsLimit() {
         var slots = ReferenceSlots<String, Int>(limit: 2)
         ["a", "b", "a", "c"].forEach { handle in _ = slots.bind(handle, owner: 1, receiver: 1) }
-        #expect((0...2).map { slot in slots.reference(in: slot)?.handle } == ["a", nil, "c"])
+        expectNoDifference((0...2).map { slot in slots.reference(in: slot)?.handle }, ["a", nil, "c"])
         slots.remove("a")
-        #expect(Array(slots.live) == ["c"])
+        expectNoDifference(Array(slots.live), ["c"])
     }
 }
