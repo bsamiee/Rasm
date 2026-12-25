@@ -2,6 +2,7 @@ internal import AppKit
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
+internal import Encoding
 internal import Foundation
 internal import Host
 internal import Hosting
@@ -11,12 +12,13 @@ internal import Network
 internal import Observation
 internal import Processes
 internal import ServiceLifecycle
+internal import ServiceManagement
 internal import Subprocess
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@Observable final class MenuBar: Service {
+@MainActor @Observable final class MenuBar: Service {
     static let defaultsKeys = (opensAtLogin: "login.open", limitAlert: "usage.alert")
 
     let store: AccountStore
