@@ -219,7 +219,8 @@ public enum ImageSource: Hashable, Sendable {
         let shown = region.map(bounds.intersection) ?? bounds
         let gainMaps: Set<AuxiliaryImageKind> = [.hdrGainMap, .isoGainMap]
         let combinesGainMap = range != .sdr && !auxiliaryKinds(listedIn: contents(of: source, at: index)).isDisjoint(with: gainMaps)
-        let factor = longestSide.flatMap { side in combinesGainMap ? nil : [8, 4, 2].first { factor in CGFloat(side) * CGFloat(factor) <= max(shown.width, shown.height) } }
+        let (longer, shorter) = (max(shown.width, shown.height), min(shown.width, shown.height))
+        let factor = combinesGainMap ? nil : longestSide.flatMap { side in [8, 4, 2].first { factor in CGFloat(side * factor) <= longer && CGFloat(2 * factor) < shorter } }
         var options = decodeOptions(range ?? .edr(headroom: 1))
         options[kCGImageSourceSubsampleFactor] = factor
         let pixels = try read(CGImageSourceCreateImageAtIndex(source, index, options as CFDictionary))
@@ -228,8 +229,11 @@ public enum ImageSource: Hashable, Sendable {
         let decoded = CIImage(cgImage: pixels)
         let image = decoded.oriented(orientation)
         let scale = CGAffineTransform(scaleX: bounds.width / image.extent.width, y: bounds.height / image.extent.height)
-        let stated =
-            pixels.width < width ? image.cropped(to: shown.applying(scale.inverted()).integral).clampedToExtent().transformed(by: scale).cropped(to: bounds) : image
+        let reduced = shown.applying(scale.inverted()).integral
+        let (left, bottom): (CGFloat, CGFloat) = (shown.minX > bounds.minX ? 1 : 0, shown.minY > bounds.minY ? 1 : 0)
+        let (right, top): (CGFloat, CGFloat) = (shown.maxX < bounds.maxX ? 1 : 0, shown.maxY < bounds.maxY ? 1 : 0)
+        let unmixed = CGRect(x: reduced.minX + left, y: reduced.minY + bottom, width: reduced.width - left - right, height: reduced.height - bottom - top)
+        let stated = pixels.width < width ? image.cropped(to: unmixed).clampedToExtent().transformed(by: scale).cropped(to: bounds) : image
         let layout: StreamingPixelLayout = decoded.contentHeadroom > 1 || pixels.bitsPerComponent > 8 ? .rgba16Float : .rgba8
         return try RasterRevision(stated, metadata: metadata, layout: layout, colorSpace: pixels.colorSpace)
     }

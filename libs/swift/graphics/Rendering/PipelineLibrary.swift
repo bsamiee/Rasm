@@ -183,8 +183,7 @@ public actor PipelineLibrary {
     nonisolated var hasPipelines: Bool { computeCache.keys.contains { $0.function != TimestampPrimer.functionName } || !renderCache.keys.isEmpty }
 
     public func loadArchive(at url: URL) throws(RenderingError) {
-        let mapError: (NSError) -> RenderingError = { error in .archiveSerializationFailed(url, error) }
-        let archive = try RenderingError.bridging(as: mapError) { try device.makeArchive(url: url) }
+        let archive = try device.pipelineArchive(at: url)
         lookupArchives.withLock { $0.append(archive) }
     }
 
