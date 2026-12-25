@@ -114,9 +114,10 @@ extension ActionStep.PressSurface {
 
 extension ActionStep {
     func pointing(
-        _ contact: Input.Contact, along path: [PointerTarget], hold: Duration, modifiers: Set<Modifier>, schedule: Input.Schedule, edges: Set<ActionStep.Edge>, windows: [CGWindowID],
-        after scrolled: (window: CGWindowID?, position: [Double]), on session: ApplicationSession, windowRecords: IdentifiedArrayOf<WindowRecord>, environment: InputEnvironment<some Clock<Duration>>
+        _ input: Input<PointerTarget>, in windows: [CGWindowID], after scrolled: (window: CGWindowID?, position: [Double]), on session: ApplicationSession,
+        windowRecords: IdentifiedArrayOf<WindowRecord>, environment: InputEnvironment<some Clock<Duration>>
     ) async throws(AutomationError) -> ReadyStep {
+        let (contact, path, modifiers) = (input.contact, input.path, input.modifiers)
         let policy = environment.policy
         let process = session.instance.process.pid
         let rows = InstanceState.Window.listed(in: session.connection, reading: [], where: \.onScreen)
@@ -178,15 +179,13 @@ extension ActionStep {
                 }
             }
         let menuShortcut = focus == nil || !InputRoute.Kind.allowed(from: from, through: policy.through).contains(.focused)
-        switch (
-            contact, (from ?? .accessibility) == .accessibility, modifiers.contains(.command),
-            path.isEmpty && edges == Self.everyEdge && schedule.count == 1 && hold == .zero && front != process && menuShortcut && windows.isEmpty
-        ) {
+        switch (contact, (from ?? .accessibility) == .accessibility, modifiers.contains(.command), path.isEmpty && input.pacing.isSinglePress && front != process && menuShortcut && windows.isEmpty) {
         case (.key(let key), true, true, true):
             let prompted = await session.hasPromptingContainer
             switch prompted ? nil : try await session.menuItem(matching: KeyChord(key, modifiers)) {
             case let menuRef?:
-                var ready = try await ActionStep(action: .press(ref: menuRef, action: .press), from: from).targeting(menuRef, on: session, environment: environment)
+                let item = ElementReference.control(menuRef)
+                var ready = try await ActionStep(.press(.press), on: item, from: from).targeting(item, on: session, environment: environment)
                 ready.planned.window = requested.first ?? ready.planned.window ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
                 return ready
             case nil: ()
@@ -198,11 +197,7 @@ extension ActionStep {
         try await path.async.forEach { target async throws(AutomationError) in
             switch target {
             case .point(let sample): reached.append((sample, nil, [], nil))
-            case .element, .scoped:
-                switch target.binding {
-                case let ref?: reached.append(try await session.perform(on: ref) { element throws(AutomationError) in try Self.reach(element, by: contact, revealing: revealing) })
-                case nil: throw .absent
-                }
+            case .element(let reference): reached.append(try await session.perform(on: reference) { element throws(AutomationError) in try Self.reach(element, by: contact, revealing: revealing) })
             }
         }
         let samples = reached.map(\.sample)
@@ -216,29 +211,29 @@ extension ActionStep {
         case (.some, nil): throw .outsideWindow
         case (_, .some), (nil, nil): ()
         }
-        let pointedRef: Int? = samples.count == 1 ? path.first?.binding : nil
-        let aimed: Int? =
-            switch action.ref ?? pointedRef {
-            case let ref?: ref
+        let pointed: ElementReference? = samples.count == 1 ? path.first?.element : nil
+        let aimed: ElementReference? =
+            switch self.aimed {
+            case let reference?: reference
             case nil:
                 try await landing?.element?.parentChain.async.map { link in
                     await Result { () async throws(AutomationError) in try await session.reference(of: link.mapError(AutomationError.init).get()) }
-                }.first { found in found != .success(nil) }?.get()
+                }.first { found in found != .success(nil) }?.get().map(ElementReference.control)
             }
         let window = focus?.window ?? scrolled.window ?? landing?.number ?? numbers.first
         let route = (focus?.drawing ?? window).map(InputRoute.window(number:))
         switch contact {
-        case .button, .wheel: try await session.requireReachable(control: aimed, window: window, point: path.first?[case: \.point].map { sample in CGPoint(x: sample.at.x, y: sample.at.y) })
+        case .button, .wheel: try await session.requireReachable(control: aimed, window: window, point: path.first?.point.map { sample in CGPoint(x: sample.at.x, y: sample.at.y) })
         case .hover, .key, .text, .modifiers: ()
         }
         let hosted = landing.map { landing in landing.owner != process && front != process } == true
         let semantic =
-            (pointedRef != nil || hosted) && InputRoute.Kind.allowed(from: from, through: policy.through).contains(.accessibility) && contact == .button(.left) && samples.count == 1
-            && samples.first?.pressure == nil && samples.first?.tilt == nil && edges == Self.everyEdge && schedule.count == 1 && modifiers.isEmpty && hold == .zero
+            (pointed != nil || hosted) && InputRoute.Kind.allowed(from: from, through: policy.through).contains(.accessibility) && contact == .button(.left) && samples.count == 1
+            && samples.first?.pressure == nil && samples.first?.tilt == nil && input.pacing.isSinglePress && modifiers.isEmpty
         let startElement: AXUIElement? =
-            switch (semantic, landing?.element, pointedRef) {
+            switch (semantic, landing?.element, pointed) {
             case (true, let hit?, _): hit
-            case (true, nil, let ref?): await Result { () async throws(AutomationError) in try await session.resolve(ref, opening: false) }[case: \.success]
+            case (true, nil, let reference?): await Result { () async throws(AutomationError) in try await session.resolve(reference, opening: false) }[case: \.success]
             case (false, _, _), (true, nil, nil): nil
             }
         let meant = try startElement.flatMap { start throws(AutomationError) in
@@ -258,7 +253,7 @@ extension ActionStep {
             }
         let pressed: Planned? =
             switch named {
-            case let named?: try await ActionStep(action: .press(ref: named.resolution.ref, action: .press), from: from).plan(on: named.element, in: session, presented: false, policy: policy)
+            case let named?: try await ActionStep(.press(.press), on: .control(named.resolution.ref), from: from).plan(on: named.element, in: session, presented: false, policy: policy)
             case nil: nil
             }
         let resolution: StepOutcome.Resolved? =
@@ -269,7 +264,7 @@ extension ActionStep {
         let tried = reached.flatMap(\.tried)
         let planned: Planned =
             switch (pressed, route) {
-            case (let pressed?, _) where !pressed.plan.is(\.opening):
+            case (let pressed?, _) where pressed.plan.opening == nil:
                 pressed.with { planned in
                     planned.window = pressed.window ?? window
                     planned.tried = tried + pressed.tried
@@ -280,8 +275,8 @@ extension ActionStep {
                 Planned(
                     window: window,
                     plan: .posting(
-                        route: route, inputs: [Input(contact: contact, path: samples, hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)],
-                        readBack: scrolled.position.isEmpty ? ReadBack(contact: contact, edges: edges, observing: policy.observations) : .position(before: scrolled.position)), tried: tried)
+                        route: route, inputs: [input.along(samples)], readBack: scrolled.position.isEmpty ? ReadBack(of: input, observing: policy.observations) : .position(before: scrolled.position)),
+                    tried: tried)
             case (_, nil): throw AutomationError.absent
             }
         return ReadyStep(planned: planned, landing: landing, resolution: resolution, revealed: reached.compactMap(\.scrolled).last, aimed: aimed)

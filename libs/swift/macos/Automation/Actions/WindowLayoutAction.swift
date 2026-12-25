@@ -64,11 +64,11 @@ extension ApplicationSession {
     }
 
     func applyArrangement(
-        _ request: WindowLayoutAction, at ref: Int, motion: ActionStep.WindowMotion, policy: ActionPolicy, clock: some Clock<Duration>
+        _ request: WindowLayoutAction, at target: ElementReference, motion: ActionStep.WindowMotion, policy: ActionPolicy, clock: some Clock<Duration>
     ) async throws(AutomationError) -> ActionStep.StepOutcome {
         let displays = await Display.screens()
-        let id = open[ref].flatMap { _ in handleStore.located[ref] }
-        let element = try window(ref, held: id)
+        let id = target.control.flatMap { ref in open[ref].flatMap { _ in handleStore.located[ref] } }
+        let element = try window(target, held: id)
         let worker = try worker(for: element)
         let read = await worker.attributes([.role, .enabled, .position, .size], of: [element])[0]
         let values: [NSAccessibility.Attribute: AttributeValue<AXElementHandle>] = read[case: \.success]?.values ?? [:]
@@ -86,7 +86,7 @@ extension ApplicationSession {
             }
         arrangement.adopt(element, at: number)
         let initial = arrangement.histories[number]?.appliedFrame ?? before
-        let (target, placement, _) = try arrangement.resolving(request, for: number, on: display, among: displays)
+        let (goal, placement, _) = try arrangement.resolving(request, for: number, on: display, among: displays)
         let animation: FrameMotion =
             switch motion {
             case .animated: await .system()
@@ -95,16 +95,16 @@ extension ApplicationSession {
         let restorations = Mutex<[AutomationError]>([])
         let written = await Result { () async throws(AutomationError) -> CGRect in
             try await applyFrame(
-                target, to: number, on: window(ref, held: id, as: element), through: worker, role: .window, displays: displays, policy: policy.frameWrite, accepting: placement, motion: animation,
+                goal, to: number, on: window(target, held: id, as: element), through: worker, role: .window, displays: displays, policy: policy.frameWrite, accepting: placement, motion: animation,
                 clock: clock
             ) { failure in restorations.withLock { held in held.append(failure) } }
         }
         let restored = AutomationError(restorations.withLock { held in held })
         let current = Result(catching: { () throws(AutomationError) -> AXUIElement in
-            let held = try window(ref, held: id, as: element, allowCancelled: true)
+            let held = try window(target, held: id, as: element, allowCancelled: true)
             return switch held.drawingWindow(using: connection.windows()) {
             case number: held
-            case _: throw stale(ref)
+            case _: throw stale(target.control)
             }
         })
         let reached: (frame: CGRect?, failure: AutomationError?, arrangement: ArrangementState?) =
@@ -115,7 +115,7 @@ extension ApplicationSession {
             case (.success(let settled), .failure(let failure)): (settled, failure, nil)
             case (.success(let settled), .success):
                 switch Result(catching: { () throws(AutomationError) in try arrangement.resolving(request, for: number, on: display, among: displays) }) {
-                case .success((let still, _, let next)) where still == target: (settled, nil, next)
+                case .success((let still, _, let next)) where still == goal: (settled, nil, next)
                 case .success: (settled, AutomationError.readBack(.rect(settled)), nil)
                 case .failure(let error): (settled, error, nil)
                 }
@@ -132,22 +132,18 @@ extension ApplicationSession {
             tried: reached.failure.map { failure in [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure)] } ?? [], restored: restored)
     }
 
-    private func window(_ ref: Int, held id: ElementID?, as expected: AXUIElement? = nil, allowCancelled: Bool = false) throws(AutomationError) -> AXUIElement {
+    private func window(_ target: ElementReference, held id: ElementID?, as expected: AXUIElement? = nil, allowCancelled: Bool = false) throws(AutomationError) -> AXUIElement {
         let halts: [(halted: Bool, reason: AutomationError)] = [(closed, .system(.noSuchProcess)), (!allowCancelled && Task.isCancelled, .cancelled)]
         let held: AXUIElement? =
-            switch ref {
-            case ..<0:
-                switch Result(catching: { () throws(AutomationError) in try scopedElement(ElementReference(session: referenceScope, slot: ~ref)).element }) {
-                case .success(let element): element
-                case .failure: nil
-                }
-            default: id.flatMap { id in handleStore.handles[id] }
+            switch target {
+            case .bound: try? element(target)
+            case .control: id.flatMap { id in handleStore.handles[id] }
             }
         return switch (halts.first(where: \.halted)?.reason, held, expected) {
         case (let reason?, _, _): throw reason
         case (nil, let element?, nil): element
         case (nil, let element?, let expected?) where element == expected: element
-        case (nil, .some, .some), (nil, nil, _): throw stale(ref)
+        case (nil, .some, .some), (nil, nil, _): throw stale(target.control)
         }
     }
 }

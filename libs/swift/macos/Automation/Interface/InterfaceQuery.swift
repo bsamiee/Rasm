@@ -2,7 +2,7 @@ internal import Algorithms
 public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Applications
-internal import CasePathsCore
+public import CasePaths
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
@@ -18,11 +18,30 @@ public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ElementReference: Codable, Hashable, Sendable {
-    let session: UUID
-    let slot: Int
+@CasePathable @dynamicMemberLookup public enum ElementReference: Codable, Hashable, Sendable {
+    public struct Slot: Codable, Hashable, Sendable {
+        let session: UUID
+        let slot: Int
+    }
 
-    var binding: Int { ~slot }
+    case control(Int)
+    case bound(Slot)
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let value = try decoder.singleValueContainer()
+        self =
+            switch try value.decodeIfMatching(Int.self) {
+            case let number?: .control(number)
+            case nil: .bound(try value.decode(Slot.self))
+            }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        switch self {
+        case .control(let number): try number.encode(to: encoder)
+        case .bound(let slot): try slot.encode(to: encoder)
+        }
+    }
 }
 
 public struct InterfaceAction: Encodable, Sendable {
@@ -431,7 +450,7 @@ extension ApplicationSession {
                     return (element.drawingWindowID ?? placed.elements(.window).first?.drawingWindowID, point)
                 }
             }
-            try requireReachable(control: reference.binding, window: location.window, point: location.point)
+            try requireReachable(control: reference, window: location.window, point: location.point)
         }
         let result = try await AutomationError.catching {
             try await target.read(in: instance.process, via: accessibility) { element -> (status: AXError, available: [String], disabled: Bool) in
@@ -590,16 +609,19 @@ extension ApplicationSession {
 
     func bind(_ element: AXUIElement) -> ElementReference? { (policy.handleLimit > 0 ? ScopedQueryElement(element, in: instance.process) : nil).map(bind) }
 
-    private func bind(_ target: ScopedQueryElement) -> ElementReference { ElementReference(session: referenceScope, slot: handleStore.bind(target)) }
+    private func bind(_ target: ScopedQueryElement) -> ElementReference { .bound(ElementReference.Slot(session: referenceScope, slot: handleStore.bind(target))) }
 
     func element(_ reference: ElementReference) throws(AutomationError) -> AXUIElement { try scopedElement(reference).element }
 
-    func validate(_ targets: [ElementReference]) throws(AutomationError) { _ = try targets.map { target throws(AutomationError) in try scopedElement(target) } }
-
     func scopedElement(_ reference: ElementReference) throws(AutomationError) -> ScopedQueryElement {
-        switch reference.session == referenceScope ? handleStore.target(in: reference.slot, ownedBy: instance.process) : nil {
+        let held: ScopedQueryElement? =
+            switch reference {
+            case .bound(let bound): bound.session == referenceScope ? handleStore.target(in: bound.slot, ownedBy: instance.process) : nil
+            case .control(let ref): handleStore.element(ref).flatMap { element in ScopedQueryElement(element, in: instance.process) }
+            }
+        return switch held {
         case let target?: target
-        case nil: throw stale(reference.binding)
+        case nil: throw stale(reference.control)
         }
     }
 }

@@ -97,12 +97,12 @@ extension ActionStep {
             }
         }
 
-        private func deliver(_ inputs: [Input], along entry: InputRoute, _ readBack: ReadBack, _ prepared: ReadyStep) async throws(AutomationError) -> StepOutcome {
+        private func deliver(_ inputs: [Input<Sample>], along entry: InputRoute, _ readBack: ReadBack, _ prepared: ReadyStep) async throws(AutomationError) -> StepOutcome {
             let lifted = try environment.held.withLock { contacts throws(AutomationError) -> HeldContact? in
-                let overlap = inputs.first { input in input.edges.contains(.down) && contacts[input.contact] != nil }
+                let overlap = inputs.first { input in input.pacing.edge != .up && contacts[input.contact] != nil }
                 return switch overlap {
                 case .some: throw .refused
-                case nil: inputs.count == 1 && inputs[0].edges == [.up] ? contacts[inputs[0].contact] : nil
+                case nil: inputs.count == 1 && inputs[0].pacing.edge == .up ? contacts[inputs[0].contact] : nil
                 }
             }
             let allowed = InputRoute.Kind.allowed(from: step.from, through: environment.policy.through)
@@ -115,7 +115,7 @@ extension ActionStep {
                 !unrelated && allowed.contains(.focused)
                 && (step.from == .focused
                     || (step.from ?? .accessibility) == .accessibility && front != process
-                        && inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) || input.contact.is(\.button) })
+                        && inputs.contains { input in input.contact.key != nil || input.contact.text != nil || input.contact.button != nil })
                 && ((windowRecords[id: entry.number] ?? session.connection.window(id: entry.number, reading: []))?.isTransientSurface != true)
                 && ((windowRecords[id: target] ?? session.connection.window(id: target, reading: []))?.isTransientSurface != true)
             let route: InputRoute =
@@ -132,9 +132,11 @@ extension ActionStep {
             }
         }
 
-        private func attempt(_ route: InputRoute, _ inputs: [Input], _ readBack: ReadBack, _ prepared: ReadyStep, lifted: HeldContact?, barred: Bool) async throws(AutomationError) -> StepOutcome {
+        private func attempt(
+            _ route: InputRoute, _ inputs: [Input<Sample>], _ readBack: ReadBack, _ prepared: ReadyStep, lifted: HeldContact?, barred: Bool
+        ) async throws(AutomationError) -> StepOutcome {
             let process = session.instance.process.pid
-            let pressing = inputs.contains { input in input.contact.is(\.button) }
+            let pressing = inputs.contains { input in input.contact.button != nil }
             let pointed = pressing ? inputs.first?.path.first : nil
             let under: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? =
                 switch pointed {
@@ -144,7 +146,7 @@ extension ActionStep {
                         holding: pointed, of: process, among: prepared.landing.map { landing in [landing.number] } ?? [], windowRecords: windowRecords, on: session, policy: environment.policy)
                 }
             let pressed: PressSurface? =
-                switch (inputs.contains(where: { input in input.contact.is(\.button) && input.edges.contains(.down) }) ? under : nil, pointed) {
+                switch (inputs.contains(where: { input in input.contact.button != nil && input.pacing.edge != .up }) ? under : nil, pointed) {
                 case (let under?, let pointed?):
                     try await PressSurface.inspect(windows: Set([under.number, under.host].compactMap(\.self)), under: under.element, at: CGPoint(x: pointed.at.x, y: pointed.at.y), in: session)
                 case (nil, _), (_, nil): nil
@@ -157,8 +159,8 @@ extension ActionStep {
             let resolved = inputs.map { input in
                 lifted.map { lifted in
                     Input(
-                        contact: input.contact.key.flatMap { _ in lifted.release.keyCode }.map { code in Input.Contact.key(.code(code)) } ?? input.contact, path: input.path, hold: input.hold,
-                        modifiers: lifted.release.modifiers, schedule: input.schedule, edges: input.edges)
+                        input.contact.key.flatMap { _ in lifted.release.keyCode }.map { code in InputContact.key(.code(code)) } ?? input.contact, along: input.path,
+                        modifiers: lifted.release.modifiers, pacing: input.pacing)
                 } ?? input
             }
             switch (pointed, prepared.landing, under) {
@@ -175,9 +177,9 @@ extension ActionStep {
             }
             let observing = environment.policy.observations
             let drawing: Capture.Source? =
-                (readBack.is(\.change) || readBack.is(\.pixels)) && !barred && observing.contains(.pixels)
+                (readBack.change != nil || readBack.pixels != nil) && !barred && observing.contains(.pixels)
                 ? pictured.map(Capture.Source.element(ref:)) ?? target.window.map { number in .windows(numbers: [number]) } : nil
-            let summoning = try readBack.is(\.change) && barred ? environment.policy.foreground.map { consent throws(AutomationError) in (listed: try hosted(), consent: consent) } : nil
+            let summoning = try readBack.change != nil && barred ? environment.policy.foreground.map { consent throws(AutomationError) in (listed: try hosted(), consent: consent) } : nil
             let posting = { () async throws(AutomationError) -> StepOutcome in
                 let delivery = try await environment.timeline(for: resolved, clickState: lifted?.clickState ?? 1, using: lifted?.release.stateID)
                 let partials = delivery.partials
@@ -190,8 +192,8 @@ extension ActionStep {
                         }
                     case nil: (nil, [])
                     }
-                let typing = inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) }
-                let readText: (@Sendable () async -> TextState?)? = readBack.is(\.change) && typing ? { @Sendable in await textState() } : nil
+                let typing = inputs.contains { input in input.contact.key != nil || input.contact.text != nil }
+                let readText: (@Sendable () async -> TextState?)? = readBack.change != nil && typing ? { @Sendable in await textState() } : nil
                 let beforeText: TextState? = await readText?()
                 let textCheck: (before: TextState, read: @Sendable () async -> TextState?)? = readText.flatMap { read in beforeText.map { before in (before, read) } }
                 let seen = await session.messages()
@@ -202,25 +204,25 @@ extension ActionStep {
                     case .position: session.notices(of: .valueChanged)
                     case .posting, .change, .pixels, .value: nil
                     }
-                let focusRef = lifted == nil ? prepared.planned.focusRef : nil
+                let focus = lifted == nil ? prepared.planned.focus : nil
                 let focusEvents: AsyncStream<ApplicationSession.Message>? =
-                    switch focusRef {
+                    switch focus {
                     case .some: await session.messages()
                     case nil: nil
                     }
-                let focusNotices = focusRef.map { _ in merge(session.notices(of: .focusedUIElementChanged), session.notices(of: .selectedTextChanged)) }
-                let focusWindowNotices = focusRef.map { _ in merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged)) }
+                let focusNotices = focus.map { _ in merge(session.notices(of: .focusedUIElementChanged), session.notices(of: .selectedTextChanged)) }
+                let focusWindowNotices = focus.map { _ in merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged)) }
                 let received = Atomic<Bool>(false)
                 let posted = try await route.post(
                     consume delivery, for: process, connection: session.connection, clock: environment.clock,
                     landing: prepared.landing.flatMap { $0.number == route.number ? ($0.owner, $0.frame, environment.policy.landingTolerance) : nil },
                     onActivated: { activation, opened async throws(AutomationError) in try await activateAndPromote(activation, opened: opened, seeing: windowChanged) },
                     beforeKeyboard: { () async throws(AutomationError) in
-                        switch (focusRef, focusEvents, focusNotices, focusWindowNotices) {
-                        case (let ref?, let events?, let focusNotices?, let windowNotices?):
+                        switch (focus, focusEvents, focusNotices, focusWindowNotices) {
+                        case (let focus?, let events?, let focusNotices?, let windowNotices?):
                             try await requireKeyboardFocus(
-                                ref, seeing: events, focusNotices: focusNotices, windowNotices: windowNotices,
-                                retryFocus: route.kind == .focused && !inputs.contains { input in input.contact.is(\.button) })
+                                focus, seeing: events, focusNotices: focusNotices, windowNotices: windowNotices,
+                                retryFocus: route.kind == .focused && !inputs.contains { input in input.contact.button != nil })
                         default: ()
                         }
                     },

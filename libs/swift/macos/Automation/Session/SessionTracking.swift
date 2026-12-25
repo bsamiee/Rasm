@@ -93,8 +93,9 @@ extension ApplicationSession {
         }
         let inside = { (container: Int) -> Bool in self.enclosing(container).contains { ancestor in windowed(self.open[ancestor]?.window ?? target.placed[ancestor].flatMap(\.self)) } }
         let owned = { (control: Int) -> Bool in self.handleStore.controls[control].map { held in inside(held.container) } == true }
+        let expected: Int? = number(of: target.control)
         let aimed = { (control: Int) -> Bool in
-            target.control.map { expected in
+            expected.map { expected in
                 expected == control || self.handleStore.optionOwners[expected]?.control == control || self.handleStore.controls[expected]?.control.parent == control
                     || self.handleStore.located[expected].flatMap { id in self.handleStore.located[control] == id ? true : nil } == true
                     || (self.handleStore.controls[expected]?.control.kind.traits.valued != true && owned(control))
@@ -103,13 +104,13 @@ extension ApplicationSession {
         let placedWindows = Set(target.placed.values.compactMap(\.self))
         let surfaced = { (container: Int, kind: Container.Kind) -> Bool in
             switch (kind, target.control) {
-            case (.menu, let opener?): self.openedBy[container]?.control.ref == opener || !target.placed.keys.contains(container)
+            case (.menu, .some): self.openedBy[container].map { opener in opener.control.ref == expected } == true || !target.placed.keys.contains(container)
             case (_, _): !target.placed.keys.contains(container) || inside(container)
             }
         }
         let shown = { (container: Int, kind: Container.Kind) -> Bool in
             switch (kind, target.control) {
-            case (.menu, let opener?): self.openedBy[container]?.control.ref == opener
+            case (.menu, .some): self.openedBy[container].map { opener in opener.control.ref == expected } == true
             case (_, _): inside(container) || target.placed.keys.contains(container) || target.container == container
             }
         }
@@ -139,8 +140,8 @@ extension ApplicationSession {
 
     // --- [CONTAINERS]
 
-    func requireReachable(control: Int?, window: CGWindowID?, point: CGPoint? = nil) throws(AutomationError) {
-        let owner = container(of: control) ?? control.flatMap(holder)
+    func requireReachable(control: ElementReference?, window: CGWindowID?, point: CGPoint? = nil) throws(AutomationError) {
+        let owner = owner(of: control)
         let container = owner.flatMap { ref in open[ref] }
         let lineage = Set(owner.map(enclosing) ?? [])
         let aimed = window ?? container?.window
@@ -156,17 +157,18 @@ extension ApplicationSession {
         }
     }
 
-    func isUnopenedMenuItem(_ ref: Int) -> Bool { handleStore.controls[ref].map { held in held.control.role == .menuItem && open[held.container]?.closed == true } == true }
+    func isUnopenedMenuItem(_ control: ElementReference) -> Bool {
+        number(of: control).flatMap { ref in handleStore.controls[ref] }.map { held in held.control.role == .menuItem && open[held.container]?.closed == true } == true
+    }
 
     var hasPromptingContainer: Bool { open.values.contains { container in container.prompting && !container.closed } }
 
-    func container(of control: Int?) -> Int? {
-        let live = control.flatMap { ref in ref < 0 ? handleStore.target(in: ~ref, ownedBy: instance.process).flatMap { reference(of: $0.element) } : ref }
-        return live.flatMap { ref in handleStore.controls[ref]?.container ?? handleStore.optionOwners[ref]?.container }
-    }
+    func container(of control: ElementReference?) -> Int? { number(of: control).flatMap { ref in handleStore.controls[ref]?.container ?? handleStore.optionOwners[ref]?.container } }
 
-    func modalWindow(for control: Int?) -> CGWindowID? {
-        (container(of: control) ?? control.flatMap(holder)).flatMap { ref in
+    private func owner(of control: ElementReference?) -> Int? { container(of: control) ?? number(of: control).flatMap(holder) }
+
+    func modalWindow(for control: ElementReference?) -> CGWindowID? {
+        owner(of: control).flatMap { ref in
             enclosing(ref).lazy.compactMap { ancestor in self.open[ancestor].flatMap { candidate in candidate.modal && !candidate.closed ? candidate.window : nil } }.first
         }
     }
@@ -210,8 +212,8 @@ extension ApplicationSession {
 
     func placements() -> OrderedDictionary<Int, CGWindowID?> { open.mapValues(\.window) }
 
-    func pictured(_ control: Int?, in window: CGWindowID?) -> Int? {
-        let held: (control: Control, container: Int)? = control.flatMap { ref in handleStore.controls[ref] }
+    func pictured(_ control: ElementReference?, in window: CGWindowID?) -> Int? {
+        let held: (control: Control, container: Int)? = number(of: control).flatMap { ref in handleStore.controls[ref] }
         let drawn: Int? = held.flatMap { held in (open[held.container] ?? open[held.control.ref]).flatMap { reached in reached.kind == .menu || reached.opaque ? held.container : nil } }
         return drawn ?? window.flatMap { window in open.values.first { container in container.opaque && container.window == window } }?.ref ?? held?.control.ref
     }
@@ -234,6 +236,14 @@ extension ApplicationSession {
     func saveLocators() { do throws(AutomationError) { try handleStore.save() } catch { send(.failure(error)) } }
 
     var pasteboardReference: Int? { handleStore.locators.firstIndex(of: Pasteboard.locator(of: .general).stored) }
+
+    func number(of reference: ElementReference?) -> Int? {
+        switch reference {
+        case .control(let ref): ref
+        case .bound(let slot): (try? element(.bound(slot))).flatMap { element in self.reference(of: element) }
+        case nil: nil
+        }
+    }
 
     func reference(of element: AXUIElement) -> Int? { handleStore.identities[element].flatMap { id in handleStore.owners[id] } }
 
@@ -581,14 +591,14 @@ extension ApplicationSession {
         return try result.get()
     }
 
-    func perform<Value: Sendable>(on ref: Int?, _ body: @escaping @Sendable (AXUIElement?) throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
+    func perform<Value: Sendable>(on control: ElementReference?, _ body: @escaping @Sendable (AXUIElement?) throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
         let element: AXUIElement? =
-            switch ref {
-            case let ref?: try await resolve(ref)
+            switch control {
+            case let control?: try await resolve(control)
             case nil: nil
             }
         let root = element ?? applicationElement
-        return try await accessibility.ask(root, onBehalfOf: root.process ?? instance.process.pid) { target throws(AutomationError) in try body(ref == nil ? nil : target) }
+        return try await accessibility.ask(root, onBehalfOf: root.process ?? instance.process.pid) { target throws(AutomationError) in try body(control == nil ? nil : target) }
     }
 
     @concurrent public nonisolated func scriptingDictionary() async throws(AutomationError) -> ScriptingDictionary {

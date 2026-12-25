@@ -65,11 +65,11 @@ extension ActionStep.Delivery {
     }
 
     func requireKeyboardFocus(
-        _ ref: Int, seeing events: AsyncStream<ApplicationSession.Message>, focusNotices: some AsyncSequence<Void, Never> & Sendable, windowNotices: some AsyncSequence<Void, Never> & Sendable,
-        retryFocus: Bool
+        _ target: ElementReference, seeing events: AsyncStream<ApplicationSession.Message>, focusNotices: some AsyncSequence<Void, Never> & Sendable,
+        windowNotices: some AsyncSequence<Void, Never> & Sendable, retryFocus: Bool
     ) async throws(AutomationError) {
         let focused = { @Sendable (writing: Bool) async throws(AutomationError) -> Bool in
-            try await session.perform(on: ref) { element throws(AutomationError) in
+            try await session.perform(on: target) { element throws(AutomationError) in
                 switch (writing, element) {
                 case (true, let element?): _ = element.writeAttribute(.focused, value: true as NSNumber)
                 case (false, _), (_, nil): ()

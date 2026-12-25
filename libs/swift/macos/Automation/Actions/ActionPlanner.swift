@@ -69,12 +69,12 @@ extension ActionStep {
                 }
             }
             return switch (revealed, try element.inputWindow(using: session.connection.windows(), fallback: located)) {
-            case (let sample?, let number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), at: [sample])], readBack: .change)
+            case (let sample?, let number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), along: [sample])], readBack: .change)
             case (nil, _), (.some, nil): throw .absent
             }
         }
 
-        func aim(_ typed: [Input], readBack: ReadBack, tried: [StepOutcome.Attempt] = []) throws(AutomationError) -> Planned {
+        func aim(_ typed: [Input<Sample>], readBack: ReadBack, tried: [StepOutcome.Attempt] = []) throws(AutomationError) -> Planned {
             let remote = element.isRemoteWebContent
             let selection = read.values[.selectedTextRange]?.range.flatMap { range in AXValue.encode(CFRange(location: range.location, length: range.length)) }
             let written: AXError? =
@@ -87,10 +87,10 @@ extension ActionStep {
                 case .source, .window, .focused: nil
                 }
             return switch written {
-            case .success: Planned(window: located, plan: .posting(route: try receiving, inputs: typed, readBack: readBack), tried: tried, focusRef: step.action.ref)
+            case .success: Planned(window: located, plan: .posting(route: try receiving, inputs: typed, readBack: readBack), tried: tried, focus: step.target)
             case .attributeUnsupported, .notImplemented, nil:
                 switch try click() {
-                case .posting(let route, let clicked, _): Planned(window: located, plan: .posting(route: route, inputs: clicked + typed, readBack: readBack), tried: tried, focusRef: step.action.ref)
+                case .posting(let route, let clicked, _): Planned(window: located, plan: .posting(route: route, inputs: clicked + typed, readBack: readBack), tried: tried, focus: step.target)
                 case .proven, .answered, .pressing, .opening: throw .refused
                 }
             case let refused?: throw .init(refused, process: element.process, call: .action)
@@ -215,7 +215,7 @@ extension ActionStep {
 
         // --- [ASSIGNMENT]
 
-        func assign(_ target: AttributeScalar, at ref: Int) async throws(AutomationError) -> Planned {
+        func assign(_ target: AttributeScalar) async throws(AutomationError) -> Planned {
             let allowed = read.values[.allowedValues]?.list?.compactMap(\.scalar) ?? []
             let value: AttributeScalar =
                 switch shown {
@@ -245,13 +245,13 @@ extension ActionStep {
                     switch (stepping, failure[case: \.readBack]) {
                     case (let goal?, _): try approach(goal)
                     case (nil, .some(let after)) where after != shown: throw failure
-                    case (nil, _): try await entered(value, as: target, at: ref, after: [.accessibility(failure)])
+                    case (nil, _): try await entered(value, as: target, after: [.accessibility(failure)])
                     }
                 case let failure?: throw failure
                 }
             case (_, _, let item?, _) where accessible && (!menus.isEmpty || opening != nil): try await choose(item, listing: menus, opening: opening)
             case (_, _, _, let goal?): try approach(goal)
-            case (_, _, _, nil): try await entered(value, as: target, at: ref, after: [])
+            case (_, _, _, nil): try await entered(value, as: target, after: [])
             }
         }
 
@@ -287,8 +287,8 @@ extension ActionStep {
             return (childReads + nestedReads).flatMap { read in labelling.compactMap { attribute in read.values[attribute]?.text } }
         }
 
-        func entered(_ value: AttributeScalar, as target: AttributeScalar, at ref: Int, after tried: [StepOutcome.Attempt]) async throws(AutomationError) -> Planned {
-            let commit: [Input] = read.role == .textArea || read.values[.chromeAXNodeId] != nil || read.values[.domIdentifier] != nil ? [] : [Input(.key(.special(.return)))]
+        func entered(_ value: AttributeScalar, as target: AttributeScalar, after tried: [StepOutcome.Attempt]) async throws(AutomationError) -> Planned {
+            let commit: [Input<Sample>] = read.role == .textArea || read.values[.chromeAXNodeId] != nil || read.values[.domIdentifier] != nil ? [] : [Input(.key(.special(.return)))]
             switch (target.text, value) {
             case (let text?, _):
                 let current: AttributeScalar? =
@@ -296,10 +296,11 @@ extension ActionStep {
                     case (true, nil), (true, .text("")): try element.textViaMarkers().map(AttributeScalar.text) ?? shown
                     default: shown
                     }
-                let clear: [Input] = current.map { current in current.states(.text(""), emptyAllowsNewline: emptyAllowsNewline) } == true ? [] : [Input(.key(.character("a")), modifiers: [.command])]
-                return try aim(clear + [Input(entering: text)] + commit, readBack: .value(attribute: attribute, before: current, after: target, masked: masked), tried: tried)
+                let clear: [Input<Sample>] =
+                    current.map { current in current.states(.text(""), emptyAllowsNewline: emptyAllowsNewline) } == true ? [] : [Input(.key(.character("a")), modifiers: [.command])]
+                return try aim(clear + [Input<Sample>(entering: text)] + commit, readBack: .value(attribute: attribute, before: current, after: target, masked: masked), tried: tried)
             case (nil, .bool):
-                switch try await ActionStep(action: .press(ref: ref, action: .press), from: step.from).plan(on: element, in: session, presented: presented, policy: policy).reading(
+                switch try await ActionStep(.press(.press), on: step.target, from: step.from).plan(on: element, in: session, presented: presented, policy: policy).reading(
                     .value(attribute: attribute, before: shown, after: value), after: tried)
                 {
                 case let planned?: return planned
@@ -378,7 +379,7 @@ extension ActionStep {
             return switch (current, targets.count == 1 ? targets.first : nil) {
             case (let start?, let goal?):
                 try aim(
-                    Array(repeating: Input(.key(.special(goal > start ? .down : .up))), count: abs(goal - start)) + [Input(.key(.special(.return)))],
+                    Array(repeating: Input<Sample>(.key(.special(goal > start ? .down : .up))), count: abs(goal - start)) + [Input<Sample>(.key(.special(.return)))],
                     readBack: .value(attribute: .value, before: value?.scalar, after: .text(item)))
             case (nil, _), (_, nil): throw unlisted(item, cancelling: menus, among: owned.compactMap(\.label))
             }
@@ -490,11 +491,11 @@ extension ActionStep {
 
         private func replaceSelected(_ inserted: String, readBack: ReadBack) throws(AutomationError) -> Planned {
             switch try element.settable(.selectedText) ? element.writeAttribute(.selectedText, value: inserted as CFString) : .attributeUnsupported {
-            case .success: planned(readBack.is(\.change) ? .proven(.accepted) : .answered(readBack))
+            case .success: planned(readBack.change != nil ? .proven(.accepted) : .answered(readBack))
             case let refused where refused == .attributeUnsupported || refused == .notImplemented:
                 Planned(
-                    window: located, plan: .posting(route: try receiving, inputs: [Input(entering: inserted)], readBack: readBack),
-                    tried: [.accessibility(AutomationError(refused, process: element.process, call: .action))], focusRef: step.action.ref)
+                    window: located, plan: .posting(route: try receiving, inputs: [Input<Sample>(entering: inserted)], readBack: readBack),
+                    tried: [.accessibility(AutomationError(refused, process: element.process, call: .action))], focus: step.target)
             case let refused: throw .init(refused, process: element.process, call: .action)
             }
         }
@@ -514,7 +515,7 @@ extension ActionStep {
         let planned = try await session.accessibility.ask(element) { element throws(AutomationError) in try element.element(requesting: Self.planRequest) }
         let (read, attributes) = (planned.element, planned.attributes)
         let window = attributes.elements(.window).first
-        let modal = await session.modalWindow(for: action.ref)
+        let modal = await session.modalWindow(for: target)
         let named = modal ?? read.window ?? element.drawingWindowID ?? window?.drawingWindowID
         let sample = Sample.aimed(within: read.frame, at: read.activation)
         let drawn: (number: CGWindowID, host: pid_t?)? =
@@ -532,12 +533,11 @@ extension ActionStep {
             (.select, _, let reason?), (.replace, _, let reason?):
             throw reason
         case (.arrange, _, _), (.copy, _, _): throw .refused
-        case (.press(_, let action), _, _): try await planner.press(action)
-        case (.set(let ref, let value), _, _): try await planner.assign(value, at: ref)
-        case (.select(_, let range), _, _): try planner.select(range, replacing: nil)
-        case (.replace(_, let range, let text), _, _): try planner.select(range, replacing: text)
-        case (.input(let contact, _, _, let hold, let modifiers, let schedule, let edges, _), _, _):
-            try planner.aim([Input(contact: contact, path: [], hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)], readBack: ReadBack(contact: contact, edges: edges))
+        case (.press(let action), _, _): try await planner.press(action)
+        case (.set(let value), _, _): try await planner.assign(value)
+        case (.select(let range), _, _): try planner.select(range, replacing: nil)
+        case (.replace(let range, let text), _, _): try planner.select(range, replacing: text)
+        case (.input(let input, _), _, _): try planner.aim([input.along([])], readBack: ReadBack(of: input))
         }
     }
 }
@@ -545,12 +545,12 @@ extension ActionStep {
 extension ApplicationSession {
     private static let placeRequest = AXUIElement.Request(attributes: [.role, .subrole, .enabled, .position, .size], details: [.settableValue, .window])
 
-    func plan(_ step: ActionStep, on ref: Int, presented: Bool, policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
-        let element = try await resolve(ref)
+    func plan(_ step: ActionStep, on target: ElementReference, presented: Bool, policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
+        let element = try await resolve(target)
         return switch step.action {
         case _ where closed: throw .system(.noSuchProcess)
-        case .set(_, .rect) where Task.isCancelled: throw .cancelled
-        case .set(_, .rect(let frame)): try await place(element, at: frame, within: Display.screens(), policy: policy)
+        case .set(.rect) where Task.isCancelled: throw .cancelled
+        case .set(.rect(let frame)): try await place(element, at: frame, within: Display.screens(), policy: policy)
         case .arrange, .press, .set, .copy, .select, .replace, .input: try await step.plan(on: element, in: self, presented: presented, policy: policy)
         }
     }
@@ -595,13 +595,7 @@ extension ApplicationSession {
 
 extension ActionStep.StepOutcome.Attempt { fileprivate static func accessibility(_ failure: AutomationError) -> Self { Self(route: .accessibility, failure: failure) } }
 
-extension Input {
-    fileprivate init(_ contact: Contact, at path: [ActionStep.Sample] = [], modifiers: Set<Modifier> = []) {
-        self.init(contact: contact, path: path, hold: .zero, modifiers: modifiers, schedule: ActionStep.once, edges: ActionStep.everyEdge)
-    }
-
-    fileprivate init(entering text: String) { self.init(text.isEmpty ? .key(.special(.delete)) : .text(text)) }
-}
+extension Input<ActionStep.Sample> { fileprivate init(entering text: String) { self.init(text.isEmpty ? .key(.special(.delete)) : .text(text)) } }
 
 extension AttributeScalar {
     func states(_ asked: Self, within step: Double? = nil, masked: Bool = false, emptyAllowsNewline: Bool = false) -> Bool {

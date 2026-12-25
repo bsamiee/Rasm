@@ -99,10 +99,10 @@ extension ActionStep.Delivery {
                 }
             return switch (found, textChanged, shot) {
             case (let evidence?, _, _): ActionStep.StepOutcome(proof: .change, evidence: evidence)
-            case (nil, true, _): ActionStep.StepOutcome(proof: .change, evidence: ActionStep.StepOutcome.Evidence(ref: target.control, change: .value))
+            case (nil, true, _): ActionStep.StepOutcome(proof: .change, evidence: ActionStep.StepOutcome.Evidence(ref: await session.number(of: target.control), change: .value))
             case (nil, false, let shot?):
                 switch await Result(catching: { () async throws(AutomationError) in
-                    try await AutomationError.catching { try await clock.sleep(for: readBack.is(\.pixels) ? environment.policy.inputTiming.settle : .zero) }
+                    try await AutomationError.catching { try await clock.sleep(for: readBack.pixels != nil ? environment.policy.inputTiming.settle : .zero) }
                     return try await drawn(shot)
                 }) {
                 case .success(let evidence?): ActionStep.StepOutcome(proof: .change, evidence: evidence)

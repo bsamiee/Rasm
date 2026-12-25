@@ -72,13 +72,13 @@ extension InputRoute {
         var start: Instant
         var sent = 0
         var led = false
-        var pending: OrderedDictionary<Input.Control, CGEvent> = [:]
+        var pending: OrderedDictionary<InputTimeline.Control, CGEvent> = [:]
         var stopped: AutomationError?
     }
 
     final class Release: Sendable {
         fileprivate struct Terminal: Sendable {
-            let control: Input.Control
+            let control: InputTimeline.Control
             let id: Int64
             let data: Data
         }
@@ -103,7 +103,7 @@ extension InputRoute {
             self.deliver = deliver
         }
 
-        func discard(_ control: Input.Control) { terminals.withLock { held in held.removeAll { terminal in terminal.control == control } } }
+        func discard(_ control: InputTimeline.Control) { terminals.withLock { held in held.removeAll { terminal in terminal.control == control } } }
 
         func post() -> (last: Int64?, errors: [AutomationError]) {
             let pending: [Terminal] = terminals.withLock { held in exchange(&held, with: []) }
@@ -219,13 +219,13 @@ extension InputRoute {
     // --- [DELIVERY]
 
     func post<Proof: Sendable>(
-        _ input: consuming sending Input.Timeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>, landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)? = nil,
+        _ input: consuming sending InputTimeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>, landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)? = nil,
         onActivated: (WindowActivation, Bool) async throws(AutomationError) -> AutomationError? = { _, _ in nil }, beforeKeyboard: () async throws(AutomationError) -> Void = {},
-        matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof, onReleased: (Input.Control) -> Void = { _ in },
+        matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof, onReleased: (InputTimeline.Control) -> Void = { _ in },
         onPosted: (Release?) -> Void = { _ in }
     ) async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, restored: AutomationError?) {
         let (source, timeline, dwell) = (input.source, input.events, input.dwellAfterLastEvent)
-        func conflict(_ transition: Input.Transition?) -> AutomationError? {
+        func conflict(_ transition: InputTimeline.Transition?) -> AutomationError? {
             switch transition {
             case .press(.button(let button, _)) where Self.buttons.contains(where: connection.holdsHardwareButton) || (!Self.buttons.contains(button) && connection.holdsHardwareButton(button)):
                 AutomationError.hardwareButtonHeld

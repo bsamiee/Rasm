@@ -14,14 +14,14 @@ extension ActionStep {
     final class InputEnvironment<Timing: Clock<Duration>>: Sendable {
         let policy: ActionPolicy
         let clock: Timing
-        let held = Mutex<OrderedDictionary<Input.Contact, HeldContact>>([:])
+        let held = Mutex<OrderedDictionary<InputContact, HeldContact>>([:])
 
         init(policy: ActionPolicy, clock: Timing) {
             self.policy = policy
             self.clock = clock
         }
 
-        func timeline(for inputs: [Input], clickState: Int64, using held: CGEventSourceStateID?) async throws(AutomationError) -> sending Input.Timeline {
+        func timeline(for inputs: [Input<Sample>], clickState: Int64, using held: CGEventSourceStateID?) async throws(AutomationError) -> sending InputTimeline {
             try await LoginSession.require()
             let source: CGEventSource =
                 switch CGEventSource(stateID: held ?? .privateState) {
@@ -49,7 +49,7 @@ extension ActionStep {
                     doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, among: host.displays) },
                     layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, using: &generator, source: source,
                     timing: policy.inputTiming)
-                let dwell = input.stationaryHover && (input.modifiers.isEmpty || !input.edges.contains(.up)) ? input.hold : .zero
+                let dwell = input.isStationaryHover && (input.modifiers.isEmpty || input.pacing.edge == .down) ? input.pacing.hold : .zero
                 return (input: input, events: events, dwell: dwell)
             }
             let shifts = chunks.reductions(Duration.zero) { shift, chunk in
@@ -63,12 +63,12 @@ extension ActionStep {
                     default: false
                     }
                 }
-                return (input.edges.count == 1 && !events.isEmpty ? input.edges.first : nil).map { edge in (index, edge, lastClick?.event.getIntegerValueField(.mouseEventClickState) ?? clickState) }
+                return (events.isEmpty ? nil : input.pacing.edge).map { edge in (index, edge, lastClick?.event.getIntegerValueField(.mouseEventClickState) ?? clickState) }
             }
             let events = zip(chunks, shifts).flatMap { chunk, shift in
-                chunk.events.map { sample in Input.TimedEvent(offset: shift + sample.offset, event: sample.event, transition: sample.transition) }
+                chunk.events.map { sample in InputTimeline.TimedEvent(offset: shift + sample.offset, event: sample.event, transition: sample.transition) }
             }
-            return Input.Timeline(source: source, events: events, partials: partials, dwellAfterLastEvent: chunks.last?.dwell ?? .zero)
+            return InputTimeline(source: source, events: events, partials: partials, dwellAfterLastEvent: chunks.last?.dwell ?? .zero)
         }
 
         private func frame(at: SIMD2<Double>, among displays: [Display]) throws(AutomationError) -> Duration {

@@ -118,11 +118,17 @@ struct ProtocolTests {
 
     @Test(
         arguments: [
-            (#"{"_tag":"press","at":4}"#, .press(ref: 4, action: .press)), (#"{"_tag":"press","at":4,"action":"AXShowMenu"}"#, .press(ref: 4, action: .showMenu)),
-            (#"{"_tag":"press","at":4,"to":"hi"}"#, .set(ref: 4, value: .text("hi"))), (#"{"_tag":"press","at":4,"range":{"location":2,"length":5}}"#, .select(ref: 4, range: .characters(2..<7))),
-            (#"{"_tag":"press","at":4,"range":{"location":2,"length":5},"to":"hi"}"#, .replace(ref: 4, range: .characters(2..<7), text: "hi"))
+            (#"{"_tag":"press","at":4}"#, .press(.press)), (#"{"_tag":"press","at":4,"action":"AXShowMenu"}"#, .press(.showMenu)), (#"{"_tag":"press","at":4,"to":"hi"}"#, .set(.text("hi"))),
+            (#"{"_tag":"press","at":4,"range":{"location":2,"length":5}}"#, .select(.characters(2..<7))),
+            (#"{"_tag":"press","at":4,"range":{"location":2,"length":5},"to":"hi"}"#, .replace(.characters(2..<7), with: "hi"))
         ] as [(String, ActionStep.Action)]) func aPressSetsSelectsOrReplacesByWhatItStates(text: String, action: ActionStep.Action) throws
     { expectNoDifference(String(customDumping: try read(ActionStep.self, text).action), String(customDumping: action)) }
+
+    @Test func aStepActsOnAControlByItsNumberOrByTheReferenceAQueryAnswered() throws {
+        let named: [ElementReference] = [.control(4), .bound(ElementReference.Slot(session: UUID(), slot: 3))]
+        let targets: [ElementReference?] = try named.map { reference in try read(ActionStep.self, #"{"_tag":"press","at":\#(written(reference))}"#).target }
+        expectNoDifference(targets, named)
+    }
 
     @Test(arguments: [#"{"_tag":"press","at":4,"action":"AXRaise"}"#, #"{"_tag":"press","at":4,"range":{"location":2,"length":5},"to":7}"#, #"{"_tag":"hold","modifiers":[],"hold":100}"#])
     func refusesAStepThatTakesFocusReplacesWithNoTextOrHoldsNothing(text: String) { #expect(throws: DecodingError.self) { try read(ActionStep.self, text) } }
@@ -143,7 +149,7 @@ struct ProtocolTests {
         let step = try read(ActionStep.self, #"{"_tag":"press","at":4,"to":\#(text)}"#)
         let copied: Pasteboard.Content? =
             switch step.action {
-            case .copy(ref: 4, let content): content
+            case .copy(let content): content
             default: nil
             }
         expectNoDifference(copied, content)

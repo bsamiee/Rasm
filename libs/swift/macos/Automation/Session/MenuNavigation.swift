@@ -469,14 +469,14 @@ extension ApplicationSession {
 
     // --- [REFERENCES]
 
-    func resolve(_ ref: Int, opening: Bool = true) async throws(AutomationError) -> AXUIElement {
-        switch ref {
-        case ..<0: try element(ElementReference(session: referenceScope, slot: ~ref))
-        default: try await resolveLocator(ref, opening: opening)
+    func resolve(_ reference: ElementReference, opening: Bool = true) async throws(AutomationError) -> AXUIElement {
+        switch reference {
+        case .bound: try element(reference)
+        case .control(let ref): try await resolve(ref, opening: opening)
         }
     }
 
-    private func resolveLocator(_ ref: Int, opening: Bool) async throws(AutomationError) -> AXUIElement {
+    func resolve(_ ref: Int, opening: Bool = true) async throws(AutomationError) -> AXUIElement {
         let locator: Locator? = handleStore.locator(ref)
         switch (bars.isEmpty, handleStore.element(ref), locator?.steps.first?.role) {
         case (true, nil, .element(.menuBar)): _ = try await interface(.menus)
@@ -539,8 +539,8 @@ extension ApplicationSession {
         }
     }
 
-    func stale(_ ref: Int) -> AutomationError {
-        let steps: [Locator.Step] = handleStore.locator(ref)?.steps ?? []
+    func stale(_ ref: Int?) -> AutomationError {
+        let steps: [Locator.Step] = ref.flatMap { ref in handleStore.locator(ref) }?.steps ?? []
         let reached: Container? = open.values.lazy.filter { container in steps.starts(with: container.locator.steps) }.max { first, second in first.locator.steps.count < second.locator.steps.count }
         return AutomationError.notOpen(nearest: reached.map { container in NearestContainer(kind: container.kind, title: container.title) })
     }

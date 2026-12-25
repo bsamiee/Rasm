@@ -197,7 +197,7 @@ extension ApplicationSession {
                 policy.observations.contains(.diagnostics)
                 ? (at: Date.now, usage: Result { () throws(Errno) in try ResourceUsage(of: process) }, load: Result { () throws(HostError) in try SystemLoad() }) : nil
             let environment = ActionStep.InputEnvironment(policy: policy, clock: clock)
-            let clipboard = await pasteboardReference
+            let clipboard = await pasteboardReference.map(ElementReference.control)
             let batch = await steps.enumerated().async.reduce(BatchRun(entries: [], shown: popUps(), blockedBy: nil)) { batch, indexed in
                 let outcome: Result<ActionStep.StepOutcome, AutomationError> =
                     switch batch.blockedBy {
@@ -242,7 +242,7 @@ extension ApplicationSession {
     }
 
     private nonisolated func run(
-        _ indexed: (offset: Int, element: ActionStep), clipboard: Int?, environment: ActionStep.InputEnvironment<some Clock<Duration>>, stepping: (Int) -> Void
+        _ indexed: (offset: Int, element: ActionStep), clipboard: ElementReference?, environment: ActionStep.InputEnvironment<some Clock<Duration>>, stepping: (Int) -> Void
     ) async -> Result<ActionStep.StepOutcome, AutomationError> {
         stepping(indexed.offset)
         let step = indexed.element

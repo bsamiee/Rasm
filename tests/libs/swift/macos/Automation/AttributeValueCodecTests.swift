@@ -39,7 +39,7 @@ struct AttributeValueCodecTests {
 
             let observation: Observation
         }
-        let parent = ElementReference(session: UUID(), slot: 3)
+        let parent = ElementReference.bound(ElementReference.Slot(session: UUID(), slot: 3))
         let answer = InterfaceQuery.Results.Attribute(name: NSAccessibility.Attribute.parent.rawValue, observation: .value(value: .element(id: parent)))
         let read = try JSONDecoder().decode(Answer.self, from: JSONEncoder().encode(answer))
         expectNoDifference(read.observation.value.id, parent)
@@ -67,8 +67,6 @@ struct AttributeValueCodecTests {
         arguments: [
             (.number(10.2), .number(10), 0.5, true), (.number(10.5), .number(10), 0.5, false), (.number(10.2), .number(10), nil, false), (.number(Double(Float(0.1))), .number(0.1), nil, true),
             (.text("1.50"), .number(1.5), nil, true), (.number(1), .bool(true), nil, true), (.number(0), .bool(true), nil, false)
-        ] as [(AttributeScalar, AttributeScalar, Double?, Bool)]) func aNumberHoldsLessThanAStepAwayOrToTheDigitsOfAFloat(
-            shown: AttributeScalar, asked: AttributeScalar, step: Double?, holds: Bool
-        )
+        ] as [(AttributeScalar, AttributeScalar, Double?, Bool)]) func aNumberHoldsLessThanAStepAwayOrToTheDigitsOfAFloat(shown: AttributeScalar, asked: AttributeScalar, step: Double?, holds: Bool)
     { expectNoDifference(shown.states(asked, within: step), holds) }
 }

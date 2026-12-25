@@ -136,7 +136,7 @@ public actor ApplicationSession {
 
     struct ActionTarget: Sendable {
         let window: CGWindowID?
-        let control: Int?
+        let control: ElementReference?
         let container: Int?
         let placed: OrderedDictionary<Int, CGWindowID?>
     }

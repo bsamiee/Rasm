@@ -105,17 +105,23 @@ extension ActionStep {
         _ mode: Scrolling, on session: ApplicationSession, windowRecords: IdentifiedArrayOf<WindowRecord>, policy: ActionPolicy
     ) async throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, scrolled: StepOutcome.Scrolled?)? {
         let process = session.instance.process.pid
-        switch action {
-        case .input(.wheel(let distance, let unit), let path, .none, let hold, let modifiers, let schedule, let edges, let windows):
-            let atomic = unit == .pixel && (distance.x == 0 || distance.y == 0) && hold == .zero && modifiers.isEmpty && schedule.count == 1 && edges == Self.everyEdge
+        let turning: (input: Input<PointerTarget>, distance: SIMD2<Double>, unit: CGScrollEventUnit, windows: [CGWindowID])? =
+            switch (action, target) {
+            case (.input(let input, let windows), nil): input.contact.wheel.map { wheel in (input, wheel.by, wheel.unit, windows) }
+            case (.input, .some), (.arrange, _), (.press, _), (.set, _), (.copy, _), (.select, _), (.replace, _): nil
+            }
+        switch turning {
+        case (let input, let distance, let unit, let windows)?:
+            let path = input.path
+            let atomic = unit == .pixel && (distance.x == 0 || distance.y == 0) && input.modifiers.isEmpty && input.pacing.isSinglePress
             let scrolling = mode == .writing && !atomic ? .reading : mode
             let reached: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? =
-                switch path.first?[case: \.point] {
+                switch path.first?.point {
                 case nil: nil
                 case let sample?: try await Self.window(holding: sample, of: process, among: windows, windowRecords: windowRecords, on: session, policy: policy)
                 }
             let step: (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, reporting: (area: AXElementHandle, frame: CGRect?)?) = try await session.perform(
-                on: path.first?.binding
+                on: path.first?.element
             ) { aimed throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, reporting: (area: AXElementHandle, frame: CGRect?)?) in
                 let under = (reached?.owner == process ? nil : reached?.element) ?? aimed ?? reached?.element
                 let window = under?.drawingWindow(using: windowRecords)
@@ -167,7 +173,7 @@ extension ActionStep {
                                 ?? area.frame.flatMap { frame in
                                     InstanceState.Window.listed(in: session.connection, of: process) { row in row.onScreen && row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }.first?.number
                                 }
-                            let position = modifiers.isEmpty && edges == Self.everyEdge ? scrollers.map(\.before) : []
+                            let position = input.modifiers.isEmpty && input.pacing.edge == nil ? scrollers.map(\.before) : []
                             return (window: window, host: host, position: position, proof: proof, reporting: reporting)
                         } ?? (window: window, host: reached?.host, position: [], proof: nil, reporting: nil)
                     }()
@@ -179,12 +185,12 @@ extension ActionStep {
                 case nil: nil
                 }
             return (step.window, step.host, step.position, step.proof, scrolled)
-        case .arrange, .press, .set, .copy, .select, .replace, .input: return nil
+        case nil: return nil
         }
     }
 
     static func reach(
-        _ element: AXUIElement?, by contact: Input.Contact, revealing: Bool
+        _ element: AXUIElement?, by contact: InputContact, revealing: Bool
     ) throws(AutomationError) -> (sample: ActionStep.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
         let element =
             switch element {
