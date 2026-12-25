@@ -88,7 +88,7 @@ private let held: [(modifiers: Set<Modifier>, carbon: Int)] = [
 
     @Test(arguments: [([Modifier.command], "c"), ([.command, .shift], "C")] as [(Set<Modifier>, String)]) func findsAShortcutWhereCommandMovesTheKeys(modifiers: Set<Modifier>, text: String) throws {
         let layout = try #require(KeyboardLayout.current(from: .installed(id: "com.apple.keylayout.DVORAK-QWERTYCMD"), keyboardType: 40))
-        expectNoDifference(try KeyChord(.character("c"), modifiers).shortcut(on: layout), SystemShortcut(keyCode: CGKeyCode(kVK_ANSI_C), modifiers: modifiers))
+        expectNoDifference(try KeyChord(.character("c"), modifiers).shortcut(on: [layout]), SystemShortcut(keyCode: CGKeyCode(kVK_ANSI_C), modifiers: modifiers))
         expectNoDifference(layout.translate(CGKeyCode(kVK_ANSI_C), flags: CGEventFlags(modifiers))?.text, text)
         expectNoDifference(layout.strokes(typing: "c")?.map(\.code), [CGKeyCode(kVK_ANSI_I)])
     }

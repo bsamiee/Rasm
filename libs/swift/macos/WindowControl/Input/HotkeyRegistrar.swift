@@ -91,7 +91,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         }, setSymbolicHotKey: { id, enabled throws(WindowControlError) in try WindowControlError.catching { try ServerConnection.setSymbolicHotKey(id, enabled: enabled) } },
         keyMappings: { sources throws(KeyboardError) in try UserKeyMappings.allKeyboards.destinations(of: sources) },
         replaceKeyMappings: { changes throws(KeyboardError) in try UserKeyMappings.allKeyboards.apply(changes) },
-        register: { shortcut, handler throws(KeyboardError) in try GlobalHotKey(shortcut, handler: handler) })
+        register: { shortcut, handler throws(KeyboardError) in try GlobalHotKey(.shortcut(shortcut), handler: handler) })
 }
 
 @MainActor final class HotkeyRegistrar {
@@ -115,7 +115,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
     private var overrides: SystemOverrides
     private var exitCommand: ExitCommand?
     private var hyperKey: HyperKeyPolicy?
-    private var layout: KeyboardLayout?
+    private var layouts: [KeyboardLayout] = []
     private var reserved: (shortcuts: Set<SystemShortcut>, fetchedAt: ContinuousClock.Instant)?
     private weak var eventTap: EventTapRouter?
 
@@ -154,27 +154,16 @@ struct SystemOverrides: Codable, Hashable, Sendable {
     // --- [BINDINGS]
 
     func configure(bindings: BindingStore<KeyChord>, input: WindowSettings.Input, eventTap: EventTapRouter? = nil) throws(WindowControlError) -> BindingStore<SystemShortcut> {
-        let needsLayout = bindings.bindings.contains { link in
-            switch link.trigger.key {
-            case .character: true
-            case .special, .code: false
-            }
-        }
-        let nextLayout = needsLayout ? KeyboardLayout.current() : nil
+        let nextLayouts = bindings.bindings.contains { link in link.trigger.key.followsLayout } ? KeyboardLayout.layouts() : []
         let resolved = try WindowControlError.catching {
             try bindings.bindings.map { link throws(KeyboardError) in
-                let shortcut = try link.trigger.shortcut(on: nextLayout)
+                let shortcut = try link.trigger.shortcut(on: nextLayouts)
                 return BindingLink(trigger: shortcut, command: link.command, id: link.id, sequenceOriginID: link.sequenceOriginID, allowsReservedShortcut: link.allowsReservedShortcut)
             }
         }
         let desired = resolved.map { link in HotKeyBinding(id: link.id, shortcut: link.trigger, allowReserved: link.allowsReservedShortcut) }
         try validate(desired)
-        let changed =
-            switch (layout, nextLayout) {
-            case (let old?, let new?): !old.matches(new)
-            case (nil, nil): false
-            default: true
-            }
+        let changed = !layouts.elementsEqual(nextLayouts) { former, next in former.matches(next) }
         let previousHyperKey = hyperKey
         let staged = try withSymbolicHotKeys(input.symbolicHotKeys) { ownership, systemChanged throws(WindowControlError) in
             let staged = try stage(desired, revalidateAll: changed || systemChanged, cacheTTL: input.reservedShortcutCacheTTL)
@@ -184,7 +173,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         }
         commit(staged, cancelHeld: changed || previousHyperKey != hyperKey)
         self.eventTap = eventTap
-        layout = nextLayout
+        layouts = nextLayouts
         GlobalHotKey.retryUnavailable()
         return BindingStore(bindings: resolved)
     }
@@ -245,13 +234,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
     }
 
     func retainPhysicalBindings(_ current: BindingStore<SystemShortcut>, declared: BindingStore<KeyChord>) -> BindingStore<SystemShortcut> {
-        let ids = Set(
-            declared.bindings.compactMap { link -> UUID? in
-                switch link.trigger.key {
-                case .character: nil
-                case .special, .code: link.id
-                }
-            })
+        let ids = Set(declared.bindings.filter { link in !link.trigger.key.followsLayout }.map(\.id))
         commit(registered.filter { _, entry in ids.contains(entry.binding.id) }, cancelHeld: true)
         return BindingStore(bindings: current.bindings.filter { link in ids.contains(link.id) })
     }

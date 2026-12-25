@@ -144,6 +144,13 @@ public enum Key: Codable, Hashable, Sendable {
             kVK_ANSI_KeypadDecimal, kVK_ANSI_KeypadDivide, kVK_ANSI_KeypadEquals, kVK_ANSI_KeypadMinus, kVK_ANSI_KeypadMultiply, kVK_ANSI_KeypadPlus
         ].map { code in CGKeyCode(code) })
 
+    public var followsLayout: Bool {
+        switch self {
+        case .character: true
+        case .special, .code: false
+        }
+    }
+
     public init(_ character: Character) { self = Special.characters[character].map(Self.special) ?? .character(character) }
 
     public init(from decoder: any Decoder) throws(any Error) {
@@ -240,8 +247,12 @@ public enum Key: Codable, Hashable, Sendable {
 
     public func strokes(on layout: KeyboardLayout?) throws(KeyboardError) -> [Stroke] { try strokes { character, held in layout?.strokes(typing: character, holding: held) } }
 
-    public func shortcut(on layout: KeyboardLayout? = nil) throws(KeyboardError) -> SystemShortcut {
-        let strokes = try strokes { character, held in layout?.stroke(forShortcut: character, holding: held).map { [$0] } }
+    public func shortcut(on layouts: [KeyboardLayout] = []) throws(KeyboardError) -> SystemShortcut {
+        try shortcut(typedBy: layouts.map { layout in { character, held in layout.stroke(forShortcut: character, holding: held) } })
+    }
+
+    func shortcut(typedBy layouts: [(Character, Set<Modifier>) -> Stroke?]) throws(KeyboardError) -> SystemShortcut {
+        let strokes = try strokes { character, held in layouts.firstNonNil { stroke in stroke(character, held) }.map { [$0] } }
         switch strokes.count == 1 ? strokes[0] : nil {
         case let stroke? where stroke.code != Key.unmappedCode: return SystemShortcut(keyCode: stroke.code, flags: stroke.flags, functionHeld: true)
         default: throw .unmapped(self)

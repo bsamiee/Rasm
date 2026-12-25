@@ -54,7 +54,7 @@ struct ShortcutTests {
 
     @Test @MainActor func aReaderThatFellBehindFindsEveryPressAndOneRepeat() {
         let (queue, first, second) = (GlobalHotKey.EventQueue(), SystemShortcut(keyCode: 4), SystemShortcut(keyCode: 5))
-        let event = { (shortcut: SystemShortcut, phase: GlobalHotKey.Phase) in GlobalHotKey.Event(shortcut: shortcut, phase: phase) }
+        let event = { (shortcut: SystemShortcut, phase: GlobalHotKey.Phase) in GlobalHotKey.Event(trigger: .shortcut(shortcut), phase: phase) }
         queue.add(event(first, .pressed))
         queue.add(event(second, .pressed))
         (0..<1_000).forEach { _ in [first, second].forEach { shortcut in queue.add(event(shortcut, .repeated)) } }

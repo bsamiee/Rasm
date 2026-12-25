@@ -169,13 +169,19 @@ public struct KeyboardLayout: Equatable, Sendable {
     // --- [INPUT_SOURCES]
 
     @MainActor public static func current(from source: Source = .selected, keyboardType: CGEventSourceKeyboardType? = nil) -> Self? {
-        source.inputs.firstNonNil { input in
-            (input[property: kTISPropertyUnicodeKeyLayoutData] as CFData?).map { data in
-                let map = Map(data: data as Data, keyboardType: keyboardType ?? CGEventSourceKeyboardType(LMGetKbdType()))
-                var layout = cache.value(forKey: map) { Self(map) }
-                (layout.source, layout.selectedSource) = (input.identity, unsafe TISCopyCurrentKeyboardInputSource()?.takeRetainedValue().identity)
-                return layout
-            }
+        source.inputs.firstNonNil { input in Self(input, keyboardType: keyboardType) }
+    }
+
+    @MainActor public static func layouts(from source: Source = .selectedOrASCII, keyboardType: CGEventSourceKeyboardType? = nil) -> [Self] {
+        source.inputs.compactMap { input in Self(input, keyboardType: keyboardType) }
+    }
+
+    @MainActor private init?(_ input: TISInputSource, keyboardType: CGEventSourceKeyboardType?) {
+        switch (input[property: kTISPropertyUnicodeKeyLayoutData] as CFData?).map({ data in Map(data: data as Data, keyboardType: keyboardType ?? CGEventSourceKeyboardType(LMGetKbdType())) }) {
+        case let map?:
+            self = Self.cache.value(forKey: map) { Self(map) }
+            (source, selectedSource) = (input.identity, unsafe TISCopyCurrentKeyboardInputSource()?.takeRetainedValue().identity)
+        case nil: return nil
         }
     }
 

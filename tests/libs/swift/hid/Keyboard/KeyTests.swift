@@ -45,6 +45,16 @@ struct KeyTests {
         expectNoDifference(Stroke.typing("a\tb\r\n\nc"), [text("a"), Stroke(code: 0x30), text("b"), Stroke(code: 0x24), Stroke(code: 0x24), text("c")])
     }
 
+    @Test func findsAShortcutOnTheFirstLayoutThatTypesItsLetter() throws {
+        let layouts = [["л": 40, "[": 33], ["k": 5, "[": 30]].map { (keys: [Character: CGKeyCode]) in
+            { (character: Character, _: Set<Modifier>) in keys[character].map { code in Stroke(code: code) } }
+        }
+        let letters: [Character] = ["k", "[", "л"]
+        let resolved = try letters.map { letter throws(KeyboardError) in try KeyChord(.character(letter), [.control]).shortcut(typedBy: layouts).keyCode }
+        expectNoDifference(resolved, [5, 33, 40])
+        #expect(throws: KeyboardError.self) { try KeyChord(.character("é"), [.control]).shortcut(typedBy: layouts) }
+    }
+
     @Test func typesAnUnmappedCharacterAsTextAndRefusesItUnderAModifier() throws {
         expectNoDifference(try KeyChord(.character("é")).strokes(on: nil), [Stroke(code: Key.unmappedCode, text: .unicode("é"))])
         let chord = KeyChord(.character("é"), [.command, .shift])
