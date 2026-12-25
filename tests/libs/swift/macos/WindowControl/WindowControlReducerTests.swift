@@ -1,5 +1,6 @@
 internal import CasePaths
 internal import CasePathsCore
+internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
@@ -295,5 +296,26 @@ struct WindowControlReducerTests {
         expectNoDifference(state.items.map(\.id), [.window(2)])
         expectNoDifference(state.groupCounts, [.window(2): 2])
         expectNoDifference(state.navigating(.next).groupCounts, [.window(2): 2])
+    }
+
+    // --- [BACKLOG]
+
+    @Test(.timeLimit(.minutes(1))) func aBusyReaderStillGetsTheEndOfEachDrag() async {
+        let drag = { (window: WindowSnapshot.ID, phase: InputTriggerPhase, x: CGFloat) in
+            DesktopEvent.input(.dragHover(DragHoverEvent(windowID: window, cursor: CGPoint(x: x, y: 0), phase: phase)))
+        }
+        let events = [drag(1, .began, 0), drag(1, .changed, 1), drag(1, .ended, 2), drag(2, .began, 3), drag(2, .changed, 4), drag(2, .changed, 5), drag(2, .ended, 6)]
+        let (source, continuation) = AsyncStream<DesktopEvent>.makeStream()
+        let queued = Deferred<Void, Never>()
+        let coalesced = source.coalesced(
+            by: { event in
+                (event == events.last ? queued : nil)?.resolve()
+                return event.coalescingKey
+            }, limit: 256)
+        events.forEach { event in continuation.yield(event) }
+        continuation.finish()
+        _ = await queued.outcome()
+        let received = await coalesced.reduce(into: []) { received, event in received.append(event) }
+        expectNoDifference(received, [events[0], events[2], events[3], events[5], events[6]])
     }
 }

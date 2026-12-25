@@ -401,8 +401,8 @@ extension DesktopEvent {
         case displays
         case keyboardLayout
         case pointer
-        case drag(InputTriggerPhase)
-        case trackpad(UInt64, InputTriggerPhase)
+        case drag
+        case trackpad(UInt64)
         case hotKeyAvailability
         case eventTap
     }
@@ -416,8 +416,8 @@ extension DesktopEvent {
         case .displaysChanged: .displays
         case .keyboardLayoutChanged: .keyboardLayout
         case .input(.pointerMoved): .pointer
-        case .input(.dragHover(let hover)): .drag(hover.phase)
-        case .input(.trackpadGesture(let gesture)): .trackpad(gesture.deviceID, gesture.phase)
+        case .input(.dragHover(let hover)) where hover.phase == .changed: .drag
+        case .input(.trackpadGesture(let gesture)) where gesture.phase == .changed: .trackpad(gesture.deviceID)
         case .input(.hotKeyAvailabilityChanged): .hotKeyAvailability
         case .input(.eventTapCutOff), .input(.eventTapRestored): .eventTap
         default: nil
