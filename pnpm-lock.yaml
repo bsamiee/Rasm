@@ -4862,6 +4862,9 @@ importers:
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.67.0-alpha-2026-12-24
+      '@rasm/color':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/graphics/color
       '@rasm/object-storage':
         specifier: workspace:*
         version: link:../../../libs/typescript/data/object-storage
