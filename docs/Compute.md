@@ -75,6 +75,8 @@ Shell entry links each name to `boatparty` ahead of every other `PATH` entry, an
 - `boatparty run --commit <rev> -- <command>` -> spare sandbox holding that commit's files, apart from every working tree
 - `boatparty serve --forward <local>:<remote> -- <command>` -> long process in the checkout's sandbox, reached on a local port
 - `boatparty serve --expose <port>` -> Boat URL of a sandbox port, opened by its access token
+- `boatparty serve --expose 5173 --ready-port 5173 nx serve @rasm/portfolio --host 0.0.0.0` -> page and its edits live at that URL, for the owner
+- Message log inspector of such a page listens on the sandbox's loopback alone, so a browser refuses it behind a Boat URL and the page works without it
 - GitHub job -> runner its system's label names
 
 Callers count as an agent or a terminal by a terminal on a standard stream or by `BOATPARTY_ROUTE`, set by Forge for each agent harness. Tools under `.cache/editor-tools` drop linked names from `PATH`, so a language server's `cargo check` starts no sandbox.
