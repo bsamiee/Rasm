@@ -21,7 +21,6 @@ extension CGEventField {
 
 extension CGEventType {
     package static let appKitDefined = Self(rawValue: UInt32(NSEvent.EventType.appKitDefined.rawValue))
-    package static let dockControl = Self(rawValue: 30)
 }
 
 // --- [TYPES] ---------------------------------------------------------------------------

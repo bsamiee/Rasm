@@ -63,7 +63,7 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
         let usesLeft = triggerModifier != nil || triggerButton != nil || drag != nil || capturedButtons.contains(.left)
         let groups: [(isEnabled: Bool, kinds: [CGEventType?])] = [
             (true, [.keyDown, .keyUp, .flagsChanged]), (usesLeft, [.leftMouseDown, .leftMouseDragged, .leftMouseUp]), (observed.contains(.right), [.rightMouseDown, .rightMouseDragged, .rightMouseUp]),
-            (observed.contains(where: \.isAuxiliary), [.otherMouseDown, .otherMouseDragged, .otherMouseUp]), (systemGestureHoldDuration > .zero, [CGEventType.dockControl])
+            (observed.contains(where: \.isAuxiliary), [.otherMouseDown, .otherMouseDragged, .otherMouseUp]), (systemGestureHoldDuration > .zero, [DockSwipe.eventType])
         ]
         return groups.filter(\.isEnabled).flatMap(\.kinds).compactMap(\.self).reduce(0) { mask, kind in mask | 1 << kind.rawValue }
     }
@@ -99,7 +99,7 @@ extension TapEventSample {
             case .keyDown, .keyUp, .flagsChanged: CGKeyCode(exactly: event.getIntegerValueField(.keyboardEventKeycode)) ?? Key.unmappedCode
             default: Key.unmappedCode
             }
-        let dockSwipe = kind == .dockControl ? DockSwipe(event) : nil
+        let dockSwipe = kind == DockSwipe.eventType ? DockSwipe(event) : nil
         self.init(
             kind: kind, location: event.location, delta: CGVector(dx: event.getDoubleValueField(.mouseEventDeltaX), dy: event.getDoubleValueField(.mouseEventDeltaY)), keyCode: keyCode,
             isAutoRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0, buttonNumber: event.getIntegerValueField(.mouseEventButtonNumber), flags: event.flags,
@@ -426,7 +426,7 @@ struct TapRouterState: Sendable {
         let isEscape = policy.escapeCancelsTrigger && sample.kind == .keyDown && sample.keyCode == Key.Special.escape.codes.key
         pointer = sample.isDisableNotice ? pointer : sample.location
         let due = isBlocked ? [] : elapse(to: sample)
-        let dockSwipe = sample.kind == .dockControl ? sample.dockSwipe : nil
+        let dockSwipe = sample.kind == DockSwipe.eventType ? sample.dockSwipe : nil
         let systemGesture = dockSwipe.map { swipe in systemGestures.route(swipe, in: sample, at: now, holding: policy.systemGestureHoldDuration, admitting: !isBlocked && swipe.senderID != 0) }
         let (events, routing, replay): ([InputEvent], TapRouting, [Data]) =
             switch (sample.kind, systemGesture) {
