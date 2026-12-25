@@ -155,6 +155,7 @@ Relay spawns one login shell at launch and drives each provider through its nati
 - Failed login shell reads stop launch and show in the menu bar extra
 - Launch registers Relay as a login item while `SMAppService` reports it unregistered and defaults key `login.open` is on
 - Open at Login in the menus registers and unregisters it and sets that key
+- Items waiting for approval show as Allow Relay to Open at Login, which opens Login Items in System Settings and keeps the key on
 
 ## [07]-[INTERFACE]
 
@@ -167,6 +168,8 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Cards name their provider and plan after the email, and the active one shows an Active badge
 - Providers without an account show an empty state with Add Account
 - Meters change tone at 80% and 95%, and the status dot shows once the active account passes defaults key `usage.alert` (0.95)
+- Tool tip and accessibility value of the status item name the active account with the highest current use, or what needs attention
+- Check All Usage Now (Command-R) and a pull on the cards read usage whatever its age
 - Gauges dim after a failed usage read, a timeout or a reply without rate limits after its second in a row
 - Stored readings load as current unless the account requires sign-in
 - Current windows past their reset display Reset and an empty meter. Previous readings keep their last value and never block a current window
@@ -178,9 +181,9 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Failed switches stay on their card until the menu closes or a later switch succeeds
 - Confirmations name the account added and disappear when dismissed or when the menu closes
 - Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
-- Card context menus open with Switch to This Account or Sign In and Check Usage Now, then Move Up and Move Down, Remove Account above the next divider, then Add Account, a divider, and Quit Relay
+- Card context menus open with Switch to This Account or Sign In and Check Usage Now, then Move Up and Move Down, then Remove Account, then the items of the status item
 - Move Up, Move Down, and drags reorder a card among its provider's accounts
-- Status item context menu contains Add Account and a divider when Relay has a store, followed by Quit Relay
+- Status item context menu holds Add Account, Check All Usage Now, Open at Login and Quit Relay
 
 ## [08]-[TELEMETRY]
 

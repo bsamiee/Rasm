@@ -204,6 +204,20 @@ private actor InMemoryClient: ProviderClient {
         expectNoDifference(reads.withLock(\.self), 1)
     }
 
+    @Test func refreshReadsEveryAccountOfAProviderWhateverItsAgeAndEndsWithTheLast() async throws {
+        let reads = Mutex<[UUID: Int]>([:])
+        try await Running.store(
+            ["ada", "bo", "cy"], active: "ada", folder: TemporaryFolder.current.url,
+            readUsage: { id in
+                reads.withLock { reads in reads[id, default: 0] += 1 }
+                return AccountUsage(observedAt: .testEpoch)
+            }
+        ) { running in
+            await running.store.checkUsage(of: .claude)
+            expectNoDifference(reads.withLock { reads in reads }, Dictionary(uniqueKeysWithValues: running.store.accounts.ids.map { id in (id, 1) }))
+        }
+    }
+
     @Test func openedMenuMovesTheNextReadForward() async throws {
         let (pauses, pause) = Call<Duration, Void>.held()
         try await Running.store(["ada"], active: "ada", clock: HeldClock(pause: pause), folder: TemporaryFolder.current.url) { running in

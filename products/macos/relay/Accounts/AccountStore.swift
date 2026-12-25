@@ -75,6 +75,7 @@ internal import Tracing
     func canActivate(_ model: AccountModel) -> Bool { phase.is(\.ready) && model.canActivate(at: now()) }
     func canSignIn(_ model: AccountModel) -> Bool { canAddAccount && model.acceptsOperation }
     func canRemove(_ model: AccountModel) -> Bool { phase.is(\.ready) && model.acceptsOperation }
+    var canCheckUsage: Bool { accounts.contains(where: canCheckUsage(_:)) }
     func canCheckUsage(_ model: AccountModel) -> Bool { phase.is(\.ready) && model.running == nil && !unreadProviders.contains(model.provider) }
 
     private func models(_ provider: Provider) -> [AccountModel] { accounts.filter { model in model.provider == provider } }
@@ -501,6 +502,14 @@ internal import Tracing
             }
         default: ()
         }
+    }
+
+    func checkUsage() { accounts.filter(canCheckUsage(_:)).forEach(checkUsage(_:)) }
+
+    func checkUsage(of provider: Provider) async {
+        await withTurn(provider, readActiveLocked)
+        models(provider).filter(canCheckUsage(_:)).forEach(checkUsage(_:))
+        await models(provider).compactMap { model in model.running.flatMap { running in running.kind == .refresh ? running.task : nil } }.async.forEach { reading in await reading.value }
     }
 
     private func currentStore(of model: AccountModel, token: UUID) -> LoginStore? { model.running?.token == token && accounts[id: model.id] === model && !Task.isCancelled ? model.loginStore : nil }

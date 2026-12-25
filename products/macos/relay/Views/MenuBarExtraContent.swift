@@ -5,6 +5,7 @@ internal import DeveloperToolsSupport
 internal import Foundation
 internal import IdentifiedCollections
 internal import Interface
+internal import ServiceManagement
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -24,7 +25,11 @@ struct RelayMenuItems: View {
     var body: some View {
         AddAccountMenu(store: menuBar.store)
         Divider()
-        Toggle("Open at Login", isOn: Binding(get: { menuBar.opensAtLogin }, set: { _ in Task { await menuBar.toggleLoginItem() } }))
+        Button("Check All Usage Now") { menuBar.store.checkUsage() }.keyboardShortcut("r", modifiers: .command).disabled(!menuBar.store.canCheckUsage)
+        switch menuBar.loginStatus {
+        case .requiresApproval: Button("Allow Relay to Open at Login…") { Task { await menuBar.toggleLoginItem() } }
+        default: Toggle("Open at Login", isOn: Binding(get: { menuBar.opensAtLogin }, set: { _ in Task { await menuBar.toggleLoginItem() } }))
+        }
         Button("Quit Relay") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q", modifiers: .command)
     }
 }
@@ -65,11 +70,10 @@ struct MenuBarExtraContent: View {
         ActivityTimelineView(.everyMinute) { context in
             ScrollView(.vertical) {
                 accounts(at: context.date).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.lg).padding(.bottom, theme.spacing.xs).frame(maxWidth: .infinity, alignment: .leading)
-            }.scrollPosition($scrollPosition).scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .all).safeAreaBar(edge: .top, spacing: 0) {
-                ProviderTabs(provider: $provider).padding([.horizontal, .top], theme.spacing.sm)
-            }.safeAreaBar(edge: .bottom, spacing: 0) {
-                StatusRow(provider: provider, store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item).padding(.bottom, theme.spacing.lg)
-            }.fittedScrollHeight(maxHeight: available.map { size in max(0, size.height) })
+            }.scrollPosition($scrollPosition).refreshable { await store.checkUsage(of: provider) }.scrollIndicatorsFlash(trigger: menuBar.isPresented).scrollEdgeEffectStyle(.soft, for: .all)
+                .safeAreaBar(edge: .top, spacing: 0) { ProviderTabs(provider: $provider).padding([.horizontal, .top], theme.spacing.sm) }.safeAreaBar(edge: .bottom, spacing: 0) {
+                    StatusRow(provider: provider, store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item).padding(.bottom, theme.spacing.lg)
+                }.fittedScrollHeight(maxHeight: available.map { size in max(0, size.height) })
         }.frame(width: min(width, available?.width ?? width)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(menuBar: menuBar) }.onChange(of: provider) {
             scrollPosition.scrollTo(edge: .top)
         }.onChange(of: menuBar.isPresented) { scrollPosition.scrollTo(edge: .top) }
@@ -306,7 +310,7 @@ struct AccountCard: View {
         let mark = image.resizable().scaledToFit().accessibilityHidden(true).frame(width: size, height: size)
         return ZStack {
             switch (signIn, model.isActive) {
-            case (nil, true): mark.foregroundStyle(theme.colors.accent).help(Text(title))
+            case (nil, true): mark.frame(width: extent, height: extent).surface(.accent(), in: Circle()).help(Text(title)).accessibilityElement(children: .ignore).accessibilityLabel(Text(title))
             case (nil, false), (.some, _):
                 Button(action: { act(model) }) { mark }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).pointerStyle(isEnabled ? .link : nil).disabled(!isEnabled)
                     .accessibilityLabel(Text("\(Text(title)) for \(accountLabel)")).accessibilityValue(operationStatus ?? Text(""), isEnabled: operationStatus != nil).help(Text(title))

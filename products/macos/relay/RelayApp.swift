@@ -25,13 +25,28 @@ internal import SwiftUI
     let store: AccountStore
     private(set) var isPresented = false
     private(set) var opensAtLogin: Bool
+    private(set) var loginStatus: SMAppService.Status
     private let limitAlert: Double
 
-    init(store: AccountStore, opensAtLogin: Bool = true, limitAlert: Double = 0.95) { (self.store, self.opensAtLogin, self.limitAlert) = (store, opensAtLogin, limitAlert) }
+    init(store: AccountStore, opensAtLogin: Bool = true, loginStatus: SMAppService.Status = .notRegistered, limitAlert: Double = 0.95) {
+        (self.store, self.opensAtLogin, self.loginStatus, self.limitAlert) = (store, opensAtLogin, loginStatus, limitAlert)
+    }
 
-    var requiresAttention: Bool {
-        store.phase.is(\.unavailable) || store.signIn?.phase.is(\.refused) == true
-            || store.accounts.contains { model in model.signInPresentation(at: store.signInsCheckedAt).cause != nil || model.isActive && model.usedFraction(at: store.signInsCheckedAt) >= limitAlert }
+    private var highestUse: (account: AccountModel, fraction: Double)? {
+        store.accounts.filter { model in model.isActive && model.usage != nil && !model.usageIsStale }.map { model in (account: model, fraction: model.usedFraction(at: store.signInsCheckedAt)) }.max {
+            lhs, rhs in lhs.fraction < rhs.fraction
+        }
+    }
+
+    var status: (needsAttention: Bool, reading: LocalizedStringResource?) {
+        let highest = highestUse
+        let needsSignIn = store.accounts.contains { model in model.signInPresentation(at: store.signInsCheckedAt).cause != nil }
+        let reading = highest.map { account, fraction in LocalizedStringResource("\(account.provider.name) \(fraction.formatted(.percent.rounded(rule: .down).precision(.fractionLength(0)))) used") }
+        switch (store.phase.is(\.unavailable), needsSignIn || store.signIn?.phase.is(\.refused) == true, (highest?.fraction ?? 0) >= limitAlert) {
+        case (true, _, _): return (true, "Relay could not start")
+        case (false, true, _): return (true, "Sign-in required")
+        case (false, false, let isNearLimit): return (isNearLimit, reading)
+        }
     }
 
     // --- [LIFECYCLE]
@@ -40,8 +55,9 @@ internal import SwiftUI
         let session = StatusItemSession(
             autosaveName: AppIdentity.current.identifier,
             presentation: { [self] in
-                let attention = requiresAttention
-                return StatusItemPresentation(artwork: .glyph(.init(artwork: .resource(.mark), hasStatusDot: attention)), label: "Relay", accessibilityValue: attention ? "Attention required" : nil)
+                let status = status
+                return StatusItemPresentation(
+                    artwork: .glyph(.init(artwork: .resource(.mark), hasStatusDot: status.needsAttention)), label: "Relay", help: status.reading, accessibilityValue: status.reading)
             }, menu: { RelayMenuItems(menuBar: self) }, content: { MenuBarExtraContent(menuBar: self) })
         NSApplication.shared.unhideWithoutActivation()
         session.install()
@@ -52,6 +68,7 @@ internal import SwiftUI
             let accounts = Task(name: "Accounts") { await store.run(clients: Self.clients, conditions: RefreshSchedule.Conditions.changes()) }
             await Observations { session.isPresented }.removeDuplicates().cancelOnGracefulShutdown().forEach { isPresented in
                 self.isPresented = isPresented
+                loginStatus = LaunchdService.mainApp.status
                 (isPresented ? store.menuOpened : store.menuClosed)()
             }
             accounts.cancel()
@@ -78,7 +95,8 @@ internal import SwiftUI
             case .requiresApproval: LaunchdService.openSettings()
             default: try await item.register()
             }
-            opensAtLogin = [.enabled, .requiresApproval].contains(item.status)
+            loginStatus = item.status
+            opensAtLogin = [.enabled, .requiresApproval].contains(loginStatus)
             UserDefaults.standard.set(opensAtLogin, forKey: Self.defaultsKeys.opensAtLogin)
         } catch { Logger(label: String(reflecting: Self.self)).error("login item change refused", error: error) }
     }
@@ -104,7 +122,9 @@ nonisolated extension RefreshSchedule.Conditions {
 public func runRelay() -> Never {
     let keys = MenuBar.defaultsKeys
     let (opensAtLogin, limitAlert) = (UserDefaults.standard.object(forKey: keys.opensAtLogin) as? Bool ?? true, UserDefaults.standard.object(forKey: keys.limitAlert) as? Double ?? 0.95)
-    var app = AppLifecycle(scopes: [MenuBar.self]) { [MenuBar(store: AccountStore(state: AppIdentity.current.state), opensAtLogin: opensAtLogin, limitAlert: limitAlert)] }
+    var app = AppLifecycle(scopes: [MenuBar.self]) {
+        [MenuBar(store: AccountStore(state: AppIdentity.current.state), opensAtLogin: opensAtLogin, loginStatus: LaunchdService.mainApp.status, limitAlert: limitAlert)]
+    }
     app.loginItems = { _ in opensAtLogin ? [.mainApp] : [] }
     app.observability = .process(logging: .init(file: .init(age: .seconds(45 * 86_400))))
     app.main()
