@@ -79,6 +79,7 @@ catalog:
     culori: 4.0.2 # Spline interpolators and hue fixups
     jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing
     ml-fcnnls: 3.2.0 # Non-negative least squares seeding pigment recipe concentrations
+    ml-matrix: 6.15.1 # Eigenvalues of the covariance of two color distributions
     ml-levenberg-marquardt: 5.1.0 # Bounded refinement of pigment recipe concentrations on OKLab residuals
     spectral.js: 3.0.0 # Reflectance upsampled from sRGB through seven base spectra, with its luminance and tinting strength
 
