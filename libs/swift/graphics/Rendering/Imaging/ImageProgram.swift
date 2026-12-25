@@ -35,7 +35,7 @@ public struct ImageColorProgram: Sendable {
 
     public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied, outputAlpha: Alpha? = nil, linkage: Linkage = .stitched) async throws(RenderingError) {
         try RenderingError.require(!steps.isEmpty, .parameters)
-        let encoded = try Self.convertingAlpha(in: steps.flatMap(\.stages), from: alpha, to: outputAlpha ?? alpha).map { step throws(RenderingError) in try step.encode() }
+        let encoded = Self.convertingAlpha(in: steps.flatMap(\.stages), from: alpha, to: outputAlpha ?? alpha)
         let inputs = Array(encoded.lazy.flatMap(\.record.reads).uniqued(on: { ObjectIdentifier($0) }))
         try RenderingError.require(inputs.allSatisfy { texture in texture.device === renderer.device }, .sameDevice)
         let library = try renderer.pipelineLibrary()
@@ -52,13 +52,13 @@ public struct ImageColorProgram: Sendable {
         buffers = [.buffer(records, accesses: accesses), ImageGPU.origin] + linked.calls
     }
 
-    private static func convertingAlpha(in steps: [ImageColorStep], from input: Alpha, to output: Alpha) -> [ImageColorStep] {
-        let previous = chain(CollectionOfOne(input), steps.lazy.map(\.association.output))
-        let following = chain(steps.lazy.map(Optional.some), CollectionOfOne(nil))
-        return zip(previous, following).flatMap { from, step -> [ImageColorStep] in
-            let to = step?.association.input ?? output
+    private static func convertingAlpha(in stages: [ImageColorStep.Stage], from input: Alpha, to output: Alpha) -> [ImageColorStep.Stage] {
+        let previous = chain(CollectionOfOne(input), stages.lazy.map(\.alpha.output))
+        let following = chain(stages.lazy.map(Optional.some), CollectionOfOne(nil))
+        return zip(previous, following).flatMap { from, stage -> [ImageColorStep.Stage] in
+            let to = stage?.alpha.input ?? output
             let conversion: ImageColorStep? = from == to ? nil : to == .straight ? .unpremultiply : .premultiply
-            return [conversion, step].compactMap(\.self)
+            return (conversion?.stages ?? []) + [stage].compactMap(\.self)
         }
     }
 
@@ -104,18 +104,5 @@ public struct ImageColorProgram: Sendable {
         try ImageGPU.requireDisjoint(reads, from: target)
         let extent = MTLSize(width: target.width, height: target.height, depth: 1)
         return Pass(pipeline: pipeline, bindings: Pass.bindings([target, source], buffers: buffers), grid: .threads(extent))
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ImageColorStep {
-    fileprivate var association: (input: ImageColorProgram.Alpha, output: ImageColorProgram.Alpha) {
-        switch self {
-        case .premultiply: (.straight, .premultiplied)
-        case .unpremultiply: (.premultiplied, .straight)
-        case .difference, .contours, .isolation, .photonNoise, .grain, .damage, .snow, .brightPass, .pullIllumination, .pullCoverage: (.premultiplied, .premultiplied)
-        default: (.straight, .straight)
-        }
     }
 }
