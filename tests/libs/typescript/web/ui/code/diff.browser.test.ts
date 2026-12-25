@@ -33,12 +33,12 @@ it.live.each([
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: '10 unchanged lines' })));
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: '11 unchanged lines' })));
         yield* until(() => container.querySelectorAll("[part~='CodeDiff-expand']").length, 0);
-        const shown = (side: 'before' | 'after') =>
+        const getTexts = (side: 'before' | 'after') =>
             state === DiffCases.joined
                 ? rows(container, [undefined, side === 'before' ? 'delete' : 'insert'])
                 : [...container.querySelectorAll<HTMLElement>("[part~='CodeDiff-row']")].filter((row, index) => index % 2 === (side === 'before' ? 0 : 1) && row.dataset['change'] !== 'none').map((row) => row.querySelector('code')?.textContent);
 
-        assert.deepStrictEqual([shown('before').join('\n'), shown('after').join('\n')], [before, after]);
+        assert.deepStrictEqual([getTexts('before').join('\n'), getTexts('after').join('\n')], [before, after]);
     }),
 );
 

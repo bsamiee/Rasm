@@ -26,7 +26,7 @@ type Style = { readonly fg: string | null; readonly bg: string | null; readonly 
 
 type Cursor = { readonly line: Chunk.Chunk<Token>; readonly length: number; readonly column: number; readonly style: Style };
 
-type Step = (at: Cursor) => Cursor;
+type Step = (cursor: Cursor) => Cursor;
 
 const defaultStyle: Style = { fg: null, bg: null, fg_truecolor: null, bg_truecolor: null, decorations: [], link: '' };
 
@@ -38,9 +38,9 @@ const toCssColor = (name: string, direct: string | null): string =>
         Match.when(String.startsWith('ansi-palette-'), (palette) => {
             const cube = globalThis.Number(palette.slice('ansi-palette-'.length)) - 16;
             const grey = 8 + 10 * (cube - 216);
-            return `rgb(${(cube < 216 ? [Math.floor(cube / 36), Math.floor(cube / 6) % 6, cube % 6].map((step) => cubeLevels[step]) : [grey, grey, grey]).join(', ')})`;
+            return `rgb(${(cube < 216 ? [Math.floor(cube / 36), Math.floor(cube / 6) % 6, cube % 6].map((level) => cubeLevels[level]) : [grey, grey, grey]).join(', ')})`;
         }),
-        Match.orElse((named) => `var(--${named}, ${defaultColors[named.replace(/^ansi-(?:bright-)?/v, '')] ?? 'inherit'})`),
+        Match.orElse((className) => `var(--${className}, ${defaultColors[className.replace(/^ansi-(?:bright-)?/v, '')] ?? 'inherit'})`),
     );
 
 const createToken = (text: string, { fg, bg, fg_truecolor, bg_truecolor, decorations, link }: Style): Token => {
@@ -55,7 +55,7 @@ const createToken = (text: string, { fg, bg, fg_truecolor, bg_truecolor, decorat
 
 // --- [CURSOR] --------------------------------------------------------------------------
 
-const sliceTokens = (line: Iterable<Token>, from: number, to: number): readonly Token[] => Array.mapAccum(line, 0, (at, [text, ...tokenStyle]): readonly [number, Token] => [at + text.length, [text.slice(Math.max(0, from - at), Math.max(0, to - at)), ...tokenStyle]])[1].filter(([text]) => text !== '');
+const sliceTokens = (line: Iterable<Token>, from: number, to: number): readonly Token[] => Array.mapAccum(line, 0, (offset, [text, ...tokenStyle]): readonly [number, Token] => [offset + text.length, [text.slice(Math.max(0, from - offset), Math.max(0, to - offset)), ...tokenStyle]])[1].filter(([text]) => text !== '');
 
 const createBlank = (width: number): readonly Token[] => (width > 0 ? [[' '.repeat(width)]] : []);
 

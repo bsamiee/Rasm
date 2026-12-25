@@ -7,17 +7,26 @@ import { codeLayer } from '#/code/grammars';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ LinePressed: { at: Schema.String } });
+const Message = UiSchema.TaggedEnum({ LinePressed: { address: Schema.String } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const ReviewedChange = Html.component({ name: 'ReviewedChange', props: Schema.Struct({ before: Schema.String, after: Schema.String, layout: Schema.Literals(['unified', 'split']) }), model: Schema.Struct({ at: Schema.String }), message: Message }).make({
-    init: () => ({ at: '' }),
-    update: { LinePressed: ($, { at }) => $.set({ at }) },
-    view: (h, { at }) => {
+const ReviewedChange = Html.component({ name: 'ReviewedChange', props: Schema.Struct({ before: Schema.String, after: Schema.String, layout: Schema.Literals(['unified', 'split']) }), model: Schema.Struct({ address: Schema.String }), message: Message }).make({
+    init: () => ({ address: '' }),
+    update: { LinePressed: ($, { address }) => $.set({ address }) },
+    view: (h, { address: pressedAddress }) => {
         const { before, after, layout } = h.props;
-        const name = ({ side, line }: { readonly side: string; readonly line: number }) => `${side} ${line}`;
-        return CodeDiff(h, { label: 'total.ts', language: 'typescript', before, after, context: 1, layout, onLinePress: (address) => Message.LinePressed({ at: name(address) }), renderAnnotation: (address) => (name(address) === at ? h.p.attr('role', 'note').children(`Note on ${at}`) : undefined) });
+        const formatAddress = ({ side, line }: { readonly side: string; readonly line: number }) => `${side} ${line}`;
+        return CodeDiff(h, {
+            label: 'total.ts',
+            language: 'typescript',
+            before,
+            after,
+            context: 1,
+            layout,
+            onLinePress: (address) => Message.LinePressed({ address: formatAddress(address) }),
+            renderAnnotation: (address) => (formatAddress(address) === pressedAddress ? h.p.attr('role', 'note').children(`Note on ${pressedAddress}`) : undefined),
+        });
     },
 });
 
