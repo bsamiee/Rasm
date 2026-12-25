@@ -42,7 +42,7 @@ const ERRNO: Record.ReadonlyRecord<string, number> = {
     ),
     ...constants.errno,
 };
-const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
+const ERROR_TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
     KERN_NO_ACCESS: 'PermissionDenied',
     KERN_DENIED: 'PermissionDenied',
     KERN_PROTECTION_FAILURE: 'PermissionDenied',
@@ -81,10 +81,10 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     make: Effect.gen(function* () {
         const module: string = Ffi.key;
         const ffi = yield* Effect.tryPromise({ try: () => import('node:ffi'), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module, method: 'make', pathOrDescriptor: 'node:ffi', cause }) });
-        const images = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+        const libraryStack = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
         const directory = isSea() ? join(dirname(execPath), '..', 'Frameworks') : UndefinedOr.map(findPackageJSON(import.meta.url), (manifest) => join(dirname(manifest), 'native'));
         const libraries = new Map<string, DynamicLibrary>();
-        const library = (image: string) => libraries.getOrInsertComputed(image, (installed) => images.use(new ffi.DynamicLibrary(isAbsolute(installed) || directory === undefined ? installed : join(directory, relative('@rpath', installed)))));
+        const library = (image: string) => libraries.getOrInsertComputed(image, (installed) => libraryStack.use(new ffi.DynamicLibrary(isAbsolute(installed) || directory === undefined ? installed : join(directory, relative('@rpath', installed)))));
         const resolve = Function.memoize((definition: Definition) => library(definition.image).getFunction<FunctionSignature>(definition.symbol, definition));
         const bind = <const Definitions extends Record.ReadonlyRecord<string, Definition>>(definitions: Definitions) =>
             Struct.map(
@@ -291,7 +291,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         const label = `${Option.getOrElse(name, () => code)}`;
         const failure = { ...call, description: UndefinedOr.match(description, { onUndefined: () => label, onDefined: (text) => `${text} (${label})` }) };
         return Option.match(
-            Option.flatMap(name, (held) => Record.get(TAGS, held)),
+            Option.flatMap(name, (held) => Record.get(ERROR_TAGS, held)),
             { onNone: () => systemError({ ...failure, code: Option.getOrUndefined(name) })(), onSome: (_tag) => PlatformError.systemError({ ...failure, _tag }) },
         );
     };

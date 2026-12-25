@@ -15,7 +15,7 @@ import { DateTime, Duration, Effect, FileSystem, Layer, Option, Record, Stream, 
 const JOB = { Label: 'org.example.demo.agent', BundleProgram: 'Contents/MacOS/demo', ExitTimeOut: 17 };
 const JOBS = { 'demo.plist': JOB };
 
-const launched = Effect.fnUntraced(function* (jobs: (executable: string) => Record.ReadonlyRecord<string, Parameters<CoreFoundation['Service']['encodePropertyList']>[0]> = () => JOBS, watch: Processes['Service']['watch'] = () => Stream.empty) {
+const launchJob = Effect.fnUntraced(function* (jobs: (executable: string) => Record.ReadonlyRecord<string, Parameters<CoreFoundation['Service']['encodePropertyList']>[0]> = () => JOBS, watch: Processes['Service']['watch'] = () => Stream.empty) {
     const [{ encodePropertyList }, fs] = yield* Effect.all([CoreFoundation, FileSystem.FileSystem]);
     const bundle = join(yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath), 'Demo.app');
     const executable = join(bundle, JOB.BundleProgram);
@@ -28,15 +28,15 @@ const launched = Effect.fnUntraced(function* (jobs: (executable: string) => Reco
     return { bundle, executable, agents, launchd: yield* Launchd.make.pipe(Effect.provide(Layer.mock(Processes, { watch }))) };
 });
 
-const current = (jobs?: Parameters<typeof launched>[0]) =>
-    launched(jobs).pipe(
+const current = (jobs?: Parameters<typeof launchJob>[0]) =>
+    launchJob(jobs).pipe(
         Effect.flatMap(({ launchd }) => launchd.current),
         Effect.flatMap(Effect.fromOption),
     );
 
 const instance = (executable: string) => ({ pid: 700, instance: '0', started: DateTime.makeUnsafe(0), ppid: 1, pgid: 700, uid: 501, ruid: 501, rgid: 20, stat: 'SRUN' as const, comm: 'demo', executable: Option.some(executable) });
 
-const activated =
+const activate =
     ({ ffi }: Ffi['Service'], held: Int32Array) =>
     (...[, descriptors, count]: Parameters<Ffi['Service']['functions']['launch_activate_socket']>) => {
         assertInstanceOf(descriptors, BigUint64Array);
@@ -54,7 +54,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
         Effect.fnUntraced(function* () {
             const { functions } = yield* Ffi;
             vi.spyOn(functions, 'launch_activate_socket').mockReturnValue(constants.errno.ESRCH);
-            const { executable, launchd } = yield* launched(() => ({
+            const { executable, launchd } = yield* launchJob(() => ({
                 'wrong.plist': { Label: 'wrong', Program: '/usr/local/bin/unrelated' },
                 'matching.plist': { ...JOB, Sockets: { Web: { SockNodeName: '127.0.0.1', SockServiceName: '8765' }, Local: [{ SockPathName: '/var/run/first.sock' }, { SockPathName: '/var/run/second.sock' }] } },
             }));
@@ -86,7 +86,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
     suite.effect(
         'refuses two jobs running its executable',
         Effect.fnUntraced(function* () {
-            const { executable, agents, launchd } = yield* launched((program) => ({ 'first.plist': JOB, 'second.plist': { Label: 'another', Program: program } }));
+            const { executable, agents, launchd } = yield* launchJob((program) => ({ 'first.plist': JOB, 'second.plist': { Label: 'another', Program: program } }));
             const { reason } = yield* Effect.flip(launchd.current);
             assert.include(reason, { _tag: 'InvalidData', method: 'current', pathOrDescriptor: executable });
             assert.include(reason.message, `${agents}/first.plist and ${agents}/second.plist`);
@@ -96,7 +96,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
     suite.effect(
         'has no job when none runs its executable, and still lists those of the bundle',
         Effect.fnUntraced(function* () {
-            const { bundle, agents, launchd } = yield* launched(() => ({ 'agent.plist': { Label: 'org.example.other', ProgramArguments: ['bin/other', '--serve'] }, 'tool.plist': { Label: 'org.example.tool', Program: 'tool' } }));
+            const { bundle, agents, launchd } = yield* launchJob(() => ({ 'agent.plist': { Label: 'org.example.other', ProgramArguments: ['bin/other', '--serve'] }, 'tool.plist': { Label: 'org.example.tool', Program: 'tool' } }));
             assertNone(yield* launchd.current);
             const jobs = yield* launchd.jobs(bundle);
             assert.deepStrictEqual(
@@ -112,7 +112,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
     suite.effect(
         'refuses a job that names no program',
         Effect.fnUntraced(function* () {
-            const { bundle, agents, launchd } = yield* launched(() => ({ 'demo.plist': { Label: 'org.example.demo' } }));
+            const { bundle, agents, launchd } = yield* launchJob(() => ({ 'demo.plist': { Label: 'org.example.demo' } }));
             assert.include((yield* Effect.flip(launchd.jobs(bundle))).reason, { _tag: 'InvalidData', method: 'jobs', pathOrDescriptor: join(agents, 'demo.plist') });
         }),
     );
@@ -127,7 +127,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
             const folder = yield* fs.makeTempDirectoryScoped();
             yield* fs.writeFileString(join(folder, 'launchctl'), `#!/bin/sh\nprintf '%s' "$*" >"$0.arguments"\necho 700\n`, { mode: 0o755 });
             vi.stubEnv('PATH', `${folder}:${process.env['PATH']}`);
-            const { launchd } = yield* launched(undefined, (pid) => (pid === 700 ? Stream.make(instance('/usr/libexec/xpcproxy'), instance('/usr/local/bin/demo')) : Stream.empty));
+            const { launchd } = yield* launchJob(undefined, (pid) => (pid === 700 ? Stream.make(instance('/usr/libexec/xpcproxy'), instance('/usr/local/bin/demo')) : Stream.empty));
             const running = yield* launchd.start(JOB.Label, options);
             assertSome(running.executable, '/usr/local/bin/demo');
             assert.strictEqual(yield* fs.readFileString(join(folder, 'launchctl.arguments')), `kickstart ${flags}-p ${options?.domain ?? `gui/${userInfo().uid}`}/${JOB.Label}`);
@@ -137,9 +137,9 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
     suite.effect(
         'returns every activated descriptor and frees the list launchd allocated',
         Effect.fnUntraced(function* () {
-            const [native, { launchd }] = yield* Effect.all([Ffi, launched()]);
+            const [native, { launchd }] = yield* Effect.all([Ffi, launchJob()]);
             const listed = Int32Array.of(19, 27);
-            vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation(activated(native, listed));
+            vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation(activate(native, listed));
             const freed = vi.spyOn(native.functions, 'free').mockReturnValue(undefined);
             assertSome(yield* launchd.activate('Web'), [19, 27]);
             assert.deepStrictEqual(freed.mock.calls, [[native.ffi.getRawPointer(listed)]]);
@@ -149,7 +149,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
     suite.effect(
         'reports a refused activation as PermissionDenied',
         Effect.fnUntraced(function* () {
-            const [{ functions }, { launchd }] = yield* Effect.all([Ffi, launched()]);
+            const [{ functions }, { launchd }] = yield* Effect.all([Ffi, launchJob()]);
             vi.spyOn(functions, 'launch_activate_socket').mockReturnValue(constants.errno.EACCES);
             assert.include((yield* Effect.flip(launchd.activate('Web'))).reason, { _tag: 'PermissionDenied', method: 'activate', pathOrDescriptor: 'Web' });
         }),
@@ -158,7 +158,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
     suite.effect(
         'finds no socket in a process launchd does not run and refuses a name holding a NUL',
         Effect.fnUntraced(function* () {
-            const { launchd } = yield* launched();
+            const { launchd } = yield* launchJob();
             assertNone(yield* launchd.activate('Local'));
             assert.strictEqual((yield* Effect.flip(launchd.activate('Local\0extra'))).reason._tag, 'BadArgument');
         }),
@@ -169,8 +169,8 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
         Effect.fnUntraced(function* () {
             const native = yield* Ffi;
             vi.spyOn(native.functions, 'free').mockReturnValue(undefined);
-            const called = vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...given) => activated(native, name === 'Admin' ? Int32Array.of(19, 27) : Int32Array.of(31))(name, ...given));
-            const { launchd } = yield* launched(() => ({ 'demo.plist': { ...JOB, Sockets: { Admin: { SockServiceName: '81' }, Web: { SockServiceName: '80' } } } }));
+            const called = vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...given) => activate(native, name === 'Admin' ? Int32Array.of(19, 27) : Int32Array.of(31))(name, ...given));
+            const { launchd } = yield* launchJob(() => ({ 'demo.plist': { ...JOB, Sockets: { Admin: { SockServiceName: '81' }, Web: { SockServiceName: '80' } } } }));
             const first = yield* launchd.current;
             const second = yield* launchd.current;
             assert.deepStrictEqual(Option.map(first, Struct.get('sockets')), Option.some({ Admin: [19, 27], Web: [31] }));
@@ -184,7 +184,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', 
         Effect.fnUntraced(function* () {
             const native = yield* Ffi;
             vi.spyOn(native.functions, 'free').mockReturnValue(undefined);
-            vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...given) => (name === 'Second' ? activated(native, Int32Array.of(19))(name, ...given) : constants.errno.ESRCH));
+            vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...given) => (name === 'Second' ? activate(native, Int32Array.of(19))(name, ...given) : constants.errno.ESRCH));
             const { sockets } = yield* current(() => ({ 'demo.plist': { ...JOB, Sockets: { First: { SockPathName: '/var/run/first' }, Second: { SockPathName: '/var/run/second' } } } }));
             assert.deepStrictEqual(sockets, { Second: [19] });
         }),

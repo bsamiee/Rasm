@@ -1,7 +1,7 @@
 {
     "name": "@rasm/darwin",
     "version": "0.1.0",
-    "description": "macOS system calls of a Node process through node:ffi: property lists and preferences, Darwin notifications, host pressure and power state, keychain items and a key-value store over them, Vision text and document recognition with its @rasm/pdf recognizer, launchd jobs and their sockets, process inspection, code signing, unified log writes, and network, memory, and task counters",
+    "description": "macOS system calls of a Node process through node:ffi: property lists and preferences, Darwin notifications, host pressure and power state, keychain items and a key-value store over them, Vision text and document recognition with its @rasm/pdf recognizer, launchd jobs and their sockets, process inspection, code signing, unified log writes, and network, memory, and task statistics",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",

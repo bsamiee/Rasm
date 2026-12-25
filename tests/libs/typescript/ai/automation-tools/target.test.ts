@@ -231,7 +231,7 @@ it.effect.each([
     { trouble: 'the target stopped responding', status: { _tag: 'unresponsive', thread: 'running', source: 'accessibility' }, troubled: false },
 ] as const)('states the pressure on the machine where $trouble', ({ status, troubled }) =>
     Effect.gen(function* () {
-        const pressure = { memory: { pressure: 'DISPATCH_MEMORYPRESSURE_WARN', freePercentage: 18 }, thermal: 'kOSThermalPressureLevelHeavy', advisory: { user: 'kIOSystemLoadAdvisoryLevelBad' }, lowPowerMode: true } as const;
+        const pressure = { memory: { pressure: 'DISPATCH_MEMORYPRESSURE_WARN', freePercentage: 18 }, thermal: 'kOSThermalPressureLevelHeavy', loadAdvisory: { user: 'kIOSystemLoadAdvisoryLevelBad' }, lowPowerMode: true } as const;
         const { run, list } = yield* open({ pressure: Effect.succeed(pressure) });
         yield* list([Instance.Watched.make(Struct.assign(instance, { state: Instance.State.cases.running.make({ active: true, status, windows: [window] }) }))]);
         assert.deepStrictEqual((yield* run(hostState(troubled))).value, { pressure: Result.succeed(pressure) });

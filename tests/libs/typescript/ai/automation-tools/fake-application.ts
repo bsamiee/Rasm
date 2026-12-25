@@ -67,7 +67,7 @@ const target = new ApplicationInterface({ application: installation, watched: in
 const stats = ({ first = '2026-01-01T00:00:00Z', ...fields }: { readonly first?: string; readonly lastBuild?: string } = {}) => ({ seen: 1, absent: { openings: 0, chance: 1, last: first }, first, last: first, lastOpened: first, ...fields });
 const storedControl = (text: string, fields?: Parameters<typeof stats>[0]) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(fields) });
 const failUnexpected = () => Effect.die(new Error('unexpected host call'));
-const ordinaryPressure = Effect.succeed({ memory: { pressure: 'DISPATCH_MEMORYPRESSURE_NORMAL', freePercentage: 61 }, thermal: 'kOSThermalPressureLevelNominal', advisory: {}, lowPowerMode: false } as const);
+const ordinaryPressure = Effect.succeed({ memory: { pressure: 'DISPATCH_MEMORYPRESSURE_NORMAL', freePercentage: 61 }, thermal: 'kOSThermalPressureLevelNominal', loadAdvisory: {}, lowPowerMode: false } as const);
 
 const FakeApplication: {
     readonly installation: typeof installation;
