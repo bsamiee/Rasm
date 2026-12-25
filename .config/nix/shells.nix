@@ -1,4 +1,9 @@
-{ inputs, lib, ... }:
+{
+  inputs,
+  lib,
+  withSystem,
+  ...
+}:
 {
   perSystem =
     { config, pkgs, ... }:
@@ -497,6 +502,9 @@
               "GOOGLE_CREDENTIALS"
             ];
             env = {
+              BLENDER_BIN = withSystem "x86_64-linux" (
+                { pkgs, ... }: builtins.unsafeDiscardStringContext (lib.getExe pkgs.local.blender-daily-linux)
+              );
               CALLER_PLATFORM = pkgs.stdenv.hostPlatform.node.platform;
               CARGO_INCREMENTAL = "1";
               IMAGE_ROOTS = "$HOME/.local/share/pnpm /usr/local/cargo $HOME/.nuget/packages $PWD/.venv $PWD/${blenderRoot}/.venv";

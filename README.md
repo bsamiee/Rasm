@@ -179,7 +179,7 @@ Suites under `tests/` separate unit and integration suites, end-to-end suites, b
 - Host suites bypass task caches and run through `test-host`
 
 Host prerequisites:
-- Blender suites install the built ZIP in an isolated profile. Use the Linux host from the Blender shell or set `BLENDER_BIN` to an installed host
+- Blender suites install the built ZIP in an isolated profile. Sandboxes and shell `blender` hold the Linux host, and `BLENDER_BIN` names an installed one elsewhere
 - Pass `-c headless` for windowless Rhino cases
 - Use the same Rhino major and at least the build at the lower bound of `RhinoSdkLine` in [Directory.Build.props](Directory.Build.props)
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects
