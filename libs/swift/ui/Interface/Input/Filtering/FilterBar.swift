@@ -191,17 +191,6 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CasePathable {
-    fileprivate subscript<Member: Hashable>(case path: CaseKeyPath<Self, Member>, absent absent: Member) -> Member {
-        get { self[case: path] ?? absent }
-        set { self = self[case: path] == nil ? self : path(newValue) }
-    }
-}
-
-extension Binding where Value: CasePathable {
-    fileprivate subscript<Member: Hashable>(case path: CaseKeyPath<Value, Member>) -> Binding<Member>? { wrappedValue[case: path].map { self[dynamicMember: \.[case: path, absent: $0]] } }
-}
-
 extension FilterCondition {
     fileprivate func summary(of title: Text, options: [(id: String, title: String)]) -> Text {
         let (relation, value): (LocalizedStringResource, Text?) =

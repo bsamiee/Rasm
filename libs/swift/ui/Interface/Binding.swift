@@ -1,6 +1,19 @@
+public import CasePathsCore
 public import Foundation
 internal import Logging
 public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private final class LastValue<Member>: Hashable {
+    let value: Member
+
+    init(_ value: Member) { self.value = value }
+
+    static func == (lhs: LastValue, rhs: LastValue) -> Bool { lhs === rhs }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,5 +38,34 @@ extension Binding where Value == Data? {
                 case .failure(let error): logger.warning("Failed to store a value", metadata: ["type": "\(Model.self)", "error": "\(error)"])
                 }
             })
+    }
+}
+
+extension Binding {
+    public subscript<Member>(case path: CaseKeyPath<Value, Member>) -> Binding<Member>? where Value: CasePathable {
+        wrappedValue[case: path].map { last in self[dynamicMember: \.[case: path, last: LastValue(last)]] }
+    }
+
+    public subscript<Enum: CasePathable, Member>(case path: CaseKeyPath<Enum, Member>) -> Binding<Member?> where Value == Enum? { self[dynamicMember: \.[payload: path]] }
+
+    public subscript<Enum: CasePathable>(case path: CaseKeyPath<Enum, Void>) -> Binding<Bool> where Value == Enum? { self[dynamicMember: \.[holds: path]] }
+}
+
+extension CasePathable {
+    fileprivate subscript<Member>(case path: CaseKeyPath<Self, Member>, last last: LastValue<Member>) -> Member {
+        get { self[case: path] ?? last.value }
+        set { self = self[case: path] == nil ? self : path(newValue) }
+    }
+}
+
+extension Optional where Wrapped: CasePathable {
+    fileprivate subscript<Member>(payload path: CaseKeyPath<Wrapped, Member>) -> Member? {
+        get { self?[case: path] }
+        set { self = self?[case: path] == nil ? self : newValue.map { path($0) } }
+    }
+
+    fileprivate subscript(holds path: CaseKeyPath<Wrapped, Void>) -> Bool {
+        get { self?[case: path] != nil }
+        set { self = newValue || self?[case: path] == nil ? self : nil }
     }
 }
