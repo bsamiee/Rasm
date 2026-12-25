@@ -21,6 +21,7 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/benchmark": "workspace:*",
+        "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/testing": "workspace:*"
     },

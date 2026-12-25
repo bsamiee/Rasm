@@ -260,7 +260,8 @@ const suites = {
         const fs = yield* FileSystem.FileSystem;
         const workspace = yield* cloneWorkspace(context.workspace);
         const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'hk-bench-' });
-        const env = { ...process.env, PATH: [join(workspace, 'node_modules/.bin'), ...Array.fromNullishOr(process.env['PATH'])].join(delimiter) };
+        const inherited = { ...process.env, ...context.environment };
+        const env = { ...inherited, PATH: [join(workspace, 'node_modules/.bin'), ...Array.fromNullishOr(inherited['PATH'])].join(delimiter) };
         const checked = yield* Effect.forEach(
             HK_FILES,
             Effect.fnUntraced(function* ({ name, patterns, limit }) {

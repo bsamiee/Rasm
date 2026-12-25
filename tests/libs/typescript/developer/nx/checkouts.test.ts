@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { checkouts } from '@rasm/nx/checkouts';
 import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect } from 'effect';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -45,6 +45,14 @@ describe('checkouts', () => {
         const observed = await checkOut('upstream', (tree, { base, head }) => ({ sha: base.sha, inputs: [base, head].map(({ root }) => read(root, 'input.txt')), cache: base.environment['CACHE_DIR'] === join(tree, '.cache'), head }));
 
         expect(observed).toStrictEqual({ sha: fork, inputs: ['fork', 'head'], cache: true, head: { root: workspace.root, environment: {} } });
+    });
+
+    it('maps each path below one checkout to its place in another, those that already stand there and those of the machine as they are', ({ workspace }) => {
+        const { root } = workspace;
+        const tree = join(root, '.cache', 'merge-base');
+        vi.stubEnv('PATH', [join(root, 'node_modules', '.bin'), join(tree, 'tools'), dirname(root), `${root}-beside`].join(delimiter));
+
+        expect([tree, root].map((at) => checkouts.environmentIn({ root, tree: at })['PATH'])).toStrictEqual([[join(tree, 'node_modules', '.bin'), join(tree, 'tools'), dirname(root), `${root}-beside`].join(delimiter), undefined]);
     });
 
     it('moves the one tree of the repository between merge bases, keeping what a run built, dropping what it left untracked, and reading the root files Git ignores from the workspace', async ({ workspace, history: { commit, read, checkOut } }) => {

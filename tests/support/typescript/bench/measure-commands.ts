@@ -11,7 +11,7 @@ const WARMUP = 3;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const measureCommands = Effect.fnUntraced(function* <E, R, E2, R2>(
-    { mode, profiles }: { readonly mode: string; readonly profiles: string },
+    { environment, mode, profiles }: { readonly environment: Record.ReadonlyRecord<string, string>; readonly mode: string; readonly profiles: string },
     commands: (
         scratch: string,
     ) => Effect.Effect<
@@ -22,7 +22,7 @@ const measureCommands = Effect.fnUntraced(function* <E, R, E2, R2>(
 ) {
     const fs = yield* FileSystem.FileSystem;
     const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-commands-' });
-    const env = { ...Record.filter(process.env, (_, key) => KEPT.test(key)), LANG: 'C.UTF-8', TMPDIR: scratch };
+    const env = { ...Record.filter({ ...process.env, ...environment }, (_, key) => KEPT.test(key)), LANG: 'C.UTF-8', TMPDIR: scratch };
     const rows = Array.map(yield* commands(scratch), ({ argv, runs, verify, profile, ...row }) => {
         const start = (flags: Pick<Parameters<typeof hyperfine>[1], 'runs' | 'warmup' | 'output'>, added = {}) => hyperfine(argv, { ...row, ...flags, cwd: scratch, env: { ...env, ...added } });
         const written = (folder: string, added = {}) => {

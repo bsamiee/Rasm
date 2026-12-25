@@ -38,6 +38,7 @@ const suites = {
             context,
             Effect.fnUntraced(function* (scratch) {
                 const fs = yield* FileSystem.FileSystem;
+                const inside = { cwd: context.workspace, env: context.environment };
                 const guard = join(context.workspace, 'plugins/antigravity/orchestrate/hooks/orchestrate_guard.py');
                 const python = join(context.workspace, FOUNDRY.python);
                 const { script, version, commands } = yield* run(
@@ -47,15 +48,15 @@ const suites = {
                         '-c',
                         `import json; from importlib.metadata import distribution; held = distribution("${FOUNDRY.distribution}"); (script,) = held.entry_points.select(group="console_scripts"); print(json.dumps({"script": script.name, "version": held.version, "commands": [name for name in script.load() if not name.startswith("-")]}))`,
                     ],
-                    { cwd: context.workspace },
+                    inside,
                 ).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(ConsoleScript)(stdout)));
                 const foundry = join(dirname(python), script);
-                const metadata = yield* run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: context.workspace }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(CargoMetadata)(stdout)));
+                const metadata = yield* run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], inside).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(CargoMetadata)(stdout)));
                 const derang = yield* Array.findFirst(metadata.packages, ({ name }) => name === DERANG.crate).pipe(
                     Option.flatMap((crate) => Array.findFirst(crate.targets, ({ kind }) => kind.includes('bin')).pipe(Option.map(({ name }) => ({ name, version: crate.version })))),
                     Effect.fromOption(() => BenchmarkError.of({ _tag: 'Missing', expected: `binary target of ${DERANG.crate}` }, DERANG.crate)),
                 );
-                yield* run(['nx', 'build', DERANG.crate, '-c', DERANG.profile], { cwd: context.workspace });
+                yield* run(['nx', 'build', DERANG.crate, '-c', DERANG.profile], inside);
                 const invocation = yield* fs.readFileString(join(INPUTS, 'pre-invocation.json')).pipe(Effect.flatMap(Schema.decodeEffect(Invocation)));
                 const input = join(scratch, 'pre-invocation.json');
                 yield* Schema.encodeEffect(Invocation)({ ...invocation, artifactDirectoryPath: scratch }).pipe(Effect.flatMap((text) => fs.writeFileString(input, text)));

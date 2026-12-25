@@ -7479,6 +7479,9 @@ importers:
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
+      '@rasm/nx':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/developer/nx
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process

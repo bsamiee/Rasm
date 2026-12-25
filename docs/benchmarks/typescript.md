@@ -175,6 +175,7 @@ Raw samples reach the gate through one path:
 - Vitest reports go to `outputDir`, and harness reports to `.artifacts/bench/<ecosystem>/<suite>.json`
 - Vitest's `writeResult` and `bench.from()` baselines stay unused, as the merge base is the one reference
 - Harnesses outside Vitest hand `runBenchmarks` one function per suite returning `Suite` rows, which the gate merges by round
+- Suites start each program with `environment`, the variables of the run with paths below head pointing into the measured checkout
 
 Merge-base side:
 - Base checkouts install their own `node_modules`, as pnpm's relative workspace links in head's resolve back into head sources

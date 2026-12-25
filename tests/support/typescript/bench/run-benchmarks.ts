@@ -2,6 +2,7 @@ import { basename, join } from 'node:path';
 import { versions } from 'node:process';
 import { Comparison } from '@rasm/benchmark/comparison';
 import type { Suite } from '@rasm/benchmark/suite';
+import { checkouts } from '@rasm/nx/checkouts';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Effect, flow, Option, Schema, Struct } from 'effect';
 import { Command, Flag } from 'effect/cli';
@@ -19,7 +20,7 @@ const runBenchmarks = <const Name extends string, const Modes extends readonly s
     readonly project: string;
     readonly ecosystem: string;
     readonly modes: Modes;
-    readonly suites: Readonly<Record<Name, (context: { readonly workspace: string; readonly profiles: string; readonly mode: 'compare' | Modes[number] }) => Effect.Effect<(typeof Suite.Measurement)['Encoded']['benchmarks'], E, R>>>;
+    readonly suites: Readonly<Record<Name, (context: { readonly workspace: string; readonly environment: Readonly<Record<string, string>>; readonly profiles: string; readonly mode: 'compare' | Modes[number] }) => Effect.Effect<(typeof Suite.Measurement)['Encoded']['benchmarks'], E, R>>>;
     readonly prepare?: (tree: string) => Effect.Effect<unknown, E2, R2>;
 }) => {
     const names = Struct.keys(suites);
@@ -48,7 +49,7 @@ const runBenchmarks = <const Name extends string, const Modes extends readonly s
                         base: Option.getOrUndefined(prior),
                         host: { nodeVersion: versions.node, v8Version: versions.v8 },
                         report: join(artifacts, `${selected}.json`),
-                        measure: ({ root: workspace }) => Effect.map(suites[selected]({ workspace, profiles, mode }), (benchmarks) => ({ benchmarks })),
+                        measure: ({ root: workspace }) => Effect.map(suites[selected]({ workspace, environment: checkouts.environmentIn({ root, tree: workspace }), profiles, mode }), (benchmarks) => ({ benchmarks })),
                     }),
                 { discard: true },
             ).pipe(Effect.catch(flow(Array.map(Cause.makeFailReason), Cause.fromReasons, Effect.failCause)));
