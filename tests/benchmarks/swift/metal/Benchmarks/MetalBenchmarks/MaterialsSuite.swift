@@ -53,17 +53,17 @@ private let lighting = MaterialLighting(lights: [
     .init(direction: simd_normalize(SIMD3(0.5, 0.6, 1)), intensity: 1.2), .init(direction: simd_normalize(SIMD3(-0.6, -0.3, 0.8)), intensity: 0.6, color: .cyan)
 ])
 
-private func backdrops(_ phase: Float) -> KeyValuePairs<String, BackgroundEffect> {
+private func backdrops(_ phase: Float) -> KeyValuePairs<String, any BackgroundEffect> {
     let drift = SIMD2<Float>(0.05, -0.04) * (1 + phase)
     return [
-        "colorField": .colorField(
+        "pointGradient": PointGradient(
             points: [
                 .init(position: SIMD2(0.2, 0.25), color: .blue, drift: drift), .init(position: SIMD2(0.8, 0.3), color: .purple, drift: -drift),
                 .init(position: SIMD2(0.5, 0.8), color: .orange, drift: SIMD2(drift.y, drift.x))
-            ], speed: 0.4), "girih": .girih(.init(contactAngle: .degrees(30 + 12 * Double(phase)))), "studio": .studio(horizon: 0.5 + 0.1 * phase), "aurora": .aurora(altitude: 0.6 + 0.1 * phase),
-        "silk": .silk(angle: .degrees(22 + 20 * Double(phase))), "threads": .threads(spread: 0.4 + 0.1 * phase),
-        "hexPulse": .hexPulse(events: [.init(origin: SIMD2(0.5, 0.5), time: 0), .init(origin: SIMD2(0.3 + 0.2 * phase, 0.7), time: 0.2, strength: 0.8)]), "truchet": .truchet(phase: phase),
-        "layeredRidges": .layeredRidges(sunHeight: 0.45 + 0.2 * phase)
+            ], speed: 0.4), "girih": Girih(contactAngle: .degrees(30 + 12 * Double(phase))), "studio": StudioSweep(horizon: 0.5 + 0.1 * phase), "aurora": Aurora(altitude: 0.6 + 0.1 * phase),
+        "silk": Silk(angle: .degrees(22 + 20 * Double(phase))), "threads": LightThreads(spread: 0.4 + 0.1 * phase),
+        "hexPulse": HexPulse(events: [.init(origin: SIMD2(0.5, 0.5), time: 0), .init(origin: SIMD2(0.3 + 0.2 * phase, 0.7), time: 0.2, strength: 0.8)]), "truchet": Truchet(phase: phase),
+        "layeredRidges": LayeredRidges(sunHeight: 0.45 + 0.2 * phase)
     ]
 }
 
