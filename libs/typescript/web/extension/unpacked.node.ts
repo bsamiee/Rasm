@@ -8,10 +8,11 @@ import { UnpackedCalls } from '#/unpacked';
 class ServiceWorkers {
     readonly #session: CDPSession;
     readonly #versions = new Map<string, { readonly scriptURL: string; readonly status: string; readonly runningStatus: string }>();
-    readonly errors = new Set<string>();
+    readonly errors: Set<string>;
 
-    private constructor(session: CDPSession) {
+    private constructor(session: CDPSession, errors: Set<string>) {
         this.#session = session;
+        this.errors = errors;
         session.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
             versions.forEach((version) => {
                 this.#versions.set(version.versionId, version);
@@ -22,8 +23,8 @@ class ServiceWorkers {
         });
     }
 
-    static observe(session: CDPSession) {
-        return Effect.sync(() => new ServiceWorkers(session)).pipe(Effect.tap(() => ExtensionError.call('service workers', () => session.send('ServiceWorker.enable'))));
+    static observe(session: CDPSession, errors = new Set<string>()) {
+        return Effect.sync(() => new ServiceWorkers(session, errors)).pipe(Effect.tap(() => ExtensionError.call('service workers', () => session.send('ServiceWorker.enable'))));
     }
 
     start(origin: string) {
@@ -48,14 +49,20 @@ class ServiceWorkers {
         return this.#until(() => this.#under(origin).every(([, { status }]) => status === 'redundant'));
     }
 
-    activated<E, R>(context: BrowserContext, load: Effect.Effect<{ readonly id: string }, E, R>, previous?: Worker) {
+    loaded<E, R>(context: BrowserContext, load: Effect.Effect<{ readonly id: string }, E, R>, previous?: Worker) {
         return Effect.gen({ self: this }, function* () {
             const known = new Set(this.#versions.keys());
             const { id } = yield* load;
+            return { id, worker: yield* this.activated(context, id, { previous, known }) };
+        });
+    }
+
+    activated(context: BrowserContext, id: string, { previous, known = new Set() }: { readonly previous: Worker | undefined; readonly known?: ReadonlySet<string> }) {
+        return Effect.gen({ self: this }, function* () {
             const isNext = (candidate: Worker) => candidate !== previous && new URL(candidate.url()).host === id;
             const worker = yield* Effect.tryPromise({ try: (signal) => Promise.resolve(context.serviceWorkers().find(isNext) ?? context.waitForEvent('serviceworker', { predicate: isNext, signal, timeout: 0 })), catch: ExtensionError.from({ _tag: 'Unavailable' }, `service worker of ${id}`) });
             yield* this.#until(() => this.#under(`chrome-extension://${id}/`).some(([versionId, { status }]) => !known.has(versionId) && status === 'activated'));
-            return { id, worker };
+            return worker;
         });
     }
 
@@ -113,7 +120,7 @@ class UnpackedExtension {
             const browser = yield* attachSession(context);
             const serviceWorkers = yield* Effect.flatMap(attachSession(context, context.pages().at(0)), ServiceWorkers.observe);
             const loaded = yield* Effect.acquireRelease(
-                serviceWorkers.activated(
+                serviceWorkers.loaded(
                     context,
                     ExtensionError.call(folder, () => browser.send('Extensions.loadUnpacked', { path: folder })),
                 ),
@@ -150,7 +157,7 @@ class UnpackedExtension {
     }
 
     #replace<E, R>(load: Effect.Effect<{ readonly id: string }, E, R>) {
-        return Effect.suspend(() => this.#serviceWorkers.activated(this.#context, load, this.#worker)).pipe(
+        return Effect.suspend(() => this.#serviceWorkers.loaded(this.#context, load, this.#worker)).pipe(
             Effect.map(({ worker }) => {
                 this.#worker = worker;
                 return worker;
@@ -159,6 +166,28 @@ class UnpackedExtension {
     }
 
     // --- [PAGES]
+
+    openIncognito() {
+        return Effect.gen({ self: this }, function* () {
+            const worker = yield* this.reload({ enableInIncognito: true });
+            const [page, isSplit] = yield* Effect.all(
+                [Effect.tryPromise({ try: (signal) => this.#context.waitForEvent('page', { signal, timeout: 0 }), catch: ExtensionError.from({ _tag: 'Missing', expected: 'Incognito window' }, this.#folder) }), ExtensionError.call(this.#folder, () => worker.evaluate(UnpackedCalls.openIncognito))],
+                { concurrency: 'unbounded' },
+            );
+            return { page, extension: isSplit ? yield* this.#attachSplit(page, worker) : this };
+        });
+    }
+
+    setZoom(page: Page, factor: number) {
+        return Effect.gen({ self: this }, function* () {
+            const [windowId, worker] = yield* Effect.all([this.#raise(page), this.startWorker()]);
+            const tabId = yield* ExtensionError.call(page.url(), () => worker.evaluate(UnpackedCalls.activeTab, windowId), { _tag: 'Unreadable' });
+            const previous = yield* ExtensionError.call(page.url(), () => worker.evaluate(UnpackedCalls.readZoom, tabId), { _tag: 'Unreadable' });
+            const ratio = yield* ExtensionError.call(page.url(), () => page.evaluate(UnpackedCalls.pixelRatio), { _tag: 'Unreadable' });
+            yield* ExtensionError.call(page.url(), () => worker.evaluate(UnpackedCalls.setZoom, { tabId, factor }));
+            yield* ExtensionError.call(page.url(), () => page.waitForFunction(UnpackedCalls.isDrawnAt, (ratio / previous) * factor));
+        });
+    }
 
     triggerAction(page: Page) {
         return Effect.gen({ self: this }, function* () {
@@ -203,6 +232,14 @@ class UnpackedExtension {
             const value: unknown = Reflect.get(result, 'value');
             return exceptionDetails === undefined ? value : yield* ExtensionError.of({ _tag: 'Refused', detail: exceptionDetails.exception?.description ?? exceptionDetails.text }, expression, exceptionDetails);
         }).pipe(Effect.scoped);
+    }
+
+    #attachSplit(page: Page, previous: Worker) {
+        return Effect.gen({ self: this }, function* () {
+            const serviceWorkers = yield* Effect.flatMap(attachSession(this.#context, page), (session) => ServiceWorkers.observe(session, this.#serviceWorkers.errors));
+            const worker = yield* serviceWorkers.activated(this.#context, this.id, { previous });
+            return new UnpackedExtension({ browser: this.#browser, context: this.#context, folder: this.#folder, serviceWorkers, worker, id: this.id });
+        });
     }
 
     #raise(page: Page) {

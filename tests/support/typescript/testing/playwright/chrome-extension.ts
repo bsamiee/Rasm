@@ -1,6 +1,6 @@
-import { chromium } from '@playwright/test';
+import { chromium, type Page } from '@playwright/test';
 import { UnpackedExtension } from '@rasm/web-extension/unpacked.node';
-import { Effect, Predicate, Record } from 'effect';
+import { Effect, Predicate, Record, Scope } from 'effect';
 import { test } from '#/playwright/test';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -20,15 +20,26 @@ const promised = (extension: UnpackedExtension) => {
         openPopup: run(extension.openPopup),
         readAction: run(extension.readAction),
         reload: run(extension.reload),
+        setZoom: run(extension.setZoom),
         startWorker: run(extension.startWorker),
         stopWorker: run(extension.stopWorker),
         triggerAction: run(extension.triggerAction),
     };
 };
 
+const withIncognito = (extension: UnpackedExtension, scope: Scope.Scope): ChromeExtension => ({
+    ...promised(extension),
+    openIncognito: () =>
+        extension.openIncognito().pipe(
+            Effect.map((opened) => ({ page: opened.page, extension: withIncognito(opened.extension, scope) })),
+            Scope.provide(scope),
+            Effect.runPromise,
+        ),
+});
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ChromeExtension = ReturnType<typeof promised>;
+type ChromeExtension = ReturnType<typeof promised> & { readonly openIncognito: () => Promise<{ readonly page: Page; readonly extension: ChromeExtension }> };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -70,10 +81,10 @@ const ChromeExtension = {
                 await context.unrouteAll({ behavior: 'ignoreErrors' });
             },
             extension: ({ context, closeTabs, problems }, use) =>
-                UnpackedExtension.load(context, folder).pipe(
-                    Effect.flatMap((extension) =>
+                Effect.all([UnpackedExtension.load(context, folder), Effect.scope]).pipe(
+                    Effect.flatMap(([extension, scope]) =>
                         Effect.promise(async () => {
-                            await use(promised(extension));
+                            await use(withIncognito(extension, scope));
                             await closeTabs();
                             extension.errors.forEach((error) => {
                                 problems.report(`service worker: ${error}`);

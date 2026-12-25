@@ -1,4 +1,4 @@
-import { expect, type Frame, type Locator, type Page, type Worker } from '@playwright/test';
+import { expect, type Frame, type Locator, type Page } from '@playwright/test';
 import { builtApp } from '@rasm/testing/built-app';
 import { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { Formatter, Schema } from 'effect';
@@ -10,13 +10,11 @@ class SwitcherPage {
 
     readonly page: Page;
     readonly #extension: ChromeExtension;
-    readonly #incognitoWorker: Worker | undefined;
     readonly host: Locator;
 
-    constructor(page: Page, extension: ChromeExtension, incognitoWorker?: Worker) {
+    constructor(page: Page, extension: ChromeExtension) {
         this.page = page;
         this.#extension = extension;
-        this.#incognitoWorker = incognitoWorker;
         this.host = page.locator('varaq-switcher');
     }
 
@@ -30,29 +28,25 @@ class SwitcherPage {
 
     async openTab(url: string, title: string) {
         const tab = await this.page.context().newPage();
-        await new SwitcherPage(tab, this.#extension, this.#incognitoWorker).open({ url, title, body: `<h1>${title}</h1>` });
+        await new SwitcherPage(tab, this.#extension).open({ url, title, body: `<h1>${title}</h1>` });
         return tab;
     }
 
-    async #worker() {
-        return this.#incognitoWorker ?? this.#extension.startWorker();
-    }
-
     tabs(url: string) {
-        return this.#worker().then((worker) => worker.evaluate((pattern) => browser.tabs.query({ url: pattern }), url));
+        return this.#extension.startWorker().then((worker) => worker.evaluate((pattern) => browser.tabs.query({ url: pattern }), url));
     }
 
     async activeUrl() {
-        const worker = await this.#worker();
+        const worker = await this.#extension.startWorker();
         return worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab?.url));
     }
 
     dispatch<A>(run: (dispatch: (command: string, tab: chrome.tabs.Tab | undefined) => Promise<unknown>, argument: A) => Promise<unknown>, argument: A) {
-        return this.#worker().then((worker) => worker.evaluate(`(${run.toString()})((command, tab) => Promise.resolve(Reflect.apply(Reflect.get(browser.commands.onCommand, 'dispatch'), browser.commands.onCommand, [command, tab])), ${Formatter.formatJson(argument)})`));
+        return this.#extension.startWorker().then((worker) => worker.evaluate(`(${run.toString()})((command, tab) => Promise.resolve(Reflect.apply(Reflect.get(browser.commands.onCommand, 'dispatch'), browser.commands.onCommand, [command, tab])), ${Formatter.formatJson(argument)})`));
     }
 
     async contentScriptMessages() {
-        const worker = await this.#worker();
+        const worker = await this.#extension.startWorker();
         const sent = await worker.evaluateHandle(() => {
             const messages = new Set<unknown>();
             browser.runtime.onConnect.addListener((port) => {
@@ -70,11 +64,8 @@ class SwitcherPage {
     }
 
     async openIncognito() {
-        const context = this.page.context();
-        const worker = await this.#extension.reload({ enableInIncognito: true });
-        const [tab, incognitoWorker] = await Promise.all([context.waitForEvent('page'), context.waitForEvent('serviceworker', (candidate) => new URL(candidate.url()).host === this.#extension.id && candidate !== worker), worker.evaluate(() => browser.windows.create({ incognito: true, url: 'about:blank' }))]);
-        await incognitoWorker.evaluate(() => browser.windows.getLastFocused().then(({ id }) => browser.windows.update(id ?? browser.windows.WINDOW_ID_NONE, { focused: true })));
-        const incognito = new SwitcherPage(tab, this.#extension, incognitoWorker);
+        const { page, extension } = await this.#extension.openIncognito();
+        const incognito = new SwitcherPage(page, extension);
         await incognito.open();
         return incognito;
     }
