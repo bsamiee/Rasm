@@ -261,7 +261,7 @@ Each suite or case group names the production change that turns it red and the m
 - `bench-network` `@rasm/rpc`: per-call framing, serialization, or serial queueing added to the duplex client (`wall_ns`, `alloc_bytes`)
 - `bench-network` `@rasm/ssh`: smaller SFTP request windows or an extra copy per chunk (`wall_ns`)
 - `bench-system` `@rasm/shell`: parse, resolution, or expansion doing work per line or word beyond one pass (`wall_ns`, `alloc_bytes`)
-- `bench-system` `@rasm/tui`: list search or cursor travel recomputing the whole viewport per step (`wall_ns`, `alloc_bytes`)
+- `bench-system` `@rasm/tui`: list search ranking its items more than once, or drawing past its window (`wall_ns`, `alloc_bytes`)
 - `bench-typography` `harfbuzzjs`: `@rasm/harfbuzz` build slowing module load or `shape` (`wall_ns`, `alloc_bytes`)
 - `bench-typography` `icu`: build or baked data of `@rasm/icu` slowing load, segmentation, reordering, or case mapping (`wall_ns`, `alloc_bytes`)
 - `bench-typography` `@rasm/typography`: shaping, line breaking, or kerning repeated per run, line, or glyph (`wall_ns`, `alloc_bytes`)

@@ -1,13 +1,17 @@
+import { OpenTui } from '@effect/ui-opentui';
+import { OpenTuiPlay } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
-import { TuiHarness } from '@rasm/tui/harness';
+import { mountTui } from '@rasm/tui/testing/mount-tui';
+import { playTui } from '@rasm/tui/testing/play-tui';
 import { List } from '@rasm/tui/widgets/list';
-import { Array, Cause, Effect, Equal, Function, Match, Schema } from 'effect';
+import { Array, Cause, Effect, Function, Match, Option, Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
+import { Command } from 'effect/ui';
 import { Locator, Story } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const STAGE = { width: 100, height: 24, depth: 24 } as const;
+const STAGE = { width: 100, height: 24, theme: { depth: 24 } } as const;
 const RESULTS = [
     { id: 'a', label: 'Amber stone' },
     { id: 'b', label: 'Bronze clay', disabled: true },
@@ -17,15 +21,20 @@ const RESULTS = [
 const StoryMessages = Schema.TaggedUnion({
     Moved: { by: Schema.Int.check(Schema.isBetween({ minimum: -5, maximum: 5 })) },
     Paged: { by: Schema.Int.check(Schema.isBetween({ minimum: -2, maximum: 2 })) },
-    First: {},
     Last: {},
-    Picked: { index: Schema.Int.check(Schema.isBetween({ minimum: -2, maximum: 10 })) },
+    Pressed: { index: Schema.Int.check(Schema.isBetween({ minimum: -2, maximum: 10 })) },
     Activated: {},
     Toggled: {},
     Queried: { query: Schema.Literals(['', 'amber', 'cobalt', 'zz']) },
     Resized: { height: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 6 })) },
-    Scrolled: { start: Schema.Int.check(Schema.isBetween({ minimum: -2, maximum: 10 })) },
+    Scrolled: { offset: Schema.Int.check(Schema.isBetween({ minimum: -2, maximum: 10 })) },
 });
+
+const Choosing = Schema.Struct({ filtered: Schema.Boolean });
+
+const ChooseProject = Command.make('test/tui/ChooseProject', { args: Choosing }, ({ filtered }) => List.open({ title: 'Materials', items: AsyncResult.success(RESULTS), empty: 'No materials', ...(filtered && { filter: { placeholder: 'Find material' } }) }));
+
+const Chooser = OpenTui.component({ name: 'Chooser', props: Choosing, model: Schema.Null, message: Schema.Option(List.Item), events: Schema.Option(List.Item) }).make({ init: ($) => $.set(null).run(ChooseProject.make($.props)), update: ($, answer) => $.emit(answer), view: (h) => h.text('Materials') });
 
 const visibleCount = (query: string) =>
     Match.value(query).pipe(
@@ -41,7 +50,7 @@ describe('List', () => {
         'draws the rows its terminal has room for, through a resize and a jump to the end',
         Effect.fnUntraced(function* () {
             const items = Array.makeBy(12, (index) => ({ id: `row-${index}`, label: `Row ${index.toString().padStart(2, '0')}` }));
-            const { frame, press, resize } = yield* TuiHarness.mount(List, { items: AsyncResult.success(items) }, { width: 40, height: 5, depth: 24 });
+            const { frame, press, resize } = yield* mountTui(List, { items: AsyncResult.success(items) }, { width: 40, height: 5, theme: { depth: 24 } });
             const initial = yield* frame;
             assert.include(initial, 'Row 00');
             assert.include(initial, 'Row 02');
@@ -61,15 +70,15 @@ describe('List', () => {
     it.effect(
         'filters by words in any order and activates nothing once no row matches',
         Effect.fnUntraced(function* () {
-            const { root, press, type } = yield* TuiHarness.play(List, { items: AsyncResult.success(RESULTS), filter: { placeholder: 'Filter materials' }, empty: 'No materials' }, STAGE);
+            const { root, press } = yield* playTui(OpenTuiPlay.make(List, { items: AsyncResult.success(RESULTS), filter: { placeholder: 'Filter materials' }, empty: 'No materials' }), STAGE);
             root.root.send({ _tag: 'Resized', height: 3 });
             yield* root.expect(Locator.text('Amber stone')).toExist();
-            yield* type('glass cobalt');
+            yield* root.type('glass cobalt');
             yield* root.expect(Locator.text('Cobalt glass')).toExist();
             yield* root.expect(Locator.text('Amber stone')).toBeAbsent();
             yield* press('return');
             assert.deepStrictEqual(root.root.emitted, [List.Event.Activated({ item: RESULTS[2], index: 0 })]);
-            yield* type('zz');
+            yield* root.type('zz');
             yield* root.expect(Locator.text('No materials')).toExist();
             yield* press('return');
             assert.deepStrictEqual(root.root.emitted, [List.Event.Activated({ item: RESULTS[2], index: 0 })]);
@@ -79,7 +88,7 @@ describe('List', () => {
     it.effect(
         'marks rows apart from the cursor and never activates a disabled one',
         Effect.fnUntraced(function* () {
-            const { root, press } = yield* TuiHarness.play(List, { items: AsyncResult.success(RESULTS), multiple: true }, STAGE);
+            const { root, press } = yield* playTui(OpenTuiPlay.make(List, { items: AsyncResult.success(RESULTS), multiple: true }), STAGE);
             root.root.send({ _tag: 'Resized', height: 3 });
             yield* root.expect(Locator.text(RESULTS[0].label)).toExist();
             yield* press('space');
@@ -90,12 +99,12 @@ describe('List', () => {
             yield* press('home');
             yield* press('space');
             assert.deepStrictEqual(root.root.emitted, [
-                List.Event.Marked({ ids: ['a'] }),
+                List.Event.Selected({ ids: ['a'] }),
                 List.Event.Highlighted({ item: RESULTS[1], index: 1 }),
                 List.Event.Highlighted({ item: RESULTS[2], index: 2 }),
-                List.Event.Marked({ ids: ['a', 'c'] }),
+                List.Event.Selected({ ids: ['a', 'c'] }),
                 List.Event.Highlighted({ item: RESULTS[0], index: 0 }),
-                List.Event.Marked({ ids: ['c'] }),
+                List.Event.Selected({ ids: ['c'] }),
             ]);
         }),
     );
@@ -104,7 +113,7 @@ describe('List', () => {
         'moves its cursor by page, by vim keys, and by click',
         Effect.fnUntraced(function* () {
             const items = Array.makeBy(8, (index) => ({ id: `item-${index}`, label: `Item ${index}` }));
-            const { root, press } = yield* TuiHarness.play(List, { items: AsyncResult.success(items) }, STAGE);
+            const { root, press } = yield* playTui(OpenTuiPlay.make(List, { items: AsyncResult.success(items) }), STAGE);
             root.root.send({ _tag: 'Resized', height: 3 });
             yield* root.expect(Locator.text('Item 0')).toExist();
             yield* press('pagedown');
@@ -127,7 +136,7 @@ describe('List', () => {
     it.effect(
         'leaves keys unbound without focus',
         Effect.fnUntraced(function* () {
-            const { press } = yield* TuiHarness.play(List, { items: AsyncResult.success(RESULTS), focused: false }, STAGE);
+            const { press } = yield* playTui(OpenTuiPlay.make(List, { items: AsyncResult.success(RESULTS), focused: false }), STAGE);
             assert.match(Cause.pretty(yield* press('down').pipe(Effect.sandbox, Effect.flip)), /nothing listens for "down"/v);
         }),
     );
@@ -140,10 +149,10 @@ describe('List', () => {
                 { id: 'label', label: 'Cobalt studio', detail: 'Workspace theme' },
                 { id: 'excluded', label: 'Cobalt draft', detail: 'Temporary' },
             ] as const;
-            const { root, press, type } = yield* TuiHarness.play(List, { items: AsyncResult.success(detailed), filter: { placeholder: 'Search' } }, STAGE);
+            const { root, press } = yield* playTui(OpenTuiPlay.make(List, { items: AsyncResult.success(detailed), filter: { placeholder: 'Search' } }), STAGE);
             root.root.send({ _tag: 'Resized', height: 4 });
             yield* root.expect(Locator.text('Settings')).toExist();
-            yield* type('cobalt theme -draft');
+            yield* root.type('cobalt theme -draft');
             yield* root.expect(Locator.text('Cobalt studio')).toExist();
             yield* root.expect(Locator.text('Settings')).toExist();
             yield* root.expect(Locator.text('Cobalt draft')).toBeAbsent();
@@ -163,10 +172,10 @@ describe('List', () => {
                 { id: 'row-c', label: 'Cobalt fallback' },
             ] as const;
             const columns = [{ title: 'Name' }, { title: 'Version' }, { title: 'Status' }] as const;
-            const { root, type } = yield* TuiHarness.play(List, { items: AsyncResult.success(rows), columns, filter: { placeholder: 'Filter table' } }, STAGE);
+            const { root } = yield* playTui(OpenTuiPlay.make(List, { items: AsyncResult.success(rows), columns, filter: { placeholder: 'Filter table' } }), STAGE);
             root.root.send({ _tag: 'Resized', height: 4 });
             yield* root.expect(Locator.text('Cobalt fallback')).toExist();
-            yield* type('cobalt ready');
+            yield* root.type('cobalt ready');
             yield* root.expect(Locator.text('Cobalt')).toExist();
             yield* root.expect(Locator.text('Ready')).toExist();
             yield* root.expect(Locator.text('Amber')).toBeAbsent();
@@ -178,7 +187,7 @@ describe('List', () => {
     it.effect(
         'shows why its items failed to load',
         Effect.fnUntraced(function* () {
-            const { root } = yield* TuiHarness.play(List, { items: AsyncResult.fail('Backend offline') }, STAGE);
+            const { root } = yield* playTui(OpenTuiPlay.make(List, { items: AsyncResult.fail('Backend offline') }), STAGE);
             yield* root.expect(Locator.text('Backend offline', { exact: false })).toExist();
         }),
     );
@@ -186,7 +195,7 @@ describe('List', () => {
     it.effect(
         'writes its title and position into its frame',
         Effect.fnUntraced(function* () {
-            const { root } = yield* TuiHarness.play(List, { items: AsyncResult.success(RESULTS), title: 'Materials' }, STAGE);
+            const { root } = yield* playTui(OpenTuiPlay.make(List, { items: AsyncResult.success(RESULTS), title: 'Materials' }), STAGE);
             assert.deepStrictEqual(
                 root.root
                     .all(Locator.tag('box'))
@@ -200,7 +209,7 @@ describe('List', () => {
     it.effect(
         'writes its title and position as text inside another panel',
         Effect.fnUntraced(function* () {
-            const { root } = yield* TuiHarness.play(List, { items: AsyncResult.success(RESULTS), title: 'Materials', ground: 'panel' }, STAGE);
+            const { root } = yield* playTui(OpenTuiPlay.make(List, { items: AsyncResult.success(RESULTS), title: 'Materials', framed: false }), STAGE);
             yield* root.expect(Locator.text('Materials')).toExist();
             yield* root.expect(Locator.text('1/3')).toExist();
         }),
@@ -214,19 +223,35 @@ describe('List', () => {
                 messages: StoryMessages,
                 invariant: ({ model, emitted }) => {
                     const visible = visibleCount(model.query);
-                    assert.isAtLeast(model.cursor, 0);
-                    assert.isAtMost(model.cursor, Math.max(0, visible - 1));
-                    assert.isAtLeast(model.viewport.offset, 0);
-                    assert.isAtMost(model.viewport.offset, Math.max(0, visible - model.viewport.height));
-                    assert.strictEqual(new Set(model.marked).size, model.marked.length);
+                    assert.isAtLeast(model.highlighted, 0);
+                    assert.isAtMost(model.highlighted, Math.max(0, visible - 1));
+                    assert.isAtLeast(model.offset, 0);
+                    assert.isAtMost(model.offset, Math.max(0, visible - model.height));
+                    assert.strictEqual(new Set(model.selected).size, model.selected.length);
                     assert.isTrue(emitted.every((event) => event._tag !== 'Activated' || event.item.disabled !== true));
                 },
-                transition: ({ before, message, after: { cursor, query, viewport } }) =>
+                transition: ({ before, message, after: { highlighted, query, offset, height } }) =>
                     Match.value(message).pipe(
-                        Match.tags({ Activated: () => cursor === before.cursor && Equal.equals(viewport, before.viewport), Toggled: () => cursor === before.cursor && Equal.equals(viewport, before.viewport), Scrolled: Function.constTrue }),
-                        Match.orElse(() => Math.min(visibleCount(query), viewport.height) <= 0 || (cursor >= viewport.offset && cursor < viewport.offset + viewport.height)),
+                        Match.tag('Scrolled', Function.constTrue),
+                        Match.tag('Activated', 'Toggled', () => highlighted === before.highlighted && offset === before.offset),
+                        Match.orElse(() => Math.min(visibleCount(query), height) <= 0 || (highlighted >= offset && highlighted < offset + height)),
                     ),
             },
         ),
+    );
+
+    it.effect.each([
+        { name: 'the row its filter leaves', filtered: true, typed: 'cobalt', keys: ['return'], answer: Option.some(RESULTS[2]) },
+        { name: 'the row the arrow keys reach', filtered: false, typed: '', keys: ['down', 'down', 'return'], answer: Option.some(RESULTS[2]) },
+        { name: 'nothing on Escape', filtered: true, typed: 'cobalt', keys: ['escape'], answer: Option.none() },
+    ])(
+        'answers an overlay with $name',
+        Effect.fnUntraced(function* ({ filtered, typed, keys, answer }) {
+            const { root, overlay, press } = yield* playTui(OpenTuiPlay.make(Chooser, { filtered }), STAGE);
+            yield* overlay.expect(Locator.tag('input')).toHaveCount(filtered ? 1 : 0);
+            yield* Effect.when(overlay.type(typed), Effect.succeed(filtered));
+            yield* Effect.forEach(keys, press, { discard: true });
+            assert.deepStrictEqual(root.root.emitted, [answer]);
+        }),
     );
 });

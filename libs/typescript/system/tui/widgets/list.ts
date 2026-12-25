@@ -1,14 +1,13 @@
 import { OpenTui } from '@effect/ui-opentui';
-import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Format } from '@rasm/format/format';
 import { Grammar } from '@rasm/search/grammar';
 import { SearchMatcher } from '@rasm/search/matcher';
-import { Array, Cause, Number, Option, Schema, Struct, UndefinedOr, pipe } from 'effect';
+import { Array, Cause, Effect, Number, Option, Schema, Struct, UndefinedOr } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
-import { Mount, UiSchema, Virtualizer } from 'effect/ui';
-import { KeyMap } from '#/keymap';
-import { Overlay } from '#/overlay';
-import { Theme } from '#/theme';
+import { type Component, Mount, UiSchema, Virtualizer } from 'effect/ui';
+import { TuiKeymap } from '#/keymap';
+import { TuiOverlay } from '#/overlay';
+import { TuiTheme } from '#/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,202 +15,149 @@ const format = new Format({});
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Item = Schema.Struct({ id: Schema.String, label: Schema.String, detail: Schema.String.pipe(Schema.optionalKey), cells: Schema.String.pipe(Schema.Array, Schema.optionalKey), disabled: Schema.Boolean.pipe(Schema.optionalKey) });
+const Item = Schema.Struct({ id: Schema.String, label: Schema.String, detail: Schema.optional(Schema.String), cells: Schema.String.pipe(Schema.Array, Schema.optional), disabled: Schema.optional(Schema.Boolean) });
 
-const State = Schema.Struct({ cursor: Schema.Int, query: Schema.String, marked: Schema.Array(Schema.String), viewport: Virtualizer.Model });
+const Props = Schema.Struct({
+    items: AsyncResult.Schema({ success: Schema.Array(Item), error: Schema.String }),
+    title: Schema.optional(Schema.String),
+    empty: Schema.optional(Schema.String),
+    focused: Schema.optional(Schema.Boolean),
+    framed: Schema.optional(Schema.Boolean),
+    multiple: Schema.optional(Schema.Boolean),
+    filter: Schema.optional(Schema.Struct({ placeholder: Schema.optional(Schema.String) })),
+    columns: Schema.Struct({ title: Schema.String, grow: Schema.optional(Schema.Finite) }).pipe(Schema.Array, Schema.optional),
+});
 
-const Message = UiSchema.TaggedEnum({ Moved: { by: Schema.Int }, Paged: { by: Schema.Int }, First: {}, Last: {}, Picked: { index: Schema.Int }, Activated: {}, Toggled: {}, Queried: { query: Schema.String }, Resized: { height: Schema.Int }, Scrolled: { start: Schema.Int } });
+const State = Schema.Struct({ ...Struct.Record(['highlighted', 'offset', 'height'], Schema.Int), query: Schema.String, selected: Schema.Array(Schema.String) });
 
-const Event = UiSchema.TaggedEnum({ Highlighted: { item: Item, index: Schema.Int }, Activated: { item: Item, index: Schema.Int }, Marked: { ids: Schema.Array(Schema.String) } });
+const Message = UiSchema.TaggedEnum({ Moved: { by: Schema.Int }, Paged: { by: Schema.Int }, Pressed: { index: Schema.Int }, Last: {}, Activated: {}, Toggled: {}, Queried: { query: Schema.String }, Resized: { height: Schema.Int }, Scrolled: { offset: Schema.Int } });
+
+const Event = UiSchema.TaggedEnum({ Highlighted: { item: Item, index: Schema.Int }, Activated: { item: Item, index: Schema.Int }, Selected: { ids: Schema.Array(Schema.String) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rowsOf = (count: number) => ({ count, itemSize: 1, measure: false });
-
-const scrollViewport = (viewport: Virtualizer.Model, { length, start, height = viewport.height }: { readonly length: number; readonly start: number; readonly height?: number }): Virtualizer.Model => {
-    const at = Number.clamp(start, { minimum: 0, maximum: Number.max(0, length - height) });
-    return Virtualizer.update(viewport, rowsOf(length), Virtualizer.Message.MovedViewport({ start: at, height, anchor: null, atStart: at === 0, atEnd: at + height >= length, overflowing: length > height, length, scrolled: null })).model;
-};
-
-const placeCursor = (viewport: Virtualizer.Model, { length, cursor, height = viewport.height }: { readonly length: number; readonly cursor: number; readonly height?: number }): Pick<typeof State.Type, 'cursor' | 'viewport'> => {
-    const at = Number.clamp(cursor, { minimum: 0, maximum: Number.max(0, length - 1) });
-    const sized = scrollViewport(viewport, { length, start: viewport.offset, height });
-    return { cursor: at, viewport: scrollViewport(sized, { length, start: Virtualizer.targetOf(sized, rowsOf(length), { target: Virtualizer.ScrollTarget.Index({ index: at }), align: 'nearest' }) ?? sized.offset }) };
-};
+const enabled = ({ disabled }: typeof Item.Type) => disabled !== true;
 
 const rank = SearchMatcher.default.rank({ fields: { label: { value: Struct.get('label'), weight: 3 }, detail: { value: ({ detail = '' }: typeof Item.Type) => detail, weight: 1.5 }, cells: { value: ({ cells = [] }) => cells } }, grammar: Grammar.empty });
 
-const results = (items: AsyncResult.AsyncResult<readonly (typeof Item.Type)[], string>, query: string) => AsyncResult.value(items).pipe(Option.match({ onNone: Array.empty, onSome: (all) => rank(all, query) }));
+const results = ({ items }: Pick<typeof Props.Type, 'items'>, { query }: Pick<typeof State.Type, 'query'>) => items.pipe(AsyncResult.value, Option.match({ onNone: Array.empty, onSome: (all) => rank(all, query) }));
 
-const moveCursor = <R>($: { readonly model: typeof State.Type; readonly props: { readonly items: AsyncResult.AsyncResult<readonly (typeof Item.Type)[], string> }; readonly evolve: (patch: Partial<typeof State.Type>) => R & { readonly emit: (event: typeof Event.Type) => R } }, target: (count: number) => number): R => {
-    const items = results($.props.items, $.model.query);
-    const next = placeCursor($.model.viewport, { length: items.length, cursor: target(items.length) });
-    return (next.cursor === $.model.cursor ? Option.none() : Array.get(items, next.cursor)).pipe(Option.match({ onNone: () => $.evolve(next), onSome: ({ item }) => $.evolve(next).emit(Event.Highlighted({ item, index: next.cursor })) }));
+const itemAt = (shown: ReturnType<typeof results>, index: number) => Array.get(shown, index).pipe(Option.map(Struct.get('item')));
+
+const scroll = ({ offset, height }: Pick<typeof State.Type, 'offset' | 'height'>, length: number) => Number.clamp(offset, { minimum: 0, maximum: Math.max(0, length - height) });
+
+const reveal = (state: typeof State.Type, length: number) => {
+    const highlighted = Number.clamp(state.highlighted, { minimum: 0, maximum: Math.max(0, length - 1) });
+    return { ...state, highlighted, offset: scroll({ height: state.height, offset: Virtualizer.alignedStart(highlighted, highlighted + 1, state.offset, state.height, 'nearest') }, length) };
 };
 
-const component = OpenTui.component({
-    name: 'List',
-    props: Schema.Struct({
-        items: AsyncResult.Schema({ success: Schema.Array(Item), error: Schema.String }),
-        ground: ColorScheme.Ground.pipe(Schema.optionalKey),
-        title: Schema.String.pipe(Schema.optionalKey),
-        empty: Schema.String.pipe(Schema.optionalKey),
-        focused: Schema.Boolean.pipe(Schema.optionalKey),
-        multiple: Schema.Boolean.pipe(Schema.optionalKey),
-        filter: Schema.Struct({ placeholder: Schema.String.pipe(Schema.optionalKey) }).pipe(Schema.optionalKey),
-        columns: Schema.Struct({ title: Schema.String, grow: Schema.Finite.pipe(Schema.optionalKey) }).pipe(Schema.Array, Schema.optionalKey),
-    }),
-    model: State,
-    message: Message,
-    events: Event,
-    reads: { theme: Theme.shared },
-}).make({
-    init: () => ({ cursor: 0, query: '', marked: [], viewport: Virtualizer.init(rowsOf(0)) }),
-    update: {
-        Queried: ($, { query }) => $.evolve({ query, ...placeCursor($.model.viewport, { length: results($.props.items, query).length, cursor: 0 }) }),
-        Moved: ($, { by }) => moveCursor($, () => $.model.cursor + by),
-        Paged: ($, { by }) => moveCursor($, () => $.model.cursor + by * Number.max(1, $.model.viewport.height)),
-        First: ($) => moveCursor($, () => 0),
-        Last: ($) => moveCursor($, (count) => count - 1),
-        Picked: ($, { index }) => moveCursor($, () => index),
-        Activated: ($) =>
-            Array.get(results($.props.items, $.model.query), $.model.cursor).pipe(
-                Option.filter(({ item }) => item.disabled !== true),
-                Option.match({ onNone: () => $.model, onSome: ({ item }) => $.emit(Event.Activated({ item, index: $.model.cursor })) }),
-            ),
-        Toggled: ($) =>
-            Option.match(Array.get(results($.props.items, $.model.query), $.model.cursor), {
-                onNone: () => $.model,
-                onSome: ({ item: { id } }) => {
-                    const marked = Array.contains($.model.marked, id) ? $.model.marked.filter((held) => held !== id) : Array.append($.model.marked, id);
-                    return $.evolve({ marked }).emit(Event.Marked({ ids: marked }));
-                },
-            }),
-        Resized: ($, { height }) => $.evolve(placeCursor($.model.viewport, { length: results($.props.items, $.model.query).length, cursor: $.model.cursor, height })),
-        Scrolled: ($, { start }) => $.evolve({ viewport: scrollViewport($.model.viewport, { length: results($.props.items, $.model.query).length, start }) }),
+const component = OpenTui.component({ name: 'List', props: Props, model: State, message: Message, events: Event, reads: TuiTheme.reads }).make({
+    init: () => ({ highlighted: 0, offset: 0, height: 0, query: '', selected: [] }),
+    update: ($, message) => {
+        const { model, props } = $;
+        const shown = results(props, model);
+        const current = itemAt(shown, model.highlighted);
+        const move = (highlighted: number) => {
+            const next = reveal({ ...model, highlighted }, shown.length);
+            const reached = Option.filter(itemAt(shown, next.highlighted), () => next.highlighted !== model.highlighted);
+            return Option.match(reached, { onNone: () => next, onSome: (item) => $.set(next).emit(Event.Highlighted({ item, index: next.highlighted })) });
+        };
+        return Message.match(message, {
+            Moved: ({ by }) => move(model.highlighted + by),
+            Paged: ({ by }) => move(model.highlighted + by * Math.max(1, model.height)),
+            Pressed: ({ index }) => move(index),
+            Last: () => move(shown.length - 1),
+            Activated: () => current.pipe(Option.filter(enabled), Option.match({ onNone: () => model, onSome: (item) => $.emit(Event.Activated({ item, index: model.highlighted })) })),
+            Toggled: () =>
+                Option.match(current, {
+                    onNone: () => model,
+                    onSome: ({ id }) => {
+                        const selected = model.selected.includes(id) ? model.selected.filter((held) => held !== id) : [...model.selected, id];
+                        return $.evolve({ selected }).emit(Event.Selected({ ids: selected }));
+                    },
+                }),
+            Queried: ({ query }) => reveal({ ...model, query, highlighted: 0 }, results(props, { query }).length),
+            Resized: ({ height }) => reveal({ ...model, height }, shown.length),
+            Scrolled: ({ offset }) => ({ ...model, offset: scroll({ ...model, offset }, shown.length) }),
+        });
     },
     subscriptions: ({ props, model }) => [
         props.focused !== false &&
-            KeyMap.subscribe([
+            TuiKeymap.subscribe([
                 { on: 'down', message: Message.Moved({ by: 1 }) },
                 { on: 'up', message: Message.Moved({ by: -1 }) },
-                { on: { chord: 'j' }, message: Message.Moved({ by: 1 }) },
-                { on: { chord: 'k' }, message: Message.Moved({ by: -1 }) },
                 { on: 'pageDown', message: Message.Paged({ by: 1 }) },
                 { on: 'pageUp', message: Message.Paged({ by: -1 }) },
-                { on: 'first', message: Message.First() },
+                { on: 'first', message: Message.Pressed({ index: 0 }) },
                 { on: 'last', message: Message.Last() },
-                { on: { chord: 'gg' }, message: Message.First() },
-                { on: { chord: 'shift+g' }, message: Message.Last() },
-                {
-                    on: 'accept',
-                    message: Message.Activated(),
-                    desc: pipe(
-                        Array.get(results(props.items, model.query), model.cursor),
-                        Option.filter(({ item }) => item.disabled !== true),
-                        Option.map(({ item }) => item.label),
-                        Option.getOrUndefined,
-                    ),
-                },
-                ...(props.multiple === true ? [{ on: 'toggle', message: Message.Toggled() } as const] : []),
+                { on: 'accept', message: Message.Activated(), title: itemAt(results(props, model), model.highlighted).pipe(Option.filter(enabled), Option.map(Struct.get('label')), Option.getOrUndefined) },
+                { on: 'toggle', message: Message.Toggled(), enabled: props.multiple === true },
             ]),
     ],
     view: (h, model) => {
-        const { theme } = h.reads;
-        const { items, ground, empty, filter, columns } = h.props;
-        const focused = h.props.focused !== false;
-        const shown = results(items, model.query);
-        const { offset, height } = model.viewport;
-        const marked = new Set(model.marked);
+        const theme = TuiTheme.from(h.reads);
+        const { items, title, empty, filter, columns, focused = true, framed = true } = h.props;
+        const { offset, height } = model;
+        const shown = results(h.props, model);
+        const selected = new Set(model.selected);
         const line = { ...theme.stack('row', 'item'), paddingX: theme.space('inset').x, flexShrink: 0 };
-        const disabledStyle = theme.text('disabled', { ground });
-        const markedStyle = theme.text('accent-text', { ground, emphasis: { bold: true } });
-        const matchStyle = theme.text('accent-text', { ground, emphasis: { bold: true, underline: true } });
-        const mutedStyle = theme.text('muted', { ground });
-        const position = Option.liftPredicate(shown.length, (count) => count > 0).pipe(Option.map((count) => `${format.number(model.cursor + 1)}/${format.number(count)}`));
-        const highlighted = (content: string, ranges: readonly (readonly [number, number])[], style: OpenTui.TagStyleMap['text']) =>
-            h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(...SearchMatcher.segments(content, ranges).map((segment) => (segment.matched ? h.span.style(matchStyle).children(segment.text) : segment.text)));
+        const bold = theme.text('secondary', { bold: true });
+        const position = shown.length === 0 ? undefined : `${format.number(model.highlighted + 1)}/${format.number(shown.length)}`;
+        const withMatches = (content: string, ranges: readonly (readonly [number, number])[], style: OpenTui.TagStyleMap['text']) =>
+            h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(SearchMatcher.segments(content, ranges).map(({ matched, text }) => (matched ? h.span.style(theme.text('accent-text', { bold: true, underline: true })).children(text) : text)));
+        const cell = (key: string, grow = 1) => h.box.key(key).style({ flexGrow: grow, flexBasis: 0 });
         const rows = shown.slice(offset, offset + height).map(({ item, ranges }, at) => {
-            const { box, text } = theme.row({ ground, selected: offset + at === model.cursor, focused });
-            const enabled = marked.has(item.id) ? markedStyle : text;
-            const style = item.disabled === true ? disabledStyle : enabled;
+            const { box, text } = theme.row({ highlighted: offset + at === model.highlighted, focused });
+            const active = selected.has(item.id) ? theme.text('accent-text', { bold: true }) : text;
+            const style = enabled(item) ? active : theme.text('disabled');
+            const label = withMatches(item.label, ranges('label'), style);
             return h.box
                 .key(item.id)
                 .style({ ...box, ...line })
-                .on('mousedown', Message.Picked({ index: offset + at }))
+                .on('mousedown', Message.Pressed({ index: offset + at }))
                 .children(
                     columns === undefined
-                        ? [highlighted(item.label, ranges('label'), style), item.detail !== undefined && highlighted(item.detail, ranges('detail'), mutedStyle)]
-                        : columns.map(({ title, grow = 1 }, column) =>
-                              h.box
-                                  .key(title)
-                                  .style({ flexGrow: grow, flexBasis: 0 })
-                                  .children(Array.get(item.cells ?? [], column).pipe(Option.match({ onNone: () => (column === 0 ? highlighted(item.label, ranges('label'), style) : null), onSome: (cell) => highlighted(cell, ranges('cells', column), style) }))),
-                          ),
+                        ? [label, item.detail !== undefined && withMatches(item.detail, ranges('detail'), theme.text('muted'))]
+                        : columns.map((heading, column) => cell(heading.title, heading.grow).children(UndefinedOr.match(item.cells?.[column], { onUndefined: () => column === 0 && label, onDefined: (content) => withMatches(content, ranges('cells', column), style) }))),
                 );
         });
-        const content = [
-            ...Array.fromNullishOr(
-                UndefinedOr.map(filter, ({ placeholder }) =>
-                    h.input
-                        .style(theme.field(ground))
-                        .value(model.query)
-                        .placeholder(placeholder ?? null)
-                        .focused(focused)
-                        .on('input', ({ value }) => Message.Queried({ query: value })),
+        const caption = (text: string | undefined) => text !== undefined && !framed && h.text.style({ ...bold, flexShrink: 0 }).children(text);
+        return h.box.style({ ...(framed && theme.box({ focused, title, bottomTitle: position })), flexDirection: 'column', flexGrow: 1 }).children(
+            caption(title),
+            filter !== undefined &&
+                h.input
+                    .style(theme.field())
+                    .value(model.query)
+                    .placeholder(filter.placeholder ?? null)
+                    .focused(focused)
+                    .on('input', ({ value }) => Message.Queried({ query: value })),
+            columns !== undefined && h.box.style(line).children(columns.map((heading) => cell(heading.title, heading.grow).children(h.text.style(bold).children(heading.title)))),
+            items.pipe(AsyncResult.cause, Option.toArray).map((cause) => h.text.style({ ...theme.text('danger-text', { bold: true }), flexShrink: 0 }).children(Cause.pretty(cause))),
+            shown.length === 0 && empty !== undefined && h.text.style({ ...theme.text('muted'), flexShrink: 0 }).children(empty),
+            shown.length > 0 &&
+                h.box.style({ flexDirection: 'row', height: shown.length, flexShrink: 1 }).children(
+                    h.box
+                        .onMount(TuiOverlay.measure().pipe(Mount.map((node) => Message.Resized({ height: node.height }))))
+                        .style({ flexDirection: 'column', flexGrow: 1 })
+                        .on('mousescroll', ({ scroll: wheel }) => UndefinedOr.map(wheel, ({ direction, delta }) => Message.Scrolled({ offset: offset + { up: -delta, down: delta, left: 0, right: 0 }[direction] })))
+                        .children(rows),
+                    shown.length > height &&
+                        h.slider
+                            .style({ ...theme.slider(), orientation: 'vertical', width: 1, min: 0, max: shown.length - height, viewPortSize: height })
+                            .value(offset)
+                            .on('change', ({ value }) => Message.Scrolled({ offset: Math.round(value) })),
                 ),
-            ),
-            ...Array.fromNullishOr(
-                UndefinedOr.map(columns, (headings) =>
-                    h.box.style(line).children(
-                        headings.map(({ title, grow = 1 }) =>
-                            h.box
-                                .key(title)
-                                .style({ flexGrow: grow, flexBasis: 0 })
-                                .children(h.text.style(theme.text('secondary', { ground, emphasis: { bold: true } })).children(title)),
-                        ),
-                    ),
-                ),
-            ),
-            ...AsyncResult.cause(items).pipe(
-                Option.map((cause) => h.text.style({ ...theme.text('danger-text', { ground, emphasis: { bold: true } }), flexShrink: 0 }).children(Cause.pretty(cause))),
-                Option.toArray,
-            ),
-            ...(shown.length === 0
-                ? Array.fromNullishOr(UndefinedOr.map(empty, (text) => h.text.style({ ...mutedStyle, flexShrink: 0 }).children(text)))
-                : [
-                      h.box.style({ flexDirection: 'row', flexBasis: shown.length }).children(
-                          h.box
-                              .onMount(Overlay.measure().pipe(Mount.map(({ height: rowsHeight }) => Message.Resized({ height: rowsHeight }))))
-                              .style({ flexDirection: 'column', flexGrow: 1 })
-                              .on('mousescroll', ({ scroll }) => UndefinedOr.map(scroll, ({ direction, delta }) => Message.Scrolled({ start: offset + { up: -delta, down: delta, left: 0, right: 0 }[direction] })))
-                              .children(rows),
-                          shown.length > height &&
-                              h.slider
-                                  .style({ ...theme.scroll(ground).scrollbarOptions?.trackOptions, orientation: 'vertical', width: 1, min: 0, max: shown.length - height, viewPortSize: height })
-                                  .value(offset)
-                                  .on('change', ({ value }) => Message.Scrolled({ start: Math.round(value) })),
-                      ),
-                  ]),
-        ];
-        return UndefinedOr.match(ground, {
-            onUndefined: () => h.box.style({ ...theme.frame({ focused, title: h.props.title, bottomTitle: Option.getOrUndefined(position) }), flexDirection: 'column', flexGrow: 1 }).children(...content),
-            onDefined: (layer) => {
-                const caption = h.text.style({ fg: theme.frame({ ground: layer, focused }).titleColor, flexShrink: 0 });
-                return h.box.style({ flexDirection: 'column', flexGrow: 1 }).children(
-                    ...Array.fromNullishOr(UndefinedOr.map(h.props.title, (text) => caption.children(text))),
-                    ...content,
-                    ...position.pipe(
-                        Option.map((text) => caption.children(text)),
-                        Option.toArray,
-                    ),
-                );
-            },
-        });
+            caption(position),
+        );
     },
 });
 
-const List = Object.assign(component, { Item, Event });
+const List = Object.assign(component, {
+    Item,
+    Event,
+    open: ({ title, kind, placement, ...props }: Omit<Component.Props<typeof component>, 'focused' | 'framed' | 'multiple'> & typeof TuiOverlay.Presentation.Type): Effect.Effect<Option.Option<typeof Item.Type>, never, TuiOverlay> =>
+        TuiOverlay.use((overlay) => overlay.open({ kind, placement, box: { title, wide: true }, content: component, props: { ...props, framed: false }, resolve: (event) => (event._tag === 'Activated' ? Option.some(Option.some(event.item)) : Option.none()), close: Effect.succeedSome(Option.none()) })),
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

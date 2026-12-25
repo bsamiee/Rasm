@@ -1,9 +1,10 @@
 import { OpenTui } from '@effect/ui-opentui';
+import { OpenTuiPlay } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { RGBA } from '@opentui/core';
-import { TuiHarness } from '@rasm/tui/harness';
-import { KeyMap } from '@rasm/tui/keymap';
+import { TuiKeymap } from '@rasm/tui/keymap';
+import { playTui } from '@rasm/tui/testing/play-tui';
 import { KeyHints } from '@rasm/tui/widgets/key-hints';
 import { Effect, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -11,7 +12,7 @@ import { Locator } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const STAGE = { width: 100, height: 24, depth: 24 } as const;
+const STAGE = { width: 100, height: 24, theme: { depth: 24 } } as const;
 
 const HintEvent = UiSchema.TaggedEnum({ Saved: {}, Cancelled: {} });
 
@@ -19,21 +20,21 @@ const HintCase = OpenTui.component({ name: 'HintCase', model: Schema.Null, messa
     init: () => null,
     update: ($, event) => $.emit(event),
     subscriptions: () => [
-        KeyMap.subscribe([
-            { on: { chord: 'ctrl+k ctrl+s' }, desc: 'Save project', message: HintEvent.Saved() },
-            { on: { chord: 'ctrl+x' }, desc: 'Cancel project', message: HintEvent.Cancelled() },
+        TuiKeymap.subscribe([
+            { on: { key: 'ctrl+k ctrl+s' }, title: 'Save project', message: HintEvent.Saved() },
+            { on: { key: 'ctrl+x' }, title: 'Cancel project', message: HintEvent.Cancelled() },
         ]),
     ],
-    view: (h) => h.box.children(KeyHints(h, { props: {} })),
+    view: (h) => h.box.children(KeyHints(h, {})),
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('KeyHints', () => {
     it.effect(
-        'distinguishes chord prefixes from actions and restores idle hints after cancellation or completion',
+        'distinguishes key prefixes from actions and restores idle hints after cancellation or completion',
         Effect.fnUntraced(function* () {
-            const { root, press } = yield* TuiHarness.play(HintCase, {}, STAGE);
+            const { root, press } = yield* playTui(OpenTuiPlay.make(HintCase, {}), STAGE);
             const texts = () => root.root.all(Locator.tag('text')).map(Locator.textOf);
             const idle = ['ctrl+k Save project', 'ctrl+x Cancel project'];
             assert.deepStrictEqual(texts(), idle);
