@@ -1,5 +1,6 @@
 public import CasePaths
 public import CoreFoundation
+internal import Darwin
 public import Encoding
 public import Processes
 public import System
@@ -51,6 +52,13 @@ extension HostQuery {
         switch answer {
         case let value?: value
         case nil: throw .absent(self)
+        }
+    }
+
+    func check(_ status: kern_return_t) throws(HostError) {
+        switch status {
+        case KERN_SUCCESS: ()
+        case let failure: throw .mach(self, MachStatus(failure))
         }
     }
 

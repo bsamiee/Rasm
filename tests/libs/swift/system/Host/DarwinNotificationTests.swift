@@ -3,6 +3,15 @@ internal import Foundation
 internal import Host
 internal import Testing
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private enum Level: UInt64, DarwinNotification.State {
+    case low = 1
+    case high
+
+    static let notification = DarwinNotification(name: "tests.\(UUID().uuidString)")
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct DarwinNotificationTests {
@@ -27,5 +36,21 @@ internal import Testing
             withExtendedLifetime(writer) {}
         }
         expectNoDifference(try reader.state, 0)
+    }
+
+    @Test func followsAStateAndReportsAValueItDoesNotKnow() async throws {
+        var writer = Level.notification
+        try writer.set(state: 1)
+        var levels = try Level.changes().makeAsyncIterator()
+        let known = await levels.next(isolation: #isolation)
+        expectNoDifference(known, .success(.low))
+        try writer.set(state: 9)
+        try writer.post()
+        let unknown = await levels.next(isolation: #isolation)
+        expectNoDifference(unknown, .failure(.unrecognized(.notification(writer.name), "9")))
+        try writer.set(state: 2)
+        try writer.post()
+        let next = await levels.next(isolation: #isolation)
+        expectNoDifference(next, .success(.high))
     }
 }

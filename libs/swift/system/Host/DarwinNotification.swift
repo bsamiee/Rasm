@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import Darwin
 internal import Dispatch
 public import Encoding
@@ -31,6 +32,8 @@ internal import notify
 }
 
 @MemberwiseInit(.public) public struct DarwinNotification: Sendable {
+    public protocol State: RawRepresentable<UInt64>, Equatable, Sendable { static var notification: DarwinNotification { get } }
+
     private final class Registration: Sendable {
         let token: Int32
 
@@ -71,7 +74,7 @@ internal import notify
         try unsafe Self.call(name) { _ in notify_set_state(registration.token, state) }
         switch try self.state {
         case state: ()
-        case let current: throw .readBack(.notification(name), current)
+        case let held: throw .readBack(.notification(name), held)
         }
     }
 
@@ -106,5 +109,25 @@ internal import notify
         case .some: continuation.onTermination = { _ in withExtendedLifetime(registrations) {} }
         }
         return deliveries
+    }
+
+    public static func readings<Value: Equatable & Sendable>(after names: Set<String>, _ read: @escaping @Sendable () -> Value) throws(HostError) -> some AsyncSequence<Value, Never> & Sendable {
+        chain([()].async, try deliveries(of: names)).map { _ in read() }.removeDuplicates()
+    }
+}
+
+extension DarwinNotification.State {
+    public static var current: Self {
+        get throws(HostError) {
+            let state = try notification.state
+            return switch Self(rawValue: state) {
+            case let known?: known
+            case nil: throw .unrecognized(.notification(notification.name), String(state))
+            }
+        }
+    }
+
+    public static func changes() throws(HostError) -> some AsyncSequence<Result<Self, HostError>, Never> & Sendable {
+        try DarwinNotification.readings(after: [notification.name]) { Result { () throws(HostError) in try current } }
     }
 }
