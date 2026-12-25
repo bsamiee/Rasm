@@ -1,5 +1,5 @@
 {
-  "originHash" : "e17648164a340bfc6d8a7a8d1f30ae74d93e30a70612e6d68ad6ccd80e90f046",
+  "originHash" : "d74e3fa4ebf6fe26d595c0dc02a627da7097513a6744b6cc830a8bcca28b1468",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -26,6 +26,15 @@
       "state" : {
         "revision" : "c2e1210df04b4fff47e53f2f9dad9cc45ae15d63",
         "version" : "0.2.0"
+      }
+    },
+    {
+      "identity" : "malloc-interposer",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ordo-one/malloc-interposer.git",
+      "state" : {
+        "revision" : "e68877b6863d5f43a8e231b8d4c7a2ea43ef466d",
+        "version" : "1.6.2"
       }
     },
     {
@@ -197,15 +206,6 @@
       "state" : {
         "revision" : "a8e21d20ba39cdcbd148faf0ea78c7c28206449c",
         "version" : "1.18.0"
-      }
-    },
-    {
-      "identity" : "swift-memberwise-init-macro",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/gohanlon/swift-memberwise-init-macro",
-      "state" : {
-        "revision" : "523739c8231271f3e4dc4dce4b59225528c46597",
-        "version" : "1.0.0"
       }
     },
     {

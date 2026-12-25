@@ -72,7 +72,7 @@ const upgrade = executor(
             capacity: Number.POSITIVE_INFINITY,
             lookup: Effect.fnUntraced(function* (folder: string) {
                 const work = yield* fs.makeTempDirectoryScoped();
-                const graph = yield* runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), 'show-dependencies', '--format', 'json'], { cwd: root }).pipe(
+                const graph = yield* runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), '--enable-all-traits', 'show-dependencies', '--format', 'json'], { cwd: root }).pipe(
                     lookups.withPermit,
                     Effect.flatMap(({ stdout }) => decodeGraph(stdout)),
                 );
@@ -136,7 +136,7 @@ const upgrade = executor(
                 ),
             { discard: true },
         );
-        yield* Effect.forEach(packages, (folder) => runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.forEach(packages, (folder) => runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), '--enable-all-traits', 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
         yield* Effect.forEach(
             containers,
             Effect.fnUntraced(function* ({ lock, seed, resolve }) {
