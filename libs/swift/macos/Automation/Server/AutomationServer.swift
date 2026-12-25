@@ -306,7 +306,7 @@ public enum AutomationServer: Sendable {
             do throws(JSONRPCError) {
                 try await SessionRegistry.withSessions(policy: configuration.sessionPolicy) { sessions throws(JSONRPCError) in
                     try await JSONRPC::Server(on: .standardStreams, onDrop: onDrop) { (request: AutomationRequest) in
-                        try await request.perform(claim: claim, sessions: sessions, watchTurns: watchTurns, configuration: configuration)
+                        try await request.perform(claim: claim, sessions: sessions, watching: watching, configuration: configuration)
                     }.run()
                 }
             } catch {
