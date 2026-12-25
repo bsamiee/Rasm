@@ -1,16 +1,9 @@
-internal import Algorithms
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MipPyramid: Sendable {
-    public enum Reduction: UInt32, Sendable {
-        case average
-        case minimum
-        case maximum
-    }
-
     public let texture: any MTLTexture
     public let levels: [any MTLTexture]
 
@@ -34,8 +27,8 @@ public struct MipPyramid: Sendable {
 
     public static func levelCount(width: Int, height: Int) -> Int { max(1, Int.bitWidth - max(width, height).leadingZeroBitCount) }
 
-    public func passes(reducing reduction: Reduction = .average, from base: (any MTLTexture) throws(RenderingError) -> Pass) throws(RenderingError) -> [Pass] {
-        [try base(levels[0])] + levels.adjacentPairs().map { upper, lower in EffectLibrary.pass("image_pyramid", textures: [lower, upper], buffers: [.value(reduction.rawValue)]) }
+    public func passes(reducing reduction: PyramidReduction = .average, from base: (any MTLTexture) throws(RenderingError) -> Pass) throws(RenderingError) -> [Pass] {
+        try [base(levels[0])] + (levels.count > 1 ? ImagePyramid.passes(of: levels[0], into: [nil] + levels.dropFirst(), reduction: reduction) : [])
     }
 
     private static func descriptor(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int) -> MTLTextureDescriptor {

@@ -92,9 +92,9 @@ public enum EffectLibrary: Sendable {
         let steps = exponent == 0 ? [] : (0..<exponent).reversed().map { Int32(1) << $0 } + [1]
         let count = min(steps.count + 1, 2)
         let labels = try session.resources(of: JumpFlood.self, for: (width, height, count), in: graph) { allocator throws(RenderingError) in
-            try (0..<count).map { index throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .rgba16Sint, label: "Effects.JumpFlood.\(index)") }
+            try (0..<count).map { index throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .rgba16Unorm, label: "Effects.JumpFlood.\(index)") }
         }
-        let passes = steps.enumerated().map { index, step in pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(step)]) }
+        let passes = steps.enumerated().map { index, step in Pass("jump_flood", bindings: Pass.bindings([labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(step)]), library: .rendering) }
         return (labels[0], passes, labels[passes.count % 2])
     }
 

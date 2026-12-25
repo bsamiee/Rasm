@@ -204,18 +204,8 @@ struct ZonePreviewOverlayView: View {
     let accent: AdaptiveColor?
 
     var body: some View {
-<<<<<<< rebuild
         let (zone, timing): (CGRect, Motion.Timing) = entered == entrance.id ? (snapshot.target, .custom(configuration.curve.animation)) : (entrance.frame, .instant)
-        let motion: ZoneFlags = motionPolicy.permitsMotion ? [] : .reduceMotion
-||||||| base
-        let hasEntered = entered == entrance.id
-        let zone = hasEntered ? snapshot.target : entrance.frame
-        let motion: ZoneFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
-=======
-        let hasEntered = entered == entrance.id
-        let zone = hasEntered ? snapshot.target : entrance.frame
-        let motion: OverlayFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
->>>>>>> shaders
+        let motion: OverlayFlags = motionPolicy.permitsMotion ? [] : .reduceMotion
         ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, cursor: cursor, accent: accent, motion: motion).motionAnimation(
             timing, value: zone, fallback: .fade
         ).id(entrance.id).onChange(of: entrance.id, initial: true) { entered = entrance.id }.accessibilityHidden(true)
@@ -246,14 +236,8 @@ struct ZonePreviewOverlayView: View {
             let instances = snapshot.zoneRects.enumerated().compactMap { index, rect -> ZoneInstance? in
                 let spanned = snapshot.spannedIndices.contains(index)
                 let active = spanned || snapshot.activeIndices.contains(index)
-<<<<<<< rebuild
-||||||| base
-                let state: ZoneFlags = [active ? .active : [], spanned ? .spanned : []]
-=======
-                let state: OverlayFlags = [active ? .active : [], spanned ? .spanned : []]
->>>>>>> shaders
                 let bounds = (morphing ? spanned : active) ? rect.applying(transform) : rect.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
-                let (fill, border, glow, state): (SIMD4<Float>, SIMD4<Float>, Float, ZoneFlags) =
+                let (fill, border, glow, state): (SIMD4<Float>, SIMD4<Float>, Float, OverlayFlags) =
                     active ? (theme.selection, theme.accent, configuration.glowRadius, .active) : (theme.panel, theme.border, 0, [])
                 return bounds.isFiniteNonEmpty && bounds.intersects(visible)
                     ? ZoneInstance(

@@ -12,183 +12,189 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ProceduralFunction: String, EffectFunction {
-    case starfield = "warp_starfield_nebula"
-    case noiseField = "multi_basis_noise_field"
-    case plasmaBands = "plasma_bands"
-    case plasma = "plasma_energy_field"
-    case lightning = "procedural_lightning_bolt"
-    case patternGrid = "aa_pattern_grid"
-    case shapeComposer = "sdf_shape_composer"
-    case bokehField = "bokeh_particle_field"
+    case starfield
+    case lightning
+    case patternGrid = "pattern_grid"
+    case shape
+    case population = "population_field"
     case alphaOutline = "alpha_outline"
 
     var usage: Shader.UsageType {
         switch self {
-        case .shapeComposer, .starfield, .bokehField, .alphaOutline: .layerEffect
-        case .noiseField, .plasmaBands, .plasma, .lightning, .patternGrid: .colorEffect
+        case .starfield, .population, .alphaOutline: .layerEffect
+        case .lightning, .patternGrid, .shape: .colorEffect
         }
     }
 
-    var dithersColor: Bool {
-        switch self {
-        case .starfield, .noiseField, .plasmaBands, .plasma: true
-        case .lightning, .patternGrid, .shapeComposer, .bokehField, .alphaOutline: false
+    var dithersColor: Bool { self == .starfield }
+}
+
+// --- [CLOUDS]
+
+@MemberwiseInit(.public) public struct NoiseField: ColorEffect {
+    @MemberwiseInit(.public) public struct Bend: Equatable, Sendable {
+        public var noise: WarpEffect.Noise = .init()
+        public var reach: CGFloat = 0.05
+    }
+
+    @MemberwiseInit(.public) public struct Vortex: Equatable, Sendable {
+        public var radius: CGFloat = 0.5
+        public var twist: Angle = .degrees(180)
+        public var tunnel: CGFloat = 0
+        public var arms: Int = 2
+        public var turnsPerSecond: Double = 0
+    }
+
+    @MemberwiseInit(.public) public struct Matter: Equatable, Sendable {
+        public var extinction: SIMD3<Float>? = nil
+        public var absorption: Float = 1
+        public var light: SIMD2<Float> = SIMD2(-1, 1)
+        public var shadow: Float = 0
+        public var bank: Float = 0
+    }
+
+    public var noise: WarpEffect.Noise = .init()
+    public var cell: CGSize = CGSize(width: 0.2, height: 0.2)
+    public var opacity: CGFloat = 0.5
+    public var colors: [Color] = [.clear, Color(.sRGBLinear, white: 0.5, opacity: 0.25), .white]
+    public var glow: [Color] = []
+    public var contrast: CGFloat = 1
+    public var angle: Angle = .zero
+    public var center: UnitPoint = .center
+    public var envelope: CGSize = .zero
+    public var bend: Bend? = nil
+    public var vortex: Vortex? = nil
+    public var matter: Matter = .init()
+    public var seed: UInt32 = 0
+
+    public var drivers: EffectDriver {
+        let moves = [noise, bend?.noise].compactMap(\.self).contains { noise in noise.drift != .zero || noise.evolution != 0 }
+        return moves || (vortex?.turnsPerSecond ?? 0) != 0 ? .clock : []
+    }
+    public var authoredColors: Set<Color> { Set(colors + glow) }
+
+    public func drawing(in size: CGSize, context: EffectContext) -> ColorDrawing {
+        let palette = colors.isEmpty ? [.zero, context.resolveLinearSRGB(.primary)] : colors.map(context.resolveLinearSRGB)
+        let pixels = SIMD2(Float(size.width), Float(size.height)) / Float(context.pixelLength)
+        let side = max(1, min(pixels.x, pixels.y))
+        let (cosine, sine) = (Float(cos(angle.radians)) / side, Float(sin(angle.radians)) / side)
+        let middle = SIMD2(Float(center.x), Float(center.y)) * pixels
+        let frame = PackedFloat3x2(
+            rows: (SIMD2(cosine, -sine), SIMD2(sine, cosine) * -1, SIMD2(-(cosine * middle.x) + sine * middle.y, sine * middle.x + cosine * middle.y)))
+        let sway = bend?.noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time) ?? .init()
+        let light = matter.light == .zero ? .zero : simd_normalize(matter.light) * Float(min(cell.width, cell.height))
+        let turns = context.time * (vortex?.turnsPerSecond ?? 0)
+        let extinction = matter.extinction ?? SIMD3(repeating: -1)
+        let record = CloudLayer(
+            colors: .init(), glow: .init(), cover: VaryingParameters(coverage: .init(), value: 1, least: 1), noise: noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time), bend: sway,
+            frame: frame, within: PackedFloat3x2(rows: (SIMD2(side / pixels.x, 0), SIMD2(0, -side / pixels.y), SIMD2(Float(center.x), Float(center.y)))),
+            seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: CloudLayer.self), bendReach: Float(bend?.reach ?? 0), vortexRadius: Float(max(vortex?.radius ?? 0, 0)),
+            vortexTwist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortexTunnel: Float(vortex?.tunnel ?? 0), vortexTurns: Float(turns - turns.rounded(.down)),
+            vortexArms: UInt32(min(max(vortex?.arms ?? 1, 1), 64)),
+            envelope: SIMD2(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0), contrast: Float(max(0, contrast)),
+            extinction: .init(x: extinction.x, y: extinction.y, z: extinction.z), absorbed: min(max(matter.absorption, 0), 1), towardLight: light, shadow: matter.shadow, bank: max(0, matter.bank))
+        let (ink, shine) = (ColorDrawing.Table([palette]), ColorDrawing.Table([glow.map(context.resolveLinearSRGB)]))
+        let step = ColorDrawing.Step(record, tables: [ink, shine]) { [isLit = !glow.isEmpty] device throws(RenderingError) in
+            .cloud(record, colors: try EffectLibrary.table(ink, on: device), glow: isLit ? try EffectLibrary.table(shine, on: device) : nil)
         }
+        return ColorDrawing(CloudLayer.function, in: .linear, share: Float(opacity.unit), steps: [step])
     }
 }
 
-// --- [NOISE]
-
-@MemberwiseInit(.public) public struct ThemeBackdrop: DrawnEffect {
+@MemberwiseInit(.public) public struct ThemeBackdrop: ColorEffect {
     public var speed: CGFloat = 0.35
     public var accentStrength: CGFloat = 0.45
     public var center: UnitPoint = UnitPoint(x: 0.5, y: 0.35)
-    public var falloff: CGFloat = 3.2
+    public var spread: CGFloat = 0.9
     public var cloudSize: CGFloat = 0.43
     public var opacity: CGFloat = 0.65
     public var seed: UInt32 = 1
 
     public var drivers: EffectDriver { speed != 0 ? .clock : [] }
 
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+    public func drawing(in size: CGSize, context: EffectContext) -> ColorDrawing {
         let canvas = context.theme.canvas
         let glow = canvas + Float(accentStrength.unit) * (context.theme.accent - canvas)
-        let record = NoiseFieldRecord(
-            coverage: Coverage.whole.record(at: context.time), source: .field(octaves: 3, scale: cloudSize, evolution: context.time * speed), seed: .init(seed, stream: .noiseTexture),
-            axis: SIMD2(1, 0), center: SIMD2(Float(center.x), Float(center.y)), contrast: 1, opacity: Float(opacity.unit), depth: 0, falloff: Float(max(falloff, 0)), colors: 2)
-        return EffectDraw(ProceduralFunction.noiseField, record, colors: [canvas, glow])
+        let noise = WarpEffect.Noise(octaves: .init(detail: 2, roughness: 0.5, lacunarity: 2), evolution: speed)
+        return NoiseField(
+            noise: noise, cell: CGSize(width: cloudSize, height: cloudSize), opacity: opacity, colors: [canvas, glow].map(EffectContext.color(inLinearDisplayP3:)), center: center,
+            envelope: CGSize(width: spread, height: spread), seed: seed
+        ).drawing(in: size, context: context)
     }
 }
 
-@MemberwiseInit(.public) public struct Mist: DrawnEffect {
+@MemberwiseInit(.public) public struct Mist: ColorEffect {
     public var density: CGFloat = 0.68
     public var cloudSize: CGFloat = 0.6 * 16 / 9
     public var speed: CGFloat = 0.12
     public var tint: Color = Color(.sRGBLinear, red: 0.88, green: 0.92, blue: 0.97)
-    public var bank: Coverage = .whole
+    public var height: Float = 0.62
     public var octaves: Double = 5
     public var seed: UInt32 = 0
 
-    public var drivers: EffectDriver { bank.drivers.union(speed != 0 ? .clock : []) }
+    public var drivers: EffectDriver { speed != 0 ? .clock : [] }
     public var authoredColors: Set<Color> { [tint] }
 
-    public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+    public func drawing(in size: CGSize, context: EffectContext) -> ColorDrawing {
         let width = max(cloudSize, .leastNormalMagnitude)
         let noise = WarpEffect.Noise(octaves: .init(detail: Float(octaves - 1), roughness: 0.52, lacunarity: 2.05), distortion: 0.15, drift: CGSize(width: width / 24, height: 0), evolution: speed)
-        let record = NoiseFieldRecord(
-            coverage: bank.record(at: context.time), source: noise.layout(cell: CGSize(width: width, height: width * 19 / 60), rise: 0, evolution: 0, time: context.time),
-            seed: .init(seed, stream: .noiseTexture), axis: SIMD2(1, 0), center: SIMD2(0.5, 1), contrast: 1.2, opacity: density > 0 ? 1 : 0, depth: Float(max(density, 0)), falloff: 0, colors: 1)
-        return EffectDraw(ProceduralFunction.noiseField, record, colors: [context.resolveRGBA(tint)], images: [bank.picture(in: size)?.image])
-    }
-}
-
-@MemberwiseInit(.public) public struct NoiseField: DrawnEffect {
-    public var noise: WarpEffect.Noise = .init()
-    public var cell: CGSize = CGSize(width: 0.2, height: 0.2)
-    public var opacity: CGFloat = 0.5
-    public var colors: [Color] = [.clear, Color(.sRGBLinear, white: 0.5, opacity: 0.25), .white]
-    public var contrast: CGFloat = 1
-    public var angle: Angle = .zero
-    public var seed: UInt32 = 0
-
-    public var drivers: EffectDriver { noise.drift != .zero || noise.evolution != 0 ? .clock : [] }
-    public var authoredColors: Set<Color> { Set(colors) }
-
-    private var bandwidth: Double {
-        switch noise.basis {
-        case .gabor(let frequency, _, _): max(1, Double(frequency))
-        case .voronoi(let feature, let exponent, _, _) where feature != .nSphereRadius && exponent >= 1: pow(max(1, Double(noise.octaves.lacunarity)), max(0, ceil(Double(noise.octaves.detail))))
-        case .voronoi, .perlin, .wave, .magic, .white: .infinity
-        }
-    }
-
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let palette = colors.isEmpty ? [.zero, context.theme.primaryInk] : colors.map(context.resolveRGBA)
-        let record = NoiseFieldRecord(
-            coverage: Coverage.whole.record(at: context.time), source: noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time), seed: .init(seed, stream: .noiseTexture),
-            axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), center: SIMD2(repeating: 0.5), contrast: Float(max(0, contrast)), opacity: Float(opacity.unit), depth: 0, falloff: 0,
-            colors: UInt32(clamping: palette.count))
-        return EffectDraw(ProceduralFunction.noiseField, record, colors: palette)
-    }
-
-    public func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        let (width, height) = (destination.width / 2, destination.height / 2)
-        let cycles = bandwidth * Double(max(contrast, 1) / min(cell.width, cell.height))
-        let exposure = draw(in: context.size(of: destination), context: context, budget: budget)
-        let isEven = destination.width == width * 2 && destination.height == height * 2
-        let isSmooth = noise.distortion == 0 && colors.count <= 3 && cycles > 0 && Double(min(width, height)) >= 16 * cycles
-        let light =
-            try isEven && isSmooth
-            ? session.resources(of: NoiseFieldRecord.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Effects.Noise")
-            } : nil
-        try light.map { samples throws(RenderingError) in
-            let field = EffectLibrary.pass("noise_exposure", textures: [samples], buffers: [.bytes(Array(exposure.record), accesses: [])])
-            try EffectLibrary.encode([field], into: &graph, label: "Effects.Noise")
-        }
-        try exposure.encode(source: source, destination: destination, context: context, into: &graph, image: light ?? image, constants: [0: .bool(light != nil)])
+        return NoiseField(
+            noise: noise, cell: CGSize(width: width, height: width * 19 / 60), opacity: density > 0 ? 1 : 0, colors: [tint.opacity(0), tint], contrast: 1.2, center: UnitPoint(x: 0.5, y: 1),
+            bend: .init(noise: .init(evolution: speed), reach: 0.05), matter: .init(extinction: SIMD3(repeating: Float(max(density, 0))), shadow: 0.32, bank: max(0, height)), seed: seed
+        ).drawing(in: size, context: context)
     }
 }
 
 // --- [PLASMA]
 
-@MemberwiseInit(.public) public struct Plasma: DrawnEffect {
+@MemberwiseInit(.public) public struct Plasma: ColorEffect {
     public var frequency: CGFloat = 6
     public var speed: CGFloat = 1.4
     public var intensity: CGFloat = 0.65
+    public var depth: UInt32 = 3
+    public var distortion: Float = 1
     public var primaryColor: Color? = nil
     public var secondaryColor: Color? = nil
-    public var rates: SIMD4<Float> = SIMD4(1, -0.7, 1.3, -1.6)
-    public var interference: CGFloat = 0
 
     public var drivers: EffectDriver { speed != 0 ? .clock : [] }
-    public var authoredColors: Set<Color> { Set([primaryColor, secondaryColor].compactMap(\.self)) }
+    public var authoredColors: Set<Color> { .stated(primaryColor, secondaryColor) }
 
-    private func record(at time: Double, interference: CGFloat) -> PlasmaFieldRecord {
-        let angle = SIMD4<Double>(rates) * (time * Double(speed))
-        let turn = 2 * Double.pi
-        let turns = (angle / turn).rounded(.down)
-        return PlasmaFieldRecord(phase: SIMD4<Float>(angle - turns * turn), frequency: Float(max(1, frequency)), intensity: Float(intensity.unit), interference: Float(interference.unit))
-    }
-
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        EffectDraw(
-            ProceduralFunction.plasma, record(at: context.time, interference: interference),
-            colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.selection)])
-    }
-
-    public func encodeField(width: Int, height: Int, context: EffectContext, into graph: inout PassGraph, pixelFormat: MTLPixelFormat = .rg32Float) throws(RenderingError) -> any MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
-        descriptor.usage = [.shaderRead, .shaderWrite]
-        descriptor.storageMode = .private
-        let output = try graph.texture(descriptor, label: "Effects.PlasmaEnergyField")
-        try EffectLibrary.encode([EffectLibrary.pass("field_interference", textures: [output], buffers: [.value(record(at: context.time, interference: 1))])], into: &graph)
-        return output
+    public func drawing(in size: CGSize, context: EffectContext) -> ColorDrawing {
+        let colors = [context.resolveColor(secondaryColor, fallback: \.selection), context.resolveColor(primaryColor, fallback: \.accent)].map(EffectContext.color(inLinearDisplayP3:))
+        let cell = 1 / max(1, frequency)
+        return NoiseField(
+            noise: .init(basis: .magic(depth: min(max(depth, 1), 10)), distortion: distortion, evolution: speed), cell: CGSize(width: cell, height: cell), opacity: intensity, colors: colors,
+            matter: .init(absorption: 0)
+        ).drawing(in: size, context: context)
     }
 }
 
-@MemberwiseInit(.public) public struct PlasmaBands: DrawnEffect {
-    public var scale: CGFloat = 6
-    public var frequency: CGFloat = 5.5 * 2.0.squareRoot()
-    public var warp: CGFloat = 4.14
-    public var phase: SIMD2<Float> = SIMD2(2.2, -1.55)
+@MemberwiseInit(.public) public struct PlasmaBands: ColorEffect {
+    public var frequency: CGFloat = 5.5
+    public var kind: WaveKind = .bands
+    public var profile: WaveProfile = .sine
+    public var distortion: CGFloat = 4.14
+    public var angle: Angle = .degrees(45)
+    public var phase: Float = 0
     public var drift: CGFloat = 0.4
     public var threshold: CGFloat = 0.521
+    public var softness: CGFloat = 0.15
     public var opacity: CGFloat = 0.75
     public var primaryColor: Color? = nil
     public var secondaryColor: Color? = nil
     public var seed: UInt32 = 15
 
     public var drivers: EffectDriver { drift != 0 ? .clock : [] }
-    public var authoredColors: Set<Color> { Set([primaryColor, secondaryColor].compactMap(\.self)) }
+    public var authoredColors: Set<Color> { .stated(primaryColor, secondaryColor) }
 
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let record = PlasmaBandsRecord(
-            scale: Float(max(2, scale)), frequency: Float(max(0, frequency)), warp: Float(max(0, warp)), phase: phase, drift: Float(context.time * drift), threshold: Float(threshold.unit),
-            opacity: Float(opacity.unit), seed: seed)
-        return EffectDraw(ProceduralFunction.plasmaBands, record, colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.canvas)])
+    public func drawing(in size: CGSize, context: EffectContext) -> ColorDrawing {
+        let colors = [context.resolveColor(secondaryColor, fallback: \.canvas), context.resolveColor(primaryColor, fallback: \.accent)].map(EffectContext.color(inLinearDisplayP3:))
+        let cell = 1 / max(.ulpOfOne, frequency)
+        let turn = context.time * drift / (2 * .pi)
+        return NoiseField(
+            noise: .init(basis: .wave(kind: kind, profile: profile, phase: phase + Float(turn - turn.rounded(.down)) * 2 * .pi), distortion: Float(max(0, distortion))),
+            cell: CGSize(width: cell, height: cell), opacity: opacity, colors: colors, contrast: 0.5 / max(softness, 0.001), angle: angle, seed: seed
+        ).drawing(in: size, context: context)
     }
 }
 
@@ -233,16 +239,36 @@ internal enum ProceduralFunction: String, EffectFunction {
 
     public var authoredColors: Set<Color> { Set([color, cellColor, alternateColor].compactMap(\.self)) }
 
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+    private func palette(in context: EffectContext) -> [SIMD4<Float>] {
         func resolved(_ color: Color?) -> SIMD4<Float> { context.resolveColor(color, fallback: \.border, opacity: opacity.unit) }
         let ink = resolved(color)
         let first = cellColor.map(resolved) ?? (pattern == .checker ? ink : .zero)
         let second = alternateColor.map(resolved) ?? first * SIMD4(1, 1, 1, 0.25)
-        let record = PatternGridRecord(
-            spacing: Float(max(.ulpOfOne, spacing)), stroke: Float(max(0, strokeWidth)), radius: Float(max(0, dotRadius)), aspect: Float(max(.ulpOfOne, widthRatio)), offset: Float(offset),
-            squash: Float(max(.ulpOfOne, squash)), offsetFrequency: max(0, offsetPeriod), squashFrequency: max(0, squashPeriod), colorSpread: Float(colorSpread.unit), seed: .init(seed, stream: .grid),
-            pattern: pattern.record)
-        return EffectDraw(ProceduralFunction.patternGrid, record, colors: [ink, first, second])
+        return [ink, first, second]
+    }
+
+    public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        EffectDraw(ProceduralFunction.patternGrid, record(in: size.extent / Float(context.pixelLength)), colors: palette(in: context))
+    }
+
+    private func record(in pixels: SIMD2<Float>) -> GridLayer {
+        let side = max(1, pixels.min())
+        let row = Float(max(.ulpOfOne, spacing)) * side
+        return GridLayer(
+            frame: PackedFloat3x2(rows: (SIMD2(1, 0), SIMD2(0, -1), SIMD2(-pixels.x, pixels.y) / 2)), seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: GridLayer.self),
+            pattern: pattern.record, rowHeight: row, brickWidth: row * Float(max(.ulpOfOne, widthRatio)), offset: Float(offset), offsetFrequency: max(0, offsetPeriod),
+            squash: Float(max(.ulpOfOne, squash)), squashFrequency: max(0, squashPeriod), mortarSize: Float(max(0, pattern == .dots ? dotRadius : strokeWidth)) * side, band: 1,
+            colorSpread: Float(colorSpread.unit))
+    }
+
+    public func encode(
+        source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        let palette = try GeneratedLayer.table(palette(in: context), in: context, for: source.pixelFormat, on: graph.commandQueue.device)
+        let record = record(in: SIMD2(Float(destination.width), Float(destination.height)))
+        try GeneratedLayer.encode(Self.self, over: source, into: destination, context: context, session: session, graph: &graph) { layer throws(RenderingError) in
+            try record.passes(coloring: palette, into: layer)
+        }
     }
 }
 
@@ -268,15 +294,77 @@ internal enum ProceduralFunction: String, EffectFunction {
     public var authoredColors: Set<Color> { Set([primaryColor, secondaryColor].compactMap(\.self)) }
 
     public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        switch copies {
+        case let copies?:
+            let drawn = population(of: copies, in: size, context: context)
+            return EffectDraw(
+                ProceduralFunction.population, drawn.record, payload: drawn.outline.payload, colors: colors(in: context), images: copies.pictures(in: size), reach: copies.needsLight ? size : .zero)
+        case nil: return EffectDraw(ProceduralFunction.shape, merged(in: size.extent / Float(context.pixelLength), context: context), colors: colors(in: context))
+        }
+    }
+
+    private func colors(in context: EffectContext) -> [SIMD4<Float>] {
+        let ink = [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.selection)]
+        return copies == nil ? ink : ink + [ink[0]]
+    }
+
+    private func style(frame: PackedFloat3x2, band: Float) -> ShapeLayer {
+        let rim = Float(max(0, rimWidth))
+        return ShapeLayer(
+            frame: frame, gate: .field(octaves: edgeOctaves), seed: SeedParameters(seed: Int32(bitPattern: edgeSeed), period: 0, stream: ShapeLayer.self), band: band, outlineOffset: -rim / 2,
+            outlineWidth: rim, roughness: Float(max(0, edgeRoughness)), inverted: 0, roughnessFrequency: max(0, edgeFrequency))
+    }
+
+    private func merged(in pixels: SIMD2<Float>, context: EffectContext) -> MergedShape {
         let center = context.interaction.location(resting: secondaryCenter)
-        let record = ShapeComposerRecord(
-            copies: copies?.record(at: context.time, stream: .shapes) ?? .init(), grain: .field(octaves: edgeOctaves), center: SIMD2(Float(center.x), Float(center.y)),
-            panel: SIMD2(Float(panel.width.unit), Float(panel.height.unit)), corner: Float(max(0, cornerRadius)), smoothing: Float(max(.ulpOfOne, morphSmoothness)), rim: Float(max(0, rimWidth)),
-            radius: Float(max(0, secondaryRadius)), fill: Float(fillOpacity.unit), roughness: Float(max(0, edgeRoughness)), frequency: max(0, edgeFrequency), turn: Float(turn.radians),
-            spread: Float(sizeSpread.unit), edgeSeed: edgeSeed)
-        return EffectDraw(
-            ProceduralFunction.shapeComposer, record, colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.selection)],
-            images: copies?.pictures(in: size) ?? [], reach: copies == nil ? .zero : size)
+        let side = max(1, pixels.min())
+        let frame = PackedFloat3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side)))
+        return MergedShape(
+            style: style(frame: frame, band: 1 / side), halfSize: SIMD2(Float(panel.width.unit), Float(panel.height.unit)) * pixels / (2 * side), corner: Float(max(0, cornerRadius)),
+            disc: (SIMD2(Float(center.x), Float(center.y)) - 0.5) * pixels / side, discRadius: Float(max(0, secondaryRadius)), melting: Float(max(.ulpOfOne, morphSmoothness)),
+            fill: Float(fillOpacity.unit))
+    }
+
+    private func population(of copies: Scatter, in size: CGSize, context: EffectContext) -> (record: PopulationField, outline: DistanceFieldInstruction) {
+        var placed = copies
+        placed.attitude.turn.x += Float(turn.radians)
+        placed.variation.x += log2(1 + Float(sizeSpread.unit))
+        let outline = DistanceFieldInstruction.roundedBox(half: SIMD2(Float(panel.width.unit), Float(panel.height.unit)), corner: Float(max(0, cornerRadius)))
+        let record = PopulationField(
+            elements: placed.record(at: context.time, stream: ShapeComposer.self), clusters: .init(), cluster: .init(),
+            sprite: PopulationSprite(
+                program: DistanceFieldHeader(count: 1, depth: 1), style: style(frame: .identity, band: 1 / Float(max(1, size.extent.min()))), radius: hypot(outline.reach.x, outline.reach.y), softness: 0,
+                additivity: 0, colors: 2))
+        return (record, outline)
+    }
+
+    public func encode(
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        switch copies {
+        case let copies?:
+            let drawn = population(of: copies, in: context.size(of: destination), context: context)
+            try GeneratedLayer.encode(
+                Self.self, population: drawn.record, outline: drawn.outline.payload, colors: colors(in: context), pictures: image, over: source, into: destination, context: context, session: session,
+                graph: &graph)
+        case nil:
+            let shape = merged(in: SIMD2(Float(source.width), Float(source.height)), context: context)
+            let (across, down, origin) = shape.style.frame.rows
+            let program = try ImageDistanceProgram([
+                DistanceFieldInstruction(operation: .box, frame: shape.style.frame, first: SIMD4(shape.halfSize, shape.corner, 0), second: .zero),
+                DistanceFieldInstruction(
+                    operation: .ellipse, frame: PackedFloat3x2(rows: (across, down, origin - shape.disc)), first: SIMD4(shape.discRadius, shape.discRadius, 2, 0), second: .zero),
+                DistanceFieldInstruction(operation: .union, frame: .identity, first: SIMD4(shape.melting, 0, 0, 0), second: .zero)
+            ])
+            let distances = try session.resources(of: MergedShape.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
+                try allocator.texture(width: source.width, height: source.height, pixelFormat: .rg32Float, label: "Effects.Shape")
+            }
+            let ink = colors(in: context)
+            let palette = try GeneratedLayer.table([ink[0] * SIMD4(1, 1, 1, shape.fill), ink[0]], in: context, for: source.pixelFormat, on: graph.commandQueue.device)
+            try GeneratedLayer.encode(Self.self, over: source, into: destination, context: context, session: session, graph: &graph) { layer throws(RenderingError) in
+                try program.distances(into: distances) + ImageShapeLayer.paint(distances, colors: palette, settings: shape.style, into: layer)
+            }
+        }
     }
 }
 
@@ -389,10 +477,10 @@ internal enum ProceduralFunction: String, EffectFunction {
     private func colors(in context: EffectContext) -> [SIMD4<Float>] { [context.resolveColor(coreColor, fallback: \.primaryInk), context.resolveColor(glowColor, fallback: \.accent)] }
 
     public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        EffectDraw(ProceduralFunction.lightning, record(in: size, at: context.time), colors: colors(in: context))
+        EffectDraw(ProceduralFunction.lightning, record(in: size, pixel: Float(context.pixelLength), at: context.time), colors: colors(in: context))
     }
 
-    private func record(in size: CGSize, at time: Double) -> LightningUniforms {
+    private func record(in size: CGSize, pixel: Float, at time: Double) -> LightningUniforms {
         let levels = Int(BoltLimit.levels.rawValue)
         let extent = SIMD2(Float(size.width), Float(size.height))
         let unit = 1 / max(1, min(extent.x, extent.y))
@@ -405,7 +493,7 @@ internal enum ProceduralFunction: String, EffectFunction {
         let horizontal = SIMD2(direction.y, -direction.x)
         let row = SIMD2(horizontal.x, -direction.x) * unit
         let column = SIMD2(horizontal.y, -direction.y) * unit
-        let frame = PackedFloat3x2(rows: (row, column, -row * center.x - column * center.y))
+        let frame = PackedFloat3x2(rows: (row * pixel, column * pixel, -row * center.x - column * center.y))
         let clock = max(0, flashesPerSecond) * time
         let turn = clock.isFinite ? clock : 0
         let event = floor(turn)
@@ -413,7 +501,7 @@ internal enum ProceduralFunction: String, EffectFunction {
         let pulse = Float(1 - (stroke - floor(stroke)))
         let path = BoltPath(
             length: length * unit * 0.5, thickness: max(0, thickness), displacement: max(0, jitter), reach: max(0, branchReach), spread: Float(spread.radians), taper: min(max(taper, 0), 1), clock: 0,
-            depth: Int32(min(max(depth ?? levels, 0), levels)), seed: .init(seed: Int32(bitPattern: seed), period: Float(event).bitPattern, stream: SeedStream.lightning.rawValue),
+            depth: Int32(min(max(depth ?? levels, 0), levels)), seed: .init(seed: Int32(bitPattern: seed), period: Float(event).bitPattern, stream: BoltPath.self),
             roughness: min(max(roughness, 0), 1), chance: min(max(branchChance, 0), 1))
         let halo = glowStops == nil ? 0 : max(0, glowReach)
         let gain = glowStops.map { exp2(min(max($0, -24), 24)) } ?? 0
@@ -421,7 +509,7 @@ internal enum ProceduralFunction: String, EffectFunction {
         let peak = exp2(min(max(radiance, -24), 24)) * pulse
         let support = path.thickness * 0.5 + halo * max(1, log(max(1, peak * gain * Float(UInt16.max))) / falloff)
         return LightningUniforms(
-            path: path, frame: frame, glowReach: halo, glowGain: gain, falloff: falloff, support: support, radiance: peak, flash: exp2(min(max(sceneFlash, -24), 24) * pulse), unitsPerPoint: unit,
+            path: path, field: BoltField(frame: frame, reach: halo / falloff, gain: gain), support: support, radiance: peak, flash: exp2(min(max(sceneFlash, -24), 24) * pulse),
             branches: path.reach > 0 && path.taper > 0 && path.chance > 0 ? UInt32(min(max(branches, 0), (1 << levels) - 1)) : 0)
     }
 
@@ -429,7 +517,7 @@ internal enum ProceduralFunction: String, EffectFunction {
         source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         try destination.requireExtent(of: [source])
-        let settings = record(in: context.size(of: destination), at: context.time)
+        let settings = record(in: context.size(of: destination), pixel: Float(context.pixelLength), at: context.time)
         let frame = EffectFrame(context, in: destination.pixelFormat, size: MemoryLayout<LightningUniforms>.size)
         let (width, height) = (destination.width, destination.height)
         let active = settings.path.length > 0 && settings.path.thickness > 0 && settings.radiance > 0
@@ -440,10 +528,7 @@ internal enum ProceduralFunction: String, EffectFunction {
             } : nil
         let bolt: [Pass] =
             try field.map { texture throws(RenderingError) in
-                let (x, y, offset) = settings.frame.rows
-                let pitch = frame.pixel
-                let mapping = PackedFloat3x2(rows: (x * pitch, y * pitch, offset + (x + y) * (0.5 * pitch)))
-                return try ImageShapeLayer.bolt(settings.path, field: BoltField(frame: mapping, reach: 0, gain: 0), branches: Int(settings.branches), into: texture)
+                try ImageShapeLayer.bolt(settings.path, field: BoltField(frame: settings.field.frame, reach: 0, gain: 0), branches: Int(settings.branches), into: texture)
             } ?? []
         let space = context.destination.stored(in: destination.pixelFormat).linear
         let palette = colors(in: context).map { ink in
@@ -460,7 +545,18 @@ internal enum ProceduralFunction: String, EffectFunction {
 
 extension CGFloat { fileprivate var unit: Self { Swift.min(Swift.max(self, 0), 1) } }
 
-extension SeedParameters { fileprivate init(_ seed: UInt32, stream: SeedStream) { self.init(seed: Int32(bitPattern: seed), period: 0, stream: stream.rawValue) } }
+extension PackedFloat3x2 { internal static let identity = Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) }
+
+extension PopulationSprite {
+    internal init(
+        program: DistanceFieldHeader = .init(), style: ShapeLayer = .init(), lens: PopulationLens = .init(), wind: PopulationWind = .init(), radius: Float = 1, softness: Float = 0, thinness: Float = 0.04,
+        additivity: Float = 0, crowding: Float = 0, colors: UInt32
+    ) {
+        self.init(
+            frame: .identity, within: .identity, extent: .zero, program: program, style: style, lens: lens, wind: wind, radius: radius, softness: softness, thinness: thinness, additivity: additivity,
+            crowding: crowding, colors: colors, whole: 0)
+    }
+}
 
 extension SurfaceEffect where Self == ThemeBackdrop { public static var themeBackdrop: Self { Self() } }
 

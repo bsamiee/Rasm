@@ -102,7 +102,7 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
     public var angleDegrees: Float = 45
     public var ambient: Float? = nil
 
-    func abi(ambient defaultAmbient: Float, reflectance: Float) -> (room: IlluminationRecord, key: FinishLightRecord) {
+    func abi(ambient defaultAmbient: Float, reflectance: Float) -> (room: Illumination, key: FinishLight) {
         let angle = (angleDegrees.isFinite ? angleDegrees : Self().angleDegrees).truncatingRemainder(dividingBy: 360) * (.pi / 180)
         let level = ambient.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil } ?? defaultAmbient
         let (bearing, rise) = (SIMD2<Float>(cos(angle), sin(angle)), Float(0.8))
@@ -111,8 +111,8 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
             sky: PackedFloat3(x: 0.14, y: 0.17, z: 0.21), ground: 0.25, horizon: PackedFloat3(x: 0.2, y: 0.15, z: 0.11), horizonHeight: -0.18, softbox: PackedFloat3(x: 0.31, y: 0.31, z: 0.31),
             softboxSide: -0.37, horizonWidth: 0.12, softboxWidth: 0.11)
         return (
-            IlluminationRecord(studio: studio, roughness: 0.24, lamps: 1, reflectance: SIMD2(0, reflectance), bearing: bearing, shade: level),
-            FinishLightRecord(direction: SIMD4(across.x, across.y, rise, 0.28), color: SIMD4(2.4, 2.4, 2.4, 0))
+            Illumination(studio: studio, roughness: 0.24, lamps: 1, reflectance: SIMD2(0, reflectance), bearing: bearing, shade: level),
+            FinishLight(direction: SIMD4(across.x, across.y, rise, 0.28), color: SIMD4(2.4, 2.4, 2.4, 0))
         )
     }
 }
@@ -219,20 +219,10 @@ struct ZonePassInput {
 
     func abi(in viewport: HUDOverlayViewport) -> ZonePassUniforms {
         ZonePassUniforms(
-<<<<<<< rebuild
-            viewport: viewport.abi, glowColor: glowColor, shadowColor: shadowColor, morphK: configuration.mergeDistance, shadowFeather: configuration.shadowFeather, hdrBoost: configuration.hdrBoost,
-            glassRimIntensity: configuration.glassRimIntensity, zoneOffset: UInt32(indices.lowerBound), zoneCount: UInt32(indices.count), appearance: configuration.appearance.shaderValue,
-            flags: flags, lighting: (configuration.lighting ?? .init()).abi(ambient: 0.35))
-||||||| base
-            viewport: viewport.abi, glowColor: glowColor, shadowColor: shadowColor, morphK: configuration.morphK, shadowFeather: configuration.shadowFeather, hdrBoost: configuration.hdrBoost,
-            glassRimIntensity: configuration.glassRimIntensity, zoneOffset: UInt32(indices.lowerBound), zoneCount: UInt32(indices.count), appearance: configuration.appearance.shaderValue,
-            flags: flags, lighting: (configuration.lighting ?? .init()).abi(ambient: 0.35))
-=======
             frame: viewport.frame(
                 flags: flags, headroom: configuration.hdrBoost, shadowColor: shadowColor, shadowFeather: configuration.shadowFeather, lighting: configuration.lighting,
                 reflectance: configuration.glassRimIntensity, thickness: configuration.appearance == .glass ? clampedHUDMetric(configuration.glassThickness ?? 6) : 0), glowColor: glowColor,
-            morphK: configuration.morphK, accent: configuration.appearance == .custom ? 1 : 0, haloStrength: 0.5, zoneOffset: UInt32(indices.lowerBound), zoneCount: UInt32(indices.count))
->>>>>>> shaders
+            morphK: configuration.mergeDistance, accent: configuration.appearance == .custom ? 1 : 0, haloStrength: 0.5, zoneOffset: UInt32(indices.lowerBound), zoneCount: UInt32(indices.count))
     }
 }
 
@@ -308,8 +298,8 @@ struct WindowProxyInstanceInput: Equatable {
             return record
         case .burn:
             var record = shader_order_transition_burn
-            let (width, ember) = (clampedHUDMetric(style.burnEmberWidth), record.trailing.emission)
-            let light = style.burnColor * (style.burnColor.w * (1 + style.hdrBoost) * ember.max())
+            let (width, ember, burn) = (clampedHUDMetric(style.burnEmberWidth), record.trailing.emission, style.burnColor.linearRGBA(.displayP3))
+            let light = burn * (burn.w * (1 + style.hdrBoost) * ember.max())
             (record.order.angle, record.order.roughness, record.order.grain) = (heading + .pi, 1 - min(1, clampedHUDMetric(pattern.burnDirectionalShare)), grain ?? record.order.grain)
             record.leading.ahead = feather
             record.trailing.emission = width > 0 ? SIMD4(light.x, light.y, light.z, ember.w) : .zero
@@ -331,22 +321,12 @@ struct WindowProxyPassInput: Equatable {
         let timing = style.genieTiming ?? .init()
         func limits(_ interval: ClosedRange<Float>) -> SIMD2<Float> { SIMD2(unit(interval.lowerBound), unit(interval.upperBound)) }
         func unit(_ value: Float) -> Float { min(1, clampedHUDMetric(value)) }
+        let burn = style.burnColor.linearRGBA(.displayP3)
         return WindowProxyUniforms(
-<<<<<<< rebuild
-            viewport: viewport.abi, rimColor: style.rimColor.linearRGBA(.displayP3), shadowColor: style.shadowColor.linearRGBA(.displayP3), burnColor: style.burnColor.linearRGBA(.displayP3),
-            shadowFeather: style.shadowFeather, rimWidth: style.rimWidth, hdrBoost: style.hdrBoost, burnEmberWidth: style.burnEmberWidth, shadowOffset: style.shadowOffset, mode: mode.shaderValue,
-            flags: flags, genieNear: limits(timing.near), genieFar: limits(timing.far), genieFadeStart: unit(timing.fadeStart), grainSize: clampedHUDMetric(pattern.grainSize),
-            burnDirectionalShare: unit(pattern.burnDirectionalShare), pixelBlockGrowth: clampedHUDMetric(style.pixelBlockGrowth ?? 8))
-||||||| base
-            viewport: viewport.abi, rimColor: style.rimColor, shadowColor: style.shadowColor, burnColor: style.burnColor, shadowFeather: style.shadowFeather, rimWidth: style.rimWidth,
-            hdrBoost: style.hdrBoost, burnEmberWidth: style.burnEmberWidth, shadowOffset: style.shadowOffset, mode: mode.shaderValue, flags: flags, genieNear: limits(timing.near),
-            genieFar: limits(timing.far), genieFadeStart: unit(timing.fadeStart), grainSize: clampedHUDMetric(pattern.grainSize), burnDirectionalShare: unit(pattern.burnDirectionalShare),
-            pixelBlockGrowth: clampedHUDMetric(style.pixelBlockGrowth ?? 8))
-=======
-            frame: viewport.frame(flags: flags, headroom: style.hdrBoost, shadowColor: style.shadowColor, shadowFeather: style.shadowFeather), rimColor: style.rimColor,
-            peekColor: style.burnColor * SIMD4(1, 1, 1, 0.45), shadowOffset: style.shadowOffset, genieNear: limits(timing.near), genieFar: limits(timing.far), genieFadeStart: unit(timing.fadeStart),
+            frame: viewport.frame(flags: flags, headroom: style.hdrBoost, shadowColor: style.shadowColor.linearRGBA(.displayP3), shadowFeather: style.shadowFeather),
+            rimColor: style.rimColor.linearRGBA(.displayP3),
+            peekColor: burn * SIMD4(1, 1, 1, 0.45), shadowOffset: style.shadowOffset, genieNear: limits(timing.near), genieFar: limits(timing.far), genieFadeStart: unit(timing.fadeStart),
             rimWidth: style.rimWidth, peekVeil: 0.5, peekLength: 2 * style.edgePeekExtent)
->>>>>>> shaders
     }
 }
 
@@ -468,16 +448,8 @@ extension SIMD4<Float> { fileprivate func covering(_ least: SIMD2<Float>) -> Sel
 
 extension ZoneInstance {
     init(
-<<<<<<< rebuild
         bounds: CGRect, fillColor: SIMD4<Float>, accentColor: SIMD4<Float>, borderColor: SIMD4<Float>, cornerRadii: BezelRadii, borderWidth: Float = 1, glowRadius: Float = 8,
-        sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: ZoneFlags = .continuousCorners, shadowOffset: SIMD2<Float> = .zero
-||||||| base
-        bounds: CGRect, fillColor: SIMD4<Float>, accentColor: SIMD4<Float>, borderColor: SIMD4<Float>, cornerRadii: BezelRadii = .uniform(BezelRadii.standardWindowCorner), borderWidth: Float = 1,
-        glowRadius: Float = 8, sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: ZoneFlags = .continuousCorners, shadowOffset: SIMD2<Float> = .zero
-=======
-        bounds: CGRect, fillColor: SIMD4<Float>, accentColor: SIMD4<Float>, borderColor: SIMD4<Float>, cornerRadii: BezelRadii = .uniform(BezelRadii.standardWindowCorner), borderWidth: Float = 1,
-        glowRadius: Float = 8, sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: OverlayFlags = .continuousCorners, shadowOffset: SIMD2<Float> = .zero
->>>>>>> shaders
+        sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: OverlayFlags = .continuousCorners, shadowOffset: SIMD2<Float> = .zero
     ) {
         self.init(
             bounds: bounds.overlayBounds, cornerRadii: cornerRadii.overlayRadii, fillColor: fillColor, accentColor: accentColor, borderColor: borderColor, borderWidth: borderWidth,

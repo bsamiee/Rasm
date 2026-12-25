@@ -19,7 +19,7 @@ extension ExponentParameters { public static let neutral = Self(monCurve: 0, mir
 extension PrimaryColorParameters {
     public static let neutral = Self(
         offset: .init(.zero), anchor: 0, scale: .init(.one), black: 0, white: 1, power: .init(.one), luminance: .init(Gamut.sRGB.luminanceWeights), saturation: 1, vibrance: 0, clampBlack: -.infinity,
-        clampWhite: .infinity)
+        clampWhite: .infinity, lift: .init(.zero), preserveHue: 0)
 }
 
 extension ColorWheelParameters {
@@ -41,7 +41,7 @@ extension HueWeightParameters {
     public static let neutral = Self(center: .init(.zero), width: .init(SIMD3(repeating: .infinity)), softness: .init(.zero), style: .video, luminance: .init(Gamut.sRGB.luminanceWeights))
 }
 
-extension HueRangeParameters { public static let neutral = Self(within: .neutral, shift: 0, saturation: 1, gain: 1, isolated: 0) }
+extension HueRangeParameters { public static let neutral = Self(within: .neutral, shift: 0, saturation: 1, gain: 1, tint: .zero, isolated: 0) }
 
 extension ToneGradingParameters { public static let neutral = Self(zones: .init(), style: .video, zoneCount: 0) }
 
@@ -49,7 +49,7 @@ extension RGBCurveParameters { public static let standard = Self(curves: .init()
 
 extension HueCurveParameters { public static let standard = Self(curves: .init(), style: .video, luminance: .init(Gamut.sRGB.luminanceWeights)) }
 
-extension ColorRampParameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights), offset: 0, colors: .init(), opacity: .init()) }
+extension ColorRampParameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights), offset: 0, darkest: 0, lightest: 1, colors: .init(), opacity: .init()) }
 
 extension ChannelsParameters { public static let neutral = Self(source: .init(), red: .inputRed, green: .inputGreen, blue: .inputBlue, alpha: .inputAlpha) }
 
@@ -107,7 +107,13 @@ extension LogTransferParameters {
 
 // --- [TONE_CURVES] ---------------------------------------------------------------------
 
-extension ToneCurveParameters { public static let standard = Self(preserveHue: 1) }
+extension ToneCurveParameters {
+    public static let standard = Self(preserveHue: 1)
+
+    public init(preserveHue: Float, isInverted: Bool = false) { self.init(preserveHue: preserveHue, inverted: isInverted ? 1 : 0) }
+}
+
+extension PeakToneCurveParameters { public static let standard = Self(toneCurve: .standard, middleGray: 0.18, shownGray: 0.18, contrast: 1, peak: 1) }
 
 extension SigmoidToneCurveParameters {
     public static let standard = Self(contrast: 1.5)
@@ -158,57 +164,45 @@ extension PhotoreceptorParameters {
 
 // --- [QUANTIZATION] --------------------------------------------------------------------
 
-extension UniformQuantizationParameters { public static let standard = Self(maxCode: 255, amount: 1, dither: .init()) }
-
-extension PosterizationParameters { public static let standard = Self(maxCode: 5, amount: 0, preserveHue: 0, cell: 1, thresholds: .init()) }
+extension QuantizationParameters {
+    public static let standard = Self(maxCode: 255, amount: 1, evenness: 1, keptHue: 0, curve: .linear, mixture: 0, dither: .init(.sequence))
+    public static let posterized = Self(maxCode: 5, amount: 0, evenness: 0, keptHue: 0, curve: .linear, mixture: 0, dither: .init(.dispersed))
+}
 
 // --- [FILM] ----------------------------------------------------------------------------
 
 extension PhotonNoiseParameters {
     public static let standard = Self(
         hot: .init(), size: 1 / 1080, row: 0, shot: 0.046875 * 0.046875, read: 0.0015 * 0.0015, mix: .channels(0.65), luminance: .init(Gamut.sRGB.luminanceWeights),
-        seed: .init(seed: 0, period: 0, stream: SeedStream.sensorNoise.rawValue), defectWeights: .zero, defectCrosstalk: 0, defectSoftness: 0, window: .init())
+        seed: .init(seed: 0, period: 0, stream: Self.self), defectWeights: .zero, defectCrosstalk: 0, defectSoftness: 0, window: .init())
 }
 
-extension GrainParameters {
-    public static let standard = Self(
-        draws: .init(), mix: 0.08 * SIMD4<Float>.channels(0.35), luminance: .init(Gamut.sRGB.luminanceWeights), shadows: 1, midtones: 0.8, highlights: 0.35, slopes: SIMD2(1 / 0.09, 1 / 0.5),
-        onset: 0.5, sizes: .init(SIMD3<Float>(0.75, 0.85, 1.15) / 1080), seed: .init(seed: 0, period: 0, stream: SeedStream.filmGrain.rawValue), window: .init())
+extension PictureGrain {
+    public init(_ stock: FilmStockCode, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: GridOrigin = .init(), seed: UInt32 = 0, frame: UInt32 = 0) {
+        self.init(
+            scan: .init(),
+            grain: .init(
+                format: .init(pixel: pixelMicrometers, stage: .camera), origin: origin, seed: .init(seed: Int32(bitPattern: seed), period: frame, stream: Self.self), amount: .init(amount)),
+            stock: stock, chroma: chroma)
+    }
 }
 
-extension FlickerGain {
-    public static let standard = Self(depth: 0.03, position: 0, octaves: .init(detail: 1, roughness: 0.5, lacunarity: 2), seed: .init(seed: 0, period: 0, stream: SeedStream.filmFlicker.rawValue))
+extension PictureDamage {
+    public init(
+        _ stock: FilmStockCode, pixelMicrometers: Float, frameMicrometers: SIMD2<Float>, pitchMicrometers: Float, index: UInt32, origin: GridOrigin = .init(), defocus: Float = 0,
+        lamp: SIMD2<Float> = .zero, fading: SIMD3<Float> = .zero, unevenness: (amount: Float, size: Float) = (0, 1), seed: UInt32 = 0
+    ) {
+        self.init(
+            damage: .init(
+                format: .init(pixel: pixelMicrometers, stage: .print), origin: origin, frame: frameMicrometers, pitch: pitchMicrometers, index: index, defocus: defocus, lamp: lamp,
+                fading: .init(fading), unevenness: unevenness.amount, unevennessSize: unevenness.size, seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: Self.self), populations: 0),
+            stock: stock)
+    }
 }
 
-extension FilmDamageMarks {
-    public static let standard: Self = {
-        let mark = { (likelihood: Float, white: Float) in FilmMarkParameters(likelihood: likelihood, white: white, seed: .init(seed: 0, period: 0, stream: SeedStream.filmMarks.rawValue)) }
-        return Self(
-            specks: .init(elements: .init(), mark: mark(0, 0.5), softness: 0.3), dirt: .init(elements: .init(), mark: mark(0, 0), softness: 0.3),
-            blotches: .init(elements: .init(), mark: mark(0, 0), softness: 0.85), scratches: mark(1, 0.7), scratchCount: 1, scratchWidth: 1.25, scratchDrift: 0, hairs: mark(1, 0), hairCount: 0,
-            hairWidth: 2, hairLength: 150, hairCurl: 1, hairDrift: 0, strandOctaves: .init(detail: 1, roughness: 0.5, lacunarity: 2), wander: 2.16, scratchRun: 0, opacity: 0.22, gate: 129.6,
-            window: .zero)
-    }()
+extension FlickerStops {
+    public static let standard = Self(depth: 0.03, position: 0, octaves: .init(detail: 1, roughness: 0.5, lacunarity: 2), seed: .init(seed: 0, period: 0, stream: Self.self))
 }
-
-// --- [VIDEO] ---------------------------------------------------------------------------
-
-extension VideoNoiseParameters {
-    public static let standard = Self(level: SIMD2(0.03, 0.01), length: 3, link: 0.6, lines: 480, seed: .init(seed: 0, period: 0, stream: SeedStream.videoNoise.rawValue))
-}
-
-extension VideoRasterParameters {
-    public static let standard = Self(
-        lines: 480, interlaced: 0, count: 0, beam: .one, mask: .init(gap: 0.16, period: SIMD2(1, 2)), pitch: 8, strength: 0.22, depth: 0.55, misalignment: .init(.zero), fade: 0, sweep: 0)
-}
-
-extension VideoSnowParameters {
-    public static let standard = Self(
-        density: .init(coverage: .init(), value: 0.003, least: 0), lines: 480, length: 72, amount: 0.25, hum: 0, humPhase: 0, luma: .init(SIMD3(0.299, 0.587, 0.114)),
-        seed: .init(seed: 0, period: 0, stream: SeedStream.videoSnow.rawValue), start: 1)
-}
-
-extension CrossColorParameters { public static let standard = Self(lowpass: .init(), subcarrier: 190.909, phase: 0, advance: -0.5, lines: 480, alternates: 0, odd: 0, amount: 1) }
 
 // --- [LIGHT] ---------------------------------------------------------------------------
 
@@ -216,11 +210,15 @@ extension BrightPassParameters { public static let standard = Self(threshold: 0.
 
 extension EdgeLumaParameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights)) }
 
-extension BokehDepthParameters {
-    public init(focusDistance: Double, radiusScale: Float, cap: Float, least: Float = 0) {
-        let focus = Float(focusDistance)
-        self.init(radiusScale: .init(coverage: .init(), value: radiusScale, least: least), focusDistance: focus, focusDistanceResidual: Float(focusDistance - Double(focus)), cap: cap, pad: 0)
+extension LensFocus {
+    public init(focalLength: Float = 0, fNumber: Float = 0, sensorHeight: Float = 0, at distance: Double) {
+        let nearest = Float(distance)
+        self.init(focalLength: focalLength, fNumber: fNumber, sensorHeight: sensorHeight, distance: nearest, residual: Float(distance - Double(nearest)))
     }
+}
+
+extension DefocusRadius {
+    public init(focus: LensFocus, scale: Float = 1, least: Float = 0, limit: Float) { self.init(scale: .init(coverage: .init(), value: scale, least: least), focus: focus, limit: limit) }
 }
 
 extension WorldPositionParameters { public init(camera: CameraParameters) { self.init(camera: camera, axes: .identity) } }
@@ -231,21 +229,25 @@ extension DifferenceParameters {
     public static let standard = Self(reference: .init(), reach: .init(), gain: 1, low: 0, high: 0, floor: 0, midpoint: 0.5, alphaBase: 1, alphaLimit: 1, alphaSlope: 0, scaled: 0, pad: 0)
 }
 
-extension HatchGeometry { public static let standard = Self(turn: 0, duty: 0.5, phase: 0, filterWidth: 0) }
+extension OverlayParameters {
+    public static let contours = Self(
+        field: .init(), above: .init(), below: .init(), hatch: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), reference: 0.18, origin: 0, spacing: 1, originWidth: 3, lineWidth: 1.5,
+        aboveOpacity: 1, belowOpacity: 1, keptFrom: .infinity, saturation: 1, dim: 1, hatchedFrom: .infinity, hatchOpacity: 0, hatchPhase: 0, hatchDuty: 0.5, hatchFilter: 0,
+        hatchWave: Self.hatch(pitch: 8))
+    public static let isolation = Self(
+        field: .init(), above: .init(), below: .init(), hatch: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), reference: 0, origin: 0.5, spacing: 0, originWidth: 1.5, lineWidth: 0,
+        aboveOpacity: 0, belowOpacity: 1, keptFrom: 0.5, saturation: 0, dim: 0.5, hatchedFrom: 0.5, hatchOpacity: 0, hatchPhase: 0, hatchDuty: 0.5, hatchFilter: 0, hatchWave: Self.hatch(pitch: 8))
 
-extension ContoursParameters {
-    public static let standard = Self(
-        light: .init(), above: .init(), below: .init(), burn: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), step: 1, burnStops: .infinity, saturation: 1, dim: 1, lineWidth: 1.5,
-        zeroWidth: 3, lineOpacity: .one, hatchPitch: 8, burnOpacity: 1, hatchGeometry: .standard, referenceLight: 0.18)
-}
-
-extension IsolationParameters {
-    public static let standard = Self(
-        mask: .init(), outline: .init(), hatch: .init(), luminance: .init(Gamut.sRGB.luminanceWeights), saturation: 0, dim: 0.5, lineWidth: 1.5, outlineOpacity: 1, hatchPitch: 8, hatchOpacity: 0,
-        boundary: 0.5, hatchGeometry: .standard)
+    public static func hatch(pitch: Float, turn: Float = 0) -> SIMD2<Float> { SIMD2(cos(turn) - sin(turn), cos(turn) + sin(turn)) / pitch }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SeedParameters {
+    init(seed: Int32, period: UInt32, stream: Any.Type) {
+        self.init(seed: seed, period: period, stream: String(reflecting: stream).utf8.reduce(2_166_136_261) { key, byte in (key ^ UInt32(byte)) &* 16_777_619 })
+    }
+}
 
 extension PackedFloat3 { fileprivate init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }
 

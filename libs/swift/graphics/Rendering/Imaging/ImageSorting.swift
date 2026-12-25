@@ -8,7 +8,7 @@ package enum ImageSorting: Sendable {
     package static func prepare(on device: any MTLDevice) async throws(RenderingError) {
         let library = try Renderer.shared(for: device).pipelineLibrary()
         _ = try await ["radix_count", "radix_offsets", "radix_scatter"].concurrentMap { name async throws(RenderingError) in
-            try await library.computePipeline(functionName: name, reflection: PipelineLibrary.bindingReflection)
+            try await library.pipeline(for: ComputeRequest(name))
         }
     }
 

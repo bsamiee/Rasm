@@ -378,7 +378,7 @@ public enum LightingEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(tint) }
 
         private func record(in context: EffectContext, budget: EffectBudget) -> GodRays {
-            GodRays(
+            EffectsLayout.GodRays(
                 source: LightingEffect.emission(Float(exp2(thresholdStops)), knee: 0.1, coverage: from, context: context), origin: SIMD2(Float(lightOrigin.x), Float(lightOrigin.y)),
                 density: Float(min(max(density, 0), 1.5)), decay: Float(min(max(decay, 0.001), 1)), weight: Float(max(weight, 0)), falloff: Float(max(falloff, 0)),
                 steps: UInt32(2 * (budget.maxBlurTaps + 4)))

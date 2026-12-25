@@ -1,10 +1,10 @@
 internal import Algorithms
 internal import Dispatch
 internal import Foundation
-internal import ShadingLayout
+public import ShadingLayout
 internal import Synchronization
 internal import VectorLayout
-internal import simd
+public import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,7 +46,8 @@ public enum VectorGeometry: Sendable {
     // --- [SCENES]
 
     public static func buildScene(
-        paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, backgroundColor: SIMD4<Float> = .zero, coverage: VectorCoverage = .init(), configuration: Configuration = .standard
+        paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, backgroundColor: SIMD4<Float> = .zero, coverage: VectorCoverage = .init(), configuration: Configuration = .standard,
+        transform: simd_float3x3 = matrix_identity_float3x3, encoding: DisplayEncoding = .linearSRGB, dither: Float = 0
     ) -> VectorScene {
         let viewport = SIMD2(max(viewportWidth, 1), max(viewportHeight, 1))
         let prepared =
@@ -77,7 +78,7 @@ public enum VectorGeometry: Sendable {
             let width = path.strokeWidthUnit.pixelLength(of: path.strokeWidth, in: viewport)
             var over = VectorShape.none
             if width.isFinite, width > 0 {
-                let stroke = scene.records.append(stroke: .round(width: width))
+                let stroke = scene.records.append(path.strokeStyle, width: width)
                 var line = shape(item.geometry, stroke: stroke, paint: scene.records.append(VectorPaint(path.strokeColor)), rule: .nonZero)
                 line.blendMode = UInt16(path.blendMode.rawValue)
                 over = scene.records.append(line)
@@ -90,8 +91,8 @@ public enum VectorGeometry: Sendable {
             scene.records.bodies.append(scene.records.append(body))
         }
         let view = VectorView(
-            transform: .init(c0: .init(x: 1, y: 0, z: 0), c1: .init(x: 0, y: 1, z: 0), c2: .init(x: 0, y: 0, z: 1)), background: backgroundColor, width: viewport.x, height: viewport.y,
-            tileSize: max(configuration.tileSize, 1), shapeCount: UInt32(built.records.shapes.count), segmentCapacity: 0, tolerance: coverage.tolerance, dither: 0, encoding: .linearSRGB)
+            transform: .init(c0: .init(transform.columns.0), c1: .init(transform.columns.1), c2: .init(transform.columns.2)), background: backgroundColor, width: viewport.x, height: viewport.y,
+            tileSize: max(configuration.tileSize, 1), shapeCount: UInt32(built.records.shapes.count), segmentCapacity: 0, tolerance: coverage.tolerance, dither: dither, encoding: encoding)
         return VectorScene(view: view, records: built.records, pathIndices: prepared.map(\.index), uniqueCount: built.offsets.count)
     }
 

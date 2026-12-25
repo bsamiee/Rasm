@@ -78,10 +78,10 @@ public enum ComputeLinkage: Hashable, Sendable {
 
 // --- [VECTOR] --------------------------------------------------------------------------
 
-extension ComputeRequest { public static func vector(coverage: VectorCoverage = .init()) -> Self { Self("vector_resolve_compute", constants: coverage.functionConstants) } }
+extension ComputeRequest { public static var vector: Self { Self("vector_resolve_compute") } }
 
 extension RenderRequest {
-    public static func vector(into attachments: [Attachment], coverage: VectorCoverage = .init(), sampleCount: Int = 1) -> Self {
-        Self(.vertex("vector_quad_vertex"), fragment: "vector_resolve_fragment", attachments: attachments, constants: coverage.functionConstants, geometryConstants: [:], sampleCount: sampleCount)
+    public static func vector(into attachments: [Attachment], sampleCount: Int = 1) -> Self {
+        Self(.vertex("vector_quad_vertex"), fragment: "vector_resolve_fragment", attachments: attachments, sampleCount: sampleCount)
     }
 }

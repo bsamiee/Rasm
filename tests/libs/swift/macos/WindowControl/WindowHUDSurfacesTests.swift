@@ -64,6 +64,11 @@ struct WindowHUDSurfacesTests {
         alignment: FocusBorderAlignment, glow: CGFloat, margin: CGFloat
     ) { expectNoDifference(FocusBorderConfiguration(alignment: alignment, thickness: 4, glowRadius: glow).margin, margin) }
 
+    @Test(arguments: FocusBorderStyle.allCases) func aBorderFinishesItsPulseWithinOneTurn(style: FocusBorderStyle) {
+        let look = FocusBorderConfiguration(style: style).look
+        #expect(look.rise + look.hold + look.fall <= 1)
+    }
+
     @Test func aBorderIsDrawnInStripsThatLeaveTheMiddleOfItsWindowOut() {
         let border = FocusBorderConfiguration(thickness: 2)
         let strips = border.strips(of: CGSize(width: 800, height: 600), around: CGRect(x: 10, y: 10, width: 780, height: 580), radii: .uniform(16))
@@ -82,8 +87,8 @@ struct WindowHUDSurfacesTests {
         #expect(differences.allSatisfy { difference in abs(difference.min()) < 1e-5 && abs(difference.max()) < 1e-5 })
     }
 
-    @Test(arguments: [(WindowProxyFlags.continuousCorners, true), (WindowProxyFlags([.continuousCorners, .reduceMotion]), false)]) func aWindowStaysInPlaceUnderReducedMotion(
-        flags: WindowProxyFlags, moves: Bool
+    @Test(arguments: [(OverlayFlags.continuousCorners, true), (OverlayFlags([.continuousCorners, .reduceMotion]), false)]) func aWindowStaysInPlaceUnderReducedMotion(
+        flags: OverlayFlags, moves: Bool
     ) {
         let proxy = WindowProxyInstanceInput(
             bounds: CGRect(x: 100, y: 100, width: 800, height: 600), targetBounds: CGRect(x: 480, y: 16, width: 40, height: 40), progress: 0.5, cornerRadii: .uniform(16), flags: flags)

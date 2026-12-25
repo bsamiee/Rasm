@@ -13,11 +13,9 @@ private func triangle(at origin: SIMD2<Float>, size: Float) -> [SIMD2<Float>] { 
 
 private func path(through corners: [SIMD2<Float>]) -> VectorPath { VectorPath(segments: corners.indices.map { index in .line(corners[index], corners[(index + 1) % corners.count]) }, fillColor: .one) }
 
-private func corners(of primitive: VectorPrimitive, in scene: VectorScene) -> [SIMD2<Float>] {
-    (0..<Int(primitive.quadCount)).map { line in
-        let stored = scene.points[Int(primitive.pointOffset) + 3 * line].packed
-        return primitive.bounds.lowHalf + SIMD2(Float(stored & 0x7FFF), Float(stored >> 16 & 0x7FFF)) / 0x7FFF * primitive.bounds.highHalf
-    }
+private func corners(at position: Int, in scene: VectorScene) -> [SIMD2<Float>] {
+    let shape = scene.path(at: position)
+    return scene.curves[Int(shape.firstCurve)..<Int(shape.firstCurve + shape.curveCount)].map { curve in curve.start + shape.transform.rows.2 }
 }
 
 private func area(_ start: SIMD2<Float>, _ control: SIMD2<Float>, _ end: SIMD2<Float>) -> Float { (2 * simd_cross(start, control).z + 2 * simd_cross(control, end).z + simd_cross(start, end).z) / 6 }
@@ -30,14 +28,7 @@ private func point(on curve: [SIMD2<Float>], at ratio: Float) -> SIMD2<Float> {
 
 struct MetalPipelineUnitTests {
 
-    // --- [POINTS]
-
-    @Test(arguments: [(12_345, 12_345), (0x7FFF, 0x7FFF), (0x8000, 0x7FFF), (.max, 0x7FFF)] as [(UInt16, UInt32)]) func aCoordinateKeepsToTheFifteenBitsItsShaderReads(
-        coordinate: UInt16, stored: UInt32
-    ) {
-        let points = [false, true].map { isCurve in Point16(x: coordinate, y: coordinate, isCurve: isCurve) }
-        expectNoDifference(points.map(\.packed), [stored << 16 | stored, stored << 16 | 0x8000 | stored])
-    }
+    // --- [SHAPES]
 
     @Test(arguments: [1, Int.max]) func everyPathIsReadBackWhereItLies(parallelPathThreshold: Int) {
         let shapes = (0..<24).map { (index: Int) -> [SIMD2<Float>] in
@@ -45,18 +36,13 @@ struct MetalPipelineUnitTests {
             return triangle(at: SIMD2(Float(10 * column), Float(10 * row)), size: index.isMultiple(of: 2) ? 12 : 18)
         }
         let scene = VectorGeometry.buildScene(paths: shapes.map(path), viewportWidth: 256, viewportHeight: 256, configuration: .init(parallelPathThreshold: parallelPathThreshold))
-        let distances = zip(shapes, scene.primitives).flatMap { shape, primitive in zip(shape, corners(of: primitive, in: scene)).map { corner, stored in simd_distance(corner, stored) } }
-        expectNoDifference(distances.count, 72)
-        let step: Float = 18 / 0x7FFF
-        expectNoDifference(distances.filter { distance in distance > step }, [])
+        expectNoDifference(scene.pathIndices.indices.map { corners(at: $0, in: scene) }, shapes)
     }
 
-    @Test(arguments: [1, Int.max]) func copiesOfAShapeStoreItsPointsOnce(parallelPathThreshold: Int) {
-        let stored = [1, 24].map { count in
-            let copies = (0..<count).map { index in path(through: triangle(at: SIMD2(Float(index), 0) * 10, size: 12)) }
-            return VectorGeometry.buildScene(paths: copies, viewportWidth: 256, viewportHeight: 256, configuration: .init(parallelPathThreshold: parallelPathThreshold)).points.count
-        }
-        expectNoDifference(stored[1], stored[0])
+    @Test(arguments: [1, Int.max]) func copiesOfAShapeStoreItsCurvesOnce(parallelPathThreshold: Int) {
+        let copies = (0..<24).map { index in path(through: triangle(at: SIMD2(Float(index), 0) * 10, size: 12)) }
+        let scene = VectorGeometry.buildScene(paths: copies, viewportWidth: 256, viewportHeight: 256, configuration: .init(parallelPathThreshold: parallelPathThreshold))
+        expectNoDifference([scene.curves.count, scene.deduplicatedGeometryCount], [3, 1])
     }
 
     // --- [CURVES]
@@ -70,19 +56,6 @@ struct MetalPipelineUnitTests {
         let areas = pieces.map { piece in area(piece.p0, piece.p1, piece.p2) }
         #expect(turning.isEmpty)
         #expect(abs(areas.reduce(0, +) - area(start, control, end)) < 1e-2)
-    }
-
-    @Test(arguments: [0.5, 0.9] as [Float]) func aCurveIsSplitUntilNoPieceTurnsPastTheLimit(cosine: Float) {
-        let pieces = VectorGeometry.subdivideOutliner(SIMD2(0, 0), SIMD2(10, 0), SIMD2(10, 10), configuration: .init(outlinerCosThreshold: cosine))
-        let turns = pieces.map { piece in simd_dot(simd_normalize(piece.p1 - piece.p0), simd_normalize(piece.p2 - piece.p1)) }
-        #expect(turns.min() ?? -1 > cosine)
-    }
-
-    @Test func aCurveThatHardlyTurnsStaysWhole() { expectNoDifference(VectorGeometry.subdivideOutliner(SIMD2(0, 0), SIMD2(10, 0), SIMD2(20, 1)).count, 1) }
-
-    @Test(arguments: [0, 1, 3]) func splittingEndsAtItsDepth(depth: Int) {
-        let configuration = VectorGeometry.Configuration(outlinerCosThreshold: 1, maxOutlinerSubdivisionDepth: depth)
-        expectNoDifference(VectorGeometry.subdivideOutliner(SIMD2(0, 0), SIMD2(10, 0), SIMD2(10, 10), configuration: configuration).count, 1 << depth)
     }
 
     @Test(arguments: [1, 0.25, 0.01] as [Float]) func aCubicIsDrawnWithinItsTolerance(tolerance: Float) {
@@ -109,14 +82,14 @@ struct MetalPipelineUnitTests {
 
     // --- [STROKES]
 
-    @Test func aStrokeFarFromTheOriginKeepsThePhaseOfItsDashes() throws {
+    @Test func aStrokeFarFromTheOriginKeepsThePhaseOfItsDashes() {
         let origin = CGFloat(1 << 25)
         let line = CGMutablePath()
         line.move(to: CGPoint(x: origin, y: origin))
         line.addLine(to: CGPoint(x: origin + 24, y: origin))
         let stroke = VectorPath(stroking: line, color: .one, width: 4, dash: [4, 4], phase: 2, transform: .init(translationX: -origin, y: 4 - origin))
         let scene = VectorGeometry.buildScene(paths: [stroke], viewportWidth: 24, viewportHeight: 8)
-        let edges = corners(of: try #require(scene.primitives.first), in: scene).map { corner in (corner.x * 64).rounded() / 64 }
+        let edges = corners(at: 0, in: scene).map { corner in (corner.x * 64).rounded() / 64 }
         expectNoDifference(Set(edges), [0, 2, 6, 10, 14, 18, 22, 24])
     }
 

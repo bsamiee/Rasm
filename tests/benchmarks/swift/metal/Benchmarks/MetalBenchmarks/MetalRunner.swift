@@ -16,6 +16,8 @@ internal enum MetalMetrics {
     internal static let gpuBytes = BenchmarkMetric.custom("gpu_bytes", useScalingFactor: false)
     internal static let gpuArgumentTables = BenchmarkMetric.custom("gpu_argument_tables", useScalingFactor: false)
     internal static let gpuPasses = BenchmarkMetric.custom("gpu_passes", useScalingFactor: false)
+    internal static let archiveBytes = BenchmarkMetric.custom("pipeline_archive_bytes", useScalingFactor: false)
+    internal static let libraryBytes = BenchmarkMetric.custom("library_bytes", useScalingFactor: false)
 
     internal static func passNs(_ label: String) -> BenchmarkMetric { .custom("pass_\(label)_ns", useScalingFactor: false) }
 }

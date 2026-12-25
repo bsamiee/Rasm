@@ -64,12 +64,24 @@ private struct PassTimingScene: Sendable {
 private struct ColdCompiler: Sendable {
     let library: any MTLLibrary
     let compiler: any MTL4Compiler
+    let archiveBytes: Int
+    let libraryBytes: Int
     let token = UInt64.random(in: .min ... .max)
 
-    init(device: any MTLDevice) throws(any Error) {
+    init(device: any MTLDevice, function: String) async throws(any Error) {
         library = try PipelineLibrary.loadEffectsLibrary(device: device, bundle: EffectLibrary.bundle)
         compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+        let archive = FileManager.default.temporaryDirectory.appending(path: "\(token).mtl4archive")
+        defer { try? FileManager.default.removeItem(at: archive) }
+        let captured = try PipelineLibrary(device: device, bundle: EffectLibrary.bundle, capture: .captureBinaries)
+        _ = try await captured.pipeline(for: ComputeRequest(function))
+        try await captured.serializeArchive(to: archive)
+        archiveBytes = try Self.size(of: archive)
+        libraryBytes = try (EffectLibrary.bundle.resources.urls(forResourcesWithExtension: "metallib", subdirectory: nil) ?? []).reduce(0) { total, file in try total + Self.size(of: file) }
+        try requireWorkload(archiveBytes > 0 && libraryBytes > 0, or: .pixelsInvalid("Pipeline.compileCold"))
     }
+
+    private static func size(of file: URL) throws(any Error) -> Int { try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 }
 
     func descriptor(specializing function: String, iteration: Int) -> MTL4ComputePipelineDescriptor {
         let base = MTL4LibraryFunctionDescriptor()
@@ -125,16 +137,20 @@ internal enum PipelineSuite {
             }
         }
 
-        let function = "image_clear_glass"
-        Benchmark("Pipeline.compileCold", configuration: measurement.configuration(tags: ["function": function])) { (benchmark: Benchmark, cold: ColdCompiler) in
-            let descriptor = cold.descriptor(specializing: function, iteration: benchmark.currentIteration)
-            benchmark.startMeasurement()
-            let pipeline = try await cold.compiler.makeComputePipelineState(descriptor: descriptor, dynamicLinkingDescriptor: nil, compilerTaskOptions: nil)
-            benchmark.stopMeasurement()
-            blackHole(pipeline)
-            try requireWorkload(pipeline.maxTotalThreadsPerThreadgroup > 0, or: .pixelsInvalid("Pipeline.compileCold"))
-        } setup: {
-            try ColdCompiler(device: Renderer.shared.device)
+        ["image_layer_styles", "viewport_ground_reflection"].forEach { function in
+            Benchmark("Pipeline.compileCold", configuration: measurement.configuration(tags: ["function": function], timing: [MetalMetrics.archiveBytes, MetalMetrics.libraryBytes])) {
+                (benchmark: Benchmark, cold: ColdCompiler) in
+                let descriptor = cold.descriptor(specializing: function, iteration: benchmark.currentIteration)
+                benchmark.startMeasurement()
+                let pipeline = try await cold.compiler.makeComputePipelineState(descriptor: descriptor, dynamicLinkingDescriptor: nil, compilerTaskOptions: nil)
+                benchmark.stopMeasurement()
+                blackHole(pipeline)
+                try requireWorkload(pipeline.maxTotalThreadsPerThreadgroup > 0, or: .pixelsInvalid("Pipeline.compileCold"))
+                benchmark.measurement(MetalMetrics.archiveBytes, cold.archiveBytes)
+                benchmark.measurement(MetalMetrics.libraryBytes, cold.libraryBytes)
+            } setup: {
+                try await ColdCompiler(device: Renderer.shared.device, function: function)
+            }
         }
     }
 }

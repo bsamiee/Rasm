@@ -83,7 +83,6 @@ internal import os
         return standard > 0 ? clampedHUDMetric(cyclesPerSecond ?? standard) : 0
     }
 
-<<<<<<< rebuild
     func tones(from primary: SIMD4<Float>, to secondary: SIMD4<Float>, samples: Int = 64) -> [(color: SIMD4<Float>, location: Double)] {
         let tone = { (level: Double) -> SIMD4<Float> in
             let blended = primary + (secondary - primary) * Float(level)
@@ -111,8 +110,6 @@ internal import os
 
     func time(at timestamp: Double) -> Float { turnsPerSecond > 0 ? Float((timestamp * turnsPerSecond).truncatingRemainder(dividingBy: 1) / turnsPerSecond) : 0 }
 
-||||||| base
-=======
     var look: BorderLook {
         var look = style.look
         switch style {
@@ -125,7 +122,6 @@ internal import os
         return look
     }
 
->>>>>>> shaders
     var rampSamples: [SIMD4<Float>] {
         switch colorRamp {
         case let ramp? where !ramp.stops.isEmpty && style.defaultCyclesPerSecond > 0:
@@ -518,7 +514,6 @@ struct FocusBorderShaderView: View {
     var body: some View {
         let moves = motionPolicy.permitsMotion && configuration.animationSpeed > 0 && configuration.cycleRate > 0
         let ramp = configuration.rampSamples
-<<<<<<< rebuild
         let rate = CAFrameRateRange(minimum: min(15, configuration.framesPerSecond), maximum: configuration.framesPerSecond, preferred: configuration.framesPerSecond)
         ZStack {
             ForEach(configuration.strips(of: canvas, around: bounds, radii: cornerRadii).indexed(), id: \.index) { _, strip in
@@ -531,19 +526,8 @@ struct FocusBorderShaderView: View {
         HUDMetalCanvas(configuration: MetalSurfaceConfiguration(preferredFrameRateRange: rate), cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) {
             _, context, budget in
             let primary = tint?.linearRGBA(.displayP3) ?? context.theme.accent
-            let motion: BorderFlags = motionPolicy.permitsMotion && !budget.isPaused ? [] : .reduceMotion
-            let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []
-||||||| base
-        HUDMetalCanvas(cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
-            let primary = tint?.linearDisplayP3SIMD4 ?? context.theme.accent
-            let motion: BorderFlags = motionPolicy.permitsAmbientMotion && !budget.isPaused ? [] : .reduceMotion
-            let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []
-=======
-        HUDMetalCanvas(cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
-            let primary = tint?.linearDisplayP3SIMD4 ?? context.theme.accent
-            let motion: OverlayFlags = motionPolicy.permitsAmbientMotion && !budget.isPaused ? [] : .reduceMotion
+            let motion: OverlayFlags = motionPolicy.permitsMotion && !budget.isPaused ? [] : .reduceMotion
             let transparency: OverlayFlags = context.reduceTransparency ? .reduceTransparency : []
->>>>>>> shaders
             let border = FocusBorderInstance(
                 bounds: bounds.offsetBy(dx: -strip.minX, dy: -strip.minY).overlayBounds, cornerRadii: cornerRadii.overlayRadii, primaryColor: primary,
                 secondaryColor: configuration.secondaryColor?.linearRGBA(.displayP3) ?? context.theme.selection, glowColor: configuration.glowColor?.linearRGBA(.displayP3) ?? primary,

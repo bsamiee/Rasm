@@ -133,7 +133,7 @@ public enum SurfaceFinishEffect: Sendable {
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let scatter = stars?.record(at: context.time) ?? ScatterUniforms()
-            let record = Foil(
+            let record = EffectsLayout.Foil(
                 stars: scatter, light: light.bearing(), shape: relief.shape, center: orientation.resolve(context), hue: SIMD2(hueRange.lowerBound, hueRange.upperBound - hueRange.lowerBound),
                 scale: Float(max(0.25, scale)), intensity: Float(min(max(intensity, 0), 1)), phase: turn(Double(phaseShift) + phaseCyclesPerSecond * context.time),
                 depth: patternDepth.isFinite ? patternDepth : 0, roughness: min(max(roughness, 0.02), 1), seed: seed, pattern: relief.pattern, softness: min(max(starSoftness, 0), 1),
@@ -160,7 +160,7 @@ public enum SurfaceFinishEffect: Sendable {
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let scatter = flakes.record(at: context.time)
-            let record = Glitter(
+            let record = EffectsLayout.Glitter(
                 flakes: scatter, light: light.bearing(offset: (orientation.resolve(context) - 0.5) * 1.4), tilt: min(max(0, Float(tilt.radians)), .pi / 2), roughness: min(max(roughness, 0.02), 1),
                 opacity: Float(min(max(opacity, 0), 1)), softness: min(max(edgeSoftness, 0), 1), spikeGain: max(spikeGain, 0), spikeReach: max(spikeReach, 0), spikeAngle: Float(spikeAngle.radians))
             return EffectDraw(FinishFunction.glitter, record, colors: [light.beam(tint, in: context)], images: flakes.pictures(in: size), reach: scatter.reach(in: size))

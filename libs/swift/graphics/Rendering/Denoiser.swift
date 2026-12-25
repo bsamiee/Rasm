@@ -142,6 +142,64 @@ public struct Denoiser: Sendable {
     }
 }
 
+public final class IlluminationFilter: Sendable {
+    @MemberwiseInit(.public) public struct Layer: Sendable {
+        public let light: any MTLTexture
+        public var albedo: (any MTLTexture)? = nil
+
+        fileprivate var textures: [any MTLTexture] { [light, albedo].compactMap(\.self) }
+        @unsafe fileprivate var native: LightLayer {
+            unsafe .init(light: Unmanaged.passUnretained(light as AnyObject).toOpaque(), albedo: albedo.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() })
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Settings: Equatable, Sendable {
+        public var inputScale: Float = 1
+        public var depthTolerance: Float = 0.01
+        public var normalExponent: Float = 128
+        public var luminanceTolerance: Float = 4
+        public var renewal: Float = 0.2
+        public var rounds: Int = 5
+    }
+
+    public let device: any MTLDevice
+    private let runtime: DenoiserRuntime
+    private let address: Mutex<UInt>
+
+    public init(device: any MTLDevice, libraryURL: URL? = nil) throws(RenderingError) {
+        let runtime = try DenoiserRuntime.load(explicitURL: libraryURL)
+        let filter = try unsafe runtime.filter(device: device)
+        self.device = device
+        self.runtime = runtime
+        self.address = Mutex(UInt(bitPattern: filter))
+    }
+
+    deinit { address.withLock { held in unsafe OpaquePointer(bitPattern: held).map { filter in unsafe runtime.destroy(filter: filter) } ?? () } }
+
+    public func encode(
+        _ diffuse: Layer, specular: Layer? = nil, depth: any MTLTexture, normal: any MTLTexture, motion: (any MTLTexture)? = nil, into output: any MTLTexture, settings: Settings = .init(),
+        commands: any MTLCommandBuffer
+    ) throws(RenderingError) {
+        let inputs = diffuse.textures + (specular?.textures ?? []) + [depth, normal] + [motion].compactMap(\.self)
+        try ImageGPU.requireMatchingExtent(inputs, output)
+        try RenderingError.require(([output] + inputs).allSatisfy { $0.device === device } && commands.device === device, .sameDevice)
+        try RenderingError.require((Int(metal_illumination_fewest_rounds)...Int(metal_illumination_most_rounds)).contains(settings.rounds), .parameters)
+        let request = unsafe IlluminationRequest(
+            commands: Unmanaged.passUnretained(commands as AnyObject).toOpaque(), layers: (diffuse.native, specular?.native ?? .init()),
+            linearDepth: Unmanaged.passUnretained(depth as AnyObject).toOpaque(), worldNormal: Unmanaged.passUnretained(normal as AnyObject).toOpaque(),
+            pixelsMoved: motion.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, output: Unmanaged.passUnretained(output as AnyObject).toOpaque(),
+            inputScale: settings.inputScale, depthTolerance: settings.depthTolerance, normalExponent: settings.normalExponent, luminanceTolerance: settings.luminanceTolerance,
+            renewal: settings.renewal, rounds: UInt32(settings.rounds))
+        try address.withLock { held throws(RenderingError) in
+            switch unsafe OpaquePointer(bitPattern: held) {
+            case let filter?: try unsafe runtime.encode(filter, request: request)
+            case nil: throw .unavailable(.denoiser)
+            }
+        }
+        commands.addCompletedHandler { [inputs, output] _ in withExtendedLifetime((inputs, output)) {} }
+    }
+}
+
 extension DenoisePixelFormat {
     fileprivate init?(texture format: MTLPixelFormat) {
         switch format {
@@ -225,12 +283,47 @@ private final class DenoiserHandle: Sendable {
     private static let cachedDefault = Mutex<DenoiserRuntime?>(nil)
     private static let libraryName = "librasm-denoising.dylib"
 
-    private let handleAddress: UInt
-    private let interface: DenoiserInterface
+    typealias Handle = UnsafeMutablePointer<OpaquePointer?>
 
-    @unsafe private init(handle: UnsafeMutableRawPointer, interface: DenoiserInterface) {
-        self.handleAddress = UInt(bitPattern: handle)
-        self.interface = interface
+    private let handleAddress: UInt
+    private let message: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>
+    private let release: @convention(c) (OpaquePointer?) -> Void
+    private let open: @convention(c) (UInt64, UnsafeMutableRawPointer?, Handle?, Handle?) -> DenoiseStatus
+    private let start: @convention(c) (OpaquePointer?, UnsafePointer<DenoiseRequest>?, Handle?) -> DenoiseStatus
+    private let finish: @convention(c) (OpaquePointer?, Handle?) -> DenoiseStatus
+    private let close: @convention(c) (OpaquePointer?) -> Void
+    private let build: @convention(c) (UnsafeMutableRawPointer?, Handle?) -> OpaquePointer?
+    private let smooth: @convention(c) (OpaquePointer?, UnsafePointer<IlluminationRequest>?, Handle?) -> DenoiseStatus
+    private let discard: @convention(c) (OpaquePointer?) -> Void
+
+    @unsafe private init?(handle: UnsafeMutableRawPointer) {
+        func symbol<Function>(_ name: String, as type: Function.Type = Function.self) -> Function? { unsafe dlsym(handle, name).map { address in unsafe unsafeBitCast(address, to: type) } }
+        switch unsafe symbol("metal_denoiser_interface_digest", as: (@convention(c) () -> UInt64).self)?() {
+        case denoisingInterfaceDigest: ()
+        default: return nil
+        }
+        switch unsafe (
+            (symbol("metal_error_message_read") as (@convention(c) (OpaquePointer?) -> UnsafePointer<CChar>)?), (symbol("metal_error_destroy") as (@convention(c) (OpaquePointer?) -> Void)?),
+            (symbol("metal_denoiser_create") as (@convention(c) (UInt64, UnsafeMutableRawPointer?, Handle?, Handle?) -> DenoiseStatus)?),
+            (symbol("metal_denoiser_execute") as (@convention(c) (OpaquePointer?, UnsafePointer<DenoiseRequest>?, Handle?) -> DenoiseStatus)?),
+            (symbol("metal_denoiser_sync") as (@convention(c) (OpaquePointer?, Handle?) -> DenoiseStatus)?), (symbol("metal_denoiser_destroy") as (@convention(c) (OpaquePointer?) -> Void)?),
+            (symbol("metal_illumination_filter_create") as (@convention(c) (UnsafeMutableRawPointer?, Handle?) -> OpaquePointer?)?),
+            (symbol("metal_illumination_filter_encode") as (@convention(c) (OpaquePointer?, UnsafePointer<IlluminationRequest>?, Handle?) -> DenoiseStatus)?),
+            (symbol("metal_illumination_filter_destroy") as (@convention(c) (OpaquePointer?) -> Void)?)
+        ) {
+        case let (message?, release?, open?, start?, finish?, close?, build?, smooth?, discard?):
+            self.handleAddress = UInt(bitPattern: handle)
+            unsafe self.message = message
+            unsafe self.release = release
+            unsafe self.open = open
+            unsafe self.start = start
+            unsafe self.finish = finish
+            unsafe self.close = close
+            unsafe self.build = build
+            unsafe self.smooth = smooth
+            unsafe self.discard = discard
+        default: return nil
+        }
     }
 
     deinit {
@@ -270,7 +363,7 @@ private final class DenoiserHandle: Sendable {
                 case let path?: unsafe dlopen(path, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST)
                 }
             return unsafe opened.flatMap { handle in
-                switch unsafe resolve(in: handle) {
+                switch unsafe DenoiserRuntime(handle: handle) {
                 case let runtime?: return runtime
                 case nil:
                     _ = unsafe dlclose(handle)
@@ -284,16 +377,11 @@ private final class DenoiserHandle: Sendable {
         }
     }
 
-    @unsafe private static func resolve(in handle: UnsafeMutableRawPointer) -> DenoiserRuntime? {
-        let read = unsafe dlsym(handle, "metal_denoiser_interface_read").map { symbol in unsafe unsafeBitCast(symbol, to: (@convention(c) () -> UnsafePointer<DenoiserInterface>).self) }
-        return unsafe read.map { read in unsafe read() }.flatMap { table in unsafe table.pointee.digest == denoisingInterfaceDigest ? DenoiserRuntime(handle: handle, interface: table.pointee) : nil }
-    }
-
     @unsafe func create(commandQueue: any MTLCommandQueue) throws(RenderingError) -> OpaquePointer {
         var denoiser: OpaquePointer?
         var error: OpaquePointer?
         let queuePointer = unsafe Unmanaged.passUnretained(commandQueue as AnyObject).toOpaque()
-        let status = unsafe interface.create(denoisingInterfaceDigest, queuePointer, &denoiser, &error)
+        let status = unsafe open(denoisingInterfaceDigest, queuePointer, &denoiser, &error)
         try unsafe check(status, error: error)
         return switch unsafe denoiser {
         case let handle?: unsafe handle
@@ -303,28 +391,23 @@ private final class DenoiserHandle: Sendable {
 
     @unsafe func execute(_ denoiser: OpaquePointer, request: DenoiseRequest) throws(RenderingError) {
         var error: OpaquePointer?
-        let status = withUnsafePointer(to: request) { pointer in unsafe interface.execute(denoiser, pointer, &error) }
+        let status = withUnsafePointer(to: request) { pointer in unsafe start(denoiser, pointer, &error) }
         try unsafe check(status, error: error)
     }
 
     @unsafe func sync(_ denoiser: OpaquePointer) throws(RenderingError) {
         var error: OpaquePointer?
-        let status = unsafe interface.sync(denoiser, &error)
+        let status = unsafe finish(denoiser, &error)
         try unsafe check(status, error: error)
     }
 
     @unsafe private func check(_ status: DenoiseStatus, error: OpaquePointer?) throws(RenderingError) {
-        defer {
-            switch unsafe error {
-            case let error?: unsafe interface.destroyError(error)
-            case nil: ()
-            }
-        }
+        defer { unsafe release(error) }
         switch status {
         case .done: ()
         default:
-            let message = unsafe error.map { unsafe String(cString: interface.errorMessage($0)) }.flatMap { $0.isEmpty ? nil : $0 }
-            let underlying = message.map { NSError(domain: "Denoising", code: Int(status.rawValue), userInfo: [NSLocalizedDescriptionKey: $0]) }
+            let text = unsafe error.map { unsafe String(cString: message($0)) }.flatMap { $0.isEmpty ? nil : $0 }
+            let underlying = text.map { NSError(domain: "Denoising", code: Int(status.rawValue), userInfo: [NSLocalizedDescriptionKey: $0]) }
             let failure: RenderingError.DenoiseFailure =
                 switch status {
                 case .invalid: .invalidRequest
@@ -336,5 +419,23 @@ private final class DenoiserHandle: Sendable {
         }
     }
 
-    @unsafe func destroy(_ denoiser: OpaquePointer) { unsafe interface.destroy(denoiser) }
+    @unsafe func destroy(_ denoiser: OpaquePointer) { unsafe close(denoiser) }
+
+    @unsafe func filter(device: any MTLDevice) throws(RenderingError) -> OpaquePointer {
+        var error: OpaquePointer?
+        let made = unsafe build(Unmanaged.passUnretained(device as AnyObject).toOpaque(), &error)
+        try unsafe check(made == nil ? .unsupported : .done, error: error)
+        return switch unsafe made {
+        case let filter?: unsafe filter
+        case nil: throw .unavailable(.denoiser)
+        }
+    }
+
+    @unsafe func encode(_ filter: OpaquePointer, request: IlluminationRequest) throws(RenderingError) {
+        var error: OpaquePointer?
+        let status = withUnsafePointer(to: request) { pointer in unsafe smooth(filter, pointer, &error) }
+        try unsafe check(status, error: error)
+    }
+
+    @unsafe func destroy(filter: OpaquePointer) { unsafe discard(filter) }
 }

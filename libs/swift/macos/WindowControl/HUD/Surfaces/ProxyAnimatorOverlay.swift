@@ -74,7 +74,7 @@ private struct ProxyScene {
     let motion: FrameMotion
     let started: CFTimeInterval
 
-    func passes(at time: CFTimeInterval, flags: WindowProxyFlags) -> [HUDPass] {
+    func passes(at time: CFTimeInterval, flags: OverlayFlags) -> [HUDPass] {
         let progress = motion.progress(after: .seconds(time - started))
         return items.map { item, sample in .windowProxies(WindowProxyPassInput(style: style, mode: item.mode, instances: [item.at(progress).instance(in: canvas)], flags: flags), texture: sample) }
     }
@@ -174,24 +174,12 @@ private struct ProxyAnimationView: View {
     let animation: ProxyAnimation
 
     var body: some View {
-<<<<<<< rebuild
-        let motion: WindowProxyFlags = motionPolicy.permitsMotion ? [] : .reduceMotion
+        let motion: OverlayFlags = motionPolicy.permitsMotion ? [] : .reduceMotion
         let scene = animation.scene
         let present: @MainActor @Sendable () -> Void = { [animation] in animation.isPresented = animation.scene != nil }
         HUDMetalCanvas(cadence: scene == nil ? .demand : .display, onPresentation: scene == nil || animation.isPresented ? nil : present) { _, context, _ in
-            let flags: WindowProxyFlags = [.continuousCorners, motion, context.reduceTransparency ? .reduceTransparency : []]
-            return scene?.passes(at: context.frameTiming?.presentationTimestamp ?? CACurrentMediaTime(), flags: flags) ?? []
-||||||| base
-        let motion: WindowProxyFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
-        HUDMetalCanvas(onPresentation: onPresentation) { _, context, _ in
-            let flags: WindowProxyFlags = [.continuousCorners, motion, context.reduceTransparency ? .reduceTransparency : []]
-            return items.map { item, sample in .windowProxies(WindowProxyPassInput(style: style, mode: item.mode, instances: [item.instance(in: canvas)], flags: flags), texture: sample) }
-=======
-        let motion: OverlayFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
-        HUDMetalCanvas(onPresentation: onPresentation) { _, context, _ in
             let flags: OverlayFlags = [.continuousCorners, motion, context.reduceTransparency ? .reduceTransparency : []]
-            return items.map { item, sample in .windowProxies(WindowProxyPassInput(style: style, mode: item.mode, instances: [item.instance(in: canvas)], flags: flags), texture: sample) }
->>>>>>> shaders
+            return scene?.passes(at: context.frameTiming?.presentationTimestamp ?? CACurrentMediaTime(), flags: flags) ?? []
         }.allowsHitTesting(false)
     }
 }

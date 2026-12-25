@@ -28,18 +28,16 @@ extension WarpEffect {
         }
 
         public var waves: [Wave] = [Wave()]
-        public var movesOutline: Bool = false
 
         public var drivers: EffectDriver { waves.isEmpty ? [] : .clock }
 
         internal func animationWindows(in size: CGSize, budget _: EffectBudget) -> [Range<Double>]? { waves.compactMap { wave in wave.lifetime(in: size) } }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let live = waves.filter { wave in wave.lifetime(in: size)?.contains(context.time) == true }.suffix(RippleRecord.maximumWaveCount)
+            let live = waves.filter { wave in wave.lifetime(in: size)?.contains(context.time) == true }.suffix(Int(shader_ripple_most_waves))
             let records = live.map { wave in wave.record(at: context.time) }
             let reach: CGFloat = records.reduce(0) { total, wave in total + CGFloat(abs(wave.amplitude)) }
-            let record = RippleRecord(count: UInt32(records.count), pinned: movesOutline ? 0 : 1)
-            return records.isEmpty ? .unchanged : EffectDraw(WarpFunction.ripple, record, payload: Data(elements: records), reach: CGSize(width: reach, height: reach))
+            return records.isEmpty ? .unchanged : EffectDraw(WarpFunction.ripple, UInt32(records.count), payload: Data(elements: records), reach: CGSize(width: reach, height: reach))
         }
     }
 }

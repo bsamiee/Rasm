@@ -109,7 +109,7 @@ internal enum CoreEffectsSuite {
             Benchmark("VectorGeometry.buildScene", configuration: measurement.configuration(tags: ["paths": "\(count)"])) { (benchmark: Benchmark, input: [VectorPath]) in
                 let scene = VectorGeometry.buildScene(paths: input, viewportWidth: 1_920, viewportHeight: 1_080)
                 benchmark.stopMeasurement()
-                try requireWorkload(scene.primitives.count == count && !scene.points.isEmpty, or: .pixelsInvalid("VectorGeometry.buildScene"))
+                try requireWorkload(scene.pathIndices.count == count && !scene.curves.isEmpty, or: .pixelsInvalid("VectorGeometry.buildScene"))
             } setup: {
                 vectorPaths(count, width: 1_920, height: 1_080)
             }

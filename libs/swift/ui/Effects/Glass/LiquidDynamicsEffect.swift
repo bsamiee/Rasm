@@ -181,7 +181,7 @@ public enum LiquidDynamicsEffect: Sendable {
             let slope = Float.pi * simd_dot(wave * wave, reach)
             let contrast = Float(max(causticGain, 0))
             let focus = slope > 0 ? min(contrast / (1 + contrast) / slope, 1 + contrast) : 0
-            let record = Caustics(
+            let record = EffectsLayout.Caustics(
                 across: across, down: down, phase: turns + Float(offset) * SIMD4(1, 1.37, 2.83, 5.51), distance: reach, focusing: focus, turbulence: max(0, turbulence),
                 dispersion: dispersion.isFinite ? dispersion : 0, seed: seed)
             return EffectDraw(LiquidFunction.caustics, record, colors: [context.resolveRGBA(tint ?? .white)], reach: .square(distance))

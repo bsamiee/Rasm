@@ -40,14 +40,14 @@ private struct Table: BitwiseCopyable {
 
 struct RecordLayoutTests {
     @Test func readsTheOffsetsTheCompilerGaveEachField() throws {
-        let plates = RecordLayout(of: HalftonePlates.self)
-        let primitive = RecordLayout(of: VectorPrimitive.self)
+        let filter = RecordLayout(of: DefocusRadius.self)
+        let shape = RecordLayout(of: VectorShape.self)
         let expected = [
-            (plates, "crossOnset", MemoryLayout<HalftonePlates>.offset(of: \.crossOnset)), (plates, "centerOffset", MemoryLayout<HalftonePlates>.offset(of: \.centerOffset)),
-            (primitive, "strokeWidth", MemoryLayout<VectorPrimitive>.offset(of: \.strokeWidth)), (primitive, "blendMode", MemoryLayout<VectorPrimitive>.offset(of: \.blendMode))
+            (filter, "focus", MemoryLayout<DefocusRadius>.offset(of: \.focus)), (filter, "limit", MemoryLayout<DefocusRadius>.offset(of: \.limit)),
+            (shape, "fillRule", MemoryLayout<VectorShape>.offset(of: \.fillRule)), (shape, "blendMode", MemoryLayout<VectorShape>.offset(of: \.blendMode))
         ]
         expected.forEach { layout, name, offset in #expect(layout.fields.first { $0.name == name }?.offset == offset, "\(name)") }
-        #expect(plates.stride == MemoryLayout<HalftonePlates>.stride)
+        #expect(shape.stride == MemoryLayout<VectorShape>.stride)
     }
 
     @Test func readsAFieldBehindAnArrayOfMoreThan256Bytes() {

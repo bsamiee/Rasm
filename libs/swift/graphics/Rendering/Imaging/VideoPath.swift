@@ -30,18 +30,19 @@ extension VideoPath {
         try RenderingError.require(
             1...Int(video_sample_limit) ~= width && 1...picture.device.maximumTexture2DExtent ~= height && raster.active <= raster.lines && raster.fields > 0 && standard.gamma > 0, .parameters)
         try RenderingError.require(0...Self.generationLimit ~= generations, .capacity(generations, limit: Self.generationLimit))
+        let line = MTLSize(width: Int(video_phase_lanes), height: 1, depth: 1)
+        let rows = Pass.Grid.threads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: line)
         func stage(_ kernel: String, along path: Self, grid: Pass.Grid? = nil) -> (any MTLTexture, any MTLTexture) -> Pass {
             { input, output in ImageGPU.kernel(kernel, into: output, reading: [input], buffers: [.value(path)], grid: grid) }
         }
         let copies = (0..<(tape.deviation > 0 ? generations : 0)).flatMap { copy in
             var path = self
             path.generation &+= UInt32(copy)
-            return [stage("tape_record", along: path), stage("tape_play", along: path)]
+            return [stage("tape_record", along: path, grid: rows), stage("tape_play", along: path, grid: rows)]
         }
-        let line = MTLSize(width: Int(video_phase_lanes), height: 1, depth: 1)
         let phase = stage("video_phase", along: self, grid: .threadgroups(MTLSize(width: 1, height: height, depth: 1), threadsPerThreadgroup: line))
         let modulation = standard.carrier.system == .secam && wiring != .component ? [phase] : []
-        let reception = ["video_encode", "video_transmit", "video_demodulate", "video_decode", "video_synchronize"].map { kernel in stage(kernel, along: self) }
+        let reception = ["video_encode", "video_transmit", "video_demodulate", "video_decode", "video_synchronize"].map { kernel in stage(kernel, along: self, grid: rows) }
         let stages = [[stage("video_scan", along: self)], copies, modulation, reception].flatMap(\.self)
         let signals = try (0..<2).map { _ throws(RenderingError) in try ImageGPU.surface(picture, width: width, height: height) }
         let shown = try ImageGPU.surface(picture, width: width, height: height, format: .rgba16Float)

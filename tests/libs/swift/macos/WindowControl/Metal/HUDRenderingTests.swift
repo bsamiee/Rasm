@@ -105,10 +105,10 @@ internal import Testing
     private func menu(selecting axis: SIMD2<Float>, lighting: OverlayLighting = OverlayLighting()) -> RadialMenuUniforms {
         let center = SIMD2<Float>(32, 32)
         return RadialMenuUniforms(
-            viewport: Self.viewport.abi, primaryColor: SIMD4(0, 1, 0, 1), secondaryColor: SIMD4(0, 0, 1, 1), borderColor: .zero, glowColor: .zero, center: center, pointer: center + axis * 18,
-            sectorAxis: axis, sectorCosine: cos(Float.pi / 8), commitRadius: 6, time: 0, progress: 1, innerRadius: 10, outerRadius: 26, cornerRadius: 26, borderWidth: 0, deadzoneRadius: 6,
-            ringStepWidth: 0, rimIntensity: 0, rippleAmplitude: 0, hdrBoost: 0, entryScale: 1, ringIndex: 0, maxVisitedRing: 0, segmentCount: 32, flags: [.hasSelection], ringOrigin: 10,
-            lighting: lighting.abi(ambient: 0.5))
+            frame: Self.viewport.frame(flags: .hasSelection, lighting: lighting, ambient: 0.5, reflectance: 0), primaryColor: SIMD4(0, 1, 0, 1), secondaryColor: SIMD4(0, 0, 1, 1),
+            borderColor: .zero, glowColor: .zero, center: center, pointer: center + axis * 18, sectorAxis: axis, sectorCosine: cos(Float.pi / 8), commitRadius: 6, time: 0, progress: 1,
+            innerRadius: 10, outerRadius: 26, cornerRadius: 26, borderWidth: 0, deadzoneRadius: 6, ringOrigin: 10, ringStepWidth: 0, rimIntensity: 0, entryScale: 1, ringIndex: 0,
+            maxVisitedRing: 0, segmentCount: 32, rippleAmplitude: 0, rippleWidth: 0.35, tickStrength: 0.35, stepStrength: 0.25, pointerStrength: 0.5, pointerRadius: 0)
     }
 
     @Test(arguments: [SIMD2<Float>(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)]) func radialSelectionOnlyHighlightsTheChosenSector(axis: SIMD2<Float>) async throws {
@@ -140,15 +140,15 @@ internal import Testing
 
     @Test func radialStepHighlightsOnlyTheActiveRing() async throws {
         let uniforms = RadialMenuUniforms(
-            viewport: Self.viewport.abi, primaryColor: SIMD4(0, 0, 1, 1), secondaryColor: SIMD4(0, 0, 1, 1), borderColor: .zero, glowColor: SIMD4(0, 1, 0, 1), center: SIMD2(32, 32),
-            pointer: SIMD2(32, 12), sectorAxis: SIMD2(0, -1), sectorCosine: 0.96, commitRadius: 5, time: 0, progress: 1, innerRadius: 10, outerRadius: 28, cornerRadius: 28, borderWidth: 0,
-            deadzoneRadius: 5, ringStepWidth: 8, rimIntensity: 0, rippleAmplitude: 0, hdrBoost: 0, entryScale: 1, ringIndex: 1, maxVisitedRing: 2, segmentCount: 32, flags: [.hasSelection],
-            ringOrigin: 6, lighting: OverlayLighting().abi(ambient: 0.5))
+            frame: Self.viewport.frame(flags: .hasSelection, ambient: 0.5, reflectance: 0), primaryColor: SIMD4(0, 0, 1, 1), secondaryColor: SIMD4(0, 0, 1, 1), borderColor: .zero,
+            glowColor: SIMD4(0, 1, 0, 1), center: SIMD2(32, 32), pointer: SIMD2(32, 12), sectorAxis: SIMD2(0, -1), sectorCosine: 0.96, commitRadius: 5, time: 0, progress: 1, innerRadius: 10,
+            outerRadius: 28, cornerRadius: 28, borderWidth: 0, deadzoneRadius: 5, ringOrigin: 6, ringStepWidth: 8, rimIntensity: 0, entryScale: 1, ringIndex: 1, maxVisitedRing: 2, segmentCount: 32,
+            rippleAmplitude: 0, rippleWidth: 0.35, tickStrength: 0.35, stepStrength: 0.25, pointerStrength: 0.5, pointerRadius: 0)
         let image = try await render(.radialMenu(uniforms))
         #expect(image[32, 16].y > image[32, 19].y)
     }
 
-    private func border(_ configuration: FocusBorderConfiguration, at time: Float = 0, flags: BorderFlags = []) -> HUDPass {
+    private func border(_ configuration: FocusBorderConfiguration, at time: Float = 0, flags: OverlayFlags = []) -> HUDPass {
         let instance = FocusBorderInstance(
             bounds: SIMD4(12, 20, 40, 24), cornerRadii: SIMD4(repeating: 4), primaryColor: SIMD4(1, 0, 0, 1), secondaryColor: SIMD4(0, 0, 1, 1), glowColor: SIMD4(0, 1, 0, 1),
             thickness: Float(configuration.thickness), glowRadius: Float(configuration.halo), progress: 1, animationSpeed: 1, railOffset: 0, railSpan: 0,
@@ -195,7 +195,14 @@ internal import Testing
         #expect(abs(share - duty) < 0.1)
     }
 
-    @Test func asymmetricBezelPreservesCornerOrder() async throws {
+    @Test(arguments: [(Float(0), UInt8(0)), (1, 255)]) func aDashCoversItsDutyOfTheStroke(duty: Float, coverage: UInt8) async throws {
+        let image = try await bordered(.dashed) { $0.dashPattern = .init(periodInStrokeWidths: 8, duty: duty) }
+        expectNoDifference(try SIMD4(repeating: image.texel(32, 12).w).snapped(to: SIMD4(repeating: coverage), within: 10), SIMD4(repeating: coverage))
+    }
+
+    // --- [ZONES]
+
+    @Test func eachCornerKeepsItsOwnRadius() async throws {
         let zone = ZoneInstance(
             bounds: CGRect(origin: .zero, size: Self.viewport.size), fillColor: SIMD4(1, 0, 0, 1), accentColor: .zero, borderColor: .zero,
             cornerRadii: BezelRadii(topLeading: 0, topTrailing: 0, bottomLeading: 28, bottomTrailing: 0), borderWidth: 0, glowRadius: 0)
@@ -236,14 +243,14 @@ internal import Testing
         expectNoDifference(gap.w > 0, merging)
     }
 
-    @Test func flippedPreviewAndDropGuideCompositeWithoutClearingTheUpperZone() async throws {
+    @Test func aGuideDrawsOverThePreviewWithoutClearingIt() async throws {
         let lower = CGRect(x: 8, y: 40, width: 48, height: 20)
         let zone = ZoneInstance(
             bounds: lower.flippedTopLeft(in: CGRect(origin: .zero, size: Self.viewport.size)), fillColor: SIMD4(1, 0, 0, 1), accentColor: SIMD4(1, 0, 0, 1), borderColor: .zero, cornerRadii: .zero,
             borderWidth: 0, glowRadius: 0)
         let guide = TilingGuideInstance(
             bounds: lower.overlayBounds, primaryColor: SIMD4(1, 1, 1, 1), secondaryColor: SIMD4(0, 1, 0, 1), pointer: SIMD2(48, 50), lineWidth: 2, centerRatio: Float(DropZone.centerHalfFraction),
-            cornerRadius: 4, progress: 1, kind: .dropZone, activeSector: 2)
+            cornerRadius: 4, grip: 6, progress: 1, kind: .dropZone, activeSector: 2)
         var configuration = ZonePreviewConfiguration()
         configuration.appearance = .custom
         let image = try await render(.zoneQuads(ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: [zone], configuration: configuration)), .tilingGuides([guide]))
@@ -253,7 +260,7 @@ internal import Testing
         #expect(highlight.y >= 90 && highlight.w >= 90)
     }
 
-    @Test func narrowGlowOnSixKViewportRemainsFiniteInHalfPrecision() async throws {
+    @Test func aNarrowGlowOnASixKDisplayStaysFiniteInHalfPrecision() async throws {
         let viewport = HUDOverlayViewport(size: CGSize(width: 6_016, height: 3_384), pixelScale: 2)
         let bounds = CGRect(x: 4_000, y: 2_000, width: 1_900, height: 1_300)
         let border = FocusBorderInstance(

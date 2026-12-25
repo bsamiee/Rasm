@@ -216,10 +216,26 @@ public import SwiftUI
     public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(context.time * speed)
         let color = context.resolveRGBA(tint)
-        let record = BokehFieldRecord(
-            lights: motes.record(at: context.time, travel: travel, stream: .particleField), iris: Aperture(roundness: 1).record, rim: 0, softness: 1, clipping: 0, eddy: Float(max(0.001, eddy)),
-            turbulence: Float(min(max(turbulence, 0), motes.spacing)), evolution: Float(context.time * speed / max(0.001, eddy)), depth: 1, variation: 0, focus: 1, defocus: 0, fringe: 0, strata: 0)
-        return EffectDraw(ProceduralFunction.bokehField, record, colors: [color, color], images: motes.pictures(in: size), reach: motes.needsLight ? size : .zero)
+        let record = field(at: context.time, travel: travel)
+        return EffectDraw(ProceduralFunction.population, record, colors: [color, color, .zero], images: motes.pictures(in: size), reach: motes.needsLight ? size : .zero)
+    }
+
+    private func field(at time: Double, travel: SIMD2<Float>) -> PopulationField {
+        PopulationField(
+            elements: motes.record(at: time, travel: travel, stream: PopulationField.self), clusters: .init(), cluster: .init(),
+            sprite: PopulationSprite(
+                wind: PopulationWind(strength: Float(min(max(turbulence, 0), motes.spacing)), eddy: Float(max(0.001, eddy)), evolution: Float(time * speed / max(0.001, eddy))), softness: 1,
+                additivity: 1, colors: 2))
+    }
+
+    public func encode(
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(context.time * speed)
+        let color = context.resolveRGBA(tint)
+        try GeneratedLayer.encode(
+            Self.self, population: field(at: context.time, travel: travel), outline: Data(), colors: [color, color, .zero], pictures: image, over: source, into: destination, context: context,
+            session: session, graph: &graph)
     }
 }
 
@@ -229,6 +245,7 @@ public import SwiftUI
     public var direction: Angle = .degrees(-40)
     public var aperture: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 1)
     public var rim: Double = 0.55
+    public var rimWidth: Double = 0.22
     public var softness: Double = 0.25
     public var catEye: Double = 0.45
     public var primaryColor: Color = Color(.sRGBLinear, red: 1, green: 0.46, blue: 0.09)
@@ -243,14 +260,30 @@ public import SwiftUI
     public var authoredColors: Set<Color> { [primaryColor, secondaryColor] }
 
     public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(context.time * speed)
-        let record = BokehFieldRecord(
-            lights: lights.record(at: context.time, travel: travel, stream: .particleField), iris: aperture.record, rim: Float(max(0, rim)), softness: Float(min(max(0, softness), 1)),
-            clipping: Float(min(max(catEye, 0), 1)), eddy: 0, turbulence: 0, evolution: 0, depth: Float(max(1, depth)), variation: Float(max(0, variation)), focus: Float(pow(max(1, depth), -focus)),
-            defocus: Float(max(0, defocus)), fringe: Float(fringe), strata: speed == 0 || variation <= 0 || depth <= 1 ? 1 : 4)
-        return EffectDraw(
-            ProceduralFunction.bokehField, record, colors: [context.resolveRGBA(primaryColor), context.resolveRGBA(secondaryColor)], images: lights.pictures(in: size),
+        EffectDraw(
+            ProceduralFunction.population, field(at: context.time), colors: [context.resolveRGBA(primaryColor), context.resolveRGBA(secondaryColor), .zero], images: lights.pictures(in: size),
             reach: lights.needsLight ? size : .zero)
+    }
+
+    private func field(at time: Double) -> PopulationField {
+        let layers = speed == 0 || variation <= 0 || depth <= 1 ? 1 : 4
+        var placed = lights
+        (placed.layers, placed.recession) = (layers, pow(max(1, depth), 1 / Double(layers)))
+        let lens = PopulationLens(
+            iris: aperture.record, defocus: Float(max(0, defocus)), focus: Float(pow(max(1, depth), -focus)), spread: Float(pow(max(1, depth), max(0, variation) / Double(layers))),
+            fringe: Float(fringe), clipping: Float(min(max(catEye, 0), 1)), rim: Float(max(0, rim)), rim_width: Float(min(max(rimWidth, 0), 1)))
+        let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(time * speed)
+        return PopulationField(
+            elements: placed.record(at: time, travel: travel, stream: PopulationField.self), clusters: .init(), cluster: .init(),
+            sprite: PopulationSprite(lens: lens, softness: Float(min(max(0, softness), 1)), additivity: layers == 1 ? 1 : 0, colors: 2))
+    }
+
+    public func encode(
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        try GeneratedLayer.encode(
+            Self.self, population: field(at: context.time), outline: Data(), colors: [context.resolveRGBA(primaryColor), context.resolveRGBA(secondaryColor), .zero], pictures: image, over: source,
+            into: destination, context: context, session: session, graph: &graph)
     }
 }
 

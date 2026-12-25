@@ -1,45 +1,47 @@
 internal import EffectsLayout
+@unsafe @preconcurrency internal import Metal
+public import Rendering
+public import ShadingLayout
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ViewportCamera: Sendable {
-    public let clipFromWorld: simd_float4x4
-    public let worldFromClip: simd_float4x4
-    public let forward: SIMD3<Float>
-    public let right: SIMD3<Float>
-    public let nearCenter: SIMD3<Float>
+    public enum DepthOrder: Equatable, Sendable {
+        case forward
+        case reversed
 
-    public init?(clipFromWorld: simd_float4x4) {
-        let inverse = clipFromWorld.inverse
-        let near = inverse * SIMD4<Float>(0, 0, 0, 1)
-        let middle = inverse * SIMD4<Float>(0, 0, 0.5, 1)
-        let center = near.xyz / near.w
-        let edge = inverse * SIMD4<Float>(1, 0, 0, 1)
-        let across = edge.xyz / edge.w - center
-        let (a, b, c, _) = clipFromWorld.columns
-        let nearNormal = SIMD3(a.z, b.z, c.z)
-        let orientation = simd_dot(nearNormal, middle.xyz / middle.w - center)
-        let direction = orientation > 0 ? nearNormal : -nearNormal
-        let length = simd_length(direction)
-        switch length {
-        case Float.leastNonzeroMagnitude...Float.greatestFiniteMagnitude where orientation.isFinite && orientation != 0 && center.x.isFinite && center.y.isFinite && center.z.isFinite:
+        internal var cleared: Float { self == .forward ? 1 : 0 }
+    }
+
+    public let clipFromWorld: simd_float4x4
+    public let order: DepthOrder
+
+    public init?(clipFromWorld: simd_float4x4, order: DepthOrder? = nil) {
+        let rows = clipFromWorld.transpose
+        let (stored, weight) = (rows.columns.2, rows.columns.3)
+        let divisor = simd_length_squared(weight.xyz)
+        let start = divisor > 0 ? stored.w - simd_dot(stored.xyz, weight.xyz) / divisor * weight.w : simd_dot(stored.xyz, simd_cross(rows.columns.0.xyz, rows.columns.1.xyz))
+        let numbers = [rows.columns.0, rows.columns.1, stored, weight].flatMap { row in [row.x, row.y, row.z, row.w] }
+        switch numbers.allSatisfy(\.isFinite) && start != 0 && simd_length_squared(rows.columns.0.xyz) > 0 && simd_length_squared(rows.columns.1.xyz) > 0 {
+        case true:
             self.clipFromWorld = clipFromWorld
-            worldFromClip = inverse
-            forward = direction / length
-            right = simd_normalize(simd_cross(simd_cross(direction / length, across), direction / length))
-            nearCenter = center
-        default: return nil
+            self.order = order ?? (start < 0 ? .forward : .reversed)
+        case false: return nil
         }
     }
 
-    var uniforms: ViewCameraRecord { .init(projection: clipFromWorld, inverse: worldFromClip, forward: forward, right: right, origin: nearCenter) }
+    public func view(width: Int, height: Int, jitter: SIMD2<Float> = .zero) throws(RenderingError) -> DepthView {
+        try DepthView(clipFromWorld: clipFromWorld, width: width, height: height, cleared: order.cleared, jitter: jitter)
+    }
+
+    internal func view(of target: any MTLTexture) throws(RenderingError) -> DepthView { try view(width: target.width, height: target.height) }
 
     public func jittered(pixels: SIMD2<Float>, extent: SIMD2<Float>) -> Self? {
         let offset = pixels * SIMD2(2, -2) / extent
         let (a, b, c, d) = clipFromWorld.columns
         let translation = SIMD4(offset.x, offset.y, 0, 0)
-        return Self(clipFromWorld: simd_float4x4(columns: (a + translation * a.w, b + translation * b.w, c + translation * c.w, d + translation * d.w)))
+        return Self(clipFromWorld: simd_float4x4(columns: (a + translation * a.w, b + translation * b.w, c + translation * c.w, d + translation * d.w)), order: order)
     }
 
     public static func jitter(sample: UInt32) -> SIMD2<Float> {

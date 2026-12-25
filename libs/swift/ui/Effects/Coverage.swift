@@ -335,9 +335,12 @@ extension DistributionParameters {
     }
 }
 
-extension SeedParameters {
-    internal init(seed: Int32, period: UInt32, stream: Any.Type) {
-        self.init(seed: seed, period: period, stream: String(reflecting: stream).utf8.reduce(2_166_136_261) { key, byte in (key ^ UInt32(byte)) &* 16_777_619 })
+extension BlendingSpace {
+    internal func blending(_ mode: ShaderBlendMode) -> BlendingParameters {
+        switch Result(catching: { () throws(RenderingError) in try parameters(mode) }) {
+        case .success(let stated): stated
+        case .failure: BlendingParameters(mode: mode, space: .display, white: 1, grey: 0, latitude: 0, luminance: .init(x: 0, y: 0, z: 0))
+        }
     }
 }
 
@@ -359,7 +362,7 @@ public struct EffectLimit: Equatable, Sendable {
     internal func record(at time: Double, fit: Coverage.ImageFit? = nil) -> LimitUniforms {
         var shape = coverage.record(at: time)
         shape.kind = fit.map(\.kind) ?? shape.kind
-        return LimitUniforms(coverage: shape, mix: Float(mix), blending: space.parameters(blend), least: Float(least))
+        return LimitUniforms(coverage: shape, mix: Float(mix), blending: space.blending(blend), least: Float(least))
     }
 }
 

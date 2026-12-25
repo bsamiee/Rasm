@@ -40,15 +40,31 @@ public struct ImageColorProgram: Sendable {
     private let buffers: [Pass.Argument?]
 
     public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied, outputAlpha: Alpha? = nil) async throws(RenderingError) {
-        try RenderingError.require(!steps.isEmpty, .parameters)
         let encoded = Self.convertingAlpha(in: steps.flatMap(\.stages), from: alpha, to: outputAlpha ?? alpha)
-        let inputs = Array(encoded.lazy.flatMap(\.record.reads).uniqued(on: { ObjectIdentifier($0) }))
-        try RenderingError.require(inputs.allSatisfy { texture in texture.device === renderer.device }, .sameDevice)
         let library = try renderer.pipelineLibrary()
         let functions = encoded.map(\.function)
-        pipeline = try await library.colorPrograms.value(for: functions) { () async throws(RenderingError) in try await Self.link(functions, using: library) }
-        let records = try renderer.device.buffer(copying: encoded.flatMap(\.record.bytes).span)
+        try RenderingError.require(!functions.isEmpty, .parameters)
+        let linked = try await library.colorPrograms.value(for: functions) { () async throws(RenderingError) in try await Self.link(functions, using: library) }
+        try self.init(encoded, linked: linked, on: renderer.device)
+    }
+
+    public init(prepared steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied, outputAlpha: Alpha? = nil) throws(RenderingError) {
+        let encoded = Self.convertingAlpha(in: steps.flatMap(\.stages), from: alpha, to: outputAlpha ?? alpha)
+        let library = try renderer.pipelineLibrary()
+        let functions = encoded.map(\.function)
+        try RenderingError.require(!functions.isEmpty, .parameters)
+        switch try library.colorPrograms.ready(for: functions, compile: { () async throws(RenderingError) in try await Self.link(functions, using: library) }) {
+        case let linked?: try self.init(encoded, linked: linked, on: renderer.device)
+        case nil: throw .unmet(.preparedPipeline(functions.joined(separator: "+")))
+        }
+    }
+
+    private init(_ encoded: [ImageColorStep.Stage], linked: any MTLComputePipelineState, on device: any MTLDevice) throws(RenderingError) {
+        let inputs = Array(encoded.lazy.flatMap(\.record.reads).uniqued(on: { ObjectIdentifier($0) }))
+        try RenderingError.require(inputs.allSatisfy { texture in texture.device === device }, .sameDevice)
+        let records = try device.buffer(copying: encoded.flatMap(\.record.bytes).span)
         let accesses = inputs.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
+        pipeline = linked
         reads = inputs
         buffers = [.buffer(records, accesses: accesses)]
     }

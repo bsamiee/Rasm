@@ -19,13 +19,13 @@ extension WarpEffect {
         public var seed: Int32 = 0
         public var metric: SortMetric = .luma
 
-        private func record(pixel: CGFloat) -> PixelSort? {
+        private func record(pixel: CGFloat) -> EffectsLayout.PixelSort? {
             let span: UInt32 =
                 spanLength.map { length in
                     let texels = Float(length / pixel).rounded(.up)
                     return UInt32(texels.isFinite ? min(max(1, texels), Float(Int32.max / 4)) : 1)
                 } ?? 0
-            let record = PixelSort(
+            let record = EffectsLayout.PixelSort(
                 seed: SeedParameters(seed: seed, period: 0, stream: 0), vertical: axis == .vertical ? 1 : 0, low: Float(lowThreshold), high: Float(highThreshold),
                 jitter: jitter.isFinite ? Float(min(max(0, jitter), 1)) : 0, span: span, descending: descending ? 1 : 0, metric: metric)
             return jitter.isFinite && (spanLength.map { $0.isFinite && $0 > 0 } ?? true) ? record : nil
@@ -49,7 +49,7 @@ extension WarpEffect {
                 try destination.requireExtent(of: [source])
                 try RenderingError.require(session.device === device, .sameDevice)
                 let (length, count) = axis == .vertical ? (source.height, source.width) : (source.width, source.height)
-                try RenderingError.require(1...PixelSort.maximumLineLength ~= length && count > 0, .parameters)
+                try RenderingError.require(1...EffectsLayout.PixelSort.maximumLineLength ~= length && count > 0, .parameters)
                 let padded = DescendingKeySort.paddedLength(for: length)
                 let keys = try session.resources(of: Self.self, for: (count, padded), in: graph) { allocator throws(RenderingError) in
                     try allocator.buffer(of: SIMD2<UInt32>.self, count: count * padded, label: "Warp.SortKeys")

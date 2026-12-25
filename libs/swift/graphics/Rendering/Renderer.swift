@@ -577,13 +577,7 @@ public final class Renderer: Sendable {
             switch target.usage {
             case _ where scene.prefersRaster(target): return .vectorRaster(try await prepareVectorRaster(scene: scene, target: target, ring: ring, library: library))
             case let usage where usage.contains(.shaderWrite):
-<<<<<<< rebuild
-                async let resolve = Result { () async throws(RenderingError) in try await library.pipeline(for: .vector(coverage: scene.coverage)) }
-||||||| base
-                async let resolve = Result { () async throws(RenderingError) in try await library.vectorComputePipeline(coverage: scene.coverage) }
-=======
-                async let resolve = Result { () async throws(RenderingError) in try await library.vectorComputePipeline() }
->>>>>>> shaders
+                async let resolve = Result { () async throws(RenderingError) in try await library.pipeline(for: .vector) }
                 let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
                 return .vector(pipeline: try await resolve.get(), buffers: buffers, target: target)
             default: throw .unmet(.textureUsage(.shaderWrite))
@@ -711,13 +705,7 @@ public final class Renderer: Sendable {
         let render = Pass.Render(descriptor: descriptor, label: label)
         let attachments = try render.attachments(on: device)
         async let resolve = Result { () async throws(RenderingError) in
-<<<<<<< rebuild
-            try await library.pipeline(for: .vector(into: attachments.colorFormats.map { .init($0) }, coverage: scene.coverage, sampleCount: attachments.sampleCount))
-||||||| base
-            try await library.vectorRenderPipeline(colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount, coverage: scene.coverage)
-=======
-            try await library.vectorRenderPipeline(colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount)
->>>>>>> shaders
+            try await library.pipeline(for: .vector(into: attachments.colorFormats.map { .init($0) }, sampleCount: attachments.sampleCount))
         }
         let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
         return VectorRasterPass(render: render, attachments: attachments, pipeline: try await resolve.get(), buffers: buffers)

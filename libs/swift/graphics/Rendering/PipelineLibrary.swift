@@ -223,7 +223,6 @@ public actor PipelineLibrary {
         }
     }
 
-<<<<<<< rebuild
     private nonisolated func validated(_ request: ComputeRequest) throws(RenderingError) -> ComputeRequest {
         try validateFunctionNames(chain(CollectionOfOne(request.function), request.linkage.functions))
         try Self.validate(request.constants)
@@ -234,13 +233,6 @@ public actor PipelineLibrary {
             case let linkage: linkage
             }
         return request
-||||||| base
-    public func vectorComputePipeline(coverage: VectorCoverage = .init(), reflection: MTL4ShaderReflection = []) async throws(RenderingError) -> any MTLComputePipelineState {
-        try await computePipeline(functionName: "vector_resolve_compute", constantValues: coverage.functionConstants, reflection: reflection)
-=======
-    public func vectorComputePipeline(reflection: MTL4ShaderReflection = []) async throws(RenderingError) -> any MTLComputePipelineState {
-        try await computePipeline(functionName: "vector_resolve_compute", reflection: reflection)
->>>>>>> shaders
     }
 
     public func stitchedComputePipeline(
@@ -363,86 +355,8 @@ public actor PipelineLibrary {
         return request
     }
 
-<<<<<<< rebuild
     private nonisolated func compile(_ request: RenderRequest) async throws(RenderingError) -> any MTLRenderPipelineState {
         try await Self.compileRender(Self.makeDescriptor(request, library: library), label: request.label, compiler: compiler, archives: lookupArchives.withLock { $0 })
-||||||| base
-    public func vectorRenderPipeline(
-        colorPixelFormats: [MTLPixelFormat], rasterSampleCount: Int = 1, coverage: VectorCoverage = .init(), unspecialized: Bool = false, reflection: MTL4ShaderReflection = []
-    ) async throws(RenderingError) -> any MTLRenderPipelineState {
-        try await renderPipeline(
-            vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: colorPixelFormats, rasterSampleCount: rasterSampleCount,
-            functionConstants: coverage.functionConstants, vertexConstants: [:], unspecialized: unspecialized, reflection: reflection)
-    }
-
-    public func specializeRenderPipeline(_ basePipeline: any MTLRenderPipelineState, descriptor: sending MTL4RenderPipelineDescriptor) async throws(RenderingError) -> any MTLRenderPipelineState {
-        let label = descriptor.label ?? "SpecializedRenderPipeline"
-        try RenderingError.require(basePipeline.device === device, .sameDevice)
-        descriptor.options = descriptor.options ?? MTL4PipelineOptions(reflection: [])
-        let key = SpecializationKey(basePipeline: basePipeline, descriptor: descriptor)
-        let activeCompiler = archivingCompiler ?? compiler
-        return try await specializedRenderCache.value(for: key) { Self.startSpecializedRenderTask(compiler: activeCompiler, basePipeline: basePipeline, descriptor: descriptor, label: label) }.pipeline
-    }
-
-    private nonisolated func renderKey(
-        vertexFunction: String, fragmentFunction: String, colorPixelFormats: [MTLPixelFormat], blendModes: [PipelineBlendMode], rasterSampleCount: Int, writeMasks: [MTLColorWriteMask],
-        functionConstants: FunctionConstants?, vertexConstants: FunctionConstants?, reflection: MTL4ShaderReflection, unspecialized: Bool = false, supportIndirectCommandBuffers: Bool = false,
-        colorAttachmentMappingState: MTL4LogicalToPhysicalColorAttachmentMappingState = .identity
-    ) throws(RenderingError) -> RenderPipelineKey {
-        switch (colorPixelFormats.count, rasterSampleCount) {
-        case (0...maximumColorAttachmentCount, 1...) where device.supportsTextureSampleCount(rasterSampleCount): ()
-        case (0...maximumColorAttachmentCount, _): throw .init(.unmet(.sampleCount(rasterSampleCount)))
-        default: throw .init(.unmet(.capacity(colorPixelFormats.count, limit: maximumColorAttachmentCount)))
-        }
-        let defaultWriteMask: MTLColorWriteMask = unspecialized ? .unspecialized : .all
-        let attachments = colorPixelFormats.enumerated().map { index, pixelFormat in
-            RenderColorAttachment(
-                pixelFormat: unspecialized ? .unspecialized : pixelFormat, blendMode: unspecialized ? .unspecialized : (index < blendModes.count ? blendModes[index] : .disabled),
-                writeMaskRawValue: (index < writeMasks.count ? writeMasks[index] : defaultWriteMask).rawValue)
-        }
-        return RenderPipelineKey(
-            vertexFunction: vertexFunction, fragmentFunction: fragmentFunction, attachments: attachments, rasterSampleCount: rasterSampleCount,
-            vertexConstants: try Self.validatedConstants(vertexConstants ?? functionConstants), fragmentConstants: try Self.validatedConstants(functionConstants),
-            supportIndirectCommandBuffers: supportIndirectCommandBuffers, colorAttachmentMappingState: colorAttachmentMappingState, reflectionRawValue: reflection.rawValue)
-=======
-    public func vectorRenderPipeline(
-        colorPixelFormats: [MTLPixelFormat], rasterSampleCount: Int = 1, unspecialized: Bool = false, reflection: MTL4ShaderReflection = []
-    ) async throws(RenderingError) -> any MTLRenderPipelineState {
-        try await renderPipeline(
-            vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: colorPixelFormats, rasterSampleCount: rasterSampleCount,
-            functionConstants: [:], vertexConstants: [:], unspecialized: unspecialized, reflection: reflection)
-    }
-
-    public func specializeRenderPipeline(_ basePipeline: any MTLRenderPipelineState, descriptor: sending MTL4RenderPipelineDescriptor) async throws(RenderingError) -> any MTLRenderPipelineState {
-        let label = descriptor.label ?? "SpecializedRenderPipeline"
-        try RenderingError.require(basePipeline.device === device, .sameDevice)
-        descriptor.options = descriptor.options ?? MTL4PipelineOptions(reflection: [])
-        let key = SpecializationKey(basePipeline: basePipeline, descriptor: descriptor)
-        let activeCompiler = archivingCompiler ?? compiler
-        return try await specializedRenderCache.value(for: key) { Self.startSpecializedRenderTask(compiler: activeCompiler, basePipeline: basePipeline, descriptor: descriptor, label: label) }.pipeline
-    }
-
-    private nonisolated func renderKey(
-        vertexFunction: String, fragmentFunction: String, colorPixelFormats: [MTLPixelFormat], blendModes: [PipelineBlendMode], rasterSampleCount: Int, writeMasks: [MTLColorWriteMask],
-        functionConstants: FunctionConstants?, vertexConstants: FunctionConstants?, reflection: MTL4ShaderReflection, unspecialized: Bool = false, supportIndirectCommandBuffers: Bool = false,
-        colorAttachmentMappingState: MTL4LogicalToPhysicalColorAttachmentMappingState = .identity
-    ) throws(RenderingError) -> RenderPipelineKey {
-        switch (colorPixelFormats.count, rasterSampleCount) {
-        case (0...maximumColorAttachmentCount, 1...) where device.supportsTextureSampleCount(rasterSampleCount): ()
-        case (0...maximumColorAttachmentCount, _): throw .init(.unmet(.sampleCount(rasterSampleCount)))
-        default: throw .init(.unmet(.capacity(colorPixelFormats.count, limit: maximumColorAttachmentCount)))
-        }
-        let defaultWriteMask: MTLColorWriteMask = unspecialized ? .unspecialized : .all
-        let attachments = colorPixelFormats.enumerated().map { index, pixelFormat in
-            RenderColorAttachment(
-                pixelFormat: unspecialized ? .unspecialized : pixelFormat, blendMode: unspecialized ? .unspecialized : (index < blendModes.count ? blendModes[index] : .disabled),
-                writeMaskRawValue: (index < writeMasks.count ? writeMasks[index] : defaultWriteMask).rawValue)
-        }
-        return RenderPipelineKey(
-            vertexFunction: vertexFunction, fragmentFunction: fragmentFunction, attachments: attachments, rasterSampleCount: rasterSampleCount,
-            vertexConstants: try Self.validatedConstants(vertexConstants ?? functionConstants), fragmentConstants: try Self.validatedConstants(functionConstants),
-            supportIndirectCommandBuffers: supportIndirectCommandBuffers, colorAttachmentMappingState: colorAttachmentMappingState, reflectionRawValue: reflection.rawValue)
->>>>>>> shaders
     }
 
     private nonisolated func specialize(_ base: any MTLRenderPipelineState, to request: RenderRequest) async throws(RenderingError) -> any MTLRenderPipelineState {

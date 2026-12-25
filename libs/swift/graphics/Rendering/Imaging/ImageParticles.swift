@@ -105,8 +105,10 @@ public struct ImageParticles: Sendable {
     }
 
     public init(lattice: [Lattice], colors: ImageColorTable, shutter: ImageColorTable, quadrature: ImageColorTable) throws(RenderingError) {
-        let limit = colors.texture.device.maximumTexture2DExtent
+        let limit = min(colors.texture.device.maximumTexture2DExtent, Int(particle_most_candidates))
         let candidates = lattice.reduce(0) { count, cell in count + cell.width }
+        try RenderingError.require(candidates <= limit, .capacity(candidates, limit: limit))
+        try RenderingError.require(quadrature.count <= Int(particle_most_nodes), .capacity(quadrature.count, limit: Int(particle_most_nodes)))
         try RenderingError.require(
             (1...limit).contains(candidates) && !lattice.isEmpty && lattice.allSatisfy { cell in cell.spacing.isFinite && cell.spacing > 0 && cell.width > 0 } && colors.texture.height == 1
                 && shutter.texture.height == 1 && quadrature.texture.height == 1, .parameters)

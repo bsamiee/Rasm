@@ -201,6 +201,23 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         }
     }
 
+    public mutating func copy(from sourceTexture: any MTLTexture, to destinationTexture: any MTLTexture, at origin: MTLOrigin) {
+        let size = MTLSize(width: sourceTexture.width, height: sourceTexture.height, depth: sourceTexture.depth)
+        let isContained =
+            origin.x >= 0 && origin.y >= 0 && origin.z >= 0 && origin.x + size.width <= destinationTexture.width && origin.y + size.height <= destinationTexture.height
+            && origin.z + size.depth <= destinationTexture.depth
+        switch isContained && sourceTexture.pixelFormat == destinationTexture.pixelFormat && sourceTexture.device === destinationTexture.device {
+        case true:
+            let usages = [PassResourceUsage(resource: sourceTexture, access: .read(stages: .blit)), PassResourceUsage(resource: destinationTexture, access: .write(stages: .blit))]
+            encode(accessing: usages) { scope in
+                scope.encoder.copy(
+                    sourceTexture: sourceTexture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: size, destinationTexture: destinationTexture,
+                    destinationSlice: 0, destinationLevel: 0, destinationOrigin: origin)
+            }
+        case false: recordingFailure = recordingFailure ?? .unmet(.region)
+        }
+    }
+
     public mutating func fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8) {
         switch (range.lowerBound, range.upperBound) {
         case (0...buffer.length, 0...buffer.length) where range.isEmpty: ()

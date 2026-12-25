@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import MemberwiseInit
 public import ShadingLayout
 public import VectorLayout
 
@@ -96,25 +97,51 @@ extension VectorClip {
     }
 }
 
+@MemberwiseInit(.public) public struct VectorStrokeStyle: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Width: Equatable, Sendable {
+        public var position: Float
+        public var left: Float
+        public var right: Float
+    }
+
+    public static let standard = Self()
+
+    public var startCap: VectorCap = .round
+    public var endCap: VectorCap = .round
+    public var join: VectorJoin = .round
+    public var miterLimit: Float = 1
+    public var dashes: [Float] = []
+    public var dashPhase: Float = 0
+    public var offset: Float = 0
+    public var startTaper: Float = 0
+    public var endTaper: Float = 0
+    public var bristleWidth: Float = 0
+    public var bristleLength: Float = 0
+    public var widths: [Width] = []
+    public var space: VectorWidthSpace = .path
+}
+
 public struct VectorPath: Equatable, Sendable {
     public let segments: [VectorSegment]
     public let fillColor: SIMD4<Float>
     public let strokeColor: SIMD4<Float>
     public let strokeWidth: Float
     public let strokeWidthUnit: VectorLengthUnit
+    public let strokeStyle: VectorStrokeStyle
     public let fillRule: VectorFillRule
     public let blendMode: ShaderBlendMode
     public let clips: [VectorClip]
 
     public init(
-        segments: [VectorSegment], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, strokeWidthUnit: VectorLengthUnit = .pixels, fillRule: VectorFillRule = .nonZero,
-        blendMode: ShaderBlendMode = .normal, clips: [VectorClip] = []
+        segments: [VectorSegment], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, strokeWidthUnit: VectorLengthUnit = .pixels, strokeStyle: VectorStrokeStyle = .standard,
+        fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal, clips: [VectorClip] = []
     ) {
         self.segments = segments
         self.fillColor = fillColor
         self.strokeColor = strokeColor
         self.strokeWidth = strokeWidth
         self.strokeWidthUnit = strokeWidthUnit
+        self.strokeStyle = strokeStyle
         self.fillRule = fillRule
         self.blendMode = blendMode
         self.clips = clips

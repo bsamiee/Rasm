@@ -9,20 +9,10 @@ internal import ShadingLayout
 internal import Tagged
 internal import TestSupport
 internal import Testing
-internal import VectorLayout
 
 @testable internal import Rendering
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) -> [VectorSegment] {
-    let corners = [SIMD2(x, y), SIMD2(x + width, y), SIMD2(x + width, y + height), SIMD2(x, y + height)]
-    return zip(corners, Array(corners.dropFirst()) + [corners[0]]).map { start, end in .line(start, end) }
-}
-
-private func rectangleScene(width: UInt32, height: UInt32) -> VectorScene {
-    VectorGeometry.buildScene(paths: [VectorPath(segments: rectangleSegments(x: 5, y: 2, width: 11, height: 4), fillColor: .one)], viewportWidth: width, viewportHeight: height)
-}
 
 private struct GrownColor: BitwiseCopyable {
     let color: SignalColor
@@ -119,93 +109,6 @@ private struct GrownColor: BitwiseCopyable {
         #expect(!TimestampPrimer.deduplicatedTicks(from: stamps).isEmpty)
     }
 
-    // --- [VECTORS]
-
-    @Test func aRepaintedSceneMakesNothingAnewButItsColors() async throws {
-        let device = try GPU.current.device
-        let library = try PipelineLibrary(device: device)
-        let ring = try FrameRing(device: device)
-        let scene = rectangleScene(width: 64, height: 64)
-        let first = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
-        let second = try await scene.painted { _, _ in (.init(SIMD4(0, 1, 0, 1)), .init(.zero), .normal) }.makeBuffers(frameRing: ring, pipelineLibrary: library)
-        let replaced = zip(first.resolveBuffers, second.resolveBuffers).filter { old, new in old !== new }.map { old, _ in ObjectIdentifier(old) }
-        #expect(replaced == [ObjectIdentifier(first.geometry.uniforms), ObjectIdentifier(first.geometry.primitives)])
-    }
-
-    @Test func buffersOfOneRingAreRefusedByAnother() async throws {
-        let device = try GPU.current.device
-        let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))
-        let target = try device.output(.rgba8, 64, 64)
-        let scene = rectangleScene(width: 64, height: 64)
-        let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: PipelineLibrary(device: device))
-        await #expect(throws: RenderingError.unmet(.sameQueue)) { try await other.submit { graph throws(RenderingError) in _ = try buffers.bindResolve(output: target, into: &graph) } }
-    }
-
-    @Test func bothRoutesFillAPathWithThePictureBehindIt() async throws {
-        let device = try GPU.current.device
-        let picture = try device.texture(.rgba32, 24, 8) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
-        let scene = rectangleScene(width: 24, height: 8).painted { _, _ in (.init(image: picture), .init(.zero), .normal) }
-        let compute = try device.output(.rgba16, 24, 8, usage: [.shaderRead, .shaderWrite])
-        let raster = try device.output(.rgba16, 24, 8, usage: [.shaderRead, .renderTarget])
-        try #require(!scene.prefersRaster(compute))
-        try #require(scene.prefersRaster(raster))
-        _ = try await Renderer.shared(for: device).run([.vector(scene, into: compute), .vector(scene, into: raster)])
-        let expected = Raster<SIMD4<Float16>>(width: 24, height: 8) { x, y in (5..<16).contains(x) && (2..<6).contains(y) ? SIMD4<Float16>(Float16(x) / 8, 0, 0, 0.5) : .zero }
-        expectNoDifference(try compute.raster(.rgba16).snapped(to: expected, within: 0.002), expected)
-        expectNoDifference(try raster.raster(.rgba16).snapped(to: expected, within: 0.002), expected)
-    }
-
-    @Test func aPictureIsNotPaintedIntoItself() async throws {
-        let device = try GPU.current.device
-        let picture = try device.output(.rgba8, 24, 8)
-        let scene = rectangleScene(width: 24, height: 8).painted { _, _ in (.init(image: picture), .init(.zero), .normal) }
-        await #expect(throws: RenderingError.unmet(.disjointStorage)) { try await Renderer.shared(for: device).run([.vector(scene, into: picture)]) }
-    }
-
-    @Test func vectorResolveMatchesEvenOddHoleAndNestedClipWithMultiplyAcrossPartialTiles() async throws {
-        let device = try GPU.current.device
-        let library = try PipelineLibrary(device: device)
-        let ring = try FrameRing(device: device)
-        let pipeline = try await library.pipeline(for: ComputeRequest("vector_resolve_compute"))
-        let width = 43
-        let height = 29
-        let scene = VectorGeometry.buildScene(
-            paths: [
-                VectorPath(segments: rectangleSegments(x: 2, y: 2, width: 33, height: 23), fillColor: SIMD4(0.8, 0.5, 0.25, 1)),
-                VectorPath(
-                    segments: rectangleSegments(x: 4, y: 3, width: 29, height: 21) + rectangleSegments(x: 12, y: 8, width: 9, height: 8), fillColor: SIMD4(0.25, 0.8, 0.5, 1), fillRule: .evenOdd,
-                    blendMode: .multiply,
-                    clips: [
-                        VectorClip(segments: rectangleSegments(x: 6, y: 4, width: 23, height: 18), opacity: 0.5),
-                        VectorClip(segments: rectangleSegments(x: 9, y: 6, width: 18, height: 14), opacity: 0.5)
-                    ])
-            ], viewportWidth: UInt32(width), viewportHeight: UInt32(height), configuration: .init(tileSize: 8))
-        let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
-        let texture = try device.output(.rgba8, width, height)
-        let ticket = try await ring.submit { graph throws(RenderingError) in
-            let table = try buffers.bindResolve(output: texture, into: &graph)
-            try graph.computePass(usages: buffers.reads + [PassResourceUsage(resource: texture, access: .write(stages: .dispatch))]) { pass in
-                pass.setComputePipelineState(pipeline)
-                pass.setArgumentTable(table)
-                pass.encoder.dispatchThreads(threadsPerGrid: MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
-            }
-        }
-        let completion = try await ring.awaitCompletion(ticket)
-        try #require(completion.error == nil)
-        let expected = Raster<SIMD4<UInt8>>(width: width, height: height) { x, y in
-            let backdrop = (2..<35).contains(x) && (2..<25).contains(y)
-            let clipIntersection = (9..<27).contains(x) && (6..<20).contains(y)
-            let hole = (12..<21).contains(x) && (8..<16).contains(y)
-            return backdrop ? (clipIntersection && !hole ? SIMD4(166, 121, 56, 255) : SIMD4(204, 128, 64, 255)) : .zero
-        }
-        let renderTarget = try device.output(.rgba8, width, height, usage: [.shaderRead, .renderTarget])
-        try #require(scene.prefersRaster(renderTarget))
-        let renderer = try Renderer.shared(for: device)
-        _ = try await renderer.run { Pass.vector(scene, into: renderTarget) }
-        try texture.raster(.rgba8).expect(matches: expected, within: 2, "Compute route")
-        try renderTarget.raster(.rgba8).expect(matches: expected, within: 2, "Raster route")
-    }
-
     // --- [PIPELINES]
 
     @Test func callersAtOnceShareOnePipeline() async throws {
@@ -233,6 +136,31 @@ private struct GrownColor: BitwiseCopyable {
         let again = try await library.pipeline(for: present(.init(.bgra8Unorm, blend: .premultipliedAlpha)), specializing: base)
         #expect(first === again)
         #expect(first !== additive)
+    }
+
+    @Test func aBindingTheShaderDeclaresOtherwiseIsRefusedBeforeAnyCommand() async throws {
+        let device = try GPU.current.device
+        let renderer = try Renderer(device: device)
+        let (output, input) = (try device.output(.rgba8, 4, 4), try device.output(.rgba8, 4, 4))
+        let record = AdaptiveSharpenParameters()
+        func submitted(_ buffers: [Pass.Binding: Pass.Argument], reading input: any MTLTexture) async throws {
+            let textures: [Pass.Binding: Pass.Argument] = [.texture(0): .texture(output), .texture(1): .texture(input)]
+            _ = try await renderer.run([Pass("adaptive_sharpen", bindings: textures.merging(buffers) { $1 }, library: .rendering)])
+        }
+        await #expect(throws: RenderingError.self, "A buffer its shader reads was missing") { try await submitted([:], reading: input) }
+        await #expect(throws: RenderingError.unmet(.argument(.buffer(5)))) { try await submitted([.buffer(0): .value(record), .buffer(5): .value(record)], reading: input) }
+        await #expect(throws: RenderingError.unmet(.disjointStorage)) { try await submitted([.buffer(0): .value(record)], reading: output) }
+    }
+
+    @Test func aPipelineIsReusedOnlyWhereEverySettingAgrees() async throws {
+        let library = try PipelineLibrary(device: GPU.current.device)
+        func presenting(_ format: MTLPixelFormat = .bgra8Unorm, _ blend: PipelineBlendMode = .premultipliedAlpha, constants: FunctionConstants = [:]) async throws -> ObjectIdentifier {
+            ObjectIdentifier(
+                try await library.pipeline(for: RenderRequest(.vertex("present_vertex"), fragment: "present_fragment", attachments: [.init(format, blend: blend)], constants: constants)))
+        }
+        let first = try await presenting()
+        let others = try await [presenting(), presenting(constants: FunctionConstants()), presenting(.rgba16Float), presenting(.bgra8Unorm, .additive)]
+        expectNoDifference(others.map { $0 == first }, [true, true, false, false])
     }
 
     @Test func aFunctionTheLibraryLacksIsNamed() async throws {

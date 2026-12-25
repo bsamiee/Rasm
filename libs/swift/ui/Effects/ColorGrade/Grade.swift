@@ -1,6 +1,7 @@
 public import Color
 public import EffectsLayout
 internal import Foundation
+public import CoreGraphics
 public import ImagingLayout
 public import Rendering
 internal import ShadingLayout
@@ -9,37 +10,27 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol GradeRecord: ColorRecord {}
-
-internal struct GradeFunction: EffectFunction, Equatable {
-    static let allCases: [Self] = [
-        Self(AffineColorParameters.self), Self(ColorRangeParameters.self), Self(CDLParameters.self), Self(LogParameters.self), Self(ExponentParameters.self), Self(GammaTransferParameters.self),
-        Self(PQTransferParameters.self), Self(HLGTransferParameters.self), Self(TransferParameters.self), Self(LogTransferParameters.self), Self(GamutCompressionParameters.self),
-        Self(PrimaryColorParameters.self), Self(HueRangeParameters.self), Self(HueWeightParameters.self), Self(ColorWheelParameters.self), Self(SigmoidToneCurveParameters.self),
-        Self(SegmentedToneCurveParameters.self), Self(DragoToneCurveParameters.self), Self(ToneCurveParameters.self), Self(ExtendedReinhardToneCurveParameters.self),
-        Self(HableToneCurveParameters.self), Self(EETFParameters.self), Self(FilmParameters.self)
-    ]
-
-    let name: String
-
-    var usage: Shader.UsageType { .colorEffect }
-
-    init<Record: GradeRecord>(_: Record.Type) { name = "grade_\(Record.function)" }
-}
-
 extension ColorGradeEffect {
-    public struct Grade: DrawnEffect {
-        private let function: GradeFunction
-        private let record: Data
+    public struct Grade: ColorEffect {
+        private let bytes: Data
+        private let drawing: ColorDrawing
 
-        public init<Record: GradeRecord & BitwiseCopyable>(_ record: Record, in space: CDLColorSpace = .linear) {
-            let bytes = Data(elements: [record]) + Data(elements: [space])
-            let alignment = MemoryLayout<Record>.alignment
-            function = GradeFunction(Record.self)
-            self.record = bytes + Data(count: (alignment - bytes.count % alignment) % alignment)
+        public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.bytes, lhs.drawing.function) == (rhs.bytes, rhs.drawing.function) && lhs.drawing.view.space == rhs.drawing.view.space }
+
+        public init<Record: ColorRecord & BitwiseCopyable>(_ record: Record, in space: ColorWorkingSpace = .linear) {
+            bytes = Data(elements: [record])
+            drawing = ColorDrawing(Record.function, in: space, steps: [.init(record)])
         }
 
-        public func draw(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw { EffectDraw(function, bytes: record) }
+        public init(_ stock: FilmStock) {
+            let table = ColorDrawing.Table(stock)
+            bytes = stock.texels
+            drawing = ColorDrawing(
+                FilmParameters.function, in: .linear,
+                steps: [.init(FilmParameters(), tables: [table]) { device throws(RenderingError) in try .film(table: EffectLibrary.table(table, on: device)) }])
+        }
+
+        public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing { drawing }
     }
 }
 
@@ -63,7 +54,7 @@ extension SurfaceEffect where Self == ColorGradeEffect.Grade {
         return Self(AffineColorParameters(simd_float3x3(columns)))
     }
 
-    public static func cdl(slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, space: CDLColorSpace = .agxLog) -> Self {
+    public static func cdl(slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, space: ColorWorkingSpace = .logarithmic) -> Self {
         let exponent = pointwiseMax(power, SIMD3(repeating: .leastNonzeroMagnitude))
         let weights = Gamut.sRGB.luminanceWeights
         let record = CDLParameters(
@@ -72,38 +63,5 @@ extension SurfaceEffect where Self == ColorGradeEffect.Grade {
         return Self(record, in: space)
     }
 
-    public static func film(_ stock: FilmStock) -> Self { Self(stock.parameters) }
+    public static func film(_ stock: FilmStock) -> Self { Self(stock) }
 }
-
-extension AffineColorParameters {
-    fileprivate init(_ matrix: simd_float3x3, offset: SIMD3<Float> = .zero) {
-        let (x, y, z) = matrix.columns
-        self.init(matrix: .init(rows: (SIMD4(x, 0), SIMD4(y, 0), SIMD4(z, 0), SIMD4(offset, 1))))
-    }
-}
-
-// --- [RECORDS] -------------------------------------------------------------------------
-
-extension AffineColorParameters: GradeRecord {}
-extension ColorRangeParameters: GradeRecord {}
-extension CDLParameters: GradeRecord {}
-extension LogParameters: GradeRecord {}
-extension ExponentParameters: GradeRecord {}
-extension GammaTransferParameters: GradeRecord {}
-extension PQTransferParameters: GradeRecord {}
-extension HLGTransferParameters: GradeRecord {}
-extension TransferParameters: GradeRecord {}
-extension LogTransferParameters: GradeRecord {}
-extension GamutCompressionParameters: GradeRecord {}
-extension PrimaryColorParameters: GradeRecord {}
-extension HueRangeParameters: GradeRecord {}
-extension HueWeightParameters: GradeRecord {}
-extension ColorWheelParameters: GradeRecord {}
-extension SigmoidToneCurveParameters: GradeRecord {}
-extension SegmentedToneCurveParameters: GradeRecord {}
-extension DragoToneCurveParameters: GradeRecord {}
-extension ToneCurveParameters: GradeRecord {}
-extension ExtendedReinhardToneCurveParameters: GradeRecord {}
-extension HableToneCurveParameters: GradeRecord {}
-extension EETFParameters: GradeRecord {}
-extension FilmParameters: GradeRecord {}
