@@ -8,16 +8,17 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.temporaryFolder) struct AtomicJournalTests {
+@Suite(.temporaryFolder) struct JSONFileTests {
     @Test func loadsNothingFromAnAbsentFileAndNamesATornOne() throws {
         let path = try TemporaryFolder.current.path.appending("journal.json")
-        let journal = AtomicJournal<Int>(path: path)
-        expectNoDifference(try journal.load(), [])
+        let file = JSONFile<[Int]>(path.url)
+        expectNoDifference(try file.read(), nil)
         try Data("[1, 2".utf8).write(to: path.url)
-        let failure = #expect(throws: FileError.self) { try journal.load() }
+        let failure = #expect(throws: FileError.self) { try file.read() }
         expectNoDifference(failure?[case: \.decoding]?.at, path)
-        try journal.remove()
-        expectNoDifference(try journal.load(), [])
-        try journal.remove()
+        try file.write([1, 2])
+        expectNoDifference(try file.read(), [1, 2])
+        expectNoDifference(try [file.remove(), file.remove()], [true, false])
+        expectNoDifference(try file.read(), nil)
     }
 }

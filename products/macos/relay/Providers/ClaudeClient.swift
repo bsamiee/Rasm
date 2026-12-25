@@ -183,11 +183,12 @@ actor ClaudeClient: ProviderClient {
     func releaseStore(id: UUID) async throws(AccountError) { try await credentials(in: .saved(id)).deleteItem() }
 
     func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] {
-        [
+        let storageLock = ClaudeCredentialStore.storageWriteLockfile(in: active.directory)
+        return [
             FileEvent.changes(of: [active.configFile]) { [active] () throws(AccountError) in try active.identity() },
-            FileEvent.presence(of: ClaudeCredentialStore.storageWriteLockfile(in: active.directory), selfEvents: .ignore).map { present in try present.get() }.filter { present in !present }.map { _ in
-                ()
-            }
+            FileEvent.values(of: [storageLock], selfEvents: .ignore) { () throws(FileError) in try storageLock.status(followingLinks: false) != nil }.map { held in try held.get() }.filter { held in
+                !held
+            }.map { _ in () }
         ]
     }
 

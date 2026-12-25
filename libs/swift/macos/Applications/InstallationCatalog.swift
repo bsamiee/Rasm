@@ -92,15 +92,16 @@ extension Installation {
             let initialFailures: [Listing.Unreadable] = started == false ? [Listing.Unreadable(url: nil, failure: .refused)] : []
             let changes = merge(
                 updates.map { _ in (filesChanged: false, failures: [Listing.Unreadable]()) }, launches.map { _ in (filesChanged: false, failures: [Listing.Unreadable]()) },
-                files.results().compactMap { delivery -> (filesChanged: Bool, failures: [Listing.Unreadable])? in
-                    switch delivery {
-                    case .success(.events(let batch, _))
-                    where batch.contains(where: { event in
-                        event.mustScanSubDirs || event.url == infoPlist(in: event.url.deletingLastPathComponent().deletingLastPathComponent())
-                            || event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
-                    }): (true, [])
-                    case .success(.fresh), .success(.resumed): (true, [])
-                    case .success(.events): nil
+                files.results().compactMap { change -> (filesChanged: Bool, failures: [Listing.Unreadable])? in
+                    switch change {
+                    case .success(let batch)
+                    where batch.needsRescan
+                        || batch.events.contains(where: { event in
+                            event.url == infoPlist(in: event.url.deletingLastPathComponent().deletingLastPathComponent())
+                                || event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
+                        }):
+                        (true, [])
+                    case .success: nil
                     case .failure(let failure): (true, [Listing.Unreadable(url: nil, failure: ApplicationError.file(failure))])
                     }
                 })

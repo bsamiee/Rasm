@@ -233,8 +233,8 @@ public actor ThemeStore {
         let latency = watcherLatency
         let task = Task { [weak store = self] in
             do throws(InterfaceError) {
-                try await FileEvent.events(of: [parent], latency: latency).mapError { failure in InterfaceError.file(parent, failure) }.forEach { delivery throws(InterfaceError) in
-                    try await (Task.isCancelled ? nil : store)?.receive(delivery)
+                try await FileEvent.events(of: [parent], latency: latency).mapError { failure in InterfaceError.file(parent, failure) }.forEach { batch throws(InterfaceError) in
+                    try await (Task.isCancelled ? nil : store)?.receive(batch)
                 }
                 await store?.finishUpdates()
             } catch { await store?.finishUpdates(throwing: error) }
@@ -242,27 +242,15 @@ public actor ThemeStore {
         return { task.cancel() }
     }
 
-    private func receive(_ delivery: FileEvent.Delivery) throws(InterfaceError) {
-        switch delivery {
-        case .fresh, .resumed: _ = try reconcile(in: directory, .directory(reloadBytes: true))
-        case .events(let events, _):
-            let lostHistory: FileEvent.Flags = [.userDropped, .kernelDropped, .eventIdsWrapped, .mount, .unmount]
-            let rootChanges: FileEvent.Flags = [.itemCreated, .itemRemoved, .itemRenamed]
-            let targetDirectoryPath = directory.filePath
-            let rootEvents = events.filter { event in event.url.filePath == targetDirectoryPath }
-            let reload = events.contains { event in event.mustScanSubDirs || !event.flags.isDisjoint(with: lostHistory) } || rootEvents.contains { event in !event.flags.isDisjoint(with: rootChanges) }
-            let files = Set(events.lazy.map(\.url.standardizedFileURL).filter { url in Self.contains(url, in: self.directory) })
-            let scan: Scan? =
-                switch (reload, files.isEmpty, rootEvents.isEmpty) {
-                case (true, _, _): .directory(reloadBytes: true)
-                case (false, false, _): .files(files)
-                case (false, true, false): .directory(reloadBytes: false)
-                case (false, true, true): nil
-                }
-            switch scan {
-            case let scan?: _ = try reconcile(in: directory, scan)
-            case nil: break
-            }
+    private func receive(_ batch: FileEvent.Batch) throws(InterfaceError) {
+        let ownEvents = batch.events.filter { event in event.path == directory.filePath }
+        let files = Set(batch.events.lazy.map(\.url.standardizedFileURL).filter { url in Self.contains(url, in: self.directory) })
+        let reload = batch.needsRescan || ownEvents.contains { event in !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed]) }
+        switch (reload, files.isEmpty, ownEvents.isEmpty) {
+        case (true, _, _): _ = try reconcile(in: directory, .directory(reloadBytes: true))
+        case (false, false, _): _ = try reconcile(in: directory, .files(files))
+        case (false, true, false): _ = try reconcile(in: directory)
+        case (false, true, true): ()
         }
     }
 

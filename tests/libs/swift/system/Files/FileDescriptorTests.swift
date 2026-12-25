@@ -1,6 +1,7 @@
 internal import CustomDump
 internal import Files
 internal import Foundation
+internal import Synchronization
 internal import System
 internal import TestSupport
 internal import Testing
@@ -21,6 +22,30 @@ private func open(_ path: FilePath) throws -> OwnedFileDescriptor { OwnedFileDes
         try holder.descriptor.unlock()
         #expect(try other.descriptor.tryLock(.shared))
         #expect(try holder.descriptor.tryLock(.shared))
+    }
+
+    @Test func aClosedFileIsFreeAtOnceWhetherItsLockWasWaitedForOrNot() async throws {
+        let path = try TemporaryFolder.current.path.appending("lock")
+        let refused = Mutex(0)
+        let next = { @Sendable in
+            let file = try open(path)
+            refused.withLock { count in count += (try? file.descriptor.tryLock(.exclusive)) == true ? 0 : 1 }
+        }
+        let first = try open(path)
+        try await first.descriptor.lock(.exclusive)
+        let waiter = Task.immediate {
+            let file = try open(path)
+            try await file.descriptor.lock(.exclusive)
+            try file.close()
+            try next()
+        }
+        try first.close()
+        try await waiter.value
+        let free = try open(path)
+        try await free.descriptor.lock(.exclusive)
+        try free.close()
+        try next()
+        #expect(refused.withLock(\.self) == 0)
     }
 
     @Test func waitersTakeALockOneAtATime() async throws {

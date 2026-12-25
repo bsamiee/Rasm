@@ -45,3 +45,17 @@ extension FileError {
 
     public static func ifPresent<Value>(_ file: URL, _ read: () throws(any Error) -> Value) throws(Self) -> Value? { try catching(at: file.filePath) { try file.ifPresent(read) } }
 }
+
+extension Result {
+    func joined(with cleanup: FileError?) throws(Failure) -> Success where Failure: AggregateError & ClassifyingError {
+        try Failure.combine(self, cleanup.map { failure in .failure(Failure(failure)) } ?? Result<Void, Failure>.success(())).0
+    }
+
+    @_disfavoredOverload func joined(with cleanup: FileError?) throws(any Error) -> Success {
+        switch (self, cleanup) {
+        case (.failure(let failure), let cleanup?): throw FileError(failure).adding([cleanup])
+        case (.success, let cleanup?): throw cleanup
+        case (_, nil): try get()
+        }
+    }
+}

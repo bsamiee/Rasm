@@ -127,9 +127,9 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     func writeAccount(_ account: JSONDocument<ClaudeOAuthAccount>) async throws(AccountError) {
         let file = existingConfigFile
         try file.deletingLastPathComponent().createDirectory()
-        try await Self.runLocked([Lockfile(file.appendingPathExtension("lock").filePath)]) { () async throws(AccountError) in
+        try await Lockfile.withLocks([Lockfile(file.appendingPathExtension("lock").filePath)], within: .seconds(10)) { () async throws(AccountError) in
             let written = JSONDocument(ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true), keeping: try Self.decode(JSONDocument.self, from: file))
-            let mode = try AccountError.catching(file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions }) { code in .file(.system(code, at: file.filePath)) }
+            let mode = try AccountError.catching { try file.status()?.permissions }
             let document = try AccountError.catching { try JSONEncoder().encode(written) }
             try await file.write(document, permissions: mode ?? .ownerReadWrite)
         }
@@ -207,11 +207,6 @@ nonisolated struct ClaudeCredentialStore: Sendable {
                 Lockfile(url.filePath, policy: .init(stale: .seconds(60), update: .seconds(5)))
             } + [Lockfile(storageWriteLockfile(in: directory).filePath, policy: .init(stale: .seconds(15)))]
         }
-        return try await runLocked(lockfiles.flatMap(\.self), body)
-    }
-
-    private static func runLocked<Value: Sendable>(_ lockfiles: [Lockfile], _ body: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
-        let (outcome, released) = try await AccountError.catching { try await Lockfile.withLocks(lockfiles, within: .seconds(10), body) }
-        return try AccountError.combine(outcome, released.map { failure in .failure(AccountError(failure)) } ?? .success(())).0
+        return try await Lockfile.withLocks(lockfiles.flatMap(\.self), within: .seconds(10), body)
     }
 }

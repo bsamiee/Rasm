@@ -233,17 +233,23 @@ extension FileDescriptor {
         let last = Set(Dictionary(devices) { _, last in last }.values)
         _ = try descriptors.filter { descriptor in !last.contains(descriptor) }.map { descriptor throws(Errno) in try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) } }
         _ = try last.map { descriptor throws(Errno) in
-            do throws(Errno) { return try fileCall(retryingInterrupts: true) { fcntl(descriptor.rawValue, flush.command) } } catch where [.notSupported, .invalidArgument].contains(error) {
-                return try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) }
-            }
+            do throws(Errno) { return try fileCall(retryingInterrupts: true) { fcntl(descriptor.rawValue, flush.command) } } catch
+                where [.notSupported, .invalidArgument, .inappropriateIOCTLForDevice].contains(error)
+            { return try fileCall(retryingInterrupts: true) { fsync(descriptor.rawValue) } }
         }
     }
 
     // --- [LOCKING]
 
     public func lock(_ kind: LockKind) async throws(Errno) {
-        let attempts = try FileEvent.events(of: self, eventMask: .funlock).map { _ in Result { () throws(Errno) in try tryLock(kind) } }
-        _ = try (await attempts.first { attempt in attempt != .success(false) } ?? .failure(.canceled)).get()
+        switch try tryLock(kind) {
+        case true: ()
+        case false:
+            let unlocked = try watch(.unlocked)
+            let attempt = await unlocked.changes.map { _ in Result { () throws(Errno) in try tryLock(kind) } }.first { attempt in attempt != .success(false) }
+            await unlocked.end()
+            _ = try (attempt ?? .failure(.canceled)).get()
+        }
     }
 
     public func tryLock(_ kind: LockKind) throws(Errno) -> Bool {
@@ -278,11 +284,11 @@ extension FileDescriptor {
         } catch where error == .attributeNotFound && value == nil {}
     }
 
-    private static func sized(_ read: (UnsafeMutableRawBufferPointer) -> Int) throws(Errno) -> Data {
+    private static func sized(attempts: Int = 8, _ read: (UnsafeMutableRawBufferPointer) -> Int) throws(Errno) -> Data {
         var bytes = Data(count: try fileCall { unsafe read(UnsafeMutableRawBufferPointer(start: nil, count: 0)) })
         do throws(Errno) {
             bytes.count = bytes.isEmpty ? 0 : try unsafe bytes.withUnsafeMutableBytes { buffer throws(Errno) in try fileCall { unsafe read(buffer) } }
             return bytes
-        } catch where error == .outOfRange { return try unsafe sized(read) }
+        } catch where error == .outOfRange && attempts > 1 { return try unsafe sized(attempts: attempts - 1, read) }
     }
 }

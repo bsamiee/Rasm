@@ -1,10 +1,12 @@
 internal import CasePathsCore
 internal import Clocks
+internal import Concurrency
 internal import CustomDump
 internal import Encoding
 internal import Files
 internal import Fixtures
 internal import Foundation
+internal import Synchronization
 internal import System
 internal import TestSupport
 internal import Testing
@@ -48,7 +50,9 @@ private struct WorkError: Error, Equatable {}
         try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
         try FileManager.default.setAttributes([.modificationDate: Date.testEpoch], ofItemAtPath: lock.path(percentEncoded: false))
         let lockfile = Lockfile(lock.filePath, policy: .init(stale: .seconds(10)))
-        let taken = await Result { () async throws(FileError) in try await Lockfile.withLocks([lockfile], clock: TestClock(), wallClock: { .testEpoch.addingTimeInterval(age) }, {}).released == nil }
+        let taken = await Result { () async throws(FileError) in
+            try await Lockfile.withLocks([lockfile], clock: TestClock(), wallClock: { .testEpoch.addingTimeInterval(age) }) { () async throws(FileError) in true }
+        }
         expectNoDifference(taken[case: \.failure]?.errors.compactMap { error in error[case: \.alreadyLocked] } ?? [], Array(repeating: lock.filePath, count: refusals))
     }
 
@@ -64,7 +68,7 @@ private struct WorkError: Error, Equatable {}
                         let held = try Int(String(contentsOf: count, encoding: .utf8)) ?? 0
                         await Task.yield()
                         try Data(String(held + 1).utf8).write(to: count)
-                    }.outcome.get()
+                    }
                 }
             }
             try await group.waitForAll()
@@ -72,11 +76,69 @@ private struct WorkError: Error, Equatable {}
         #expect(try String(contentsOf: count, encoding: .utf8) == "24")
     }
 
-    @Test func aFailureOfTheWorkReturnsAndReleasesTheLock() async throws {
-        let lock = try TemporaryFolder.current.url.appending(component: "work.lock")
-        let result = try await Lockfile.withLocks([Lockfile(lock.filePath)], clock: TestClock()) { () async throws(WorkError) -> Int in throw WorkError() }
-        expectNoDifference(result.outcome, .failure(WorkError()))
-        #expect(result.released == nil)
-        #expect(!FileManager.default.fileExists(atPath: lock.path(percentEncoded: false)))
+    @Test func aFailureOfTheWorkIsThrownAndReleasesTheLock() async throws {
+        let lock = try TemporaryFolder.current.path.appending("work.lock")
+        await #expect(throws: WorkError()) { try await Lockfile.withLocks([Lockfile(lock)], clock: TestClock()) { throw WorkError() } }
+        #expect(try lock.url.status() == nil)
+    }
+
+    @Test func aFailureOfTheWorkComesBesideTheOneOfItsRelease() async throws {
+        let lock = try TemporaryFolder.current.path.appending("work.lock")
+        let typed = await #expect(throws: FileError.self) {
+            try await Lockfile.withLocks([Lockfile(lock)], clock: TestClock()) { () async throws(FileError) in
+                try lock.url.remove()
+                throw .invalidPath(lock.url)
+            }
+        }
+        let untyped = await #expect(throws: FileError.self) {
+            try await Lockfile.withLocks([Lockfile(lock)], clock: TestClock()) {
+                try lock.url.remove()
+                throw WorkError()
+            }
+        }
+        expectNoDifference([typed, untyped].map { failure in failure?.errors.map { error in error[case: \.lockLost] } }, [[nil, lock], [nil, lock]])
+        #expect(typed?.errors.first?.is(\.invalidPath) == true)
+        #expect(untyped?.errors.first?.is(\.foundation) == true)
+    }
+
+    @Test func aLockIsRenewedForAsLongAsItsWorkRunsAfterItsCallerLeft() async throws {
+        let lock = Lockfile(try TemporaryFolder.current.path.appending("work.lock"), policy: .init(stale: .seconds(10), update: .seconds(5)))
+        let (renewals, renewed) = AsyncStream<Duration>.makeStream()
+        let clock = HeldClock { pause in renewed.yield(pause) }
+        let (started, finished) = (Deferred<Void, Never>(), Deferred<Void, Never>())
+        let holder = Task {
+            try await Lockfile.withLocks([lock], clock: clock) {
+                await withTaskCancellationShield {
+                    started.resolve()
+                    _ = await finished.outcome()
+                }
+            }
+        }
+        _ = await started.outcome()
+        holder.cancel()
+        let before = await renewals.prefix(3).reduce(0) { count, _ in count + 1 }
+        #expect(before == 3)
+        #expect(try lock.path.url.status() != nil)
+        finished.resolve()
+        try await holder.value
+        #expect(try lock.path.url.status() == nil)
+    }
+
+    @Test func aStaleLockThatCannotBeTakenYetIsAskedForOncePerRenewal() async throws {
+        let path = try TemporaryFolder.current.path.appending("held.lock")
+        try FileManager.default.createDirectory(at: path.url, withIntermediateDirectories: false)
+        try FileManager.default.setAttributes([.modificationDate: Date.testEpoch], ofItemAtPath: path.string)
+        let holder = OwnedFileDescriptor(try FileDescriptor.open(path, .readOnly, options: .directory))
+        #expect(try holder.descriptor.tryLock(.exclusive))
+        let attempts = Atomic(0)
+        let wallClock = { @Sendable in
+            attempts.add(1, ordering: .relaxed)
+            return Date.testEpoch.addingTimeInterval(60)
+        }
+        let failure = await #expect(throws: FileError.self) {
+            try await Lockfile.withLocks([Lockfile(path, policy: .init(stale: .seconds(10), update: .seconds(5)))], within: .seconds(20), clock: HeldClock(), wallClock: wallClock) {}
+        }
+        expectNoDifference(failure?[case: \.alreadyLocked], path)
+        #expect(attempts.load(ordering: .relaxed) == 5)
     }
 }

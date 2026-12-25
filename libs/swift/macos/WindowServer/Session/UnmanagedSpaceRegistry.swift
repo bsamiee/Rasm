@@ -150,15 +150,15 @@ public final class UnmanagedSpaceRegistry: Sendable {
 
     private let client: UnmanagedSpaceClient
     private let policy: ParkPolicy
-    private let journal: AtomicJournal<ParkedWindowEntry>?
+    private let journal: JSONFile<[ParkedWindowEntry]>?
     private let state = Mutex(State())
 
     package init(client: UnmanagedSpaceClient, policy: ParkPolicy = .automatic(), stateDirectory: FilePath? = nil) {
         self.client = client
         self.policy = policy
         journal = stateDirectory.map { directory in
-            AtomicJournal(
-                path: directory.appending("spaces-journal.json"), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes], dateEncodingStrategy: .iso8601),
+            JSONFile(
+                directory.appending("spaces-journal.json").url, encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes], dateEncodingStrategy: .iso8601),
                 decoder: JSONDecoder(dateDecodingStrategy: .iso8601))
         }
     }
@@ -487,7 +487,7 @@ public final class UnmanagedSpaceRegistry: Sendable {
     private func loadPendingJournal(in state: inout State, reloading: Bool = false) throws(WindowServerError) {
         switch reloading || !state.journalLoaded ? journal : nil {
         case let journal?:
-            let pending = try WindowServerError.catching { try journal.load() }
+            let pending = try WindowServerError.catching { try journal.read() ?? [] }
             state.entries = IdentifiedArray(state.entries.elements + pending) { existing, _ in existing }
             state.journalLoaded = true
         case nil: ()
@@ -500,7 +500,7 @@ public final class UnmanagedSpaceRegistry: Sendable {
         var updated = state.entries
         change(&updated)
         switch updated == state.entries ? nil : journal {
-        case let journal?: try WindowServerError.catching { try journal.save(updated.elements) }
+        case let journal?: try WindowServerError.catching { try journal.write(updated.elements) }
         case nil: ()
         }
         state.entries = updated

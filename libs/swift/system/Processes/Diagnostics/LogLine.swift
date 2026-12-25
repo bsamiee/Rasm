@@ -100,7 +100,7 @@ private final class FollowedFile: Sequence, IteratorProtocol, Sendable {
 
     init?(_ url: URL, from offsets: [Inode: Int64], maxLineBytes: Int, wrote: AsyncStream<Void>.Continuation) throws(any Error) {
         let owner = OwnedFileDescriptor(try FileDescriptor.open(url.filePath, .readOnly, options: [.nonBlocking, .closeOnExec]))
-        let (stat, changes) = (try owner.descriptor.stat(), try FileEvent.events(of: owner.descriptor, eventMask: [.write, .extend, .rename, .delete]))
+        let (stat, changes) = (try owner.descriptor.stat(), try owner.descriptor.changes([.written, .extended, .renamed, .deleted]))
         (inode, self.maxLineBytes) = (stat.inode, maxLineBytes)
         unread = Mutex(Unread(file: url, offset: offsets[stat.inode] ?? 0))
         writes = Task { await changes.forEach { _ in wrote.yield() } }
@@ -172,13 +172,12 @@ extension LogLine.Folder {
 
     private static func present<Value>(_ file: URL, _ read: () throws(any Error) -> Value) -> Result<Value?, FileError> { Result { () throws(FileError) in try FileError.ifPresent(file, read) } }
 
-    fileprivate func changed(by change: Result<FileEvent.Delivery, FileError>?, atOnce count: Int) -> [Result<[URL], FileError>] {
+    fileprivate func changed(by change: Result<FileEvent.Batch, FileError>?, atOnce count: Int) -> [Result<[URL], FileError>] {
         let (changed, failures): ([URL], [FileError]) =
             switch change {
             case nil: ([], [])
             case .failure(let failure)?: ([], [failure])
-            case .success(.events(let events, _))? where !events.contains(where: \.mustScanSubDirs):
-                (matching(Array(events.lazy.filter { event in event.flags.contains(.itemIsFile) }.map(\.url).uniqued())), [])
+            case .success(let batch)? where !batch.needsRescan: (matching(Array(batch.events.lazy.filter { event in event.flags.contains(.itemIsFile) }.map(\.url).uniqued())), [])
             case .success?: { listed in (listed.files.map(\.url), listed.failures) }(files(reading: []))
             }
         return [.success([])] + failures.map(Result.failure) + changed.chunks(ofCount: count).map { files in .success(Array(files)) }
@@ -236,10 +235,9 @@ extension LogLine {
         let (writes, wrote) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let count = max(1, openFiles)
         let initial = FollowedFiles(maxLineBytes: max(1, maxLineBytes), openFiles: count, wrote: wrote, offsets: Dictionary(known, uniquingKeysWith: max))
-        return merge(FileEvent.events(of: [folder.url]).results().map(Optional.some), writes.map { _ in nil }).flatMap { change in folder.changed(by: change, atOnce: count).async }.reductions(
-            into: initial
-        ) { held, changed in held.open(changed) }.flatMap { held in chain(held.failures.map(Result.failure).async, held.files.async.flatMap(\.async)) }.filter { line in
-            line[case: \.success]?.text.isEmpty != true
-        }
+        let changes = merge(FileEvent.events(of: [folder.url]).results().map(Optional.some), writes.map { _ in nil })
+        let held = changes.flatMap { change in folder.changed(by: change, atOnce: count).async }.reductions(into: initial) { held, changed in held.open(changed) }
+        let lines = held.flatMap { held in chain(held.failures.map(Result.failure).async, held.files.async.flatMap(\.async)) }
+        return lines.filter { line in line[case: \.success]?.text.isEmpty != true }
     }
 }

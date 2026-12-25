@@ -253,18 +253,12 @@ extension CrashReport {
     public static func written(since earliest: Date, in directory: URL = directories[0]) -> some AsyncSequence<Result<Self, FileError>, FileError> & Sendable {
         let folder = directory.filePath
         let isWrite: @Sendable (FileEvent) -> Bool = { event in
-            let path = event.url.filePath
-            return event.flags.contains(.itemIsFile) && !event.flags.isDisjoint(with: [.itemCreated, .itemRenamed, .itemModified]) && path.removingLastComponent() == folder
-                && path.lastComponent?.string.first != "."
+            event.flags.contains(.itemIsFile) && !event.flags.isDisjoint(with: [.itemCreated, .itemRenamed, .itemModified]) && event.path.removingLastComponent() == folder
+                && event.path.lastComponent?.string.first != "."
         }
         let initial: (seen: [URL: Date], found: [Result<Self, FileError>]) = ([:], [])
-        return FileEvent.events(of: [directory]).reductions(into: initial) { held, delivery in
-            let written: [Result<WrittenFile, FileError>] =
-                switch delivery {
-                case .resumed: []
-                case .events(let batch, _) where !batch.contains(where: \.mustScanSubDirs): files(among: Set(batch.filter(isWrite).map(\.url)), since: earliest)
-                case .fresh, .events: files(in: directory, since: earliest)
-                }
+        return FileEvent.events(of: [directory]).reductions(into: initial) { held, batch in
+            let written = batch.needsRescan ? files(in: directory, since: earliest) : files(among: Set(batch.events.filter(isWrite).map(\.url)), since: earliest)
             let unseen = written.filter { file in file[case: \.success].map { file in held.seen[file.url] != file.at } ?? true }
             held.seen.merge(unseen.compactMap { file in file[case: \.success].map { file in (file.url, file.at) } }) { _, latest in latest }
             held.found = unseen.compactMap(read)

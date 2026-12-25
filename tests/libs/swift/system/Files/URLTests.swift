@@ -54,13 +54,13 @@ private struct WorkError: Error, Equatable {}
 
     @Test func aTemporaryDirectoryGoesWithItsContentsAfterAFailure() async throws {
         let root = try TemporaryFolder.current.url
-        let (outcome, removed) = try await root.withTemporaryDirectory(prefix: "sandbox") { folder async throws(WorkError) in
-            #expect(folder.lastPathComponent.hasPrefix("sandbox-"))
-            #expect(FileManager.default.createFile(atPath: folder.appending(component: "payload").path(percentEncoded: false), contents: Data([42])))
-            throw WorkError()
+        await #expect(throws: WorkError()) {
+            try await root.withTemporaryDirectory(prefix: "sandbox") { folder in
+                #expect(folder.lastPathComponent.hasPrefix("sandbox-"))
+                try Data([42]).write(to: folder.appending(component: "payload"))
+                throw WorkError()
+            }
         }
-        expectNoDifference(outcome.map { _ in 0 }, .failure(WorkError()))
-        #expect(removed == nil)
         #expect(try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) == [])
     }
 }

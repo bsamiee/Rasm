@@ -26,9 +26,9 @@ private enum SocketRequest: Decodable, Sendable {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.socketDirectory, .timeLimit(.minutes(1))) struct UnixSocketServerTests {
+@Suite(.socketFolder, .timeLimit(.minutes(1))) struct UnixSocketServerTests {
     @Test func acceptsSameUIDClientWithMode0600AndUnlinksOnCancel() async throws {
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let socketPath = FilePath(directory.appending(component: "rpc.sock").path(percentEncoded: false))
         try await UnixSocket.withClient(at: socketPath) { ready in
             try await Server(on: .socket(URL(filePath: socketPath.string)), onReady: ready) { (request: SocketRequest) in request.response }.run()
@@ -54,7 +54,7 @@ private enum SocketRequest: Decodable, Sendable {
     }
 
     @Test func refusesPeersOutsideTheConfiguredUID() async throws {
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let socketPath = FilePath(directory.appending(component: "restricted.sock").path(percentEncoded: false))
         let dropped = Mutex<[JSONRPCError]>([])
         try await UnixSocket.withClient(at: socketPath, timeout: .seconds(2)) { ready in
@@ -75,7 +75,7 @@ private enum SocketRequest: Decodable, Sendable {
     }
 
     @Test func dropsLineOverflowAndClosesConnectionWhenLineExceedsMaxBytes() async throws {
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let socketPath = FilePath(directory.appending(component: "overflow.sock").path(percentEncoded: false))
         let dropped = Mutex<[JSONRPCError]>([])
         try await UnixSocket.withClient(at: socketPath) { ready in
@@ -94,7 +94,7 @@ private enum SocketRequest: Decodable, Sendable {
     }
 
     @Test func refusesSymlinkAtSocketPathWithoutUnlinkingTarget() async throws {
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let targetURL = directory.appending(component: "target.txt")
         try Data("keep".utf8).write(to: targetURL)
         let linkURL = directory.appending(component: "link.sock")
@@ -116,7 +116,7 @@ private enum SocketRequest: Decodable, Sendable {
     }
 
     @Test func replacesStaleSocketAndRefusesActiveSocket() async throws {
-        let directory = try #require(TemporaryDirectory.current)
+        let directory = try TemporaryFolder.current.url
         let socketURL = directory.appending(component: "stale.sock")
         let socketPath = FilePath(socketURL.path(percentEncoded: false))
 
@@ -136,7 +136,7 @@ private enum SocketRequest: Decodable, Sendable {
     }
 
     @Test func reportsClientFailureWhenServerTeardownAlsoFails() async throws {
-        let socketURL = try #require(TemporaryDirectory.current).appending(component: "teardown.sock")
+        let socketURL = try TemporaryFolder.current.url.appending(component: "teardown.sock")
         let socketPath = FilePath(socketURL.path(percentEncoded: false))
         await #expect(throws: Errno.badMessage) {
             try await UnixSocket.withClient(at: socketPath) { ready in
@@ -149,7 +149,7 @@ private enum SocketRequest: Decodable, Sendable {
     }
 
     @Test func readsAReplyLargerThanOneSocketRead() async throws {
-        let socketURL = try #require(TemporaryDirectory.current).appending(component: "echo.sock")
+        let socketURL = try TemporaryFolder.current.url.appending(component: "echo.sock")
         let socketPath = FilePath(socketURL.path(percentEncoded: false))
         let value = String(repeating: "λ", count: Int(Darwin.getpagesize()))
         try await UnixSocket.withClient(at: socketPath) { ready in
@@ -165,7 +165,7 @@ private enum SocketRequest: Decodable, Sendable {
     }
 
     @Test func timesOutWhenServerDoesNotSignalReadiness() async throws {
-        let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "unready.sock").path(percentEncoded: false))
+        let socketPath = FilePath(try TemporaryFolder.current.url.appending(component: "unready.sock").path(percentEncoded: false))
         let (wait, stop) = AsyncStream<Void>.makeStream()
         defer { stop.finish() }
         await #expect(throws: Errno.timedOut) {

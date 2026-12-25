@@ -258,44 +258,56 @@ extension FilePath {
         switch options.contains(.recursive) {
         case false: return false
         case true:
-            let isTree = try FileError.catching(at: self) { try stat(followTargetSymlink: options.followsLinks) }.type == .directory
-            let occupied = try destination.url.status()?.type == .directory
-            let folder = destination.ancestors.lazy.compactMap { path in Result { () throws(Errno) in try (path.isEmpty ? "." : path).resolved() }[case: \.success] }.first { _ in true }
-            let isInside = try FileError.catching(at: self) { try folder?.starts(with: resolved()) } == true
-            switch (isTree, occupied, isInside) {
-            case (false, true, _): throw .system(.isDirectory, at: destination)
-            case (true, _, true): throw .system(.invalidArgument, at: destination)
-            case (_, _, _): return isTree
+            let source = try FileError.catching(at: self) { () throws(any Error) -> Stat in try stat(followTargetSymlink: options.followsLinks) }
+            let occupant = try destination.url.status()
+            let folders = destination.ancestors.lazy.map { path in Result { () throws(Errno) -> FilePath in try (path.isEmpty ? "." : path).resolved() } }
+            let folder = folders.compactMap { folder in folder[case: \.success] }.first
+            let isInside = try FileError.catching(at: self) { () throws(any Error) -> Bool? in try folder?.starts(with: resolved()) }
+            switch (source.type, occupant?.type, isInside) {
+            case (.directory, _, true?): throw .system(.invalidArgument, at: destination)
+            case (.directory, _, _): return true
+            case (_, .directory?, _): throw .system(.isDirectory, at: destination)
+            case (_, _, _): return false
             }
         }
     }
 
     private func copiedTotals(_ options: CopyOptions, isTree: Bool) throws(FileError) -> (bytes: UInt64, files: Int) {
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .isDirectoryKey, .isSymbolicLinkKey]
-        let copiesData = options.isDisjoint(with: [.pack, .unpack]) && !options.isDisjoint(with: [.data, .dataSparse, .clone, .cloneForce])
         var unreadable: (file: FilePath, error: any Error)?
-        let totals = try FileError.catching(at: self) {
-            let walk =
-                try isTree
-                ? FileManager.default.enumerator(at: resolved().url, includingPropertiesForKeys: Array(keys)) { file, error in
-                    unreadable = (file.filePath, error)
-                    return false
-                } : nil
-            let entries = walk.map { walk in AnySequence(walk.lazy.compactMap { entry in entry as? URL }) } ?? AnySequence([url])
-            return try entries.reduce(into: (bytes: UInt64.zero, files: 0)) { totals, entry in
+        let refuse = { (file: URL, error: any Error) -> Bool in
+            unreadable = (file.filePath, error)
+            return false
+        }
+        let totals = try FileError.catching(at: self) { () throws(any Error) -> (bytes: UInt64, files: Int) in
+            let keys = Array(CopyOptions.sizeKeys)
+            let walk = isTree ? FileManager.default.enumerator(at: try resolved().url, includingPropertiesForKeys: keys, options: [], errorHandler: refuse) : nil
+            let entries: AnySequence<URL> = walk.map { walk in AnySequence(walk.lazy.compactMap { entry in entry as? URL }) } ?? AnySequence([url])
+            let sizes = entries.lazy.map { entry in Result { try options.copiedSize(of: entry) } }
+            return try sizes.reduce(into: (bytes: 0, files: 0)) { (totals: inout (bytes: UInt64, files: Int), size: Result<UInt64?, any Error>) in
                 try Task.checkCancellation()
-                let values = try entry.resourceValues(forKeys: keys)
-                let size: Int64 =
-                    switch (copiesData, values.isSymbolicLink) {
-                    case (false, _): 0
-                    case (true, true?): try options.followsLinks ? entry.status().map { target in target.type == .regular ? target.size : 0 } ?? 0 : 0
-                    case (true, _): Int64(values.fileSize ?? 0)
-                    }
-                totals = values.isDirectory == true ? totals : (totals.bytes + UInt64(clamping: size), totals.files + 1)
+                let size = try size.get()
+                totals = (totals.bytes + (size ?? 0), totals.files + (size == nil ? 0 : 1))
             }
         }
         return try unreadable.map { unreadable throws(FileError) in try FileError.catching(at: unreadable.file) { throw unreadable.error } } ?? totals
     }
 }
 
-extension FilePath.CopyOptions { fileprivate var followsLinks: Bool { isDisjoint(with: [.noFollowSource, .clone, .cloneForce]) } }
+extension FilePath.CopyOptions {
+    fileprivate static let sizeKeys: Set<URLResourceKey> = [.fileSizeKey, .isDirectoryKey, .isSymbolicLinkKey]
+
+    fileprivate var followsLinks: Bool { isDisjoint(with: [.noFollowSource, .clone, .cloneForce]) }
+
+    private var copiesData: Bool { isDisjoint(with: [.pack, .unpack]) && !isDisjoint(with: [.data, .dataSparse, .clone, .cloneForce]) }
+
+    fileprivate func copiedSize(of entry: URL) throws(any Error) -> UInt64? {
+        let values = try entry.resourceValues(forKeys: Self.sizeKeys)
+        let linked = try values.isSymbolicLink == true && followsLinks ? entry.status() : nil
+        return switch (values.isDirectory, copiesData, values.isSymbolicLink) {
+        case (true?, _, _): nil
+        case (_, false, _): 0
+        case (_, true, true?): linked?.type == .regular ? UInt64(clamping: linked?.size ?? 0) : 0
+        case (_, true, _): UInt64(clamping: values.fileSize ?? 0)
+        }
+    }
+}

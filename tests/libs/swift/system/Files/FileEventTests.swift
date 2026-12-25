@@ -11,23 +11,16 @@ import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct FileEventTests {
-    @Test func parsesExtendedEventBatchesAndSkipsEntriesWithoutAPath() {
-        let entries: [[String: Any]] = [
+    @Test func readsAnEventOfEachPathAndNoneWithoutOne() {
+        let fields: [NSDictionary?] = [
             [kFSEventStreamEventExtendedDataPathKey: "/tmp/alpha.log", kFSEventStreamEventExtendedFileIDKey: UInt64(42), kFSEventStreamEventExtendedDocIDKey: 7],
-            [kFSEventStreamEventExtendedFileIDKey: UInt64(99)], [kFSEventStreamEventExtendedDataPathKey: "/tmp/rescan"]
+            [kFSEventStreamEventExtendedFileIDKey: UInt64(99)], [kFSEventStreamEventExtendedDataPathKey: "/tmp/folder"], nil
         ]
-        let flags: [FSEventStreamEventFlags] = [
-            FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified), FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated), FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)
-        ]
-        let ids: [FSEventStreamEventId] = [101, 102, 103]
-        let parsed = FileEvent.parseBatch(entries: entries, flags: flags, ids: ids).compactMap { $0.resolved() }
+        let events = zip(fields, [FileEvent.Flags.itemModified, .itemCreated, .mustScanSubDirs, .itemRemoved]).map { fields, flags in FileEvent(FileEvent.Fields(fields), flags: flags, id: 101) }
         expectNoDifference(
-            parsed,
-            [
-                FileEvent(url: URL(filePath: "/tmp/alpha.log"), flags: .itemModified, id: 101, inode: Inode(42), documentIdentifier: 7),
-                FileEvent(url: URL(filePath: "/tmp/rescan"), flags: .mustScanSubDirs, id: 103, inode: nil, documentIdentifier: nil)
-            ])
-        expectNoDifference(parsed.map(\.mustScanSubDirs), [false, true])
+            events,
+            [FileEvent(path: "/tmp/alpha.log", flags: .itemModified, id: 101, inode: Inode(42), documentIdentifier: 7), nil, FileEvent(path: "/tmp/folder", flags: .mustScanSubDirs, id: 101), nil])
+        expectNoDifference(events.map { event in event?.mustScanSubDirs }, [false, nil, true, nil])
     }
 
     @Test func diffsModificationSnapshotsByChangedEntryAlone() {
@@ -40,28 +33,28 @@ import Testing
         expectNoDifference(changed, [second, third])
     }
 
-    @Test(.temporaryFolder) func writesOnAHeldDescriptorArriveBeforeItCloses() async throws {
-        let folder = try TemporaryFolder.current.url
-        let file = folder.appending(component: "server.log")
-        try Data().write(to: file)
-        let writer = OwnedFileDescriptor(try FileDescriptor.open(file.filePath, .writeOnly, options: [.append, .closeOnExec]))
-        let watched = { (mask: DispatchSource.FileSystemEvent) in
-            let reader = OwnedFileDescriptor(try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec))
-            return try FileEvent.events(of: reader.descriptor, eventMask: mask)
-        }
-        var events = try watched([.write, .extend, .delete, .rename]).makeAsyncIterator()
-        #expect(await events.next(isolation: #isolation) == 0)
+    @Test(.temporaryFolder) func aDescriptorStatesItsWatchThenEveryChangeOfABusyReader() async throws {
+        let file = try TemporaryFolder.current.path.appending("server.log")
+        let writer = OwnedFileDescriptor(try FileDescriptor.open(file, .writeOnly, options: [.append, .create, .closeOnExec], permissions: .ownerReadWrite))
+        var changes = try writer.descriptor.changes([.written, .extended, .deleted, .renamed]).makeAsyncIterator()
+        #expect(await changes.next(isolation: #isolation) == [])
         try writer.descriptor.writeAll(Data("written while held\n".utf8))
-        let written = try #require(await events.next(isolation: #isolation))
-        #expect(DispatchSource.FileSystemEvent(rawValue: written).intersection([.write, .extend]) != [])
+        try file.rename(to: file.removingLastComponent().appending("moved.log"))
+        try file.removingLastComponent().appending("moved.log").unlink()
+        var seen: FileDescriptor.Changes = []
+        while !seen.isSuperset(of: [.written, .renamed, .deleted]), let next = await changes.next(isolation: #isolation) { seen.formUnion(next) }
+        #expect(seen.isSuperset(of: [.written, .renamed, .deleted]))
     }
 
-    @Test(.temporaryFolder) func aDanglingSymlinkIsPresent() async throws {
-        let folder = try TemporaryFolder.current.url
-        let lock = folder.appending(component: "file.lock")
-        try FileManager.default.createSymbolicLink(at: lock, withDestinationURL: folder.appending(component: "holder"))
-        var presence = FileEvent.presence(of: lock).makeAsyncIterator()
-        #expect(try #require(try await presence.next(isolation: #isolation)).get())
+    @Test(.temporaryFolder) func valuesOfAFileComeAtOnceAndAfterEachChangeOfWhatItHolds() async throws {
+        let file = try TemporaryFolder.current.url.appending(component: "settings")
+        var values = FileEvent.values(of: [file]) { () throws(FileError) in try file.contents() }.makeAsyncIterator()
+        #expect(try await values.next(isolation: #isolation)?.get() == .some(nil))
+        try Data("first".utf8).write(to: file)
+        #expect(try await values.next(isolation: #isolation)?.get() == Data("first".utf8))
+        try Data("first".utf8).write(to: file)
+        try Data("second".utf8).write(to: file)
+        #expect(try await values.next(isolation: #isolation)?.get() == Data("second".utf8))
     }
 
     @Test(.temporaryFolder) func aPackageHoldingADanglingSymlinkReportsItsWrite() async throws {

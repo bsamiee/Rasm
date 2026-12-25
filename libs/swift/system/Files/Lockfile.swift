@@ -2,18 +2,19 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Darwin
-internal import Encoding
+public import Encoding
 public import Foundation
+internal import MemberwiseInit
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Lockfile: Sendable {
-    public struct Policy: Equatable, Sendable {
-        public let stale: Duration
-        public let update: Duration
+    @MemberwiseInit(.public) public struct Policy: Equatable, Sendable {
+        public var stale: Duration = .seconds(10)
+        public var update: Duration? = nil
 
-        public init(stale: Duration = .seconds(10), update: Duration? = nil) { (self.stale, self.update) = (stale, max(.milliseconds(1), min(update ?? stale / 2, stale / 2))) }
+        fileprivate var renewal: Duration { max(.milliseconds(1), min(update ?? stale / 2, stale / 2)) }
     }
 
     private struct Refusal: Error {
@@ -27,15 +28,34 @@ public struct Lockfile: Sendable {
 
     public init(_ path: FilePath, policy: Policy = Policy()) { (self.path, self.policy) = (path, policy) }
 
-    public static func withLocks<Value: Sendable, Failure: Error>(
+    public static func withLocks<Value: Sendable, Failure: AggregateError & ClassifyingError>(
         _ lockfiles: [Self], within limit: Duration = .zero, clock: some Clock<Duration> = ContinuousClock(), wallClock: @escaping @Sendable () -> Date = { .now },
         _ body: @escaping @Sendable () async throws(Failure) -> Value
+    ) async throws(Failure) -> Value {
+        let (outcome, released) = try await Failure.catching { try await holding(lockfiles, within: limit, clock: clock, wallClock: wallClock, body) }
+        return try outcome.joined(with: released)
+    }
+
+    @_disfavoredOverload public static func withLocks<Value: Sendable, Failure: Error>(
+        _ lockfiles: [Self], within limit: Duration = .zero, clock: some Clock<Duration> = ContinuousClock(), wallClock: @escaping @Sendable () -> Date = { .now },
+        _ body: @escaping @Sendable () async throws(Failure) -> Value
+    ) async throws(any Error) -> Value {
+        let (outcome, released) = try await holding(lockfiles, within: limit, clock: clock, wallClock: wallClock, body)
+        return try outcome.joined(with: released)
+    }
+
+    private static func holding<Value: Sendable, Failure: Error>(
+        _ lockfiles: [Self], within limit: Duration, clock: some Clock<Duration>, wallClock: @escaping @Sendable () -> Date, _ body: @escaping @Sendable () async throws(Failure) -> Value
     ) async throws(FileError) -> (outcome: Result<Value, Failure>, released: FileError?) {
         let ordered = Dictionary(lockfiles.map { lockfile in (lockfile.path.string, lockfile) }) { first, _ in first }.sorted { first, second in first.key < second.key }.map(\.value)
         let holder = try await acquire(ordered, until: clock.now.advanced(by: limit), clock: clock, wallClock: wallClock)
+        let renewals = Task { await holder.heartbeat(every: ordered.map(\.policy.renewal).min(), clock: clock) }
         let outcome = await Result { () async throws(FileError) in
             try await Task.race(
-                { () async throws(FileError) in await Result(catching: body) }, against: { await holder.heartbeat(every: ordered.map(\.policy.update).min(), clock: clock).map(Result.failure) })
+                { () async throws(FileError) in
+                    defer { renewals.cancel() }
+                    return await Result(catching: body)
+                }, against: { await renewals.value.map(Result.failure) })
         }
         let released = release(await holder.takeLocks())
         return switch outcome {
@@ -66,14 +86,15 @@ public struct Lockfile: Sendable {
     private func waitForRelease<C: Clock<Duration>>(until ends: C.Instant, clock: C, at now: Date) async throws(FileError) {
         let watch = try FileError.ifPresent(path.url) {
             let owner = OwnedFileDescriptor(try Lock.open(path))
-            return (held: try owner.descriptor.stat(), events: try FileEvent.events(of: owner.descriptor, eventMask: [.delete, .rename, .attrib]))
+            return (held: try owner.descriptor.stat(), changes: try owner.descriptor.changes([.deleted, .renamed, .attributes]))
         }
         switch watch {
         case nil: ()
-        case (let held, let events)?:
+        case (let held, let changes)?:
             let remaining = Duration(held.st_mtim) + policy.stale - .seconds(now.timeIntervalSince1970)
-            _ = await Task.withDeadline(in: min(remaining, clock.now.duration(to: ends)), clock: clock) { [path] in
-                await events.first { event in event != 0 || Result { () throws(Errno) in try path.stat(followTargetSymlink: false).identity } != .success(held.identity) }
+            let rest = remaining > .zero ? min(remaining, policy.renewal) : policy.renewal
+            _ = await Task.withDeadline(in: min(rest, clock.now.duration(to: ends)), clock: clock) { [path] in
+                await changes.first { change in !change.isEmpty || Result { () throws(Errno) in try path.stat(followTargetSymlink: false).identity } != .success(held.identity) }
             }
         }
     }
@@ -92,7 +113,7 @@ public struct Lockfile: Sendable {
 private struct Lock: Sendable {
     let path: FilePath
     let descriptor: FileDescriptor
-    let identity: FileIdentity
+    let identity: Stat.Identity
     let modified: Duration
 
     static func acquire(_ lockfile: Lockfile, at now: Date) throws(FileError) -> Self {

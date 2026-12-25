@@ -102,7 +102,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
     }
 
     private let client: HotKeyClient
-    private let journal: AtomicJournal<SystemOverrides>?
+    private let journal: JSONFile<SystemOverrides>?
     private let broadcast: Broadcast<InputEvent>
     private let logger = Logger()
     private nonisolated let suspended = Mutex(false)
@@ -115,7 +115,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
 
     init(broadcast: Broadcast<InputEvent>, client: HotKeyClient = .carbon, journal: FilePath? = nil) {
         self.client = client
-        self.journal = journal.map { path in AtomicJournal(path: path) }
+        self.journal = journal.map { path in JSONFile(path.url) }
         self.broadcast = broadcast
     }
 
@@ -374,7 +374,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
 
     private func pending() throws(WindowControlError) -> SystemOverrides {
         switch journal {
-        case let journal?: try WindowControlError.catching { try journal.load().first ?? SystemOverrides() }
+        case let journal?: try WindowControlError.catching { try journal.read() ?? SystemOverrides() }
         case nil: overrides
         }
     }
@@ -384,7 +384,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         var next = prior
         next[keyPath: field] = entries
         switch next == prior ? nil : journal {
-        case let journal?: try WindowControlError.catching { try journal.save([next]) }
+        case let journal?: try WindowControlError.catching { try journal.write(next) }
         case nil: ()
         }
         overrides = next

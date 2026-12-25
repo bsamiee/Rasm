@@ -1,4 +1,5 @@
 internal import Darwin
+public import Encoding
 internal import Synchronization
 public import System
 
@@ -54,12 +55,22 @@ public enum IOPolicy: Hashable, Sendable {
         }
     }
 
-    public func apply(scope: Scope? = nil) throws(Errno) {
-        let (type, inherent, value) = codes
-        try (scope ?? inherent).reserving { scope throws(Errno) in _ = try fileCall { setiopolicy_np(type, scope, value) } }
+    public func apply(to scope: Scope) throws(Errno) {
+        let (type, _, value) = codes
+        try scope.reserving { scope throws(Errno) in _ = try fileCall { setiopolicy_np(type, scope, value) } }
     }
 
-    public func withApplied<Value, Failure: Error>(scope: Scope? = nil, _ body: () throws(Failure) -> Value) throws(Errno) -> (value: Result<Value, Failure>, restored: Errno?) {
+    public func withApplied<Value, Failure: AggregateError & ClassifyingError>(to scope: Scope? = nil, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
+        let (outcome, restored) = try Failure.catching { try applied(to: scope, body) }
+        return try outcome.joined(with: restored)
+    }
+
+    @_disfavoredOverload public func withApplied<Value, Failure: Error>(to scope: Scope? = nil, _ body: () throws(Failure) -> Value) throws(any Error) -> Value {
+        let (outcome, restored) = try applied(to: scope, body)
+        return try outcome.joined(with: restored)
+    }
+
+    private func applied<Value, Failure: Error>(to scope: Scope?, _ body: () throws(Failure) -> Value) throws(Errno) -> (outcome: Result<Value, Failure>, restored: FileError?) {
         let (type, inherent, value) = codes
         return try (scope ?? inherent).reserving { scope throws(Errno) in
             let previous = try fileCall { getiopolicy_np(type, scope) }
@@ -68,7 +79,7 @@ public enum IOPolicy: Hashable, Sendable {
             do throws(Errno) {
                 _ = try fileCall { setiopolicy_np(type, scope, previous) }
                 return (outcome, nil)
-            } catch { return (outcome, error) }
+            } catch { return (outcome, .system(error, at: nil)) }
         }
     }
 }

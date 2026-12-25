@@ -1,5 +1,5 @@
 internal import Darwin
-internal import Encoding
+public import Encoding
 public import Foundation
 public import System
 
@@ -33,17 +33,30 @@ extension URL {
     }
 
     public func canonical() throws(FileError) -> URL {
-        switch FilePath(self) {
-        case nil: throw .invalidPath(self)
-        case let path?: return try FileError.catching(at: path) { try path.resolved() }.url(isDirectory: hasDirectoryPath)
+        let path = try localPath
+        return try FileError.catching(at: path) { try path.resolved() }.url(isDirectory: hasDirectoryPath)
+    }
+
+    public func status(followingLinks: Bool = true) throws(FileError) -> Stat? {
+        let path = try localPath
+        return try FileError.ifPresent(self) { try path.stat(followTargetSymlink: followingLinks) }
+    }
+
+    var localPath: FilePath {
+        get throws(FileError) {
+            switch FilePath(self) {
+            case let path?: path
+            case nil: throw .invalidPath(self)
+            }
         }
     }
 
-    public func status(followingLinks: Bool = true) throws(FileError) -> Stat? { try FileError.ifPresent(self) { try filePath.stat(followTargetSymlink: followingLinks) } }
-
     // --- [CONTENTS]
 
-    public func contents() throws(FileError) -> Data? { try FileError.ifPresent(self) { try Data(contentsOf: self) } }
+    public func contents() throws(FileError) -> Data? {
+        _ = try localPath
+        return try FileError.ifPresent(self) { try Data(contentsOf: self) }
+    }
 
     public func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite, durability: Durability = .ordered) throws(FileError) {
         let target =
@@ -92,17 +105,27 @@ extension URL {
         }
     }
 
-    public func withTemporaryDirectory<Value, Failure: Error>(
-        prefix: String? = nil, _ body: (URL) async throws(Failure) -> Value
+    public func withTemporaryDirectory<Value, Failure: AggregateError & ClassifyingError>(prefix: String? = nil, _ body: (URL) async throws(Failure) -> Value) async throws(Failure) -> Value {
+        let (outcome, removed) = try await Failure.catching { try await inTemporaryDirectory(prefix: prefix, body) }
+        return try outcome.joined(with: removed)
+    }
+
+    @_disfavoredOverload public func withTemporaryDirectory<Value, Failure: Error>(prefix: String? = nil, _ body: (URL) async throws(Failure) -> Value) async throws(any Error) -> Value {
+        let (outcome, removed) = try await inTemporaryDirectory(prefix: prefix, body)
+        return try outcome.joined(with: removed)
+    }
+
+    private func inTemporaryDirectory<Value, Failure: Error>(
+        prefix: String?, _ body: (URL) async throws(Failure) -> Value
     ) async throws(FileError) -> (outcome: Result<Value, Failure>, removed: FileError?) {
         let directory = appending(component: [prefix, UUID().uuidString].compactMap(\.self).joined(separator: "-"), directoryHint: .isDirectory)
+        try createDirectory()
         try FileError.catching(at: directory.filePath) {
-            try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue])
         }
         let outcome = await Result { () async throws(Failure) in try await body(directory) }
         do throws(FileError) {
-            _ = try FileError.ifPresent(directory) { try FileManager.default.removeItem(at: directory) }
+            try directory.remove()
             return (outcome, nil)
         } catch { return (outcome, error) }
     }
