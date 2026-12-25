@@ -6406,6 +6406,9 @@ importers:
       '@rasm/web-motion':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/web/motion
+      '@rasm/web-ui':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/web/ui
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)

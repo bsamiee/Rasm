@@ -259,7 +259,7 @@ class Shader extends Schema.Opaque<Shader>()(Schema.Struct(fields)) {
             presence: { follows: 'pointer-present', from: 0, to: 1 } as const,
             ...influence,
         };
-        const properties = Array.dedupe(['--shader-ramp', '--motion-ambient', ...(stirring === undefined ? [] : ['--presses']), ...followed([stirring, drawn.speed, layers.map(({ params, domain, toneMap, ramp, records }) => [params, domain, toneMap, ramp, records])])]);
+        const properties = Array.dedupe(['--shader-ramp', '--motion-ambient', ...(stirring === undefined ? [] : ['--presses']), ...followed([stirring, drawn.speed, layers.map(({ params, domain, toneMap, ramp, records }) => [params, domain, toneMap, ramp, records])])]).filter((property) => property !== '--phase' || drawn.phase === undefined);
         return Decoration.view(h, 'shader', drawn, {}, [
             h.canvas
                 .style({
