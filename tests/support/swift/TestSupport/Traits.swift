@@ -12,13 +12,16 @@ package struct TemporaryDirectory: TestTrait, SuiteTrait, TestScoping {
 
     package var isRecursive: Bool { true }
 
-    package func provideScope(for _: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
+    package func provideScope(for test: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
         try Task.checkCancellation()
         let (outcome, removed) = try await root.withTemporaryDirectory { folder in
             try Task.checkCancellation()
             try await Self.$current.withValue(folder) { try await body() }
         }
-        _ = removed.map { failure in Issue.record(failure, "Could not remove the test directory", sourceLocation: test.sourceLocation) }
+        switch removed {
+        case let failure?: Issue.record(failure, "Could not remove the test directory", sourceLocation: test.sourceLocation)
+        case nil: ()
+        }
         try outcome.get()
     }
 }
