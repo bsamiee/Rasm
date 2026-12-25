@@ -1,7 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFile, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
+import { text } from 'node:stream/consumers';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { singleExecutable } from '@rasm/vite/single-executable';
 import { Effect, Glob, Stream } from 'effect';
@@ -47,7 +49,7 @@ test('refuses hidden source maps', async ({ project: { bundle } }) => {
     await expect(bundle(FILES, { plugins: [singleExecutable(PROGRAM)], build: { sourcemap: 'hidden' } })).rejects.toThrow('sourcemap hidden');
 });
 
-test('builds an executable from the Node named, finished by the given commands, that runs current syntax as written, reads its packaged files far from the project and keeps its compiled code for the next start', { timeout: 90_000 }, async ({ project: { top, root, add, bundle } }) => {
+test('builds an executable from the Node named, finished by the given commands, that runs current syntax as written, reads its packaged files far from the project and keeps its compiled code for the next start', { timeout: 90_000 }, async ({ project: { top, root, add, bundle }, signal }) => {
     await add(FILES);
     await writeFile(join(root, 'node.exe'), `#!/bin/sh\necho started > "$0.log"\nexec "${execPath}" "$@"\n`, { mode: 0o755 });
     await bundle({}, { plugins: [singleExecutable({ ...PROGRAM, node: join(root, 'node.exe'), finish: [['chmod', '700']] }), ASSETS], build: { write: true, rolldownOptions: { output: { codeSplitting: true } } } });
@@ -58,7 +60,8 @@ test('builds an executable from the Node named, finished by the given commands, 
     const log = await readFile(join(root, 'node.exe.log'), 'utf-8');
     await copyFile(executable, elsewhere);
     await rm(root, { recursive: true });
-    const printed = execFileSync(elsewhere, { cwd: top, env: { TMPDIR: top }, encoding: 'utf-8', timeout: 15_000 });
+    const started = spawn(elsewhere, { cwd: top, env: { TMPDIR: top }, signal, stdio: ['ignore', 'pipe', 'inherit'] });
+    const [printed] = await Promise.all([text(started.stdout), once(started, 'close')]);
     const compiled = await readdir(join(top, 'node-compile-cache'), { recursive: true, withFileTypes: true });
 
     expect(log).toBe('started\n');
