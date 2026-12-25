@@ -7,7 +7,7 @@ internal import Testing
 
 private struct Timing: Codable, Equatable {
     @Seconds var interval = Duration.milliseconds(33)
-    @Seconds var limit: Duration?
+    @Seconds var limit: Duration? = nil
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

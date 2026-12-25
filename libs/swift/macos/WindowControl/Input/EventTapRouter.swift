@@ -32,7 +32,7 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
     public var triggerButton: MouseButton? = .center
     @Seconds public var doubleTapInterval = Duration.milliseconds(250)
     @Seconds public var triggerDelay: Duration = .zero
-    @Seconds public var triggerKeyTimeout: Duration?
+    @Seconds public var triggerKeyTimeout: Duration? = nil
     public var bypassTriggerKey = true
     public var dragThreshold = Double(DragMonitorPolicy.default.dragThreshold)
     public var interceptKeyChordsWhileTriggered = true

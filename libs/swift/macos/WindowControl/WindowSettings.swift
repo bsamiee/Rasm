@@ -57,7 +57,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
 
     public struct Socket: Codable, Equatable, Sendable {
         public var enabled = true
-        @Seconds public var requestTimeout: Duration?
+        @Seconds public var requestTimeout: Duration? = nil
         public var server = JSONRPC::Server.Configuration()
 
         public init() {}
@@ -116,10 +116,15 @@ public enum WindowMotion: Codable, Equatable, Sendable {
     }
 
     public struct Timing: Codable, Equatable, Sendable {
-        @Seconds public var duration: Duration
-        @Seconds public var interval: Duration
+        @Seconds public var duration = Duration.milliseconds(180)
+        @Seconds public var interval = Duration.milliseconds(16)
 
-        public init(duration: Duration = .milliseconds(180), interval: Duration = .milliseconds(16)) { (self.duration, self.interval) = (duration, interval) }
+        public init() {}
+
+        public init(duration: Duration, interval: Duration = Self().interval) {
+            self.duration = duration
+            self.interval = interval
+        }
     }
 
     case instant
