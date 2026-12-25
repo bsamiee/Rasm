@@ -11,7 +11,7 @@ import { Array, Effect, Option, Record, Result, Schema, String, Struct, Undefine
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-manifests}'], copies: ['.dotnet/metadata/workloads/*/*/InstallState/default.json'] } as const;
-const MACHINE_ENVIRONMENT: ReadonlySet<string> = new Set(['DOTNET_HOST_PATH', 'DOTNET_ROOT', 'ROSLYN_CACHE_PATH']);
+const MACHINE_ENVIRONMENT: ReadonlySet<string> = new Set(['DOTNET_HOST_PATH', 'DOTNET_ROOT']);
 const TEST_ENVIRONMENT = ['FONTCONFIG_FILE', 'TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
 const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Seed', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
 
@@ -40,12 +40,6 @@ const plugin = Plugin({
         const evaluation = yield* MSBuild.evaluate(context, missed);
         const { stamp } = evaluation;
         const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
-        const compilerCache = (yield* MsbuildAnalyzer.compilerCache).pipe(
-            Option.map((at) => NxWorkspace.relativize(workspaceRoot, at)),
-            Option.filter(NxWorkspace.isContained),
-            Option.map(escapeGlob),
-            Option.toArray,
-        );
         const nodes = evaluation.nodes.map((node) => {
             const placed = node.benchmarks.map((benchmark) => {
                 const stated = benchmark.platform === '' ? node.platforms : Option.toArray(NxWorkspace.platform(benchmark.platform));
@@ -101,7 +95,6 @@ const plugin = Plugin({
                     projects: {
                         [root]: {
                             name: context.readProjectName(root, posix.parse(file).name),
-                            ...(compilerCache.length > 0 && { clean: { cachePatterns: compilerCache } }),
                             targets: [
                                 restore(file, configurations, [...inputs, ...members]),
                                 context.upgrade({

@@ -249,7 +249,7 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [24]   | `Microsoft.Testing.Platform` runner                           | `global.json`     | `dotnet test` in MTP mode                    |
 |  [25]   | `DeterministicSourcePaths`                                    | Root props        | `/_/` source paths on every machine          |
 |  [26]   | `ProjectReference` `Private` `false` in libraries             | Root targets      | Compile-only references, no copied assembly  |
-|  [27]   | `UseRoslynCompilerCache`                                      | Root props        | Compiler outputs reused within each checkout |
+|  [27]   | `UseRoslynCompilerCache`                                      | Root props        | Compiler outputs reused by each user's builds |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
@@ -314,7 +314,7 @@ Inference rules:
 - Pack reuses the build with `NoBuild=true`, and format passes `--no-restore`
 - Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
 - Suites and benchmarks on macOS output their app bundle alone, with its signing stamps, as a build signs no file whose stamp stands
-- Other intermediates, compiler caches and NuGet's assets file stay in the checkout that wrote them
+- Other intermediates and NuGet's assets file stay in the checkout that wrote them
 - `build` runs one project directly, and the projects of one command as one generated solution in one MSBuild run, each after its dependencies
 - That solution states the configuration and platform of each project a run reaches, with `Build` off for projects outside it
 - Lone projects reaching another configuration build through such a solution too
@@ -335,8 +335,9 @@ Inference rules:
 - Projects stating `TestHost` or `BenchHost` keep that row where their SDK cannot target the host's framework
 - `MacOSHost.props` builds such a project as a library off macOS, so its row there holds the SDK's own framework
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
-- `nx clean rasm -c cache` removes the compiler cache `ROSLYN_CACHE_PATH` names inside its checkout
-- `upgrade` removes that cache, as a moved compiler or analyzer changes every key, restores updated versions and rewrites their lock files
+- Compiler outputs sit in Roslyn's own folder of each user (`roslyn-cache`), keyed by content with no checkout path, so one checkout's compile serves the next
+- Projects a diagnostic suppressor applies to print its absolute paths, and Roslyn reuses such a result inside the checkout that stored it alone
+- `upgrade` restores updated versions and rewrites their lock files
 
 `upgrade` candidates per catalog row:
 - Prereleases count when published no earlier than the current pin, and labels holding a commit hash never count

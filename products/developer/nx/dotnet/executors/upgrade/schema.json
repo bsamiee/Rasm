@@ -10,5 +10,5 @@
     },
     "required": ["solution"],
     "additionalProperties": true,
-    "description": "Moves central package versions of a solution to the newest releases their ranges and consuming frameworks allow, and pinned workload manifests to the newest releases of their feature bands, then removes the compiler cache ROSLYN_CACHE_PATH names, whose every key a moved compiler or analyzer changes"
+    "description": "Moves central package versions of a solution to the newest releases their ranges and consuming frameworks allow, and pinned workload manifests to the newest releases of their feature bands"
 }
