@@ -394,7 +394,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 } trailing: {
                     accessory(item)
                 }.disabled(!isEnabledInHierarchy(item))
-            }.fittedScrollHeight(maxHeight: maxHeight ?? theme.panels.fallbackSize.height).onCommand(
+            }.fittedScrollHeight(maxHeight: maxHeight ?? theme.panels.fallbackSize.height).speaksMatches(matches?.count ?? 0, of: query.wrappedValue).onCommand(
                 #selector(NSResponder.selectAll(_:)),
                 perform: selection.allowsMultiple ? { _ = selection.applyBulkSelection(in: bulkOptionIDs(matching: matching(query.wrappedValue)), selectOnly: true) } : nil)
 

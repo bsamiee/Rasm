@@ -1,4 +1,6 @@
 internal import Accessibility
+internal import Clocks
+internal import Foundation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -102,3 +104,23 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
         }
     }
 }
+
+private struct MatchCount: ViewModifier {
+    let query: String
+    let count: Int
+
+    @Environment(\.continuousClock) private var clock
+
+    func body(content: Content) -> some View {
+        content.task(id: query) {
+            switch query.isEmpty {
+            case false where (try? await clock.sleep(for: .seconds(1))) != nil: AccessibilityNotification.Announcement(String(localized: "\(count) matches", bundle: .module)).post()
+            case _: ()
+            }
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View { func speaksMatches(_ count: Int, of query: String) -> some View { modifier(MatchCount(query: query, count: count)) } }

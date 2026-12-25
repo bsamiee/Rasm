@@ -248,8 +248,8 @@ private struct SettingsSidebar: View {
                     }
                 }
             }.listStyle(.sidebar).overlay { ids.isEmpty ? ContentUnavailableView.search(text: search.query) : nil }
-        }.onExitCommand(perform: search.query.isEmpty ? nil : { search.query = "" }).onChange(of: ids) { highlighted = highlightedID ?? fallback }.onChange(of: search.query) { highlighted = fallback }
-            .onChange(of: current, initial: true) { highlighted = isSearching ? highlightedID ?? fallback : fallback }
+        }.speaksMatches(results.count, of: search.query).onExitCommand(perform: search.query.isEmpty ? nil : { search.query = "" }).onChange(of: ids) { highlighted = highlightedID ?? fallback }
+            .onChange(of: search.query) { highlighted = fallback }.onChange(of: current, initial: true) { highlighted = isSearching ? highlightedID ?? fallback : fallback }
     }
 
     private func row(_ result: SettingsResult, highlighted: Bool) -> some View {

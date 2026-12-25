@@ -136,7 +136,9 @@ private struct CommandPaletteResults: View {
                     command, isHighlighted in commandRow(command, matcher: matcher, isSelected: activeID == command.id, isHighlighted: isHighlighted)
                 }.fittedScrollHeight(maxHeight: fittedHeight).surface(.panel, in: theme.surfaceShape(.panel))
             }
-        }.onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) { highlightedID = activeHighlight(in: order, eligible: eligible) }.padding(.top, theme.spacing.xxl)
+        }.speaksMatches(matches.count, of: query).onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) {
+            highlightedID = activeHighlight(in: order, eligible: eligible)
+        }.padding(.top, theme.spacing.xxl)
     }
 
     private func commandRow(_ command: Command, matcher: SearchMatcher, isSelected: Bool, isHighlighted: Bool) -> some View {
