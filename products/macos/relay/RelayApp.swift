@@ -62,7 +62,7 @@ internal import UserNotifications
         NSApplication.shared.unhideWithoutActivation()
         session.install()
         defer { session.tearDownSession() }
-        unsafe AppDependencyManager.shared.add { [store] in store }
+        unsafe AppDependencyManager.shared.add(dependency: self.store)
         switch notifications {
         case .some:
             let action = UNNotificationAction(identifier: "switch", title: "Switch to This Account")
