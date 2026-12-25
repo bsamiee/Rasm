@@ -102,6 +102,18 @@ struct TokensTests {
         #expect(colors[.controlBorder].meets(.ui, against: [ground]))
     }
 
+    @Test func aPaletteStatesTheColorItDrewInPlaceOfAnUnreadableOneAndNothingForTheRest() throws {
+        let pale = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.95, 0.95, 0.95))
+        var palette = Palette.default
+        palette.overrides = [.secondary: AdaptiveColor(uniform: pale), .primary: AdaptiveColor(uniform: .black)]
+        let resolved = palette.resolved(for: .light)
+        let adjustment = try #require(resolved.adjustments[.secondary])
+        expectNoDifference(adjustment.authored, pale)
+        expectNoDifference(adjustment.solution.color, resolved[.secondary])
+        #expect(!pale.meets(adjustment.requirement, against: [resolved[.canvas]]))
+        expectNoDifference(resolved.adjustments[.primary], nil)
+    }
+
     @Test(arguments: [ColorScheme.light, .dark]) func aSystemColorFollowsTheContrastChosenForAView(scheme: ColorScheme) {
         let color = AdaptiveColor(SwiftUI.Color(nsColor: .secondaryLabelColor))
         #expect(color.color(for: scheme) != color.color(for: scheme, contrast: .increased))

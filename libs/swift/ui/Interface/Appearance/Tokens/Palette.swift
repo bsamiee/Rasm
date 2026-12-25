@@ -139,11 +139,19 @@ public struct SolvedForeground: ShapeStyle, Hashable, Sendable {
 }
 
 public struct ResolvedPalette: Hashable, Sendable {
+    public struct Adjustment: Hashable, Sendable {
+        public let authored: PerceptualColor
+        public let solution: Contrast.Solution
+        public let requirement: Contrast
+
+        fileprivate var isVisible: Bool { !solution.isMet || solution.color.alpha != authored.alpha || solution.color.deltaE(to: authored) >= PerceptualColor.jnd }
+    }
+
     private static let nextRevision = Atomic<UInt64>(1)
 
     public let colors: [SolvedColorScheme.Role: PerceptualColor]
     public let chartSeries: [PerceptualColor]
-    fileprivate let unadjusted: [SolvedColorScheme.Role: PerceptualColor]
+    public let adjustments: [SolvedColorScheme.Role: Adjustment]
     let revision = Self.nextRevision.wrappingAdd(1, ordering: .relaxed).oldValue
 
     public subscript(role: SolvedColorScheme.Role) -> PerceptualColor { colors[role] ?? .clear }
@@ -151,12 +159,12 @@ public struct ResolvedPalette: Hashable, Sendable {
     fileprivate subscript(token: Palette.Token) -> PerceptualColor {
         switch token {
         case .role(let role): self[role]
-        case .unadjusted(let role): unadjusted[role] ?? .clear
+        case .unadjusted(let role): adjustments[role]?.authored ?? self[role]
         case .chart(let index): chartSeries.indices.contains(index) ? chartSeries[index] : .clear
         }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision == rhs.revision || (lhs.colors, lhs.chartSeries, lhs.unadjusted) == (rhs.colors, rhs.chartSeries, rhs.unadjusted) }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision == rhs.revision || (lhs.colors, lhs.chartSeries, lhs.adjustments) == (rhs.colors, rhs.chartSeries, rhs.adjustments) }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(colors)
@@ -383,17 +391,20 @@ public struct ResolvedPalette: Hashable, Sendable {
         let direction: Contrast.Direction = PerceptualColor.black.margin(.text, against: washed) > PerceptualColor.white.margin(.text, against: washed) ? .darker : .lighter
         let isSolved = authored.isEmpty && (contrast == .standard || highContrast != nil)
         func requirement(_ role: SolvedColorScheme.Role) -> Contrast? { standard.configuration.contrast(of: role)?.promoted(for: contrast) }
-        func adjusted(_ color: PerceptualColor, for role: SolvedColorScheme.Role, requirement: Contrast) -> PerceptualColor {
+        func adjusted(_ color: PerceptualColor, for role: SolvedColorScheme.Role, requirement: Contrast) -> Contrast.Solution {
             let yields = color.alpha < 1 && overrides[role] == nil && native[role] != nil && !color.meets(requirement, against: washed)
             let solution = (yields ? roles[role] : color).withContrast(requirement, against: washed, in: gamut, toward: direction)
-            return solution.isMet || solution.color.alpha == 1 ? solution.color : color.composited(over: canvas).withContrast(requirement, against: washed, in: gamut, toward: direction).color
+            return solution.isMet || solution.color.alpha == 1 ? solution : color.composited(over: canvas).withContrast(requirement, against: washed, in: gamut, toward: direction)
         }
         let labels = Set(Self.fills.map(\.label))
-        let inks = unadjusted.map { role, color in
-            let keepsColor = isSolved || labels.contains(role) || role == .accent && contrast == .standard
-            return (role, (keepsColor ? nil : requirement(role)).map { requirement in adjusted(color, for: role, requirement: requirement) } ?? color)
-        }
-        let colors = Dictionary(uniqueKeysWithValues: inks)
+        let adjustments = Dictionary(
+            uniqueKeysWithValues: unadjusted.compactMap { role, color -> (SolvedColorScheme.Role, ResolvedPalette.Adjustment)? in
+                let keepsColor = isSolved || labels.contains(role) || role == .accent && contrast == .standard
+                return (keepsColor ? nil : requirement(role)).map { requirement in
+                    (role, ResolvedPalette.Adjustment(authored: color, solution: adjusted(color, for: role, requirement: requirement), requirement: requirement))
+                }
+            })
+        let colors = unadjusted.merging(adjustments.mapValues(\.solution.color)) { _, solved in solved }
         let farthest = backdrops.max { lhs, rhs in roles.viewing.distance(from: canvas, to: lhs) < roles.viewing.distance(from: canvas, to: rhs) } ?? canvas
         let borders = standard.configuration.policy.borderStrength.compactMap { role, strength in
             authorsGround && authored[role] == nil ? (role, farthest.mixed(with: colors[.controlBorder] ?? foreground, ratio: strength).gamutMapped(to: gamut)) : nil
@@ -423,7 +434,7 @@ public struct ResolvedPalette: Hashable, Sendable {
         let chart = zip(standard.light.chart.keys, roles.chart.values.cycled()).map { index, repeated in roles.chart[index] ?? repeated }
         return ResolvedPalette(
             colors: colors.merging(borders + fills) { _, solved in solved }, chartSeries: configuration.chartOverride?.map { color in color.color(in: environment) } ?? chart,
-            unadjusted: unadjusted.merging(borders + fills) { _, solved in solved })
+            adjustments: adjustments.filter { _, adjustment in adjustment.isVisible })
     }
 
     public func foreground(_ preferred: AdaptiveColor, on background: AdaptiveColor, requirement: Contrast = .text) -> SolvedForeground {

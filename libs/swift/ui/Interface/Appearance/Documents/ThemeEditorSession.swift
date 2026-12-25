@@ -23,6 +23,7 @@ public import SwiftUI
     public private(set) var draft: ThemeDocument
 
     private(set) var parentThemes: [ThemeDocument] = []
+    private(set) var parent: ThemeDocument.Resolved?
     private let store: ThemeStore
     private var source: Source
     private var saving: ThemeDocument?
@@ -92,10 +93,10 @@ public import SwiftUI
                 switch (Task.isCancelled, document == draft, update) {
                 case (false, _, .failure(let error)): observationFailure = error
                 case (false, true, .success(let catalog)):
-                    let (resolution, parents) = await Self.resolve(document, in: catalog)
+                    let (resolution, followed, parents) = await Self.resolve(document, in: catalog)
                     switch document {
                     case draft where !Task.isCancelled:
-                        parentThemes = parents
+                        (parent, parentThemes) = (followed, parents)
                         validation = resolution
                         observationFailure = nil
                     default: break
@@ -106,7 +107,9 @@ public import SwiftUI
         }
     }
 
-    @concurrent private static func resolve(_ document: ThemeDocument, in catalog: ThemeStore.Catalog) async -> (Result<ThemeDocument.Resolved, InterfaceError>, [ThemeDocument]) {
+    @concurrent private static func resolve(
+        _ document: ThemeDocument, in catalog: ThemeStore.Catalog
+    ) async -> (Result<ThemeDocument.Resolved, InterfaceError>, ThemeDocument.Resolved?, [ThemeDocument]) {
         let themes = catalog.themes
         let children = Dictionary(grouping: themes.keys) { id in catalog.entries[id]?.document.parent }
         let excluded = Set(
@@ -117,7 +120,8 @@ public import SwiftUI
         let parents = themes.values.lazy.map(\.document).filter { !excluded.contains($0.id) }
         let order = [KeyPathComparator(\ThemeDocument.name, comparator: .localizedStandard), KeyPathComparator(\.id.uuidString)]
         let savedResolution = catalog.entries[document.id]?.document == document ? catalog.resolutions[document.id] : nil
-        return (savedResolution ?? Result { () throws(InterfaceError) in try document.resolve { id in catalog.entries[id]?.document } }, parents.sorted(using: order))
+        let resolution = savedResolution ?? Result { () throws(InterfaceError) in try document.resolve { id in catalog.entries[id]?.document } }
+        return (resolution, document.parent.flatMap { id in catalog.resolutions[id]?[case: \.success] }, parents.sorted(using: order))
     }
 }
 
