@@ -1,4 +1,6 @@
 public import AppKit
+internal import Concurrency
+internal import Dispatch
 internal import Encoding
 public import UniformTypeIdentifiers
 internal import WindowServer
@@ -56,13 +58,11 @@ public struct Pasteboard: Encodable, Sendable {
 }
 
 extension Pasteboard {
-    public static let defaultReadAttempts = 3
-
-    public init(reading: Bool, from name: NSPasteboard.Name = .general, maxAttempts: Int = defaultReadAttempts) async throws(AutomationError) {
-        self = try await Self.read(name, reading: reading, attempts: max(1, maxAttempts))
+    public init(reading: Bool, from name: NSPasteboard.Name = .general, within limit: Duration = .seconds(10), maxAttempts: Int = 3) async throws(AutomationError) {
+        self = try await Self.read(name, reading: reading, within: limit, attempts: max(1, maxAttempts))
     }
 
-    private static func read(_ name: NSPasteboard.Name, reading: Bool, attempts: Int) async throws(AutomationError) -> Self {
+    private static func read(_ name: NSPasteboard.Name, reading: Bool, within limit: Duration, attempts: Int) async throws(AutomationError) -> Self {
         let board = NSPasteboard(name: name)
         let (changeCount, accessBehavior, types) = (board.changeCount, board.accessBehavior, board.types ?? [])
         let content: Content? =
@@ -70,7 +70,7 @@ extension Pasteboard {
             case (_?, _): .concealed
             case (nil, nil): nil
             case (nil, .ask), (nil, .alwaysDeny): .withheld
-            case (nil, .default), (nil, .alwaysAllow): board.string(forType: .string).map(Content.text(value:))
+            case (nil, .default), (nil, .alwaysAllow): await text(of: name, within: limit)
             @unknown default: .withheld
             }
         let detected: Result<(Set<__NSPasteboardDetectionPattern>, UTType?), AutomationError> =
@@ -89,8 +89,17 @@ extension Pasteboard {
         case (changeCount, accessBehavior, _):
             let (patterns, contentType) = try detected.get()
             return Self(name: name, changeCount: changeCount, types: types, accessBehavior: accessBehavior, detectedPatterns: patterns, contentType: contentType, content: content)
-        case (_, _, 2...): return try await read(name, reading: reading, attempts: attempts - 1)
+        case (_, _, 2...): return try await read(name, reading: reading, within: limit, attempts: attempts - 1)
         case (let current, _, _): throw .readBack(.number(Double(current)))
+        }
+    }
+
+    private static func text(of name: NSPasteboard.Name, within limit: Duration) async -> Content? {
+        let read = Deferred<String?, Never>()
+        DispatchQueue.global(qos: .userInitiated).async { read.resolve(NSPasteboard(name: name).string(forType: .string)) }
+        return switch await Task.withDeadline(in: limit, { await read.outcome() }) {
+        case .success(let text)??: text.map(Content.text(value:))
+        case .some(nil), nil: .withheld
         }
     }
 
