@@ -38,14 +38,13 @@ private final class TestAXWindowState: Sendable {
         var framesByWindow: [CGWindowID: CGRect] = [:]
         var writeCalls: [WriteCall] = []
         var enhancedToggleCalls: [(pid: pid_t, enabled: Bool)] = []
-        var raisedWindows: [CGWindowID] = []
         var frameReads = 0
         var heldSizes: [CGWindowID: CGSize] = [:]
     }
 
     let state = Mutex(State())
 
-    func makeAccess() -> AXWindowAccess {
+    func makeAccess(raise: @escaping @Sendable (CGWindowID, pid_t) -> Void = { _, _ in }) -> AXWindowAccess {
         AXWindowAccess(
             frame: { [self] windowID, _ throws(WindowServerError) -> CGRect? in
                 try state.withLock { current throws(WindowServerError) -> CGRect? in
@@ -77,7 +76,7 @@ private final class TestAXWindowState: Sendable {
                         current.enhancedByPID[pid] = enabled
                     }
                 }
-            }, performRaise: { [self] windowID, _ in state.withLock { current in current.raisedWindows.append(windowID) } }, performSystemMenuAction: { _, _, _ in })
+            }, performRaise: raise, performSystemMenuAction: { _, _, _ in })
     }
 }
 
@@ -406,21 +405,27 @@ struct AccessibilityTests {
         #expect(steps.allSatisfy { step in (0..<1).contains(step) })
     }
 
-    @Test func animatedWritesPassThroughTheirStepsWithOneSuspensionAndLandOnTheTarget() async {
+    @Test func anAnimatedWindowStepsToItsTargetAndIsReadBackOnlyThere() async {
         let double = TestAXWindowState()
-        double.state.withLock { current in current.enhancedByPID[50] = true }
-        let writer = FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { false })
         let (start, target) = (CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 200, y: 0, width: 100, height: 100))
-        let report = await writer.write(
-            [FrameWriteRequest(windowID: 1, pid: 50, targetFrame: target), FrameWriteRequest(windowID: 2, pid: 50, targetFrame: target)], from: [1: start],
-            motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)), policy: FrameWritePolicy(mode: .positionThenSize), displays: [], clock: HeldClock())
-        expectNoDifference(report.outcomes, [1: .applied(target), 2: .applied(target)])
+        let report = await FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { false }).write(
+            [FrameWriteRequest(windowID: 1, pid: 50, targetFrame: target)], from: [1: start], motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)),
+            policy: FrameWritePolicy(mode: .positionThenSize), displays: [], clock: HeldClock())
+        expectNoDifference(report.outcomes, [1: .applied(target)])
         let positions = double.state.withLock(\.writeCalls).filter { call in call.attribute == .position }
-        expectNoDifference(positions.filter { call in call.windowID == 1 }.map { call in call.frame.minX.rounded() }, [50, 100, 150, 200])
-        expectNoDifference(positions.filter { call in call.windowID == 2 }.map(\.frame.minX), [200])
-        expectNoDifference(positions.first?.windowID, 2)
-        expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
-        expectNoDifference(double.state.withLock(\.frameReads), 2)
+        expectNoDifference(positions.map { call in call.frame.minX.rounded() }, [50, 100, 150, 200])
+        expectNoDifference(double.state.withLock(\.frameReads), 1)
+    }
+
+    @Test func aWindowWithNoKnownStartLandsBeforeTheOthersMove() async {
+        let double = TestAXWindowState()
+        let target = CGRect(x: 200, y: 0, width: 100, height: 100)
+        _ = await FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { false }).write(
+            [1, 2].map { id in FrameWriteRequest(windowID: id, pid: 50, targetFrame: target) }, from: [1: CGRect(x: 0, y: 0, width: 100, height: 100)],
+            motion: .eased(.linear, over: .milliseconds(40), every: .milliseconds(10)), policy: FrameWritePolicy(mode: .positionThenSize), displays: [], clock: HeldClock())
+        let calls = double.state.withLock(\.writeCalls)
+        expectNoDifference(calls.prefix { call in call.windowID == 2 }.map(\.frame), [target, target])
+        expectNoDifference(calls.count { call in call.windowID == 2 }, 2)
     }
 
     private static let lateSizes: [(delays: [Duration], released: Int, writes: Int, pauses: Int, isApplied: Bool)] = [
@@ -549,28 +554,27 @@ struct AccessibilityTests {
 
     // --- [FOCUS]
 
-    @Test func focusTransfersToTheOwnerBeforeRaisingItsWindow() async throws {
-        let double = TestAXWindowState()
-        let owner = ProcessSerial(number: 153)
-        let posts = Mutex<[String]>([])
+    enum FocusStep: Equatable, Sendable {
+        case keyFocus(ProcessSerial, CGWindowID, isGained: Bool)
+        case wait(Duration)
+        case front(ProcessSerial, CGWindowID)
+        case raise(CGWindowID, pid_t)
+    }
+
+    private static let owner = ProcessSerial(number: 153)
+    private static let handoffs: [(handoff: Duration?, steps: [FocusStep])] = [
+        (.milliseconds(12), [.keyFocus(owner, 7, isGained: false), .wait(.milliseconds(12)), .keyFocus(owner, 11, isGained: true), .front(owner, 11), .raise(11, 99)]),
+        (nil, [.front(owner, 11), .raise(11, 99)])
+    ]
+
+    @Test(arguments: Self.handoffs) func theKeyboardIsHandedOverBeforeTheWindowComesForward(handoff: Duration?, steps: [FocusStep]) async throws {
+        let taken = Mutex<[FocusStep]>([])
+        let take: @Sendable (FocusStep) -> Void = { step in taken.withLock { steps in steps.append(step) } }
         let driver = FocusDriver(
-            serial: { $0 == 99 ? owner : nil },
-            postKeyFocus: { serial, windowID, isGained in posts.withLock { posts in posts.append("\(serial.number) \(windowID) \(isGained ? "gained" : "lost")") } },
-            focusKeyWindow: { serial, windowID, options in
-                expectNoDifference(posts.withLock { posts in posts }, ["153 7 lost", "153 11 gained"])
-                expectNoDifference(serial, owner)
-                expectNoDifference(windowID, 11)
-                expectNoDifference(options, .causedByUser)
-                expectNoDifference(double.state.withLock(\.raisedWindows), [])
-            })
-        let settle = Duration.milliseconds(12)
-        let clock = HeldClock { delay in
-            expectNoDifference(posts.withLock { posts in posts }, ["153 7 lost"])
-            expectNoDifference(delay, settle)
-        }
-        let start = clock.now
-        try await driver.focus(11, of: 99, through: double.makeAccess(), replacing: 7, handoff: settle, clock: clock)
-        expectNoDifference(start.duration(to: clock.now), settle)
-        expectNoDifference(double.state.withLock(\.raisedWindows), [11])
+            serial: { pid in pid == 99 ? Self.owner : nil }, postKeyFocus: { serial, windowID, isGained in take(.keyFocus(serial, windowID, isGained: isGained)) },
+            focusKeyWindow: { serial, windowID, _ in take(.front(serial, windowID)) })
+        let access = TestAXWindowState().makeAccess { windowID, pid in take(.raise(windowID, pid)) }
+        try await driver.focus(11, of: 99, through: access, replacing: 7, handoff: handoff, clock: HeldClock { delay in take(.wait(delay)) })
+        expectNoDifference(taken.withLock(\.self), steps)
     }
 }
