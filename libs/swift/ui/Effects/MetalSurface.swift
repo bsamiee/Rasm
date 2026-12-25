@@ -103,9 +103,9 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
     private var host: MetalSurfaceHost<State>
 
     public init(
-        _ content: MetalSurfaceContent<State>, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), authoredColors: Set<Color> = [], pipelines: Set<EffectLibrary.Pipeline> = [],
+        _ content: MetalSurfaceContent<State>, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), colors: [Color] = [], pipelines: Set<EffectLibrary.Pipeline> = [],
         onPresentation: (@MainActor @Sendable (State?) -> Void)? = nil, onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)? = nil
-    ) { host = MetalSurfaceHost(content: content, configuration: configuration, authoredColors: authoredColors, pipelines: pipelines, onPresentation: onPresentation, statusHandler: onStatusChange) }
+    ) { host = MetalSurfaceHost(content: content, configuration: configuration, colors: colors, pipelines: pipelines, onPresentation: onPresentation, statusHandler: onStatusChange) }
 
     public var body: some View {
         host.transformEnvironment(\.showsSurfaces) { shows in shows = shows && isInView }.onGeometryChange(for: Bool.self) { proxy in
@@ -192,14 +192,14 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
     @Environment(\.showsSurfaces) private var showsSurfaces
     let content: MetalSurfaceContent<State>
     let configuration: MetalSurfaceConfiguration
-    let authoredColors: Set<Color>
+    let colors: [Color]
     let pipelines: Set<EffectLibrary.Pipeline>
     let onPresentation: (@MainActor @Sendable (State?) -> Void)?
     var statusHandler: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?
 
     func makeNSView(context: Context) -> MetalSurfaceView<State> {
         let environment = context.environment
-        let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
+        let effectContext = EffectContext(environment: environment, colors: colors)
         let surface = MetalSurfaceView(content: content, configuration: configuration, context: effectContext, budget: policy.budget, renderActivity: policy.effectiveActivity, pipelines: pipelines)
         surface.isInView = showsSurfaces
         surface.onPresentation = onPresentation
@@ -210,7 +210,7 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
 
     func updateNSView(_ nsView: MetalSurfaceView<State>, context: Context) {
         let environment = context.environment
-        let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
+        let effectContext = EffectContext(environment: environment, colors: colors)
         nsView.isInView = showsSurfaces
         nsView.onPresentation = onPresentation
         nsView.onStatusChange = statusHandler

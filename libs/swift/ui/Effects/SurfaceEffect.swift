@@ -540,7 +540,7 @@ private struct ProceduralSurface: View {
                 let rendered = context.withTime(renderedTime, destination: frame.destination, frameTiming: frame.frameTiming, pixelLength: frame.pixelLength, headroom: frame.headroom)
                 try encode(&graph, drawable, size, time, rendered, budget, session)
             })
-        MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, authoredColors: chain.authoredColors, pipelines: pipelines)
+        MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines)
     }
 }
 
