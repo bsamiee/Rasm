@@ -9,7 +9,7 @@ import { SqlClient, SqlResolver, Statement } from 'effect/sql';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const volume = 501;
+const rowCount = 501;
 const rowsPerTenant = 2;
 const int64 = { minimum: -(2n ** 63n), maximum: 2n ** 63n - 1n };
 const ids = ['01900000-0000-7000-8000-000000000000', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-000000000002', '01900000-0000-7000-8000-000000000003'] as const;
@@ -161,7 +161,7 @@ const relationalCases = {
         it.effect(
             'writes, reads and deletes any number of rows in the statements one row takes',
             Effect.fnUntraced(function* () {
-                const batch = Array.makeBy(volume, (index) => event(`e${index}`, index % 3, index));
+                const batch = Array.makeBy(rowCount, (index) => event(`e${index}`, index % 3, index));
                 const cost = (rows: Array.NonEmptyReadonlyArray<typeof events.schema.Type>) => {
                     const id = Array.map(rows, Struct.get('id'));
                     return Effect.all({

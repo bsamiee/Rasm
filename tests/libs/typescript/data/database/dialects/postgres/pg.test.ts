@@ -15,11 +15,11 @@ import { relationalCases } from '#/relational-cases';
 const parents = Table.make('parents', { id: Schema.String, label: Schema.String });
 const children = Table.make('children', { id: Schema.String, parentId: Schema.String, rank: Schema.Int }, { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] });
 const lookups = Table.make('lookups', { id: Schema.String, label: Schema.String });
-const sought = Table.make('lookups', lookups.schema.fields, { indexes: [{ columns: ['label'] }] });
-const widened = Table.make('lookups', { ...lookups.schema.fields, note: Schema.NullOr(Schema.String) });
+const indexedLookups = Table.make('lookups', lookups.schema.fields, { indexes: [{ columns: ['label'] }] });
+const lookupsWithNote = Table.make('lookups', { ...lookups.schema.fields, note: Schema.NullOr(Schema.String) });
 const ledgers = Table.make('ledgers', { id: Schema.String, tenant: Schema.String, amount: Schema.Int }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
 const books = Table.make('books', ledgers.schema.fields, { renamedFrom: 'ledgers', tenant: { column: 'tenant', setting: 'app.tenant' } });
-const tickets = Table.make('tickets', { id: Schema.String, state: Schema.Literals(['open', 'closed']) }, { renamed: { state: 'status' } });
+const tickets = Table.make('tickets', { id: Schema.String, state: Schema.Literals(['open', 'closed']) }, { previousNames: { state: 'status' } });
 class TestDatabase extends Context.Service<TestDatabase, { readonly configFor: (username: string, password: string) => PgClient.PgClientConfig; readonly name: string }>()('@rasm/test-database/dialects/postgres/pg.test/TestDatabase') {}
 class Postgres extends Context.Service<Postgres, { readonly container: StartedPostgreSqlContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/postgres/pg.test/Postgres') {}
 
@@ -72,7 +72,7 @@ const builds = [
     { label: 'replaces an invalid index a failed build left', labels: ['same', 'same'], arranged: unique, before: [{ valid: 'false', unique: 'true' }] },
 ] as const;
 
-const writtenChecks = [
+const handWrittenChecks = [
     { label: 'keeps a check that says the same in other words', check: "(status)::text = ANY ((ARRAY['open', 'closed'])::text[])", kept: true },
     { label: 'replaces a check that lists another value', check: "status IN ('open', 'closed', 'held')", kept: false },
     { label: 'replaces a check that compares by another operator', check: "status NOT IN ('open', 'closed')", kept: false },
@@ -90,7 +90,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
             '$label once across concurrent reconciles, outside the transaction and with no deadlock',
             Effect.fnUntraced(function* ({ labels, arranged, before }) {
                 const sql = yield* SqlClient.SqlClient;
-                const database = Database.make({ tables: [sought] });
+                const database = Database.make({ tables: [indexedLookups] });
                 const indexes = sql`SELECT x.indisvalid::text AS valid, x.indisunique::text AS unique FROM pg_index x WHERE x.indrelid = 'lookups'::regclass AND NOT x.indisprimary`;
                 yield* Database.make({ tables: [lookups] }).reconcile();
                 const seeds = Array.map(labels, (label, index) => ({ id: `${index}`, label }));
@@ -122,7 +122,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
                 const runtime = yield* createRole('runtime');
                 const north = { id: 'a', tenant: 'north', amount: 1 };
                 const south = { id: 'b', tenant: 'south', amount: 2 };
-                yield* Database.make({ tables: [ledgers] }).reconcile({ runtime: runtime.role });
+                yield* Database.make({ tables: [ledgers] }).reconcile({ applicationRole: runtime.role });
                 const observed = yield* Effect.all({
                     written: Effect.forEach([north, south], (row) => ledgers.withTenant(row.tenant, ledgers.insert([row]))),
                     crossed: ledgers.withTenant(north.tenant, ledgers.insert([{ id: 'c', tenant: south.tenant, amount: 3 }])).pipe(Effect.flip, Effect.map(fault)),
@@ -130,7 +130,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
                     south: ledgers.withTenant(south.tenant, ledgers.select({ amount: [1, 2] })),
                     unscoped: ledgers.select({ amount: [1, 2] }),
                 }).pipe(Effect.provide(runtime.client));
-                yield* Database.make({ tables: [books] }).reconcile({ runtime: runtime.role });
+                yield* Database.make({ tables: [books] }).reconcile({ applicationRole: runtime.role });
                 const renamed = yield* books.withTenant(north.tenant, books.select({ amount: [1, 2] })).pipe(Effect.provide(runtime.client));
                 const policies = yield* sql`SELECT polname AS name FROM pg_policy WHERE polrelid = 'books'::regclass ORDER BY polname`;
                 assert.deepStrictEqual(
@@ -146,7 +146,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
                 const sql = yield* SqlClient.SqlClient;
                 const [runtime, reader] = yield* Effect.all([createRole('runtime'), createRole('reader')]);
                 const held = (role: string) => Effect.forEach(privileges, (privilege) => sql`SELECT has_table_privilege(${role}, 'lookups', ${privilege})::text AS held`).pipe(Effect.map((found) => found.flat().map(Struct.get('held'))));
-                yield* Layer.build(Database.make({ tables: [lookups], reader: reader.role }).layer(runtime.client, { migrator: Layer.succeed(SqlClient.SqlClient, sql) }));
+                yield* Layer.build(Database.make({ tables: [lookups], readerRole: reader.role }).layer(runtime.client, { migrator: Layer.succeed(SqlClient.SqlClient, sql) }));
                 assert.deepStrictEqual(yield* Effect.all({ runtime: held(runtime.role), reader: held(reader.role) }), { runtime: ['true', 'true', 'true', 'true', 'false'], reader: ['true', 'false', 'false', 'false', 'false'] });
             }),
         );
@@ -157,7 +157,7 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
                 const sql = yield* SqlClient.SqlClient;
                 yield* Database.make({ tables: [lookups] }).reconcile();
                 const released = yield* lockTable('lookups');
-                const blocked = yield* Effect.flip(Database.make({ tables: [widened], timeouts: { lock: '100 millis', transaction: '1 minute' } }).reconcile());
+                const blocked = yield* Effect.flip(Database.make({ tables: [lookupsWithNote], timeouts: { lock: '100 millis', transaction: '1 minute' } }).reconcile());
                 yield* Deferred.succeed(released, undefined);
                 const names = yield* sql`SELECT a.attname AS name FROM pg_attribute a WHERE a.attrelid = 'lookups'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`;
                 assert.deepStrictEqual({ fault: fault(blocked), columns: names.map(Struct.get('name')) }, { fault: '55P03', columns: ['id', 'label'] });
@@ -194,12 +194,12 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
                 yield* sql`CREATE FUNCTION gated() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN IF current_query() LIKE ''CREATE INDEX CONCURRENTLY%'' THEN PERFORM set_config(''lock_timeout'', ''0'', true); LOCK TABLE gates.gate IN SHARE MODE; END IF; END'`;
                 yield* sql`CREATE EVENT TRIGGER gated ON ddl_command_start WHEN TAG IN ('CREATE INDEX') EXECUTE FUNCTION gated()`;
                 const opened = yield* lockTable('gates.gate');
-                const building = yield* Database.make({ tables: [sought], timeouts: { lock: '100 millis', transaction: '1 minute' } })
+                const building = yield* Database.make({ tables: [indexedLookups], timeouts: { lock: '100 millis', transaction: '1 minute' } })
                     .reconcile()
                     .pipe(Effect.result, Effect.forkScoped);
                 yield* waitUntil('index build waiting on gates.gate', waited('gates.gate'));
                 const freed = yield* lockTable('other');
-                const queued = yield* Database.make({ tables: [sought] })
+                const queued = yield* Database.make({ tables: [indexedLookups] })
                     .reconcile()
                     .pipe(Effect.result, Effect.provide(Pg.layer({ ...configFor(container.getUsername(), container.getPassword()), applicationName: 'peer' })), Effect.forkScoped);
                 yield* waitUntil('peer reconcile waiting behind index build', sql`${waited('other')} OR EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'peer' AND a.state = 'idle' AND a.query <> '')`);
@@ -211,14 +211,14 @@ layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (sh
                     {
                         raised: Array.map(Array.getFailures(settled), fault),
                         indexes: yield* sql`SELECT x.indisvalid::text AS valid FROM pg_index x WHERE x.indrelid = 'lookups'::regclass AND NOT x.indisprimary`,
-                        pending: yield* Effect.map(Database.make({ tables: [sought] }).plan(), Struct.pick(['statements', 'concurrent'])),
+                        pending: yield* Effect.map(Database.make({ tables: [indexedLookups] }).plan(), Struct.pick(['statements', 'concurrent'])),
                     },
                     { raised: [], indexes: [{ valid: 'true' }], pending: { statements: [], concurrent: [] } },
                 );
             }),
         );
 
-        it.effect.each(writtenChecks)(
+        it.effect.each(handWrittenChecks)(
             '$label on a hand-made table whose column it renames',
             Effect.fnUntraced(function* ({ check, kept }) {
                 const sql = yield* SqlClient.SqlClient;

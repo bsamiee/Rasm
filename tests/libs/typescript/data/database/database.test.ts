@@ -29,7 +29,7 @@ it.effect.each([
     {
         dialect: sqlite,
         label: 'colliding column names and rename targets',
-        tables: Array.make(Table.make('colliding', { id: Schema.String, userId: Schema.String, user_id: Schema.String, first: Schema.String, second: Schema.String }, { renamed: { first: 'oldName', second: 'old_name' } })),
+        tables: Array.make(Table.make('colliding', { id: Schema.String, userId: Schema.String, user_id: Schema.String, first: Schema.String, second: Schema.String }, { previousNames: { first: 'oldName', second: 'old_name' } })),
         findings: [{ table: 'colliding', columns: ['user_id', 'first', 'second'], option: 'fields' }],
     },
     {
@@ -146,9 +146,9 @@ it.effect(
                 mergeTree: { ttl: { column: 'at', after: Duration.nanos(3_600_000_000_000n) }, codecs: { at: ['DoubleDelta', 'ZSTD'], amount: ['Delta', 'ZSTD'] } },
             },
         );
-        const ordered = Database.make({ tables: [firstA, second], retired: ['old_a', 'old_b'], reader: 'ro', timeouts: { lock: '1 second', transaction: '1 minute' } });
-        const reordered = Database.make({ tables: [second, firstB], retired: ['old_b', 'old_a'], reader: 'ro', timeouts: { lock: Duration.seconds(5), transaction: Duration.minutes(2) } });
-        const changed = Database.make({ tables: [firstA, second], retired: ['old_a', 'old_b'], reader: 'other' });
+        const ordered = Database.make({ tables: [firstA, second], retired: ['old_a', 'old_b'], readerRole: 'ro', timeouts: { lock: '1 second', transaction: '1 minute' } });
+        const reordered = Database.make({ tables: [second, firstB], retired: ['old_b', 'old_a'], readerRole: 'ro', timeouts: { lock: Duration.seconds(5), transaction: Duration.minutes(2) } });
+        const changed = Database.make({ tables: [firstA, second], retired: ['old_a', 'old_b'], readerRole: 'other' });
         const [left, right, distinct] = yield* Effect.all([ordered.digest(), reordered.digest(), changed.digest()]);
         assert.strictEqual(left, right);
         assert.notStrictEqual(left, distinct);

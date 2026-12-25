@@ -11,8 +11,8 @@ const makeTypeRegistry = () => {
     const registry = PgTypes.makeRegistry();
     const builtins = PgTypes.makeRegistry();
     const register = <A>(oid: number, read: NonNullable<PgTypes.Codec<A>['read']>) => registry.register(oid, { read, decode: (bytes) => read(bytes, 0, bytes.byteLength), encode: (value) => encode(value, oid), write: (sink, value) => writeParameter(sink, { [ParameterTypeId]: ParameterTypeId, oid, value }) });
-    const project = <A>(oid: number, read: (value: unknown) => Result.Result<A, PgTypes.CodecError>) => register(oid, (bytes, offset, size) => decode(bytes.subarray(offset, offset + size), oid, 1, builtins).pipe(Result.flatMap(read)));
-    project(OID.int8, (value) =>
+    const registerMapped = <A>(oid: number, read: (value: unknown) => Result.Result<A, PgTypes.CodecError>) => register(oid, (bytes, offset, size) => decode(bytes.subarray(offset, offset + size), oid, 1, builtins).pipe(Result.flatMap(read)));
+    registerMapped(OID.int8, (value) =>
         Predicate.isBigInt(value)
             ? BigInt.toNumber(value).pipe(
                   Option.getOrElse(() => value),
@@ -20,7 +20,7 @@ const makeTypeRegistry = () => {
               )
             : Result.fail(codecError('Expected PostgreSQL int8 to decode to bigint')),
     );
-    project(OID.timestamptz, (value) =>
+    registerMapped(OID.timestamptz, (value) =>
         Option.liftPredicate(value, Predicate.isDate).pipe(
             Option.flatMap(DateTime.make),
             Option.map(DateTime.formatIso),

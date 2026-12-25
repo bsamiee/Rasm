@@ -23,7 +23,7 @@ const used = Table.make('used', amounts, { retype: ['amount'], renamedFrom: 'use
 const settings = Table.make('settings', { id: Schema.String, flag: Schema.BooleanFromBit, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })) });
 const records = Table.make('_cf_records', { id: Schema.String });
 const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { fulltext: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
-const readings = Table.make('readings', { id: Schema.String, sensorName: Schema.Literals(['north', 'south']), level: Schema.Int.check(Schema.isGreaterThan(0)) }, { defaults: { level: 1 }, renamed: { sensorName: 'sensor' }, retired: ['level'], indexes: [{ columns: ['sensorName', 'level'] }] });
+const readings = Table.make('readings', { id: Schema.String, sensorName: Schema.Literals(['north', 'south']), level: Schema.Int.check(Schema.isGreaterThan(0)) }, { defaults: { level: 1 }, previousNames: { sensorName: 'sensor' }, retired: ['level'], indexes: [{ columns: ['sensorName', 'level'] }] });
 const stories = Table.make('stories', articles.schema.fields, { renamedFrom: 'articles', fulltext: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -37,7 +37,7 @@ const sqlite = {
     command: Function.identity,
     isolated: 4,
 };
-const whole = { id: 'a', flag: 1, body: '{"plan":"pro"}' };
+const settingsRow = { id: 'a', flag: 1, body: '{"plan":"pro"}' };
 const domains = [
     { field: 'flag', refused: 2 },
     { field: 'body', refused: 'not JSON' },
@@ -71,9 +71,9 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         Effect.fnUntraced(function* ({ field, refused }) {
             const sql = yield* SqlClient.SqlClient;
             yield* Database.make({ tables: [settings] }).reconcile();
-            yield* sql`INSERT INTO settings ${sql.insert(whole)}`;
+            yield* sql`INSERT INTO settings ${sql.insert(settingsRow)}`;
             const error = yield* Effect.flip(sql`UPDATE settings SET ${sql.update({ [field]: refused })}`);
-            assert.deepStrictEqual({ fault: sqlite.fault(error), stored: yield* sql`SELECT * FROM settings` }, { fault: sqlite.check, stored: [whole] });
+            assert.deepStrictEqual({ fault: sqlite.fault(error), stored: yield* sql`SELECT * FROM settings` }, { fault: sqlite.check, stored: [settingsRow] });
         }),
     );
 

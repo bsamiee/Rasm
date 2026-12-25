@@ -15,7 +15,7 @@ import { relationalCases } from '#/relational-cases';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const { DB } = env;
-const failed = /(?<kind>CHECK|FOREIGN KEY|UNIQUE) constraint failed/v;
+const constraintFailure = /(?<kind>CHECK|FOREIGN KEY|UNIQUE) constraint failed/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,13 +28,13 @@ declare global {
 }
 
 const people = Table.make('people', { id: Schema.String, label: Schema.String });
-const persons = Table.make('persons', { id: Schema.String, title: Schema.String }, { renamedFrom: 'people', renamed: { title: 'label' } });
+const persons = Table.make('persons', { id: Schema.String, title: Schema.String }, { renamedFrom: 'people', previousNames: { title: 'label' } });
 const ranked = Table.make('people', { id: Schema.String, label: Schema.Literals(['Parent', 'Guardian']) }, { retype: ['label'] });
 const entries = Table.make('entries', { id: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fault = (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'message') && Predicate.isString(error.reason.cause.message) ? failed.exec(error.reason.cause.message)?.groups?.['kind'] : error);
+const fault = (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'message') && Predicate.isString(error.reason.cause.message) ? constraintFailure.exec(error.reason.cause.message)?.groups?.['kind'] : error);
 const tableNames = SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' ORDER BY name`, Array.map(Struct.get('name'))));
 const schema = SqlClient.SqlClient.use((sql) => sql`SELECT type, name, sql FROM sqlite_schema ORDER BY name`);
 
@@ -101,8 +101,8 @@ layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise
             const count = yield* Ref.make(0);
             const database = Database.make({ tables: [people, entries] });
             const result = yield* database.reconcile().pipe(
-                Effect.updateService(SqlDialect, (engine) => ({
-                    ...engine,
+                Effect.updateService(SqlDialect, (dialect) => ({
+                    ...dialect,
                     execute: (statements) =>
                         count.pipe(
                             Ref.getAndUpdate(Number.increment),

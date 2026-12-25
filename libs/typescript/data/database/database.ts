@@ -11,9 +11,9 @@ import { SqlDialect } from '#/sql-dialect';
 
 type Plan = Effect.Success<ReturnType<SqlDialect['Service']['plan']>>;
 
-class Database extends Data.Class<{ readonly tables: Array.NonEmptyReadonlyArray<Pick<Table, 'define'>>; readonly retired: readonly string[]; readonly reader: Option.Option<string>; readonly timeouts: Option.Option<{ readonly lock: Duration.Duration; readonly transaction: Duration.Duration }> }> {
-    static readonly make = ({ tables, retired = [], reader, timeouts }: Pick<Database, 'tables'> & { readonly retired?: readonly string[] | undefined; readonly reader?: string | undefined; readonly timeouts?: { readonly lock: Duration.Input; readonly transaction: Duration.Input } | undefined }) =>
-        new Database({ tables, retired, reader: Option.fromUndefinedOr(reader), timeouts: Option.map(Option.fromUndefinedOr(timeouts), Struct.evolve({ lock: Duration.fromInputUnsafe, transaction: Duration.fromInputUnsafe })) });
+class Database extends Data.Class<{ readonly tables: Array.NonEmptyReadonlyArray<Pick<Table, 'define'>>; readonly retired: readonly string[]; readonly readerRole: Option.Option<string>; readonly timeouts: Option.Option<{ readonly lock: Duration.Duration; readonly transaction: Duration.Duration }> }> {
+    static readonly make = ({ tables, retired = [], readerRole, timeouts }: Pick<Database, 'tables'> & { readonly retired?: readonly string[] | undefined; readonly readerRole?: string | undefined; readonly timeouts?: { readonly lock: Duration.Input; readonly transaction: Duration.Input } | undefined }) =>
+        new Database({ tables, retired, readerRole: Option.fromUndefinedOr(readerRole), timeouts: Option.map(Option.fromUndefinedOr(timeouts), Struct.evolve({ lock: Duration.fromInputUnsafe, transaction: Duration.fromInputUnsafe })) });
 
     static readonly atomic = Effect.fnUntraced(function* <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(statements: S, { written = [] }: { readonly written?: readonly Pick<Table, 'name'>[] } = {}) {
         const [sql, { writes }] = yield* Effect.all([SqlClient.SqlClient, SqlDialect.withCapabilities<'writes'>()]);
@@ -28,27 +28,27 @@ class Database extends Data.Class<{ readonly tables: Array.NonEmptyReadonlyArray
         return Layer.effectDiscard(
             Effect.gen({ self: this }, function* () {
                 const [dialect, client] = yield* Effect.all([SqlDialect, SqlClient.SqlClient]);
-                const runtime = migrator === undefined ? undefined : yield* dialect.role?.(client.withoutTransforms()) ?? Effect.undefined;
-                const undeclared = yield* this.reconcile({ runtime }).pipe(Effect.provide(migrator ?? Layer.empty));
+                const applicationRole = migrator === undefined ? undefined : yield* dialect.currentRole?.(client.withoutTransforms()) ?? Effect.undefined;
+                const undeclared = yield* this.reconcile({ applicationRole }).pipe(Effect.provide(migrator ?? Layer.empty));
                 yield* Effect.forEach(Record.toEntries(Record.filter(undeclared, Array.isReadonlyArrayNonEmpty<unknown>)), ([kind, names]) => Effect.logInfo(`undeclared database ${kind}`).pipe(Effect.annotateLogs({ names })), { discard: true });
-                yield* dialect.open?.(client) ?? Effect.void;
+                yield* dialect.maintain?.(client) ?? Effect.void;
             }),
         ).pipe(Layer.provideMerge(driver));
     }
-    plan({ runtime }: { readonly runtime?: string | undefined } = {}) {
-        return reconcile(this, runtime, () => Effect.void).pipe(
+    plan({ applicationRole }: { readonly applicationRole?: string | undefined } = {}) {
+        return reconcile(this, applicationRole, () => Effect.void).pipe(
             Effect.map((planned) => Struct.evolve(Struct.omit(planned, ['runConcurrent']), { preamble: statementSql, statements: statementSql, concurrent: statementSql })),
             Effect.withSpan('Database.plan'),
         );
     }
-    reconcile({ runtime }: { readonly runtime?: string | undefined } = {}) {
-        return reconcile(this, runtime, execute).pipe(Effect.tap(Struct.get('runConcurrent')), Effect.map(Struct.get('undeclared')), Effect.withSpan('Database.reconcile'));
+    reconcile({ applicationRole }: { readonly applicationRole?: string | undefined } = {}) {
+        return reconcile(this, applicationRole, execute).pipe(Effect.tap(Struct.get('runConcurrent')), Effect.map(Struct.get('undeclared')), Effect.withSpan('Database.reconcile'));
     }
-    define(rename?: (name: string) => string): Pick<Database, 'retired' | 'reader' | 'timeouts'> & { readonly tables: Array.NonEmptyReadonlyArray<TableDefinition> } {
-        return { ...Struct.pick(this, ['reader', 'timeouts']), tables: Array.map(this.tables, (table) => table.define(rename)), retired: rename === undefined ? this.retired : this.retired.map(rename) };
+    define(rename?: (name: string) => string): Pick<Database, 'retired' | 'readerRole' | 'timeouts'> & { readonly tables: Array.NonEmptyReadonlyArray<TableDefinition> } {
+        return { ...Struct.pick(this, ['readerRole', 'timeouts']), tables: Array.map(this.tables, (table) => table.define(rename)), retired: rename === undefined ? this.retired : this.retired.map(rename) };
     }
     digest() {
-        const { tables, retired, reader } = this.define();
+        const { tables, retired, readerRole } = this.define();
         const conditions = (where: (typeof tables)[number]['indexes'][number]['where']) => unordered(where.map(Struct.evolve({ values: Option.map(unordered) })));
         return Reconciliation.digest(
             Formatter.formatJson({
@@ -65,7 +65,7 @@ class Database extends Data.Class<{ readonly tables: Array.NonEmptyReadonlyArray
                     })),
                 ),
                 retired: unordered(retired),
-                reader,
+                reader: readerRole,
             }),
         );
     }
@@ -78,26 +78,26 @@ const statementSql = (written: readonly Statement.Statement<object>[]) => writte
 const sameSql = Equivalence.mapInput(Array.makeEquivalence(Equivalence.String), ({ statements }: Plan) => statementSql(statements));
 
 const execute = ({ statements }: Plan) => Effect.flatMap(Effect.all([SqlDialect, SqlClient.SqlClient]), ([dialect, client]): Effect.Effect<unknown, SqlError.SqlError> => dialect.execute?.(statements) ?? client.batch(statements));
-const reconcile = Effect.fnUntraced(function* (database: Database, runtime: string | undefined, apply: (planned: Plan) => Effect.Effect<unknown, SqlError.SqlError, SqlDialect | SqlClient.SqlClient>) {
+const reconcile = Effect.fnUntraced(function* (database: Database, applicationRole: string | undefined, apply: (planned: Plan) => Effect.Effect<unknown, SqlError.SqlError, SqlDialect | SqlClient.SqlClient>) {
     const [dialect, client] = yield* Effect.all([SqlDialect, SqlClient.SqlClient]);
     const declared = database.define(dialect.transformQueryNames);
-    yield* Reconciliation.validate(client.driver, dialect.ddl, declared);
-    const steps = dialect.plan(client.withoutTransforms(), declared, Option.fromUndefinedOr(runtime));
-    const attempt = (planned: Plan): Effect.Effect<Plan, SqlError.SqlError | DatabaseError, SqlDialect | SqlClient.SqlClient> =>
+    yield* Reconciliation.verify(client.driver, dialect.ddl, declared);
+    const currentPlan = dialect.plan(client.withoutTransforms(), declared, Option.fromUndefinedOr(applicationRole));
+    const applyOrReplan = (planned: Plan): Effect.Effect<Plan, SqlError.SqlError | DatabaseError, SqlDialect | SqlClient.SqlClient> =>
         apply(planned).pipe(
             Effect.as(planned),
             Effect.catch((error) =>
-                steps.pipe(
+                currentPlan.pipe(
                     Effect.filterOrFail(
                         (replanned) => !sameSql(replanned, planned),
                         () => error,
                     ),
-                    Effect.flatMap(attempt),
+                    Effect.flatMap(applyOrReplan),
                 ),
             ),
         );
-    const run = dialect.transactional ? client.withTransaction(Effect.tap(steps, apply)) : Effect.flatMap(steps, attempt);
-    return yield* dialect.exclusive?.(client, run) ?? run;
+    const run = dialect.transactional ? client.withTransaction(Effect.tap(currentPlan, apply)) : Effect.flatMap(currentPlan, applyOrReplan);
+    return yield* dialect.withLock?.(client, run) ?? run;
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -12,7 +12,7 @@ import { SqlClient, type SqlError } from 'effect/sql';
 const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
 const people = Table.make('people', person);
 const pets = Table.make('pets', { id: Schema.String, ownerId: Schema.String });
-const persons = Table.make('persons', { id: Schema.String, title: Schema.String, rank: Schema.Int }, { renamedFrom: 'people', renamed: { title: 'label' } });
+const persons = Table.make('persons', { id: Schema.String, title: Schema.String, rank: Schema.Int }, { renamedFrom: 'people', previousNames: { title: 'label' } });
 const peopleWithoutRank = Table.make('people', Struct.omit(person, ['rank']));
 const peopleRankRetired = Table.make('people', peopleWithoutRank.schema.fields, { retired: ['rank'] });
 const peopleWithState = Table.make('people', { ...person, note: Schema.NullOr(Schema.String), state: Schema.String }, { defaults: { state: 'open' } });

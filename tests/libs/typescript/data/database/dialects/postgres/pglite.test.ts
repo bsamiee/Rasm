@@ -28,12 +28,12 @@ const indexed = Table.make(
     },
 );
 const scores = Table.make('scores', { id: Schema.String, score: Schema.Finite });
-const counted = Table.make('scores', { id: Schema.String, score: Schema.Int }, { retype: ['score'] });
+const scoresRetyped = Table.make('scores', { id: Schema.String, score: Schema.Int }, { retype: ['score'] });
 const drafts = Table.make('drafts', { id: Schema.String, note: Schema.NullOr(Schema.String) });
-const finals = Table.make('drafts', { id: Schema.String, note: Schema.String }, { retype: ['note'] });
+const draftsNoteRequired = Table.make('drafts', { id: Schema.String, note: Schema.String }, { retype: ['note'] });
 const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { fulltext: { columns: ['title'], tokenizer: Table.Tokenizer.Words({ configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61' }) } });
-const slugged = Table.make('legacy', { id: Schema.String, slug: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'upper']) }, { renamed: { slug: 'lower' } });
-const restated = Table.make('legacy', { id: Schema.String, lower: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'text']) });
+const slugged = Table.make('legacy', { id: Schema.String, slug: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'upper']) }, { previousNames: { slug: 'lower' } });
+const legacyRetyped = Table.make('legacy', { id: Schema.String, lower: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'text']) });
 const computed = Table.make('computed', { id: Schema.String, body: Schema.fromJsonString(Schema.Struct({ first: Schema.String, second: Schema.String })), label: Schema.String }, { generated: { label: { from: 'body', path: ['first'] } } });
 const recomputed = Table.make('computed', computed.schema.fields, { generated: { label: { from: 'body', path: ['second'] } } });
 const sourceTyped = Table.make('sourced', { id: Schema.String, score: Schema.Finite, high: Schema.BooleanFromBit }, { generated: { high: { where: { score: [1] } } } });
@@ -47,7 +47,7 @@ const longPrefixed = Table.make('café_long_table_name_for_utf8_identifier_trunc
 const walls = Table.make(
     'readings_of_every_sensor_on_the_northern_and_southern_wall',
     { id: Schema.String, sensorName: Schema.Literals(['north', 'south']), level: Schema.Int.check(Schema.isGreaterThan(0)) },
-    { defaults: { level: 1 }, renamed: { sensorName: 'sensor' }, retired: ['level'], indexes: [{ columns: ['sensorName', 'level'] }] },
+    { defaults: { level: 1 }, previousNames: { sensorName: 'sensor' }, retired: ['level'], indexes: [{ columns: ['sensorName', 'level'] }] },
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -59,7 +59,7 @@ const columns = (table: string) =>
     );
 const constraints = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT n.contype::text AS kind, n.convalidated::text AS validated FROM pg_constraint n WHERE n.conrelid = ${table}::regclass AND n.contype IN ('n', 'c') ORDER BY n.conname`);
 const extensions = SqlClient.SqlClient.use((sql) => sql`SELECT e.extname AS name FROM pg_extension e WHERE e.extname <> 'plpgsql' ORDER BY e.extname`);
-const mapped = SqlSchema.findAll({
+const wordDictionaries = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ configuration: Schema.String, dictionary: Schema.String }),
     execute: () =>
@@ -164,7 +164,7 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
             'refuses a retype that would change a stored value and applies it once every value survives',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                const retyped = Database.make({ tables: [counted] });
+                const retyped = Database.make({ tables: [scoresRetyped] });
                 const seen = Effect.all({ types: Effect.map(columns('scores'), Array.map(Struct.get('type'))), stored: scores.select() });
                 yield* Database.make({ tables: [scores] }).reconcile();
                 yield* scores.insert([{ id: 'a', score: 1.5 }]);
@@ -180,7 +180,7 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
             'leaves a tightened column unvalidated while a row violates it and validates it once none does',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                const tightened = Database.make({ tables: [finals] });
+                const tightened = Database.make({ tables: [draftsNoteRequired] });
                 yield* Database.make({ tables: [drafts] }).reconcile();
                 yield* drafts.insert([{ id: 'a', note: null }]);
                 const violated = yield* Effect.flip(tightened.reconcile());
@@ -188,7 +188,7 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
                 yield* sql`UPDATE drafts SET note = 'written'`;
                 yield* tightened.reconcile();
                 assert.deepStrictEqual(
-                    { fault: postgres.fault(violated), unvalidated, validated: yield* constraints('drafts'), pending: yield* Effect.map(tightened.plan(), Struct.pick(['statements', 'concurrent'])), stored: yield* finals.select() },
+                    { fault: postgres.fault(violated), unvalidated, validated: yield* constraints('drafts'), pending: yield* Effect.map(tightened.plan(), Struct.pick(['statements', 'concurrent'])), stored: yield* draftsNoteRequired.select() },
                     {
                         fault: '23502',
                         unvalidated: [
@@ -211,10 +211,10 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 const database = Database.make({ tables: [articles] });
-                const dictionaries = Effect.map(mapped, Array.map(Struct.get('dictionary')));
+                const dictionaries = Effect.map(wordDictionaries, Array.map(Struct.get('dictionary')));
                 yield* database.reconcile();
                 const copied = yield* dictionaries;
-                yield* Effect.forEach(Array.dedupe((yield* mapped).map(Struct.get('configuration'))), (configuration) => sql`ALTER TEXT SEARCH CONFIGURATION ${sql(configuration)} ALTER MAPPING FOR word WITH simple`);
+                yield* Effect.forEach(Array.dedupe((yield* wordDictionaries).map(Struct.get('configuration'))), (configuration) => sql`ALTER TEXT SEARCH CONFIGURATION ${sql(configuration)} ALTER MAPPING FOR word WITH simple`);
                 yield* articles.insert([{ id: 1, title: 'Crème' }]);
                 const drifted = yield* dictionaries;
                 yield* database.reconcile();
@@ -231,7 +231,7 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
                 const sql = yield* SqlClient.SqlClient;
                 yield* sql`CREATE TABLE legacy (id text NOT NULL PRIMARY KEY, lower text NOT NULL CHECK (lower(lower) = lower), state text NOT NULL CHECK (state IN ('lower', 'upper')))`;
                 yield* sql`INSERT INTO legacy (id, lower, state) VALUES ('a', 'kept', 'lower')`;
-                yield* Database.make({ tables: [restated] }).reconcile();
+                yield* Database.make({ tables: [legacyRetyped] }).reconcile();
                 const swapped = yield* Effect.flip(sql`INSERT INTO legacy (id, lower, state) VALUES ('b', 'next', 'upper')`);
                 yield* Database.make({ tables: [slugged] }).reconcile();
                 assert.deepStrictEqual(
