@@ -144,6 +144,26 @@ it.live(
     }),
 );
 
+it.live.each([
+    { name: 'weekMovableLong', title: 'Workshop', step: 'one slot down', measureStep: ({ height }: DOMRect) => ({ x: 0, y: height / 4 }), moved: 'workshop moved to 2026-12-22T09:30:00.000Z' },
+    { name: 'monthMovableLong', title: 'Fair', step: 'one day on', measureStep: ({ width }: DOMRect) => ({ x: width / 3, y: 0 }), moved: 'fair moved to 2026-12-08T23:00:00.000Z' },
+] as const)(
+    'moves $title, gripped at its middle, by the distance it is dragged: $step',
+    Effect.fnUntraced(function* ({ name, title, measureStep, moved }) {
+        const { pointer } = yield* openCase(CalendarCases[name], { width: 1024, height: 900 });
+        const box = measureMeeting(title);
+        const step = measureStep(box);
+        const gripAt = (share: number) => ({ coords: { x: box.left + box.width / 2 + step.x * share, y: box.top + box.height / 2 + step.y * share } });
+        yield* Effect.addFinalizer(() => pointer({ keys: '[/MouseLeft]' }));
+        yield* pointer({ ...gripAt(0), keys: '[MouseLeft>]' });
+        yield* pointer(gripAt(0.5));
+        yield* pointer(gripAt(0.9));
+        yield* pointer(gripAt(1));
+        yield* pointer({ keys: '[/MouseLeft]' });
+        yield* expectStatus(moved);
+    }),
+);
+
 it.effect.each([
     { name: 'weekMovable', handle: 'Move Call', nextDay: 'ArrowRight', heard: [/^Call picked up, Tuesday, December 22.*10:30/v, /moved to Tuesday, December 22.*11:00/v, /moved to Wednesday, December 23.*11:00/v, /dropped at Wednesday, December 23.*11:00/v, /^Call move canceled/v] },
     { name: 'weekMovablePersian', handle: 'جابه‌جایی Call', nextDay: 'ArrowLeft', heard: [/^Call برداشته شد، سه\u{200C}شنبه ۱ دی.*۱۰:۳۰/v, /سه\u{200C}شنبه ۱ دی.*۱۱:۰۰ منتقل شد/v, /چهارشنبه ۲ دی.*۱۱:۰۰ منتقل شد/v, /چهارشنبه ۲ دی.*۱۱:۰۰ رها شد/v, /^جابه\u{200C}جایی Call لغو شد/v] },

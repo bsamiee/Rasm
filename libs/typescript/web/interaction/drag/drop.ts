@@ -266,6 +266,49 @@ const hitsIn = ({ node }: Host, source: Host, payload: Payload, { x, y }: Point)
     return hit === undefined ? [] : ancestors(hit);
 };
 
+const drawnAreas = (host: Host) => {
+    const { lists, zones = {} } = host.args();
+    return query(host, zone)
+        .map((element) => ({ element, place: DragPlacement.Place.cases.On.make({ id: element.getAttribute(zone) ?? '', side: 'center' }) }))
+        .filter(({ place: { id } }) => !Record.has(lists, id) && !Record.has(zones, id));
+};
+
+const distanceTo =
+    ({ x, y }: Point) =>
+    ({ left, top, right, bottom }: Grip['box']): number =>
+        Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
+
+const drawnOrigin = (host: Host, id: string): Option.Option<Place> =>
+    Option.flatMap(Option.fromUndefinedOr(elementOf(host, item, id)), (row) => {
+        const { left, top, right } = row.getBoundingClientRect();
+        const x = getComputedStyle(row).direction === 'rtl' ? right - 1 : left + 1;
+        const corner = { left: x, top: top + 1, right: x, bottom: top + 1 };
+        return Option.map(
+            Array.findFirst(drawnAreas(host), ({ element }) => Boxes.intersects(corner, element.getBoundingClientRect())),
+            ({ place }) => place,
+        );
+    });
+
+const startOf = (host: Host, hovered: Place, held: Grip['box']): Place => {
+    const areas = drawnAreas(host).map(({ element, place }) => ({ element, place, box: element.getBoundingClientRect() }));
+    return Option.match(
+        Array.findFirst(areas, ({ place }) => Equal.equals(place, hovered)),
+        {
+            onNone: () => hovered,
+            onSome: (area) => {
+                const { width, height } = area.box;
+                const inset = Math.min(held.right - held.left, width) / 2;
+                const start = { x: getComputedStyle(area.element).direction === 'rtl' ? held.right - inset : held.left + inset, y: held.top + Math.min(held.bottom - held.top, height) / 2 };
+                const isAlike = ({ box }: typeof area) => Math.abs(box.width - width) < 1 && Math.abs(box.height - height) < 1;
+                return Array.min(
+                    [area, ...areas.filter(isAlike)],
+                    Order.mapInput(Number.Order, ({ box }: typeof area) => distanceTo(start)(box)),
+                ).place;
+            },
+        },
+    );
+};
+
 const locate = (source: Host, grip: Grip, point: Point, operation: Operation): Aim => {
     const { payload, from, box } = grip;
     const offsetX = point.x - from.x;
@@ -280,19 +323,19 @@ const locate = (source: Host, grip: Grip, point: Point, operation: Operation): A
         const nearby = hovered
             .flatMap(({ host, hits }) => query(host, zone).map((element) => ({ host, hits, element, box: element.getBoundingClientRect() })))
             .filter(({ element, box: area }) => Boxes.intersects(area, reach) && !hovered.some(({ zones }) => zones.includes(element)) && (inner === undefined || inner.contains(element)) && !isCarried(source, payload, element))
-            .toSorted(Order.mapInput(Number.Order, ({ box: { left, top, right, bottom } }) => Math.hypot(Math.max(left - point.x, 0, point.x - right), Math.max(top - point.y, 0, point.y - bottom))))
+            .toSorted(Order.mapInput(Number.Order, ({ box: area }: { readonly box: Grip['box'] }) => distanceTo(point)(area)))
             .slice(0, 1);
         const candidates = [...hovered.toReversed().flatMap(({ host, hits, zones }) => (zones.length > 0 ? [{ host, hits, elements: zones }] : [])), ...nearby.map(({ host, hits, element }) => ({ host, hits, elements: [element] }))];
         const isSingleHost = candidates.every(({ host }) => host === candidates[0]?.host);
         const searches = isSingleHost ? candidates.slice(0, 1).map(({ host, hits }) => ({ host, hits, elements: candidates.flatMap(({ elements }) => elements) })) : candidates;
-        return searches.map(({ host, hits, elements }) => ({
-            host,
-            ...rulesOf(host.args()).locate(
+        return searches.map(({ host, hits, elements }) => {
+            const { place, refusal } = rulesOf(host.args()).locate(
                 payload,
                 elements.map((element) => areaOf(host, element, hits, point, grip)),
                 operation,
-            ),
-        }));
+            );
+            return { host, refusal, place: host === source ? Option.map(place, (hoveredPlace) => startOf(host, hoveredPlace, reach)) : place };
+        });
     });
     const reported = locations.filter(({ host, refusal }) => host === source || !Option.exists(refusal, DragPlacement.Refusal.guards.Type));
     return { operation, ...(reported.find(({ place, refusal }) => Option.isSome(place) && Option.isNone(refusal)) ?? reported.find(({ place }) => Option.isSome(place)) ?? { host: source, ...nowhere }) };
@@ -447,31 +490,11 @@ const drags = Effect.fnUntraced(function* (host: Host, changes: Stream.Stream<ty
 
 // --- [KEYS]
 
-const drawnPlaces = (host: Host): readonly Place[] => {
-    const { lists, zones = {} } = host.args();
-    return query(host, zone)
-        .map((element) => element.getAttribute(zone) ?? '')
-        .filter((id) => !Record.has(lists, id) && !Record.has(zones, id))
-        .map((id) => DragPlacement.Place.cases.On.make({ id, side: 'center' }));
-};
-
-const drawnOrigin = (host: Host, id: string): Option.Option<Place> => {
-    const { areaOf: findArea } = elementsIn(host);
-    return Option.flatMap(Option.fromUndefinedOr(elementOf(host, item, id)), (row) => {
-        const { left, top, right } = row.getBoundingClientRect();
-        const x = getComputedStyle(row).direction === 'rtl' ? right - 1 : left + 1;
-        const corner = { left: x, top: top + 1, right: x, bottom: top + 1 };
-        return Array.findFirst(drawnPlaces(host), (place) => {
-            const area = findArea(containerOf(place));
-            return area !== undefined && Boxes.intersects(corner, area.getBoundingClientRect());
-        });
-    });
-};
-
 const groupsOf = (source: Host, payload: Payload, operation: Operation) =>
     hostsOf(source).flatMap((host) => {
         const rules = rulesOf(host.args());
-        const drawnGroups = drawnPlaces(host)
+        const drawnGroups = drawnAreas(host)
+            .map(({ place }) => place)
             .filter((place) => Option.isNone(rules.refusal(payload, place, operation)))
             .map((place) => Array.of(place));
         return [...rules.places(payload, operation), ...drawnGroups].map((places) => ({ host, places }));

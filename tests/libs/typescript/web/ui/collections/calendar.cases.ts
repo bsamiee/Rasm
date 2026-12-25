@@ -30,6 +30,11 @@ const meetings = decodeMeetings([
 
 const crowded = [...meetings, ...decodeMeetings(['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map((title) => ({ id: title, title, start: '2026-12-10T10:00:00Z' })))];
 
+const long = decodeMeetings([
+    { id: 'workshop', title: 'Workshop', start: '2026-12-22T09:00:00Z', end: '2026-12-22T11:00:00Z' },
+    { id: 'fair', title: 'Fair', start: '2026-12-07T23:00:00Z', end: '2026-12-10T23:00:00Z', allDay: true },
+]);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Schedule = Html.component({ name: 'Schedule', props: Props, model: Schema.Struct({ view: CollectionCalendar.View, status: Schema.String }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
@@ -83,6 +88,8 @@ const CalendarCases = Case.make(SchedulePage, {
     month: { props: { meetings: crowded, period: 'month' as const } },
     monthPersian: { props: { meetings: crowded, period: 'month' as const, locale: 'fa' } },
     monthMovable: { props: { meetings, period: 'month' as const, movable: true } },
+    monthMovableLong: { props: { meetings: long, period: 'month' as const, movable: true } },
+    weekMovableLong: { props: { meetings: long, period: 'week' as const, movable: true } },
     weekMovable: { props: { meetings, period: 'week' as const, movable: true } },
     weekMovablePersian: { props: { meetings, period: 'week' as const, movable: true, locale: 'fa' } },
     monthBritish: { props: { meetings, period: 'month' as const, locale: 'en-GB' } },
