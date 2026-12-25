@@ -26,6 +26,7 @@ const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ language: S
                     .children(
                         OverlayPopover(h, { key: 'filter', title: 'Filter', trigger: h.button.children('Filter'), ...(isControlled && { open: false }), onOpen: (open) => Message.RequestedOpen({ open }), children: () => h.input.attr('aria-label', 'Name') }),
                         OverlayPopover(h, { key: 'layers', triggers: [h.button.id('walls').children('Walls'), h.button.id('doors').children('Doors')], children: ({ triggerId }) => h.p.children(`About ${triggerId}`) }),
+                        OverlayPopover(h, { key: 'lock', title: 'Lock', modal: true, trigger: h.button.children('Lock'), children: () => h.input.attr('aria-label', 'Reason') }),
                         h.button.id('canvas').on('click', Message.PressedZoom()).children('Zoom'),
                         OverlayPopover(h, { key: 'level', title: 'Zoom level', anchor: 'canvas', open: isZoomed, children: () => '120 %' }),
                         h.p.children('Drawn after ', OverlayPreviewCard(h, { trigger: h.a.attr('href', '#plan').children('the first plan'), children: () => h.p.children('Plan of 1931') }), '.'),

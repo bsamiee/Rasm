@@ -1,6 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { expect, it } from '@effect/vitest';
+import { nextFrame } from '@rasm/testing/web/next-frame';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
@@ -53,6 +54,25 @@ it.live(
         yield* expectVisible(page.getByRole('dialog', { name: 'Walls' }).getByText('About walls'));
         yield* press('Doors');
         yield* expectVisible(page.getByRole('dialog', { name: 'Doors' }).getByText('About doors'));
+    }),
+);
+
+it.live(
+    'leaves the button of a modal popover to the pointer, and closes at a press on it',
+    Effect.fnUntraced(function* () {
+        const { point, within } = yield* openCase(AnchoredCases.page);
+        const trigger = button('Lock').element();
+        const at = within(button('Lock'));
+        yield* press('Lock');
+        yield* expectVisible(page.getByRole('dialog', { name: 'Lock' }));
+        yield* point({ coords: { x: 2, y: 2 } }, at(6, 6));
+        yield* nextFrame;
+        yield* point(at(8, 8));
+
+        yield* Effect.promise(() => expect.poll(() => trigger.matches(':hover')).toBe(true));
+
+        yield* press('Lock');
+        yield* expectHidden(page.getByRole('dialog', { name: 'Lock' }));
     }),
 );
 
