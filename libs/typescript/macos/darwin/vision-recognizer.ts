@@ -3,8 +3,8 @@ import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
 import type { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Effect, Layer, Match, Option, Order, Schema, String, Struct } from 'effect';
-import { Vision } from '#/frameworks/vision';
+import { Array, Effect, Layer, Match, Option, Order, Schema, String, Struct, flow } from 'effect';
+import { Vision } from '#/vision';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -19,14 +19,17 @@ type Located = { readonly block: Block; readonly bounds: Box | undefined; readon
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const READING = Order.combine(
-    Order.mapInput(Order.Boolean, ({ bounds }: Located) => bounds === undefined),
-    Order.mapInput(Option.makeOrder(Order.Struct({ minY: Order.Number, minX: Order.Number })), ({ bounds }: Located) => Option.fromUndefinedOr(bounds)),
+const LEFT_TO_RIGHT = Order.mapInput(Order.Number, ({ bounds }: Located) => bounds?.minX ?? Infinity);
+const TOP_TO_BOTTOM = Order.combine(
+    Order.mapInput(Order.Number, ({ bounds }: Located) => bounds?.minY ?? Infinity),
+    LEFT_TO_RIGHT,
 );
+
+const isBeside = ({ bounds }: Located, { bounds: other }: Located) => bounds !== undefined && other !== undefined && Math.min(bounds.maxY, other.maxY) - Math.max(bounds.minY, other.minY) > Math.max(bounds.height, other.height) / 2;
 
 const decodeRecognition = Schema.decodeEffect(Recognition);
 
-const imageLines = (lines: readonly Effect.Success<ReturnType<Vision['Service']['recognizeText']>>[number][]): readonly Line[] =>
+const toLines = (lines: readonly Effect.Success<ReturnType<Vision['Service']['recognizeText']>>[number][]): readonly Line[] =>
     lines.flatMap(({ text, words, quad, confidence }) =>
         Option.fromUndefinedOr(confidence).pipe(
             Option.orElse(() => Array.findFirst(words, (word) => Option.fromUndefinedOr(word.confidence))),
@@ -66,7 +69,7 @@ const blockLines = (block: Block): readonly (typeof Recognition.Line.Encoded)[] 
 
 const project = ({ text, title, paragraphs, lists, tables }: Effect.Success<ReturnType<Vision['Service']['recognizeDocument']>>['documents'][number]): readonly Located[] => {
     const headings = Array.fromNullishOr(title).map(({ lines: raw, bounds }): Located => {
-        const lines = imageLines(raw);
+        const lines = toLines(raw);
         return { block: { _tag: 'Heading', level: 1, lines }, bounds: bounds ?? lineBounds(lines), words: wordsIn(lines) };
     });
     const listed = lists.map(({ bounds, items }): Located => {
@@ -85,25 +88,25 @@ const project = ({ text, title, paragraphs, lists, tables }: Effect.Success<Retu
     });
     const structured = [...headings, ...listed, ...tabulated];
     const owners = ownersOf(structured.flatMap(({ words }) => words));
-    const paragraphLines = paragraphs.map(({ lines }) => imageLines(lines));
-    const plain = [...paragraphLines, unclaimed(imageLines(text.lines), ownersOf(paragraphLines.flatMap(wordsIn)))].flatMap((lines) => {
+    const paragraphLines = paragraphs.map(({ lines }) => toLines(lines));
+    const plain = [...paragraphLines, unclaimed(toLines(text.lines), ownersOf(paragraphLines.flatMap(wordsIn)))].flatMap((lines) => {
         const remainder = unclaimed(lines, owners);
         return (structured.length === 0 ? [remainder] : remainder.map((line) => [line])).filter(Array.isReadonlyArrayNonEmpty).map((kept): Located => ({ block: { _tag: 'Paragraph', lines: kept }, bounds: lineBounds(kept), words: wordsIn(kept) }));
     });
-    return [...structured, ...plain].toSorted(READING);
+    return Array.match([...structured, ...plain].toSorted(TOP_TO_BOTTOM), { onEmpty: Array.empty<Located>, onNonEmpty: (blocks) => Array.groupWith(blocks, isBeside).flatMap((row) => row.toSorted(LEFT_TO_RIGHT)) });
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type) =>
+const layerNoDeps = (options: typeof Recognizer.VisionOptions.Type) =>
     Layer.effect(
         Recognizer,
         Vision.useSync((vision) => ({
             recognize: Effect.fn('Recognizer.recognize')(function* (...[raster, { languages }]: Parameters<Recognizer['Service']['recognize']>) {
                 const blocks = yield* Match.value(options).pipe(
                     Match.discriminatorsExhaustive('request')({
-                        Text: ({ words = [], level = 'Accurate' }) => Effect.map(vision.recognizeText(raster, { languages, words, level }), (lines): readonly Block[] => imageLines(lines).map((line) => ({ _tag: 'Paragraph', lines: [line] }))),
-                        Documents: ({ words = [] }) => Effect.map(vision.recognizeDocument(raster, { languages, words }), ({ documents }) => documents.flatMap((document) => project(document).map(({ block }) => block))),
+                        Text: ({ request: _, ...settings }) => Effect.map(vision.recognizeText(raster, { languages, ...settings }), (lines): readonly Block[] => toLines(lines).map((line) => ({ _tag: 'Paragraph', lines: [line] }))),
+                        Documents: ({ request: _, ...settings }) => Effect.map(vision.recognizeDocument(raster, { languages, ...settings }), ({ documents }) => documents.flatMap((document) => project(document).map(({ block }) => block))),
                     }),
                     Effect.catchReason(
                         'PlatformError',
@@ -116,6 +119,8 @@ const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type) =>
             }),
         })),
     );
+
+const VisionRecognizer = { layerNoDeps, layer: flow(layerNoDeps, Layer.provide(Vision.layer)) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -5818,6 +5818,9 @@ importers:
 
   tests/libs/typescript/macos/darwin:
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(vitest@5.2.0-beta.3)
@@ -5827,6 +5830,9 @@ importers:
       '@rasm/pdf':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/documents/pdf
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/system/process
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/observability/telemetry

@@ -14,7 +14,7 @@
     },
   ],
   "files": [
-    { "path": "../../../../libs/typescript/macos/darwin/sdk/libDarwinExports.dylib", "target-membership": [ { "build-phase": "Atelier/copy/Embed Libraries", "code-sign-on-copy": true } ] },
+    { "path": "../../../../libs/typescript/macos/darwin/native/libDarwinExports.dylib", "target-membership": [ { "build-phase": "Atelier/copy/Embed Libraries", "code-sign-on-copy": true } ] },
     { "path": "../../../../.artifacts/swift/Atelier/AppIcon.icon", "target-membership": [ "Atelier/resources" ] },
     { "path": "../../../../.artifacts/vite/@rasm/atelier/Atelier Server", "target-membership": [ "Atelier/copy/Embed Server" ] },
     { "path": "../../../../.artifacts/vite/@rasm/atelier/tsc", "target-membership": [ { "build-phase": "Atelier/copy/Embed Server", "code-sign-on-copy": true } ] },

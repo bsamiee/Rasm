@@ -1,4 +1,4 @@
-import { Host } from '@rasm/darwin/host';
+import { DarwinHost } from '@rasm/darwin/host';
 import { Action } from '@rasm/macos-automation/action';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Installation } from '@rasm/macos-automation/application/installation';
@@ -106,7 +106,7 @@ const Rectangle = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Sch
 
 // --- [RESULTS]
 
-const ReportedPressure = Host.Pressure.mapFields(
+const ReportedPressure = DarwinHost.Pressure.mapFields(
     Struct.evolve({
         memory: (memory) => memory.mapFields(Struct.evolve({ pressure: (level) => omitDefault(level, 'DISPATCH_MEMORYPRESSURE_NORMAL') })),
         thermal: (level) => omitDefault(level, 'kOSThermalPressureLevelNominal'),

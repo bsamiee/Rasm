@@ -1,4 +1,4 @@
-import { Host } from '@rasm/darwin/host';
+import { DarwinHost } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
@@ -109,7 +109,7 @@ const watchAttached = Effect.gen(function* () {
 
 class Target extends Context.Service<Target>()('@rasm/automation-tools/target', {
     make: Effect.fnUntraced(function* ({ source = () => Effect.succeedNone }: { readonly source?: ((application: Application) => ApplicationInterface['source']) | undefined } = {}) {
-        const [client, catalog, server, { pressure }] = yield* Effect.all([AutomationClient, ApplicationCatalog, Server, Host]);
+        const [client, catalog, server, { pressure }] = yield* Effect.all([AutomationClient, ApplicationCatalog, Server, DarwinHost]);
         yield* server.persist(Current, TargetState);
         yield* followInstances;
         const watchActively = yield* watchAttached;

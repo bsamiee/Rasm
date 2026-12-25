@@ -1,11 +1,11 @@
 {
     "name": "@rasm/darwin",
     "version": "0.1.0",
-    "description": "macOS system calls of a Node process through node:ffi: Core Foundation values and preferences, Darwin notifications, host pressure and power state, keychain items, Vision text and document recognition with its @rasm/pdf recognizer, the launchd job and its sockets, process inspection and code signing, unified log writes, and network, memory, and task counters",
+    "description": "macOS system calls of a Node process through node:ffi: property lists and preferences, Darwin notifications, host pressure and power state, keychain items and a key-value store over them, Vision text and document recognition with its @rasm/pdf recognizer, launchd jobs and their sockets, process inspection, code signing, unified log writes, and network, memory, and task counters",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "sdk/*.dylib"
+        "native/*.dylib"
     ],
     "os": [
         "darwin"
@@ -16,18 +16,21 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./code-signature": "./code-signature.ts",
+        "./core-foundation": "./core-foundation.ts",
         "./ffi": "./ffi.ts",
-        "./frameworks/core-foundation": "./frameworks/core-foundation.ts",
-        "./frameworks/keychain": "./frameworks/keychain.ts",
-        "./frameworks/vision": "./frameworks/vision.ts",
-        "./frameworks/vision-recognizer": "./frameworks/vision-recognizer.ts",
         "./host": "./host.ts",
+        "./keychain": "./keychain.ts",
         "./launchd": "./launchd.ts",
         "./notifications": "./notifications.ts",
+        "./process-table": "./process-table.ts",
         "./processes": "./processes.ts",
+        "./property-list": "./property-list.ts",
         "./sdk": "./sdk.ts",
         "./telemetry/kernel-statistics": "./telemetry/kernel-statistics.ts",
         "./telemetry/unified-log": "./telemetry/unified-log.ts",
+        "./vision": "./vision.ts",
+        "./vision-recognizer": "./vision-recognizer.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -44,6 +47,7 @@
         "effect": "catalog:"
     },
     "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
         "@rasm/pdf": "workspace:^",
         "@rasm/telemetry": "workspace:^",
         "@types/node": "catalog:peers",
@@ -73,7 +77,7 @@
                                     {
                                         "command": [
                                             "node",
-                                            "sdk.node.ts"
+                                            "write-sdk.ts"
                                         ],
                                         "when": [
                                             "test",

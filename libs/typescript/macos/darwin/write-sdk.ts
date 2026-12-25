@@ -1,6 +1,6 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Effect, FileSystem, Path, Record } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -15,9 +15,9 @@ runMain(
     Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const probe = yield* Path.Path.use((path) => Effect.map(fs.makeTempDirectoryScoped(), (scratch) => path.join(scratch, 'probe')));
-        yield* run(['xcrun', '--sdk', 'macosx', 'clang++', '@compile_flags.txt', ...FRAMEWORKS.flatMap((name) => ['-framework', name]), '-o', probe, 'sdk.cpp'], { ...SANITIZED, stdout: 'inherit', stderr: 'inherit' });
-        const printed = yield* run([probe], SANITIZED);
-        yield* fs.writeFileString(FILE, printed.stdout);
-        yield* run(['hk', 'check', FILE]);
+        yield* runProcess(['xcrun', '--sdk', 'macosx', 'clang++', '@compile_flags.txt', ...FRAMEWORKS.flatMap((name) => ['-framework', name]), '-o', probe, 'sdk.cpp'], { ...SANITIZED, stdout: 'inherit', stderr: 'inherit' });
+        const printed = yield* runProcess([probe], SANITIZED);
+        yield* fs.writeFile(FILE, printed.bytes);
+        yield* runProcess(['hk', 'check', FILE]);
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );

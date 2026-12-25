@@ -2,18 +2,16 @@ import { Buffer } from 'node:buffer';
 import { assert, layer, vi } from '@effect/vitest';
 import { assertInstanceOf, assertUndefined } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
-import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
-import { Vision } from '@rasm/darwin/frameworks/vision';
-import { VisionRecognizer } from '@rasm/darwin/frameworks/vision-recognizer';
-import { Notifications } from '@rasm/darwin/notifications';
+import { DarwinNotifications } from '@rasm/darwin/notifications';
 import { sdk } from '@rasm/darwin/sdk';
 import { Raster } from '@rasm/pdf/content/raster';
+import { Vision } from '@rasm/darwin/vision';
+import { VisionRecognizer } from '@rasm/darwin/vision-recognizer';
 import { PdfError } from '@rasm/pdf/errors';
 import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
-import { Cause, Effect, Exit, Fiber, Layer, Schema, Stream } from 'effect';
-import { SecureRandom } from 'effect/crypto';
-import { TestClock } from 'effect/testing';
+import { Effect, Fiber, Layer, Schema, Stream } from 'effect';
+import { Assert, TestClock } from 'effect/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,8 +39,8 @@ const CONTAINER = { text: TEXT, bounds: BOUNDS, paragraphs: [], tables: [], list
 const textRequest = { languages: [ENGLISH], words: [], level: 'Fast' } as const;
 
 const answering = Effect.fnUntraced(function* (reply: unknown, statuses: readonly number[] = [darwin_vision_status_ready], posts: Stream.Stream<string> = Stream.fromIterable(statuses.map(String))) {
-    const [{ functions }, cf, stack] = yield* Effect.all([Ffi, CoreFoundation, Ffi.scopedStack]);
-    const job = yield* Effect.fromResult(cf.createValue(yield* encodeReply(reply), stack));
+    const [{ functions, createValue }, stack] = yield* Effect.all([Ffi, Ffi.scopedStack]);
+    const job = yield* Effect.fromResult(createValue(yield* encodeReply(reply), stack));
     const text = vi.spyOn(functions, 'darwin_vision_text_start').mockReturnValue(job);
     vi.spyOn(functions, 'darwin_vision_document_start').mockReturnValue(job);
     const closed = vi.spyOn(functions, 'darwin_vision_request_close').mockReturnValue(undefined);
@@ -50,20 +48,33 @@ const answering = Effect.fnUntraced(function* (reply: unknown, statuses: readonl
     const copied = vi.spyOn(functions, 'darwin_vision_request_copy_result').mockImplementation((request, result) => {
         assert.strictEqual(request, job);
         assertInstanceOf(result, BigUint64Array);
-        const status = pending.next().value ?? darwin_vision_status_pending;
+        const status = pending.next().value ?? statuses.at(-1) ?? darwin_vision_status_pending;
         result.set([status === darwin_vision_status_ready ? functions.CFRetain(job) : 0n]);
         return status;
     });
-    const vision = yield* Vision.make.pipe(Effect.provide(Layer.mock(Notifications, { watch: () => Effect.succeed(posts) })));
+    const vision = yield* Vision.make.pipe(Effect.provide(Layer.mock(DarwinNotifications, { watch: () => Effect.succeed(posts) })));
     return { vision, text, copied, closed, job };
 });
 
 const recognizing = (options: typeof Recognizer.VisionOptions.Type, reply: unknown) =>
-    Effect.flatMap(answering(reply), ({ vision }) => Recognizer.use((recognizer) => recognizer.recognize(IMAGE, { languages: [ENGLISH] })).pipe(Effect.provide(VisionRecognizer(options).pipe(Layer.provide(Layer.succeed(Vision, vision))))));
+    Effect.flatMap(answering(reply), ({ vision }) => Recognizer.use((recognizer) => recognizer.recognize(IMAGE, { languages: [ENGLISH] })).pipe(Effect.provide(VisionRecognizer.layerNoDeps(options).pipe(Layer.provide(Layer.succeed(Vision, vision))))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, SecureRandom.layerWebCrypto))('Vision', (suite) => {
+layer(Vision.layer, { excludeTestServices: true })('Vision of the native library', (suite) => {
+    suite.effect(
+        'reports the setting the library refuses, before it recognizes anything',
+        Effect.fnUntraced(function* () {
+            const { recognizeDocument, recognizeText } = yield* Vision;
+            const count = yield* Effect.flip(recognizeDocument(IMAGE, { maximumCandidateCount: 0 }));
+            assert.include(count.reason, { _tag: 'BadArgument', method: 'recognizeDocument' });
+            assert.include(count.message, 'Count lies outside 1...10');
+            assert.include((yield* Effect.flip(recognizeText(IMAGE, { regionOfInterest: { x: 0.5, y: 0, width: 0.6, height: 1 } }))).message, 'Region lies outside the unit square');
+        }),
+    );
+});
+
+layer(Ffi.layer)('Vision of a scripted library', (suite) => {
     suite.effect.each([
         { width: 0, height: 8, data: new Uint8ClampedArray(0) },
         { width: 8, height: 0, data: new Uint8ClampedArray(0) },
@@ -94,16 +105,20 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, SecureRandom.layerWebCrypt
     );
 
     suite.effect(
-        'sends the request as UTF-8 JSON naming each language without its extensions',
+        'sends the request as UTF-8 JSON naming each language without its extensions, accurate in any language where none is stated',
         Effect.fnUntraced(function* () {
             const { vision, text } = yield* answering([]);
             yield* vision.recognizeText(IMAGE, { languages: [new Intl.Locale('en-US-u-nu-latn')], words: ['Größe'], level: 'Fast' });
+            yield* vision.recognizeText(IMAGE);
             assert.deepStrictEqual(
                 text.mock.calls.map(([, request, length]) => {
                     assertInstanceOf(request, Buffer);
                     return decodeRequest(request.toString('utf-8', 0, Number(length)));
                 }),
-                [{ languages: ['en-US'], words: ['Größe'], level: 'Fast' }],
+                [
+                    { languages: ['en-US'], words: ['Größe'], level: 'Fast' },
+                    { languages: [], words: [], level: 'Accurate' },
+                ],
             );
         }),
     );
@@ -124,7 +139,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, SecureRandom.layerWebCrypt
 
     suite.effect.each([
         { name: 'an unsupported request', reply: { $error: { _tag: 'DarwinExportsError', reason: 'unsupported', values: ['tlh'], message: 'unsupported language' } }, statuses: [darwin_vision_status_ready], tag: 'BadArgument' },
-        { name: 'a malformed request', reply: { $error: { _tag: 'DarwinExportsError', reason: 'malformed', values: [], message: 'bad request' } }, statuses: [darwin_vision_status_ready], tag: 'InvalidData' },
+        { name: 'a setting Vision holds outside its limits', reply: { $error: { _tag: 'DarwinExportsError', reason: 'malformed', values: [], message: 'Count lies outside 1...10' } }, statuses: [darwin_vision_status_ready], tag: 'BadArgument' },
         { name: 'a Vision failure', reply: { $error: { _tag: 'DarwinExportsError', reason: 'vision', values: [], message: 'vision failed' } }, statuses: [darwin_vision_status_ready], tag: 'Unknown' },
         { name: 'a reply of another shape', reply: [{ text: 'Cell' }], statuses: [darwin_vision_status_ready], tag: 'InvalidData' },
         { name: 'a failed status', reply: [], statuses: [darwin_vision_status_failed], tag: 'InvalidData' },
@@ -144,7 +159,7 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, SecureRandom.layerWebCrypt
         Effect.fnUntraced(function* () {
             const { vision } = yield* answering({ $error: { _tag: 'DarwinExportsError', reason: 'cancelled', values: [], message: 'cancelled' } });
             const exit = yield* Effect.exit(vision.recognizeText(IMAGE, { languages: [ENGLISH], words: [], level: 'Accurate' }));
-            assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+            Assert.hasInterruptsOnly(exit);
         }),
     );
 
@@ -158,6 +173,18 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, SecureRandom.layerWebCrypt
             yield* TestClock.adjust('1 millis');
             assert.strictEqual((yield* Fiber.join(pending)).reason._tag, 'TimedOut');
             assert.deepStrictEqual(closed.mock.calls, [[job]]);
+        }),
+    );
+
+    suite.effect(
+        'gives the payload of a barcode as its bytes',
+        Effect.fnUntraced(function* () {
+            const { vision } = yield* answering({ documents: [{ ...CONTAINER, barcodes: [{ symbology: 'qr', payloadData: 'AID/' }] }] });
+            const { documents } = yield* vision.recognizeDocument(IMAGE);
+            assert.deepStrictEqual(
+                documents.map(({ barcodes }) => barcodes),
+                [[{ symbology: 'qr', payloadData: Uint8Array.of(0, 128, 255) }]],
+            );
         }),
     );
 
@@ -213,6 +240,36 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, SecureRandom.layerWebCrypt
                     { _tag: 'Paragraph', lines: [{ confidence: 0.9, words: [{ text: 'Loose', confidence: 0.9, quad: { upperLeft: { x: 0, y: 8 }, upperRight: { x: 10, y: 8 }, lowerLeft: { x: 0, y: 10 }, lowerRight: { x: 10, y: 10 } } }] }] },
                 ],
             });
+        }),
+    );
+
+    suite.effect.each([
+        {
+            page: 'blocks side by side on a page that leans',
+            blocks: [
+                ['right', 11, 2, 4],
+                ['left', 0, 3, 4],
+            ],
+            read: ['left', 'right'],
+        },
+        {
+            page: 'a tall block beside two short ones',
+            blocks: [
+                ['second', 10, 5, 4],
+                ['first', 12, 0, 4],
+                ['tall', 0, 0, 9],
+            ],
+            read: ['tall', 'first', 'second'],
+        },
+    ] as const)(
+        'reads $page in the order $read',
+        Effect.fnUntraced(function* ({ blocks, read }) {
+            const paragraphs = blocks.map(([text, x, y, height]) => ({ transcript: text, lines: [{ text, confidence: 0.9, quad: { upperLeft: [x, y], upperRight: [x + 8, y], lowerLeft: [x, y + height], lowerRight: [x + 8, y + height] }, words: [], languages: [] }] }));
+            const recognized = yield* recognizing({ request: 'Documents' }, { documents: [{ ...CONTAINER, text: { transcript: '', lines: [] }, paragraphs }] });
+            assert.deepStrictEqual<readonly string[]>(
+                recognized.words.map(({ text }) => text),
+                read,
+            );
         }),
     );
 

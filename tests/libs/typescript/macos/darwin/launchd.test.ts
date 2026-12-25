@@ -1,47 +1,40 @@
-import { closeSync, fstatSync, openSync } from 'node:fs';
-import { constants, devNull } from 'node:os';
-import { join } from 'node:path';
+import { constants, userInfo } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import process from 'node:process';
+import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { assert, layer, vi } from '@effect/vitest';
 import { assertInstanceOf, assertNone, assertSome } from '@effect/vitest/utils';
+import { CoreFoundation } from '@rasm/darwin/core-foundation';
 import { Ffi } from '@rasm/darwin/ffi';
-import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
 import { Launchd } from '@rasm/darwin/launchd';
-import { Config, ConfigProvider, Duration, Effect, FileSystem, Layer, Option, PlatformError, Record, Result, Schema } from 'effect';
+import { Processes } from '@rasm/darwin/processes';
+import { DateTime, Duration, Effect, FileSystem, Layer, Option, Record, Stream, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const JOB = { Label: 'org.example.demo.agent', BundleProgram: 'Contents/MacOS/demo', ExitTimeOut: 17 };
-const BUNDLE = { path: '/Applications/Demo.app', info: { CFBundleIdentifier: 'org.example.demo', CFBundleShortVersionString: '3.7' } };
-const EXECUTABLE = join(BUNDLE.path, JOB.BundleProgram);
-const AGENTS = join(BUNDLE.path, 'Contents', 'Library', 'LaunchAgents');
 const JOBS = { 'demo.plist': JOB };
-const PREFERENCES: Record.ReadonlyRecord<string, Parameters<CoreFoundation['Service']['createValue']>[0]> = { 'network.tls': { ports: [443, 8443] }, network: { timeout: 9, tls: { ports: [80] } } };
 
-const launched = Effect.fnUntraced(function* (jobs: Record.ReadonlyRecord<string, Parameters<CoreFoundation['Service']['encodePropertyList']>[0]> = JOBS) {
-    const cf = yield* CoreFoundation;
-    const missing = (method: string, path: string) => Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method, pathOrDescriptor: path }));
-    const plists = yield* Effect.all(
-        Record.map(
-            Record.mapKeys(jobs, (name) => join(AGENTS, name)),
-            (job) => cf.encodePropertyList(job, 'kCFPropertyListXMLFormat_v1_0'),
-        ),
-    );
-    return yield* Launchd.make.pipe(
-        Effect.provideService(CoreFoundation, {
-            ...cf,
-            readBundle: (path) => Effect.succeed(path === BUNDLE.path ? Option.some({ info: BUNDLE.info, executable: Option.some(EXECUTABLE) }) : Option.none()),
-            readPreference: (domain, key) => Effect.succeed(domain === BUNDLE.info.CFBundleIdentifier ? Record.get(PREFERENCES, key) : Option.none()),
-        }),
-        Effect.provide(
-            FileSystem.layerNoop({
-                realPath: (path) => (path === process.execPath || path === EXECUTABLE ? Effect.succeed(EXECUTABLE) : missing('realPath', path)),
-                readDirectory: (path) => (path === AGENTS ? Effect.succeed([...Record.keys(jobs), 'ignored.txt']) : missing('readDirectory', path)),
-                readFile: (path) => Option.match(Record.get(plists, path), { onNone: () => missing('readFile', path), onSome: Effect.succeed }),
-            }),
-        ),
-    );
+const launched = Effect.fnUntraced(function* (jobs: (executable: string) => Record.ReadonlyRecord<string, Parameters<CoreFoundation['Service']['encodePropertyList']>[0]> = () => JOBS, watch: Processes['Service']['watch'] = () => Stream.empty) {
+    const [{ encodePropertyList }, fs] = yield* Effect.all([CoreFoundation, FileSystem.FileSystem]);
+    const bundle = join(yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath), 'Demo.app');
+    const executable = join(bundle, JOB.BundleProgram);
+    const agents = join(bundle, 'Contents', 'Library', 'LaunchAgents');
+    yield* Effect.forEach([dirname(executable), agents], (folder) => fs.makeDirectory(folder, { recursive: true }));
+    yield* fs.writeFileString(executable, '', { mode: 0o755 });
+    const plists = { [join(bundle, 'Contents', 'Info.plist')]: { CFBundleIdentifier: 'org.example.demo', CFBundleShortVersionString: '3.7', CFBundleExecutable: basename(executable) }, ...Record.mapKeys(jobs(executable), (name) => join(agents, name)) };
+    yield* Effect.forEach(Record.toEntries(plists), ([path, held]) => Effect.flatMap(encodePropertyList(held), (bytes) => fs.writeFile(path, bytes)));
+    vi.spyOn(process, 'execPath', 'get').mockReturnValue(executable);
+    return { bundle, executable, agents, launchd: yield* Launchd.make.pipe(Effect.provide(Layer.mock(Processes, { watch }))) };
 });
+
+const current = (jobs?: Parameters<typeof launched>[0]) =>
+    launched(jobs).pipe(
+        Effect.flatMap(({ launchd }) => launchd.current),
+        Effect.flatMap(Effect.fromOption),
+    );
+
+const instance = (executable: string) => ({ pid: 700, instance: '0', started: DateTime.makeUnsafe(0), ppid: 1, pgid: 700, uid: 501, ruid: 501, rgid: 20, stat: 'SRUN' as const, comm: 'demo', executable: Option.some(executable) });
 
 const activated =
     ({ ffi }: Ffi['Service'], held: Int32Array) =>
@@ -55,14 +48,18 @@ const activated =
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer))('Launchd', (suite) => {
+layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer, nodeServices))('Launchd', (suite) => {
     suite.effect(
         'reads the enclosing bundle job that runs its executable',
         Effect.fnUntraced(function* () {
             const { functions } = yield* Ffi;
             vi.spyOn(functions, 'launch_activate_socket').mockReturnValue(constants.errno.ESRCH);
-            const job = yield* launched({ 'wrong.plist': { Label: 'wrong', Program: '/usr/local/bin/unrelated' }, 'matching.plist': { ...JOB, Sockets: { Web: { SockNodeName: '127.0.0.1', SockServiceName: '8765' }, Local: [{ SockPathName: '/var/run/first.sock' }, { SockPathName: '/var/run/second.sock' }] } } });
-            assert.include(job, { identifier: BUNDLE.info.CFBundleIdentifier, version: '3.7', executable: EXECUTABLE });
+            const { executable, launchd } = yield* launched(() => ({
+                'wrong.plist': { Label: 'wrong', Program: '/usr/local/bin/unrelated' },
+                'matching.plist': { ...JOB, Sockets: { Web: { SockNodeName: '127.0.0.1', SockServiceName: '8765' }, Local: [{ SockPathName: '/var/run/first.sock' }, { SockPathName: '/var/run/second.sock' }] } },
+            }));
+            const job = yield* Effect.flatMap(launchd.current, Effect.fromOption);
+            assert.include(job, { identifier: 'org.example.demo', version: '3.7', executable });
             assertSome(job.label, 'org.example.demo.agent');
             assertSome(job.exitTimeout, Duration.seconds(17));
             assert.deepStrictEqual(job.socketPaths, ['/var/run/first.sock', '/var/run/second.sock']);
@@ -70,17 +67,17 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer))('Launchd', (suite) => {
                 Option.map(job.address, ({ host, port }) => ({ host: String(host), port })),
                 { host: '127.0.0.1', port: 8765 },
             );
-            assertNone(job.descriptors);
+            assert.deepStrictEqual(job.sockets, {});
         }),
     );
 
     suite.effect.each([
-        { launch: { BundleProgram: JOB.BundleProgram, Program: '/usr/local/bin/other' }, timeout: 17, expected: Option.some(Duration.seconds(17)) },
-        { launch: { ProgramArguments: [EXECUTABLE, '/usr/local/bin/other'] }, timeout: 0, expected: Option.none() },
+        { key: 'BundleProgram', launch: () => ({ BundleProgram: JOB.BundleProgram, Program: '/usr/local/bin/other' }), timeout: 17, expected: Option.some(Duration.seconds(17)) },
+        { key: 'ProgramArguments', launch: (executable: string) => ({ ProgramArguments: [executable, '/usr/local/bin/other'] }), timeout: 0, expected: Option.none() },
     ])(
-        'identifies a job through $launch and interprets its exit timeout of $timeout seconds',
+        'finds its job by $key and reads an exit timeout of $timeout seconds',
         Effect.fnUntraced(function* ({ launch, timeout, expected }) {
-            const job = yield* launched({ 'candidate.plist': { Label: 'org.example.candidate', ExitTimeOut: timeout, ...launch } });
+            const job = yield* current((executable) => ({ 'candidate.plist': { Label: 'org.example.candidate', ExitTimeOut: timeout, ...launch(executable) } }));
             assertSome(job.label, 'org.example.candidate');
             assert.deepStrictEqual(job.exitTimeout, expected);
         }),
@@ -89,39 +86,62 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer))('Launchd', (suite) => {
     suite.effect(
         'refuses two jobs running its executable',
         Effect.fnUntraced(function* () {
-            const error = yield* Effect.flip(launched({ 'first.plist': JOB, 'second.plist': { Label: 'another', Program: EXECUTABLE } }));
-            assert.include(error.reason, { _tag: 'InvalidData', method: 'make', pathOrDescriptor: EXECUTABLE });
-            assert.include(error.reason.message, `${AGENTS}/first.plist and ${AGENTS}/second.plist`);
+            const { executable, agents, launchd } = yield* launched((program) => ({ 'first.plist': JOB, 'second.plist': { Label: 'another', Program: program } }));
+            const { reason } = yield* Effect.flip(launchd.current);
+            assert.include(reason, { _tag: 'InvalidData', method: 'current', pathOrDescriptor: executable });
+            assert.include(reason.message, `${agents}/first.plist and ${agents}/second.plist`);
         }),
     );
 
     suite.effect(
-        'finds no job when none runs its executable',
+        'has no job when none runs its executable, and still lists those of the bundle',
         Effect.fnUntraced(function* () {
-            const error = yield* Effect.flip(launched({ 'unrelated.plist': { Label: 'unrelated', Program: '/usr/local/bin/other' } }));
-            assert.include(error.reason, { _tag: 'NotFound', method: 'make', pathOrDescriptor: EXECUTABLE });
-        }),
-    );
-
-    suite.effect(
-        'prefers the longest dotted preference key over a nested value',
-        Effect.fnUntraced(function* () {
-            const { preferences } = yield* launched();
-            const values = yield* Config.all({ ports: Config.schema(Schema.Array(Schema.Int), ['network', 'tls', 'ports']), timeout: Config.schema(Schema.Int, ['network', 'timeout']), absent: Config.option(Config.schema(Schema.String, ['network', 'missing'])) }).pipe(
-                Effect.provideService(ConfigProvider.ConfigProvider, preferences),
+            const { bundle, agents, launchd } = yield* launched(() => ({ 'agent.plist': { Label: 'org.example.other', ProgramArguments: ['bin/other', '--serve'] }, 'tool.plist': { Label: 'org.example.tool', Program: 'tool' } }));
+            assertNone(yield* launchd.current);
+            const jobs = yield* launchd.jobs(bundle);
+            assert.deepStrictEqual(
+                jobs.map(({ plist, label, programs }) => [plist, Option.getOrUndefined(label), programs]),
+                [
+                    [join(agents, 'agent.plist'), 'org.example.other', ['/bin/other']],
+                    [join(agents, 'tool.plist'), 'org.example.tool', ['/usr/bin/tool', '/bin/tool', '/usr/sbin/tool', '/sbin/tool']],
+                ],
             );
-            assert.deepStrictEqual(values, { ports: [443, 8443], timeout: 9, absent: Option.none() });
+        }),
+    );
+
+    suite.effect(
+        'refuses a job that names no program',
+        Effect.fnUntraced(function* () {
+            const { bundle, agents, launchd } = yield* launched(() => ({ 'demo.plist': { Label: 'org.example.demo' } }));
+            assert.include((yield* Effect.flip(launchd.jobs(bundle))).reason, { _tag: 'InvalidData', method: 'jobs', pathOrDescriptor: join(agents, 'demo.plist') });
+        }),
+    );
+
+    suite.effect.each([
+        { options: undefined, flags: '' },
+        { options: { restart: true, domain: 'system' }, flags: '-k ' },
+    ])(
+        'starts a job with $options and answers once it runs its own program',
+        Effect.fnUntraced(function* ({ options, flags }) {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+            yield* fs.writeFileString(join(folder, 'launchctl'), `#!/bin/sh\nprintf '%s' "$*" >"$0.arguments"\necho 700\n`, { mode: 0o755 });
+            vi.stubEnv('PATH', `${folder}:${process.env['PATH']}`);
+            const { launchd } = yield* launched(undefined, (pid) => (pid === 700 ? Stream.make(instance('/usr/libexec/xpcproxy'), instance('/usr/local/bin/demo')) : Stream.empty));
+            const running = yield* launchd.start(JOB.Label, options);
+            assertSome(running.executable, '/usr/local/bin/demo');
+            assert.strictEqual(yield* fs.readFileString(join(folder, 'launchctl.arguments')), `kickstart ${flags}-p ${options?.domain ?? `gui/${userInfo().uid}`}/${JOB.Label}`);
         }),
     );
 
     suite.effect(
         'returns every activated descriptor and frees the list launchd allocated',
         Effect.fnUntraced(function* () {
-            const [native, { activateSocket }] = yield* Effect.all([Ffi, launched()]);
+            const [native, { launchd }] = yield* Effect.all([Ffi, launched()]);
             const listed = Int32Array.of(19, 27);
             vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation(activated(native, listed));
             const freed = vi.spyOn(native.functions, 'free').mockReturnValue(undefined);
-            assertSome(yield* activateSocket('Web'), [19, 27]);
+            assertSome(yield* launchd.activate('Web'), [19, 27]);
             assert.deepStrictEqual(freed.mock.calls, [[native.ffi.getRawPointer(listed)]]);
         }),
     );
@@ -129,43 +149,44 @@ layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer))('Launchd', (suite) => {
     suite.effect(
         'reports a refused activation as PermissionDenied',
         Effect.fnUntraced(function* () {
-            const [{ functions }, { activateSocket }] = yield* Effect.all([Ffi, launched()]);
+            const [{ functions }, { launchd }] = yield* Effect.all([Ffi, launched()]);
             vi.spyOn(functions, 'launch_activate_socket').mockReturnValue(constants.errno.EACCES);
-            assert.include((yield* Effect.flip(activateSocket('Web'))).reason, { _tag: 'PermissionDenied', method: 'activateSocket', pathOrDescriptor: 'Web' });
+            assert.include((yield* Effect.flip(launchd.activate('Web'))).reason, { _tag: 'PermissionDenied', method: 'activate', pathOrDescriptor: 'Web' });
         }),
     );
 
     suite.effect(
-        'checks an inactive socket with launchd and rejects an embedded NUL before the call',
+        'finds no socket in a process launchd does not run and refuses a name holding a NUL',
         Effect.fnUntraced(function* () {
-            const [{ functions }, { activateSocket }] = yield* Effect.all([Ffi, launched()]);
-            const called = vi.spyOn(functions, 'launch_activate_socket').mockReturnValue(constants.errno.ESRCH);
-            assertNone(yield* activateSocket('Local'));
-            assert.strictEqual((yield* Effect.flip(activateSocket('Local\0extra'))).reason._tag, 'BadArgument');
-            assert.deepStrictEqual(
-                called.mock.calls.map(([name]) => name),
-                ['Local'],
-            );
+            const { launchd } = yield* launched();
+            assertNone(yield* launchd.activate('Local'));
+            assert.strictEqual((yield* Effect.flip(launchd.activate('Local\0extra'))).reason._tag, 'BadArgument');
         }),
     );
 
     suite.effect(
-        'closes the descriptors of one socket when another is inactive',
+        'holds the descriptors of each socket under its name, activating them once',
         Effect.fnUntraced(function* () {
             const native = yield* Ffi;
-            const descriptor = yield* Effect.acquireRelease(
-                Effect.sync(() => openSync(devNull, 'r')),
-                (fd) => Effect.sync(() => Result.try(() => closeSync(fd))),
-            );
             vi.spyOn(native.functions, 'free').mockReturnValue(undefined);
-            vi.spyOn(native.functions, 'launch_activate_socket')
-                .mockReturnValue(constants.errno.ESRCH)
-                .mockImplementationOnce(activated(native, Int32Array.of(descriptor)));
-            const { descriptors } = yield* launched({ 'demo.plist': { ...JOB, Sockets: { First: { SockPathName: '/var/run/first' }, Second: { SockPathName: '/var/run/second' } } } });
-            assertNone(descriptors);
-            assert.throws(() => {
-                fstatSync(descriptor);
-            }, /EBADF/v);
+            const called = vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...given) => activated(native, name === 'Admin' ? Int32Array.of(19, 27) : Int32Array.of(31))(name, ...given));
+            const { launchd } = yield* launched(() => ({ 'demo.plist': { ...JOB, Sockets: { Admin: { SockServiceName: '81' }, Web: { SockServiceName: '80' } } } }));
+            const first = yield* launchd.current;
+            const second = yield* launchd.current;
+            assert.deepStrictEqual(Option.map(first, Struct.get('sockets')), Option.some({ Admin: [19, 27], Web: [31] }));
+            assert.strictEqual(second, first);
+            assert.strictEqual(called.mock.calls.length, 2);
+        }),
+    );
+
+    suite.effect(
+        'keeps the descriptors of a socket beside one launchd holds nothing for',
+        Effect.fnUntraced(function* () {
+            const native = yield* Ffi;
+            vi.spyOn(native.functions, 'free').mockReturnValue(undefined);
+            vi.spyOn(native.functions, 'launch_activate_socket').mockImplementation((name, ...given) => (name === 'Second' ? activated(native, Int32Array.of(19))(name, ...given) : constants.errno.ESRCH));
+            const { sockets } = yield* current(() => ({ 'demo.plist': { ...JOB, Sockets: { First: { SockPathName: '/var/run/first' }, Second: { SockPathName: '/var/run/second' } } } }));
+            assert.deepStrictEqual(sockets, { Second: [19] });
         }),
     );
 });
