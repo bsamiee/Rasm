@@ -380,7 +380,7 @@ final class CanvasProjection: Observable, Sendable {
 
     private var presented: CanvasViewport? {
         registrar.access(self, keyPath: \.presented)
-        return state.withLock { state in state.leaders > 0 ? state.presented : nil }
+        return state.withLock(\.presented)
     }
 
     func displayed(_ live: CanvasViewport) -> CanvasViewport { presented ?? live }
@@ -388,7 +388,13 @@ final class CanvasProjection: Observable, Sendable {
     func stand(at viewport: CanvasViewport) { registrar.withMutation(of: self, keyPath: \.viewport) { state.withLock { state in state.viewport = viewport } } }
 
     func frame(of viewport: CanvasViewport) -> SurfaceFrame {
-        SurfaceFrame(leads: { [weak self] leads in self?.follow { state in state.leaders += leads ? 1 : -1 } }, present: { [weak self] in self?.follow { state in state.presented = viewport } })
+        SurfaceFrame(
+            leads: { [weak self] leads in
+                self?.follow { state in
+                    state.leaders += leads ? 1 : -1
+                    state.presented = state.leaders > 0 ? state.presented : nil
+                }
+            }, present: { [weak self] in self?.follow { state in state.presented = state.leaders > 0 ? viewport : nil } })
     }
 
     @MainActor private func follow(_ change: (inout sending State) -> Void) {

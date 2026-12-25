@@ -1,6 +1,7 @@
 internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
+internal import Effects
 internal import Foundation
 internal import Pointer
 internal import SwiftUI
@@ -11,6 +12,20 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CanvasViewportTests {
+    @MainActor @Test func contentStandsWhereASurfaceShowsItOnlyWhileTheSurfaceLeads() throws {
+        let live = CanvasViewport()
+        let drawn = try #require(CanvasViewport(offset: CGPoint(x: 40, y: 0), viewportSize: CGSize(width: 200, height: 150)))
+        let projection = CanvasProjection()
+        let frame = projection.frame(of: drawn)
+        frame.leads(true)
+        frame.present()
+        expectNoDifference(projection.displayed(live), drawn)
+        frame.leads(false)
+        frame.present()
+        projection.frame(of: live).leads(true)
+        expectNoDifference(projection.displayed(live), live)
+    }
+
     @Test func zoomControlsKeepSmallerContentCenteredAndPreserveUnboundedCanvases() throws {
         let content = CGRect(x: 0, y: 0, width: 300, height: 200)
         let viewport = try #require(CanvasViewport(offset: CGPoint(x: -75, y: -50), viewportSize: CGSize(width: 200, height: 150)))

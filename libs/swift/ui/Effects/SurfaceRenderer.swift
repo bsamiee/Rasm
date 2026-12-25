@@ -18,6 +18,7 @@ struct SurfaceSnapshot<State: Equatable & Sendable>: Sendable {
     let drawnExtent: CGSize
     let prepared: Renderer?
     let nominalInterval: TimeInterval?
+    let willPresent: @MainActor @Sendable (_ isLatest: Bool) -> Void
     let observePresentation: (@Sendable (State, any CAMetalDrawable, SurfaceAttempt) -> Void)?
 
     var isActive: Bool { visibleExtent != nil && !renderActivity.isPaused && budget.permitsShaders && content.cadence != .request(nil) }
@@ -59,21 +60,19 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
     private let session: ComputeEffectSession
     private let scheduler: SharedTickScheduler?
     private let requests: SurfacePresentationRequests
-    private let willPresent: @MainActor @Sendable () -> Void
     private let statusChanged: @Sendable () -> Void
     private let held: Mutex<Held>
     private let completions: AsyncStream<SurfaceCompletion>.Continuation
 
     init(
         id: UUID, snapshot: SurfaceSnapshot<State>, ring: FrameRing, session: ComputeEffectSession, requests: SurfacePresentationRequests, scheduler: SharedTickScheduler?,
-        resuming progress: (clock: SurfaceRenderClock, pacing: FramePacing), willPresent: @escaping @MainActor @Sendable () -> Void, statusChanged: @escaping @Sendable () -> Void
+        resuming progress: (clock: SurfaceRenderClock, pacing: FramePacing), statusChanged: @escaping @Sendable () -> Void
     ) {
         self.id = id
         self.ring = ring
         self.session = session
         self.requests = requests
         self.scheduler = scheduler
-        self.willPresent = willPresent
         self.statusChanged = statusChanged
         var pacing = progress.pacing
         snapshot.nominalInterval.map { interval in pacing.target(interval) }
@@ -182,9 +181,13 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
                 let passes = try make(target.frame, active.content.state, draft.context, active.budget)
                 switch (passes.isEmpty, active.configuration.emptyFrame) {
                 case (true, .skip):
-                    held.withLock { current in current.schedule.accept(draft.attempt) }
+                    let isLatest = held.withLock { current in
+                        current.clock = current.schedule.encoding === draft.attempt ? draft.clock : current.clock
+                        current.schedule.accept(draft.attempt)
+                        return current.schedule.isLatest(draft.attempt)
+                    }
                     end(draft.attempt)
-                    (isLatest(draft.attempt) ? willPresent : nil).map { present in _ = Task { @MainActor in present() } }
+                    Task { @MainActor in active.willPresent(isLatest) }
                 case (true, .clear): finish(draft, try tick.clear(on: ring, validate: validate))
                 case (false, _):
                     switch try renderer.trySubmit(passes + target.finish, on: ring, bundle: bundle, drawable: tick.drawable, label: label, validate: validate) {
@@ -235,7 +238,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
                 active.observePresentation?(active.content.state, draft.tick.drawable, claimed)
                 switch active.content.program.execution {
                 case nil:
-                    (isLatest(claimed) ? willPresent : nil).map { present in MainActor.assumeIsolated(present) }
+                    MainActor.assumeIsolated { active.willPresent(isLatest(claimed)) }
                     draft.tick.drawable.present()
                 case .some: draft.tick.present(transactionally: active.configuration.presentsWithTransaction)
                 }

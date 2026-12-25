@@ -214,7 +214,6 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
         let surface = MetalSurfaceView(content: content, configuration: configuration, context: effectContext, budget: policy.budget, renderActivity: policy.effectiveActivity, pipelines: pipelines)
         surface.isInView = showsSurfaces
         surface.follow(environment.surfaceFrame)
-        environment.surfaceFrame?.leads(true)
         surface.onPresentation = onPresentation
         surface.onStatusChange = statusHandler
         surface.emitCurrentStatus()
@@ -232,14 +231,14 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
     }
 
     static func dismantleNSView(_ nsView: MetalSurfaceView<State>, coordinator _: ()) {
-        nsView.endLeading()
+        nsView.follow(nil)
         nsView.tearDown()
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@MemberwiseInit(.package) package struct SurfaceFrame {
+@MemberwiseInit(.package) package struct SurfaceFrame: Sendable {
     package let leads: @MainActor (Bool) -> Void
     package let present: @MainActor () -> Void
 }

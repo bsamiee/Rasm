@@ -320,7 +320,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Canvas", "libs/swift/ui/Canvas",
             ["Color", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Interface", "Pointer", "Rendering", "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit", "OrderedCollections"],
-            swift: resourceSwiftSettings), Suite(["Interface", "Pointer", "Algorithms", "OrderedCollections"], metal: [])
+            swift: resourceSwiftSettings), Suite(["Effects", "Interface", "Pointer", "Algorithms", "OrderedCollections"], metal: [])
     ),
     (
         library(
