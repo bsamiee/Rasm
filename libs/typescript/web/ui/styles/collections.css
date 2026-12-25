@@ -38,7 +38,7 @@
 
     [part~='Collection-count'] { font-size: var(--text--1); font-variant-numeric: tabular-nums; color: var(--color-secondary); }
 
-    [part~='Collection-row'] { position: relative; contain-intrinsic-block-size: auto var(--control-size); padding-block: var(--space-2xs); padding-inline: calc(var(--space-2xs) + var(--depth, 0) * var(--indent, 1.5rem)) var(--space-2xs); content-visibility: auto; border-radius: var(--control-radius); }
+    [part~='Collection-row'] { position: relative; contain-intrinsic-block-size: auto max(var(--target-minimum), 1lh); padding-block: var(--space-2xs); padding-inline: calc(var(--space-2xs) + var(--depth, 0) * var(--indent, 1.5rem)) var(--space-2xs); content-visibility: auto; border-radius: var(--control-radius); }
 
     [part~='Collection-item'] { flex: 1; min-inline-size: 0; }
 
@@ -117,15 +117,21 @@
 
         > [part~='scroller'] { max-inline-size: 100%; overflow-inline: auto; overscroll-behavior-inline: contain; }
 
-        [part~='Collection-root'] { display: table; min-inline-size: 100%; border-spacing: 0; border-collapse: separate; }
+        [part~='Collection-root'] { display: block; inline-size: max(100%, var(--columns-size, 0px)); }
 
-        [part~='Collection-row'] { content-visibility: visible; }
+        :is(thead, tbody, tfoot) { display: block; }
 
-        :is(td, th) { max-inline-size: var(--column-width, none); overflow: hidden; text-overflow: ellipsis; text-align: start; white-space: nowrap; }
+        tr { display: grid; grid-template-columns: var(--columns, none); align-items: stretch; }
+
+        [part~='Collection-row'] { contain-intrinsic-block-size: auto calc(max(var(--target-minimum), 1lh) + 2 * var(--control-padding-block) + var(--border-width)); padding: 0; border-radius: 0; }
+
+        [part~='CollectionTable-heading'] > td { grid-column: 1 / -1; }
+
+        :is(td, th) { align-content: center; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; white-space: nowrap; }
 
         :is(td, th)[data-numeric] { font-variant-numeric: tabular-nums; text-align: end; }
 
-        thead th { position: relative; inline-size: var(--column-width, auto); min-inline-size: var(--column-width, 0); overflow: visible; background: var(--color-canvas); }
+        thead th { position: relative; overflow: visible; background: var(--color-canvas); }
 
         [data-pinned] { position: sticky; z-index: var(--z-index-raised); background: var(--color-canvas); }
 

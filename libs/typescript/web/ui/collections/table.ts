@@ -142,10 +142,12 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
             return Number.sumAll(Array.takeWhile(line, (column) => column.id !== id).map(({ width }) => width ?? pinnedWidth));
         };
         const columnAttributes = ({ id, pin }: CollectionQuery['columns'][number]) => ({ 'data-pinned': pin ?? undefined, 'data-numeric': isNumeric(id) ? '' : undefined });
-        const columnStyle = ({ id, pin, width }: CollectionQuery['columns'][number]) => {
+        const columnTracks = visible.map(({ id, pin, width }) => {
             const size = width ?? (pin === null ? undefined : pinnedWidth);
-            return { ...(size !== undefined && { '--column-width': `${size}px` }), ...(pin !== null && { '--column-offset': `${readOffset(id, pin)}px` }) };
-        };
+            const { minimum, share } = fields[id]?.control._tag === 'Text' ? { minimum: '10rem', share: 2 } : { minimum: '7rem', share: 1 };
+            return size === undefined ? { minimum, track: `minmax(${minimum}, ${share}fr)` } : { minimum: `${size}px`, track: `${size}px` };
+        });
+        const columnStyle = ({ id, pin }: CollectionQuery['columns'][number]) => (pin === null ? {} : { '--column-offset': `${readOffset(id, pin)}px` });
         const menuItem = (label: string, next: CollectionQuery) => collection.queryTrigger(decorate(h.button, 'item', { variant: 'ghost' }).key(label).attr('type', 'button'), next).children(label);
         const header = (column: CollectionQuery['columns'][number], index: number) => {
             const { id, pin, width } = column;
@@ -158,7 +160,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
             const later = visible[index + 1];
             return h.th
                 .key(id)
-                .attrs({ scope: 'col', 'aria-label': label, 'aria-sort': sort === undefined ? undefined : direction, ...columnAttributes(column) })
+                .attrs({ scope: 'col', role: 'columnheader', 'aria-label': label, 'aria-sort': sort === undefined ? undefined : direction, ...columnAttributes(column) })
                 .style(columnStyle(column))
                 .children(
                     collection.queryTrigger(h.button.key('sort').attrs({ type: 'button', part: 'CollectionTable-sort' }), query.toggleSort(id, { descending: descendingFirst.has(fields[id]?.control._tag ?? '') })).children(label),
@@ -205,7 +207,7 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
                     ? undefined
                     : h.tr
                           .key('heading')
-                          .attr('part', 'CollectionTable-heading')
+                          .attrs({ part: 'CollectionTable-heading', role: 'row' })
                           .children(h.td.attrs({ role: 'gridcell', colspan: `${visible.length}` }).children(h.div.attr('part', 'CollectionTable-lead').children(collection.expandButton(h.button, list.id), h.span(list.title), h.span.attr('part', 'Collection-count').children(`${list.count}`)))),
                 list.rows.map(row),
             );
@@ -234,16 +236,16 @@ const CollectionTable = <Item, Name extends string = string, Msg = never, R = ne
             decorate(h.div, 'scroller')
                 .key('scroller')
                 .children(
-                    collection.root(decorate(h.table, 'table')).children(
-                        h.thead.children(h.tr.children(visible.map(header))),
+                    collection.root(decorate(h.table, 'table').style({ '--columns': columnTracks.map(({ track }) => track).join(' '), '--columns-size': `calc(${columnTracks.map(({ minimum }) => minimum).join(' + ')})` })).children(
+                        h.thead.attr('role', 'rowgroup').children(h.tr.attr('role', 'row').children(visible.map(header))),
                         lists.filter(({ count }) => count > 0).map(group),
                         hasTotals
-                            ? h.tfoot.children(
-                                  h.tr.children(
+                            ? h.tfoot.attr('role', 'rowgroup').children(
+                                  h.tr.attr('role', 'row').children(
                                       visible.map((column, index) =>
                                           h.td
                                               .key(column.id)
-                                              .attrs(columnAttributes(column))
+                                              .attrs({ role: 'gridcell', ...columnAttributes(column) })
                                               .style(columnStyle(column))
                                               .children(UndefinedOr.match(totalReaders[column.id], { onUndefined: () => (index === 0 ? messages.total : undefined), onDefined: (read) => read(rows.map(({ item }) => item)) })),
                                       ),
