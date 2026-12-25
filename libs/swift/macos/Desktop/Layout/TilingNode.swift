@@ -345,15 +345,14 @@ private struct TilePlacement<WindowID: Hashable & Sendable>: Hashable, Sendable 
     }
 
     func filling(_ bounds: CGRect, gap: Double, accordionOffset: Double) -> Self {
+        let areas: [CGRect] =
+            switch node {
+            case .stack: []
+            case .container(let container): container.areas(in: bounds, gap: gap, accordionOffset: accordionOffset, minima: children.map(\.minimum))
+            }
         var filled = self
         filled.bounds = bounds
-        switch node {
-        case .stack: ()
-        case .container(let container):
-            filled.children = zip(children, container.areas(in: bounds, gap: gap, accordionOffset: accordionOffset, minima: children.map(\.minimum))).map { child, area in
-                child.filling(area, gap: gap, accordionOffset: accordionOffset)
-            }
-        }
+        filled.children = zip(children, areas).map { child, area in child.filling(area, gap: gap, accordionOffset: accordionOffset) }
         return filled
     }
 }

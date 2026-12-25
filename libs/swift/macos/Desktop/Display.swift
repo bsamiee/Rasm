@@ -43,7 +43,7 @@ public struct MenuBarClearance: Hashable, Sendable {
     public static func uniform(_ radius: Double) -> Self { Self(topLeading: radius, topTrailing: radius, bottomLeading: radius, bottomTrailing: radius) }
 }
 
-@dynamicMemberLookup public struct Display: Codable, Hashable, Identifiable, Sendable {
+@MemberwiseInit(.public) @dynamicMemberLookup public struct Display: Codable, Hashable, Identifiable, Sendable {
     public struct Configuration: Codable, Hashable, Identifiable, Sendable {
         public enum Scope: Sendable {
             case active
@@ -131,18 +131,10 @@ public struct MenuBarClearance: Hashable, Sendable {
 
     public let configuration: Configuration
     public let usableBounds: CGRect
-    public let safeAreaInsets: PaddingInsets
-    public let notch: CGRect?
-    public let bezelRadii: BezelRadii
-    public let stageManagerEdge: DisplayDirection?
-
-    public init(
-        configuration: Configuration, usableBounds: CGRect, safeAreaInsets: PaddingInsets = .zero, notch: CGRect? = nil, bezelRadii: BezelRadii = .zero, stageManagerEdge: DisplayDirection? = nil
-    ) {
-        (self.configuration, self.usableBounds, self.safeAreaInsets, self.notch, self.bezelRadii, self.stageManagerEdge) = (
-            configuration, usableBounds, safeAreaInsets, notch, bezelRadii, stageManagerEdge
-        )
-    }
+    @Init(default: PaddingInsets.zero) public let safeAreaInsets: PaddingInsets
+    @Init(default: nil) public let notch: CGRect?
+    @Init(default: BezelRadii.zero) public let bezelRadii: BezelRadii
+    @Init(default: nil) public let stageManagerEdge: DisplayDirection?
 
     public init(unobstructed configuration: Configuration) { self.init(configuration: configuration, usableBounds: configuration.bounds) }
 

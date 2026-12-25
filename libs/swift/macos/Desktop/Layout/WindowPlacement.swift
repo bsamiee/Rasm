@@ -121,13 +121,11 @@ public enum LayoutAxis: String, Hashable, Codable, Sendable {
     public static func resize(edge: DisplayDirection, delta: Double, pinThreshold: Double = 0) -> Self { .resize(edges: [edge], delta: edge.displacement(delta), pinThreshold: pinThreshold) }
 }
 
-public struct WindowPlacement: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct WindowPlacement: Hashable, Codable, Sendable {
     public let frame: CGRect
     public let bounds: CGRect
-    private let alignment: CGPoint
-    private let point: CGPoint?
-
-    public init(frame: CGRect, bounds: CGRect, alignment: CGPoint = .zero, at point: CGPoint? = nil) { (self.frame, self.bounds, self.alignment, self.point) = (frame, bounds, alignment, point) }
+    @Init(.public, default: CGPoint.zero) private let alignment: CGPoint
+    @Init(.public, default: nil, label: "at") private let point: CGPoint?
 
     public init(frame: CGRect, bounds: CGRect, preservingEdgesOf original: CGRect) {
         self.init(

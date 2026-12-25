@@ -47,11 +47,9 @@ public enum DisplayDirection: String, Hashable, Codable, Sendable, CaseIterable 
         case .direction(let direction): return Display.directionalTarget(from: origin, direction: direction, in: usable, wrap: wraps)
         case .index(let slot): return slot > 0 && slot <= usable.count ? Display.zOrdered(usable, bounds: \.bounds)[slot - 1] : nil
         case .next, .previous:
-            let ordered = order == .clockwise && usable.count > 2 ? Display.clockwise(usable, bounds: \.bounds) : Display.zOrdered(usable, bounds: \.bounds)
-            return ordered.firstIndex { display in display.id == origin }.flatMap { index in
-                let next = index + (self == .next ? 1 : -1)
-                return ordered.indices.contains(next) ? ordered[next] : wraps ? (self == .next ? ordered.first : ordered.last) : nil
-            }
+            let ring = order == .clockwise && usable.count > 2 ? Display.clockwise(usable, bounds: \.bounds) : Display.zOrdered(usable, bounds: \.bounds)
+            let ordered = self == .next ? ring : ring.reversed()
+            return ordered.firstIndex { display in display.id == origin }.flatMap { index in ordered.dropFirst(index + 1).first ?? (wraps ? ordered.first : nil) }
         }
     }
 }
