@@ -12,6 +12,13 @@ internal import Testing
 @testable internal import Automation
 @testable internal import WindowServer
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private enum Delivery: Equatable {
+    case stamped(CGEventType, for: pid_t, version: UInt32)
+    case posted(CGEventType, to: pid_t, window: Int64)
+}
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let dragCases: [(record: WindowRecord, draggingFrame: CGRect?)] = [
@@ -117,51 +124,30 @@ struct PointerTests {
         expectNoDifference(posted.withLock(\.self), [])
     }
 
-    @Test func authenticatesPointerAndRemoteOwnerEventsAgainstWindowOwnerConnection() async throws {
+    @Test(arguments: [(.button(.left), [SIMD2(120, 220)], [.mouseMoved, .leftMouseDown, .leftMouseUp]), (.key(.code(0)), [], [.keyDown, .keyUp])] as [(Input.Contact, [SIMD2<Double>], [CGEventType])])
+    func eachEventGoesToTheProcessThatOwnsTheWindowOnceStampedAsItsOwn(contact: Input.Contact, path: [SIMD2<Double>], types: [CGEventType]) async throws {
         let owner = ProcessInfo.processInfo.processIdentifier
-        let authenticated = Mutex<[(type: CGEventType, pid: pid_t, version: UInt32)]>([])
-        let posted = Mutex<[(type: CGEventType, pid: pid_t, window: Int64)]>([])
-        let window: WindowRecord = {
-            var record = WindowRecord(id: 41, ownerPID: owner, bounds: CGRect(x: 100, y: 200, width: 64, height: 48))
-            record.ownerConnection = 77
-            return record
-        }()
+        let deliveries = Mutex<[Delivery]>([])
+        var window = WindowRecord(id: 41, ownerPID: owner, bounds: CGRect(x: 100, y: 200, width: 64, height: 48))
+        window.ownerConnection = 77
         let windowField = try #require(CGEventField.windowNumber)
         let connection = try ServerConnection(
             transport: ServerTransport(
                 connectionIdentity: { cid in cid == 77 ? (owner, 99) : nil },
                 authenticateEvent: { event, pid, version in
-                    authenticated.withLock { held in held.append((event.type, pid, version)) }
+                    deliveries.withLock { held in held.append(.stamped(event.type, for: pid, version: version)) }
                     return true
-                }, postEvent: { event, pid in posted.withLock { held in held.append((event.type, pid, event.getIntegerValueField(windowField))) } },
-                windows: { _, ids, _ in [window].filter { record in ids.isEmpty || ids.contains(record.id) } }))
+                }, postEvent: { event, pid in deliveries.withLock { held in held.append(.posted(event.type, to: pid, window: event.getIntegerValueField(windowField))) } },
+                windows: { [window] _, ids, _ in [window].filter { record in ids.isEmpty || ids.contains(record.id) } }))
         var generator = SystemRandomNumberGenerator()
-        let clickSource = try #require(CGEventSource(stateID: .privateState))
-        let click = Input(
-            contact: .button(.left), path: [ActionStep.Sample(at: SIMD2(120, 220))], hold: .zero, modifiers: [], schedule: Input.Schedule(count: 1, every: nil, jitter: .zero),
+        let source = try #require(CGEventSource(stateID: .privateState))
+        let input = Input(
+            contact: contact, path: path.map { point in ActionStep.Sample(at: point) }, hold: .zero, modifiers: [], schedule: Input.Schedule(count: 1, every: nil, jitter: .zero),
             edges: Set(ActionStep.Edge.allCases))
-        let clickEvents = try click.timeline(
-            doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: clickSource)
-        let clickResult = try await InputRoute.window(number: 41).post(
-            Input.Timeline(source: clickSource, events: clickEvents, partials: []), for: owner &+ 1, connection: connection, clock: ImmediateClock(), matching: { _ in })
-        expectNoDifference(clickResult.posted, 3)
-        expectNoDifference(authenticated.withLock { held in held.map(\.pid) }, [owner, owner, owner])
-        expectNoDifference(authenticated.withLock { held in held.map(\.version) }, [99, 99, 99])
-        expectNoDifference(posted.withLock { held in held.map(\.type) }, [.mouseMoved, .leftMouseDown, .leftMouseUp])
-        expectNoDifference(posted.withLock { held in held.map(\.window) }, [41, 41, 41])
-
-        authenticated.withLock { held in held.removeAll() }
-        posted.withLock { held in held.removeAll() }
-        let keySource = try #require(CGEventSource(stateID: .privateState))
-        let key = Input(contact: .key(.code(0)), path: [], hold: .zero, modifiers: [], schedule: Input.Schedule(count: 1, every: nil, jitter: .zero), edges: Set(ActionStep.Edge.allCases))
-        let keyEvents = try key.timeline(
-            doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: keySource)
-        let keyResult = try await InputRoute.window(number: 41).post(
-            Input.Timeline(source: keySource, events: keyEvents, partials: []), for: owner &+ 1, connection: connection, clock: ImmediateClock(), matching: { _ in })
-        expectNoDifference(keyResult.posted, 2)
-        expectNoDifference(authenticated.withLock { held in held.map(\.pid) }, [owner, owner])
-        expectNoDifference(authenticated.withLock { held in held.map(\.version) }, [99, 99])
-        expectNoDifference(posted.withLock { held in held.map(\.pid) }, [owner, owner])
-        expectNoDifference(posted.withLock { held in held.map(\.window) }, [41, 41])
+        let events = try input.timeline(doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: source)
+        let result = try await InputRoute.window(number: 41).post(
+            Input.Timeline(source: source, events: events, partials: []), for: owner &+ 1, connection: connection, clock: ImmediateClock(), matching: { _ in })
+        expectNoDifference(result.posted, types.count)
+        expectNoDifference(deliveries.withLock(\.self), types.flatMap { type in [.stamped(type, for: owner, version: 99), .posted(type, to: owner, window: 41)] })
     }
 }
