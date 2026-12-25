@@ -11,9 +11,7 @@ public struct CopyButton: View {
 
     @State private var copied: UUID?
 
-    public init(
-        _ title: Text? = nil, symbols: (copy: String, copied: String) = ("doc.on.doc", "checkmark"), feedbackDuration: Duration = .seconds(2), copy: @escaping @MainActor () -> Bool
-    ) {
+    public init(_ title: Text? = nil, symbols: (copy: String, copied: String) = ("doc.on.doc", "checkmark"), feedbackDuration: Duration = .seconds(2), copy: @escaping @MainActor () -> Bool) {
         self.title = title ?? Text("Copy", bundle: .module)
         self.symbols = symbols
         self.feedbackDuration = feedbackDuration
@@ -21,8 +19,7 @@ public struct CopyButton: View {
     }
 
     public init(
-        _ title: Text? = nil, symbols: (copy: String, copied: String) = ("doc.on.doc", "checkmark"), feedbackDuration: Duration = .seconds(2),
-        text: @autoclosure @escaping @MainActor () -> String
+        _ title: Text? = nil, symbols: (copy: String, copied: String) = ("doc.on.doc", "checkmark"), feedbackDuration: Duration = .seconds(2), text: @autoclosure @escaping @MainActor () -> String
     ) {
         self.init(title, symbols: symbols, feedbackDuration: feedbackDuration) {
             NSPasteboard.general.clearContents()

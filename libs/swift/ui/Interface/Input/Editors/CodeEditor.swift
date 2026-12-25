@@ -371,10 +371,7 @@ public struct CodeEditor: View {
                 HStack {
                     Text(title).textRole(.headline)
                     Spacer(minLength: 0)
-                    CopyFeedbackButton(Text("Copy code", bundle: .module)) {
-                        NSPasteboard.general.clearContents()
-                        return NSPasteboard.general.setString(session.document.text, forType: .string)
-                    }
+                    CopyButton(Text("Copy code", bundle: .module), text: session.document.text).labelStyle(.iconOnly).imageScale(.small).buttonStyle(.surface(in: .circle)).actionPresentation(.icon)
                 }
             case .hidden: EmptyView()
             }
