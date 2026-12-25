@@ -77,7 +77,7 @@ private func session(onConsole: Bool = true, locked: Bool = false, asleep: Bool 
 
 @Test(arguments: [(-14, CGPoint(x: 5, y: 50), false), (0, CGPoint(x: 1, y: 1), true), (18, CGPoint(x: 5, y: 50), true), (18, CGPoint(x: 1, y: 1), false)] as [(CGFloat, CGPoint, Bool)])
 func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, point: CGPoint, isInside: Bool) {
-    #expect(NotchIslandShape(topCornerRadius: radius, bottomCornerRadius: 20).path(in: CGRect(x: 0, y: 0, width: 320, height: 140)).contains(point) == isInside)
+    expectNoDifference(NotchIslandShape(topCornerRadius: radius, bottomCornerRadius: 20).path(in: CGRect(x: 0, y: 0, width: 320, height: 140)).contains(point), isInside)
 }
 
 // --- [CHROME]
@@ -92,7 +92,7 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
 
 @Test(arguments: [(.regular, false, true), (.regular, true, false), (nil, false, false)] as [(NSGlassEffectView.Style?, Bool, Bool)]) func aPanelDrawsGlassUnlessAPersonOrItsProfileRefusesIt(
     style: NSGlassEffectView.Style?, reducesTransparency: Bool, isGlass: Bool
-) { #expect(PanelChromeConfiguration(glassStyle: style).usesNativeGlass(in: .system, reduceTransparency: reducesTransparency) == isGlass) }
+) { expectNoDifference(PanelChromeConfiguration(glassStyle: style).usesNativeGlass(in: .system, reduceTransparency: reducesTransparency), isGlass) }
 
 // --- [TRANSITION]
 
@@ -100,8 +100,8 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
     policy: Motion.Policy, grows: Bool, fades: Bool
 ) {
     let transition = SurfaceTransitionConfiguration.resolved(for: policy)
-    #expect((transition.sample(phase: .opening, progress: 0).scale < 1) == grows)
-    #expect((transition.openDuration > 0) == fades)
+    expectNoDifference(transition.sample(phase: .opening, progress: 0).scale < 1, grows)
+    expectNoDifference(transition.openDuration > 0, fades)
 }
 
 @Test(arguments: [(.opening, 0, 1), (.closing, 1, 0)] as [(SurfaceTransitionPhase, Double, Double)]) func aPanelEndsWhereItsTransitionLeads(phase: SurfaceTransitionPhase, start: Double, end: Double) {
@@ -167,7 +167,7 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
     panel.setHitRegion { point, bounds in point.x <= bounds.width * 0.5 }
     panel.show(at: .frame(place))
     panel.applyProfile(profile)
-    #expect(panel.contains(CGPoint(x: x, y: 30)) == takes)
+    expectNoDifference(panel.contains(CGPoint(x: x, y: 30)), takes)
 }
 
 @MainActor @Test(arguments: [(.programmatic, place), (.closed, nil)] as [(DismissReason, CGRect?)]) func aHiddenPanelKeepsItsPlaceAndAClosedOneForgetsIt(reason: DismissReason, frame: CGRect?) {

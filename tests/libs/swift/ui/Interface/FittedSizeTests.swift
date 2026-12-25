@@ -1,4 +1,5 @@
 internal import CoreGraphics
+internal import CustomDump
 internal import Testing
 
 @testable internal import Interface
@@ -57,5 +58,5 @@ private struct Fitting {
     _ = panel.settle { panel in CGSize(width: 300, height: panel.height == 100 ? 200 : 100) }
     let follows = panel.layOut(CGSize(width: 300, height: 150), after: .seconds(2))
     #expect(follows)
-    #expect(panel.size.value?.height == 150)
+    expectNoDifference(panel.size.value, CGSize(width: 300, height: 150))
 }
