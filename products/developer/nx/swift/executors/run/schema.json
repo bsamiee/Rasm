@@ -3,24 +3,24 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "runs": { "type": "array", "description": "Invocations as argument lists, run in order up to the first failure", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
-        "checks": { "type": "array", "description": "Invocations run in order after successful runs, collecting all failures", "default": [], "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
-        "within": { "type": "number", "description": "Seconds after which a check still running ends with the processes it started" },
+        "commands": { "type": "array", "description": "Invocations as argument lists, run in order up to the first failure", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
+        "checks": { "type": "array", "description": "Invocations run in order after successful commands, collecting all failures", "default": [], "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
+        "timeLimit": { "type": "number", "description": "Seconds after which a check still running ends with the processes it started" },
         "results": { "type": "array", "description": "Result bundle path of each check by index, replaced by each run", "items": { "type": "string" } },
         "stage": { "type": "string", "minLength": 1, "description": "Folder Xcode leaves unwatched, on the volume of the results paths, where xcodebuild writes each result bundle before it moves to its results path, the folder of that path when absent" },
         "sdk": { "type": "string", "minLength": 1, "description": "Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations" },
-        "log": { "type": "string", "minLength": 1, "description": "Workspace-relative file holding the newest Swift compiler invocation of each source the runs of every task naming it compiled" },
-        "record": {
+        "compilerLog": { "type": "string", "minLength": 1, "description": "Workspace-relative file holding the newest Swift compiler invocation of each source the commands of every task naming it compiled" },
+        "refresh": {
             "type": "object",
-            "properties": { "folders": { "type": "array", "items": { "type": "string" } }, "runs": { "type": "array", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } } },
+            "properties": { "folders": { "type": "array", "items": { "type": "string" } }, "commands": { "type": "array", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } } },
             "required": ["folders"],
             "additionalProperties": true,
-            "description": "Folders of the modules the Swift sources of the checks read, and invocations run to refresh log when it lacks a checked source or a source it lists below folders changed after it"
+            "description": "Folders of the modules the Swift sources of the checks read, and invocations run to refresh compilerLog when it lacks a checked source or a source it lists below folders changed after it"
         },
         "outputs": { "type": "array", "description": "Paths declared as task outputs via {options.outputs.<n>}", "items": { "type": "string" } },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["runs"],
+    "required": ["commands"],
     "additionalProperties": true,
     "description": "Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks"
 }

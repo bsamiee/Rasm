@@ -1,20 +1,20 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
-import { run } from '@rasm/nx-swift/executors/run/executor';
+import { runExecutor } from '@rasm/nx-swift/executors/run/executor';
 import { SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 import { Effect, Formatter, Record } from 'effect';
 import { describe, expect } from 'vitest';
-import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const linked = (edges: readonly { readonly target: string }[] | undefined) => (edges ?? []).map(({ target }) => target).toSorted();
-const repeated = async (workspace: Workspace) => [await workspace.graph(swiftPlugin), await workspace.graph(swiftPlugin)] as const;
+const targetsOf = (edges: readonly { readonly target: string }[] | undefined) => (edges ?? []).map(({ target }) => target).toSorted();
+const graphTwice = async (workspace: Workspace) => [await workspace.graph(swiftPlugin), await workspace.graph(swiftPlugin)] as const;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -50,7 +50,7 @@ const it = test
 
 describe('projects from SwiftPM manifests', () => {
     it('reads a package with a remote dependency and no resolved file without resolving or fetching it', ({ graph, fileWorkspace }) => {
-        expect({ inferred: 'Remote' in graph.nodes, fetched: ['packages/remote/Package.resolved', '.cache/swiftpm/packages/remote/.build/checkouts'].filter((at) => existsSync(join(fileWorkspace.root, at))) }).toStrictEqual({ inferred: true, fetched: [] });
+        expect({ inferred: 'Remote' in graph.nodes, fetched: ['packages/remote/Package.resolved', '.cache/swiftpm/packages/remote/.build/checkouts'].filter((path) => existsSync(join(fileWorkspace.root, path))) }).toStrictEqual({ inferred: true, fetched: [] });
     });
 
     it('infers one project per package, the workspace scheme building it naming and holding it, and one per module other than a test at the module folder', ({ graph }) => {
@@ -77,14 +77,14 @@ describe('projects from SwiftPM manifests', () => {
         { project: 'Tool', linked: ['Middle'] },
         { project: 'Fixture-Package', linked: ['Core', 'Loose', 'Middle', 'Tool'] },
         { project: 'Viewer', linked: ['Middle', 'Probe'] },
-    ])('links $project to each module it imports or its scheme builds, and to no whole package', ({ project, linked: expected }, { graph }) => {
-        expect(linked(graph.dependencies[project])).toStrictEqual(expected);
+    ])('links $project to each module it imports or its scheme builds, and to no whole package', ({ project, linked }, { graph }) => {
+        expect(targetsOf(graph.dependencies[project])).toStrictEqual(linked);
     });
 
     it('merges the Swift package and the Xcode project sharing one folder into one project building with both tools', async ({ graph, fileWorkspace }) => {
-        const { runs } = await fileWorkspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'build' });
+        const { commands } = await fileWorkspace.targetOptions(runExecutor.options, { graph, project: 'Viewer', target: 'build' });
 
-        expect(runs.map(([tool]) => tool)).toStrictEqual(['swift', 'xcodebuild']);
+        expect(commands.map(([tool]) => tool)).toStrictEqual(['swift', 'xcodebuild']);
     });
 
     it('states every root, input, output, and working folder workspace-relative and posix, naming no folder of this machine', ({ graph, fileWorkspace }) => {
@@ -103,16 +103,16 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
             'packages/consumer/Sources/Tool/main.swift': 'import Provider\nprint(shared)\n',
             ...scheme('PackageOwner.xcworkspace', 'Provider', { builds: ['Provider'], folder: 'packages/provider' }),
         });
-        const graphs = await repeated(workspace);
+        const graphs = await graphTwice(workspace);
 
-        expect(graphs.map(({ dependencies }) => linked(dependencies['Tool']))).toStrictEqual([['Provider-Package'], ['Provider-Package']]);
+        expect(graphs.map(({ dependencies }) => targetsOf(dependencies['Tool']))).toStrictEqual([['Provider-Package'], ['Provider-Package']]);
     });
 
     it('links an Xcode project whose build file folder holds the output of another project to that project', async ({ workspace, xcode }) => {
         workspace.write({ ...xcode, 'libs/helper/project.json': Formatter.formatJson({ name: 'helper', targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/apps/Viewer/Sources/Generated.swift'] } } }), 'apps/Viewer/Sources/Generated.swift': 'public let generated = 1\n' });
-        const graphs = await repeated(workspace);
+        const graphs = await graphTwice(workspace);
 
-        expect(graphs.map(({ dependencies }) => linked(dependencies['Viewer']))).toStrictEqual([
+        expect(graphs.map(({ dependencies }) => targetsOf(dependencies['Viewer']))).toStrictEqual([
             ['Middle', 'Probe', 'helper'],
             ['Middle', 'Probe', 'helper'],
         ]);
@@ -131,9 +131,9 @@ describe('edges of packages, workspace schemes, and Xcode projects, alike on col
             ...application('apps/Studio/Studio.xcodeproj', { project: { packages: [{ kind: 'local', path: '../..' }] }, target: { 'build-settings': { INFOPLIST_FILE: '$(SRCROOT)/Info.plist' }, 'package-product-members': [{ package: '..', 'product-name': 'Studio', 'build-phase': { 'build-phase': 'frameworks' } }] } }),
             ...scheme('Suite.xcworkspace', 'Suite', { builds: ['Core', 'Studio'], projects: ['apps/Studio/Studio.xcodeproj'] }),
         });
-        const graphs = await repeated(workspace);
+        const graphs = await graphTwice(workspace);
 
-        expect(graphs.map(({ dependencies }) => [linked(dependencies['Suite-Package']), linked(dependencies['Studio'])])).toStrictEqual([
+        expect(graphs.map(({ dependencies }) => [targetsOf(dependencies['Suite-Package']), targetsOf(dependencies['Studio'])])).toStrictEqual([
             [['Core', 'Studio'], ['Core']],
             [['Core', 'Studio'], ['Core']],
         ]);
@@ -192,12 +192,12 @@ describe('graphs over earlier graphs', () => {
     it('fails the package of a manifest that cannot be read, and reads every other', async ({ workspace, swiftpm }) => {
         workspace.write({ ...swiftpm({ 'proj/Package.swift': library('Proj') }), 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' });
 
-        const [refused, { decoded }] = await NxRuntime(
+        const [refused, { name }] = await NxRuntime(
             Effect.flatMap(SwiftPackage.open({ workspaceRoot: workspace.root, cacheRoot: '.cache', answers: (spec) => Plugin.answers(workspace.root, spec) }, ['gone/Package.swift', 'proj/Package.swift']), (reader) => Effect.all([Effect.flip(reader.read('gone/Package.swift')), reader.read('proj/Package.swift')])),
         );
 
         expect(refused.message).toContain('gone/Package.swift');
-        expect(decoded.name).toBe('Proj');
+        expect(name).toBe('Proj');
     });
 });
 

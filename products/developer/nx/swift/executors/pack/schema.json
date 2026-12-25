@@ -3,14 +3,14 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "exports": {
+        "archives": {
             "type": "array",
             "description": "App archives packaged with ditto as .zip by default or exported and packaged as .dmg under release",
             "default": [],
             "items": {
                 "type": "object",
-                "properties": { "archive": { "type": "string", "description": "Existing .xcarchive path relative to the workspace root, written by the archive target" }, "outputDir": { "type": "string", "description": "Destination folder relative to the workspace root where the .zip or .dmg is written" } },
-                "required": ["archive", "outputDir"],
+                "properties": { "path": { "type": "string", "description": "Existing .xcarchive path relative to the workspace root, written by the archive target" }, "outputPath": { "type": "string", "description": "Destination folder relative to the workspace root where the .zip or .dmg is written" } },
+                "required": ["path", "outputPath"],
                 "additionalProperties": true
             }
         },
@@ -21,12 +21,12 @@
             "items": {
                 "type": "object",
                 "properties": {
-                    "run": { "type": "array", "minItems": 1, "description": "swift build invocation writing the executable product", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                    "command": { "type": "array", "minItems": 1, "description": "swift build invocation writing the executable product", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                     "executable": { "type": "string", "description": "Built executable path relative to the workspace root" },
                     "sign": { "type": "array", "minItems": 1, "description": "codesign invocation without --sign <identity> and file", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-                    "folder": { "type": "string", "description": "Destination folder relative to the workspace root where the .zip is written" }
+                    "outputPath": { "type": "string", "description": "Destination folder relative to the workspace root where the .zip is written" }
                 },
-                "required": ["executable", "sign", "folder"],
+                "required": ["executable", "sign", "outputPath"],
                 "additionalProperties": true
             }
         },

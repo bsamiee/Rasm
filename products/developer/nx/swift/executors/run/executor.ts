@@ -19,12 +19,8 @@ const Invocation = Schema.String.pipe(Schema.NonEmptyArray);
 
 const readInvocations = Effect.fnUntraced(function* (...logs: readonly string[]) {
     const texts = yield* Effect.forEach(logs, NxWorkspace.readOptional);
-    const lines = texts.flatMap((text) =>
-        Option.getOrElse(text, () => '')
-            .split('\n')
-            .toReversed(),
-    );
-    const newest = new Map(lines.toReversed().flatMap((line) => Array.fromNullishOr(COMPILER_INVOCATION.exec(line)?.groups?.['list']).map((list) => [list.replaceAll(/\\(?=.)/gv, ''), line] as const)));
+    const lines = texts.toReversed().flatMap((text) => Option.getOrElse(text, () => '').split('\n'));
+    const newest = new Map(lines.flatMap((line) => Array.fromNullishOr(COMPILER_INVOCATION.exec(line)?.groups?.['list']).map((list) => [list.replaceAll(/\\(?=.)/gv, ''), line] as const)));
     const records = yield* Effect.forEach(
         newest,
         ([list, line]) =>
@@ -41,34 +37,34 @@ const readInvocations = Effect.fnUntraced(function* (...logs: readonly string[])
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const run = executor(
+const runExecutor = executor(
     Schema.Struct({
-        runs: Schema.Array(Invocation).annotate({ description: 'Invocations as argument lists, run in order up to the first failure' }),
-        checks: executor.defaulted(Schema.Array(Invocation), [], 'Invocations run in order after successful runs, collecting all failures'),
-        within: Schema.Finite.pipe(Schema.optionalKey).annotate({ description: 'Seconds after which a check still running ends with the processes it started' }),
+        commands: Schema.Array(Invocation).annotate({ description: 'Invocations as argument lists, run in order up to the first failure' }),
+        checks: executor.withDefault(Schema.Array(Invocation), [], 'Invocations run in order after successful commands, collecting all failures'),
+        timeLimit: Schema.Finite.pipe(Schema.optionalKey).annotate({ description: 'Seconds after which a check still running ends with the processes it started' }),
         results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Result bundle path of each check by index, replaced by each run' }),
         stage: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Folder Xcode leaves unwatched, on the volume of the results paths, where xcodebuild writes each result bundle before it moves to its results path, the folder of that path when absent' }),
         sdk: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations' }),
-        log: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Workspace-relative file holding the newest Swift compiler invocation of each source the runs of every task naming it compiled' }),
-        record: Schema.Struct({ folders: Schema.Array(Schema.String), runs: Schema.Array(Invocation).pipe(Schema.optionalKey) })
+        compilerLog: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Workspace-relative file holding the newest Swift compiler invocation of each source the commands of every task naming it compiled' }),
+        refresh: Schema.Struct({ folders: Schema.Array(Schema.String), commands: Schema.Array(Invocation).pipe(Schema.optionalKey) })
             .pipe(Schema.optionalKey)
-            .annotate({ description: 'Folders of the modules the Swift sources of the checks read, and invocations run to refresh log when it lacks a checked source or a source it lists below folders changed after it' }),
+            .annotate({ description: 'Folders of the modules the Swift sources of the checks read, and invocations run to refresh compilerLog when it lacks a checked source or a source it lists below folders changed after it' }),
         outputs: executor.outputs,
     }).annotate({ description: 'Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks' }),
-    function* ({ runs, checks, within, results = [], stage, sdk, log, record, __unparsed__: unparsed }, { root }) {
+    function* ({ commands, checks, timeLimit, results = [], stage, sdk, compilerLog, refresh, __unparsed__: extraArguments }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
         const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runDeveloperTool(argv, { cwd: root }), ({ stdout }) => stdout.trim());
         const clangFlags = sdk === undefined ? [] : ['--', '-isysroot', yield* read(['xcrun', '--sdk', sdk, '--show-sdk-path']), '-resource-dir', yield* read(['xcrun', '--sdk', sdk, 'clang', '-print-resource-dir'])];
-        const [[program] = []] = [...runs, ...checks];
+        const [[program] = []] = [...commands, ...checks];
         const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { added = [], ...options }: { readonly added?: readonly string[] } & Pick<NonNullable<Parameters<typeof runDeveloperTool>[1]>, 'stdout' | 'timeout'> = {}) => {
-            const command = argv[0] === 'clang-tidy-cache' && unparsed.length > 0 ? (['clang-tidy', ...argv.slice(2)] as const) : argv;
-            return runDeveloperTool([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...(argv[0] === program ? unparsed : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
+            const command = argv[0] === 'clang-tidy-cache' && extraArguments.length > 0 ? (['clang-tidy', ...argv.slice(2)] as const) : argv;
+            return runDeveloperTool([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...(argv[0] === program ? extraArguments : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
         };
-        const invocations = UndefinedOr.map(log, (at) => resolve(root, at));
+        const invocations = UndefinedOr.map(compilerLog, (log) => resolve(root, log));
         const sources = new Map(
             yield* Effect.forEach(
-                record === undefined ? [] : Array.dedupe(checks.flat().filter((word) => extname(word) === '.swift')),
+                refresh === undefined ? [] : Array.dedupe(checks.flat().filter((word) => extname(word) === '.swift')),
                 (source) =>
                     fs.realPath(resolve(root, source)).pipe(
                         Effect.orElseSucceed(() => resolve(root, source)),
@@ -77,88 +73,88 @@ const run = executor(
                 { concurrency: 'unbounded' },
             ),
         );
-        const requested = [...sources.values()];
-        const folders = (record?.folders ?? []).map((held) => resolve(root, held));
-        const modified = (at: string) => fs.stat(at).pipe(Effect.option, Effect.map(Option.flatMap(Struct.get('mtime'))));
-        const readCurrent = Effect.fnUntraced(function* (at: string) {
-            const written = yield* modified(at);
-            const compiled = Option.isNone(written) ? [] : (yield* readInvocations(at)).flatMap(Struct.get('sources'));
+        const requiredSources = [...sources.values()];
+        const folders = (refresh?.folders ?? []).map((folder) => resolve(root, folder));
+        const modificationTime = (file: string) => fs.stat(file).pipe(Effect.option, Effect.map(Option.flatMap(Struct.get('mtime'))));
+        const readCurrent = Effect.fnUntraced(function* (log: string) {
+            const modifiedAt = yield* modificationTime(log);
+            const compiledSources = Option.isNone(modifiedAt) ? [] : (yield* readInvocations(log)).flatMap(Struct.get('sources'));
             const edits = yield* Effect.forEach(
-                compiled.filter((source) => folders.some((folder) => NxWorkspace.isContained(relative(folder, source)))),
-                modified,
+                compiledSources.filter((source) => folders.some((folder) => NxWorkspace.isContained(relative(folder, source)))),
+                modificationTime,
                 { concurrency: 'unbounded' },
             );
-            const current = Array.difference(requested, compiled).length === 0 && edits.every((edited) => Option.isSome(edited) && Option.exists(written, (date) => edited.value <= date));
-            return current ? Option.some(compiled) : Option.none();
+            const current = Array.difference(requiredSources, compiledSources).length === 0 && edits.every((editTime) => Option.isSome(editTime) && Option.exists(modifiedAt, (date) => editTime.value <= date));
+            return current ? Option.some(compiledSources) : Option.none();
         });
-        const writeLog = Effect.fnUntraced(function* (at: string, round: readonly Array.NonEmptyReadonlyArray<string>[]) {
-            const staging = yield* fs.makeTempDirectoryScoped({ directory: dirname(at) });
-            const printed = join(staging, 'printed');
-            const merged = join(staging, 'merged');
-            const teeSink = fs.sink(printed, { flag: 'a' }).pipe(
+        const writeLog = Effect.fnUntraced(function* (log: string, round: readonly Array.NonEmptyReadonlyArray<string>[]) {
+            const staging = yield* fs.makeTempDirectoryScoped({ directory: dirname(log) });
+            const outputLog = join(staging, 'printed');
+            const mergedLog = join(staging, 'merged');
+            const teeSink = fs.sink(outputLog, { flag: 'a' }).pipe(
                 Sink.mapInputEffect((chunk: Uint8Array) => Stream.run(Stream.succeed(chunk), terminal).pipe(Effect.as(chunk))),
                 Sink.as(new Uint8Array()),
             );
-            const compiled = yield* Effect.exit(Effect.forEach(round, (argv) => invoke(argv, { stdout: teeSink }), { discard: true }));
+            const compilation = yield* Effect.exit(Effect.forEach(round, (argv) => invoke(argv, { stdout: teeSink }), { discard: true }));
             const records = yield* Effect.filter(
-                yield* readInvocations(printed, at),
-                ({ sources: held }) =>
+                yield* readInvocations(outputLog, log),
+                ({ sources: compiledSources }) =>
                     Effect.map(
-                        Effect.forEach(held, (source) => fs.exists(source)),
+                        Effect.forEach(compiledSources, (source) => fs.exists(source)),
                         (present) => present.length > 0 && present.every(Boolean),
                     ),
                 { concurrency: 'unbounded' },
             );
-            yield* fs.writeFileString(merged, records.map(({ line }) => `${line}\n`).join(''));
-            yield* fs.rename(merged, at);
-            yield* compiled;
+            yield* fs.writeFileString(mergedLog, records.map(({ line }) => `${line}\n`).join(''));
+            yield* fs.rename(mergedLog, log);
+            yield* compilation;
             return records.flatMap(Struct.get('sources'));
         }, Effect.scoped);
-        const withLock = <A, E, R>(at: string, body: Effect.Effect<A, E, R>) => fs.makeDirectory(dirname(at), { recursive: true }).pipe(Effect.andThen(NxRuntime.lock(`${at}.lock`)), Effect.andThen(body), Effect.scoped);
-        const refresh = record?.runs ?? runs;
-        const refreshLog = Effect.fnUntraced(function* (at: string) {
-            const update = Effect.flatMap(readCurrent(at), Option.match({ onSome: (held) => Effect.succeed(held), onNone: () => writeLog(at, refresh) }));
-            const compiled = yield* runs.length > 0 ? withLock(at, writeLog(at, runs)) : Effect.flatMap(readCurrent(at), Option.match({ onSome: (held) => Effect.succeed(held), onNone: () => withLock(at, update) }));
+        const withLock = <A, E, R>(path: string, body: Effect.Effect<A, E, R>) => fs.makeDirectory(dirname(path), { recursive: true }).pipe(Effect.andThen(NxRuntime.lock(`${path}.lock`)), Effect.andThen(body), Effect.scoped);
+        const refreshCommands = refresh?.commands ?? commands;
+        const refreshLog = Effect.fnUntraced(function* (log: string) {
+            const unlessCurrent = <E, R>(update: Effect.Effect<readonly string[], E, R>) => Effect.flatMap(readCurrent(log), Option.match({ onSome: (current) => Effect.succeed(current), onNone: () => update }));
+            const compiledSources = yield* commands.length > 0 ? withLock(log, writeLog(log, commands)) : unlessCurrent(withLock(log, unlessCurrent(writeLog(log, refreshCommands))));
             const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'swift-analysis-' });
-            const captured = join(scratch, basename(at));
-            const complete = Array.difference(requested, compiled).length === 0;
+            const temporaryLog = join(scratch, basename(log));
+            const complete = Array.difference(requiredSources, compiledSources).length === 0;
             const full = complete
-                ? compiled
+                ? compiledSources
                 : yield* writeLog(
-                      captured,
-                      refresh.map((argv) => Array.map(argv, (word, index) => (argv[index - 1] === '-derivedDataPath' ? join(scratch, 'DerivedData') : word))),
+                      temporaryLog,
+                      refreshCommands.map((argv) => Array.map(argv, (word, index) => (argv[index - 1] === '-derivedDataPath' ? join(scratch, 'DerivedData') : word))),
                   );
-            const missing = Array.difference(requested, full);
-            yield* missing.length === 0 ? Effect.void : NxError.of({ _tag: 'Missing', expected: 'a Swift compiler invocation of each source', searched: missing }, at);
-            return complete ? at : captured;
+            const missing = Array.difference(requiredSources, full);
+            yield* missing.length === 0 ? Effect.void : NxError.of({ _tag: 'Missing', expected: 'a Swift compiler invocation of each source', searched: missing }, log);
+            return complete ? log : temporaryLog;
         });
-        const compilerLog = yield* invocations === undefined
+        const analyzedLog = yield* invocations === undefined
             ? Effect.as(
-                  Effect.forEach(runs, (argv) => invoke(argv), { discard: true }),
+                  Effect.forEach(commands, (argv) => invoke(argv), { discard: true }),
                   undefined,
               )
             : refreshLog(invocations);
-        const bundles = yield* Effect.forEach(results, (at, index) => {
-            const kept = resolve(root, at);
-            const staging = resolve(root, stage ?? dirname(kept));
-            return Effect.forEach([dirname(kept), staging], (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true }).pipe(
+        const bundles = yield* Effect.forEach(results, (path, index) => {
+            const destination = resolve(root, path);
+            const staging = resolve(root, stage ?? dirname(destination));
+            return Effect.forEach([dirname(destination), staging], (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true }).pipe(
                 Effect.andThen(fs.makeTempDirectoryScoped({ directory: staging })),
-                Effect.map((scoped) => [join(scoped, `${index}.xcresult`), kept] as const),
+                Effect.map((folder) => [join(folder, `${index}.xcresult`), destination] as const),
             );
         });
         yield* Effect.validate(
             checks,
             (argv, index) =>
                 invoke(
-                    Array.map(argv, (word) => (word === log ? (compilerLog ?? word) : (sources.get(word) ?? word))),
-                    { added: bundles.slice(index, index + 1).flatMap(([written]) => ['-resultBundlePath', written]), timeout: UndefinedOr.map(within, Duration.seconds) },
+                    Array.map(argv, (word) => (word === compilerLog ? (analyzedLog ?? word) : (sources.get(word) ?? word))),
+                    { added: bundles.slice(index, index + 1).flatMap(([stagedBundle]) => ['-resultBundlePath', stagedBundle]), timeout: UndefinedOr.map(timeLimit, Duration.seconds) },
                 ),
             { discard: true },
         ).pipe(
             Effect.mapError((errors) => errors.flat()),
             Effect.ensuring(
-                Effect.filter(bundles, ([written]) => fs.exists(written)).pipe(
-                    Effect.flatMap((made) => (Array.isReadonlyArrayNonEmpty(made) ? install(made) : Effect.void)),
+                Effect.filter(bundles, ([stagedBundle]) => fs.exists(stagedBundle)).pipe(
+                    Effect.flatMap((writtenBundles) => (Array.isReadonlyArrayNonEmpty(writtenBundles) ? install(writtenBundles) : Effect.void)),
                     Effect.orDie,
                 ),
             ),
@@ -168,4 +164,4 @@ const run = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { run };
+export { runExecutor };

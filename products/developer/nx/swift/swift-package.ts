@@ -35,6 +35,7 @@ const UNBOUNDED = { concurrency: 'unbounded' } as const;
 const SDK = 'macosx';
 const SELECTED_DEVELOPER_FOLDER = '/var/db/xcode_select_link';
 const PLATFORMS = Option.toArray(NxWorkspace.platform(SDK));
+const IS_SUPPORTED = PLATFORMS.some((system) => system === platform);
 const TIME_LIMIT = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_SWIFT_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -98,134 +99,139 @@ const inspectToolchain = Effect.gen(function* () {
     const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runDeveloperTool(argv), ({ stdout }) => stdout.trim());
     const developer = Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink(SELECTED_DEVELOPER_FOLDER), read(['xcode-select', '--print-path'])]).pipe(Effect.tap(fs.access));
     const swift = Effect.promise(() => which('swift', { nothrow: true })).pipe(Effect.flatMap(Effect.fromNullishOr));
-    const release = Effect.map(developer, (at) => join(at, '..', 'version.plist'));
-    const { markers, frontend } = PLATFORMS.some((system) => system === platform) ? { markers: [release], frontend: ['xcrun', '--sdk', SDK, 'swift-frontend'] as const } : { markers: Array.empty<typeof release>(), frontend: ['swift-frontend'] as const };
-    const located = yield* Effect.all([...markers, swift], UNBOUNDED).pipe(Effect.orElseSucceed(Array.empty<string>));
-    const selected = yield* Effect.option(located.length === 0 ? Effect.fail(undefined) : Effect.flatMap(read([...frontend, '-print-target-info']), decodeTargetInfo));
-    const installed = Array.dedupe([...located, ...Option.toArray(selected).map(({ paths }) => join(paths.runtimeResourcePath, '..', '..', 'bin', 'swift'))]);
-    const version = Option.map(selected, Struct.get('compilerVersion'));
-    return { installed, executables: ['swift', frontend[0]], compiler: Option.flatMap(version, parseRelease(COMPILER_RELEASE)) };
+    const release = Effect.map(developer, (developerFolder) => join(developerFolder, '..', 'version.plist'));
+    const { markers, frontend } = IS_SUPPORTED ? { markers: [release], frontend: ['xcrun', '--sdk', SDK, 'swift-frontend'] as const } : { markers: Array.empty<typeof release>(), frontend: ['swift-frontend'] as const };
+    const toolchainPaths = yield* Effect.all([...markers, swift], UNBOUNDED).pipe(Effect.orElseSucceed(Array.empty<string>));
+    const targetInfo = yield* Effect.option(toolchainPaths.length === 0 ? Effect.fail(undefined) : Effect.flatMap(read([...frontend, '-print-target-info']), decodeTargetInfo));
+    const installedPaths = Array.dedupe([...toolchainPaths, ...Option.toArray(targetInfo).map(({ paths }) => join(paths.runtimeResourcePath, '..', '..', 'bin', 'swift'))]);
+    const version = Option.map(targetInfo, Struct.get('compilerVersion'));
+    return { installed: installedPaths, executables: ['swift', frontend[0]], compiler: Option.flatMap(version, parseRelease(COMPILER_RELEASE)) };
 }).pipe(Effect.cachedWithTTL(Duration.zero), Effect.runSync);
 
-const findBinPath = (scratch: string, configuration: 'Debug' | 'Release') => posix.join(scratch, 'out', 'Products', configuration);
+const binPath = (scratch: string, configuration: 'Debug' | 'Release') => posix.join(scratch, 'out', 'Products', configuration);
 const manifestGlobs = (file: string) => [escapeGlob(file), posix.join(escapeGlob(posix.dirname(file)), 'Package@swift-*.swift')];
-const scratchAt = (cacheRoot: string, folder: string) => posix.join(cacheRoot, 'swiftpm', folder, '.build');
+const scratchPath = (cacheRoot: string, folder: string) => posix.join(cacheRoot, 'swiftpm', folder, '.build');
 const SwiftPackage = {
     environment: TOOLCHAIN_ENVIRONMENT,
     platforms: PLATFORMS,
+    isSupported: IS_SUPPORTED,
+    sdk: SDK,
+    toolchainInputs: [{ runtime: `xcrun --sdk ${SDK} swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk ${SDK} --show-sdk-build-version && uname -sm` }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }],
     buildCaching: BUILD_CACHING.flag,
-    clang: { sources: CLANG_LANGUAGES, extensions: CLANG_EXTENSIONS },
+    clang: { languages: CLANG_LANGUAGES, extensions: CLANG_EXTENSIONS },
     home: { variable: 'HOME', links: ['Library/Caches/org.swift.swiftpm'], copies: ['Library/org.swift.swiftpm/configuration/*.json'] },
     manifestGlobs,
-    scratch: scratchAt,
+    scratchPath,
     remoteDependencies: (folder: string, { cwd, scratch }: { readonly cwd: string; readonly scratch: string }) =>
         runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch, 'dump-package'], { cwd }).pipe(
             Effect.flatMap(({ stdout }) => decodeRemotes(stdout)),
             Effect.map(({ dependencies }) => dependencies.flatMap(Struct.get('sourceControl'))),
         ),
-    products: findBinPath,
+    binPath,
     open: Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot, answers }: Inferring, manifests: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
         const { installed, executables, compiler } = yield* inspectToolchain.pipe(withTimeLimit(workspaceRoot));
         const texts = new Map(yield* Effect.forEach(installed.length === 0 ? [] : manifests, (file) => Effect.map(Effect.result(fs.readFileString(resolve(workspaceRoot, file))), (text) => [file, text] as const), UNBOUNDED));
         const refusals = new Map(
             texts.entries().map(([file, text]) => {
-                const required = [...Option.toArray(Option.flatMap(Result.getSuccess(text), parseRelease(TOOLS_RELEASE))).map((held) => ({ ...held, subject: 'swift-tools-version' })), { ...BUILD_CACHING, subject: `swift build ${BUILD_CACHING.flag}` }];
+                const requirements = [...Option.toArray(Option.flatMap(Result.getSuccess(text), parseRelease(TOOLS_RELEASE))).map((release) => ({ ...release, subject: 'swift-tools-version' })), { ...BUILD_CACHING, subject: `swift build ${BUILD_CACHING.flag}` }];
                 return [
                     file,
-                    Option.toArray(compiler).flatMap((running) => required.filter(({ rank }) => rank > running.rank).map(({ subject, text: wanted }) => NxError.of({ _tag: 'Unsupported', expected: `Swift ${wanted} for ${subject}`, actual: `Swift ${running.text} of ${TOOLCHAIN_ENVIRONMENT.join(', ')}` }, file))),
+                    Option.toArray(compiler).flatMap((running) =>
+                        requirements.filter(({ rank }) => rank > running.rank).map(({ subject, text: requiredVersion }) => NxError.of({ _tag: 'Unsupported', expected: `Swift ${requiredVersion} for ${subject}`, actual: `Swift ${running.text} of ${TOOLCHAIN_ENVIRONMENT.join(', ')}` }, file)),
+                    ),
                 ] as const;
             }),
         );
-        const supported = [...refusals].flatMap(([file, refused]) => (refused.length === 0 ? [file] : []));
+        const supportedManifests = [...refusals].flatMap(([file, errors]) => (errors.length === 0 ? [file] : []));
         const dumps = yield* answers({
             name: NxWorkspace.readPackageManifest(import.meta.url).name,
             key: installed.join(delimiter),
             schema: Dumped,
-            files: supported.filter((file) => Option.exists(Option.fromUndefinedOr(texts.get(file)), Result.isSuccess)),
+            files: supportedManifests.filter((file) => Option.exists(Option.fromUndefinedOr(texts.get(file)), Result.isSuccess)),
             tracks: (_, file) => ({ sources: manifestGlobs(file), installed, environment: TOOLCHAIN_ENVIRONMENT, executables }),
             answer: (stale) =>
                 Effect.forEach(
                     stale,
                     (file) => {
                         const folder = posix.dirname(file);
-                        return runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratchAt(cacheRoot, folder), '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot }).pipe(
+                        return runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratchPath(cacheRoot, folder), '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot }).pipe(
                             Effect.flatMap(({ stdout }) => Schema.decodeEffect(Dumped)(stdout)),
                             withTimeLimit(file),
                             Effect.result,
-                            Effect.map((dumped) => [file, dumped] as const),
+                            Effect.map((dump) => [file, dump] as const),
                         );
                     },
                     UNBOUNDED,
                 ).pipe(Effect.map(Record.fromEntries)),
         });
-        const realPath = (at: string) =>
-            fs.realPath(join(workspaceRoot, at)).pipe(
-                Effect.map((real) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, real), NxWorkspace.isWorkspacePath), () => at)),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(at)),
+        const realPath = (path: string) =>
+            fs.realPath(join(workspaceRoot, path)).pipe(
+                Effect.map((real) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, real), NxWorkspace.isWorkspacePath), () => path)),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(path)),
             );
         return {
             available: installed.length > 0,
-            installed: [...(PLATFORMS.some((system) => system === platform) ? [SELECTED_DEVELOPER_FOLDER] : []), ...installed],
+            installed: [...(IS_SUPPORTED ? [SELECTED_DEVELOPER_FOLDER] : []), ...installed],
             executables,
-            manifests: supported,
+            manifests: supportedManifests,
             warnings: [...refusals.values()].flat().map(Struct.get('message')),
             read: Effect.fnUntraced(function* (file: string) {
                 const folder = posix.dirname(file);
                 yield* Effect.forEach(refusals.get(file) ?? [], Effect.fail, { discard: true });
                 yield* Effect.flatMap(Effect.fromNullishOr(texts.get(file)), Effect.fromResult);
-                const dumped = yield* Effect.flatMap(Effect.fromNullishOr(dumps.get(file)), Effect.fromResult);
-                const names = new Set(dumped.targets.map(Struct.get('name')));
-                const plugins = new Set(dumped.targets.filter(({ type }) => type === 'plugin').map(Struct.get('name')));
+                const dump = yield* Effect.flatMap(Effect.fromNullishOr(dumps.get(file)), Effect.fromResult);
+                const names = new Set(dump.targets.map(Struct.get('name')));
+                const plugins = new Set(dump.targets.filter(({ type }) => type === 'plugin').map(Struct.get('name')));
                 const manifest = Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file)).href))
-                    .map((at) => NxWorkspace.relativize(workspaceRoot, at))
+                    .map((manifestPath) => NxWorkspace.relativize(workspaceRoot, manifestPath))
                     .filter(NxWorkspace.isContained);
-                const published = (yield* Effect.forEach(manifest, (at) => Effect.map(NxWorkspace.decodeFile(PublishedFiles, at, { root: workspaceRoot }), ({ files }) => files.map((entry) => Glob.make(posix.join(posix.dirname(at), entry)))))).flat();
-                const single = dumped.targets.filter(({ type }) => type === 'regular' || type === 'executable').length === 1;
-                const deployment = dumped.platforms.filter(({ platformName }) => platformName === 'macos').map(({ version }) => `-mmacosx-version-min=${version}`);
-                const standards = { c: dumped.cLanguageStandard, cxx: dumped.cxxLanguageStandard };
-                const benchmarks = dumped.targets.some(({ pluginUsages }) => pluginUsages?.some(({ plugin }) => plugin?.[0] === BENCHMARK_PLUGIN));
+                const publishedGlobs = (yield* Effect.forEach(manifest, (manifestPath) => Effect.map(NxWorkspace.decodeFile(PublishedFiles, manifestPath, { root: workspaceRoot }), ({ files }) => files.map((entry) => Glob.make(posix.join(posix.dirname(manifestPath), entry)))))).flat();
+                const single = dump.targets.filter(({ type }) => type === 'regular' || type === 'executable').length === 1;
+                const deployment = dump.platforms.filter(({ platformName }) => platformName === 'macos').map(({ version }) => `-mmacosx-version-min=${version}`);
+                const standards = { c: dump.cLanguageStandard, cxx: dump.cxxLanguageStandard };
+                const hasBenchmarks = dump.targets.some(({ pluginUsages }) => pluginUsages?.some(({ plugin }) => plugin?.[0] === BENCHMARK_PLUGIN));
                 const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => NxWorkspace.fileset(folder, entry));
-                const located = yield* Effect.forEach(
-                    dumped.targets,
+                const targetFolders = yield* Effect.forEach(
+                    dump.targets,
                     Effect.fnUntraced(function* (target) {
                         const special = SPECIAL_DIRS[target.type];
                         const candidates = special === undefined ? [...DEFAULT_SOURCE_DIRS.map((dir) => `${dir}/${target.name}`), ...(single ? DEFAULT_SOURCE_DIRS : [])] : [`${special}/${target.name}`, special];
                         const path = target.path ?? Option.getOrElse(yield* Effect.findFirst(candidates, (candidate) => fs.exists(resolve(workspaceRoot, folder, candidate))), () => candidates[0] ?? '');
-                        const stated = NxWorkspace.normalizeRoot(posix.join(folder, path));
-                        return { ...target, stated, at: yield* realPath(stated) };
+                        const declaredPath = NxWorkspace.normalizeRoot(posix.join(folder, path));
+                        return { ...target, declaredPath, targetPath: yield* realPath(declaredPath) };
                     }),
                     UNBOUNDED,
                 );
-                const listings = located.map(({ at }) => posix.join(escapeGlob(at), '**/*'));
-                const listed = yield* Effect.tryPromise({ try: () => (listings.length === 0 ? Promise.resolve([]) : multiGlobWithWorkspaceContext(workspaceRoot, listings)), catch: NxError.from({ _tag: 'Unavailable' }, 'Swift package sources') });
-                const explicit = new Set(dumped.products.filter(({ type }) => 'executable' in type).flatMap(Struct.get('targets')));
-                const implicit = dumped.targets.filter(({ type, name }) => type === 'executable' && !explicit.has(name)).map(({ name }) => ({ name, targets: [name], type: { executable: null } }));
-                const products = [...dumped.products, ...implicit].map(({ name, targets: members, type }: (typeof dumped.products)[number]) => {
+                const listings = targetFolders.map(({ targetPath }) => posix.join(escapeGlob(targetPath), '**/*'));
+                const folderFiles = yield* Effect.tryPromise({ try: () => (listings.length === 0 ? Promise.resolve([]) : multiGlobWithWorkspaceContext(workspaceRoot, listings)), catch: NxError.from({ _tag: 'Unavailable' }, 'Swift package sources') });
+                const explicit = new Set(dump.products.filter(({ type }) => 'executable' in type).flatMap(Struct.get('targets')));
+                const implicit = dump.targets.filter(({ type, name }) => type === 'executable' && !explicit.has(name)).map(({ name }) => ({ name, targets: [name], type: { executable: null } }));
+                const products = [...dump.products, ...implicit].map(({ name, targets: members, type }: (typeof dump.products)[number]) => {
                     const executable = 'executable' in type;
                     const dynamic = type.library?.[0] === 'dynamic';
                     return { name, targets: members, executable, dynamic, binaries: [...(executable ? [name] : []), ...(dynamic ? [`lib${name}.dylib`] : [])] };
                 });
                 const targets = yield* Effect.forEach(
-                    located,
-                    Effect.fnUntraced(function* ({ at, stated, ...target }, index) {
-                        const files = (listed[index] ?? []).toSorted();
-                        const under = (paths: readonly string[]) => (entry: string) => paths.some((path) => NxWorkspace.isContained(posix.relative(posix.join(at, path), entry)));
-                        const excludes = under(target.exclude);
+                    targetFolders,
+                    Effect.fnUntraced(function* ({ targetPath, declaredPath, ...target }, index) {
+                        const files = (folderFiles[index] ?? []).toSorted();
+                        const isUnder = (paths: readonly string[]) => (entry: string) => paths.some((path) => NxWorkspace.isContained(posix.relative(posix.join(targetPath, path), entry)));
+                        const excludes = isUnder(target.exclude);
                         const sources = files.filter((entry) => !excludes(entry));
                         const clang = !sources.some((entry) => extname(entry) === '.swift') && sources.some((entry) => CLANG_EXTENSIONS.has(extname(entry)));
                         const module = Record.get(FIXED_MODULE_TYPES, target.type).pipe(Option.getOrElse(() => (clang ? ('ClangTarget' as const) : ('SwiftTarget' as const))));
-                        const headerRoots: Partial<Record<typeof module, string>> = { SystemLibraryTarget: at, ClangTarget: posix.join(at, target.publicHeadersPath ?? 'include') };
+                        const headerRoots: Partial<Record<typeof module, string>> = { SystemLibraryTarget: targetPath, ClangTarget: posix.join(targetPath, target.publicHeadersPath ?? 'include') };
                         const headerRoot = headerRoots[module];
-                        const settings = Record.values(Record.union(Array.groupBy(dumped.defaultSettings, Struct.get('tool')), Array.groupBy(target.settings, Struct.get('tool')), (base, own) => own.flatMap((row) => (row.kind.defaults === undefined ? [row] : base))))
+                        const settings = Record.values(Record.union(Array.groupBy(dump.defaultSettings, Struct.get('tool')), Array.groupBy(target.settings, Struct.get('tool')), (base, own) => own.flatMap((row) => (row.kind.defaults === undefined ? [row] : base))))
                             .flat()
                             .filter(({ kind }) => kind.defaults === undefined);
                         const active = settings.filter(({ condition: { config = 'debug', platformNames = [] } = {} }) => config === 'debug' && (platformNames.length === 0 || platformNames.includes('macos')));
-                        const searchPaths = active.flatMap(({ kind: { headerSearchPath } }) => Array.fromNullishOr(headerSearchPath).map(({ value }) => posix.join(at, value)));
+                        const searchPaths = active.flatMap(({ kind: { headerSearchPath } }) => Array.fromNullishOr(headerSearchPath).map(({ value }) => posix.join(targetPath, value)));
                         const flagsOf = (language: keyof typeof standards) => {
                             const flags = active
                                 .filter(({ tool }) => tool === language)
-                                .flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${posix.join(at, value)}`), ...(unsafeFlags?.value ?? [])]);
+                                .flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${posix.join(targetPath, value)}`), ...(unsafeFlags?.value ?? [])]);
                             const standard = flags.findLast((flag) => STANDARD_FLAG.test(flag)) ?? UndefinedOr.map(standards[language] ?? undefined, (standardName) => `-std=${standardName}`);
                             return { plain: flags.filter((flag) => !STANDARD_FLAG.test(flag)), standard: Array.fromNullishOr(standard) };
                         };
@@ -236,7 +242,7 @@ const SwiftPackage = {
                             ...target.dependencies.flatMap(({ byName, target: sibling, product }) => [...Array.fromNullishOr(byName ?? sibling).map(([used]) => ({ used, owner: null, local: names.has(used) })), ...Array.fromNullishOr(product).map(([used, owner]) => ({ used, owner, local: false }))]),
                             ...usages.map(([used, owner]) => ({ used, owner, local: owner === null && plugins.has(used) })),
                         ];
-                        const linked = new Set(settings.flatMap(({ tool, kind: { linkedFramework } }) => (tool === 'linker' ? Array.fromNullishOr(linkedFramework?.value) : [])));
+                        const frameworks = new Set(settings.flatMap(({ tool, kind: { linkedFramework } }) => (tool === 'linker' ? Array.fromNullishOr(linkedFramework?.value) : [])));
                         const literals = yield* Effect.forEach(
                             target.type === 'plugin' ? sources.filter((entry) => extname(entry) === '.swift') : [],
                             (entry) =>
@@ -255,72 +261,72 @@ const SwiftPackage = {
                             (path) =>
                                 Effect.map(
                                     Effect.option(fs.stat(resolve(workspaceRoot, path))),
-                                    Option.exists((found) => found.type === 'File'),
+                                    Option.exists((info) => info.type === 'File'),
                                 ),
                             UNBOUNDED,
                         );
-                        const links = (yield* Effect.forEach(files.filter(under(target.resources.map(Struct.get('path')))), (entry) => Effect.map(realPath(entry), (real) => ({ entry, real })), UNBOUNDED)).filter(({ entry, real }) => entry !== real);
-                        const excluded = (usages.length === 0 ? target.exclude : []).map((row) => posix.join(at, row)).filter((path) => headerRoot === undefined || !NxWorkspace.isContained(posix.relative(headerRoot, path)));
+                        const links = (yield* Effect.forEach(files.filter(isUnder(target.resources.map(Struct.get('path')))), (entry) => Effect.map(realPath(entry), (real) => ({ entry, real })), UNBOUNDED)).filter(({ entry, real }) => entry !== real);
+                        const excludedPaths = (usages.length === 0 ? target.exclude : []).map((row) => posix.join(targetPath, row)).filter((path) => headerRoot === undefined || !NxWorkspace.isContained(posix.relative(headerRoot, path)));
                         const pkgConfig = target.pkgConfig?.match(/\S+/gv) ?? [];
-                        const suite = benchmarks && target.type === 'executable';
+                        const suite = hasBenchmarks && target.type === 'executable';
                         return {
                             name: target.name,
                             type: target.type,
                             moduleType: module,
                             pkgConfig,
                             searchPaths,
-                            at,
-                            sources: sources.map((entry) => posix.relative(at, entry)),
+                            path: targetPath,
+                            sources: sources.map((entry) => posix.relative(targetPath, entry)),
                             headerRoot,
                             headers: headerRoot === undefined ? [] : files.filter((entry) => NxWorkspace.isContained(posix.relative(headerRoot, entry))),
                             compilerFlags: { c: [...c.plain, ...c.standard, ...deployment], cxx: [...c.plain, ...cxx.plain, ...cxx.standard, ...deployment] },
-                            linked: stated !== at,
-                            cmake: headerRoot !== undefined && files.includes(posix.join(at, 'CMakeLists.txt')),
-                            separate: suite || (!benchmarks && target.type !== 'test' && target.name !== dumped.name),
+                            isSymlink: declaredPath !== targetPath,
+                            hasCMakeLists: headerRoot !== undefined && files.includes(posix.join(targetPath, 'CMakeLists.txt')),
+                            hasOwnProject: suite || (!hasBenchmarks && target.type !== 'test' && target.name !== dump.name),
                             suite: suite ? { gated: usages.some(([used]) => used === BENCHMARK_PLUGIN) } : undefined,
-                            shaders: files.some((entry) => extname(entry) === '.metal'),
-                            host: Record.toEntries(FRAMEWORK_HOSTS).find(([framework]) => linked.has(framework))?.[1],
-                            product: benchmarks || target.type !== 'executable' ? undefined : products.findLast(({ targets: members, executable }) => executable && members.includes(target.name))?.name,
-                            plist: files.find((entry) => entry === posix.join(at, 'Info.plist')),
-                            entitlements: files.filter((entry) => entry === posix.join(at, `${target.name}.entitlements`)),
+                            hasShaders: files.some((entry) => extname(entry) === '.metal'),
+                            host: Record.toEntries(FRAMEWORK_HOSTS).find(([framework]) => frameworks.has(framework))?.[1],
+                            product: hasBenchmarks || target.type !== 'executable' ? undefined : products.findLast(({ targets: members, executable }) => executable && members.includes(target.name))?.name,
+                            plist: files.find((entry) => entry === posix.join(targetPath, 'Info.plist')),
+                            entitlements: files.filter((entry) => entry === posix.join(targetPath, `${target.name}.entitlements`)),
                             targetDependencies: Array.dedupe(references.filter(Struct.get('local')).map(Struct.get('used'))),
                             productDependencies: references.filter(({ local }) => !local),
-                            installed: [...(stated === at ? [] : [stated]), ...links.map(Struct.get('entry'))].map((held) => join(workspaceRoot, held)),
+                            installed: [...(declaredPath === targetPath ? [] : [declaredPath]), ...links.map(Struct.get('entry'))].map((path) => join(workspaceRoot, path)),
                             inputs: [
                                 ...inputs,
-                                NxWorkspace.fileset(at, '**/*'),
-                                ...(target.resources.some(({ path }) => extname(path) === '.md') ? [] : [`!${NxWorkspace.fileset(at, '**/*.md')}`]),
-                                ...excluded.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]),
+                                NxWorkspace.fileset(targetPath, '**/*'),
+                                ...(target.resources.some(({ path }) => extname(path) === '.md') ? [] : [`!${NxWorkspace.fileset(targetPath, '**/*.md')}`]),
+                                ...excludedPaths.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]),
                                 ...searchPaths.filter(NxWorkspace.isWorkspacePath).map((dir) => NxWorkspace.fileset(dir, '**/*.{h,hh,hpp,hxx,inl,ipp,modulemap,apinotes,tpp}')),
                                 ...[...reads, ...links.map(Struct.get('real'))].map((path) => NxWorkspace.fileset(path)),
-                                ...(files.some((entry) => extname(entry) === '.metal') ? [{ runtime: 'xcrun --sdk macosx metal --version | head -n 1' }] : []),
+                                ...(files.some((entry) => extname(entry) === '.metal') ? [{ runtime: `xcrun --sdk ${SDK} metal --version | head -n 1` }] : []),
                                 ...pkgConfig.map((library) => ({ runtime: `pkg-config --modversion ${library} && pkg-config --cflags --libs ${library}` })),
                             ],
                         };
                     }),
                     UNBOUNDED,
                 );
-                const remotes = dumped.dependencies.flatMap(({ sourceControl }) => sourceControl.flatMap(({ location: { remote }, requirement: { range } }) => remote.map(({ urlString }) => ({ url: urlString, ranges: range })))).filter(({ url }) => !isAbsolute(url));
-                const decoded = {
+                const remotes = dump.dependencies.flatMap(({ sourceControl }) => sourceControl.flatMap(({ location: { remote }, requirement: { range } }) => remote.map(({ urlString }) => ({ url: urlString, ranges: range })))).filter(({ url }) => !isAbsolute(url));
+                return {
                     file,
                     folder,
-                    name: dumped.name,
-                    benchmarks,
-                    remote: remotes.length > 0,
-                    products: products.map((product) => ({ ...product, shipped: published.some((glob) => Glob.match(glob, posix.join(findBinPath(scratchAt(cacheRoot, folder), 'Release'), product.name))) })),
+                    name: dump.name,
+                    hasBenchmarks,
+                    hasRemoteDependencies: remotes.length > 0,
+                    products: products.map((product) => ({ ...product, isPublished: publishedGlobs.some((glob) => Glob.match(glob, posix.join(binPath(scratchPath(cacheRoot, folder), 'Release'), product.name))) })),
                     targets,
                     requirements: remotes.flatMap(({ url, ranges }) => ranges.filter(({ lowerBound, upperBound }) => [SemVer.bumpMajor, SemVer.bumpMinor].some((bump) => SemVer.equals(upperBound, bump(SemVer.release(lowerBound))))).map(({ lowerBound }) => ({ package: folder, url, from: SemVer.format(lowerBound) }))),
-                    localDependencies: dumped.dependencies.flatMap(({ fileSystem = [] }) => fileSystem.map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }))),
+                    localDependencies: dump.dependencies.flatMap(({ fileSystem = [] }) => fileSystem.map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }))),
                     inputs,
-                    sources: [...manifestGlobs(file), ...manifest.map(escapeGlob), ...targets.filter(({ type }) => type === 'plugin').map(({ at }) => posix.join(escapeGlob(at), '**/*.swift'))],
+                    listings,
+                    sources: [...manifestGlobs(file), ...manifest.map(escapeGlob), ...targets.filter(({ type }) => type === 'plugin').map(({ path }) => posix.join(escapeGlob(path), '**/*.swift'))],
                 };
-                return { decoded, listings };
             }),
         };
     }),
 } as const;
 
-type SwiftPackage = Effect.Success<ReturnType<Effect.Success<ReturnType<typeof SwiftPackage.open>>['read']>>['decoded'];
+type SwiftPackage = Effect.Success<ReturnType<Effect.Success<ReturnType<typeof SwiftPackage.open>>['read']>>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

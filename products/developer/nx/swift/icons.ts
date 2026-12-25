@@ -19,8 +19,8 @@ const decodeOptions = Schema.decodeUnknownSync(Options);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default (stated: unknown) => {
-    const { documents, masters, stem, ...options } = decodeOptions(stated);
+export default (input: unknown) => {
+    const { documents, masters, stem, ...options } = decodeOptions(input);
     return Record.fromIterableWith(documents, (document) => [
         `{workspaceRoot}/${document}`,
         {
@@ -30,7 +30,7 @@ export default (stated: unknown) => {
                     Effect.flatMap(([{ IconFamily }, { Resvg }]) =>
                         IconFamily.load(join(folder, `${stem}.svg`)).pipe(
                             Effect.flatMap((icon) => IconComposer.create(icon, options)),
-                            Effect.map((composed) => composed.files()),
+                            Effect.map((composer) => composer.files()),
                             Effect.provide(Resvg.layer()),
                         ),
                     ),

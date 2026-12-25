@@ -13,14 +13,14 @@ const PATHS = { FILENAME: 'Some File.txt', FRAMEWORK: '/tmp/Products/Anything.fr
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Xcconfig.evaluate, () => {
-    it.for<{ readonly rule: string; readonly stated: readonly string[]; readonly evaluated: Record.ReadonlyRecord<string, string | undefined> }>([
-        { rule: 'a value naming its own setting continues with the one below it (inheritance of MacroEvaluationTests)', stated: ['X = a', 'X = ($(X))', 'X = {$(value)}', 'X = [$(X)]', 'X = <$(inherited)>'], evaluated: { X: '<[{(a)}]>' } },
-        { rule: 'two settings naming each other each continue with their next lower value (interleavedInheritance)', stated: ['X = a', 'Y = b', 'X = ($(Y))', 'Y = {$(X)}', 'X = [$(Y)]', 'Y = <$(X)>,<$(Y)>'], evaluated: { X: '[<({a})>,<{(b)}>]', Y: '<[{(b)}]>,<{[b]}>' } },
-        { rule: 'a nested name is read once its inner reference is', stated: ['SETTING_NO = plain', 'SETTING_YES = fast', 'ON = YES', 'A = $(SETTING_$(OFF:default=NO))', 'B = $(SETTING_${ON})'], evaluated: { A: 'plain', B: 'fast' } },
-        { rule: 'a value keeps a dollar sign and a comment ends it', stated: ["FLAGS = -DX='$' // one", 'FLAGS = $(inherited) -DY;'], evaluated: { FLAGS: "-DX='$' -DY" } },
-        { rule: 'a setting nothing states is no value, unless a default is', stated: ['A = $(MISSING)/one', 'B = $(MISSING:default=two)', 'C = $()/three'], evaluated: { A: undefined, B: 'two', C: '/three' } },
-    ])('$rule', async ({ stated, evaluated }, { workspace }) => {
-        const { assignments } = await NxRuntime(Xcconfig.read(workspace.write({ 'App.xcconfig': `${stated.join('\n')}\n` }).root, 'App.xcconfig'));
+    it.for<{ readonly rule: string; readonly statements: readonly string[]; readonly evaluated: Record.ReadonlyRecord<string, string | undefined> }>([
+        { rule: 'a value naming its own setting continues with the one below it (inheritance of MacroEvaluationTests)', statements: ['X = a', 'X = ($(X))', 'X = {$(value)}', 'X = [$(X)]', 'X = <$(inherited)>'], evaluated: { X: '<[{(a)}]>' } },
+        { rule: 'two settings naming each other each continue with their next lower value (interleavedInheritance)', statements: ['X = a', 'Y = b', 'X = ($(Y))', 'Y = {$(X)}', 'X = [$(Y)]', 'Y = <$(X)>,<$(Y)>'], evaluated: { X: '[<({a})>,<{(b)}>]', Y: '<[{(b)}]>,<{[b]}>' } },
+        { rule: 'a nested name is read once its inner reference is', statements: ['SETTING_NO = plain', 'SETTING_YES = fast', 'ON = YES', 'A = $(SETTING_$(OFF:default=NO))', 'B = $(SETTING_${ON})'], evaluated: { A: 'plain', B: 'fast' } },
+        { rule: 'a value keeps a dollar sign and a comment ends it', statements: ["FLAGS = -DX='$' // one", 'FLAGS = $(inherited) -DY;'], evaluated: { FLAGS: "-DX='$' -DY" } },
+        { rule: 'a setting nothing states is no value, unless a default is', statements: ['A = $(MISSING)/one', 'B = $(MISSING:default=two)', 'C = $()/three'], evaluated: { A: undefined, B: 'two', C: '/three' } },
+    ])('$rule', async ({ statements, evaluated }, { workspace }) => {
+        const { assignments } = await NxRuntime(Xcconfig.read(workspace.write({ 'App.xcconfig': `${statements.join('\n')}\n` }).root, 'App.xcconfig'));
 
         const { setting } = Xcconfig.evaluate(assignments, { unstated: Function.constUndefined });
 

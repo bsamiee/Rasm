@@ -40,8 +40,8 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
     const text = yield* Effect.fromNullishOr(tree.read(file, 'utf-8'));
     const events = yield* decodeEvents(text);
     const entries = yield* selectEvents(events, 'Scheme', 'BuildAction', 'BuildActionEntries', 'BuildActionEntry');
-    const built = decodeBuildableReferences(yield* selectEvents(events, 'Scheme', 'BuildAction', 'BuildActionEntries', 'BuildActionEntry', 'BuildableReference'));
-    const members = Iterator.zip([entries, Option.getOrElse(built, Array.empty)])
+    const references = decodeBuildableReferences(yield* selectEvents(events, 'Scheme', 'BuildAction', 'BuildActionEntries', 'BuildActionEntry', 'BuildableReference'));
+    const members = Iterator.zip([entries, Option.getOrElse(references, Array.empty)])
         .map(([entry, { attributes }]) => ({ entry, id: join(base, attributes.ReferencedContainer[1], attributes.BlueprintIdentifier), container: attributes.ReferencedContainer.join(''), folder: join(base, attributes.ReferencedContainer[1]) }))
         .toArray();
     return yield* Array.isReadonlyArrayNonEmpty(members) && members.length === entries.length && members.every(({ folder }) => tree.exists(join(folder, 'Package.swift')))
@@ -49,29 +49,29 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
               const [head] = members;
               const packages = yield* Effect.forEach(Record.values(Array.groupBy(members, Struct.get('folder'))), ([first]) => Effect.map(read(first.folder), ({ products, targets }) => ({ ...first, products, targets })));
               const exportedIds = new Set(packages.flatMap(({ folder, products }) => products.flatMap(({ targets }) => targets.map((name) => join(folder, name)))));
-              const declared = packages.flatMap(({ container, folder, targets }) => targets.map(({ name, type, targetDependencies }) => ({ name, type, container, id: join(folder, name), deps: targetDependencies.map((dep) => join(folder, dep)) })));
+              const packageTargets = packages.flatMap(({ container, folder, targets }) => targets.map(({ name, type, targetDependencies }) => ({ name, type, container, id: join(folder, name), deps: targetDependencies.map((dep) => join(folder, dep)) })));
               const dependentsById = Record.map(
                   Array.groupBy(
-                      declared.flatMap(({ id, deps }) => deps.map((dep) => ({ id, dep }))),
+                      packageTargets.flatMap(({ id, deps }) => deps.map((dep) => ({ id, dep }))),
                       Struct.get('dep'),
                   ),
                   (rows) => new Set(rows.map(Struct.get('id'))),
               );
               const expandTestOnly = (current: ReadonlySet<string>): ReadonlySet<string> => {
-                  const added = declared.filter(({ id, type }) => {
+                  const additions = packageTargets.filter(({ id, type }) => {
                       const parents = dependentsById[id];
                       return !current.has(id) && !exportedIds.has(id) && type === 'regular' && parents !== undefined && parents.size > 0 && [...parents].every((parent) => current.has(parent));
                   });
-                  return added.length === 0 ? current : expandTestOnly(new Set([...current, ...added.map(Struct.get('id'))]));
+                  return additions.length === 0 ? current : expandTestOnly(new Set([...current, ...additions.map(Struct.get('id'))]));
               };
-              const testOnlyIds = expandTestOnly(new Set(declared.filter(({ type }) => type === 'test').map(Struct.get('id'))));
+              const testOnlyIds = expandTestOnly(new Set(packageTargets.filter(({ type }) => type === 'test').map(Struct.get('id'))));
               const template = withBuildForFlags(members.find(({ id }) => !testOnlyIds.has(id))?.entry ?? withBuildForFlags(head.entry, MODULE_FLAGS), SUITE_BUILT);
               const templateFlags = Record.fromIterableWith(BUILD_FOR_ATTRIBUTES, (key) => [key, template.attributes[key] ?? 'YES'] as const);
-              const held = new Map(members.map(({ id, entry }) => [id, entry]));
-              const listed = declared
+              const entriesById = new Map(members.map(({ id, entry }) => [id, entry]));
+              const buildTargets = packageTargets
                   .filter(({ type }) => type === 'regular' || type === 'executable')
                   .map(({ id, name, container }) => {
-                      const existing = held.get(id);
+                      const existing = entriesById.get(id);
                       const entry = testOnlyIds.has(id)
                           ? withBuildForFlags(existing ?? template, TEST_ONLY_FLAGS)
                           : Option.fromUndefinedOr(existing).pipe(
@@ -84,17 +84,17 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
               const end = events.findIndex((event) => event._tag === 'EndElement' && event.name === 'BuildActionEntries');
               const lead = events.slice(start, start + 1).filter(Predicate.isTagged('Text'));
               const trail = events.slice(end - 1, end).filter(Predicate.isTagged('Text'));
-              const restated = listed.flatMap(({ name, container, entry }) => [
+              const entryEvents = buildTargets.flatMap(({ name, container, entry }) => [
                   ...lead,
                   ...Xml.toEvents(entry).map((event) => (event._tag === 'StartElement' && event.name === 'BuildableReference' ? { ...event, attributes: { ...event.attributes, BlueprintIdentifier: name, BuildableName: name, BlueprintName: name, ReferencedContainer: container } } : event)),
               ]);
-              const schemeEvents = [...events.slice(0, start), ...restated, ...trail, ...events.slice(end), line].flatMap((event): readonly Xml.Event[] => (event._tag === 'Declaration' ? [event, line] : [event]));
-              const planned = yield* selectEvents(events, 'Scheme', 'TestAction', 'TestPlans', 'TestPlanReference');
-              const located = Array.filterMap(planned, (reference) => decodeTestPlanReference(reference)).map(({ attributes }) => ({ at: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
-              const listings = yield* Effect.forEach(located, ({ at }) => decodePlan(readJson<object>(tree, at)));
-              const plans = Iterator.zip([located, listings])
-                  .map(([{ at, primary }, { testTargets }]) => ({
-                      at,
+              const schemeEvents = [...events.slice(0, start), ...entryEvents, ...trail, ...events.slice(end), line].flatMap((event): readonly Xml.Event[] => (event._tag === 'Declaration' ? [event, line] : [event]));
+              const planReferences = yield* selectEvents(events, 'Scheme', 'TestAction', 'TestPlans', 'TestPlanReference');
+              const planLocations = Array.filterMap(planReferences, (reference) => decodeTestPlanReference(reference)).map(({ attributes }) => ({ planFile: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
+              const listings = yield* Effect.forEach(planLocations, ({ planFile }) => decodePlan(readJson<object>(tree, planFile)));
+              const plans = Iterator.zip([planLocations, listings])
+                  .map(([{ planFile, primary }, { testTargets }]) => ({
+                      planFile,
                       primary,
                       rows: testTargets.map((entry) => ({
                           entry,
@@ -105,27 +105,27 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
                       })),
                   }))
                   .toArray();
-              const claimed = new Set(plans.flatMap(({ primary, rows }) => (primary ? [] : rows.map(Struct.get('id')))));
-              const tests = declared.filter(({ type, id }) => type === 'test' && !claimed.has(id));
+              const otherPlanTargets = new Set(plans.flatMap(({ primary, rows }) => (primary ? [] : rows.map(Struct.get('id')))));
+              const tests = packageTargets.filter(({ type, id }) => type === 'test' && !otherPlanTargets.has(id));
               const folders = new Set(packages.map(Struct.get('folder')));
-              const updates = plans.filter(Struct.get('primary')).flatMap(({ at, rows }) => {
-                  const stated = new Map(rows.map(({ id, entry }) => [id, entry]));
+              const updates = plans.filter(Struct.get('primary')).flatMap(({ planFile, rows }) => {
+                  const entriesByTarget = new Map(rows.map(({ id, entry }) => [id, entry]));
                   const foreign = rows.filter(({ id }) => id === undefined || !folders.has(dirname(id))).map(Struct.get('entry'));
-                  const next = [...tests.map(({ id, name, container }) => stated.get(id) ?? { target: { containerPath: container, identifier: name, name } }), ...foreign];
-                  return Equal.equals(next, rows.map(Struct.get('entry'))) ? [] : [{ at, next }];
+                  const next = [...tests.map(({ id, name, container }) => entriesByTarget.get(id) ?? { target: { containerPath: container, identifier: name, name } }), ...foreign];
+                  return Equal.equals(next, rows.map(Struct.get('entry'))) ? [] : [{ planFile, next }];
               });
-              const stale = !Equal.equals(events.slice(start, end), [...restated, ...trail]);
+              const stale = !Equal.equals(events.slice(start, end), [...entryEvents, ...trail]);
               yield* stale ? serializeEvents(schemeEvents).pipe(Effect.map((next) => tree.write(file, next))) : Effect.void;
-              updates.forEach(({ at, next }) => updateJson(tree, at, (raw: object) => ({ ...raw, testTargets: next })));
-              return { written: [...(stale ? [file] : []), ...updates.map(Struct.get('at'))], folders: packages.map(Struct.get('folder')) };
+              updates.forEach(({ planFile, next }) => updateJson(tree, planFile, (raw: object) => ({ ...raw, testTargets: next })));
+              return { writtenFiles: [...(stale ? [file] : []), ...updates.map(Struct.get('planFile'))], folders: packages.map(Struct.get('folder')) };
           })
-        : Effect.succeed({ written: Array.empty<string>(), folders: Array.empty<string>() });
+        : Effect.succeed({ writtenFiles: Array.empty<string>(), folders: Array.empty<string>() });
 });
 
-const syncWorkspace = Effect.fnUntraced(function* (tree: Tree, { workspace, folders, projects }: { readonly workspace: string; readonly folders: ReadonlySet<string>; readonly projects: readonly { readonly at: string; readonly folders: readonly string[] }[] }) {
+const syncWorkspace = Effect.fnUntraced(function* (tree: Tree, { workspace, folders, projects }: { readonly workspace: string; readonly folders: ReadonlySet<string>; readonly projects: readonly { readonly container: string; readonly folders: readonly string[] }[] }) {
     const file = join(workspace, 'contents.xcworkspacedata');
-    const locations = [...folders, ...projects.filter((project) => project.folders.some((folder) => folders.has(folder))).map(Struct.get('at'))].map((at) => `group:${relative(dirname(workspace), at)}`);
-    const held = yield* Option.match(Option.fromNullOr(tree.read(file, 'utf-8')), {
+    const locations = [...folders, ...projects.filter((project) => project.folders.some((folder) => folders.has(folder))).map(Struct.get('container'))].map((path) => `group:${relative(dirname(workspace), path)}`);
+    const currentLocations = yield* Option.match(Option.fromNullOr(tree.read(file, 'utf-8')), {
         onNone: () => Effect.succeed(Array.empty<string>()),
         onSome: (text) =>
             decodeEvents(text).pipe(
@@ -134,7 +134,7 @@ const syncWorkspace = Effect.fnUntraced(function* (tree: Tree, { workspace, fold
             ),
     });
     const document: Xml.Element = { name: 'Workspace', attributes: { version: '1.0' }, children: [...locations.flatMap((location) => ['\n    ', { name: 'FileRef', attributes: { location }, children: [] }]), '\n'] };
-    const stale = !Equal.equals(held, locations);
+    const stale = !Equal.equals(currentLocations, locations);
     yield* stale ? serializeEvents([{ _tag: 'Declaration', version: '1.0' }, line, ...Xml.toEvents(document), line]).pipe(Effect.map((next) => tree.write(file, next))) : Effect.void;
     return stale ? [file] : [];
 });
@@ -144,30 +144,32 @@ const syncWorkspace = Effect.fnUntraced(function* (tree: Tree, { workspace, fold
 const writePackageSchemes = (tree: Tree) =>
     NxRuntime(
         Effect.gen(function* () {
-            const found = yield* Effect.tryPromise({
+            const matches = yield* Effect.tryPromise({
                 try: () => globAsync(tree, ['**/*.{xcodeproj,xcworkspace}/xcshareddata/xcschemes/*.xcscheme', '**/*.xcodeproj/project.xcproj', '**/Package.swift']),
                 catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate shared Xcode schemes, Xcode projects, and Swift packages'),
             });
-            const { '.swift': manifests = [], '.xcproj': projectFiles = [], '.xcscheme': files = [] } = Array.groupBy(found, extname);
+            const { '.swift': manifests = [], '.xcproj': projectFiles = [], '.xcscheme': files = [] } = Array.groupBy(matches, extname);
             const reader = yield* SwiftPackage.open({ workspaceRoot: tree.root, cacheRoot: NxWorkspace.cacheRoot(tree.root, readNxJson(tree) ?? {}), answers: (spec) => Plugin.answers(tree.root, spec) }, manifests);
-            const cache = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (folder: string) => Effect.map(reader.read(join(folder, 'Package.swift')), Struct.get('decoded')) });
-            const synced = yield* Effect.forEach(files.toSorted(Order.String), (file) =>
+            const cache = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (folder: string) => reader.read(join(folder, 'Package.swift')) });
+            const schemeResults = yield* Effect.forEach(files.toSorted(Order.String), (file) =>
                 Effect.map(
                     sync(tree, (folder) => Cache.get(cache, folder), file),
                     (result) => ({ ...result, workspace: join(file, '..', '..', '..') }),
                 ),
             );
-            const projects = yield* Effect.forEach(projectFiles.toSorted(Order.String), (at) => Effect.map(decodeProject(readJson<object>(tree, at)), ({ packages }) => ({ at: dirname(at), folders: packages.flatMap(({ path }) => Array.fromNullishOr(path).map((held) => join(dirname(dirname(at)), held))) })));
-            const linked = yield* Effect.forEach(
+            const projects = yield* Effect.forEach(projectFiles.toSorted(Order.String), (projectFile) =>
+                Effect.map(decodeProject(readJson<object>(tree, projectFile)), ({ packages }) => ({ container: dirname(projectFile), folders: packages.flatMap(({ path }) => Array.fromNullishOr(path).map((packagePath) => join(dirname(dirname(projectFile)), packagePath))) })),
+            );
+            const workspaceFiles = yield* Effect.forEach(
                 Record.toEntries(
                     Array.groupBy(
-                        synced.filter(({ workspace, folders }) => extname(workspace) === '.xcworkspace' && folders.length > 0),
+                        schemeResults.filter(({ workspace, folders }) => extname(workspace) === '.xcworkspace' && folders.length > 0),
                         Struct.get('workspace'),
                     ),
                 ),
                 ([workspace, rows]) => syncWorkspace(tree, { workspace, folders: new Set(rows.flatMap(Struct.get('folders'))), projects }),
             );
-            return { outOfSyncMessage: 'Schemes, test plans, or workspace file references list other members than swift package dump-package and the Xcode projects using each package', outOfSyncDetails: [...synced.flatMap(Struct.get('written')), ...linked.flat()] } satisfies SyncGeneratorResult;
+            return { outOfSyncMessage: 'Schemes, test plans, or workspace file references list other members than swift package dump-package and the Xcode projects using each package', outOfSyncDetails: [...schemeResults.flatMap(Struct.get('writtenFiles')), ...workspaceFiles.flat()] } satisfies SyncGeneratorResult;
         }),
     );
 

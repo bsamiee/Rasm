@@ -71,8 +71,8 @@ const stemOf = (path: string) => basename(path, extname(path));
 const failWith = (origin: string, verb: string) => (error: unknown) => new Cause.UnknownError(error, `${origin} ${verb} ${Error.isError(error) ? error.message : globalThis.String(error)}`);
 const readText = (workspaceRoot: string, file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(resolve(workspaceRoot, file))).pipe(Effect.mapError(failWith(file, 'unreadable')));
 const decodeJson5 = <A, E, R>(file: string, text: string, decode: (value: unknown) => Effect.Effect<A, E, R>) => Json5.parse(text).pipe(Effect.fromResult, Effect.flatMap(decode), Effect.mapError(failWith(file, 'undecodable')));
-const isStated = <A extends object>(held: string | A): held is A => !Predicate.isString(held);
-const descend = (element: Xml.Element, ...path: readonly string[]) => Array.reduce(path, [element], (held, name) => held.flatMap(Xml.children(name)));
+const isStated = <A extends object>(value: string | A): value is A => !Predicate.isString(value);
+const descend = (element: Xml.Element, ...path: readonly string[]) => Array.reduce(path, [element], (elements, name) => elements.flatMap(Xml.children(name)));
 const readRoot = (workspaceRoot: string, file: string) => Effect.flatMap(readText(workspaceRoot, file), (text) => Xml.parse(text).pipe(Effect.fromResult, Effect.mapError(failWith(file, 'undecodable'))));
 const elementsOf = ({ children }: Pick<XmlElement, 'children'>) => children.filter((child) => child instanceof XmlElement);
 const plistValues = (text: string, key: string) =>
@@ -83,11 +83,11 @@ const plistValues = (text: string, key: string) =>
 
 // --- [CONTAINERS]
 
-const readSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, { readonly configuration: string; readonly installed: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>> }>) {
+const readSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, projectDefaults: ReadonlyMap<string, { readonly configuration: string; readonly installed: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>> }>) {
     const sharedDir = Xcconfig.locate(container, 'xcshareddata/xcschemes');
     const entries = (yield* NxWorkspace.listOptional(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted();
     const place = (reference: string) => Xcconfig.locate(posix.dirname(container), reference.replace(/^container:/v, ''));
-    const buildables = (parents: readonly Xml.Element[]) => parents.flatMap(Xml.children('BuildableReference')).flatMap(({ attributes: { ReferencedContainer: held, BlueprintIdentifier: target } }) => (held !== undefined && target !== undefined ? [{ container: place(held), target }] : []));
+    const buildables = (parents: readonly Xml.Element[]) => parents.flatMap(Xml.children('BuildableReference')).flatMap(({ attributes: { ReferencedContainer: containerPath, BlueprintIdentifier: target } }) => (containerPath !== undefined && target !== undefined ? [{ container: place(containerPath), target }] : []));
     return yield* Effect.forEach(
         entries,
         Effect.fnUntraced(function* (entry) {
@@ -96,7 +96,7 @@ const readSchemes = Effect.fnUntraced(function* (workspaceRoot: string, containe
             const root = yield* readRoot(workspaceRoot, file);
             const configurationOf = (action: string) => descend(root, action)[0]?.attributes['buildConfiguration'];
             const buildEntries = descend(root, 'BuildAction', 'BuildActionEntries', 'BuildActionEntry');
-            const selected = (flag: string) => buildables(buildEntries.filter(({ attributes }) => attributes[flag] === 'YES'));
+            const selectBuildables = (flag: string) => buildables(buildEntries.filter(({ attributes }) => attributes[flag] === 'YES'));
             const testables = buildables(descend(root, 'TestAction', 'Testables', 'TestableReference').filter(({ attributes }) => attributes['skipped'] !== 'YES'));
             const plans = yield* Effect.forEach(
                 descend(root, 'TestAction', 'TestPlans', 'TestPlanReference').flatMap(({ attributes }) => Array.fromNullishOr(attributes['reference']).map((reference) => ({ file: place(reference), default: attributes['default'] === 'YES' }))),
@@ -111,33 +111,33 @@ const readSchemes = Effect.fnUntraced(function* (workspaceRoot: string, containe
                         ...plan,
                         name: stemOf(plan.file),
                         entries: testTargets.filter(({ enabled }) => enabled !== false).map(({ target }) => ({ container: place(target.containerPath), target: target.identifier })),
-                        ...([defaultOptions, ...configurations.map(Struct.get('options'))].some((held) => held?.codeCoverage === true) && { codeCoverage: true }),
+                        ...([defaultOptions, ...configurations.map(Struct.get('options'))].some((options) => options?.codeCoverage === true) && { codeCoverage: true }),
                     };
                 }),
             );
-            const launch = configurationOf('LaunchAction');
-            const archiving = selected('buildForArchiving');
-            const archived = archiving.flatMap(({ container: at, target }) => Array.fromNullishOr(built.get(at)).map(({ configuration, installed }) => ({ configuration, feeds: installed[target] ?? {} })));
-            const configuration = configurationOf('ArchiveAction') ?? archived[0]?.configuration;
-            const matching = configuration === undefined ? [] : archived.filter(({ feeds }) => configuration in feeds).map(({ feeds }) => feeds[configuration]);
+            const launchConfiguration = configurationOf('LaunchAction');
+            const archiving = selectBuildables('buildForArchiving');
+            const archiveTargets = archiving.flatMap(({ container: containerPath, target }) => Array.fromNullishOr(projectDefaults.get(containerPath)).map(({ configuration, installed }) => ({ configuration, feeds: installed[target] ?? {} })));
+            const configuration = configurationOf('ArchiveAction') ?? archiveTargets[0]?.configuration;
+            const matching = configuration === undefined ? [] : archiveTargets.filter(({ feeds }) => configuration in feeds).map(({ feeds }) => feeds[configuration]);
             const feed = matching.find(Predicate.isString);
             const building = buildables(buildEntries);
-            const missing = building.filter(({ container: at, target }) => !(target in (built.get(at)?.installed ?? { [target]: {} })));
+            const missing = building.filter(({ container: containerPath, target }) => !(target in (projectDefaults.get(containerPath)?.installed ?? { [target]: {} })));
             return {
                 scheme: {
                     name,
                     file,
                     containers: building.map(Struct.get('container')),
-                    actions: { build: selected('buildForRunning'), analyze: selected('buildForAnalyzing'), test: [...selected('buildForTesting'), ...testables, ...plans.flatMap(Struct.get('entries'))], archive: archiving },
-                    buildForTesting: selected('buildForTesting'),
+                    actions: { build: selectBuildables('buildForRunning'), analyze: selectBuildables('buildForAnalyzing'), test: [...selectBuildables('buildForTesting'), ...testables, ...plans.flatMap(Struct.get('entries'))], archive: archiving },
+                    buildForTesting: selectBuildables('buildForTesting'),
                     plans,
                     testables,
-                    tests: plans.length > 0 || testables.length > 0,
+                    hasTests: plans.length > 0 || testables.length > 0,
                     configurations: Record.map({ build: 'LaunchAction', test: 'TestAction', analyze: 'AnalyzeAction' }, (action) => configurationOf(action) ?? 'Debug'),
-                    ...(launch !== undefined && { launch }),
+                    ...(launchConfiguration !== undefined && { launchConfiguration }),
                     ...(configuration !== undefined && matching.length > 0 && { archive: { configuration, ...(feed !== undefined && { feed }) } }),
                 },
-                references: [...plans.map((plan): Reference => ({ owner: `scheme ${name}`, setting: 'TestPlanReference', path: plan.file })), ...missing.map(({ container: at, target }): Reference => ({ owner: `scheme ${name}`, setting: `BlueprintIdentifier ${target} in ${at}` }))],
+                references: [...plans.map((plan): Reference => ({ owner: `scheme ${name}`, setting: 'TestPlanReference', path: plan.file })), ...missing.map(({ container: containerPath, target }): Reference => ({ owner: `scheme ${name}`, setting: `BlueprintIdentifier ${target} in ${containerPath}` }))],
             };
         }),
     );
@@ -155,18 +155,18 @@ const workspaceMembers = (element: Xml.Element, folder: string, root: string): r
 const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
     const path = posix.dirname(file);
     const root = posix.dirname(path);
-    const projects = Array.dedupe(workspaceMembers(yield* readRoot(workspaceRoot, file), root, root)).toSorted();
+    const referencedContainers = Array.dedupe(workspaceMembers(yield* readRoot(workspaceRoot, file), root, root)).toSorted();
     return {
         path,
         file,
         configurations: Array.empty<string>(),
-        projects,
-        products: Record.empty<string, readonly string[]>(),
+        referencedContainers,
+        packageProducts: Record.empty<string, readonly string[]>(),
         buildFiles: Array.empty<string>(),
         scriptFiles: Array.empty<string>(),
         fileLists: Array.empty<string>(),
-        built: { configuration: 'Debug', installed: Record.empty<string, Record.ReadonlyRecord<string, string | undefined>>() },
-        references: projects.map((member): Reference => ({ owner: 'workspace', setting: 'FileRef', path: member })),
+        defaults: { configuration: 'Debug', installed: Record.empty<string, Record.ReadonlyRecord<string, string | undefined>>() },
+        references: referencedContainers.map((member): Reference => ({ owner: 'workspace', setting: 'FileRef', path: member })),
     };
 });
 
@@ -175,32 +175,34 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
     const root = posix.dirname(path);
     const fs = yield* FileSystem.FileSystem;
     const project = yield* decodeJson5(path, yield* readText(workspaceRoot, file), decodeProject);
-    const flatten = (items: readonly FileNode[], groupDir: string | undefined, prefix: readonly string[]): readonly { readonly names: string; readonly id?: string | undefined; readonly path?: string | undefined; readonly built: boolean }[] =>
+    const flatten = (items: readonly FileNode[], groupDir: string | undefined, prefix: readonly string[]): readonly { readonly names: string; readonly id?: string | undefined; readonly path?: string | undefined; readonly isBuilt: boolean }[] =>
         items.flatMap((node) => {
             const location = Match.value(node.path).pipe(
                 Match.when(Predicate.isUndefined, () => groupDir),
-                Match.when(String.startsWith('<PROJECT>/'), (held) => Xcconfig.locate(root, held.slice('<PROJECT>/'.length))),
+                Match.when(String.startsWith('<PROJECT>/'), (filePath) => Xcconfig.locate(root, filePath.slice('<PROJECT>/'.length))),
                 Match.when(String.startsWith('<'), Function.constUndefined),
                 Match.when(isAbsolute, posix.normalize),
-                Match.orElse((held) => UndefinedOr.map(groupDir, (dir) => Xcconfig.locate(dir, held))),
+                Match.orElse((filePath) => UndefinedOr.map(groupDir, (dir) => Xcconfig.locate(dir, filePath))),
             );
             const names = [...prefix, node.name ?? posix.basename(node.path ?? '')];
-            return [{ names: names.join('/'), id: node.id, path: location, built: node.kind !== 'group' && (node['target-membership']?.length ?? 0) > 0 }, ...flatten(node.children ?? [], location, names)];
+            return [{ names: names.join('/'), id: node.id, path: location, isBuilt: node.kind !== 'group' && (node['target-membership']?.length ?? 0) > 0 }, ...flatten(node.children ?? [], location, names)];
         });
     const flat = flatten(project.files, root, []);
-    const located = new Map([...flat.toReversed().map(({ names, path: at }) => [names, at] as const), ...flat.toReversed().flatMap(({ id, path: at }) => (id === undefined ? [] : [[id, at] as const]))]);
-    const pathOf = (reference: typeof FileReference.Type) => (Predicate.isString(reference) ? located.get(reference) : UndefinedOr.map(located.get(reference.anchor), (base) => Xcconfig.locate(base, reference['relative-path'] ?? '.')));
-    const locals = project.packages.flatMap(({ kind, path: at }) => (kind === 'local' && at !== undefined ? [{ names: new Set([posix.basename(at).toLowerCase(), basename(resolve(workspaceRoot, Xcconfig.locate(root, at))).toLowerCase()]), path: Xcconfig.locate(root, at) }] : []));
+    const locations = new Map([...flat.toReversed().map(({ names, path: filePath }) => [names, filePath] as const), ...flat.toReversed().flatMap(({ id, path: filePath }) => (id === undefined ? [] : [[id, filePath] as const]))]);
+    const pathOf = (reference: typeof FileReference.Type) => (Predicate.isString(reference) ? locations.get(reference) : UndefinedOr.map(locations.get(reference.anchor), (base) => Xcconfig.locate(base, reference['relative-path'] ?? '.')));
+    const locals = project.packages.flatMap(({ kind, path: packagePath }) =>
+        kind === 'local' && packagePath !== undefined ? [{ names: new Set([posix.basename(packagePath).toLowerCase(), basename(resolve(workspaceRoot, Xcconfig.locate(root, packagePath))).toLowerCase()]), path: Xcconfig.locate(root, packagePath) }] : [],
+    );
     const dependencies = project.targets.flatMap((target) => target.dependencies.filter(isStated));
     const members = [...project.targets.flatMap(Struct.get('package-product-members')), ...dependencies].flatMap(({ package: owner = '', 'product-name': product }) => (product === undefined ? [] : [{ owner: owner.toLowerCase(), product }]));
     const configurations = project.configurations.map((entry) => (Predicate.isString(entry) ? entry : entry.name));
     const readBases = Effect.fnUntraced(function* (entries: readonly (typeof Configuration.Type)[], owner: string) {
         const read = yield* Effect.forEach(
-            entries.filter(isStated).filter(({ file: held }) => held !== undefined),
-            Effect.fnUntraced(function* ({ name, file: held = '' }) {
-                const at = pathOf(held);
-                const { files, assignments } = at === undefined ? { files: [{ path: undefined, includer: undefined }], assignments: [] } : yield* Xcconfig.read(workspaceRoot, at);
-                return { name, assignments, references: files.map(({ path: stated, includer }): Reference => ({ owner: includer ?? owner, setting: includer === undefined ? 'baseConfigurationReference' : '#include', path: stated })) };
+            entries.filter(isStated).filter(({ file: reference }) => reference !== undefined),
+            Effect.fnUntraced(function* ({ name, file: reference = '' }) {
+                const baseFile = pathOf(reference);
+                const { files, assignments } = baseFile === undefined ? { files: [{ path: undefined, includer: undefined }], assignments: [] } : yield* Xcconfig.read(workspaceRoot, baseFile);
+                return { name, assignments, references: files.map(({ path: filePath, includer }): Reference => ({ owner: includer ?? owner, setting: includer === undefined ? 'baseConfigurationReference' : '#include', path: filePath })) };
             }),
         );
         return { references: read.flatMap(Struct.get('references')), assignmentsFor: (configuration: string) => read.findLast(({ name }) => name === configuration)?.assignments ?? [] };
@@ -211,8 +213,8 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
         Effect.fnUntraced(function* (target) {
             const owner = `target ${target.name}`;
             const targetBase = yield* readBases(target['specialized-configurations'] ?? target.configurations ?? [], owner);
-            const scripted = [...target['build-phases'].filter(isStated), ...target['build-rules']];
-            const evaluated = yield* Effect.forEach(
+            const scripts = [...target['build-phases'].filter(isStated), ...target['build-rules']];
+            const evaluations = yield* Effect.forEach(
                 configurations,
                 Effect.fnUntraced(function* (configuration) {
                     const builtins: Record.ReadonlyRecord<string, string> = { SRCROOT: '.', PROJECT_DIR: '.', SOURCE_ROOT: '.', PROJECT_NAME: stemOf(path), TARGET_NAME: target.name, PRODUCT_NAME: target.name, CONFIGURATION: configuration };
@@ -221,22 +223,22 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                     const sdk = evaluate()
                         .setting('SDKROOT')
                         .pipe(
-                            Option.filter((stated) => stated !== '' && stated !== 'auto'),
+                            Option.filter((value) => value !== '' && value !== 'auto'),
                             Option.getOrElse(() => 'macosx'),
                         );
                     const settings = evaluate({ sdk, arch: 'arm64' });
-                    const placed = (texts: readonly string[]) => texts.flatMap((text) => Option.toArray(Option.map(settings.expand(text), (at) => Xcconfig.locate(root, at))));
-                    const references = PATH_SETTINGS.filter((setting) => settings.states(setting) && !Option.contains(settings.setting(setting), '')).map((setting): Reference => ({ owner, setting, path: Option.getOrUndefined(Option.map(settings.setting(setting), (at) => Xcconfig.locate(root, at))) }));
-                    const fileLists = placed(scripted.flatMap(Struct.get('lists')));
-                    const lines = (yield* Effect.forEach(fileLists, (at) => NxWorkspace.readOptional(resolve(workspaceRoot, at))))
+                    const resolvePaths = (texts: readonly string[]) => texts.flatMap((text) => Option.toArray(Option.map(settings.expand(text), (filePath) => Xcconfig.locate(root, filePath))));
+                    const references = PATH_SETTINGS.filter((setting) => settings.states(setting) && !Option.contains(settings.setting(setting), '')).map((setting): Reference => ({ owner, setting, path: Option.getOrUndefined(Option.map(settings.setting(setting), (filePath) => Xcconfig.locate(root, filePath))) }));
+                    const fileLists = resolvePaths(scripts.flatMap(Struct.get('lists')));
+                    const lines = (yield* Effect.forEach(fileLists, (fileList) => NxWorkspace.readOptional(resolve(workspaceRoot, fileList))))
                         .flatMap((text) =>
                             Option.getOrElse(text, () => '')
                                 .split('\n')
                                 .map(String.trim),
                         )
                         .filter((line) => String.isNonEmpty(line) && !line.startsWith('#'));
-                    const called = placed(
-                        scripted.flatMap(({ script = '' }) =>
+                    const calledScripts = resolvePaths(
+                        scripts.flatMap(({ script = '' }) =>
                             script
                                 .matchAll(SCRIPT_PATH)
                                 .flatMap(({ groups }) => Array.fromNullishOr(groups?.['path']))
@@ -251,20 +253,20 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                         Effect.forEach((text) => plistValues(text, 'SUFeedURL')),
                         Effect.mapError(failWith(plist ?? path, 'undecodable')),
                     );
-                    const stated = values.flat().find(({ name, text }) => name === 'string' && text.length > 0)?.text;
-                    const feed = stated === undefined ? settings.setting('INFOPLIST_KEY_SUFeedURL') : Option.filter(settings.expand(stated), String.isNonEmpty);
-                    yield* installable && Option.isNone(feed) && (stated !== undefined || settings.states('INFOPLIST_KEY_SUFeedURL')) ? Effect.fail(new Cause.UnknownError(stated, `${plist ?? path} unresolved SUFeedURL`)) : Effect.void;
+                    const declaredFeed = values.flat().find(({ name, text }) => name === 'string' && text.length > 0)?.text;
+                    const feed = declaredFeed === undefined ? settings.setting('INFOPLIST_KEY_SUFeedURL') : Option.filter(settings.expand(declaredFeed), String.isNonEmpty);
+                    yield* installable && Option.isNone(feed) && (declaredFeed !== undefined || settings.states('INFOPLIST_KEY_SUFeedURL')) ? Effect.fail(new Cause.UnknownError(declaredFeed, `${plist ?? path} unresolved SUFeedURL`)) : Effect.void;
                     return {
                         installed: installable ? [[configuration, Option.getOrUndefined(Option.filter(feed, String.isNonEmpty))] as const] : [],
                         references,
                         fileLists,
                         scriptFiles: [
-                            ...placed([...scripted.flatMap(Struct.get('files')), ...lines]),
+                            ...resolvePaths([...scripts.flatMap(Struct.get('files')), ...lines]),
                             ...(yield* Effect.filter(
-                                Array.dedupe(called),
-                                (at) =>
+                                Array.dedupe(calledScripts),
+                                (filePath) =>
                                     Effect.map(
-                                        Effect.option(fs.stat(resolve(workspaceRoot, at))),
+                                        Effect.option(fs.stat(resolve(workspaceRoot, filePath))),
                                         Option.exists(({ type }) => type === 'File'),
                                     ),
                                 { concurrency: 'unbounded' },
@@ -273,20 +275,26 @@ const readProject = Effect.fnUntraced(function* (workspaceRoot: string, file: st
                     };
                 }),
             );
-            return { id: target.id, installed: Record.fromEntries(evaluated.flatMap(Struct.get('installed'))), references: [...targetBase.references, ...evaluated.flatMap(Struct.get('references'))], fileLists: evaluated.flatMap(Struct.get('fileLists')), scriptFiles: evaluated.flatMap(Struct.get('scriptFiles')) };
+            return {
+                id: target.id,
+                installed: Record.fromEntries(evaluations.flatMap(Struct.get('installed'))),
+                references: [...targetBase.references, ...evaluations.flatMap(Struct.get('references'))],
+                fileLists: evaluations.flatMap(Struct.get('fileLists')),
+                scriptFiles: evaluations.flatMap(Struct.get('scriptFiles')),
+            };
         }),
     );
-    const imported = [...dependencies, ...project['imported-products']].flatMap(({ project: held }) => (held === undefined ? [] : Array.fromNullishOr(pathOf(held))));
+    const importedProjects = [...dependencies, ...project['imported-products']].flatMap(({ project: reference }) => (reference === undefined ? [] : Array.fromNullishOr(pathOf(reference))));
     return {
         path,
         file,
         configurations,
-        projects: Array.dedupe([...imported, ...locals.map(Struct.get('path'))]).toSorted(),
-        products: Record.fromIterableWith(locals, ({ names, path: at }) => [at, Array.dedupe(members.filter(({ owner }) => names.has(owner)).map(Struct.get('product'))).toSorted()] as const),
-        buildFiles: Array.dedupe(flat.filter(Struct.get('built')).flatMap(({ path: at }) => Array.fromNullishOr(at))).toSorted(),
+        referencedContainers: Array.dedupe([...importedProjects, ...locals.map(Struct.get('path'))]).toSorted(),
+        packageProducts: Record.fromIterableWith(locals, ({ names, path: packagePath }) => [packagePath, Array.dedupe(members.filter(({ owner }) => names.has(owner)).map(Struct.get('product'))).toSorted()] as const),
+        buildFiles: Array.dedupe(flat.filter(Struct.get('isBuilt')).flatMap(({ path: filePath }) => Array.fromNullishOr(filePath))).toSorted(),
         scriptFiles: Array.dedupe(targets.flatMap(Struct.get('scriptFiles'))).toSorted(),
         fileLists: targets.flatMap(Struct.get('fileLists')),
-        built: { configuration: project['default-configuration'], installed: Record.fromIterableWith(targets, ({ id, installed }) => [id, installed] as const) },
+        defaults: { configuration: project['default-configuration'], installed: Record.fromIterableWith(targets, ({ id, installed }) => [id, installed] as const) },
         references: [...projectBase.references, ...targets.flatMap(Struct.get('references'))],
     };
 });
@@ -300,17 +308,17 @@ const XcodeProject = {
             (file) => Effect.mapError(extname(posix.dirname(file)) === '.xcodeproj' ? readProject(workspaceRoot, file) : readWorkspace(workspaceRoot, file), (error) => ({ file, error })),
             { concurrency: 'unbounded' },
         );
-        const built = new Map(opened.map(({ path, built: held }) => [path, held] as const));
+        const projectDefaults = new Map(opened.map(({ path, defaults }) => [path, defaults] as const));
         const [containers, refused] = yield* Effect.partition(
             opened,
             Effect.fnUntraced(
-                function* ({ path, references, fileLists, projects, ...container }) {
-                    const declared = yield* readSchemes(workspaceRoot, path, built);
-                    const stated = [...references, ...declared.flatMap(Struct.get('references'))];
-                    const missing = yield* Effect.filter(stated, ({ path: at }) => (at === undefined ? Effect.succeed(true) : Effect.map(fs.exists(resolve(workspaceRoot, at)), (present) => !present)));
-                    const findings = Array.dedupe(missing.map(({ owner, setting, path: at }) => (at === undefined ? `${owner} ${setting} resolves to nothing` : `${owner} ${setting}: ${at}`))).toSorted();
+                function* ({ path, references, fileLists, referencedContainers, ...container }) {
+                    const schemeReadings = yield* readSchemes(workspaceRoot, path, projectDefaults);
+                    const fileReferences = [...references, ...schemeReadings.flatMap(Struct.get('references'))];
+                    const missing = yield* Effect.filter(fileReferences, ({ path: filePath }) => (filePath === undefined ? Effect.succeed(true) : Effect.map(fs.exists(resolve(workspaceRoot, filePath)), (present) => !present)));
+                    const findings = Array.dedupe(missing.map(({ owner, setting, path: filePath }) => (filePath === undefined ? `${owner} ${setting} resolves to nothing` : `${owner} ${setting}: ${filePath}`))).toSorted();
                     yield* findings.length === 0 ? Effect.void : Effect.fail(new Cause.UnknownError(path, `${path} missing ${findings.join(', ')}`));
-                    return { ...container, path, projects, schemes: declared.map(Struct.get('scheme')), inputs: Array.difference(Array.dedupe([...stated.flatMap(({ path: at }) => Array.fromNullishOr(at)), ...fileLists]), projects).toSorted() };
+                    return { ...container, path, referencedContainers, schemes: schemeReadings.map(Struct.get('scheme')), inputs: Array.difference(Array.dedupe([...fileReferences.flatMap(({ path: filePath }) => Array.fromNullishOr(filePath)), ...fileLists]), referencedContainers).toSorted() };
                 },
                 (effect, { file }) => Effect.mapError(effect, (error) => ({ file, error })),
             ),

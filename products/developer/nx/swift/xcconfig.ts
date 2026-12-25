@@ -34,20 +34,19 @@ const OPERATORS: Record.ReadonlyRecord<string, (value: string) => string> = {
 
 type Assignment = ReturnType<typeof assign>;
 
-const decodeCondition = Schema.decodeUnknownOption(Schema.Struct({ key: Schema.String, value: Schema.String }));
-const decodeAssignment = Schema.decodeUnknownOption(Schema.Struct({ key: Schema.String, value: Schema.String }));
+const decodePair = Schema.decodeUnknownOption(Schema.Struct({ key: Schema.String, value: Schema.String }));
 const decodeInclude = Schema.decodeUnknownOption(Schema.Struct({ optional: Schema.UndefinedOr(Schema.String), path: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const locate = (base: string, rel: string): string => posix.join(isAbsolute(rel) || HOME.test(rel) ? '' : base, rel.replace(HOME, homedir()), '.');
 
-const trimmed = (text: string, suffix: string) => (text.trimEnd().endsWith(suffix) ? text.trimEnd().slice(0, -suffix.length).trimEnd() : text.trimEnd());
+const trimSuffix = (text: string, suffix: string) => (text.trimEnd().endsWith(suffix) ? text.trimEnd().slice(0, -suffix.length).trimEnd() : text.trimEnd());
 const statements = (text: string) => {
     const lines = text.split(LINE_BREAK).map((line) => {
-        const [stated = ''] = line.split('//', 1);
-        const continued = stated.trimEnd().endsWith('\\');
-        return `${trimmed(stated, '\\').trimStart()}${continued ? '\\' : ''}\n`;
+        const [statement = ''] = line.split('//', 1);
+        const isContinued = statement.trimEnd().endsWith('\\');
+        return `${trimSuffix(statement, '\\').trimStart()}${isContinued ? '\\' : ''}\n`;
     });
     return lines
         .join('')
@@ -57,10 +56,10 @@ const statements = (text: string) => {
 };
 const assign = (key: string, value: string) => ({
     name: (key.split('[', 1)[0] ?? '').trimEnd(),
-    value: trimmed(value.trimStart(), ';'),
+    value: trimSuffix(value.trimStart(), ';'),
     conditions: Array.filterMap(
         key.matchAll(CONDITION),
-        Filter.fromPredicateOption(({ groups }) => decodeCondition(groups)),
+        Filter.fromPredicateOption(({ groups }) => decodePair(groups)),
     ),
 });
 
@@ -78,7 +77,7 @@ const read = (
         );
         const parts = yield* Effect.forEach(statements(text), (groups) =>
             Option.match(decodeInclude(groups), {
-                onNone: () => Effect.succeed({ files: [], assignments: Option.toArray(Option.map(decodeAssignment(groups), ({ key, value }) => assign(key, value))) }),
+                onNone: () => Effect.succeed({ files: [], assignments: Option.toArray(Option.map(decodePair(groups), ({ key, value }) => assign(key, value))) }),
                 onSome: Effect.fnUntraced(function* ({ optional, path }) {
                     const target = locate(posix.dirname(file), path);
                     const present = !ancestors.has(target) && (optional === undefined || (yield* fs.exists(resolve(workspaceRoot, target)).pipe(Effect.orElseSucceed(Function.constFalse))));
@@ -99,17 +98,17 @@ const Xcconfig = {
             const reference = REFERENCE.exec(text);
             const [name = '', ...operators] = (reference?.groups?.['round'] ?? reference?.groups?.['curly'] ?? '').split(':');
             const value = (name === 'inherited' || name === 'value') && own !== undefined ? Option.orElseSome(setting(own, below), () => '') : setting(name, below);
-            const applied = Array.reduce(operators, value, (held, operator) => {
+            const expansion = Array.reduce(operators, value, (result, operator) => {
                 const [, fallback] = /^default=(?<text>.*)$/sv.exec(operator) ?? [];
                 const apply = OPERATORS[operator];
-                return fallback === undefined ? Option.flatMap(held, (stated) => Option.fromUndefinedOr(apply?.(stated))) : Option.orElseSome(Option.filter(held, String.isNonEmpty), () => fallback);
+                return fallback === undefined ? Option.flatMap(result, (content) => Option.fromUndefinedOr(apply?.(content))) : Option.orElseSome(Option.filter(result, String.isNonEmpty), () => fallback);
             });
-            return reference === null ? Option.some(text) : Option.flatMap(applied, (resolved) => expand(`${text.slice(0, reference.index)}${resolved}${text.slice(reference.index + reference[0].length)}`, below, own));
+            return reference === null ? Option.some(text) : Option.flatMap(expansion, (resolved) => expand(`${text.slice(0, reference.index)}${resolved}${text.slice(reference.index + reference[0].length)}`, below, own));
         };
         const setting = (name: string, below: Record.ReadonlyRecord<string, number> = {}): Option.Option<string> => {
-            const at = applicable.slice(0, below[name]).findLastIndex((row) => row.name === name);
-            const stated = applicable[at];
-            return stated === undefined ? Option.fromUndefinedOr(name === '' ? '' : unstated(name)) : expand(stated.value, { ...below, [name]: at }, name);
+            const index = applicable.slice(0, below[name]).findLastIndex((row) => row.name === name);
+            const assignment = applicable[index];
+            return assignment === undefined ? Option.fromUndefinedOr(name === '' ? '' : unstated(name)) : expand(assignment.value, { ...below, [name]: index }, name);
         };
         return { setting: (name: string) => setting(name), expand: (text: string) => expand(text), states: (name: string) => applicable.some((row) => row.name === name) };
     },

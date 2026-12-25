@@ -38,7 +38,7 @@ const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly u
     retainReleaseDelta: { name: 'retain_release_delta', budget: 'zero-tolerance', phase: 'counted' },
     instructions: { name: 'instructions', budget: 'instructions', phase: 'instructions' },
 };
-const NATIVE = Record.map(PHASES, (_, phase) => Record.values(METRICS).flatMap((metric) => (metric.phase === phase ? [metric.name] : [])));
+const BUILT_IN_METRICS = Record.map(PHASES, (_, phase) => Record.values(METRICS).flatMap((metric) => (metric.phase === phase ? [metric.name] : [])));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -61,8 +61,8 @@ const decodeExport = Effect.fnUntraced(
         const label = UNIT_LABEL.exec(header)?.groups?.['label'];
         const native = METRICS[metric];
         const unit = native === undefined ? (UNITS[METRIC_SUFFIX.exec(metric)?.groups?.['suffix'] ?? ''] ?? (label === 'ns' ? label : undefined)) : native.unit;
-        const unscaled = native?.unit === 'ns' ? label === 'ns' : label === undefined || (label === '#' && unit === undefined) || (label === 'ns' && unit === 'ns');
-        yield* unscaled && header.length > 0 ? Effect.void : Effect.fail(new Cause.UnknownError(header, 'Expected an unscaled histogram sample header'));
+        const isUnscaled = native?.unit === 'ns' ? label === 'ns' : label === undefined || (label === '#' && unit === undefined) || (label === 'ns' && unit === 'ns');
+        yield* isUnscaled && header.length > 0 ? Effect.void : Effect.fail(new Cause.UnknownError(header, 'Expected an unscaled histogram sample header'));
         const canonical = native?.name ?? metric;
         return { target, name, metric: canonical, series: { samples: yield* decodeValues(lines.filter(String.isNonEmpty)), budget: native?.budget ?? (unit === 'bytes' ? ('ceiling' as const) : ('latency' as const)), ...(unit !== undefined && { unit }) } };
     },
@@ -71,18 +71,18 @@ const decodeExport = Effect.fnUntraced(
 
 const decodePhase = Effect.fnUntraced(function* ({ phase, folder, output }: { readonly phase: keyof typeof PHASES; readonly folder: string; readonly output: readonly string[] }) {
     const label = `${basename(dirname(folder))}-${phase}`;
-    const failed = Array.findFirstIndex(output, String.startsWith('The following benchmarks failed:')).pipe(
-        Option.map((at) => Array.takeWhile(Array.dropWhile(output.slice(at + 1), String.isEmpty), (line) => String.isNonEmpty(line) && !line.startsWith('Writing to '))),
+    const failures = Array.findFirstIndex(output, String.startsWith('The following benchmarks failed:')).pipe(
+        Option.map((headingIndex) => Array.takeWhile(Array.dropWhile(output.slice(headingIndex + 1), String.isEmpty), (line) => String.isNonEmpty(line) && !line.startsWith('Writing to '))),
         Option.getOrElse(Array.empty<string>),
         Array.map((line) => `${line.replace(FAILED_ENTRY, (_, target: string, name: string) => `${target}/${name.replaceAll(/[ \/]/gv, '_')}`)}: failed in ${label} run`),
     );
-    const findings = [...output.filter((line) => EXPORT_FAILURE.test(line)), ...failed];
+    const findings = [...output.filter((line) => EXPORT_FAILURE.test(line)), ...failures];
     yield* findings.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, label);
     const files = (yield* NxWorkspace.listOptional(folder)).filter((file) => EXPORT_NAME.exec(file)?.groups?.['metric'] !== 'throughput').toSorted();
     return yield* Effect.forEach(files, (file) => Effect.map(decodeExport(folder, file), (row) => ({ ...row, phase })), { concurrency: 'unbounded' });
 });
 
-const joined = (rows: readonly Effect.Success<ReturnType<typeof decodePhase>>[number][], phases: readonly (keyof typeof PHASES)[], suite: string): (typeof Suite.Measurement)['Encoded'] => {
+const joinPhases = (rows: readonly Effect.Success<ReturnType<typeof decodePhase>>[number][], phases: readonly (keyof typeof PHASES)[], suite: string): (typeof Suite.Measurement)['Encoded'] => {
     const cases = Record.map(
         Array.groupBy(rows, ({ target, name }) => (target === suite ? name : `${target}/${name}`)),
         Array.groupBy(Struct.get('metric')),
@@ -90,14 +90,14 @@ const joined = (rows: readonly Effect.Success<ReturnType<typeof decodePhase>>[nu
     return {
         benchmarks: Record.collect(cases, (name, metrics) => {
             const missing = phases.flatMap((phase) => {
-                const [held, absent] = Array.partition(
-                    NATIVE[phase],
+                const [present, absent] = Array.partition(
+                    BUILT_IN_METRICS[phase],
                     Filter.fromPredicate((metric) => (metrics[metric] ?? []).some((row) => row.phase === phase)),
                 );
-                return held.length === 0 ? [] : absent.map((metric) => `${metric} missing from ${phase} export`);
+                return present.length === 0 ? [] : absent.map((metric) => `${metric} missing from ${phase} export`);
             });
-            const repeated = Record.collect(metrics, (metric, held) => (held.length > 1 ? [`${metric} exported more than once, by ${held.map(Struct.get('phase')).join(', ')}`] : [])).flat();
-            const faults = [...missing, ...repeated];
+            const duplicates = Record.collect(metrics, (metric, exportedRows) => (exportedRows.length > 1 ? [`${metric} exported more than once, by ${exportedRows.map(Struct.get('phase')).join(', ')}`] : [])).flat();
+            const faults = [...missing, ...duplicates];
             return { name, metrics: Record.map(metrics, ([{ series }]) => series), ...(faults.length > 0 && { error: faults.join('; ') }) };
         }),
     };
@@ -105,12 +105,12 @@ const joined = (rows: readonly Effect.Success<ReturnType<typeof decodePhase>>[nu
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const bench = benchmarkExecutor(
+const benchExecutor = benchmarkExecutor(
     {
         description: 'Measures Swift Release benchmarks in interleaved merge-base and head rounds of instruction, allocation, and timing phases and compares the two sides with @rasm/benchmark statistics',
         options: {
             packagePath: Schema.NonEmptyString.annotate({ description: 'Swift package directory relative to the workspace root' }),
-            mode: executor.defaulted(Schema.Literals(['bench', 'stacks', 'executable']), 'bench', 'Merge-base comparison, allocation stacks, or a companion executable'),
+            mode: executor.withDefault(Schema.Literals(['bench', 'stacks', 'executable']), 'bench', 'Merge-base comparison, allocation stacks, or a companion executable'),
             target: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Regular expression selecting benchmark targets' }),
             executable: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Companion executable target run in release mode when mode is executable' }),
         },
@@ -118,15 +118,15 @@ const bench = benchmarkExecutor(
     },
     Effect.fnUntraced(function* ({ packagePath, mode, target, executable, __unparsed__: words }, { root, project, nxJsonConfiguration }) {
         const cwd = join(root, packagePath);
-        const scratch = resolve(root, SwiftPackage.scratch(NxWorkspace.cacheRoot(root, nxJsonConfiguration), packagePath));
-        const released = yield* Config.String('XCODE_XCCONFIG_FILE').pipe(
+        const scratch = resolve(root, SwiftPackage.scratchPath(NxWorkspace.cacheRoot(root, nxJsonConfiguration), packagePath));
+        const optimizationLevel = yield* Config.String('XCODE_XCCONFIG_FILE').pipe(
             Config.option,
             Effect.map(Option.toArray),
-            Effect.flatMap(Effect.forEach((at) => Xcconfig.read(root, resolve(root, at)))),
+            Effect.flatMap(Effect.forEach((file) => Xcconfig.read(root, resolve(root, file)))),
             Effect.map((files) => Xcconfig.evaluate(files.flatMap(Struct.get('assignments')), { conditions: { config: 'Release' }, unstated: Function.constUndefined }).setting('SWIFT_OPTIMIZATION_LEVEL')),
         );
-        const compilation = Option.toArray(released).flatMap((level) => ['-Xswiftc', level]);
-        const invoke = Effect.fnUntraced(function* (phase: keyof typeof PHASES, exported: readonly string[], at: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string> }) {
+        const compilation = Option.toArray(optimizationLevel).flatMap((level) => ['-Xswiftc', level]);
+        const invoke = Effect.fnUntraced(function* (phase: keyof typeof PHASES, exportArguments: readonly string[], checkout: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string> }) {
             const { benchmarkMode, traits, flags } = PHASES[phase];
             const argv = [
                 'swift',
@@ -134,23 +134,23 @@ const bench = benchmarkExecutor(
                 ...(traits.length === 0 ? [] : ['--traits', traits.join(',')]),
                 '--disable-sandbox',
                 '--scratch-path',
-                [at.scratch, ...traits].join('-'),
+                [checkout.scratch, ...traits].join('-'),
                 '--force-resolved-versions',
                 SwiftPackage.buildCaching,
                 ...compilation,
                 'benchmark',
                 ...flags,
-                ...exported,
+                ...exportArguments,
                 ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]),
                 ...words,
             ] as const;
             const echo = (line: string, from: 'stdout' | 'stderr') => (from === 'stdout' ? Console.log(line) : Console.error(line));
-            const ended = yield* runProcess(argv, { cwd: at.cwd, env: yield* runDeveloperTool.env({ ...at.environment, BENCHMARK_MODE: benchmarkMode }), stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
-            const refusals = ended.lines.flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
+            const result = yield* runProcess(argv, { cwd: checkout.cwd, env: yield* runDeveloperTool.env({ ...checkout.environment, BENCHMARK_MODE: benchmarkMode }), stdin: 'inherit', accepts: Function.constTrue, onLine: echo });
+            const refusals = result.lines.flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
             yield* refusals.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${phase} benchmark run refused by its host`, findings: refusals }, project.name);
-            return yield* ended.hasExitCode(0) ? Effect.succeed(ended.lines) : ended.toError();
+            return yield* result.hasExitCode(0) ? Effect.succeed(result.lines) : result.toError();
         });
-        const compared = Effect.gen(function* () {
+        const comparison = Effect.gen(function* () {
             const gpu = project.data.metadata?.['host'] === 'metal' ? { gpu: yield* gpuIdentity } : {};
             const toolchain = yield* runDeveloperTool(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
             const phases = ['instructions', 'counted', 'timed'] as const;
@@ -163,7 +163,7 @@ const bench = benchmarkExecutor(
                         Effect.forEach(phases, (phase) => Effect.flatMap(invoke(phase, [...EXPORT_FLAGS, '--path', join(folder, phase)], side), (output) => decodePhase({ phase, folder: join(folder, phase), output }))).pipe(
                             Effect.map(Array.flatten),
                             Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => BenchmarkError.of({ _tag: 'Missing', expected: 'histogramSamples exports', searched: phases.map((phase) => join(folder, phase)) }, suite)),
-                            Effect.map((rows) => joined(rows, phases, suite)),
+                            Effect.map((rows) => joinPhases(rows, phases, suite)),
                         ),
                     );
                 },
@@ -173,10 +173,10 @@ const bench = benchmarkExecutor(
             Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
             Effect.flatMap((name) => runDeveloperTool(['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', SwiftPackage.buildCaching, ...compilation, '-c', 'release', name, ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
         );
-        return yield* { bench: compared, stacks: Effect.as(invoke('stacks', [], { cwd, scratch, environment: {} }), undefined), executable: Effect.as(companion, undefined) }[mode];
+        return yield* { bench: comparison, stacks: Effect.as(invoke('stacks', [], { cwd, scratch, environment: {} }), undefined), executable: Effect.as(companion, undefined) }[mode];
     }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { bench };
+export { benchExecutor };

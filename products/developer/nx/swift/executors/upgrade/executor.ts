@@ -23,7 +23,7 @@ interface Node {
 const Node: Schema.Codec<Node> = Schema.Struct({ identity: Schema.String, version: Schema.String, path: Schema.String, dependencies: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node)) });
 const decodeGraph = Schema.decodeEffect(Schema.fromJsonString(Node));
 
-const ContainerUpgrade = Schema.Struct({ lock: Schema.String, seed: Schema.optionalKey(Schema.String), resolve: Schema.NonEmptyArray(Schema.String) });
+const ContainerUpgrade = Schema.Struct({ lock: Schema.String, packageLock: Schema.optionalKey(Schema.String), resolve: Schema.NonEmptyArray(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -39,20 +39,21 @@ const admits =
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const upgrade = executor(
+const upgradeExecutor = executor(
     Schema.Struct({
         dryRun: executor.dryRun,
-        packages: executor.defaulted(Schema.Array(Schema.String), [], 'Package folders, each passed as --package-path'),
-        requirements: executor.defaulted(Schema.Array(Requirement), [], 'Remote requirements with a range up to the next major or minor'),
-        containers: executor.defaulted(Schema.Array(ContainerUpgrade), [], 'Xcode containers whose Package.resolved files are relinked and resolved after SwiftPM updates'),
+        packages: executor.withDefault(Schema.Array(Schema.String), [], 'Package folders, each passed as --package-path'),
+        requirements: executor.withDefault(Schema.Array(Requirement), [], 'Remote requirements with a range up to the next major or minor'),
+        containers: executor.withDefault(Schema.Array(ContainerUpgrade), [], 'Xcode containers whose Package.resolved files are relinked and resolved after SwiftPM updates'),
     }).annotate({
         description:
             'Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository inside the ranges every other package of the resolved graph states for it, holding and reporting a requirement whose newer tags a dependent excludes, updates Package.resolved via swift package update, and resolves Xcode container package dependencies',
     }),
     function* ({ packages, requirements, containers, dryRun }, { root, parallel, nxJsonConfiguration }) {
         const fs = yield* FileSystem.FileSystem;
+        const shell = { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
         const lookups = Semaphore.makeUnsafe(parallel);
-        const scratch = (folder: string) => SwiftPackage.scratch(NxWorkspace.cacheRoot(root, nxJsonConfiguration), folder);
+        const scratch = (folder: string) => SwiftPackage.scratchPath(NxWorkspace.cacheRoot(root, nxJsonConfiguration), folder);
         const uniqueRequirements = Array.dedupeWith(requirements, (left, right) => left.package === right.package && left.url === right.url && SemVer.equals(left.from, right.from));
         const tagCache = yield* Cache.make({
             capacity: Number.POSITIVE_INFINITY,
@@ -77,19 +78,22 @@ const upgrade = executor(
                     Effect.flatMap(({ stdout }) => decodeGraph(stdout)),
                 );
                 const remotes = ({ identity, path }: Node) => lookups.withPermit(SwiftPackage.remoteDependencies(path, { cwd: root, scratch: join(work, identity) }));
-                const [stated, dependents] = yield* Effect.all(
+                const [ownRemotes, dependents] = yield* Effect.all(
                     [
                         remotes(graph),
                         Effect.forEach(
                             Array.dedupeWith(graph.dependencies.flatMap(descendants), (left, right) => left.identity === right.identity),
-                            (node) => Effect.map(remotes(node), (held) => held.flatMap(({ identity, requirement: { range, exact } }) => [...range, ...exact.map((version) => ({ lowerBound: version, upperBound: version }))].map((bound) => ({ ...bound, identity, dependent: `${node.identity} ${node.version}` })))),
+                            (node) =>
+                                Effect.map(remotes(node), (dependencies) =>
+                                    dependencies.flatMap(({ identity, requirement: { range, exact } }) => [...range, ...exact.map((version) => ({ lowerBound: version, upperBound: version }))].map((bound) => ({ ...bound, identity, dependent: `${node.identity} ${node.version}` }))),
+                                ),
                             { concurrency: 'unbounded' },
                         ),
                     ],
                     { concurrency: 'unbounded' },
                 );
                 const bounds = Array.groupBy(dependents.flat(), Struct.get('identity'));
-                return new Map(stated.flatMap(({ identity, location: { remote } }) => remote.map(({ urlString }) => [urlString, bounds[identity] ?? []] as const)));
+                return new Map(ownRemotes.flatMap(({ identity, location: { remote } }) => remote.map(({ urlString }) => [urlString, bounds[identity] ?? []] as const)));
             }, Effect.scoped),
         });
         const plans = yield* Effect.forEach(
@@ -98,58 +102,55 @@ const upgrade = executor(
                 const [tags, graph] = yield* Effect.all([Cache.get(tagCache, url), Cache.get(graphCache, folder)], { concurrency: 'unbounded' });
                 const bounds = graph.get(url) ?? [];
                 const file = join(root, folder, 'Package.swift');
-                const stated = SemVer.format(from);
+                const currentVersion = SemVer.format(from);
                 const fitting = newestRelease(
                     tags.filter(({ version }) => !SemVer.isGreaterThan(version, from) || bounds.every(admits(version))),
                     from,
                 );
-                const capped = Option.flatMap(newestRelease(tags, from), ({ tag, version }) =>
+                const limitation = Option.flatMap(newestRelease(tags, from), ({ tag, version }) =>
                     Option.map(
                         Option.liftPredicate(bounds.filter(version.pipe(admits, Predicate.not)), Array.isReadonlyArrayNonEmpty),
                         (caps) => `tag ${tag} is excluded by ${caps.map(({ dependent, lowerBound, upperBound }) => `${dependent} states ${SemVer.equals(lowerBound, upperBound) ? SemVer.format(lowerBound) : `${SemVer.format(lowerBound)}..<${SemVer.format(upperBound)}`}`).join(', ')}`,
                     ),
                 );
                 return {
-                    move: Option.map(fitting, (head) => ({ ...head, file, url, from: stated, to: SemVer.format(head.version) })),
+                    move: Option.map(fitting, (head) => ({ ...head, file, url, from: currentVersion, to: SemVer.format(head.version) })),
                     report: Option.match(fitting, {
-                        onNone: () => Option.map(capped, (why) => `${url} ${stated} held in ${file}: ${why}`),
-                        onSome: ({ tag, version, published }) => Option.some([`${url} ${stated} -> ${SemVer.format(version)} (tag ${tag}, published ${DateTime.formatIso(published)}) in ${file}`, ...Option.toArray(capped)].join('; ')),
+                        onNone: () => Option.map(limitation, (why) => `${url} ${currentVersion} held in ${file}: ${why}`),
+                        onSome: ({ tag, version, published }) => Option.some([`${url} ${currentVersion} -> ${SemVer.format(version)} (tag ${tag}, published ${DateTime.formatIso(published)}) in ${file}`, ...Option.toArray(limitation)].join('; ')),
                     }),
                 };
             }),
             { concurrency: 'unbounded' },
         );
         const moves = Array.getSomes(plans.map(Struct.get('move')));
-        const sources = yield* Effect.forEach(Record.toEntries(Array.groupBy(moves, Struct.get('file'))), ([file, moved]) => Effect.map(fs.readFileString(file), (text) => ({ file, text, moved })));
+        const sources = yield* Effect.forEach(Record.toEntries(Array.groupBy(moves, Struct.get('file'))), ([file, fileMoves]) => Effect.map(fs.readFileString(file), (text) => ({ file, text, fileMoves })));
         yield* Effect.validate(
-            sources.flatMap(({ text, moved }) => moved.filter((move) => !boundOf(move).test(text))),
+            sources.flatMap(({ text, fileMoves }) => fileMoves.filter((move) => !boundOf(move).test(text))),
             ({ file, url, from }) => new Cause.UnknownError(url, `${file} states no "${from}" lower bound inside the .package call naming "${url}"`),
             { discard: true },
         );
         yield* Effect.forEach(Array.getSomes(plans.map(Struct.get('report'))), (line) => Console.log(line), { discard: true });
         yield* Effect.forEach(
             dryRun ? [] : sources,
-            ({ file, text, moved }) =>
+            ({ file, text, fileMoves }) =>
                 fs.writeFileString(
                     file,
-                    Array.reduce(moved, text, (held, move) => held.replace(boundOf(move), Formatter.formatJson(move.to))),
+                    Array.reduce(fileMoves, text, (content, move) => content.replace(boundOf(move), Formatter.formatJson(move.to))),
                 ),
             { discard: true },
         );
-        yield* Effect.forEach(packages, (folder) => runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), '--enable-all-traits', 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.forEach(packages, (folder) => runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), '--enable-all-traits', 'update', ...(dryRun ? ['--dry-run'] : [])], shell), { discard: true });
         yield* Effect.forEach(
             containers,
-            Effect.fnUntraced(function* ({ lock, seed, resolve }) {
+            Effect.fnUntraced(function* ({ lock, packageLock, resolve }) {
                 const lockPath = join(root, lock);
-                const seeded = yield* Effect.filter(Array.fromNullishOr(seed), (held) => fs.exists(join(root, held)));
+                const existingLocks = yield* Effect.filter(Array.fromNullishOr(packageLock), (path) => fs.exists(join(root, path)));
                 yield* dryRun
-                    ? Effect.forEach(Array.fromNullishOr(seed), (held) => Console.log(`would link: ${lock} -> ${relative(dirname(lock), held)}`), { discard: true }).pipe(Effect.andThen(Console.log(`would run: ${CommandLine.display(resolve)}`)))
+                    ? Effect.forEach(Array.fromNullishOr(packageLock), (path) => Console.log(`would link: ${lock} -> ${relative(dirname(lock), path)}`), { discard: true }).pipe(Effect.andThen(Console.log(`would run: ${CommandLine.display(resolve)}`)))
                     : fs
                           .remove(lockPath, { force: true })
-                          .pipe(
-                              Effect.andThen(Effect.forEach(seeded, (held) => fs.makeDirectory(dirname(lockPath), { recursive: true }).pipe(Effect.andThen(fs.symlink(relative(dirname(lock), held), lockPath))), { discard: true })),
-                              Effect.andThen(runDeveloperTool(resolve, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
-                          );
+                          .pipe(Effect.andThen(Effect.forEach(existingLocks, (path) => fs.makeDirectory(dirname(lockPath), { recursive: true }).pipe(Effect.andThen(fs.symlink(relative(dirname(lock), path), lockPath))), { discard: true })), Effect.andThen(runDeveloperTool(resolve, shell)));
             }),
             { discard: true },
         );
@@ -158,4 +159,4 @@ const upgrade = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgrade };
+export { upgradeExecutor };
