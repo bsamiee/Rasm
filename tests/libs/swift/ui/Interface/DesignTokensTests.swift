@@ -12,6 +12,8 @@ internal import Testing
 
 private let identifier = "com.example.themes"
 private let ink = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.1, 0.12, 0.15))
+private let wide = PerceptualColor(oklch: PerceptualColor.OKLCH(lightness: 0.62, chroma: 0.25, hue: 32, alpha: 0.5))
+private let mark = ColorToken(name: "note.accent", source: .fixed(AdaptiveColor(uniform: wide)), requirement: nil)
 private let theme = ThemeDocument(name: "Calm", parent: UUID(), colors: [.dark: [.surface: ink]], seeds: [.accent: ink], metrics: MetricsOverride(radii: [.card: 4]))
 
 private func tokens(_ json: String) throws -> DesignTokens { try JSONDecoder().decode(DesignTokens.self, from: Data(json.utf8)) }
@@ -78,17 +80,30 @@ struct DesignTokensTests {
         expectNoDifference(refused?[case: \.decoding]?.0, file)
     }
 
+    @Test func aColorAnAppDeclaresIsExportedAndTakesItsEditByName() throws {
+        let paper = ThemeDocument(name: "Paper", tokens: [.dark: ["note.paper": ink]])
+        var edited = try paper.resolve { _ in nil }.designTokens(tokens: [mark], identifier: identifier)
+        expectNoDifference(
+            Set(edited.tokens.keys.filter { path in path.contains("note") }),
+            ["light.note.accent", "dark.note.accent", "lightIncreasedContrast.note.accent", "darkIncreasedContrast.note.accent", "dark.note.paper", "darkIncreasedContrast.note.paper"])
+        edited.tokens["dark.note.accent"] = DesignTokens.Token(type: "color", value: .string("#102030"))
+        let read = try ThemeDocument(edited, name: "Import", identifier: identifier)
+        expectNoDifference(read.tokens[.dark]?["note.accent"], try #require(PerceptualColor(hex: "#102030")))
+        expectNoDifference(read.tokens.mapValues { layer in Set(layer.keys) }, [.dark: ["note.paper", "note.accent"]])
+        expectNoDifference(read.colors, [:])
+    }
+
     // --- [CSS]
 
     @Test func aStyleSheetStatesEachAppearanceAloneAndKeepsWideColors() throws {
-        let wide = PerceptualColor(oklch: PerceptualColor.OKLCH(lightness: 0.62, chroma: 0.25, hue: 32, alpha: 0.5))
         let document = ThemeDocument(name: "Wide", colors: [.lightIncreasedContrast: [.shadow: wide]])
-        let sheet = try document.resolve { _ in nil }.css(selector: ".app") { role in "--app-\(role.rawValue)" }
+        let sheet = try document.resolve { _ in nil }.css(tokens: [mark], selector: ".app") { name in "--app-\(name)" }
         let rules = sheet.split(separator: "@media ")
         expectNoDifference(rules.count, 4)
         expectNoDifference(
             rules.dropFirst().compactMap { rule in rule.split(separator: " {").first.map { query in String(query) } },
             ["(prefers-color-scheme: dark)", "(prefers-color-scheme: light) and (prefers-contrast: more)", "(prefers-color-scheme: dark) and (prefers-contrast: more)"])
+        expectNoDifference(rules.map { rule in rule.contains("--app-note.accent: oklch(0.62 0.25 32 / 0.5);") }, [true, true, true, true])
         expectNoDifference(rules.map { rule in rule.contains("--app-shadow: oklch(0.62 0.25 32 / 0.5);") }, [false, false, true, false])
     }
 }

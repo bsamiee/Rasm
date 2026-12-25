@@ -161,38 +161,55 @@ extension PerceptualColor {
     }
 }
 
+extension ResolvedPalette {
+    func named(_ tokens: [ColorToken]) -> [(name: String, color: PerceptualColor)] {
+        let roles = SolvedColorScheme.Role.allCases.map { role in (name: role.rawValue, color: self[role]) }
+        let declared = tokens.map { token in (name: token.name, color: self[token]) }
+        let names = Set(tokens.map(\.name))
+        let stored = tokenOverrides.keys.sorted().compactMap { name in names.contains(name) ? nil : tokenOverrides[name].map { color in (name: name, color: color) } }
+        return [roles, declared, stored].flatMap(\.self)
+    }
+}
+
 extension ThemeDocument {
     public init(_ tokens: DesignTokens, name: String, identifier: String = DesignTokens.identifier) throws(CodingError) {
         let own = tokens.extensions[identifier]
-        let colors = tokens.tokens.keys.sorted().compactMap { path -> (appearance: Appearance, role: SolvedColorScheme.Role, color: PerceptualColor)? in
+        let edited = tokens.tokens.keys.sorted().compactMap { path -> (appearance: Appearance, name: String, color: PerceptualColor)? in
             let names = path.split(separator: ".").map { name in String(name) }.filter { name in name != DesignTokens.Key.root.rawValue }
-            let role = names.last.flatMap(SolvedColorScheme.Role.init(rawValue:))
-            let group = names.dropLast().last
+            let start = names.firstIndex { name in Appearance(rawValue: name) != nil }
+            let stated: String? =
+                switch start {
+                case let start?: names[(start + 1)...].joined(separator: ".")
+                case nil: names.dropLast().contains { name in SolvedColorScheme.Role(rawValue: name) != nil } ? nil : names.last.flatMap(SolvedColorScheme.Role.init(rawValue:))?.rawValue
+                }
             let color = tokens[path].flatMap { token in PerceptualColor(token: token.value) }
             let exported = own?["exported"]?[path].flatMap(PerceptualColor.init(token:))
             let isChanged = color.map { color in exported.map { exported in exported.alpha != color.alpha || exported.deltaE(to: color) > 1e-6 } ?? true } ?? false
-            return switch (role, group.flatMap(SolvedColorScheme.Role.init(rawValue:)), color) {
-            case (let role?, nil, let color?) where isChanged: (appearance: group.flatMap(Appearance.init(rawValue:)) ?? .all, role: role, color: color)
+            return switch (stated, color) {
+            case (let stated?, let color?) where isChanged && !stated.isEmpty: (appearance: start.flatMap { start in Appearance(rawValue: names[start]) } ?? .all, name: stated, color: color)
             default: nil
             }
         }
-        switch (own?["document"], colors.isEmpty) {
+        switch (own?["document"], edited.isEmpty) {
         case (let document?, _): self = try document.decoded()
         case (nil, false): self.init(name: name)
-        case (nil, true): throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "No color token is named for a role of a theme")))
+        case (nil, true): throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "No color token is named for a role or an appearance of a theme")))
         }
-        self.colors = colors.reduce(into: self.colors) { layers, entry in layers[entry.appearance, default: [:]][entry.role] = entry.color }
+        let roles = edited.compactMap { entry in SolvedColorScheme.Role(rawValue: entry.name).map { role in (appearance: entry.appearance, role: role, color: entry.color) } }
+        let named = edited.filter { entry in SolvedColorScheme.Role(rawValue: entry.name) == nil }
+        self.colors = roles.reduce(into: self.colors) { layers, entry in layers[entry.appearance, default: [:]][entry.role] = entry.color }
+        self.tokens = named.reduce(into: self.tokens) { layers, entry in layers[entry.appearance, default: [:]][entry.name] = entry.color }
     }
 }
 
 extension ThemeDocument.Resolved {
-    public func designTokens(over inherited: Theme = .default, identifier: String = DesignTokens.identifier) throws(InterfaceError) -> DesignTokens {
+    public func designTokens(over inherited: Theme = .default, tokens: [ColorToken] = [], identifier: String = DesignTokens.identifier) throws(InterfaceError) -> DesignTokens {
         let palette = applying(to: inherited).colors
         let written = ThemeDocument.Appearance.resolvedCases.flatMap { appearance -> [(String, JSONValue)] in
-            let colors = appearance.traits.map { traits in palette.resolved(for: traits.scheme, contrast: traits.contrast).colors } ?? [:]
-            return colors.map { role, color in ("\(appearance.rawValue).\(role.rawValue)", color.token) }
+            let colors = appearance.traits.map { traits in palette.resolved(for: traits.scheme, contrast: traits.contrast).named(tokens) } ?? []
+            return colors.map { name, color in ("\(appearance.rawValue).\(name)", color.token) }
         }
-        let exported = Dictionary(uniqueKeysWithValues: written)
+        let exported = Dictionary(written) { first, _ in first }
         let document = try InterfaceError.catching(JSONValue(encoding: source)) { failure in .encoding(source.id, failure) }
         return DesignTokens(
             tokens: exported.mapValues { value in DesignTokens.Token(type: "color", value: value) }, extensions: [identifier: .object(["document": document, "exported": .object(exported)])])

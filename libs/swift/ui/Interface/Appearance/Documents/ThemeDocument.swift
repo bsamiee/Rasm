@@ -323,12 +323,13 @@ internal import UniformTypeIdentifiers
 }
 
 extension ThemeDocument.Resolved {
-    public func css(over inherited: Theme = .default, selector: String = ":root", property: (SolvedColorScheme.Role) -> String = { role in "--\(role.rawValue)" }) -> String {
+    public func css(over inherited: Theme = .default, tokens: [ColorToken] = [], selector: String = ":root", property: (String) -> String = { name in "--\(name.replacing(".", with: "-"))" }) -> String
+    {
         let palette = applying(to: inherited).colors
         let rules = ThemeDocument.Appearance.resolvedCases.compactMap { appearance in
             appearance.traits.map { traits in
-                let colors = palette.resolved(for: traits.scheme, contrast: traits.contrast)
-                let declarations = SolvedColorScheme.Role.allCases.map { role in "  \(property(role)): \(colors[role].css);" }.joined(separator: "\n")
+                let colors = palette.resolved(for: traits.scheme, contrast: traits.contrast).named(tokens)
+                let declarations = colors.map { name, color in "  \(property(name)): \(color.css);" }.joined(separator: "\n")
                 let rule = "\(selector) {\n\(declarations)\n}"
                 return appearance.mediaQuery.map { query in "@media \(query) {\n\(rule)\n}" } ?? rule
             }
