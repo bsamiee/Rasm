@@ -68,6 +68,29 @@ const measure = Effect.fnUntraced(function* (locator: Locator) {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
+    'lets keys scroll the text of a $kind too long for it',
+    Effect.fnUntraced(function* ({ kind }) {
+        yield* openPopup({ kind, lines: 80 });
+        const body = page.getByRole('dialog').getByRole('group', { name: 'Export drawing' });
+        yield* Effect.promise(() => expect.element(body).toHaveAttribute('tabindex', '0'));
+        yield* Effect.sync(() => body.element().querySelector('p')?.closest<HTMLElement>('[tabindex]')?.focus());
+        yield* Effect.promise(() => userEvent.keyboard('{End}'));
+        yield* Effect.promise(() => expect.poll(() => body.element().scrollTop).toBeGreaterThan(100));
+    }),
+);
+
+it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
+    'adds no stop of the Tab key to a $kind whose text fits',
+    Effect.fnUntraced(function* ({ kind }) {
+        const container = yield* openPopup({ kind });
+        yield* Effect.promise(() => expect.element(page.getByText('Format 0')).toBeVisible());
+        yield* Effect.sleep('100 millis');
+
+        expect(container.querySelector("[part~='overlay-body'][tabindex]")).toBeNull();
+    }),
+);
+
+it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
     'opens a $kind by its own trigger, titles it one level below the region it stands in, and gives focus back once it closes',
     Effect.fnUntraced(function* (props) {
         const container = yield* openPopup(props);

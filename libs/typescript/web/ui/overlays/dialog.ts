@@ -1,5 +1,5 @@
-import { Struct } from 'effect';
-import type { Component, View } from 'effect/ui';
+import { Effect, Schema, Stream, Struct } from 'effect';
+import { type Component, Mount, type View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Dialog, type DialogDismissReason, DialogProps } from 'effect/ui/kit';
 import { decorate, type StyleOptions } from '#/decorate';
@@ -39,6 +39,30 @@ interface OverlayDialog<Msg, R = never> extends PopupOptions<Msg, R> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const KeyboardScroll = Mount.makeStream('OverlayKeyboardScroll', { args: { label: Schema.String } }, (node: HTMLElement, { label }) =>
+    Stream.callback<never>(() =>
+        Effect.acquireRelease(
+            Effect.sync(() => {
+                const attributes = Object.entries({ role: 'group', tabindex: '0', 'aria-label': label });
+                const observer = new ResizeObserver(() => {
+                    const needsFocus = node.scrollHeight > node.clientHeight && node.querySelector('a[href], button, input, select, textarea, [tabindex]') === null;
+                    attributes.forEach(([name, value]) => {
+                        (needsFocus ? node.setAttribute.bind(node, name, value) : node.removeAttribute.bind(node, name))();
+                    });
+                });
+                [node, ...node.children].forEach((element) => {
+                    observer.observe(element);
+                });
+                return observer;
+            }),
+            (observer) =>
+                Effect.sync(() => {
+                    observer.disconnect();
+                }),
+        ),
+    ),
+);
+
 const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'description' | 'close' | 'status'>>(
     h: Localized<Msg>,
     parts: ContentParts,
@@ -47,7 +71,10 @@ const drawContent = <Msg, R, ContentParts extends Pick<Parts, 'title' | 'descrip
 ): View.Input<Msg, R> => [
     parts.title(titleHidden ? heading.attr('data-visually-hidden', '') : heading).children(title),
     description === undefined ? undefined : parts.description(h.p).children(description),
-    h.div.attr('part', 'overlay-body').children(children(parts)),
+    h.div
+        .attr('part', 'overlay-body')
+        .onMount(KeyboardScroll({ label: title }))
+        .children(children(parts)),
     parts.status(h.output),
     footer === undefined ? undefined : h.footer.attr('part', 'overlay-footer').children(footer(parts)),
     hasClose
