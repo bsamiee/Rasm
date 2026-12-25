@@ -31,30 +31,38 @@ private struct PillToggleBody: View {
     let configuration: ToggleStyleConfiguration
 
     @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    @FocusState private var isFocused: Bool
 
     var body: some View {
-        let selection: SelectionState =
-            switch (configuration.isMixed, configuration.isOn) {
-            case (true, _): .mixed
-            case (false, true): .selected
-            case (false, false): .unselected
-            }
-        let shape = theme.surfaceShape(.pill)
-        Button {
-            configuration.isOn = selection != .selected
-        } label: {
+        let selection = configuration.selection
+        ToggleButton(configuration: configuration, tier: .pill) {
             HStack(spacing: theme.spacing.xs) {
                 selection == .mixed ? Image(systemName: "minus").accessibilityHidden(true) : nil
                 configuration.label
             }.font(theme.typography.callout).foregroundStyle(selection == .unselected ? theme.colors.primary : theme.colors.accent).padding(.horizontal, theme.spacing.md).padding(
                 .vertical, theme.spacing.xs
-            ).surface(selection == .unselected ? .control() : .wash(.selected), in: shape)
-        }.buttonStyle(ControlToggleButtonStyle(selection: selection, outline: shape)).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, tier: .pill).opacity(
-            isEnabled ? 1 : theme.controls.disabledOpacity
-        ).motionAnimation(.micro, value: selection).accessibilityAddTraits(selection == .selected ? [.isToggle, .isSelected] : .isToggle).accessibilityValue(
-            Text("Mixed", bundle: .module), isEnabled: selection == .mixed)
+            ).surface(selection == .unselected ? .control() : .wash(.selected), in: theme.surfaceShape(.pill))
+        }
+    }
+}
+
+struct ToggleButton<Label: View>: View {
+    let configuration: ToggleStyleConfiguration
+    let tier: CornerRadii.Tier
+    @ContentBuilder let label: Label
+
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let selection = configuration.selection
+        Button {
+            configuration.isOn = selection != .selected
+        } label: {
+            label
+        }.buttonStyle(ControlToggleButtonStyle(selection: selection, outline: theme.surfaceShape(tier))).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, tier: tier)
+            .opacity(isEnabled ? 1 : theme.controls.disabledOpacity).motionAnimation(.micro, value: selection).accessibilityAddTraits(selection == .selected ? [.isToggle, .isSelected] : .isToggle)
+            .accessibilityValue(Text("Mixed", bundle: .module), isEnabled: selection == .mixed)
     }
 }
 
@@ -65,17 +73,11 @@ private struct CardToggleBody: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        let selection: SelectionState =
-            switch (configuration.isMixed, configuration.isOn) {
-            case (true, _): .mixed
-            case (false, true): .selected
-            case (false, false): .unselected
-            }
+        let selection = configuration.selection
         let shape = theme.surfaceShape(.card)
-        HStack(spacing: theme.spacing.sm) {
-            Toggle(configuration).toggleStyle(.checkbox)
-            Spacer(minLength: 0)
-        }.padding(theme.spacing.sm).background { Color.clear.surface(selection == .unselected ? .control() : .wash(.selected), in: shape).opacity(isEnabled ? 1 : theme.controls.disabledOpacity) }
+        Toggle(configuration).toggleStyle(.checkbox).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.sm).contentShape(shape).onTapGesture {
+            configuration.isOn = selection != .selected
+        }.background { Color.clear.surface(selection == .unselected ? .control() : .wash(.selected), in: shape).opacity(isEnabled ? 1 : theme.controls.disabledOpacity) }
             .motionAnimation(.micro, value: selection)
     }
 }
@@ -155,6 +157,16 @@ extension SelectionState {
     fileprivate var isAllSelected: Bool {
         get { self == .selected }
         set { self = newValue ? .selected : .unselected }
+    }
+}
+
+extension ToggleStyleConfiguration {
+    var selection: SelectionState {
+        switch (isMixed, isOn) {
+        case (true, _): .mixed
+        case (false, true): .selected
+        case (false, false): .unselected
+        }
     }
 }
 
