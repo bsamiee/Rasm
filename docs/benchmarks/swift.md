@@ -86,7 +86,6 @@ Each case group names the production change that turns it red and the metric tha
 - `Data` `SearchMatcher.rankedMatches`: `rankedMatches` highlights every candidate in place of the winners (`alloc_count`)
 - `Data` `SearchMatcher.match`: `traced` keeps an origin per character of the title and subtitle twice (`alloc_count`)
 - `Interface` `SecondOrderDynamics.sample`: `SecondOrderDynamics` builds its `Spring` per sample in place of once (`instructions`)
-- `Interface` `BallisticSpring.sample`: `BallisticSpring` samples motion after settling (`instructions`)
 - `Interface` `OverlayReducer.reduce`: `OverlayReducer.reduce` regroups bands on events that touch no lane (`alloc_count`)
 - `WindowLayout` `WindowPlacement.fill`: `largestEmptyRect` searches linearly in place of `partitioningIndex` (`instructions`)
 - `WindowLayout` `TilingNode.drag`: `TilePlacement.filling` solves the areas of a container once per child (`instructions`)

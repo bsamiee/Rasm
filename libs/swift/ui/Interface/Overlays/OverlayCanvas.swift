@@ -453,7 +453,7 @@ private struct OverlayCard: View {
                     case contentID: footprint = size
                     default: break
                     }
-                }.id(contentID).transition(entry.transition.policyTransition(policy: animated ? motionPolicy : .disabled))
+                }.id(contentID).transition(entry.transition.policyTransition(atLeast: animated ? .system : .disabled))
             }
         }.frame(
             minWidth: contentID == nil ? footprint?.width : nil, maxWidth: entry.layout.maxWidth ?? OverlayCanvasClip.maximumExtent, minHeight: contentID == nil ? footprint?.height : nil,

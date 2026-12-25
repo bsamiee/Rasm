@@ -52,6 +52,7 @@ public struct StarRating: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.motionPolicy) private var motionPolicy
     @FocusState private var isFocused: Bool
     @State private var stripWidth: CGFloat = 0
     @State private var hoveredRating: Double?
@@ -95,9 +96,10 @@ public struct StarRating: View {
             readout?.font(theme.typography.caption).foregroundStyle(theme.colors.secondary)
             (canClear ? clearLabel : nil).map { label in FieldClearButton(label: label) { write(0) } }
         }.onChange(of: isInteractive) { _, interactive in (interactive ? nil : cancelDrag)?() }.onChange(of: scale) { _, _ in cancelDrag() }.onChange(of: layoutDirection) { _, _ in cancelDrag() }
-            .onDisappear(perform: cancelDrag).motionSensoryFeedback(.selection, trigger: feedback).accessibilityElement(children: .ignore).accessibilityLabel(Text(title)).accessibilityValue(
-                readout ?? Text("\(Text(current, format: .number)) of \(Text(scale.maximum, format: .number))", bundle: .module)
-            ).accessibilityRespondsToUserInteraction(isInteractive).accessibilityActions { (canClear ? clearLabel : nil).map { label in Button(label) { write(0) } } }
+            .onDisappear(perform: cancelDrag).sensoryFeedback(.levelChange, trigger: feedback) { _, _ in motionPolicy.permitsCrossfade }.accessibilityElement(children: .ignore).accessibilityLabel(
+                Text(title)
+            ).accessibilityValue(readout ?? Text("\(Text(current, format: .number)) of \(Text(scale.maximum, format: .number))", bundle: .module)).accessibilityRespondsToUserInteraction(isInteractive)
+            .accessibilityActions { (canClear ? clearLabel : nil).map { label in Button(label) { write(0) } } }
         switch access {
         case .editable:
             control.accessibilityAdjustableAction { direction in

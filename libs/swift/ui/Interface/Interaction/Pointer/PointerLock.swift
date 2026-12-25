@@ -349,7 +349,7 @@ private struct PointerLockModifier: ViewModifier {
             switch (hint, lock.isLocked) {
             case (let hint?, true):
                 hint.font(theme.typography.caption).foregroundStyle(theme.colors.primary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(.panel, in: Capsule())
-                    .padding(theme.spacing.sm).allowsHitTesting(false).accessibilityHidden(true).transition(.scaleFade(scale: theme.motion.scaleFadeFactor).respectingPolicy(motionPolicy))
+                    .padding(theme.spacing.sm).allowsHitTesting(false).accessibilityHidden(true).transition(.scale(theme.motion.scaleFadeFactor).combined(with: .opacity).respectingPolicy())
             default: EmptyView()
             }
         }.animation(theme.motion.animation(.micro, policy: motionPolicy), value: lock.isLocked).onChange(of: wantsLock, initial: true) { _, shouldLock in syncLock(shouldLock, on: lock) }.onChange(

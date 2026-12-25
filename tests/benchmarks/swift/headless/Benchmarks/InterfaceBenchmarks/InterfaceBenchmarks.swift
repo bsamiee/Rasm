@@ -7,7 +7,7 @@ internal import Interface
 
 private let frameTimes: [TimeInterval] = (1...240).map { frame in Double(frame) / 120 }
 private let targets: [Double] = frameTimes.map { time in 640 * sin(time * 2.4) + 180 * sin(time * 9.1) }
-private let presets: [(label: String, parameters: SecondOrderDynamicsParameters)] = [("snappy", .snappy), ("smooth", .smooth), ("bouncy", .bouncy)]
+private let presets: [(label: String, dynamics: SecondOrderDynamics)] = [("snappy", .snappy), ("smooth", .smooth), ("bouncy", .bouncy)]
 
 private func overlayEvents(overlays: Int) -> [OverlayEvent] {
     let lanes = OverlayLane.allCases
@@ -45,17 +45,12 @@ private func overlayEvents(overlays: Int) -> [OverlayEvent] {
 let benchmarks: @Sendable () -> Void = {
     Benchmark.defaultConfiguration = Measurement.current.configuration()
     let trajectory = ["frames": "\(frameTimes.count)"]
-    presets.forEach { label, parameters in
+    presets.forEach { label, dynamics in
         Benchmark("SecondOrderDynamics.sample", configuration: .init(tags: trajectory.merging(["preset": label]) { _, stated in stated })) { _, system in
             blackHole(zip(frameTimes, targets).reduce(SecondOrderDynamics.State<Double>()) { state, frame in system.sample(target: frame.1, at: frame.0, from: state) })
         } setup: {
-            SecondOrderDynamics(parameters: parameters)
+            dynamics
         }
-    }
-    Benchmark("BallisticSpring.sample", configuration: .init(tags: trajectory)) { _, spring in
-        blackHole(zip(frameTimes, targets).reduce(BallisticSpring.State<Double>()) { state, frame in spring.sample(target: frame.1, at: frame.0, from: state) })
-    } setup: {
-        BallisticSpring(initialVelocity: 4.5)
     }
     [16, 256].forEach { overlays in
         Benchmark("OverlayReducer.reduce", configuration: .init(tags: ["overlays": "\(overlays)"])) { _, events in

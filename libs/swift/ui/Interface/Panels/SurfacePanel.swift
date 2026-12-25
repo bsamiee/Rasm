@@ -1002,8 +1002,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                 let start = CACurrentMediaTime()
                 let target = encode(destination)
                 let initialVelocity = notchDynamics?.velocity ?? .zero
-                let parameters = SecondOrderDynamicsParameters(frequency: max(1.0, 0.9 / duration), damping: 0.96, response: 0) ?? .snappy
-                let dynamics = SecondOrderDynamics(parameters: parameters)
+                let dynamics = SecondOrderDynamics(frequency: max(1, 0.9 / duration), damping: 0.96) ?? .snappy
                 notchDynamics = SecondOrderDynamics.State(position: encode(previous), velocity: initialVelocity, at: start, target: target)
                 let pacer = FramePacer { [weak self] tick in
                     switch self {

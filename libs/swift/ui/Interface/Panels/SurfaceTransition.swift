@@ -108,8 +108,7 @@ extension SurfaceTransitionConfiguration {
             let target = AnimatablePair(final.opacity, Double(final.scale))
             let initialPosition = AnimatablePair(initialSample.opacity, Double(initialSample.scale))
             let initialVelocity = interruption?.velocity ?? .zero
-            let parameters = SecondOrderDynamicsParameters(frequency: max(1.0, 0.9 / duration), damping: 1.0, response: 0) ?? .snappy
-            let dynamics = SecondOrderDynamics(parameters: parameters)
+            let dynamics = SecondOrderDynamics(frequency: max(1, 0.9 / duration), damping: 1) ?? .snappy
             let initialState = SecondOrderDynamics.State(position: initialPosition, velocity: initialVelocity, at: start, target: target)
             let id = UUID()
             let content = window.contentView

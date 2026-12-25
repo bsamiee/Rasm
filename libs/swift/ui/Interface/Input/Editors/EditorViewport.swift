@@ -316,14 +316,11 @@ internal import SwiftUI
                     y: rect.minY < visible.minY ? rect.minY : rect.maxY > visible.maxY ? rect.maxY - visible.height : visible.minY)
             }
         let constrained = clip.constrainBoundsRect(CGRect(origin: proposed, size: visible.size)).origin
-        clip.scroll(to: constrained)
-        reflectScrolledClipView(clip)
-        switch (motionScale.spring(for: motion), textView.layer) {
-        case (let spring?, let layer?):
-            ResidualScrollCurve.applyAdditiveFold(to: layer, delta: constrained.x - visible.minX, axis: .horizontal, spring: spring)
-            ResidualScrollCurve.applyAdditiveFold(to: layer, delta: constrained.y - visible.minY, axis: .vertical, spring: spring)
-        case (nil, let layer?): ResidualScrollCurve.removeAdditiveFolds(from: layer)
-        case (_, nil): break
+        switch motionScale.animation(motion) {
+        case let animation?: NSAnimationContext.animate(animation) { clip.animator().setBoundsOrigin(constrained) }
+        case nil:
+            clip.scroll(to: constrained)
+            reflectScrolledClipView(clip)
         }
     }
 }

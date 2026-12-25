@@ -359,37 +359,6 @@ public struct ShaderEffect: InlineSurfaceEffect {
     }
 }
 
-public struct SurfaceMotionEffect<Input: Equatable & Sendable>: MotionEffect {
-    public let input: Input
-    public let kind: MotionEffectKind
-    public let requiresSpatialMotion: Bool
-    private let build: @Sendable (Input, MotionEffectPhase) -> EffectChain
-
-    public init(input: Input, kind: MotionEffectKind = .conditional, requiresSpatialMotion: Bool = false, @EffectChain build: @escaping @Sendable (Input, MotionEffectPhase) -> EffectChain) {
-        self.input = input
-        self.kind = kind
-        self.requiresSpatialMotion = requiresSpatialMotion
-        self.build = build
-    }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.input, lhs.kind, lhs.requiresSpatialMotion) == (rhs.input, rhs.kind, rhs.requiresSpatialMotion) }
-
-    public func makeModifier(phase: MotionEffectPhase) -> some ViewModifier { SurfaceMotionModifier(effect: build(input, phase), isEnabled: phase.isActive) }
-}
-
-extension SurfaceMotionEffect where Input == EmptyAnimatableData {
-    public init(kind: MotionEffectKind = .conditional, requiresSpatialMotion: Bool = false, @EffectChain build: @escaping @Sendable (MotionEffectPhase) -> EffectChain) {
-        self.init(input: EmptyAnimatableData(), kind: kind, requiresSpatialMotion: requiresSpatialMotion) { _, phase in build(phase) }
-    }
-}
-
-private struct SurfaceMotionModifier: ViewModifier {
-    let effect: EffectChain
-    let isEnabled: Bool
-
-    func body(content: Content) -> some View { content.surfaceEffect(isEnabled: isEnabled) { effect } }
-}
-
 public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceEffect {
     public let input: Input
     public let start: Double

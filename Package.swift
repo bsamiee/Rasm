@@ -298,7 +298,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], swift: resourceSwiftSettings),
         [
             "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "AsyncAlgorithms", "CasePathsCore", "Clocks", "IdentifiedCollections",
-            "OrderedCollections"
+            "OrderedCollections", "PropertyBased"
         ]
     )
 ]

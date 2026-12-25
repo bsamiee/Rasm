@@ -181,7 +181,6 @@ private struct SelectionCue<Outline: View>: View {
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.focusRingWidth) private var focusRingWidth
     @Environment(\.theme.colors) private var colors
-    @Environment(\.configuredTheme.controls) private var controls
 
     var body: some View {
         (prominence == .always || differentiateWithoutColor ? appearsActive ? colors.accent : colors.muted : nil).map { color in

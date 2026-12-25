@@ -233,21 +233,31 @@ public enum OverlayReplacementTransition: Equatable, Hashable, Sendable {
     case materialize
     case instant
 
-    public func policyTransition(policy: Motion.Policy, fallback: Motion.Fallback = .fade) -> some Transition { OverlayTransitionBody(kind: self, policy: policy, fallback: fallback) }
+    public func policyTransition(atLeast limit: Motion.Policy = .system, fallback: Motion.Fallback = .fade) -> some Transition { OverlayTransitionBody(kind: self, limit: limit, fallback: fallback) }
+}
+
+private struct BlurTransition: Transition, Sendable {
+    let radius: CGFloat
+
+    func body(content: Content, phase: TransitionPhase) -> some View { content.blur(radius: phase.isIdentity ? 0 : radius) }
 }
 
 private struct OverlayTransitionBody: Transition, Sendable {
+    static var properties: TransitionProperties { TransitionProperties(hasMotion: false) }
+
     let kind: OverlayReplacementTransition
-    let policy: Motion.Policy
+    let limit: Motion.Policy
     let fallback: Motion.Fallback
 
     func body(content: Content, phase: TransitionPhase) -> some View {
         switch kind {
-        case .crossfade: OpacityTransition().respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
-        case .slide(let edge, let offset): SlideFadeTransition(edge: edge, offset: offset).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
+        case .crossfade: OpacityTransition().respectingPolicy(atLeast: limit, fallback: fallback).apply(content: content, phase: phase)
+        case .slide(let edge, let offset):
+            SlideTransition.slide(toward: edge, distance: offset).combined(with: .opacity).respectingPolicy(atLeast: limit, fallback: fallback).apply(content: content, phase: phase)
         case .scaleFade(let scale, let anchor, let blur):
-            ScaleFadeTransition(scale: scale, anchor: anchor, blur: blur).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
-        case .materialize: ScaleFadeTransition(scale: Motion().scaleFadeFactor).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
+            ScaleTransition(scale, anchor: anchor).combined(with: .opacity).combined(with: BlurTransition(radius: blur)).respectingPolicy(atLeast: limit, fallback: fallback).apply(
+                content: content, phase: phase)
+        case .materialize: BlurReplaceTransition(configuration: .downUp).respectingPolicy(atLeast: limit, fallback: fallback).apply(content: content, phase: phase)
         case .instant: content
         }
     }

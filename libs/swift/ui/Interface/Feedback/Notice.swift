@@ -183,9 +183,9 @@ extension OverlayController {
             case (.automatic, .information, nil, nil, nil), (.automatic, .success, nil, nil, nil): defaults.automaticTimeout
             case (.automatic, _, _, _, _), (.persistent, _, _, _, _): nil
             }
+        let edge: Edge = [.topLeading, .top, .topTrailing].contains(lane.defaultPlacement) ? .top : .bottom
         let descriptor = OverlayDescriptor<Void>(
-            lane: lane, priority: notice.severity.traits.priority, timeout: timeout, transition: .slide(edge: .bottom, offset: defaults.slideOffset),
-            announcement: announces ? notice.announcement : nil)
+            lane: lane, priority: notice.severity.traits.priority, timeout: timeout, transition: .slide(edge: edge, offset: defaults.slideOffset), announcement: announces ? notice.announcement : nil)
         return present(descriptor, replacing: previous) { NoticeOverlayContainer(notice: notice, maxWidth: metrics?.overlayMaxWidth) }
     }
 }

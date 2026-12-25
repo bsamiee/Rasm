@@ -1,9 +1,10 @@
 internal import CustomDump
 internal import Foundation
-internal import Interface
 internal import QuartzCore
 internal import SwiftUI
 internal import Testing
+
+@testable internal import Interface
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -58,44 +59,28 @@ struct MotionPolicyTests {
         expectNoDifference(second.merged(with: first), expected)
     }
 
-    @MainActor @Test func surfaceInteractionChannelClampsAndResets() {
+    @Test(arguments: [(CGPoint(x: 1.5, y: -0.2), CGPoint(x: 1, y: 0)), (CGPoint(x: 0.25, y: 1), CGPoint(x: 0.25, y: 1)), (CGPoint(x: CGFloat.nan, y: .infinity), CGPoint(x: 0.5, y: 0.5))])
+    func aPointerOutsideItsSurfaceIsHeldAtTheEdge(measured: CGPoint, stored: CGPoint) {
+        expectNoDifference(SurfaceInteraction(phase: .hovered, normalizedLocation: measured).normalizedLocation, stored)
+    }
+
+    @MainActor @Test func theStrongestInteractionWinsAndReleaseKeepsItsPlace() {
         let channel = SurfaceInteractionChannel()
-        channel.update(SurfaceInteraction(phase: .dragging, normalizedLocation: CGPoint(x: 1.5, y: -0.2), velocity: CGVector(dx: 24, dy: -12)))
-        expectNoDifference(channel.current.normalizedLocation, CGPoint(x: 1, y: 0))
-        #expect(channel.current.isPressed)
-
-        channel.update(SurfaceInteraction(phase: .hovered, normalizedLocation: CGPoint(x: CGFloat.nan, y: .infinity), velocity: CGVector(dx: .nan, dy: -.infinity)))
-        expectNoDifference(channel.current.normalizedLocation, CGPoint(x: 0.5, y: 0.5))
-        expectNoDifference(channel.current.velocity, .zero)
-        #expect(!channel.current.isPressed)
-        channel.reset()
-        expectNoDifference(channel.current, .idle)
+        let (hover, drag) = (UUID(), UUID())
+        channel.update(SurfaceInteraction(phase: .dragging, normalizedLocation: CGPoint(x: 0.9, y: 0.1)), from: drag)
+        channel.update(SurfaceInteraction(phase: .hovered, normalizedLocation: CGPoint(x: 0.2, y: 0.2)), from: hover)
+        expectNoDifference(channel.current.phase, .dragging)
+        channel.update(nil, from: drag)
+        expectNoDifference(channel.current.phase, .hovered)
+        channel.update(nil, from: hover)
+        expectNoDifference(channel.current, SurfaceInteraction(normalizedLocation: CGPoint(x: 0.2, y: 0.2)))
+        expectNoDifference(channel.current.location(resting: .topLeading), .topLeading)
     }
 
-    @Test func rejectedTriggerDoesNotExtendCooldown() {
-        var schedule = MotionEffectSchedule()
-        let start = ContinuousClock.now
-        let accepted = [0, 25, 50].map { schedule.acceptTrigger(at: start.advanced(by: .milliseconds($0)), cooldown: .milliseconds(50)) }
-        expectNoDifference(accepted, [true, false, true])
-    }
-
-    @MainActor @Test func transitionAndCoreAnimationClampInvalidInputs() {
-        let scaleFade = ScaleFadeTransition(scale: -1, blur: -4)
-        expectNoDifference(scaleFade.scale, Motion().scaleFadeFactor)
-        expectNoDifference(scaleFade.blur, 0)
-        expectNoDifference(SlideFadeTransition(edge: .leading, offset: .nan).offset, Motion().slideFadeOffset)
-
+    @MainActor @Test(arguments: [(0, 0), (0.25, 0.5), (1, 2), (1.5, 2), (-1, 0), (Double.nan, 0)]) func scrubbingStopsAtBothEndsOfALayer(progress: Double, time: CFTimeInterval) {
         let layer = CALayer()
-        layer.scrub(progress: 1.5, duration: 2)
+        layer.scrub(progress: progress, duration: 2)
         expectNoDifference(layer.speed, 0)
-        expectNoDifference(layer.timeOffset, 2)
-        layer.scrub(progress: .nan, duration: 2)
-        expectNoDifference(layer.timeOffset, 0)
-
-        let keyframes = CAAnimation.keyframeSegments(keyPath: #keyPath(CALayer.opacity), values: [0.0, 1.0], keyTimes: [0.0, 1.0], duration: -0.5)
-        let group = CAAnimation.subrangeGroup([keyframes], startOffset: .nan, duration: 0.4)
-        expectNoDifference(keyframes.duration, 0)
-        expectNoDifference(group.beginTime, 0)
-        expectNoDifference(group.duration, 0.4)
+        expectNoDifference(layer.timeOffset, time)
     }
 }

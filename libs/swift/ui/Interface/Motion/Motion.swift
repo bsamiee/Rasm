@@ -1,4 +1,4 @@
-public import CoreGraphics
+public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
 
@@ -46,28 +46,24 @@ public import SwiftUI
     public var accelerateCurve: UnitCurve = .easeIn
     public var decelerateCurve: UnitCurve = .easeOut
     public var sharpCurve: UnitCurve = .bezier(startControlPoint: UnitPoint(x: 0.4, y: 0), endControlPoint: UnitPoint(x: 0.2, y: 1))
+    public var follow: Animation = .interactiveSpring(duration: 0.3)
+    public var release: Animation = .spring(duration: 0.6, bounce: 0.35)
     public var reducedDuration: TimeInterval = 0.14
     public var panelOpenDuration: TimeInterval = 0.18
     public var panelCloseDuration: TimeInterval = 0.14
     public var scaleFadeFactor: CGFloat = 0.96
     public var slideFadeOffset: CGFloat = 16
 
-    public func spring(for timing: Timing) -> Spring? {
-        switch timing {
-        case .micro: micro
-        case .snappy: snappy
-        case .smooth: smooth
-        case .gentle: gentle
-        case .bouncy: bouncy
-        case .instant, .custom: nil
-        }
-    }
-
     public func animation(_ timing: Timing, policy: Policy = .system, fallback: Fallback = .fade) -> Animation? {
         let requested: Animation? =
             switch timing {
+            case .instant: nil
+            case .micro: .spring(micro)
+            case .snappy: .spring(snappy)
+            case .smooth: .spring(smooth)
+            case .gentle: .spring(gentle)
+            case .bouncy: .spring(bouncy)
             case .custom(let animation): animation
-            case .instant, .micro, .snappy, .smooth, .gentle, .bouncy: spring(for: timing).map { .spring($0) }
             }
         return switch policy.limited(by: fallback) {
         case .system: requested
@@ -89,15 +85,13 @@ public import SwiftUI
     }
 }
 
-private struct MotionScope<Content: View>: View {
+private struct MotionReader<Content: View>: View {
     @Environment(\.motionPolicy) private var policy
     @Environment(\.configuredTheme.motion) private var motion
 
-    let timing: Motion.Timing?
-    let fallback: Motion.Fallback
-    let content: (@escaping (inout Transaction) -> Void) -> Content
+    @ContentBuilder let content: (Motion, Motion.Policy) -> Content
 
-    var body: some View { content { [motion, policy] transaction in motion.apply(timing, to: &transaction, policy: policy, fallback: fallback) } }
+    var body: some View { content(motion, policy) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -110,14 +104,51 @@ extension EnvironmentValues {
 
 extension View {
     public func motionPolicy(_ policy: Motion.Policy) -> some View {
-        MotionScope(timing: nil, fallback: .fade) { apply in transaction(apply) }.transformEnvironment(\.requestedMotionPolicy) { inherited in inherited = max(inherited, policy) }
+        MotionReader { motion, policy in transaction { motion.apply(to: &$0, policy: policy) } }.transformEnvironment(\.requestedMotionPolicy) { inherited in inherited = max(inherited, policy) }
     }
 
     public func motionAnimation(_ timing: Motion.Timing, value: some Equatable, fallback: Motion.Fallback = .fade) -> some View {
-        MotionScope(timing: timing, fallback: fallback) { apply in transaction(value: value, apply) }
+        MotionReader { motion, policy in transaction(value: value) { motion.apply(timing, to: &$0, policy: policy, fallback: fallback) } }
     }
 
     public func motionAnimation<Content: View>(_ timing: Motion.Timing, fallback: Motion.Fallback = .cut, @ContentBuilder body: @escaping (PlaceholderContentView<Self>) -> Content) -> some View {
-        MotionScope(timing: timing, fallback: fallback) { apply in transaction(apply, body: body) }
+        MotionReader { motion, policy in transaction({ motion.apply(timing, to: &$0, policy: policy, fallback: fallback) }, body: body) }
+    }
+
+    public func motionContentTransition(_ transition: ContentTransition, value: some Equatable, animation: Motion.Timing = .micro, fallback: Motion.Fallback = .fade) -> some View {
+        MotionReader { _, policy in
+            let permitted: ContentTransition =
+                switch policy.limited(by: fallback) {
+                case .system: transition
+                case .reduced: .opacity
+                case .disabled: .identity
+                }
+            contentTransition(permitted)
+        }.motionAnimation(animation, value: value, fallback: fallback)
+    }
+
+    public func motionGlassTransition(_ transition: GlassEffectTransition = .materialize, fallback: Motion.Fallback = .fade) -> some View {
+        MotionReader { _, policy in
+            let permitted: GlassEffectTransition =
+                switch policy.limited(by: fallback) {
+                case .system: transition
+                case .reduced: .materialize
+                case .disabled: .identity
+                }
+            glassEffectTransition(permitted)
+        }
+    }
+
+    public func motionScrollTransition(
+        _ configuration: ScrollTransitionConfiguration = .interactive, axis: Axis? = nil, fallback: Motion.Fallback = .fade,
+        transition: @escaping @Sendable (EmptyVisualEffect, ScrollTransitionPhase) -> some VisualEffect
+    ) -> some View {
+        MotionReader { _, policy in
+            switch policy.limited(by: fallback) {
+            case .system: scrollTransition(configuration, axis: axis, transition: transition)
+            case .reduced: scrollTransition(.interactive, axis: axis) { effect, phase in effect.opacity(1 - abs(phase.value)) }
+            case .disabled: self
+            }
+        }
     }
 }
