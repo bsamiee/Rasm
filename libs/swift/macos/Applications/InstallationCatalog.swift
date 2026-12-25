@@ -69,11 +69,11 @@ extension Installation {
                 }
             let query = NSMetadataQuery()
             let applications = NSPredicate(format: "%K == %@", NSMetadataItemContentTypeKey, UTType.applicationBundle.identifier)
-            let updates = NotificationCenter.default.messages(of: query, for: DidUpdateMessage<NSMetadataQuery>.self, bufferSize: bufferCapacity)
-            let (launches, launched) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(bufferCapacity))
+            let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(bufferCapacity))
+            let indexing = NotificationCenter.default.addObserver(of: query, for: DidUpdateMessage<NSMetadataQuery>.self) { _ in changed.yield() }
             let observation = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { _, change in
                 func membership(_ applications: [NSRunningApplication]?) -> Set<URL> { Set((applications ?? []).lazy.filter { $0.activationPolicy == .regular }.compactMap(\.bundleURL)) }
-                _ = configuration.includesRunningApplications && membership(change.oldValue) != membership(change.newValue) ? launched.yield() : nil
+                _ = configuration.includesRunningApplications && membership(change.oldValue) != membership(change.newValue) ? changed.yield() : nil
             }
             var gathering = NotificationCenter.default.messages(of: query, for: .didFinishGathering, bufferSize: bufferCapacity).makeAsyncIterator()
             query.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [applications, spotlight(predicate, within: applications, unknown: applications)])
@@ -84,15 +84,16 @@ extension Installation {
             let files = FileEvent.events(of: roots, latency: configuration.fileEventLatency)
             defer {
                 observation.invalidate()
-                launched.finish()
+                NotificationCenter.default.removeObserver(indexing)
+                changed.finish()
                 files.cancel()
                 (started == true ? query.stop : nil)?()
                 continuation.finish()
             }
             _ = await started == true ? gathering.next(isolation: #isolation) : nil
             let initialFailures: [Listing.Unreadable] = started == false ? [Listing.Unreadable(url: nil, failure: .refused)] : []
-            let changes = merge(
-                updates.map { _ in (filesChanged: false, failures: [Listing.Unreadable]()) }, launches.map { _ in (filesChanged: false, failures: [Listing.Unreadable]()) },
+            let deliveries = merge(
+                changes.map { _ in (filesChanged: false, failures: [Listing.Unreadable]()) },
                 files.results().compactMap { change -> (filesChanged: Bool, failures: [Listing.Unreadable])? in
                     switch change {
                     case .success(let batch)
@@ -108,7 +109,7 @@ extension Installation {
                 })
             let initial = roots.isEmpty ? [(filesChanged: true, failures: [Listing.Unreadable]())] : []
             let cache = (catalog: [URL: Held](), disk: Optional<[Result<URL, Listing.Unreadable>]>.none)
-            _ = await chain(initial.async, changes).reduce(into: cache) { @MainActor @Sendable held, change in
+            _ = await chain(initial.async, deliveries).reduce(into: cache) { @MainActor @Sendable held, change in
                 held.disk = change.filesChanged ? await applicationsOnDisk(in: roots) : held.disk
                 switch held.disk {
                 case let disk?:
