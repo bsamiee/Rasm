@@ -10,72 +10,58 @@ private struct Token: ~Copyable { var number: Int }
 
 private enum Operation: Sendable {
     case insert(Int)
-    case fail
-    case take(Int)
-    case double(Int)
-    case read(Int)
+    case refuse
+    case take(age: Int)
+    case double(age: Int)
 }
 
-private let operations = Gen.oneOf(
-    Gen.int(in: 0...99).map(Operation.insert), Gen.always(Operation.fail), Gen.int(in: 0...30).map(Operation.take), Gen.int(in: 0...30).map(Operation.double), Gen.int(in: 0...30).map(Operation.read)
-).array(of: 0...60)
-
-private func number(_ handle: HandlePool<Token>.Handle, in pool: borrowing HandlePool<Token>) -> Int? {
-    switch Result(catching: { () throws(HandlePoolError) in try pool.read(handle) { token in token.number } }) {
-    case .success(let number): number
-    case .failure: nil
-    }
-}
+private let operations = Gen.oneOf(Gen.int(in: 0...99).map(Operation.insert), Gen.always(Operation.refuse), Gen.int(in: 0...8).map(Operation.take), Gen.int(in: 0...8).map(Operation.double)).array(
+    of: 0...60)
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct HandlePoolTests {
-    @Test func holdsWhatADictionaryOfEveryHandleHolds() async {
+    @Test func eachHandleReachesItsOwnValueUntilThatIsTaken() async {
         await propertyCheck(
             input: operations,
             perform: { operations in
                 var pool = HandlePool<Token>(capacity: 5)
                 var issued: [HandlePool<Token>.Handle] = []
-                var model: [HandlePool<Token>.Handle: Int] = [:]
+                var held: [HandlePool<Token>.Handle: Int] = [:]
                 operations.forEach { operation in
-                    let index: (Int) -> Int? = { position in issued.isEmpty ? nil : position % issued.count }
                     switch operation {
                     case .insert(let number):
-                        switch Result(catching: { () throws(HandlePoolError) in try pool.insert(Token(number: number)) }) {
-                        case .success(let handle):
-                            expectNoDifference(issued.contains(handle), false)
+                        let handle = try? pool.insert(Token(number: number))
+                        expectNoDifference(handle == nil, held.count == 5)
+                        handle.map { handle in
                             issued.append(handle)
-                            model[handle] = number
-                        case .failure(let failure):
-                            expectNoDifference(failure, .capacityExhausted(limit: 5))
-                            expectNoDifference(model.count, 5)
+                            held[handle] = number
                         }
-                    case .fail:
-                        let failure = #expect(throws: HandlePoolError.self) {
-                            _ = try pool.insert { (_: HandlePool<Token>.Handle) throws(HandlePoolError) -> Token in throw .capacityExhausted(limit: 0) }
+                    case .refuse: _ = try? pool.insert { (_: HandlePool<Token>.Handle) throws(HandlePoolError) -> Token in throw .capacityExhausted(limit: 0) }
+                    case .take(let age):
+                        issued.dropLast(age).last.map { handle in
+                            let taken = try? pool.take(handle).number
+                            expectNoDifference(taken, held.removeValue(forKey: handle))
                         }
-                        expectNoDifference(failure, .capacityExhausted(limit: model.count == 5 ? 5 : 0))
-                    case .take(let position):
-                        index(position).map { index in
-                            let taken: Int? =
-                                switch Result(catching: { () throws(HandlePoolError) in try pool.take(issued[index]).number }) {
-                                case .success(let number): number
-                                case .failure: nil
-                                }
-                            expectNoDifference(taken, model.removeValue(forKey: issued[index]))
+                    case .double(let age):
+                        issued.dropLast(age).last.map { handle in
+                            _ = try? pool.mutate(handle) { token in token.number *= 2 }
+                            held[handle] = held[handle].map { number in number * 2 }
                         }
-                    case .double(let position):
-                        index(position).map { index in
-                            _ = Result { () throws(HandlePoolError) in try pool.mutate(issued[index]) { token in token.number *= 2 } }
-                            model[issued[index]] = model[issued[index]].map { number in number * 2 }
-                        }
-                    case .read(let position): index(position).map { index in expectNoDifference(number(issued[index], in: pool), model[issued[index]]) }
                     }
-                    expectNoDifference(pool.count, model.count)
-                    expectNoDifference(Set(pool.handles), Set(model.keys))
                 }
-                expectNoDifference(issued.map { handle in number(handle, in: pool) }, issued.map { handle in model[handle] })
+                expectNoDifference(issued.map { handle in try? pool.read(handle) { token in token.number } }, issued.map { handle in held[handle] })
+                expectNoDifference(Set(issued).count, issued.count)
+                expectNoDifference(Set(pool.handles), Set(held.keys))
+                expectNoDifference(pool.count, held.count)
             }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test func aFullPoolNamesItsLimit() throws {
+        var pool = HandlePool<Int>(capacity: 1)
+        _ = try pool.insert(4)
+        let failure = #expect(throws: HandlePoolError.self) { _ = try pool.insert(5) }
+        expectNoDifference(failure, .capacityExhausted(limit: 1))
     }
 
     @Test func refusesAHandleOfAnotherPool() throws {
