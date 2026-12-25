@@ -15,6 +15,7 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const ISOLATED = { extendEnv: false, env: {}, detached: false };
 const TOKEN = Redacted.make('synthetic-token');
+const SUCCEEDED = { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) } as const;
 
 const runScripted = (target: Parameters<typeof run>[0], reply: Effect.Success<ReturnType<NonNullable<Parameters<typeof scriptedSpawner>[0]>>>, options?: Parameters<typeof run>[1]) =>
     Effect.flatMap(
@@ -29,7 +30,7 @@ describe(run, () => {
         'quotes words and redacts secrets in the subject, and decodes a character split across chunks',
         Effect.fnUntraced(function* () {
             const result = yield* runScripted(['tool', '-H', TOKEN, 'two words'], { stdout: Stream.make(new Uint8Array([0xe2, 0x82]), new Uint8Array([0xac])), stderr: 'warn' });
-            assert.deepStrictEqual(result, { subject: "tool -H <redacted> 'two words'", stdout: '€', bytes: new Uint8Array([0xe2, 0x82, 0xac]), stderr: 'warn' });
+            assert.deepStrictEqual(result, { subject: "tool -H <redacted> 'two words'", reason: SUCCEEDED, stdout: '€', bytes: new Uint8Array([0xe2, 0x82, 0xac]), stderr: 'warn' });
         }),
     );
 
@@ -44,8 +45,18 @@ describe(run, () => {
         }),
     );
 
+    it.effect(
+        'returns an exit its caller accepts with its status and output, and fails any other',
+        Effect.fnUntraced(function* () {
+            const compare = (code: number) => runScripted(['cmp', 'a', 'b'], { stdout: 'differ', exitStatus: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(code) } }, { accepts: ({ reason }) => reason._tag === 'Exited' && reason.code <= 1 });
+            const { reason, stdout } = yield* compare(1);
+            const refused = yield* Effect.flip(compare(2));
+            assert.deepStrictEqual([{ reason, stdout }, refused.message], [{ reason: { _tag: 'Exited', code: 1 }, stdout: 'differ' }, 'cmp a b exited 2: differ']);
+        }),
+    );
+
     it.effect.each([
-        { name: 'zero exit', exitStatus: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }, expected: { 'process.exit.code': 0 } },
+        { name: 'zero exit', exitStatus: SUCCEEDED, expected: { 'process.exit.code': 0 } },
         { name: 'nonzero exit', exitStatus: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(9) }, expected: { 'process.exit.code': 9 } },
         { name: 'signal', exitStatus: { _tag: 'Signaled', signal: 'SIGTERM' }, expected: { 'error.type': 'SIGTERM' } },
     ] as const)(

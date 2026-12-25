@@ -60,12 +60,12 @@ class Detached extends Context.Service<Detached>()('@rasm/claude-harness/session
         const kill = (child: DetachedChild, signal: ChildProcess.Signal) => engine.process.run(['kill', '-s', Signal.shortName(signal), '--', `-${child.pid}`]).pipe(Effect.ignore({ log: 'Warn', message: `signal ${signal} to process group ${child.pid} failed` }));
         const release = (child: DetachedChild) => engine.process.run(['bash', '-c', `${WAIT_FOR_EXIT}\nexec rm -rf -- "$1"`, 'bash', child.folder]).pipe(Effect.andThen(store.remove(child.entry)));
         const stop = (child: DetachedChild) => kill(child, 'SIGTERM').pipe(Effect.andThen(release(child)));
-        const started = (pids: readonly number[]) => ProcessTree.started(pids).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, processes));
+        const running = Effect.provideService(ProcessTree.read, ChildProcessSpawner.ChildProcessSpawner, processes);
         return {
             copy,
             start: Effect.fnUntraced(function* ({ key, name, command }: { readonly key: string; readonly name: string; readonly command: ChildProcess.StandardCommand }) {
                 const [session, data, id, claude, start] = yield* Effect.all([engine.id, Config.String('CLAUDE_PLUGIN_DATA'), random.uuidV7(), Config.Int('CLAUDE_PID'), DateTime.now]);
-                const began = yield* started([claude]).pipe(Effect.flatMap((starts) => Effect.fromOption(Option.fromUndefinedOr(starts.get(claude)), () => HarnessError.of({ _tag: 'Unconfigured', missing: ['CLAUDE_PID'] }, `process ${claude}`))));
+                const { started } = yield* Effect.flatMap(running, (tree) => Effect.fromOption(tree.get(claude), () => HarnessError.of({ _tag: 'Unconfigured', missing: ['CLAUDE_PID'] }, `process ${claude}`)));
                 const folder = path.join(data, DetachedChild.entry(id));
                 const { stdout } = yield* shell(
                     `folder=$1; shift
@@ -86,7 +86,7 @@ printf '%s %s\\n' "$child" "$!"`,
                     command.options,
                 );
                 const [pid, supervisor] = yield* decodeLaunched(String.split(stdout.trim(), ' ')).pipe(Effect.mapError((error) => HarnessError.of({ _tag: 'InvalidReply', detail: stdout }, name, error)));
-                const child = DetachedChild.make({ key, name, session, owner: { pid: claude, start: began }, copy, pid, supervisor, start, folder });
+                const child = DetachedChild.make({ key, name, session, owner: { pid: claude, start: started }, copy, pid, supervisor, start, folder });
                 yield* store.set(child.entry, DetachedChild, child).pipe(Effect.tapError(() => kill(child, 'SIGTERM')));
                 return child;
             }),
@@ -100,12 +100,20 @@ printf '%s %s\\n' "$child" "$!"`,
                     )
                     .pipe(Effect.flatMap(Effect.fromOption)),
             children: Effect.flatMap(engine.id, (session) => read(DetachedChild.entry(session, ''))),
-            reconcile: Effect.gen(function* () {
-                const held = yield* read(DetachedChild.entry(''));
-                const starts = yield* started(held.map(({ owner }) => owner.pid));
-                const orphaned = held.filter(({ owner }) => !Option.fromUndefinedOr(starts.get(owner.pid)).pipe(Option.exists((start) => DateTime.Equivalence(start, owner.start))));
-                yield* Effect.forEach(orphaned, stop, { concurrency: 'unbounded', discard: true });
-            }),
+            reconcile: Effect.flatMap(
+                read(DetachedChild.entry('')),
+                Array.match({
+                    onEmpty: () => Effect.void,
+                    onNonEmpty: (held) =>
+                        Effect.flatMap(running, (tree) =>
+                            Effect.forEach(
+                                held.filter(({ owner }) => !Option.exists(tree.get(owner.pid), ({ started }) => DateTime.Equivalence(started, owner.start))),
+                                stop,
+                                { concurrency: 'unbounded', discard: true },
+                            ),
+                        ),
+                }),
+            ),
             wait: (child: DetachedChild) =>
                 shell(`${WAIT_FOR_EXIT}\nexec cat "$1/status"`, [child.folder]).pipe(
                     Effect.flatMap(({ stdout }): Effect.Effect<Ending> =>

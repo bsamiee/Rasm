@@ -15,7 +15,7 @@ const BUILD = { key: 'worker', name: 'build', command: ChildProcess.make('echo',
 const sessionOf = ({
     id = 'session-a',
     backing = FakeEngine.store(),
-    owners = '12 Thu Jan 01 00:00:00 2026\n',
+    owners = '12 1 Thu Jan 01 00:00:00 2026 claude\n',
     launched = '501 502\n',
     ended = { stdout: '0\n' },
 }: { readonly id?: string; readonly backing?: ReturnType<typeof FakeEngine.store>; readonly owners?: string; readonly launched?: string; readonly ended?: { readonly stdout: string; readonly code?: number } } = {}) => {
@@ -24,7 +24,7 @@ const sessionOf = ({
         Match.value(argv).pipe(
             Match.when(
                 (words) => words.includes('ps'),
-                () => ({ stdout: owners, code: owners === '' ? 1 : 0 }),
+                () => ({ stdout: owners }),
             ),
             Match.when(
                 (words) => words.some((word) => word.includes('mkfifo')),
@@ -128,7 +128,7 @@ describe(Detached, () => {
             ].forEach(({ key, session, pid, owner }) => {
                 backing.put(`detached/${session}/${key}`, { key, name: key, session, owner: { pid: owner, start: started }, copy: 'copy', pid, supervisor: pid + 1, start: started, folder: `/sample/detached/${key}` });
             });
-            const { use, ran } = sessionOf({ backing, owners: '100 Thu Jan 01 00:00:00 2026\n200 Fri Jan 02 00:00:00 2026\n' });
+            const { use, ran } = sessionOf({ backing, owners: '100 1 Thu Jan 01 00:00:00 2026 claude\n200 1 Fri Jan 02 00:00:00 2026 other\n' });
             yield* use(({ reconcile }) => reconcile);
 
             expect(new Set(MutableRef.get(ran).map((argv) => [argv[0], argv.at(-1)].join(' ')))).toStrictEqual(new Set(['kill -701', 'bash /sample/detached/reused', 'kill -801', 'bash /sample/detached/gone']));

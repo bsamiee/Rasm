@@ -1,65 +1,55 @@
-import { Array, Data, DateTime, Duration, Effect, FileSystem, Filter, Function, Graph, Iterable, Option, Order, type PlatformError, Predicate, Record, Result, Schema, String, Struct, pipe } from 'effect';
+import { Array, Data, DateTime, Duration, Effect, FileSystem, Function, Graph, Iterable, Option, Order, type PlatformError, Predicate, Record, Schema, String, Struct } from 'effect';
 import { run } from '#/child/run';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const PROC = '/proc';
 const WRITABLE = /^flags:\t\d*[1256]$/mv;
-const PS_ROWS = /^[\t ]*(?<pid>\d+)[\t ]+(?<parent>\d+)[\t ](?<command>.*)$/gmv;
-const PS_STARTS = /^[\t ]*(?<pid>\d+)[\t ]+(?<start>\S.*\S)[\t ]*$/gmv;
-const PS_TIMES = /^[\t ]*(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)$/gmv;
+const ROWS = /^[\t ]*(?<pid>\d+)[\t ]+(?<parent>\d+)[\t ]+(?<started>\S+ +\S+ +\d+ +[\d:]+ +\d+)[\t ]+(?<command>\S.*)$/gmv;
+const TIMES = /^[\t ]*(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)$/gmv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly pid: number; readonly parent: number; readonly command: string }[] }> {
-    static readonly read = run(['ps', '-Aww', '-o', 'pid=,ppid=,args='], { env: { LC_ALL: 'C' } }).pipe(
+class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly pid: number; readonly parent: number; readonly started: DateTime.Utc; readonly command: string }[] }> {
+    static readonly read = run(['ps', '-Aww', '-o', 'pid=,ppid=,lstart=,args='], { env: { LC_ALL: 'C', TZ: 'UTC' } }).pipe(
         Effect.map(
             ({ stdout }) =>
                 new ProcessTree({
                     processes: stdout
-                        .matchAll(PS_ROWS)
-                        .map(({ groups: { pid = '', parent = '', command = '' } = {} }) => ({ pid: Number(pid), parent: Number(parent), command }))
+                        .matchAll(ROWS)
+                        .flatMap(({ groups: { pid = '', parent = '', started = '', command = '' } = {} }) =>
+                            DateTime.make(started).pipe(
+                                Option.map((at) => ({ pid: Number(pid), parent: Number(parent), started: at, command })),
+                                Option.toArray,
+                            ),
+                        )
                         .toArray(),
                 }),
         ),
         Effect.withSpan('ProcessTree.read'),
     );
 
-    static readonly started = Effect.fn('ProcessTree.started')((pids: readonly number[]) =>
-        Array.match(Array.dedupe(pids), {
-            onEmpty: () => Effect.succeed<ReadonlyMap<number, DateTime.Utc>>(new Map()),
-            onNonEmpty: (some) =>
-                query(['ps', '-o', 'pid=,lstart=', '-p', some.join(',')], { env: { LC_ALL: 'C', TZ: 'UTC' } }).pipe(
-                    Effect.map(
-                        ({ stdout }): ReadonlyMap<number, DateTime.Utc> =>
-                            new Map(
-                                stdout.matchAll(PS_STARTS).flatMap(({ groups: { pid = '', start = '' } = {} }) =>
-                                    DateTime.make(start).pipe(
-                                        Option.map((at) => [Number(pid), at] as const),
-                                        Option.toArray,
-                                    ),
-                                ),
-                            ),
-                    ),
-                ),
-        }),
-    );
-
-    static readonly openWrites = Effect.fn('ProcessTree.openWrites')(function* (paths: readonly string[]) {
-        const fs = yield* FileSystem.FileSystem;
-        const existing = yield* Effect.filter(Array.dedupe(paths), fs.exists, { concurrency: 'unbounded' });
-        return yield* readOpenWrites(existing, {
-            flags: Array.prepend('--'),
-            kernel: Effect.fnUntraced(function* (selected) {
-                const [{ processes }, real] = yield* Effect.all([ProcessTree.read, Effect.forEach(selected, fs.realPath, { concurrency: 'unbounded' })]);
-                return yield* readDescriptors(processes, (path) => real.includes(path));
-            }),
-        });
-    });
-
-    openWrites() {
-        return readOpenWrites(this.processes, { flags: (processes) => ['-b', '-p', processes.map(Struct.get('pid')).join(',')], kernel: (processes) => readDescriptors(processes, String.startsWith('/')) }).pipe(Effect.withSpan('ProcessTree.openWrites'));
+    get(pid: number) {
+        return this.pipe(indexOf, Graph.getNode(pid));
     }
+
+    subtree(pid: number) {
+        return this.#walk(pid, 'outgoing').pipe(Option.map((nodes) => new ProcessTree({ processes: Array.fromIterable(nodes) })));
+    }
+
+    ancestor(pid: number, predicate: Predicate.Predicate<ProcessTree['processes'][number]>) {
+        return this.#walk(pid, 'incoming').pipe(Option.flatMap((nodes) => Iterable.findFirst(Iterable.drop(nodes, 1), predicate)));
+    }
+
+    #walk(pid: number, direction: 'incoming' | 'outgoing') {
+        return this.pipe(
+            indexOf,
+            Option.liftPredicate(Graph.hasNode(pid)),
+            Option.map((index) => index.pipe(Graph.dfs({ start: [pid], direction }), Graph.values)),
+        );
+    }
+
+    // --- [USAGE]
 
     cpu() {
         return Array.match(Array.dedupe(this.processes.map(({ pid }) => `${pid}`)), {
@@ -85,7 +75,7 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
                         query(['ps', '-o', 'time=', '-p', pids.join(',')], { env: { LC_ALL: 'C' } }).pipe(
                             Effect.map(({ stdout }) =>
                                 stdout
-                                    .matchAll(PS_TIMES)
+                                    .matchAll(TIMES)
                                     .map(({ groups: { days = '0', hours = '0', minutes = '', seconds = '' } = {} }) => Duration.fromInputUnsafe({ days: Number(days), hours: Number(hours), minutes: Number(minutes), seconds: Number(seconds) }))
                                     .toArray(),
                             ),
@@ -96,24 +86,37 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
         }).pipe(Effect.withSpan('ProcessTree.cpu'));
     }
 
-    get(pid: number) {
-        return this.pipe(indexOf, Graph.getNode(pid));
-    }
-
-    subtree(pid: number) {
-        return this.#walk(pid, 'outgoing').pipe(Option.map((nodes) => new ProcessTree({ processes: Array.fromIterable(nodes) })));
-    }
-
-    ancestor(pid: number, predicate: (process: ProcessTree['processes'][number]) => boolean) {
-        return this.#walk(pid, 'incoming').pipe(Option.flatMap((nodes) => Iterable.findFirst(Iterable.drop(nodes, 1), predicate)));
-    }
-
-    #walk(pid: number, direction: 'incoming' | 'outgoing') {
-        return this.pipe(
-            indexOf,
-            Option.liftPredicate(Graph.hasNode(pid)),
-            Option.map((index) => index.pipe(Graph.dfs({ start: [pid], direction }), Graph.values)),
-        );
+    openWrites(paths?: readonly string[]) {
+        const { processes } = this;
+        return Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const named = yield* Option.fromUndefinedOr(paths).pipe(
+                Option.map((stated) => Effect.filter(Array.dedupe(stated), fs.exists, { concurrency: 'unbounded' })),
+                Effect.transposeOption,
+            );
+            const searched = Option.exists(named, Array.isReadonlyArrayEmpty) ? [] : processes;
+            const entries = Array.dedupe((yield* fs.exists(`${PROC}/self/fdinfo`)) ? yield* readDescriptors(searched, named) : yield* listDescriptors(searched, named));
+            const modified = yield* Effect.forEach(
+                Array.dedupe(entries.map(Struct.get('path'))),
+                (path) =>
+                    readable(fs.stat(path)).pipe(
+                        Effect.map(
+                            Option.flatMap(({ mtime, type }) =>
+                                mtime.pipe(
+                                    Option.filter(() => type === 'File'),
+                                    Option.map((date) => [path, DateTime.fromDateUnsafe(date)] as const),
+                                ),
+                            ),
+                        ),
+                    ),
+                { concurrency: 'unbounded' },
+            ).pipe(Effect.map((times) => new Map(Array.getSomes(times))));
+            return Array.sortWith(
+                entries.flatMap((entry) => Array.fromNullishOr(modified.get(entry.path)).map((at) => ({ ...entry, modified: at }))),
+                Struct.get('modified'),
+                Order.flip(DateTime.Order),
+            );
+        }).pipe(Effect.withSpan('ProcessTree.openWrites'));
     }
 }
 
@@ -124,7 +127,7 @@ const decodeLsof = Schema.decodeUnknownOption(
     Schema.Struct({ pid: Schema.FiniteFromString.check(Schema.isUint32()), parent: Schema.FiniteFromString.check(Schema.isUint32()), a: Schema.Literals(['w', 'u']), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', parent: 'R', path: 'n' })),
 );
 
-const query = (...command: Parameters<typeof run>) => run(...command).pipe(Effect.catchReason('ExitError', 'Exited', (reason, exited) => (reason.code === 1 && exited.stderr === '' ? Effect.succeed(exited) : exited)));
+const query = (target: Parameters<typeof run>[0], options?: Parameters<typeof run>[1]) => run(target, { ...options, accepts: ({ reason, stderr }) => reason._tag === 'Exited' && (reason.code === 0 || (reason.code === 1 && stderr === '')) });
 
 const indexOf = Function.memoize((tree: ProcessTree) => {
     const byPid = new Map(tree.processes.map((entry) => [entry.pid, entry] as const));
@@ -139,32 +142,32 @@ const indexOf = Function.memoize((tree: ProcessTree) => {
     });
 });
 
-const skipUnreadable = <A, R>(read: Effect.Effect<Result.Result<A, void>, PlatformError.PlatformError, R>) => Effect.catchReasons(read, 'PlatformError', { NotFound: () => Effect.succeed(Result.failVoid), PermissionDenied: () => Effect.succeed(Result.failVoid) });
+const readable = <A, R>(read: Effect.Effect<A, PlatformError.PlatformError, R>) => Effect.asSome(read).pipe(Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeed(Option.none<A>()), PermissionDenied: () => Effect.succeed(Option.none<A>()) }));
 
-const readDescriptors = Effect.fnUntraced(function* (processes: ProcessTree['processes'], selects: Predicate.Predicate<string>) {
+const readDescriptors = Effect.fnUntraced(function* (processes: ProcessTree['processes'], paths: Option.Option<readonly string[]>) {
     const fs = yield* FileSystem.FileSystem;
-    const held = yield* Effect.filterMapEffect(
+    const selects = yield* Option.match(paths, { onNone: () => Effect.succeed(String.startsWith('/')), onSome: (named) => Effect.map(Effect.forEach(named, fs.realPath, { concurrency: 'unbounded' }), (real) => (path: string) => real.includes(path)) });
+    const held = yield* Effect.forEach(
         processes,
         ({ pid, parent }) =>
             fs.readDirectory(`${PROC}/${pid}/fd`).pipe(
                 Effect.flatMap(
-                    Effect.filterMapEffect((descriptor) =>
+                    Effect.forEach((descriptor) =>
                         fs.readLink(`${PROC}/${pid}/fd/${descriptor}`).pipe(
-                            Effect.flatMap((path) => (selects(path) ? Effect.map(fs.readFileString(`${PROC}/${pid}/fdinfo/${descriptor}`), (info) => (WRITABLE.test(info) ? Result.succeed({ pid, parent, path }) : Result.failVoid)) : Effect.succeed(Result.failVoid))),
-                            skipUnreadable,
+                            Effect.flatMap((path) => (selects(path) ? Effect.map(fs.readFileString(`${PROC}/${pid}/fdinfo/${descriptor}`), (info) => (WRITABLE.test(info) ? [{ pid, parent, path }] : [])) : Effect.succeed([]))),
+                            readable,
                         ),
                     ),
                 ),
-                Effect.map(Result.succeed),
-                skipUnreadable,
+                readable,
             ),
         { concurrency: 'unbounded' },
     );
-    return held.flat();
+    return Array.getSomes(Array.getSomes(held).flat()).flat();
 });
 
-const listDescriptors = Effect.fnUntraced(function* (flags: readonly string[]) {
-    const { stdout } = yield* query(['lsof', '-w', '-n', '-P', '-F', 'pRftan0', ...flags]);
+const listDescriptors = Effect.fnUntraced(function* (processes: ProcessTree['processes'], paths: Option.Option<readonly string[]>) {
+    const { stdout } = yield* Array.isReadonlyArrayEmpty(processes) ? Effect.succeed({ stdout: '' }) : query(['lsof', '-w', '-n', '-P', '-F', 'pRftan0', '-p', processes.map(Struct.get('pid')).join(','), ...Option.match(paths, { onNone: () => ['-b'], onSome: (named) => ['-a', '--', ...named] })]);
     const [, written] = Array.mapAccum(stdout.split('\n'), Record.empty<string, string>(), (owner, line) => {
         const fields = Record.fromIterableWith(line.split('\0').filter(String.isNonEmpty), (field) => [field.charAt(0), field.slice(1)]);
         const held = Record.has(fields, 'p') ? fields : owner;
@@ -172,33 +175,6 @@ const listDescriptors = Effect.fnUntraced(function* (flags: readonly string[]) {
     });
     return Array.getSomes(written);
 });
-
-const readOpenWrites = <A, E, R>(targets: readonly A[], from: { readonly flags: (targets: Array.NonEmptyReadonlyArray<A>) => readonly string[]; readonly kernel: (targets: Array.NonEmptyReadonlyArray<A>) => Effect.Effect<Effect.Success<ReturnType<typeof readDescriptors>>, E, R> }) =>
-    Array.match(targets, {
-        onEmpty: () => Effect.succeed(Array.empty()),
-        onNonEmpty: Effect.fnUntraced(function* (selected: Array.NonEmptyReadonlyArray<A>) {
-            const fs = yield* FileSystem.FileSystem;
-            const entries = Array.dedupe((yield* fs.exists(`${PROC}/self/fdinfo`)) ? yield* from.kernel(selected) : yield* listDescriptors(from.flags(selected)));
-            const modified = Record.fromEntries(
-                yield* Effect.filterMapEffect(
-                    Array.dedupe(entries.map(Struct.get('path'))),
-                    (path) =>
-                        fs.stat(path).pipe(
-                            Effect.map(({ mtime, type }) =>
-                                mtime.pipe(
-                                    Option.filter(() => type === 'File'),
-                                    Option.map((date) => [path, DateTime.fromDateUnsafe(date)] as const),
-                                    Result.fromOption(Function.constVoid),
-                                ),
-                            ),
-                            skipUnreadable,
-                        ),
-                    { concurrency: 'unbounded' },
-                ),
-            );
-            return pipe(entries, Array.filterMap(Filter.fromPredicateOption((entry) => Option.map(Record.get(modified, entry.path), (at) => ({ ...entry, modified: at })))), Array.sortWith(Struct.get('modified'), Order.flip(DateTime.Order)));
-        }),
-    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
