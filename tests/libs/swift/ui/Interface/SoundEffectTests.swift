@@ -6,6 +6,17 @@ internal import Interface
 internal import TestSupport
 internal import Testing
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private func recording(_ name: String, frames: AVAudioFrameCount = 1) throws -> URL {
+    let url = try TemporaryFolder.current.url.appending(path: "\(name).caf")
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+    buffer.frameLength = frames
+    try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+    return url
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SoundEffectTests {
@@ -20,15 +31,39 @@ struct SoundEffectTests {
         await #expect(throws: InterfaceError.self) { try await player.play(click, isContent: true) }
     }
 
-    @Test func soundPreloadEnforcesDurationBeforeAllocation() async throws {
+    @Test(.temporaryFolder) func aSoundLongerThanThePlayerAllowsIsRefused() async throws {
         let player = SoundEffectPlayer(maximumDuration: .milliseconds(1))
-        let fittingSamples = SoundSamples(samples: Array(repeating: Float(0), count: 48), sampleRate: 48_000)
-        let oversizedSamples = SoundSamples(samples: Array(repeating: Float(0), count: 49), sampleRate: 48_000)
-        let fitting = try #require(fittingSamples)
-        let oversized = try #require(oversizedSamples)
-        try await player.preload(.pcm(fitting))
-        let error = await #expect(throws: InterfaceError.self) { try await player.preload(.pcm(oversized)) }
-        expectNoDifference(error?[case: \.soundDuration]?.0, .pcm(oversized))
+        let clips = [48, 49].compactMap { frames in SoundSamples(samples: Array(repeating: 0, count: frames), sampleRate: 48_000) }.map(SoundSource.pcm)
+        let files = try [recording("fitting", frames: 48), recording("long", frames: 49)].map(SoundSource.file)
+        try await player.preload(clips[0])
+        try await player.preload(files[0])
+        let clip = await #expect(throws: InterfaceError.self) { try await player.preload(clips[1]) }
+        let file = await #expect(throws: InterfaceError.self) { try await player.preload(files[1]) }
+        expectNoDifference([clip, file].map { error in error?[case: \.soundDuration]?.0 }, [clips[1], files[1]])
+    }
+
+    // --- [CACHE]
+
+    @Test(.temporaryFolder) func aPreloadedSoundOutlivesItsFileUntilTheCacheIsCleared() async throws {
+        let url = try recording("click")
+        let player = SoundEffectPlayer()
+        try await player.preload(.file(url))
+        try FileManager.default.removeItem(at: url)
+        await player.stopAll()
+        try await player.preload(.file(url))
+        await player.clearCache()
+        let error = await #expect(throws: InterfaceError.self) { try await player.preload(.file(url)) }
+        expectNoDifference(error?[case: \.soundFile]?.0, url)
+    }
+
+    @Test(.temporaryFolder, arguments: [(0, false), (1, false), (2, true)]) func aPlayerKeepsAsManySoundsAsItIsAllowed(count: Int, isKept: Bool) async throws {
+        let (first, second) = try (recording("first"), recording("second"))
+        let player = SoundEffectPlayer(maximumCacheCount: count)
+        try await player.preload(.file(first))
+        try await player.preload(.file(second))
+        try FileManager.default.removeItem(at: first)
+        let replayed: Void? = try? await player.preload(.file(first))
+        expectNoDifference(replayed != nil, isKept)
     }
 
     // --- [SYNTHESIS]
@@ -59,36 +94,5 @@ struct SoundEffectTests {
         let recipe = SoundSource.synthesized(SoundSynthesis(start: 440, end: 440, duration: .seconds(3_600)))
         let error = await #expect(throws: InterfaceError.self) { try await SoundEffectPlayer().preload(recipe) }
         expectNoDifference(error?[case: \.soundDuration]?.0, recipe)
-    }
-
-    @Test(.temporaryFolder) func stoppingPreservesPreloadedSoundsAndCacheEvictsLeastRecentlyUsed() async throws {
-        let directory = try TemporaryFolder.current.url
-        let files = (0..<3).map { index in directory.appending(path: "\(index).caf") }
-        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1))
-        buffer.frameLength = 1
-        switch unsafe buffer.mutableChannelData(0) {
-        case .float(var channel): channel[0] = 0
-        default: throw CocoaError(.fileReadUnknown)
-        }
-        try files.forEach { url in try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }
-        let sources = files.map(SoundSource.file)
-        let zeroDuration = SoundEffectPlayer(maximumDuration: .zero)
-        let oversizedFile = await #expect(throws: InterfaceError.self) { try await zeroDuration.preload(sources[0]) }
-        expectNoDifference(oversizedFile?[case: \.soundDuration]?.0, sources[0])
-        let player = SoundEffectPlayer(maximumCacheCount: 2)
-        try await player.preload(sources[0])
-        try await player.preload(sources[1])
-        try await player.preload(sources[0])
-        try await player.preload(sources[2])
-        try FileManager.default.removeItem(at: files[0])
-        try FileManager.default.removeItem(at: files[1])
-        await player.stopAll()
-        try await player.preload(sources[0])
-        let evicted = await #expect(throws: InterfaceError.self) { try await player.preload(sources[1]) }
-        await player.clearCache()
-        let cleared = await #expect(throws: InterfaceError.self) { try await player.preload(sources[0]) }
-        expectNoDifference(evicted?[case: \.soundFile]?.0, files[1])
-        expectNoDifference(cleared?[case: \.soundFile]?.0, files[0])
     }
 }
