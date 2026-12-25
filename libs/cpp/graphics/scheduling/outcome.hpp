@@ -123,7 +123,8 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
 template <typename Error, typename Status>
 auto answered(const Error* _Nullable* _Nullable error, std::expected<void, Failure> outcome, const std::array<Status, causes + 1U>& statuses) noexcept -> Status {
     const auto status = outcome ? statuses.front() : statuses[std::to_underlying(outcome.error().cause) + 1U];
-    std::ranges::for_each(target_of(error), [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::move(outcome.error().message)}; });
+    std::ranges::for_each(
+        target_of(error), [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::exchange(outcome.error().message, {})}; });
     return status;
 }
 

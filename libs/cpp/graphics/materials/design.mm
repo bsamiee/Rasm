@@ -114,7 +114,7 @@ auto every(Items&& items, Step made) -> std::expected<void, Refusal> {
 auto answered(const material_error* _Nullable* _Nullable error, std::expected<void, Refusal> outcome) noexcept -> material_status {
     const auto status = graphics::materials::answered(nullptr, outcome ? std::expected<void, Failure>{} : graphics::scheduling::failure(outcome.error().cause, {}));
     std::ranges::for_each(graphics::scheduling::target_of(error), [&](const material_error* _Nullable& into) {
-        into = outcome ? nullptr : new(std::nothrow) material_error{.status = status, .message = std::move(outcome.error().message), .place = std::move(outcome.error().place)};
+        into = outcome ? nullptr : new(std::nothrow) material_error{.status = status, .message = std::exchange(outcome.error().message, {}), .place = std::exchange(outcome.error().place, {})};
     });
     return status;
 }
