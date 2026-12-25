@@ -14,7 +14,7 @@ import type { Transform } from '#/primitives/transform';
 
 const DEGREE = Math.PI / 180;
 
-const CLOSING = /z[\sz]*(?<drawn>[achlqstv]?)/giv;
+const CLOSING = /z[\sz]*(?<command>[achlqstv]?)/giv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ type Segment = typeof Segment.Type;
 type Contour = typeof Contour.Type;
 type Command = Segment | Data.TaggedEnum<{ Move: { readonly to: Point }; Arc: { readonly rx: number; readonly ry: number; readonly rotation: number; readonly largeArc: boolean; readonly sweep: boolean; readonly to: Point }; Close: object }>;
 type Curve = { readonly points: number[][]; readonly box: Box; readonly contour: number; readonly segment: number; readonly index: number; readonly next: () => Curve | undefined };
-type Range = readonly [least: number, most: number];
+type Range = readonly [minimum: number, maximum: number];
 type Vertex = { readonly point: Point; readonly joint: number | undefined };
 type Pen = { readonly subpath: { readonly start: Point }; readonly segments: readonly Segment[]; readonly cursor: Point; readonly closed: boolean };
 
@@ -63,7 +63,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             SchemaTransformation.transformEffect({
                 decode: (data, options) =>
                     Result.try({
-                        try: () => Struct.pick(read(data.replaceAll(CLOSING, (_, drawn: string) => (drawn === '' ? 'z' : `zm0 0${drawn}`))), ['contours']),
+                        try: () => Struct.pick(read(data.replaceAll(CLOSING, (_, command: string) => (command === '' ? 'z' : `zm0 0${command}`))), ['contours']),
                         catch: (cause) => new SchemaIssue.InvalidValue({ message: `SVG path data: ${Predicate.isError(cause) ? cause.message : ''}`, cause }, data, options),
                     }).pipe(Effect.fromResult),
                 encode: ({ contours }) => Effect.succeed(pathToString(toPathArray(contours), 'off')),
@@ -77,7 +77,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 
     static readonly fromCommands = (commands: Iterable<Command>): Path => {
         const pens = Array.scan(commands, { subpath: { start: Point.zero }, segments: [], cursor: Point.zero, closed: true }, advance);
-        return Path.make({ contours: [...Map.groupBy(pens, Struct.get('subpath'))].flatMap(([{ start }, drawn]) => (drawn.every(Struct.get('closed')) ? [] : [{ start, segments: drawn.flatMap(Struct.get('segments')), closed: drawn.some(Struct.get('closed')) }])) });
+        return Path.make({ contours: [...Map.groupBy(pens, Struct.get('subpath'))].flatMap(([{ start }, run]) => (run.every(Struct.get('closed')) ? [] : [{ start, segments: run.flatMap(Struct.get('segments')), closed: run.some(Struct.get('closed')) }])) });
     };
     static readonly fromPolygons = (rings: readonly (readonly Point[])[], { closed = true }: { readonly closed?: boolean } = {}): Path => Path.make({ contours: rings.flatMap(([start, ...rest]) => (start === undefined ? [] : [{ start, segments: rest.map((to) => Command.Line({ to })), closed }])) });
     static readonly fromBeziers = (contours: readonly (readonly (readonly (readonly number[])[])[])[], { closed = true }: { readonly closed?: boolean } = {}): Path =>
@@ -86,10 +86,10 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         Path.make({
             contours: contours.flatMap(({ segments, closed }) => {
                 const vertices = segments.map((segment) => (Array.every(segment, Predicate.isNumber) ? Array.chunksOf(segment, 2) : segment).map((coordinates) => Point.fromTuple(coordinates ?? [])));
-                const joined = Array.window(closed ? [...vertices, ...vertices.slice(0, 1)] : vertices, 2).map(([[from = Point.zero, , out = Point.zero], [to = Point.zero, into = Point.zero]]) =>
+                const curves = Array.window(closed ? [...vertices, ...vertices.slice(0, 1)] : vertices, 2).map(([[from = Point.zero, , out = Point.zero], [to = Point.zero, into = Point.zero]]) =>
                     [out, into].every(({ x, y }) => x === 0 && y === 0) ? Command.Line({ to }) : Command.Cubic({ control1: Point.add(from, out), control2: Point.add(to, into), to }),
                 );
-                return Array.fromNullishOr(vertices[0]?.[0]).map((start) => ({ start, segments: joined, closed }));
+                return Array.fromNullishOr(vertices[0]?.[0]).map((start) => ({ start, segments: curves, closed }));
             }),
         });
     static readonly fromShape = Shape.match({
@@ -158,24 +158,28 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     get magnitude(): number {
         return Option.match(this.bounds(), { onNone: () => 0, onSome: Struct.get('magnitude') });
     }
+    decimalScale(largestCoordinate: number): number {
+        const { magnitude } = this;
+        return magnitude > 0 ? 10 ** Math.floor(Math.log10(largestCoordinate / magnitude)) : 1;
+    }
     signedArea(): number {
         return getPathArea(toPathArray(this.contours.filter(Struct.get('closed'))));
     }
     farthest(from: Point): Option.Option<{ readonly point: Point; readonly distance: number }> {
-        const reached = this.curves().map((curve) => furthestPointOnBezier(curve.points, Point.toTuple(from)));
-        return Array.match(reached, {
+        const furthest = this.curves().map((curve) => furthestPointOnBezier(curve.points, Point.toTuple(from)));
+        return Array.match(furthest, {
             onEmpty: Option.none,
-            onNonEmpty: (found) => {
-                const { p, d } = Array.max(found, BY_DISTANCE);
+            onNonEmpty: (candidates) => {
+                const { p, d } = Array.max(candidates, BY_DISTANCE);
                 return Option.some({ point: Point.fromTuple(p), distance: d });
             },
         });
     }
     curves(): readonly Curve[] {
-        return Array.mapAccum(this.contours, 0, (first, held, contour) => {
-            const drawn = edges(held).flatMap(({ curve }, position) => (isReallyPoint(curve) ? [] : [{ points: curve, box: Box.fromBounds(extents(curve)), segment: position }]));
-            const dot = { points: Array.replicate(Point.toTuple(held.start), 2), box: Box.around(held.start, 0), segment: 0 };
-            const curves: readonly Curve[] = (drawn.length === 0 ? [dot] : drawn).map(({ points: controls, box, segment }, position) => ({ points: controls, box, contour, segment, index: first + position, next: () => curves[position + 1] ?? (held.closed ? curves[0] : undefined) }));
+        return Array.mapAccum(this.contours, 0, (first, subpath, contour) => {
+            const segments = edges(subpath).flatMap(({ curve }, position) => (isReallyPoint(curve) ? [] : [{ points: curve, box: Box.fromBounds(extents(curve)), segment: position }]));
+            const dot = { points: Array.replicate(Point.toTuple(subpath.start), 2), box: Box.around(subpath.start, 0), segment: 0 };
+            const curves: readonly Curve[] = (segments.length === 0 ? [dot] : segments).map(({ points: controls, box, segment }, position) => ({ points: controls, box, contour, segment, index: first + position, next: () => curves[position + 1] ?? (subpath.closed ? curves[0] : undefined) }));
             return [first + curves.length, curves];
         })[1].flat();
     }
@@ -194,13 +198,13 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     reverse(): Path {
         return Path.make({
             contours: this.contours.toReversed().map((contour) => {
-                const drawn = edges(contour);
-                const implied = contour.closed && drawn[0]?.segment._tag === 'Line' ? 1 : 0;
+                const contourEdges = edges(contour);
+                const closingCount = contour.closed && Option.exists(Array.head(contourEdges), ({ segment }) => Segment.guards.Line(segment)) ? 1 : 0;
                 return {
                     ...contour,
-                    start: drawn.at(-1)?.segment.to ?? contour.start,
-                    segments: drawn
-                        .slice(implied)
+                    start: contourEdges.at(-1)?.segment.to ?? contour.start,
+                    segments: contourEdges
+                        .slice(closingCount)
                         .toReversed()
                         .map(({ curve }) => fromCurve(curve.toReversed())),
                 };
@@ -218,13 +222,13 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         return Path.fromHandles(this.toHandles().map((contour) => smooth(contour, options)));
     }
     flatten(tolerance: typeof Tolerance.Type): Path {
-        return redrawn(this, ({ curve }) => flattenCurve(curve, tolerance).map((to) => Command.Line({ to })));
+        return mapEdges(this, ({ curve }) => flattenCurve(curve, tolerance).map((to) => Command.Line({ to })));
     }
     toQuadratics(tolerance: typeof Tolerance.Type): Path {
-        return redrawn(this, ({ segment, curve }) => (segment._tag === 'Cubic' ? fitQuadsToCubicHausdorff(curve, attainable(tolerance, curve)).map(fromCurve) : [segment]));
+        return mapEdges(this, ({ segment, curve }) => Segment.matchOrElse(segment, { Cubic: () => fitQuadsToCubicHausdorff(curve, attainable(tolerance, curve)).map(fromCurve) }, (exact) => [exact]));
     }
     simplify(tolerance: typeof Tolerance.Type): Path {
-        return Path.make({ contours: this.contours.map((contour) => simplified(contour, attainable(tolerance / 2, edges(contour).flatMap(Struct.get('curve'))))) });
+        return Path.make({ contours: this.contours.map((contour) => simplifyContour(contour, attainable(tolerance / 2, edges(contour).flatMap(Struct.get('curve'))))) });
     }
     resample(count: number, mode?: Parameters<typeof resamplePath>[2]): Path {
         return Path.make({ contours: Array.zipWith(fromPathArray(resamplePath(toPathArray(this.contours), count, mode)).contours, this.contours, (contour, { closed }) => ({ ...contour, closed })) });
@@ -233,7 +237,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     // --- [CONVERSIONS]
 
     toPolygons(): Point[][] {
-        return this.contours.map((contour) => [contour.start, ...contour.segments.slice(0, contour.closed && returns(contour) ? -1 : undefined).map(Struct.get('to'))]);
+        return this.contours.map((contour) => [contour.start, ...contour.segments.slice(0, contour.closed && endsAtStart(contour) ? -1 : undefined).map(Struct.get('to'))]);
     }
     toBeziers(): number[][][][] {
         return this.contours.map((contour) => edges(contour).map(Struct.get('curve')));
@@ -241,10 +245,10 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     toHandles(): PathValues[] {
         return this.contours.map((contour) => {
             const arms = edges(contour, false).map(({ segment, curve }) => {
-                const [from = Point.zero, out = from, into = from, to = into] = segment._tag === 'Line' ? [] : toCubic(curve).map(Point.fromTuple);
+                const [from = Point.zero, out = from, into = from, to = into] = Segment.guards.Line(segment) ? [] : toCubic(curve).map(Point.fromTuple);
                 return { out: Point.subtract(out, from), into: Point.subtract(into, to) };
             });
-            const isStartRepeated = contour.closed && returns(contour);
+            const isStartRepeated = contour.closed && endsAtStart(contour);
             const vertices = [contour.start, ...contour.segments.map(({ to }) => to)].map((point, index): PathValues['segments'][number] => {
                 const into = index > 0 || isStartRepeated ? arms.at(index - 1)?.into : undefined;
                 return [Point.toTuple(point), Point.toTuple(into ?? Point.zero), Point.toTuple(arms[index]?.out ?? Point.zero)];
@@ -253,8 +257,8 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         });
     }
     toSvg({ digits, shortest = false }: { readonly digits?: number | undefined; readonly shortest?: false } | { readonly digits: number; readonly shortest: boolean } = {}): string {
-        const drawn = toPathArray(this.contours);
-        return pathToString(shortest && digits !== undefined ? optimizePath(roundPath(drawn, digits), digits) : drawn, digits ?? 'off');
+        const pathArray = toPathArray(this.contours);
+        return pathToString(shortest && digits !== undefined ? optimizePath(roundPath(pathArray, digits), digits) : pathArray, digits ?? 'off');
     }
 }
 
@@ -279,9 +283,9 @@ const advance = Match.fn((_: Pen, command: Command) => command).pipe(
             const count = Math.max(1, Math.ceil(Math.abs(turn) / (4 * quarter)));
             const arm = (4 / 3) * Math.tan(turn / count / 4);
             const pointAt = (step: number, x = center.x, y = center.y, lead = 0) => Point.fromTuple(arcTools.arcPoint(x, y, ellipse.rx, ellipse.ry, rotation, startAngle + (step * turn) / count + lead));
-            const along = (step: number) => Point.scale(pointAt(step, 0, 0, Math.PI / 2), arm);
+            const handleAt = (step: number) => Point.scale(pointAt(step, 0, 0, Math.PI / 2), arm);
             const straight = Point.distance(cursor, to) === 0 ? [] : [Command.Line({ to })];
-            return appendSegments(pen, turn === 0 ? straight : Array.makeBy(count, (step) => Command.Cubic({ control1: Point.add(pointAt(step), along(step)), control2: Point.subtract(pointAt(step + 1), along(step + 1)), to: step === count - 1 ? to : pointAt(step + 1) })), to);
+            return appendSegments(pen, turn === 0 ? straight : Array.makeBy(count, (step) => Command.Cubic({ control1: Point.add(pointAt(step), handleAt(step)), control2: Point.subtract(pointAt(step + 1), handleAt(step + 1)), to: step === count - 1 ? to : pointAt(step + 1) })), to);
         },
         Close: (_, { subpath }) => ({ subpath, segments: [], cursor: subpath.start, closed: true }),
     }),
@@ -329,49 +333,48 @@ const sector = arc<typeof Shape.cases.Sector.Type>()
 
 // --- [SEGMENTS]
 
-const BY_DISTANCE = Order.mapInput(Number.Order, ({ d }: ReturnType<typeof furthestPointOnBezier>) => d);
+const BY_DISTANCE = Order.Struct({ d: Number.Order });
 
 const points = Segment.match({ Line: ({ to }) => [to], Quadratic: ({ control, to }) => [control, to], Cubic: ({ control1, control2, to }) => [control1, control2, to] });
 
 const toSegment = ([first = Point.zero, second, third]: readonly Point[]): Segment => {
-    const bent = second === undefined ? Command.Line({ to: first }) : Command.Quadratic({ control: first, to: second });
-    return second !== undefined && third !== undefined ? Command.Cubic({ control1: first, control2: second, to: third }) : bent;
+    const lowerDegree = second === undefined ? Command.Line({ to: first }) : Command.Quadratic({ control: first, to: second });
+    return second !== undefined && third !== undefined ? Command.Cubic({ control1: first, control2: second, to: third }) : lowerDegree;
 };
 
 const fromCurve = ([, ...controls]: readonly (readonly number[])[]): Segment => toSegment(controls.map(Point.fromTuple));
 
-const toPathArray = (contours: readonly Contour[]): PathArray => {
-    const [first, ...rest] = contours.flatMap(({ start, segments, closed }): PathSegment[] => [
-        ['M', start.x, start.y],
-        ...segments.map(Segment.match({ Line: ({ to }): PathSegment => ['L', to.x, to.y], Quadratic: ({ control, to }): PathSegment => ['Q', control.x, control.y, to.x, to.y], Cubic: ({ control1, control2, to }): PathSegment => ['C', control1.x, control1.y, control2.x, control2.y, to.x, to.y] })),
-        ...(closed ? [['Z'] satisfies PathSegment] : []),
-    ]);
-    return first?.[0] === 'M' ? [first, ...rest] : parsePathString('');
-};
+const contourArray = ({ start, segments, closed }: Contour): PathArray => [
+    ['M', start.x, start.y],
+    ...segments.map(Segment.match({ Line: ({ to }): PathSegment => ['L', to.x, to.y], Quadratic: ({ control, to }): PathSegment => ['Q', control.x, control.y, to.x, to.y], Cubic: ({ control1, control2, to }): PathSegment => ['C', control1.x, control1.y, control2.x, control2.y, to.x, to.y] })),
+    ...(closed ? [['Z'] satisfies PathSegment] : []),
+];
 
-const returns = ({ start, segments }: Contour): boolean => Option.exists(Array.last(segments), ({ to }) => Point.distance(to, start) === 0);
+const toPathArray = (contours: readonly Contour[]): PathArray => Array.match(contours, { onEmpty: () => parsePathString(''), onNonEmpty: ([first, ...rest]) => [...contourArray(first), ...rest.flatMap(contourArray)] });
+
+const endsAtStart = ({ start, segments }: Contour): boolean => Option.exists(Array.last(segments), ({ to }) => Point.distance(to, start) === 0);
 
 const edges = (contour: Contour, closing = contour.closed): readonly { readonly from: Point; readonly segment: Segment; readonly curve: number[][] }[] => {
     const { start, segments } = contour;
-    return Array.mapAccum(closing && segments.length > 0 && !returns(contour) ? [...segments, Command.Line({ to: start })] : segments, start, (from, segment) => [segment.to, { from, segment, curve: [from, ...points(segment)].map(Point.toTuple) }])[1];
+    return Array.mapAccum(closing && segments.length > 0 && !endsAtStart(contour) ? [...segments, Command.Line({ to: start })] : segments, start, (from, segment) => [segment.to, { from, segment, curve: [from, ...points(segment)].map(Point.toTuple) }])[1];
 };
 
-const redrawn = ({ contours }: Path, redraw: (edge: ReturnType<typeof edges>[number]) => readonly Segment[]): Path => Path.make({ contours: contours.map((contour) => ({ ...contour, segments: edges(contour, false).flatMap(redraw) })) });
+const mapEdges = ({ contours }: Path, f: (edge: ReturnType<typeof edges>[number]) => readonly Segment[]): Path => Path.make({ contours: contours.map((contour) => ({ ...contour, segments: edges(contour, false).flatMap(f) })) });
 
 const extremes = (values: readonly number[]): Range => {
     const [from = 0] = values;
     const to = values.at(-1) ?? from;
     const ends: Range = [Math.min(from, to), Math.max(from, to)];
-    return values.every((value) => Number.between(value, { minimum: ends[0], maximum: ends[1] })) ? ends : bulged(values, ends);
+    return values.every((value) => Number.between(value, { minimum: ends[0], maximum: ends[1] })) ? ends : curveExtremes(values, ends);
 };
 
-const bulged = (values: readonly number[], [low, high]: Range): Range => {
+const curveExtremes = (values: readonly number[], [low, high]: Range): Range => {
     const [from = 0] = values;
     const size = Number.ReducerMax.combineAll(values.map((value) => Math.abs(value - from)));
     const [start = 0, first = 0, second = 0, third] = values.map((value) => (value - from) / size);
-    const [least, most] = third === undefined ? bezierTools.minmaxQ([start, first, second]) : bezierTools.minmaxC([start, first, second, third]);
+    const [minimum, maximum] = third === undefined ? bezierTools.minmaxQ([start, first, second]) : bezierTools.minmaxC([start, first, second, third]);
     const end = third ?? second;
-    return [least === Math.min(start, end) ? low : from + least * size, most === Math.max(start, end) ? high : from + most * size];
+    return [minimum === Math.min(start, end) ? low : from + minimum * size, maximum === Math.max(start, end) ? high : from + maximum * size];
 };
 
 const extents = (curve: number[][]): Parameters<typeof Box.fromBounds>[0] => {
@@ -392,27 +395,31 @@ const flattenCurve = (curve: number[][], tolerance: number): readonly Point[] =>
 
 const structure = ({ contours }: Path) => contours.map(({ segments, closed }) => ({ kinds: segments.map(Struct.get('_tag')), closed }));
 
-const collapseTo = (drawn: Path, other: Path): Path => {
-    const seeded = drawn.isEmpty ? Option.match(other.bounds(), { onNone: () => drawn, onSome: ({ center }) => other.map(Function.constant(center)) }) : drawn;
-    return Path.make({ contours: seeded.contours.map((contour) => (contour.segments.length === 0 ? { ...contour, segments: [Command.Line({ to: contour.start })] } : contour)) });
+const collapseTo = (source: Path, other: Path): Path => {
+    const seed = source.isEmpty ? Option.match(other.bounds(), { onNone: () => source, onSome: ({ center }) => other.map(Function.constant(center)) }) : source;
+    return Path.make({ contours: seed.contours.map((contour) => (contour.segments.length === 0 ? { ...contour, segments: [Command.Line({ to: contour.start })] } : contour)) });
 };
 
 // --- [CORNERS]
 
 const roundCorners = (contour: Contour, radius: (corner: number) => number): Path => {
-    const drawn = edges(contour);
-    const sides = drawn.map(({ from, segment }) => ({ from, length: Point.distance(from, segment.to), along: segment._tag === 'Line' ? Option.getOrElse(Point.normalize(Point.subtract(segment.to, from)), () => Point.zero) : Point.zero }));
-    const ring = contour.closed ? sides : [...sides, { from: contour.segments.at(-1)?.to ?? contour.start, length: Infinity, along: Point.zero }];
+    const contourEdges = edges(contour);
+    const sides = contourEdges.map(({ from, segment }) => ({ from, length: Point.distance(from, segment.to), direction: Segment.matchOrElse(segment, { Line: ({ to }) => Option.getOrElse(Point.normalize(Point.subtract(to, from)), () => Point.zero) }, () => Point.zero) }));
+    const ring = contour.closed ? sides : [...sides, { from: contour.segments.at(-1)?.to ?? contour.start, length: Infinity, direction: Point.zero }];
     const bends = Array.zipWith(Array.rotate(ring, 1), ring, (into, out) => {
-        const turn = Math.atan2(Point.cross(into.along, out.along), Point.dot(into.along, out.along));
+        const turn = Math.atan2(Point.cross(into.direction, out.direction), Point.dot(into.direction, out.direction));
         return { into, out, turn, setback: Math.abs(turn) === Math.PI ? 0 : Math.tan(Math.abs(turn) / 2) };
     }).map(({ setback, ...bend }, corner) => ({ ...bend, radius: radius(corner), setback: radius(corner) * setback }));
     const shares = Array.zipWith(bends, Array.rotate(bends, -1), ({ out, setback }, next) => (setback + next.setback > out.length ? out.length / (setback + next.setback) : 1));
     const corners = Array.zipWith(bends, Array.zipWith(Array.rotate(shares, 1), shares, Number.min), (bend, share) => ({
-        entry: Point.subtract(bend.out.from, Point.scale(bend.into.along, bend.setback * share)),
-        arc: Command.Arc({ rx: bend.radius * share, ry: bend.radius * share, rotation: 0, largeArc: false, sweep: bend.turn > 0, to: Point.add(bend.out.from, Point.scale(bend.out.along, bend.setback * share)) }),
+        entry: Point.subtract(bend.out.from, Point.scale(bend.into.direction, bend.setback * share)),
+        arc: Command.Arc({ rx: bend.radius * share, ry: bend.radius * share, rotation: 0, largeArc: false, sweep: bend.turn > 0, to: Point.add(bend.out.from, Point.scale(bend.out.direction, bend.setback * share)) }),
     }));
-    return Path.fromCommands([Command.Move({ to: corners[0]?.arc.to ?? contour.start }), ...Array.zipWith(drawn, Array.rotate(corners, -1), ({ segment }, corner) => [segment._tag === 'Line' ? Command.Line({ to: corner.entry }) : segment, corner.arc]).flat(), ...(contour.closed ? [Command.Close()] : [])]);
+    return Path.fromCommands([
+        Command.Move({ to: corners[0]?.arc.to ?? contour.start }),
+        ...Array.zipWith(contourEdges, Array.rotate(corners, -1), ({ segment }, corner) => [Segment.matchOrElse(segment, { Line: () => Command.Line({ to: corner.entry }) }, Function.identity), corner.arc]).flat(),
+        ...(contour.closed ? [Command.Close()] : []),
+    ]);
 };
 
 // --- [FITTING]
@@ -428,29 +435,29 @@ const turning = ([before, vertex, after]: readonly [Vertex, Vertex, Vertex], hal
     return { angle: vertex.joint === undefined ? 0 : angle, sharp: angle > 4 * half * (1 / Point.distance(before.point, vertex.point) + 1 / Point.distance(vertex.point, after.point)) };
 };
 
-const simplified = (contour: Contour, half: number): Contour => {
-    const drawn = edges(contour);
-    const sampled = drawn.flatMap(({ curve }, index) => flattenCurve(curve, half).map((point, step, { length }): Vertex => ({ point, joint: step + 1 === length ? index + 1 : undefined })));
-    const vertices = Array.dedupeAdjacentWith([{ point: contour.start, joint: 0 }, ...sampled], (a, b) => Point.distance(a.point, b.point) === 0);
+const simplifyContour = (contour: Contour, half: number): Contour => {
+    const contourEdges = edges(contour);
+    const samples = contourEdges.flatMap(({ curve }, index) => flattenCurve(curve, half).map((point, step, { length }): Vertex => ({ point, joint: step + 1 === length ? index + 1 : undefined })));
+    const vertices = Array.dedupeAdjacentWith([{ point: contour.start, joint: 0 }, ...samples], (a, b) => Point.distance(a.point, b.point) === 0);
     const ring = vertices.slice(1);
     const turns = Array.window([...ring.slice(-1), ...ring, ...ring.slice(0, 1)], 3).map((triple) => turning(triple, half));
     const seam = turns.some(Struct.get('sharp')) ? turns.findIndex(Struct.get('sharp')) : indexOfLargest(turns.map(Struct.get('angle')));
     const run = contour.closed ? [...ring.slice(seam), ...ring.slice(0, seam + 1)] : vertices;
-    const cuts = [0, ...Array.window(run, 3).flatMap((triple, index) => (turning(triple, half).sharp ? [index + 1] : [])), run.length - 1];
-    const segments = Array.window(cuts, 2).flatMap(([first, last]) => {
+    const corners = [0, ...Array.window(run, 3).flatMap((triple, index) => (turning(triple, half).sharp ? [index + 1] : [])), run.length - 1];
+    const segments = Array.window(corners, 2).flatMap(([first, last]) => {
         const { joint = Infinity } = run[first] ?? {};
         const { joint: to = -Infinity } = run[last] ?? {};
-        const source = [...drawn, ...drawn].slice(joint, to > joint ? to : to + drawn.length).map(Struct.get('segment'));
-        const most = source.length === 0 ? Infinity : source.length - 1;
-        const held = most > 0 ? Option.some(fit(run.slice(first, last + 1).map(Struct.get('point')), half)) : Option.none();
-        return held.pipe(
-            Option.filter(({ curves }) => curves.length <= most),
-            Option.map((loose) => fitCurves(loose, half)),
-            Option.filter(({ length }) => length <= most),
+        const source = [...contourEdges, ...contourEdges].slice(joint, to > joint ? to : to + contourEdges.length).map(Struct.get('segment'));
+        const maximum = source.length === 0 ? Infinity : source.length - 1;
+        const curveFit = maximum > 0 ? Option.some(fit(run.slice(first, last + 1).map(Struct.get('point')), half)) : Option.none();
+        return curveFit.pipe(
+            Option.filter(({ curves }) => curves.length <= maximum),
+            Option.map((candidate) => fitCurves(candidate, half)),
+            Option.filter(({ length }) => length <= maximum),
             Option.getOrElse(() => source),
         );
     });
-    return segments.length > 0 && segments.length < drawn.length ? { start: run[0]?.point ?? contour.start, segments, closed: contour.closed } : contour;
+    return segments.length > 0 && segments.length < contourEdges.length ? { start: run[0]?.point ?? contour.start, segments, closed: contour.closed } : contour;
 };
 
 const fit = (run: readonly Point[], half: number) => {
@@ -477,8 +484,8 @@ const fitCurves = ({ run, straight, curves }: ReturnType<typeof fit>, half: numb
             return [span.slice(0, split + 1), span.slice(split)];
         };
         const isAccurate = straight || (isWithin(curve, lines(span), half) && lines(span).every((side) => isWithin(side, [curve], half)));
-        const drawn = span.length === 2 ? [Command.Line({ to: end })] : [fromCurve(curve)];
-        return [to, isAccurate || span.length === 2 ? drawn : halves().flatMap((part) => fitCurves(fit(part, half), half))];
+        const segments = span.length === 2 ? [Command.Line({ to: end })] : [fromCurve(curve)];
+        return [to, isAccurate || span.length === 2 ? segments : halves().flatMap((part) => fitCurves(fit(part, half), half))];
     })[1].flat();
 
 // --- [EXPORTS] -------------------------------------------------------------------------

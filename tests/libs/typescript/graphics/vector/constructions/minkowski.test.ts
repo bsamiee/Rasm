@@ -17,9 +17,9 @@ describe(minkowski, () => {
         { operation: 'sum', bounds: Box.make({ x: 5, y: 7, width: 14, height: 16 }) },
         { operation: 'difference', bounds: Box.make({ x: -9, y: -13, width: 14, height: 16 }) },
     ] as const)('fills the $operation of two rectangles', ({ operation, bounds }) => {
-        const swept = minkowski(Region.of(rectangle(0, 0, 10, 10)), Region.of(rectangle(5, 7, 4, 6)), { tolerance: 1e-2, operation }).pipe(Result.getOrThrow);
-        assert.deepStrictEqual(swept.bounds(), Option.some(bounds));
-        assert.closeTo(swept.area(), 14 * 16, 1e-2);
+        const result = minkowski(Region.of(rectangle(0, 0, 10, 10)), Region.of(rectangle(5, 7, 4, 6)), { tolerance: 1e-2, operation }).pipe(Result.getOrThrow);
+        assert.deepStrictEqual(result.bounds(), Option.some(bounds));
+        assert.closeTo(result.area(), 14 * 16, 1e-2);
     });
 
     it('refuses a tolerance it would never reach', () => {
@@ -27,8 +27,8 @@ describe(minkowski, () => {
     });
 
     it('narrows a hole by the pattern swept along its edge', () => {
-        const framed = Region.of(Path.concat(rectangle(0, 0, 40, 40), rectangle(10, 10, 20, 20)), 'evenodd');
-        assert.closeTo(Result.getOrThrow(minkowski(framed, Region.of(rectangle(0, 0, 4, 6)), { tolerance: 1e-2 })).area(), 44 * 46 - 16 * 14, 1e-2);
+        const frame = Region.of(Path.concat(rectangle(0, 0, 40, 40), rectangle(10, 10, 20, 20)), 'evenodd');
+        assert.closeTo(Result.getOrThrow(minkowski(frame, Region.of(rectangle(0, 0, 4, 6)), { tolerance: 1e-2 })).area(), 44 * 46 - 16 * 14, 1e-2);
     });
 
     it.each([

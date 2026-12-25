@@ -19,11 +19,11 @@ const Coordinate = Schema.Int.check(Schema.isBetween({ minimum: -500, maximum: 5
 const Rise = Schema.Int.check(Schema.isBetween({ minimum: 20, maximum: 60 }));
 const Place = Schema.Struct({ x: Coordinate, y: Coordinate });
 const Contours = Schema.Array(Schema.Struct({ start: Place, segments: Schema.Array(Schema.TaggedUnion({ Line: { to: Place }, Quadratic: { control: Place, to: Place }, Cubic: { control1: Place, control2: Place, to: Place } })).check(Schema.isMaxLength(4)), closed: Schema.Boolean })).check(Schema.isBetweenLength(1, 3));
-const rounded = (path: Path, digits: number) => path.map(({ x, y }) => Point.of(Number.round(x, digits) + 0, Number.round(y, digits) + 0));
-const strays = (from: Path, to: Path, reach: number) => {
-    const drawn = PathMeasure.of(from);
-    const held = PathMeasure.of(to);
-    return Array.makeBy(40, (step) => Option.getOrThrow(drawn.at((step * drawn.length) / 39)).point).filter((point) => Option.getOrThrow(held.closest(point)).distance > reach);
+const roundCoordinates = (path: Path, digits: number) => path.map(({ x, y }) => Point.of(Number.round(x, digits) + 0, Number.round(y, digits) + 0));
+const pointsBeyond = (from: Path, to: Path, reach: number) => {
+    const source = PathMeasure.of(from);
+    const target = PathMeasure.of(to);
+    return Array.makeBy(40, (step) => Option.getOrThrow(source.at((step * source.length) / 39)).point).filter((point) => Option.getOrThrow(target.closest(point)).distance > reach);
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -59,15 +59,15 @@ describe(Path, () => {
     });
 
     it('writes one SVG path at full and at requested precision while keeping the same command kinds', () => {
-        const drawn = Path.fromCommands([
+        const path = Path.fromCommands([
             Path.Command.Move({ to: Point.zero }),
             Path.Command.Line({ to: Point.of(10, 0) }),
             Path.Command.Cubic({ control1: Point.of(15, 0), control2: Point.of(15, 10), to: Point.of(10, 10) }),
             Path.Command.Quadratic({ control: Point.of(5, 15), to: Point.of(0, 1 / 3) }),
             Path.Command.Close(),
         ]);
-        assert.deepStrictEqual(Schema.decodeSync(Path.Svg)(drawn.toSvg()), drawn);
-        assert.deepStrictEqual(Schema.decodeSync(Path.Svg)(drawn.toSvg({ digits: 3 })).contours, [
+        assert.deepStrictEqual(Schema.decodeSync(Path.Svg)(path.toSvg()), path);
+        assert.deepStrictEqual(Schema.decodeSync(Path.Svg)(path.toSvg({ digits: 3 })).contours, [
             { start: Point.zero, segments: [Path.Command.Line({ to: Point.of(10, 0) }), Path.Command.Cubic({ control1: Point.of(15, 0), control2: Point.of(15, 10), to: Point.of(10, 10) }), Path.Command.Quadratic({ control: Point.of(5, 15), to: Point.of(0, 0.333) })], closed: true },
         ]);
     });
@@ -89,27 +89,27 @@ describe(Path, () => {
 
     it.prop(
         'reads back what it wrote, short or plain, as the path with its numbers rounded',
-        { drawn: Contours, digits: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })) },
-        ({ drawn, digits }) => {
-            const path = Path.make({ contours: drawn }).transform(Transform.scale(1 / 37));
-            const written = path.toSvg({ digits, shortest: true });
-            assert.isAtMost(written.length, path.toSvg({ digits }).length);
-            assert.deepStrictEqual(rounded(Schema.decodeSync(Path.Svg)(written), digits), rounded(path, digits));
+        { contours: Contours, digits: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })) },
+        ({ contours, digits }) => {
+            const path = Path.make({ contours }).transform(Transform.scale(1 / 37));
+            const svg = path.toSvg({ digits, shortest: true });
+            assert.isAtMost(svg.length, path.toSvg({ digits }).length);
+            assert.deepStrictEqual(roundCoordinates(Schema.decodeSync(Path.Svg)(svg), digits), roundCoordinates(path, digits));
         },
         { arbitrary: { seed: 42 } },
     );
 
     it.prop(
         'flattens and simplifies a path of any size at any tolerance, zero included',
-        { drawn: Contours, size: Schema.Int.check(Schema.isBetween({ minimum: -6, maximum: 6 })), fraction: Schema.Literals([0, 1e-12, 1e-4, 1e-2]) },
-        ({ drawn, size, fraction }) => {
-            const path = Path.make({ contours: drawn }).transform(Transform.scale(10 ** size));
+        { contours: Contours, size: Schema.Int.check(Schema.isBetween({ minimum: -6, maximum: 6 })), fraction: Schema.Literals([0, 1e-12, 1e-4, 1e-2]) },
+        ({ contours, size, fraction }) => {
+            const path = Path.make({ contours }).transform(Transform.scale(10 ** size));
             const tolerance = path.magnitude * fraction;
             const reach = Math.max(tolerance, 2 * Path.Tolerance.binary32(path.magnitude)) + 1e-9 * path.magnitude;
             const flat = path.flatten(tolerance);
-            assert.deepStrictEqual(strays(path, flat, reach), []);
-            assert.deepStrictEqual(strays(path, path.simplify(tolerance), reach), []);
-            assert.isBelow(Number.sumAll(flat.contours.map(({ segments }) => segments.length)), 4 * drawn.length * Math.sqrt(3 * 2 ** 24));
+            assert.deepStrictEqual(pointsBeyond(path, flat, reach), []);
+            assert.deepStrictEqual(pointsBeyond(path, path.simplify(tolerance), reach), []);
+            assert.isBelow(Number.sumAll(flat.contours.map(({ segments }) => segments.length)), 4 * contours.length * Math.sqrt(3 * 2 ** 24));
         },
         { arbitrary: { seed: 42, runs: 40 } },
     );
@@ -157,17 +157,17 @@ describe(Path, () => {
     });
 
     it.each([
-        { change: 'reversal', changed: SQUARE.reverse() },
-        { change: 'reflection', changed: SQUARE.transform(Transform.make(scale(-1, 1))) },
-    ])('turns the sign of the area over by $change', ({ changed }) => {
-        assert.deepStrictEqual([SQUARE.signedArea(), changed.signedArea()], [100, -100]);
+        { change: 'reversal', path: SQUARE.reverse() },
+        { change: 'reflection', path: SQUARE.transform(Transform.make(scale(-1, 1))) },
+    ])('turns the sign of the area over by $change', ({ path }) => {
+        assert.deepStrictEqual([SQUARE.signedArea(), path.signedArea()], [100, -100]);
     });
 
     it.prop(
         'draws a path backwards from its end, the last contour first',
-        { drawn: Contours },
-        ({ drawn }) => {
-            const path = Path.make({ contours: drawn });
+        { contours: Contours },
+        ({ contours }) => {
+            const path = Path.make({ contours });
             const backwards = path.reverse();
             assert.deepStrictEqual(
                 backwards.toPolygons(),
@@ -310,28 +310,28 @@ describe(Path, () => {
     });
 
     it('raises a quadratic to the cubic of the same curve in its handles', () => {
-        const raised = Path.fromHandles(Schema.decodeSync(Path.Svg)('M 0 0 Q 5 10 10 0').toHandles());
-        const { point } = Option.getOrThrow(PathMeasure.of(raised).closest(Point.of(5, 9)));
+        const cubic = Path.fromHandles(Schema.decodeSync(Path.Svg)('M 0 0 Q 5 10 10 0').toHandles());
+        const { point } = Option.getOrThrow(PathMeasure.of(cubic).closest(Point.of(5, 9)));
         assert.deepStrictEqual(
-            raised.contours.flatMap(({ segments }) => segments.filter(({ _tag }) => _tag !== 'Cubic')),
+            cubic.contours.flatMap(({ segments }) => segments.filter(({ _tag }) => _tag !== 'Cubic')),
             [],
         );
         assert.closeTo(Point.distance(point, Point.of(5, 5)), 0, 1e-9);
     });
 
     it('writes cubics as quadratics within tolerance, lines as they are', () => {
-        const drawn = Path.fromBox(Box.make({ x: 0, y: 0, width: 100, height: 60 }), { radius: 20 });
-        const written = drawn.toQuadratics(1e-3);
-        assert.deepStrictEqual(Array.dedupe(written.contours.flatMap(({ segments }) => segments.map(({ _tag }) => _tag))).toSorted(), ['Line', 'Quadratic']);
-        assert.deepStrictEqual([...strays(drawn, written, 1e-3), ...strays(written, drawn, 1e-3)], []);
+        const source = Path.fromBox(Box.make({ x: 0, y: 0, width: 100, height: 60 }), { radius: 20 });
+        const quadratics = source.toQuadratics(1e-3);
+        assert.deepStrictEqual(Array.dedupe(quadratics.contours.flatMap(({ segments }) => segments.map(({ _tag }) => _tag))).toSorted(), ['Line', 'Quadratic']);
+        assert.deepStrictEqual([...pointsBeyond(source, quadratics, 1e-3), ...pointsBeyond(quadratics, source, 1e-3)], []);
     });
 
     it('changes one stretch of a line and leaves the rest where it was drawn', () => {
-        const drawn = PathMeasure.of(polyline([0, 0], [10, 0], [12, 1], [14, -1], [16, 0], [26, 0]));
+        const measure = PathMeasure.of(polyline([0, 0], [10, 0], [12, 1], [14, -1], [16, 0], [26, 0]));
         const before = 10;
-        const after = drawn.length - before;
-        const edited = Path.join(drawn.slice([0, before]), drawn.slice([before, after]).simplify(3), drawn.slice([after, drawn.length]));
-        assert.deepStrictEqual(edited.toPolygons(), [[Point.zero, Point.of(10, 0), Point.of(16, 0), Point.of(26, 0)]]);
+        const after = measure.length - before;
+        const path = Path.join(measure.slice([0, before]), measure.slice([before, after]).simplify(3), measure.slice([after, measure.length]));
+        assert.deepStrictEqual(path.toPolygons(), [[Point.zero, Point.of(10, 0), Point.of(16, 0), Point.of(26, 0)]]);
     });
 
     it('joins runs apart by the line between them', () => {
@@ -339,9 +339,9 @@ describe(Path, () => {
     });
 
     it('turns one hole over and leaves the outline', () => {
-        const framed = Path.concat(SQUARE, SQUARE.transform(Transform.scale(0.5, Point.of(5, 5))));
+        const frame = Path.concat(SQUARE, SQUARE.transform(Transform.scale(0.5, Point.of(5, 5))));
         const turns = [Function.identity<Path>, (contour: Path) => contour.reverse()];
-        const areas = framed.mapContours((contour, index) => Array.getUnsafe(turns, index)(contour)).contours.map((contour) => Path.make({ contours: [contour] }).signedArea());
+        const areas = frame.mapContours((contour, index) => Array.getUnsafe(turns, index)(contour)).contours.map((contour) => Path.make({ contours: [contour] }).signedArea());
         assert.deepStrictEqual(areas, [100, -25]);
     });
 
@@ -350,10 +350,10 @@ describe(Path, () => {
         { bends: Schema.Array(Schema.Struct({ rise: Rise, lean: Rise })).check(Schema.isBetweenLength(1, 4)), tolerance: Schema.Literals([0.5, 0.05, 0.005]) },
         ({ bends, tolerance }) => {
             const curves = bends.map(({ rise, lean }, index) => Path.Command.Cubic({ control1: Point.of(index * 100 + 10, rise), control2: Point.of(index * 100 + 90, lean), to: Point.of((index + 1) * 100, 0) }));
-            const sampled = Array.makeBy(90, (step) => Path.Command.Line({ to: Point.of(bends.length * 100 + 3 * (step + 1), 15 * Math.sin((step + 1) / 3)) }));
-            const [simple] = Path.fromCommands([Path.Command.Move({ to: Point.zero }), ...curves, ...sampled]).simplify(tolerance).contours;
+            const samples = Array.makeBy(90, (step) => Path.Command.Line({ to: Point.of(bends.length * 100 + 3 * (step + 1), 15 * Math.sin((step + 1) / 3)) }));
+            const [simple] = Path.fromCommands([Path.Command.Move({ to: Point.zero }), ...curves, ...samples]).simplify(tolerance).contours;
             assert.isDefined(simple);
-            assert.isAtMost(simple.segments.length, curves.length + sampled.length);
+            assert.isAtMost(simple.segments.length, curves.length + samples.length);
             assert.deepStrictEqual(simple.segments.slice(0, curves.length), curves);
         },
         { arbitrary: { seed: 42 } },
@@ -363,24 +363,24 @@ describe(Path, () => {
         'bounds a curve of any size, anywhere, as it does the curve about its start',
         { control1: Place, control2: Place, to: Place, size: Schema.Int.check(Schema.isBetween({ minimum: -9, maximum: 9 })), distance: Schema.Literals([0, 1, 1e6]) },
         ({ control1, control2, to, size, distance }) => {
-            const placed = Transform.scale(10 ** size).compose(Transform.translate(Point.of(distance * 10 ** size, -distance * 10 ** size)));
-            const drawn = [Path.Command.Cubic({ control1, control2, to }), Path.Command.Quadratic({ control: control1, to })].map((command) => Path.fromCommands([Path.Command.Move({ to: Point.zero }), command]));
-            const strayed = drawn.flatMap((curve) => {
-                const box = Option.getOrThrow(curve.bounds()).transform(placed);
-                const moved = Option.getOrThrow(curve.transform(placed).bounds());
-                return Array.zipWith(moved.toTuple(), box.toTuple(), (found, expected) => Math.abs(found - expected) / 10 ** size);
+            const placement = Transform.scale(10 ** size).compose(Transform.translate(Point.of(distance * 10 ** size, -distance * 10 ** size)));
+            const curves = [Path.Command.Cubic({ control1, control2, to }), Path.Command.Quadratic({ control: control1, to })].map((command) => Path.fromCommands([Path.Command.Move({ to: Point.zero }), command]));
+            const deviations = curves.flatMap((curve) => {
+                const box = Option.getOrThrow(curve.bounds()).transform(placement);
+                const bounds = Option.getOrThrow(curve.transform(placement).bounds());
+                return Array.zipWith(bounds.toTuple(), box.toTuple(), (actual, expected) => Math.abs(actual - expected) / 10 ** size);
             });
-            assert.isAtMost(Number.ReducerMax.combineAll(strayed), 1e-6);
+            assert.isAtMost(Number.ReducerMax.combineAll(deviations), 1e-6);
         },
         { arbitrary: { seed: 42 } },
     );
 
     it('fits curves to a flattened outline within tolerance, its corners kept', () => {
-        const drawn = Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 100, height: 60 }).round([0, 20, 0, 20]);
-        const flat = drawn.flatten(Path.Tolerance.make(1e-2));
-        const fitted = flat.simplify(Path.Tolerance.make(0.05));
+        const source = Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 100, height: 60 }).round([0, 20, 0, 20]);
+        const flat = source.flatten(Path.Tolerance.make(1e-2));
+        const simplePath = flat.simplify(Path.Tolerance.make(0.05));
         const count = (path: Path) => Number.sumAll(path.contours.map(({ segments }) => segments.length));
-        const apart = ([from, to]: readonly [Path, Path]) =>
+        const greatestDistance = ([from, to]: readonly [Path, Path]) =>
             Number.ReducerMax.combineAll(
                 from
                     .flatten(Path.Tolerance.make(1e-2))
@@ -388,8 +388,8 @@ describe(Path, () => {
                     .flat()
                     .map((point) => Option.getOrThrow(PathMeasure.of(to).closest(point)).distance),
             );
-        assert.isBelow(count(fitted) * 3, count(flat));
-        assert.isAtMost(Math.max(apart([flat, fitted]), apart([fitted, flat])), 0.05 + 1e-2);
-        assert.isAtMost(Option.getOrThrow(PathMeasure.of(fitted).closest(Point.zero)).distance, 1e-9);
+        assert.isBelow(count(simplePath) * 3, count(flat));
+        assert.isAtMost(Math.max(greatestDistance([flat, simplePath]), greatestDistance([simplePath, flat])), 0.05 + 1e-2);
+        assert.isAtMost(Option.getOrThrow(PathMeasure.of(simplePath).closest(Point.zero)).distance, 1e-9);
     });
 });

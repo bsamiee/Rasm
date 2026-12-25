@@ -30,7 +30,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ 
                         onNone: () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'four SVG viewBox numbers' }, text, options)),
                         onSome: ([, x, y, width, height]) => Effect.succeed({ x: Number.Number(x), y: Number.Number(y), width: Number.Number(width), height: Number.Number(height) }),
                     }),
-                encode: (box) => Effect.succeed(viewBoxText(box)),
+                encode: ({ x, y, width, height }) => Effect.succeed([x, y, width, height].join(' ')),
             }),
         ),
     );
@@ -113,15 +113,14 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ 
         return [this.minX, this.minY, this.maxX, this.maxY];
     }
     toViewBox(): string {
-        return viewBoxText(this);
+        return encodeViewBox(this);
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const viewBoxText = ({ x, y, width, height }: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }): string => [x, y, width, height].join(' ');
-
 const decodeBox = Schema.decodeOption(Box);
+const encodeViewBox = Schema.encodeSync(Box.ViewBox);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

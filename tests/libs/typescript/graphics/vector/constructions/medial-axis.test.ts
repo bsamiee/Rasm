@@ -12,16 +12,16 @@ describe(MedialAxis, () => {
     const axis = Result.getOrThrow(MedialAxis.of(Region.of(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 10 })), { applySat: false }));
 
     it.each([
-        { drawn: 'the spine and a branch into each corner', traced: axis, length: 30 + 4 * 5 * Math.SQRT2 },
-        { drawn: 'the spine alone once the scale axis prunes the corners', traced: Result.getOrThrow(axis.pruneScaleAxis(2)), length: 30 },
-    ])('draws $drawn through the centers of disks that touch the nearest sides', ({ traced, length }) => {
-        const skeleton = PathMeasure.of(traced.skeleton);
+        { parts: 'the spine and a branch into each corner', medialAxis: axis, length: 30 + 4 * 5 * Math.SQRT2 },
+        { parts: 'the spine alone once the scale axis prunes the corners', medialAxis: Result.getOrThrow(axis.pruneScaleAxis(2)), length: 30 },
+    ])('draws $parts through the centers of disks that touch the nearest sides', ({ medialAxis, length }) => {
+        const skeleton = PathMeasure.of(medialAxis.skeleton);
         assert.closeTo(skeleton.length, length, 1e-6);
         assert.closeTo(Option.getOrThrow(skeleton.closest(Point.of(5, 5))).distance, 0, 1e-6);
         assert.closeTo(Option.getOrThrow(skeleton.closest(Point.of(35, 5))).distance, 0, 1e-6);
-        assert.closeTo(Option.getOrThrow(traced.radius).max, 5, 0.05);
+        assert.closeTo(Option.getOrThrow(medialAxis.radius).max, 5, 0.05);
         assert.deepStrictEqual(
-            traced.disks.filter(({ center: { x, y }, radius }) => Math.abs(radius - Math.min(x, 40 - x, y, 10 - y)) > 0.05),
+            medialAxis.disks.filter(({ center: { x, y }, radius }) => Math.abs(radius - Math.min(x, 40 - x, y, 10 - y)) > 0.05),
             [],
         );
     });
@@ -45,10 +45,10 @@ describe(MedialAxis, () => {
     it('reads one transform for every scale it is pruned to', () => {
         const region = Region.of(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 10 }));
         const scales = [1, 1.2, 2];
-        const drawn = Result.getOrThrow(MedialAxis.of(region, { applySat: false }));
-        const lengths = scales.map((scale) => PathMeasure.of(Result.getOrThrow(drawn.pruneScaleAxis(scale)).skeleton).length);
-        const alone = scales.map((satScale) => PathMeasure.of(Result.getOrThrow(MedialAxis.of(Region.of(region.path), { satScale })).skeleton).length);
-        assert.deepStrictEqual(lengths, alone);
+        const fullAxis = Result.getOrThrow(MedialAxis.of(region, { applySat: false }));
+        const lengths = scales.map((scale) => PathMeasure.of(Result.getOrThrow(fullAxis.pruneScaleAxis(scale)).skeleton).length);
+        const separateLengths = scales.map((satScale) => PathMeasure.of(Result.getOrThrow(MedialAxis.of(Region.of(region.path), { satScale })).skeleton).length);
+        assert.deepStrictEqual(lengths, separateLengths);
     });
 
     it('draws a finished axis with fewer disks within a distance', () => {

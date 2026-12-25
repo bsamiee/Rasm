@@ -99,9 +99,9 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
 
 const snapToZero = (ratio: number): number => (Math.abs(ratio) < 4 * Number.Number.EPSILON ? 0 : ratio);
 
-const frame = ([origin, along, across]: readonly [Point, Point, Point?]) => {
-    const u = Point.subtract(along, origin);
-    const v = across === undefined ? Point.perpendicular(u) : Point.subtract(across, origin);
+const frame = ([origin, xEnd, yEnd]: readonly [Point, Point, Point?]) => {
+    const u = Point.subtract(xEnd, origin);
+    const v = yEnd === undefined ? Point.perpendicular(u) : Point.subtract(yEnd, origin);
     return { a: u.x, b: u.y, c: v.x, d: v.y, e: origin.x, f: origin.y };
 };
 

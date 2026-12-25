@@ -40,10 +40,10 @@ describe(SpatialIndex, () => {
     it('asks of few boxes beside those a search meets, however many there are', () => {
         const side = 100;
         const index = SpatialIndex.of(Array.makeBy(side ** 2, Function.identity), (cell) => Box.make({ x: cell % side, y: Math.floor(cell / side), width: 0.5, height: 0.5 }), { nodeSize: 16 });
-        const asked = vi.fn<(cell: number) => boolean>((cell) => cell >= 0);
-        const found = index.nearest(Point.of(50.2, 50.2), { maxResults: 1, filter: asked });
-        assert.deepStrictEqual(found, [50 * side + 50]);
-        assert.isBelow(asked.mock.calls.length, 16 * Math.log(side ** 2));
+        const accepts = vi.fn<(cell: number) => boolean>((cell) => cell >= 0);
+        const nearest = index.nearest(Point.of(50.2, 50.2), { maxResults: 1, filter: accepts });
+        assert.deepStrictEqual(nearest, [50 * side + 50]);
+        assert.isBelow(accepts.mock.calls.length, 16 * Math.log(side ** 2));
     });
 
     it('hands workers the one buffer it reads itself', () => {
@@ -58,18 +58,18 @@ describe(SpatialIndex, () => {
         const names = Struct.keys(rooms);
         const index = SpatialIndex.of(names, (name) => rooms[name]);
         const { buffer } = Uint8Array.from([...Array.replicate(0, 16), ...new Uint8Array(index.toBuffer())]);
-        const restored = SpatialIndex.fromBuffer(buffer, names, 16).pipe(
-            Result.flatMap((embedded) => SpatialIndex.fromBuffer(embedded.toBuffer(), names)),
+        const copy = SpatialIndex.fromBuffer(buffer, names, 16).pipe(
+            Result.flatMap((offsetIndex) => SpatialIndex.fromBuffer(offsetIndex.toBuffer(), names)),
             Result.getOrThrow,
         );
-        assert.sameMembers([...restored.search(Box.make({ x: 2, y: 1, width: 3, height: 3 }))], ['hall', 'kitchen']);
-        assert.deepStrictEqual(restored.nearest(Point.of(14, 6), { maxResults: 2 }), ['study', 'kitchen']);
+        assert.sameMembers([...copy.search(Box.make({ x: 2, y: 1, width: 3, height: 3 }))], ['hall', 'kitchen']);
+        assert.deepStrictEqual(copy.nearest(Point.of(14, 6), { maxResults: 2 }), ['study', 'kitchen']);
     });
 
     it('finds nothing in an index of no boxes, restored from its bytes', () => {
         const empty = Result.getOrThrow(SpatialIndex.fromBuffer(SpatialIndex.of([], () => Box.zero).toBuffer(), []));
         const box = Box.make({ x: 0, y: 0, width: 10, height: 10 });
-        assert.deepStrictEqual({ size: empty.size, bounds: empty.bounds, found: empty.search(box), collides: empty.collides(box), nearest: empty.nearest(Point.zero) }, { size: 0, bounds: Option.none(), found: [], collides: false, nearest: [] });
+        assert.deepStrictEqual({ size: empty.size, bounds: empty.bounds, search: empty.search(box), collides: empty.collides(box), nearest: empty.nearest(Point.zero) }, { size: 0, bounds: Option.none(), search: [], collides: false, nearest: [] });
     });
 
     it.each([

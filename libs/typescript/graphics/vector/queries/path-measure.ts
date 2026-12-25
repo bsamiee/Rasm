@@ -9,8 +9,8 @@ import { SpatialIndex } from '#/queries/spatial-index';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Curve = ReturnType<Path['curves']>[number];
-type Measured = { readonly curve: Curve; readonly length: number };
-type Span = Measured & { readonly start: number; readonly end: number };
+type MeasuredCurve = { readonly curve: Curve; readonly length: number };
+type Span = MeasuredCurve & { readonly start: number; readonly end: number };
 
 class PathMeasure {
     readonly length: number;
@@ -18,12 +18,12 @@ class PathMeasure {
     readonly #spans: readonly Span[];
     readonly #circular: boolean;
 
-    private constructor(measured: readonly Measured[], alone = false) {
-        const [total, spans] = Array.mapAccum(measured, 0, (start, { curve, length: run }) => [start + run, { curve, length: run, start, end: start + run }]);
+    private constructor(curves: readonly MeasuredCurve[], isContour = false) {
+        const [total, spans] = Array.mapAccum(curves, 0, (start, { curve, length: run }) => [start + run, { curve, length: run, start, end: start + run }]);
         this.length = total;
         this.closed = spans.length > 0 && spans.at(-1)?.curve.next() === spans[0]?.curve;
         this.#spans = spans;
-        this.#circular = alone && this.closed && total > 0;
+        this.#circular = isContour && this.closed && total > 0;
     }
 
     static readonly Sample = Schema.Struct({ point: Point, tangent: Schema.Option(Point), normal: Schema.Option(Point), curvature: Schema.Option(Schema.Finite), offset: Box.Extent, t: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), contour: Schema.Natural, segment: Schema.Natural });
@@ -52,15 +52,15 @@ class PathMeasure {
     }
     get tightest(): Option.Option<typeof PathMeasure.Sample.Type> {
         const bends = this.#spans.flatMap((span) => [0, ...getCurvatureExtrema(span.curve.points).maxima, 1].map((t) => ({ span, t, bend: Math.abs(curvature(span.curve.points, t)) }))).filter(({ bend }) => bend > 0);
-        return Array.match(bends, { onEmpty: Option.none, onNonEmpty: (found) => Option.some(Array.max(found, BY_BEND)).pipe(Option.map(({ span, t }) => sample(span, t))) });
+        return Array.match(bends, { onEmpty: Option.none, onNonEmpty: (candidates) => Option.some(Array.max(candidates, BY_BEND)).pipe(Option.map(({ span, t }) => sample(span, t))) });
     }
     get bendingEnergy(): number {
         return Number.sumAll(this.#spans.map(({ curve }) => getBendingEnergy(curve.points)));
     }
 
     at(distance: number): Option.Option<typeof PathMeasure.Sample.Type> {
-        const along = this.#place(distance);
-        return Option.map(Array.get(this.#spans, BY_END.left(this.#spans, along, 0, this.#spans.length - 1)), (span) => sample(span, timeAt(span, along), along));
+        const position = this.#place(distance);
+        return Option.map(Array.get(this.#spans, BY_END.left(this.#spans, position, 0, this.#spans.length - 1)), (span) => sample(span, timeAt(span, position), position));
     }
     closest(target: Point): Option.Option<typeof PathMeasure.Closest.Type> {
         const nearest = PathMeasure.#index(this).closest(target, (span) => {
@@ -84,8 +84,8 @@ class PathMeasure {
         return this.#circular && !Number.between(distance, { minimum: 0, maximum: this.length }) ? ((distance % this.length) + this.length) % this.length : Number.clamp(distance, { minimum: 0, maximum: this.length });
     }
     #cut(from: number, to: number) {
-        const crossed = to > from ? this.#spans.slice(BY_END.right(this.#spans, from), BY_END.left(this.#spans, to) + 1) : [];
-        return crossed.filter((span) => span.length > 0).map((span) => ({ contour: span.curve.contour, points: fromTo(span.curve.points, from > span.start ? timeAt(span, from) : 0, to < span.end ? timeAt(span, to) : 1) }));
+        const spans = to > from ? this.#spans.slice(BY_END.right(this.#spans, from), BY_END.left(this.#spans, to) + 1) : [];
+        return spans.filter((span) => span.length > 0).map((span) => ({ contour: span.curve.contour, points: fromTo(span.curve.points, from > span.start ? timeAt(span, from) : 0, to < span.end ? timeAt(span, to) : 1) }));
     }
 }
 
@@ -98,7 +98,7 @@ const decodePoint = Schema.decodeUnknownOption(Point);
 
 const tangentAt = (points: number[][], t: number): Option.Option<Point> => {
     const [x, y] = unitTangent(points, t) ?? [];
-    return Option.orElse(decodePoint({ x, y }), () => (t === 1 ? Option.map(outward(points.toReversed()), (away) => Point.scale(away, -1)) : outward(t === 0 ? points : [])));
+    return Option.orElse(decodePoint({ x, y }), () => (t === 1 ? Option.map(startDirection(points.toReversed()), (direction) => Point.scale(direction, -1)) : startDirection(t === 0 ? points : [])));
 };
 
 const isCorner = (into: Curve, out: Curve): boolean => {
@@ -115,7 +115,7 @@ const isCorner = (into: Curve, out: Curve): boolean => {
     return Option.exists(Option.all([handle(into.points.toReversed()), handle(out.points)]), ([back, ahead]) => Point.angle(back, Point.scale(ahead, -1)) > 2 * drift * (1 / reach(back) + 1 / reach(ahead)));
 };
 
-const outward = ([end = [], ...controls]: readonly number[][]): Option.Option<Point> => Array.findFirst(controls, (control) => Point.normalize(Point.subtract(Point.fromTuple(control), Point.fromTuple(end))));
+const startDirection = ([end = [], ...controls]: readonly number[][]): Option.Option<Point> => Array.findFirst(controls, (control) => Point.normalize(Point.subtract(Point.fromTuple(control), Point.fromTuple(end))));
 
 const timeAt = ({ curve, start }: Span, distance: number): number => Number.clamp(getTAtLength(curve.points, distance - start), { minimum: 0, maximum: 1 });
 

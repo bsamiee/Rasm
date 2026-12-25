@@ -21,19 +21,19 @@ describe(Transform, () => {
         ({ x, y, tx, ty, sx, sy, angle }) => {
             const transform = Transform.make(compose(translate(tx, ty), rotate(angle), scale(sx, sy)));
             const point = Point.of(x, y);
-            const placed = { x: tx + x * sx * Math.cos(angle) - y * sy * Math.sin(angle), y: ty + x * sx * Math.sin(angle) + y * sy * Math.cos(angle) };
-            assert.closeTo(Point.distance(transform.apply(point), placed), 0, 1e-9);
-            assert.closeTo(Point.distance(Option.getOrThrow(transform.inverse()).apply(placed), point), 0, 1e-6);
+            const image = { x: tx + x * sx * Math.cos(angle) - y * sy * Math.sin(angle), y: ty + x * sx * Math.sin(angle) + y * sy * Math.cos(angle) };
+            assert.closeTo(Point.distance(transform.apply(point), image), 0, 1e-9);
+            assert.closeTo(Point.distance(Option.getOrThrow(transform.inverse()).apply(image), point), 0, 1e-6);
         },
         { arbitrary: { seed: 42 } },
     );
 
     it('carries two points onto two others by one turn, size, and move, and three by any slant', () => {
         const square = [Point.of(1, 2), Point.of(3, 2)] as const;
-        const turned = Option.getOrThrow(Transform.between(square, [Point.of(0, 0), Point.of(0, 6)]));
-        const slanted = Option.getOrThrow(Transform.between([...square, Point.of(1, 4)], [Point.zero, Point.of(2, 0), Point.of(5, 2)]));
-        assert.closeTo(Point.distance(turned.apply(Point.of(1, 4)), Point.of(-6, 0)), 0, 1e-9);
-        assert.closeTo(Point.distance(slanted.apply(Point.of(3, 4)), Point.of(7, 2)), 0, 1e-9);
+        const similarity = Option.getOrThrow(Transform.between(square, [Point.of(0, 0), Point.of(0, 6)]));
+        const affinity = Option.getOrThrow(Transform.between([...square, Point.of(1, 4)], [Point.zero, Point.of(2, 0), Point.of(5, 2)]));
+        assert.closeTo(Point.distance(similarity.apply(Point.of(1, 4)), Point.of(-6, 0)), 0, 1e-9);
+        assert.closeTo(Point.distance(affinity.apply(Point.of(3, 4)), Point.of(7, 2)), 0, 1e-9);
     });
 
     it('carries no point that stands for two', () => {
@@ -42,14 +42,14 @@ describe(Transform, () => {
 
     it.prop(
         'parts into the scale, skew, turn, and move it was composed of',
-        { width: Side, height: Side, flipped: Schema.Boolean, slant: Tenths, turn: Tenths, x: Tenths, y: Tenths },
-        ({ width, height, flipped, slant, turn, x, y }) => {
-            const parts = [width, flipped ? -height : height, slant / 20, turn / 10, x, y];
-            const composed = Transform.scale(Point.of(width, flipped ? -height : height))
+        { width: Side, height: Side, isFlipped: Schema.Boolean, slant: Tenths, turn: Tenths, x: Tenths, y: Tenths },
+        ({ width, height, isFlipped, slant, turn, x, y }) => {
+            const parts = [width, isFlipped ? -height : height, slant / 20, turn / 10, x, y];
+            const transform = Transform.scale(Point.of(width, isFlipped ? -height : height))
                 .compose(Transform.skew(slant / 20, 0))
                 .compose(Transform.rotate(turn / 10))
                 .compose(Transform.translate(Point.of(x, y)));
-            const { scale: factor, skew, rotation, translation } = composed.decompose();
+            const { scale: factor, skew, rotation, translation } = transform.decompose();
             assert.isBelow(Number.ReducerMax.combineAll(Array.zipWith([factor.x, factor.y, skew, rotation, translation.x, translation.y], parts, (part, expected) => Math.abs(part - expected))), 1e-9);
         },
         { arbitrary: { seed: 42 } },
@@ -65,8 +65,8 @@ describe(Transform, () => {
     });
 
     it('applies an SVG transform list from its last function to its first', () => {
-        const moved = Schema.decodeSync(Transform.Svg)('translate(10, 20) rotate(90)').apply(Point.of(5, 0));
-        assert.closeTo(Point.distance(moved, Point.of(10, 25)), 0, 1e-9);
+        const image = Schema.decodeSync(Transform.Svg)('translate(10, 20) rotate(90)').apply(Point.of(5, 0));
+        assert.closeTo(Point.distance(image, Point.of(10, 25)), 0, 1e-9);
     });
 
     it('bounds the corners of a turned box', () => {
@@ -86,9 +86,9 @@ describe(Transform, () => {
         { attribute: 'xMidYMid', origin: Point.of(10, 70), corner: Point.of(210, 170) },
         { attribute: 'none', origin: Point.of(10, 20), corner: Point.of(210, 220) },
     ])('fits a viewBox twice as wide as high into a square by "$attribute"', ({ attribute, origin, corner }) => {
-        const placed = Option.getOrThrow(Transform.viewport(Box.make({ x: 0, y: 0, width: 100, height: 50 }), Box.make({ x: 10, y: 20, width: 200, height: 200 }), Schema.decodeSync(Transform.PreserveAspectRatio)(attribute)));
-        assert.closeTo(Point.distance(placed.apply(Point.zero), origin), 0, 1e-9);
-        assert.closeTo(Point.distance(placed.apply(Point.of(100, 50)), corner), 0, 1e-9);
+        const viewport = Option.getOrThrow(Transform.viewport(Box.make({ x: 0, y: 0, width: 100, height: 50 }), Box.make({ x: 10, y: 20, width: 200, height: 200 }), Schema.decodeSync(Transform.PreserveAspectRatio)(attribute)));
+        assert.closeTo(Point.distance(viewport.apply(Point.zero), origin), 0, 1e-9);
+        assert.closeTo(Point.distance(viewport.apply(Point.of(100, 50)), corner), 0, 1e-9);
     });
 
     it('fits no empty viewBox', () => {

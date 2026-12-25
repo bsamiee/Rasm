@@ -19,7 +19,7 @@ const ORIENT_ERROR = (3 + 8 * globalThis.Number.EPSILON) * (globalThis.Number.EP
 
 type Face = readonly [number, number, number];
 type Mesh = Pick<Triangulation, 'vertices' | 'indices' | 'constraints'>;
-type Edit = { readonly position: Point; readonly cuts: readonly number[]; readonly faces: readonly number[] };
+type Edit = { readonly position: Point; readonly edges: readonly number[]; readonly faces: readonly number[] };
 
 const Quality = Schema.Struct({ minAngle: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: RUPPERT })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(RUPPERT))), maxArea: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) });
 
@@ -27,8 +27,7 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
     static readonly Quality = Quality;
 
     static readonly of = (region: Region, tolerance: typeof Path.Tolerance.Type): Triangulation => {
-        const { magnitude } = region.path;
-        const scale = magnitude > 0 ? 10 ** Math.floor(Math.log10(InternalClipper.maxCoordForSafeAreaProduct / magnitude)) : 1;
+        const scale = region.path.decimalScale(InternalClipper.maxCoordForSafeAreaProduct);
         const tree = new PolyTree64();
         booleanOpWithPolyTree(ClipType.Union, scalePaths64(region.path.flatten(tolerance).toPolygons(), scale), null, tree, FILL_RULE[region.fillRule]);
         const shapes = polygons(tree).map((nodes) =>
@@ -48,7 +47,7 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
 
     refine(quality: typeof Quality.Encoded = {}): Result.Result<Triangulation, VectorError> {
         return decodeQuality(quality).pipe(
-            Result.map((decoded) => seal(insert(this, decoded))),
+            Result.map((settings) => seal(insert(this, settings))),
             Result.mapError(VectorError.from({ _tag: 'InvalidArgument' }, 'triangulation quality')),
         );
     }
@@ -96,16 +95,19 @@ const polygons = (parent: PolyPath64): readonly (readonly PolyPath64[])[] => chi
 
 const conform = (mesh: Mesh): Mesh => {
     const { point, key, triangles, directed, constrained } = topology(mesh);
-    const unpaired = globalThis.Array.from(directed.values()).filter(({ from, to }) => !directed.has(key(to, from)) && !constrained.has(key(from, to)));
-    const index = SpatialIndex.of(unpaired.length === 0 ? [] : [...mesh.vertices.keys()], (vertex) => Box.around(point(vertex), 0));
+    const unpairedEdges = directed
+        .values()
+        .filter(({ from, to }) => !directed.has(key(to, from)) && !constrained.has(key(from, to)))
+        .toArray();
+    const index = SpatialIndex.of(unpairedEdges.length === 0 ? [] : [...mesh.vertices.keys()], (vertex) => Box.around(point(vertex), 0));
     const fans = new Map(
-        unpaired.flatMap(({ from, to, apex, index: face }) => {
-            const inner = index.search(Box.fromPoints([point(from), point(to)]).value, (vertex) => vertex !== from && vertex !== to && collinear(point(from), point(to), point(vertex)));
-            const along = Array.sortWith(inner, (vertex) => Point.distance(point(from), point(vertex)), Number.Order);
-            return inner.length === 0 ? [] : [[face, Array.window([from, ...along, to], 2).flatMap(([a, b]) => [a, b, apex])] as const];
+        unpairedEdges.flatMap(({ from, to, apex, index: face }) => {
+            const collinearVertices = index.search(Box.fromPoints([point(from), point(to)]).value, (vertex) => vertex !== from && vertex !== to && collinear(point(from), point(to), point(vertex)));
+            const interior = Array.sortWith(collinearVertices, (vertex) => Point.distance(point(from), point(vertex)), Number.Order);
+            return collinearVertices.length === 0 ? [] : [[face, Array.window([from, ...interior, to], 2).flatMap(([a, b]) => [a, b, apex])] as const];
         }),
     );
-    return fans.size === 0 ? mesh : conform({ ...mesh, indices: triangles.flatMap((face, at) => fans.get(at) ?? face) });
+    return fans.size === 0 ? mesh : conform({ ...mesh, indices: triangles.flatMap((face, faceIndex) => fans.get(faceIndex) ?? face) });
 };
 
 const insert = (mesh: Mesh, quality: typeof Quality.Type): Mesh => {
@@ -117,12 +119,12 @@ const insert = (mesh: Mesh, quality: typeof Quality.Type): Mesh => {
             const inside = directed.get(key(from, to)) ?? directed.get(key(to, from));
             const length = Point.distance(...ends);
             const reach = 2 ** Math.floor(Math.log2((2 * length) / 3)) / length;
-            const shifted = fromSharp ? reach : 1 - reach;
-            const along = fromSharp === toSharp ? 0.5 : shifted;
-            return { ends, apex: UndefinedOr.map(inside, ({ apex }) => point(apex)), position: Point.lerp(...ends, along), cuts: [key(from, to), key(to, from)], faces: Array.fromNullishOr(inside?.index) };
+            const offCenter = fromSharp ? reach : 1 - reach;
+            const ratio = fromSharp === toSharp ? 0.5 : offCenter;
+            return { ends, apex: UndefinedOr.map(inside, ({ apex }) => point(apex)), position: Point.lerp(...ends, ratio), edges: [key(from, to), key(to, from)], faces: Array.fromNullishOr(inside?.index) };
         });
     });
-    const boundary = new Map(segments.flatMap((segment) => segment.cuts.map((cut) => [cut, segment] as const)));
+    const boundary = new Map(segments.flatMap((segment) => segment.edges.map((edge) => [edge, segment] as const)));
     const locate = (index: number, position: Point): Edit | undefined => {
         const face = Array.getUnsafe(triangles, index);
         const area = orient2d(point(face[0]), point(face[1]), point(face[2]));
@@ -133,11 +135,11 @@ const insert = (mesh: Mesh, quality: typeof Quality.Type): Mesh => {
         return exit.depth >= 0
             ? Option.match(
                   Array.findFirst(turns(face), ([u, w]) => collinear(point(u), point(w), position)),
-                  { onNone: () => ({ position, cuts: [], faces: [index] }), onSome: ([u, w]) => ({ position, cuts: [key(u, w), key(w, u)], faces: [index, ...Array.fromNullishOr(directed.get(key(w, u))?.index)] }) },
+                  { onNone: () => ({ position, edges: [], faces: [index] }), onSome: ([u, w]) => ({ position, edges: [key(u, w), key(w, u)], faces: [index, ...Array.fromNullishOr(directed.get(key(w, u))?.index)] }) },
               )
             : UndefinedOr.match(directed.get(key(exit.w, exit.u)), { onUndefined: () => boundary.get(key(exit.u, exit.w)), onDefined: (next) => locate(next.index, position) });
     };
-    const flawed = triangles.flatMap((face, index) => {
+    const poorTriangles = triangles.flatMap((face, index) => {
         const a = point(face[0]);
         const b = point(face[1]);
         const c = point(face[2]);
@@ -146,10 +148,10 @@ const insert = (mesh: Mesh, quality: typeof Quality.Type): Mesh => {
         const { length, u, w, apex } = Array.min(lengths, BY_LENGTH);
         const spread = Number.multiplyAll(lengths.map(Struct.get('length')));
         const angle = Math.asin(Math.min(1, (area * length) / spread));
-        const exempt = constrained.has(key(apex, u)) && constrained.has(key(apex, w));
-        return area / 2 > (quality.maxArea ?? Infinity) || (angle < quality.minAngle && !exempt) ? [{ index, angle, radius: spread / (2 * area), center: Point.add(a, Point.fromTuple(circumCenter([Point.zero, Point.subtract(b, a), Point.subtract(c, a)].map(Point.toTuple)))) }] : [];
+        const isCorner = constrained.has(key(apex, u)) && constrained.has(key(apex, w));
+        return area / 2 > (quality.maxArea ?? Infinity) || (angle < quality.minAngle && !isCorner) ? [{ index, angle, radius: spread / (2 * area), center: Point.add(a, Point.fromTuple(circumCenter([Point.zero, Point.subtract(b, a), Point.subtract(c, a)].map(Point.toTuple)))) }] : [];
     });
-    const candidates = Array.sort(flawed, BY_ANGLE).map((candidate, rank) => ({ ...candidate, rank, reach: Box.around(candidate.center, 2 * candidate.radius) }));
+    const candidates = Array.sort(poorTriangles, BY_ANGLE).map((candidate, rank) => ({ ...candidate, rank, reach: Box.around(candidate.center, 2 * candidate.radius) }));
     const centers = SpatialIndex.of(candidates, Struct.get('reach'));
     return Option.match(
         Array.findFirst(
@@ -166,17 +168,17 @@ const insert = (mesh: Mesh, quality: typeof Quality.Type): Mesh => {
                 const claims = new Map(Array.reverse(edits.flatMap((edit, rank) => edit.faces.map((face) => [face, rank] as const))));
                 const appliedEdits = edits.filter((edit, rank) => edit.faces.every((face) => claims.get(face) === rank)).map((edit, rank) => ({ ...edit, vertex: mesh.vertices.length + rank }));
                 const owner = new Map(appliedEdits.flatMap((edit) => edit.faces.map((face) => [face, edit] as const)));
-                const inserted = new Map(appliedEdits.flatMap(({ cuts, vertex }) => cuts.map((cut) => [cut, vertex] as const)));
+                const edgeVertices = new Map(appliedEdits.flatMap(({ edges, vertex }) => edges.map((edge) => [edge, vertex] as const)));
                 return insert(
                     legalize({
                         vertices: [...mesh.vertices, ...appliedEdits.map(Struct.get('position'))],
                         indices: triangles.flatMap((face, index) =>
                             UndefinedOr.match(owner.get(index), {
                                 onUndefined: () => face,
-                                onDefined: ({ cuts, vertex }) => Array.match(cuts, { onEmpty: () => turns(face).flatMap(([u, w]) => [u, w, vertex]), onNonEmpty: () => turns(face).flatMap(([u, w, apex]) => (inserted.get(key(u, w)) === vertex ? [u, vertex, apex, vertex, w, apex] : [])) }),
+                                onDefined: ({ edges, vertex }) => Array.match(edges, { onEmpty: () => turns(face).flatMap(([u, w]) => [u, w, vertex]), onNonEmpty: () => turns(face).flatMap(([u, w, apex]) => (edgeVertices.get(key(u, w)) === vertex ? [u, vertex, apex, vertex, w, apex] : [])) }),
                             }),
                         ),
-                        constraints: mesh.constraints.map((ring) => sides(ring).flatMap(([a, b]) => [a, ...Array.fromNullishOr(inserted.get(key(a, b)))])),
+                        constraints: mesh.constraints.map((ring) => sides(ring).flatMap(([a, b]) => [a, ...Array.fromNullishOr(edgeVertices.get(key(a, b)))])),
                     }),
                     quality,
                 );
@@ -193,9 +195,9 @@ const legalize = (mesh: Mesh): Mesh => {
 
 const seal = (mesh: Mesh): Triangulation => {
     const point = (index: number) => Array.getUnsafe(mesh.vertices, index);
-    const region = Math.abs(Number.sumAll(mesh.constraints.flatMap(sides).map(([a, b]) => Point.cross(point(a), point(b)))));
-    const covered = Number.sumAll(faces(mesh.indices).map(([a, b, c]) => Math.abs(orient2d(point(a), point(b), point(c)))));
-    return Triangulation.make({ ...mesh, deviation: Option.getOrElse(Number.divide(Math.abs(covered - region), region), () => 0) });
+    const regionArea = Math.abs(Number.sumAll(mesh.constraints.flatMap(sides).map(([a, b]) => Point.cross(point(a), point(b)))));
+    const meshArea = Number.sumAll(faces(mesh.indices).map(([a, b, c]) => Math.abs(orient2d(point(a), point(b), point(c)))));
+    return Triangulation.make({ ...mesh, deviation: Option.getOrElse(Number.divide(Math.abs(meshArea - regionArea), regionArea), () => 0) });
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
