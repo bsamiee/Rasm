@@ -166,13 +166,12 @@ public struct FinishingStipple: ComputeEffect, Equatable {
             EffectLibrary.pass("stipple_centroid", buffers: [positions, sums, cells, record], grid: dots)
         ]
         let round = flood + gather
-        switch storage.hasDots.withLock({ $0 }) {
-        case true: ()
-        case false:
-            try graph.prepare(storage.positions, onSubmission: { storage.hasDots.withLock { $0 = true } }) { graph throws(RenderingError) in
-                let initialize = EffectLibrary.pass("stipple_initialize", buffers: [positions, record], grid: dots)
-                try EffectLibrary.encode([initialize] + repeatElement(round, count: max(0, Int(rounds) - 1)).joined(), into: &graph)
-            }
+        let settling = [EffectLibrary.pass("stipple_initialize", buffers: [positions, record], grid: dots)] + repeatElement(round, count: max(0, Int(rounds) - 1)).joined()
+        switch (context.frameTiming, storage.hasDots.withLock { $0 }) {
+        case (nil, _): try EffectLibrary.encode(settling, into: &graph)
+        case (.some, true): ()
+        case (.some, false):
+            try graph.prepare(storage.positions, onSubmission: { storage.hasDots.withLock { $0 = true } }) { graph throws(RenderingError) in try EffectLibrary.encode(settling, into: &graph) }
         }
         let paint = EffectLibrary.pass("stipple_dots", textures: [destination, source, field], buffers: [cells, positions, record])
         try EffectLibrary.encode((rounds > 0 ? round : []) + flood + [paint], into: &graph)
