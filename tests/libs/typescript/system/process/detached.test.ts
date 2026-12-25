@@ -123,7 +123,7 @@ suite(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: true
 
     it.effect.each([
         { name: 'its own record', former: ({ instance }: DetachedProcess) => ({ instance: `${instance}0` }) },
-        { name: 'its exit status', former: Struct.pick(['instance']), status: '0\n' },
+        { name: 'its exit status', former: ({ instance }: DetachedProcess) => ({ instance }), status: '0\n' },
         { name: 'a record of an earlier version', former: () => ({ instance: undefined, start: DateTime.makeUnsafe(0) }) },
     ])(
         'signals no process that took over the PID of a program whose supervisor is gone, by $name, with `ps` or without',
