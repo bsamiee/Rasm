@@ -375,7 +375,7 @@ Forge panels read each measure for every machine from one source:
 - Collectors count each line of `runs.jsonl` into metrics, and every panel over them shows the records that held no value
 - Figures Boat's export states are read there, and `runs.jsonl` supplies what `boatparty` alone knows
 - Figures are stored as metrics, and a log record holds one only where no metric states it
-- Alerts show on dashboards and in Grafana's alert list, and each firing rule reaches the owner's phone
+- Alerts show on dashboards and in Grafana's alert list, and each watched rule that fires reaches the owner's phone
 - Use `docs/Infrastructure.md` for collectors and panels, and `docs/Nx.md` for run records
 
 ## [09]-[CHANGES]
