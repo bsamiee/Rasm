@@ -42,7 +42,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ drawn }) {
         const { container, marks, point, surface } = yield* drawn;
         const { left: origin } = surface.getBoundingClientRect();
-        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[data-chart-tooltip]'));
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]'));
         const gaps = yield* Effect.forEach([marks()[0]?.x ?? 0, marks().at(-1)?.x ?? 0], (x) =>
             Effect.map(point(x, 60), () => {
                 const { left, right } = tooltip.getBoundingClientRect();
@@ -58,7 +58,7 @@ it.effect(
     'keeps its tooltip inside the plot of a narrow chart, at every month and height',
     Effect.fnUntraced(function* () {
         const { act, container, marks, point, surface, ticks } = yield* drawChart(StackedBarCases.sales);
-        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[data-chart-tooltip]'));
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]'));
         yield* act(() => {
             container.style.inlineSize = '300px';
             return vi.waitFor(() => assert.isBelow(ticks('x').at(-1)?.x ?? 0, 300));
@@ -86,8 +86,8 @@ it.effect(
         yield* point(surface.clientWidth / 2, 60);
         const colors = (rows: string) => [...container.querySelectorAll(rows)].map((row) => getComputedStyle(row, '::before').backgroundColor);
 
-        assert.lengthOf(new Set(colors('[data-chart-legend-item]')), 2);
-        assert.deepStrictEqual(colors('[data-chart-tooltip] dl > div'), colors('[data-chart-legend-item]'));
+        assert.lengthOf(new Set(colors('[part~=Chart-legendItem]')), 2);
+        assert.deepStrictEqual(colors('[part~=Chart-tooltip] dl > div'), colors('[part~=Chart-legendItem]'));
     }),
 );
 
@@ -126,7 +126,7 @@ it.effect(
         const { middle, point, press, told, tooltips } = yield* drawChart(StackedBarCases.sales);
         yield* press(middle('Mar'), 60);
         yield* point(middle('Jun'), 60);
-        assert.deepStrictEqual([tooltips(), told()], [[march], 'Selected 4000, 4900, 5800']);
+        assert.deepStrictEqual([tooltips(), told()], [[march], 'Picked 4000, 4900, 5800']);
         yield* press(middle('Jun'), 60);
 
         assert.deepStrictEqual(tooltips(), ['Jun | Desktop €7,000 | Mobile €6,100 | Partner €3,900']);
@@ -140,7 +140,7 @@ it.effect(
         const { x, bottom } = yield* Effect.fromNullishOr(marks().filter(({ series }) => series === 'Mobile')[2]);
         yield* press(x, bottom - 6);
 
-        assert.strictEqual(told(), 'Selected 4900, 4000, 5800');
+        assert.strictEqual(told(), 'Picked 4900, 4000, 5800');
     }),
 );
 
@@ -215,11 +215,11 @@ it.effect.each([
         const { container, keys, marks, surface } = yield* drawn;
         surface.focus();
         yield* keys('{Escape}{Home}{ArrowRight}');
-        const rest = yield* Effect.fromNullishOr(container.querySelector<SVGRectElement>('[data-chart-later]'));
-        const tooltip = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[data-chart-tooltip]'));
+        const rest = yield* Effect.fromNullishOr(container.querySelector<SVGRectElement>('[part~=Chart-later]'));
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[part~=Chart-tooltip]'));
         const plot = yield* Effect.fromNullishOr(container.querySelector<SVGLineElement>('.ts-chart__grid line'));
         const start = plot.x1.baseVal.value;
-        const x = Number.Number(tooltip.style.getPropertyValue('--x')) * surface.clientWidth - start;
+        const x = Number.Number(tooltip.style.getPropertyValue('--chart-x')) * surface.clientWidth - start;
         const half = Number.ReducerMax.combineAll([0, ...marks().flatMap(({ tag, width }) => (tag === 'rect' ? [width / 2] : []))]);
         const { x: from, width } = rest.getBBox();
 
@@ -285,7 +285,7 @@ it.effect(
             '0',
         );
         assert.approximately(middle('40'), spot, 1);
-        assert.lengthOf(container.querySelectorAll('[data-chart-marks]'), 1);
+        assert.lengthOf(container.querySelectorAll('[part~=Chart-marks]'), 1);
     }),
 );
 

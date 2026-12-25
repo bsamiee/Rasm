@@ -77,7 +77,7 @@ class LiveWindow<Row> {
         });
     }
 
-    advance(state: typeof State.Type, now: number, { transition, moves }: { readonly transition: Transition; readonly moves: boolean }): typeof State.Type {
+    advance(state: typeof State.Type, now: number, { transition, hasMotion }: { readonly transition: Transition; readonly hasMotion: boolean }): typeof State.Type {
         const missed = now - (state.paused ?? now);
         const stopped = state.stopped + missed;
         const time = now - stopped;
@@ -92,7 +92,7 @@ class LiveWindow<Row> {
         const owed = missed === 0 ? jump : Math.min(run + jump - state.clock, this.#window);
         const behind = state.lag.at(time, transition);
         const lag = owed === 0 ? state.lag : MotionValue.make({ from: behind.value + owed, to: 0, velocity: behind.velocity, since: time });
-        return restarts ? this.start(time, stopped) : this.#settle({ ...state, time, paused: null, stopped, clock: run + jump, lead, newest: this.#newest, lag }, time, { transition, moves });
+        return restarts ? this.start(time, stopped) : this.#settle({ ...state, time, paused: null, stopped, clock: run + jump, lead, newest: this.#newest, lag }, time, { transition, hasMotion });
     }
 
     frame({ time, clock, lag, span, low, high, latest }: typeof State.Type, transition: Transition) {
@@ -117,7 +117,7 @@ class LiveWindow<Row> {
         };
     }
 
-    #settle(state: typeof State.Type, time: number, { transition, moves }: { readonly transition: Transition; readonly moves: boolean }): typeof State.Type {
+    #settle(state: typeof State.Type, time: number, { transition, hasMotion }: { readonly transition: Transition; readonly hasMotion: boolean }): typeof State.Type {
         const shown = this.#since(state.clock - this.#window);
         const [low, high] = this.#extent(shown);
         const toward = (value: MotionValue, to: number) => value.toward(to, time, transition);
@@ -128,7 +128,7 @@ class LiveWindow<Row> {
             return { value: toward(value, to), trend: this.#trend(line, trend) };
         });
         const settled = [...Object.values(axes), ...Object.values(latest).map(({ value }) => value)].every((value) => value.at(time, transition).settled);
-        const running = moves ? 'scrolling' : 'stepping';
+        const running = hasMotion ? 'scrolling' : 'stepping';
         return State.make({ ...state, ...axes, latest, pace: settled ? running : 'moving' });
     }
 

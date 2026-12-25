@@ -1,5 +1,5 @@
 import { cartesian } from '@rasm/web-charts/cartesian';
-import { Chart } from '@rasm/web-charts/chart';
+import { chart } from '@rasm/web-charts/chart';
 import { barY } from '@tanstack/charts/bar';
 import { link } from '@tanstack/charts/link';
 import { Array, DateTime, Schema } from 'effect';
@@ -18,7 +18,7 @@ const candles = Array.makeBy(40, (index) => {
     return { day: DateTime.toDateUtc(DateTime.makeUnsafe({ year: 2026, month: 10, day: 1 + index })), open, close, low: Math.min(open, close) - 2, high: Math.max(open, close) + 2 };
 });
 
-const CandlesChart = Chart.of({
+const CandlesChart = chart({
     name: 'CandlesChart',
     data: Candles,
     definition: (rows, { theme }) => cartesian([link(rows, { x1: 'day', x2: 'day', y1: 'low', y2: 'high', stroke: theme.muted }), barY(rows, { x: 'day', y1: 'open', y2: 'close', color: ({ open, close }) => (close < open ? 'Fell' : 'Rose'), inset: 1 })], { color: { domain: ['Rose', 'Fell'] } }),

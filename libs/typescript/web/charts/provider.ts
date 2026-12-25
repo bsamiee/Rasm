@@ -14,23 +14,23 @@ const DEFAULT_THEME = ChartTheme.make({});
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Environment = Schema.Struct({ locale: Locale, format: Schema.instanceOf(Format), theme: ChartTheme, budget: Schema.Int, transition: Transition, moves: Schema.Boolean, direction: Schema.Literals(['ltr', 'rtl']) });
+const Environment = Schema.Struct({ locale: Locale, format: Schema.instanceOf(Format), theme: ChartTheme, markBudget: Schema.Int, transition: Transition, hasMotion: Schema.Boolean, direction: Schema.Literals(['ltr', 'rtl']) });
 
 const Message = UiSchema.TaggedEnum({ Preferred: { reduced: Schema.Boolean } });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ChartContext = Object.assign(
+const ChartProvider = Object.assign(
     Html.component({
-        name: 'ChartContext',
-        props: Schema.Struct({ locale: Locale, format: Schema.optionalKey(Environment.fields.format), theme: Schema.optionalKey(ChartTheme), budget: Schema.optionalKey(Schema.Int), transition: Schema.optionalKey(Transition) }),
+        name: 'ChartProvider',
+        props: Schema.Struct({ locale: Locale, format: Schema.optionalKey(Environment.fields.format), theme: Schema.optionalKey(ChartTheme), markBudget: Schema.optionalKey(Schema.Int), transition: Schema.optionalKey(Transition) }),
         model: Schema.Struct({ reduced: Schema.Boolean }),
         message: Message,
         reads: { motion: { provider: MotionPolicy, optional: true } },
         shares: {
-            value: ({ model, props: { locale, format = Format.of(locale), theme = DEFAULT_THEME, budget = 1000, transition = MotionScheme.default.transitions['spatial-slow'] }, reads }) => {
-                const moves = reads.motion === undefined ? !model.reduced : reads.motion === 'system';
-                return { locale, format, theme, budget, transition: moves ? transition : Transition.instant, moves, direction: locale.getTextInfo().direction ?? ('ltr' as const) };
+            value: ({ model, props: { locale, format = Format.of(locale), theme = DEFAULT_THEME, markBudget = 1000, transition = MotionScheme.default.transitions['spatial-slow'] }, reads }) => {
+                const hasMotion = reads.motion === undefined ? !model.reduced : reads.motion === 'system';
+                return { locale, format, theme, markBudget, transition: hasMotion ? transition : Transition.instant, hasMotion, direction: locale.getTextInfo().direction ?? ('ltr' as const) };
             },
             schema: Environment,
         },
@@ -40,4 +40,4 @@ const ChartContext = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ChartContext };
+export { ChartProvider };

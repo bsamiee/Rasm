@@ -19,7 +19,7 @@
         "./cartesian": "./cartesian.ts",
         "./chart": "./chart.ts",
         "./charts.css": "./charts.css",
-        "./context": "./context.ts",
+        "./provider": "./provider.ts",
         "./downsample": "./downsample.ts",
         "./inspection": "./inspection.ts",
         "./scene/redraw": "./scene/redraw.ts",

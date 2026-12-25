@@ -1,5 +1,5 @@
 import { cartesian } from '@rasm/web-charts/cartesian';
-import { Chart } from '@rasm/web-charts/chart';
+import { chart } from '@rasm/web-charts/chart';
 import { lineY } from '@tanstack/charts/line';
 import { DateTime, Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
@@ -13,7 +13,7 @@ const Levels = Schema.Struct({ rows: Schema.Array(Schema.Struct({ at: Schema.Dat
 
 const levels = (ticks: number, days: Readonly<Record<string, number | null>>) => ({ ticks, rows: Object.entries(days).map(([at, level]) => ({ at: DateTime.toDateUtc(DateTime.makeUnsafe(at)), level })) });
 
-const LineChart = Chart.of({ name: 'LineChart', data: Levels, recede: true, definition: ({ rows, ticks, reverse = false }) => cartesian([lineY(rows, { x: 'at', y: 'level' })], { scales: { x: { reverse, axis: { ticks: { count: ticks } } }, y: { axis: { ticks: { count: 5 } } } } }) });
+const LineChart = chart({ name: 'LineChart', data: Levels, recede: true, definition: ({ rows, ticks, reverse = false }) => cartesian([lineY(rows, { x: 'at', y: 'level' })], { scales: { x: { reverse, axis: { ticks: { count: ticks } } }, y: { axis: { ticks: { count: 5 } } } } }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

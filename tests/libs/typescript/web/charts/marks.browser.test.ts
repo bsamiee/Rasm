@@ -131,7 +131,7 @@ it.effect(
             Effect.sync(() => {
                 root.send({ _tag: 'Supplied', data: { rows: samples(count) } });
             });
-        const groups = () => [...container.querySelectorAll('[data-chart-marks]')].map((group) => getComputedStyle(group).opacity);
+        const groups = () => [...container.querySelectorAll('[part~=Chart-marks]')].map((group) => getComputedStyle(group).opacity);
         yield* supply(9);
         yield* act(() => vi.waitFor(() => assert.lengthOf(groups(), 2)));
         yield* Effect.forEach([8, 7], (count) =>

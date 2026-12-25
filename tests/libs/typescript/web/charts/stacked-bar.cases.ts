@@ -1,5 +1,5 @@
 import { cartesian } from '@rasm/web-charts/cartesian';
-import { Chart } from '@rasm/web-charts/chart';
+import { chart } from '@rasm/web-charts/chart';
 import { ChartTheme } from '@rasm/web-charts/theme';
 import { Pattern } from '@rasm/web-effects/pattern';
 import { barY } from '@tanstack/charts/bar';
@@ -20,7 +20,7 @@ const rowsOf = (months: readonly string[]) => Object.values(figures).flatMap((am
 
 const sales = rowsOf(Object.keys(figures));
 
-const StackedBarChart = Chart.of({
+const StackedBarChart = chart({
     name: 'StackedBarChart',
     data: Sales,
     definition: (rows, { format, theme }) =>

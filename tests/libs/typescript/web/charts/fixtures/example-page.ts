@@ -2,9 +2,9 @@ import '@rasm/web-charts/charts.css';
 import '@rasm/web-ui/styles/ui.css';
 import { Format } from '@rasm/intl/format';
 import { Locale } from '@rasm/intl/locale';
-import type { Chart } from '@rasm/web-charts/chart';
-import { ChartContext } from '@rasm/web-charts/context';
+import type { chart } from '@rasm/web-charts/chart';
 import { ChartInspection } from '@rasm/web-charts/inspection';
+import { ChartProvider } from '@rasm/web-charts/provider';
 import { ChartTheme } from '@rasm/web-charts/theme';
 import { Transition } from '@rasm/web-motion/transition';
 import type { ChartValue } from '@tanstack/charts/types';
@@ -20,7 +20,7 @@ const british = new Intl.Locale('en-GB');
 
 const formatOf = Function.memoize((locales: Intl.Locale) => Record.map({ utc: 'UTC', newYork: 'America/New_York', tehran: 'Asia/Tehran' }, (timeZone) => new Format({ locales, dateTimeFormat: { timeZone } })));
 
-const examplePage = <Data extends object, D, X extends ChartValue, Y extends ChartValue>(name: string, data: Schema.Codec<Data, unknown>, chart: ReturnType<typeof Chart.of<Data, D, X, Y>>, windowed?: (rows: Data, interval: typeof ChartInspection.Interval.Type) => Data) => {
+const examplePage = <Data extends object, D, X extends ChartValue, Y extends ChartValue>(name: string, data: Schema.Codec<Data, unknown>, Drawn: ReturnType<typeof chart<Data, D, X, Y>>, windowed?: (rows: Data, interval: typeof ChartInspection.Interval.Type) => Data) => {
     const Message = UiSchema.TaggedEnum({ Supplied: { data, told: Schema.optionalKey(Schema.String) }, Read: { value: Schema.optionalKey(ChartInspection.Target.fields.value), told: Schema.String }, Selected: { interval: ChartInspection.Interval, told: Schema.String }, Told: { told: Schema.String } });
     return Html.component({
         name,
@@ -31,7 +31,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
             locale: Schema.optionalKey(Locale),
             zone: Schema.optionalKey(Schema.Literals(['utc', 'newYork', 'tehran'])),
             theme: Schema.optionalKey(ChartTheme),
-            budget: Schema.optionalKey(Schema.Int),
+            markBudget: Schema.optionalKey(Schema.Int),
             transition: Schema.optionalKey(Transition),
             brush: Schema.optionalKey(Schema.Literals(['x', 'y', 'xy'])),
             paused: Schema.optionalKey(Schema.Boolean),
@@ -51,9 +51,9 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                 Told: ({ told }) => $.set({ ...$.model, told }),
             }),
         view: (h, { supplied, inspected, selection, told }) => {
-            const { data: rows, label, description, locale = british, zone = 'utc', theme, budget, transition, brush, paused, pending, twin = false, inspected: shared } = h.props;
+            const { data: rows, label, description, locale = british, zone = 'utc', theme, markBudget, transition, brush, paused, pending, twin = false, inspected: shared } = h.props;
             const draw = (key: string) =>
-                chart(h, {
+                Drawn(h, {
                     key,
                     props: {
                         data: supplied ?? rows,
@@ -70,7 +70,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                         Match.value(event).pipe(
                             Match.tagsExhaustive({
                                 Inspected: ({ value, points }) => Message.Read({ ...(value !== null && { value }), told: `Inspected ${points.map(({ yValue }) => String(yValue)).join(', ')}` }),
-                                Selected: ({ points }) => Message.Told({ told: `Selected ${points.map(({ yValue }) => String(yValue)).join(', ')}` }),
+                                Picked: ({ points }) => Message.Told({ told: `Picked ${points.map(({ yValue }) => String(yValue)).join(', ')}` }),
                                 Paused: ({ paused: stopped }) => Message.Told({ told: stopped ? 'Paused' : 'Resumed' }),
                                 Toggled: ({ series }) => Message.Told({ told: `Toggled ${series}` }),
                                 Brushed: ({ interval }) => Message.Selected({ interval, told: `Brushed ${(interval.x ?? []).map(String).join(' to ')}` }),
@@ -79,7 +79,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                         ),
                     view: (parts) => parts.figure(h),
                 });
-            return h.main(ChartContext(h, { props: { locale, format: formatOf(locale)[zone], ...(theme !== undefined && { theme }), ...(budget !== undefined && { budget }), ...(transition !== undefined && { transition }) }, view: () => h.div(draw('one'), twin && draw('two')) }), h.output(told));
+            return h.main(ChartProvider(h, { props: { locale, format: formatOf(locale)[zone], ...(theme !== undefined && { theme }), ...(markBudget !== undefined && { markBudget }), ...(transition !== undefined && { transition }) }, view: () => h.div(draw('one'), twin && draw('two')) }), h.output(told));
         },
     });
 };

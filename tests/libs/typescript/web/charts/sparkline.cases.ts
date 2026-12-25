@@ -1,7 +1,7 @@
 import '@rasm/web-charts/charts.css';
 import '@rasm/web-ui/styles/ui.css';
 import { cartesian } from '@rasm/web-charts/cartesian';
-import { ChartContext } from '@rasm/web-charts/context';
+import { ChartProvider } from '@rasm/web-charts/provider';
 import { sparkline } from '@rasm/web-charts/sparkline';
 import { lineY } from '@tanstack/charts/line';
 import { Schema } from 'effect';
@@ -15,7 +15,7 @@ const Trend = sparkline({ name: 'Trend', data: Schema.Array(Schema.Finite), defi
 const Table = Html.component({ name: 'Sparkline', props: Schema.Struct({ rows: Schema.Record(Schema.String, Schema.Array(Schema.Finite)) }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.main(ChartContext(h, { props: { locale: new Intl.Locale('en-GB') }, view: () => h.ul.children(...Object.entries(h.props.rows).map(([label, values]) => h.li.key(label).children(`${label} `, Trend(h, { key: label, props: { data: values, label: `Trend of ${label}` } })))) })),
+    view: (h) => h.main(ChartProvider(h, { props: { locale: new Intl.Locale('en-GB') }, view: () => h.ul.children(...Object.entries(h.props.rows).map(([label, values]) => h.li.key(label).children(`${label} `, Trend(h, { key: label, props: { data: values, label: `Trend of ${label}` } })))) })),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

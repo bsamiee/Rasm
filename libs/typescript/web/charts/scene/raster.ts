@@ -15,8 +15,8 @@ const Message = UiSchema.TaggedEnum(messages);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Raster = Object.assign(
-    Mount.make('ChartRaster', { args: { scene: Scene, focus: Schema.NullOr(Focus), emphasis: Schema.NullOr(Schema.String), dimmed: Schema.Finite } }, (node: HTMLElement, _initial, changes) =>
+const SceneRaster = Object.assign(
+    Mount.make('SceneRaster', { args: { scene: Scene, focus: Schema.NullOr(Focus), emphasis: Schema.NullOr(Schema.String), dimmedOpacity: Schema.Finite } }, (node: HTMLElement, _initial, changes) =>
         Effect.gen(function* () {
             const { createCanvasChartRenderer } = yield* Effect.promise(() => import('@tanstack/charts/canvas'));
             const stale = yield* Queue.sliding<void>(1);
@@ -35,9 +35,9 @@ const Raster = Object.assign(
             yield* Stream.zipLatest(changes, repaints).pipe(
                 Stream.mapAccum(
                     (): readonly unknown[] => [],
-                    (drawn, [{ scene, focus, emphasis, dimmed }, repaint]) => {
-                        const next = [scene, emphasis, dimmed, repaint];
-                        return [next, [{ focus, picture: next.every((part, index) => part === drawn[index]) ? undefined : { ...scene, nodes: new SceneSeries(scene.colors).dim(scene.nodes, emphasis, dimmed) } }]];
+                    (drawn, [{ scene, focus, emphasis, dimmedOpacity }, repaint]) => {
+                        const next = [scene, emphasis, dimmedOpacity, repaint];
+                        return [next, [{ focus, picture: next.every((part, index) => part === drawn[index]) ? undefined : { ...scene, nodes: new SceneSeries(scene.colors).dim(scene.nodes, emphasis, dimmedOpacity) } }]];
                     },
                 ),
                 Stream.runForEach(({ focus, picture }) =>
@@ -58,4 +58,4 @@ const Raster = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Raster };
+export { SceneRaster };

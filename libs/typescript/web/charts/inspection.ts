@@ -86,7 +86,7 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
         return this.#stops;
     }
 
-    at(position: typeof Position.Type): Option.Option<Reading<D, X, Y>> {
+    probe(position: typeof Position.Type): Option.Option<Reading<D, X, Y>> {
         const distance = (reading: Reading<D, X, Y>) => Math.abs(reading[this.axis] - position[this.axis]);
         const under = findNearestPoint(this.scene, position.x, position.y, 0, this.#points);
         const drawn = (under === null ? this.#strategy.resolve(this.#points, { ...position, maxDistance: this.#reach }) : [under]).slice(0, 1).map((point) => this.#read(point));
@@ -100,7 +100,7 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
         return Array.findFirst(this.#points, (point) => point.key === key).pipe(
             Option.map((point) => this.#read(point)),
             Option.orElse(() => Array.findFirst(this.stops, (stop) => keyOf(stop.value) === keyOf(value))),
-            Option.orElse(() => (within(along) ? this.at({ x: chart.x, y: chart.y, [this.axis]: along }) : Option.none())),
+            Option.orElse(() => (within(along) ? this.probe({ x: chart.x, y: chart.y, [this.axis]: along }) : Option.none())),
         );
     }
 

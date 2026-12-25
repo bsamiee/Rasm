@@ -1,8 +1,8 @@
 import '@rasm/web-charts/charts.css';
 import { Workload } from '@rasm/bench/workload';
-import { Chart } from '@rasm/web-charts/chart';
-import { ChartContext } from '@rasm/web-charts/context';
+import { chart } from '@rasm/web-charts/chart';
 import { downsample } from '@rasm/web-charts/downsample';
+import { ChartProvider } from '@rasm/web-charts/provider';
 import { dot } from '@tanstack/charts/dot';
 import { lineY } from '@tanstack/charts/line';
 import { scaleLinear } from '@tanstack/charts/scales/linear';
@@ -24,27 +24,27 @@ const samples = (count: number, shift: number) => Array.makeBy(count, (index) =>
 
 const quotes = (count: number, since: number) => Array.makeBy(count, (index) => ({ at: DateTime.toDateUtc(DateTime.makeUnsafe(since + (index * 10_000) / count)), price: 100 + Math.sin((since + index * 10_000) / count / 700) * 3 }));
 
-const Scatter = Chart.of({ name: 'BenchScatter', data: Samples, definition: (rows) => defineChart({ marks: [dot(rows, { x: 'load', y: 'latency', r: 2 })], scales: { x: { scale: scaleLinear().domain([0, 100]) }, y: { scale: scaleLinear().domain([0, 60]) } } }) });
+const Scatter = chart({ name: 'BenchScatter', data: Samples, definition: (rows) => defineChart({ marks: [dot(rows, { x: 'load', y: 'latency', r: 2 })], scales: { x: { scale: scaleLinear().domain([0, 100]) }, y: { scale: scaleLinear().domain([0, 60]) } } }) });
 
-const Line = Chart.live({
+const Line = chart({
     name: 'BenchLine',
     data: Quotes,
-    track: (rows) => ({ rows, x: 'at', y: 'price', window: '10 seconds' }),
+    feed: (rows) => ({ rows, x: 'at', y: 'price', window: '10 seconds' }),
     definition: (_quotes, _environment, { x, y, rows }) => defineChart({ marks: [lineY(rows, { x: 'at', y: 'price' })], scales: { x: { scale: scaleUtc().domain(x) }, y: { scale: scaleLinear().domain(y) } }, clip: true }),
 });
 
 const locale = new Intl.Locale('en');
 
-const ScatterPage = Html.component({ name: 'ScatterPage', props: Schema.Struct({ rows: Samples, budget: Schema.Int }), model: Schema.Null, message: Schema.Never }).make({
+const ScatterPage = Html.component({ name: 'ScatterPage', props: Schema.Struct({ rows: Samples, markBudget: Schema.Int }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => ChartContext(h, { props: { locale, budget: h.props.budget }, view: () => Scatter(h, { props: { data: h.props.rows, label: 'Latency by load' }, view: (chart) => chart.figure(h) }) }),
+    view: (h) => ChartProvider(h, { props: { locale, markBudget: h.props.markBudget }, view: () => Scatter(h, { props: { data: h.props.rows, label: 'Latency by load' }, view: (parts) => parts.figure(h) }) }),
 });
 
 const LinePage = Html.component({ name: 'LinePage', props: Schema.Struct({ rows: Quotes }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => ChartContext(h, { props: { locale }, view: () => Line(h, { props: { data: h.props.rows, label: 'Price' }, view: (chart) => chart.figure(h) }) }),
+    view: (h) => ChartProvider(h, { props: { locale }, view: () => Line(h, { props: { data: h.props.rows, label: 'Price' }, view: (parts) => parts.figure(h) }) }),
 });
 
 const container = Effect.acquireRelease(
@@ -72,7 +72,7 @@ const rendered = Effect.promise(() => scheduler.postTask(Function.constVoid, { p
 const measured = (node: HTMLElement, selector: string) =>
     Effect.promise(() =>
         vi.waitFor(() => {
-            assert.strictEqual(node.querySelector<SVGSVGElement>('[data-chart-plot] > svg')?.viewBox.baseVal.width, 720);
+            assert.strictEqual(node.querySelector<SVGSVGElement>('[part~=Chart-plot] > svg')?.viewBox.baseVal.width, 720);
             assert.isNotNull(node.querySelector(selector));
         }),
     );
@@ -81,9 +81,9 @@ const measured = (node: HTMLElement, selector: string) =>
 
 describe('@rasm/web-charts', () => {
     it.for([
-        { drawing: 'SVG', budget: Number.Number.MAX_SAFE_INTEGER, selector: 'circle' },
-        { drawing: 'canvas', budget: 0, selector: 'canvas' },
-    ])('points that all move, drawn as $drawing', ({ drawing, budget, selector }, { bench }) =>
+        { drawing: 'SVG', markBudget: Number.Number.MAX_SAFE_INTEGER, selector: 'circle' },
+        { drawing: 'canvas', markBudget: 0, selector: 'canvas' },
+    ])('points that all move, drawn as $drawing', ({ drawing, markBudget, selector }, { bench }) =>
         Effect.gen(function* () {
             const run = Effect.runPromiseWith(yield* Effect.context());
             const inputs = yield* Effect.forEach(
@@ -91,21 +91,21 @@ describe('@rasm/web-charts', () => {
                 Effect.fnUntraced(function* (count) {
                     const here = samples(count, 0);
                     const node = yield* container;
-                    const root = yield* BrowserHost.mountEffect(ScatterPage, { rows: here, budget }, node, { head: false, key: `${drawing}-${count}` });
+                    const root = yield* BrowserHost.mountEffect(ScatterPage, { rows: here, markBudget }, node, { head: false, key: `${drawing}-${count}` });
                     yield* measured(node, selector);
                     return [count, { node, root, here, there: samples(count, 7) }] as const;
                 }),
             );
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload(`Chart.of ${drawing} points`, {
+                    workload(`chart ${drawing} points`, {
                         work: ({ node, root, here, there }) =>
                             Effect.forEach([there, here], (rows) =>
                                 Effect.sync(() => {
-                                    root.setProps({ rows, budget });
+                                    root.setProps({ rows, markBudget });
                                 }).pipe(
                                     Effect.andThen(rendered),
-                                    Effect.map(() => ({ circles: node.querySelectorAll('[data-chart-marks]:not([data-ending-style]) circle').length, painted: node.querySelector('canvas') !== null })),
+                                    Effect.map(() => ({ circles: node.querySelectorAll('[part~=Chart-marks]:not([data-ending-style]) circle').length, painted: node.querySelector('canvas') !== null })),
                                 ),
                             ).pipe(run),
                         verify: (drawn, { here }) => {
@@ -135,7 +135,7 @@ describe('@rasm/web-charts', () => {
             );
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload('Chart.live ten frames, rows', {
+                    workload('chart ten frames of a feed, rows', {
                         work: ({ node, root, earlier, later }) =>
                             Effect.forEach([earlier, later], (rows) =>
                                 Effect.andThen(

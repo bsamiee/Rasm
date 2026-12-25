@@ -1,7 +1,7 @@
 import { assert, it, vi } from '@effect/vitest';
 import { Format } from '@rasm/intl/format';
-import { Chart } from '@rasm/web-charts/chart';
-import { ChartContext } from '@rasm/web-charts/context';
+import { chart } from '@rasm/web-charts/chart';
+import { ChartProvider } from '@rasm/web-charts/provider';
 import { ChartTheme } from '@rasm/web-charts/theme';
 import { Transition } from '@rasm/web-motion/transition';
 import { lineY } from '@tanstack/charts/line';
@@ -13,7 +13,7 @@ import { Story } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Readings = Chart.live({
+const Readings = chart({
     name: 'Readings',
     data: Schema.Struct({ rows: Schema.Array(Schema.Struct({ at: Schema.Date, value: Schema.Finite })) }),
     feed: ({ rows }) => ({ rows, x: 'at', y: 'value', window: '60 seconds', trend: {} }),
@@ -22,7 +22,7 @@ const Readings = Chart.live({
 
 const locale = new Intl.Locale('en-GB');
 
-const environment = { locale, format: Format.of(locale), theme: ChartTheme.make({}), budget: 1000, transition: Transition.spring('500 millis'), moves: true, direction: 'ltr' as const };
+const environment = { locale, format: Format.of(locale), theme: ChartTheme.make({}), markBudget: 1000, transition: Transition.spring('500 millis'), hasMotion: true, direction: 'ltr' as const };
 
 const past = Array.range(-90, 0);
 
@@ -31,7 +31,7 @@ const watch = (valueAt: (second: number) => number = Math.sin) => {
     return Effect.sync(() => {
         vi.stubGlobal('devicePixelRatio', 1);
         const story = Story.start(Readings, { data: rowsAt(past), label: 'Readings' });
-        story.shared(ChartContext, environment);
+        story.shared(ChartProvider, environment);
         const parts = () => Story.parts(Readings, story.current);
         return {
             parts,

@@ -284,8 +284,8 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [41]   | `HtmlRenderer.render`                       | Visitor of a portfolio                       | Page rendered or serialized twice                               |
 |  [42]   | `ingestFile`                                | Person uploading a photograph                | Second decode of the whole picture                              |
 |  [43]   | `listbox.mount`, `listbox.setProps`         | Opening and reordering a list                | Nodes replaced in place of moved                                |
-|  [44]   | `Chart.of` as SVG, as canvas                | Dashboard whose data changed                 | Unchanged marks drawn again                                     |
-|  [45]   | `Chart.live`                                | Each frame a person watches a live price     | Scene compiled twice a frame                                    |
+|  [44]   | `chart` as SVG, as canvas                   | Dashboard whose data changed                 | Unchanged marks drawn again                                     |
+|  [45]   | `chart` with `feed`                         | Each frame a person watches a live price     | Scene compiled twice a frame                                    |
 |  [46]   | `downsample rows`                           | Person zooming into a long series            | Levels of a row read again for each extreme                     |
 |  [47]   | `switcher.open`, `switcher.type`            | Shortcut to drawn tabs, keystroke to results | Index rebuilt per keystroke, or cards drawn past the strip      |
 |  [48]   | `oxlint`, `stylelint`                       | Each save and check                          | Rule visiting more nodes, references read per sheet             |

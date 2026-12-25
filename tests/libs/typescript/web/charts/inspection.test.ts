@@ -37,7 +37,7 @@ const days = (found: ReturnType<ReturnType<typeof monthly>['locate']>) => Option
 it('reads the segment of a stack the pointer is on, over its whole height', () => {
     const inspection = stacked();
     const { y } = inspection.scene.scales;
-    const read = (amount: number) => Option.map(inspection.at({ x: size.width / 2, y: Number(y?.map(amount)) }), ({ points }) => points.map(({ datum }) => datum.channel));
+    const read = (amount: number) => Option.map(inspection.probe({ x: size.width / 2, y: Number(y?.map(amount)) }), ({ points }) => points.map(({ datum }) => datum.channel));
 
     assert.deepStrictEqual(
         [5, 95, 105, 195, 205, 295].map(read),
@@ -80,7 +80,7 @@ it.prop(
         const scene = createChartScene(definition, size);
         const inspection = new ChartInspection(scene, definition, { extensions: new Set(), positions: () => rows.map(({ day }) => day) });
         const { x, y, width } = scene.chart;
-        const found = Option.getOrThrow(inspection.at({ x: x + share * width, y }));
+        const found = Option.getOrThrow(inspection.probe({ x: x + share * width, y }));
 
         assert.isAtMost(Math.abs(Number(found.value) - share * values.length), 0.5 + 1e-9);
         assert.deepStrictEqual(

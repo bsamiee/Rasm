@@ -31,8 +31,8 @@ const zooms = (node: HTMLElement, options: NonNullable<(typeof Args.Type)['zoom'
         }),
     );
 
-const Surface = Object.assign(
-    Mount.makeStream('ChartSurface', { args: Args }, (node: HTMLElement, args, changes) => {
+const ChartControl = Object.assign(
+    Mount.makeStream('ChartControl', { args: Args }, (node: HTMLElement, args, changes) => {
         const move = ({ axes, zoom }: typeof Args.Type) => ({ hover: true, pinch: zoom === null, axis: ({ x: 'inline', y: 'block', xy: undefined } as const)[axes] });
         return Stream.mergeAll<typeof Message.Type, never, never>(
             [
@@ -58,4 +58,4 @@ const Surface = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Surface };
+export { ChartControl };
