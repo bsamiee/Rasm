@@ -5,6 +5,7 @@ import { Command, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Popover, PopoverProps } from 'effect/ui/kit';
 import { decorate, type StyleOptions } from '#/decorate';
+import { HeadingLevel } from '#/heading-level';
 import { LocaleProvider, type Localized } from '#/localization';
 import { popup } from '#/popup';
 
@@ -115,41 +116,45 @@ const OverlayTour = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, R>
     const { key, label, steps, onStep } = options;
     const text = texts(h.reads.locale);
     const sharedText = LocaleProvider.text(h.reads.locale);
-    return DecoratedTour(h, {
+    return HeadingLevel(h, {
         ...(key !== undefined && { key }),
-        props: { targets: steps.map(Struct.get('target')), step: options.step },
-        onEmit: { Stepped: ({ step, outcome }) => onStep?.(step, outcome) },
-        view: (tour) => {
-            const { title, children } = steps[tour.step] ?? steps[0];
-            const position = sharedText.position({ position: tour.step + 1, count: steps.length });
-            return h.span
-                .style({ display: 'contents' })
-                .children(
-                    tour
-                        .portal(h.div)
-                        ?.children(
-                            tour.spotlight(h.div),
+        view: ({ heading }) =>
+            DecoratedTour(h, {
+                ...(key !== undefined && { key }),
+                props: { targets: steps.map(Struct.get('target')), step: options.step },
+                onEmit: { Stepped: ({ step, outcome }) => onStep?.(step, outcome) },
+                view: (tour) => {
+                    const { title, children } = steps[tour.step] ?? steps[0];
+                    const position = sharedText.position({ position: tour.step + 1, count: steps.length });
+                    return h.span
+                        .style({ display: 'contents' })
+                        .children(
                             tour
-                                .positioner(h.div)
-                                .children(
+                                .portal(h.div)
+                                ?.children(
+                                    tour.spotlight(h.div),
                                     tour
-                                        .popup(decorate(h.div, 'popup', Struct.pick(options, ['size', 'tone', 'variant', 'density', 'scheme'])))
+                                        .positioner(h.div)
                                         .children(
-                                            h.p.attrs({ part: 'description Tour-position' }).children(`${label}, `, position),
-                                            tour.title(h.h2).children(title),
-                                            children(),
-                                            h.div
-                                                .attr('part', 'Tour-actions')
+                                            tour
+                                                .popup(decorate(h.div, 'popup', Struct.pick(options, ['size', 'tone', 'variant', 'density', 'scheme'])))
                                                 .children(
-                                                    tour.close(decorate(h.button, 'button', { variant: 'ghost', size: 's' })).children(sharedText.close),
-                                                    tour.step === 0 ? undefined : tour.back(decorate(h.button, 'button', { size: 's' })).children(text.back),
-                                                    tour.next(decorate(h.button, 'button', { variant: 'solid', size: 's' })).children(tour.step + 1 === steps.length ? text.done : text.next),
+                                                    h.p.attrs({ part: 'description Tour-position' }).children(`${label}, `, position),
+                                                    tour.title(heading).children(title),
+                                                    children(),
+                                                    h.div
+                                                        .attr('part', 'Tour-actions')
+                                                        .children(
+                                                            tour.close(decorate(h.button, 'button', { variant: 'ghost', size: 's' })).children(sharedText.close),
+                                                            tour.step === 0 ? undefined : tour.back(decorate(h.button, 'button', { size: 's' })).children(text.back),
+                                                            tour.next(decorate(h.button, 'button', { variant: 'solid', size: 's' })).children(tour.step + 1 === steps.length ? text.done : text.next),
+                                                        ),
                                                 ),
                                         ),
                                 ),
-                        ),
-                );
-        },
+                        );
+                },
+            }),
     });
 };
 

@@ -9,6 +9,7 @@ import { Dialog, DialogProps } from 'effect/ui/kit';
 import { CommandRegistry } from '#/commands/registry';
 import { decorate, type StyleOptions } from '#/decorate';
 import { UiError } from '#/errors';
+import { HeadingLevel } from '#/heading-level';
 import { LocaleProvider, type Localized } from '#/localization';
 import { Overlay } from '#/overlay';
 import { OverlayTooltip } from '#/overlays/tooltip';
@@ -28,7 +29,7 @@ const Position = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
 
 const directions: Record.ReadonlyRecord<string, (typeof Position)['Type']> = { ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 } };
 
-const Message = UiSchema.TaggedEnum({ Moved: { position: Position }, PressedArrow: { direction: Position, isLargeStep: Schema.Boolean }, ToggledContent: {}, ToggledWindow: {}, RequestedOpen: { open: Schema.Boolean } });
+const Message = UiSchema.TaggedEnum({ Moved: { position: Position }, PressedArrow: { direction: Position, movesToEdge: Schema.Boolean }, ToggledContent: {}, ToggledWindow: {}, RequestedOpen: { open: Schema.Boolean } });
 
 const Events = UiSchema.TaggedEnum({ Moved: { position: Position }, RequestedOpen: { open: Schema.Boolean } });
 
@@ -56,14 +57,14 @@ const HeaderRef = Html.ref('PanelHeader', 'div');
 
 const StatefulDialog = popup(Dialog, DialogProps.mapFields(Struct.assign(popup.fields)));
 
-const Move = Command.make('PanelMove', { args: { position: Position, direction: Position, isLargeStep: Schema.Boolean } }, ({ position, direction, isLargeStep }) =>
+const Move = Command.make('PanelMove', { args: { position: Position, direction: Position, movesToEdge: Schema.Boolean } }, ({ position, direction, movesToEdge }) =>
     Renderer.Refs.use((refs) => refs.lookup(HeaderRef)).pipe(
         Effect.map((element) => {
             const closest = (part: string) => Option.flatMapNullishOr(element, (header) => header.closest<HTMLElement>(`[part~='${part}']`));
             return Option.match(Option.all({ header: element, panel: closest('Panel-frame'), viewport: closest('Panel-viewport') }), {
                 onNone: () => Message.Moved({ position }),
                 onSome: ({ header, panel, viewport }) => {
-                    const step = isLargeStep ? { x: panel.offsetWidth, y: panel.offsetHeight } : { x: header.offsetHeight, y: header.offsetHeight };
+                    const step = movesToEdge ? { x: viewport.clientWidth, y: viewport.clientHeight } : { x: header.offsetHeight, y: header.offsetHeight };
                     return Message.Moved({
                         position: {
                             x: Number.clamp(position.x + direction.x * step.x, { minimum: -panel.offsetLeft, maximum: viewport.clientWidth - panel.offsetWidth - panel.offsetLeft }),
@@ -147,7 +148,7 @@ const Panel = Html.component({ name: 'Panel', props: Schema.Struct({ open: Schem
     onPropsChange: ({ position }, previous) => (position === undefined || (position.x === previous.position?.x && position.y === previous.position.y) ? undefined : Message.Moved({ position })),
     update: {
         Moved: ($, { position }) => (position.x === $.model.position.x && position.y === $.model.position.y ? $.model : $.evolve({ position: () => position }).emit(Events.Moved({ position }))),
-        PressedArrow: ($, { direction, isLargeStep }) => $.run(Move.make({ position: $.model.position, direction, isLargeStep })),
+        PressedArrow: ($, { direction, movesToEdge }) => $.run(Move.make({ position: $.model.position, direction, movesToEdge })),
         ToggledContent: ($) => $.evolve({ isCollapsed: !$.model.isCollapsed }),
         ToggledWindow: ($) => $.evolve({ isDetached: !$.model.isDetached }),
         RequestedOpen: ($, { open }) => $.evolve({ isDetached: open && $.model.isDetached }).emit(Events.RequestedOpen({ open })),
@@ -166,7 +167,7 @@ const Panel = Html.component({ name: 'Panel', props: Schema.Struct({ open: Schem
                         .onMount(Drag({ handle: "[part~='Panel-header']", offset: position, bounds: { _tag: 'Within', selector: "[part~='Panel-viewport']" } }).pipe(Mount.map((event) => (event._tag === 'Released' ? Message.Moved({ position: event.target }) : Component.noop)))),
                 ),
                 header: p.part('div', (b) => b.ref(HeaderRef)),
-                move: p.part('button', (b) => b.attr('type', 'button').on('keydown', ({ key, shift }) => Option.getOrUndefined(Option.map(Record.get(directions, key), (direction) => Message.PressedArrow({ direction, isLargeStep: shift }))), { preventDefault: true })),
+                move: p.part('button', (b) => b.attr('type', 'button').on('keydown', ({ key, shift }) => Option.getOrUndefined(Option.map(Record.get(directions, key), (direction) => Message.PressedArrow({ direction, movesToEdge: shift }))), { preventDefault: true })),
                 collapse: p.part('button', (b) => b.attrs({ type: 'button', 'aria-expanded': `${!isCollapsed}` }).on('click', Message.ToggledContent())),
                 detach: p.part('button', (b) =>
                     b
@@ -184,46 +185,50 @@ const FloatingPanel = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, 
     const { key, title, trigger, onOpen, summary, placement = 'center', onMove, detachable = false, children } = options;
     const text = texts(h.reads.locale);
     const drawButton = (label: string) => decorate(h.button.attr('aria-label', label), 'button', { size: 'xs', variant: 'ghost', shape: 'square' });
-    return DecoratedPanel(h, {
+    return HeadingLevel(h, {
         ...(key !== undefined && { key }),
-        props: Struct.pick(options, ['open', 'position']),
-        onEmit: { Moved: ({ position }) => onMove?.(position), RequestedOpen: ({ open }) => onOpen?.(open) },
-        view: (panel) => {
-            const detachButton = panel.detach(drawButton(text.detach));
-            const windowButton = panel.isDetached ? detachButton.onMount(ShowInWindow({ view: children, locale: h.reads.locale, title })) : detachButton;
-            const drawContent = panel.isCollapsed ? () => summary : children;
-            return h.span
-                .style({ display: 'contents' })
-                .children(
-                    trigger === undefined ? undefined : panel.trigger(trigger),
-                    panel
-                        .portal(h.div)
-                        ?.children(
+        view: ({ heading }) =>
+            DecoratedPanel(h, {
+                ...(key !== undefined && { key }),
+                props: Struct.pick(options, ['open', 'position']),
+                onEmit: { Moved: ({ position }) => onMove?.(position), RequestedOpen: ({ open }) => onOpen?.(open) },
+                view: (panel) => {
+                    const detachButton = panel.detach(drawButton(text.detach));
+                    const windowButton = panel.isDetached ? detachButton.onMount(ShowInWindow({ view: children, locale: h.reads.locale, title })) : detachButton;
+                    const drawContent = panel.isCollapsed ? () => summary : children;
+                    return h.span
+                        .style({ display: 'contents' })
+                        .children(
+                            trigger === undefined ? undefined : panel.trigger(trigger),
                             panel
-                                .viewport(h.div.attr('data-placement', placement))
-                                .children(
+                                .portal(h.div)
+                                ?.children(
                                     panel
-                                        .frame(h.div)
+                                        .viewport(h.div.attr('data-placement', placement))
                                         .children(
                                             panel
-                                                .popup(decorate(h.div, 'popup', Struct.pick(options, ['size', 'tone', 'variant', 'density', 'scheme'])))
+                                                .frame(h.div)
                                                 .children(
                                                     panel
-                                                        .header(h.div)
+                                                        .popup(decorate(h.div, 'popup', Struct.pick(options, ['size', 'tone', 'variant', 'density', 'scheme'])))
                                                         .children(
-                                                            panel.title(h.h2).children(title),
-                                                            panel.move(drawButton(text.move)),
-                                                            summary === undefined ? undefined : panel.collapse(drawButton(text.collapse)),
-                                                            detachable ? windowButton : undefined,
-                                                            panel.close(drawButton(LocaleProvider.text(h.reads.locale).close)),
+                                                            panel
+                                                                .header(h.div)
+                                                                .children(
+                                                                    panel.title(heading).children(title),
+                                                                    panel.move(drawButton(text.move)),
+                                                                    summary === undefined ? undefined : panel.collapse(drawButton(text.collapse)),
+                                                                    detachable ? windowButton : undefined,
+                                                                    panel.close(drawButton(LocaleProvider.text(h.reads.locale).close)),
+                                                                ),
+                                                            h.div.attr('part', 'Panel-content').children(panel.isDetached ? h.p.children(text.detached) : drawContent()),
                                                         ),
-                                                    h.div.attr('part', 'Panel-content').children(panel.isDetached ? h.p.children(text.detached) : drawContent()),
                                                 ),
                                         ),
                                 ),
-                        ),
-                );
-        },
+                        );
+                },
+            }),
     });
 };
 
