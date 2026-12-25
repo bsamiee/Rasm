@@ -19,7 +19,7 @@ const Colors = Schema.Struct({ count: Schema.Int.check(Schema.isBetween({ minimu
 const preview = (scene: string) => Ui.use(({ theme }) => theme.preview({ backdrop: { scene } }));
 
 const session = {
-    Agents: Engine.useSync(({ agent }) => ({ runAll: (...prompts: readonly string[]) => Effect.forEach(prompts, (prompt) => agent.run({ prompt, description: prompt }), { concurrency: 'unbounded' }) })),
+    Agents: Engine.useSync(({ agent }) => ({ call: (tool: string, input: Readonly<Record<string, unknown>>) => agent.call({ tool, input }), runAll: (...prompts: readonly string[]) => Effect.forEach(prompts, (prompt) => agent.run({ prompt, description: prompt }), { concurrency: 'unbounded' }) })),
     Engine: Effect.map(Effect.all([Engine, Ui]), ([engine, ui]) => ({
         autoMemory: engine.autoMemory,
         classify: engine.model.classify,

@@ -1,4 +1,4 @@
-import type { Args, Chunk, Frozen, Matcher, On, TurnStepResult } from 'claude-code';
+import type { Args, Chunk, Frozen, Matcher, On, StreamNext, TurnStepResult } from 'claude-code';
 import { Array, type Cause, Channel, Effect, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { streamHook } from '#/hooks/stream';
@@ -42,11 +42,23 @@ function hookTurnStep<A, S>(
     mod: Mod<A, S>,
     body: (
         e: Step,
-        next: { readonly proceed: (input: Step) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, TurnStepResult>; readonly reply: (result: Parameters<typeof reply>[1]) => ReturnType<typeof reply> },
+        next: Pick<StreamNext<'turn.step'>, 'budget' | 'origin' | 'signal'> & { readonly proceed: (input: Step) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, TurnStepResult>; readonly reply: (result: Parameters<typeof reply>[1]) => ReturnType<typeof reply> },
     ) => Effect.Effect<Channel.Channel<Chunk<'turn.step'>, Failure, TurnStepResult, unknown, unknown, unknown, NoInfer<A> | Provided>, Failure, NoInfer<A> | Provided>,
 ): void {
     on('turn.step', matcher, async function* ($, e, next) {
-        return yield* streamHook($, mod, next, (proceed) => Channel.unwrap(body(e, { proceed, reply: (result) => reply(e, result) })));
+        return yield* streamHook($, mod, next, (proceed) =>
+            Channel.unwrap(
+                body(e, {
+                    get budget() {
+                        return next.budget;
+                    },
+                    origin: next.origin,
+                    signal: next.signal,
+                    proceed,
+                    reply: (result) => reply(e, result),
+                }),
+            ),
+        );
     });
 }
 

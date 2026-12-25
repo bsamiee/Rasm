@@ -157,6 +157,12 @@ it('answers a step with chunks and the final step they add up to, sending no req
     expect(result).toStrictEqual({ turnId: 'turn-4', index: 2, answer: 'Cerulean', toolUses: [{ name: 'Read', input: { file_path: '/colors' } }], stopReason: 'tool_use', usage: null });
 });
 
+it('tells the hook of a step who asks for it, whether it is still wanted and the time it has left', async ($) => {
+    const { result } = await collect(step($, 'judge'));
+
+    expect(result?.answer).toBe('asked by engine, wanted, in less time');
+});
+
 const STEP: TurnStepResult = { turnId: 'turn-4', index: 2, answer: 'blue', toolUses: [], stopReason: 'end_turn', usage: null };
 const TEXT = { kind: 'text', index: 0, text: 'blue' } as const;
 const STOP = { kind: 'stop', stopReason: 'end_turn', usage: null } as const;

@@ -107,6 +107,13 @@ function register(on: On, options: PluginOptions) {
         ),
     );
     hookTurnStep(on, { agentId: 'writer' }, mod, (_, { reply }) => Effect.succeed(reply({ answer: 'Cerulean', toolUses: [{ name: 'Read', input: { file_path: '/colors' } }] })));
+    hookTurnStep(on, { agentId: 'judge' }, mod, (_, next) =>
+        Effect.gen(function* () {
+            const { remainingMs } = next.budget;
+            yield* Effect.sleep('50 millis');
+            return next.reply({ answer: [`asked by ${next.origin.plugin}`, next.signal.aborted ? 'aborted' : 'wanted', next.budget.remainingMs < remainingMs ? 'in less time' : 'in the same time'].join(', ') });
+        }),
+    );
     hookTurnStep(on, { agentId: 'thinker' }, mod, (e, { proceed }) =>
         Effect.never.pipe(
             Effect.onInterrupt(() => Effect.logInfo('thinking stopped')),

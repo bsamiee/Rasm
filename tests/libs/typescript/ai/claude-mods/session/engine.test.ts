@@ -65,6 +65,18 @@ layer(Layer.merge(nodeServices, layerTest), { excludeTestServices: true, buildPe
     );
 
     it.effect(
+        'keeps the calls a mod makes itself out of its record',
+        Effect.fnUntraced(function* () {
+            const [fs, path, host] = yield* Effect.all([FileSystem.FileSystem, Path.Path, HeadlessSession.make({ plugin: 'sample-plugin' })]);
+            const file = path.join(host.folder, 'color');
+            yield* fs.writeFileString(file, 'cobalt');
+
+            expect(encodeText(yield* host.evaluate('Agents.call', 'Read', { file_path: file }))).toContain('cobalt');
+            expect(yield* host.evaluate('ToolCalls.read')).toStrictEqual({ value: {} });
+        }),
+    );
+
+    it.effect(
         'stays open until the work it detached ends',
         Effect.fnUntraced(function* () {
             const [fs, path, host] = yield* Effect.all([FileSystem.FileSystem, Path.Path, HeadlessSession.make({ plugin: 'sample-plugin' })]);
