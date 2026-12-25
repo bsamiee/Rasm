@@ -34,7 +34,6 @@ interface Run<Msg, R> extends StyleOptions {
 }
 
 interface Position extends StyleOptions {
-    readonly key?: string | undefined;
     readonly label: string;
     readonly current: number;
     readonly count: number;
@@ -91,7 +90,7 @@ const renderSteps = <Msg, R>(h: Localized<Msg>, key: string, steps: readonly Ste
 const Steps = <Msg, R = never>(h: Localized<Msg>, { label, size, tone, variant, density, scheme, ...options }: Run<Msg, R> | Position) => {
     const styleOptions = { size, tone, variant, density, scheme };
     return 'count' in options
-        ? FeedbackProgress(h, { ...styleOptions, key: options.key, label, value: options.current, maximum: options.count, divisions: options.count, text: LocaleProvider.text(h.reads.locale).position({ position: options.current, count: options.count }) })
+        ? FeedbackProgress(h, { ...styleOptions, label, value: options.current, maximum: options.count, divisions: options.count, text: LocaleProvider.text(h.reads.locale).position({ position: options.current, count: options.count }) })
         : h.div.attrs({ part: 'Steps', 'data-axis': options.axis, ...Record.mapKeys(styleOptions, (name) => `data-${name}`) }).children(h.ol.attrs({ part: 'Steps-list', 'aria-label': label }).children(renderSteps(h, options.key ?? label, options.steps, options.onSelect)));
 };
 

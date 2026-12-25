@@ -114,7 +114,7 @@ const Uploads = <Msg>(
                                       .attr('data-row', 'between')
                                       .children(
                                           h.div.class('upload-meta').children(h.span.class('asset-name', 'caption').children(item.file.name), h.span.class('meta', 'meta-line').children(Labels.joinDetails([Labels.format.bytes(ByteSize.bytes(item.file.size)), labelOf(item.destination)]))),
-                                          h.div.class('upload-progress').children(FeedbackProgress(h, { key: `progress-${item.id}`, label: `${item.file.name} upload progress`, labels: 'value', maximum: 100, ...uploadProgress(item.status) })),
+                                          h.div.class('upload-progress').children(FeedbackProgress(h, { label: `${item.file.name} upload progress`, labels: 'value', maximum: 100, ...uploadProgress(item.status) })),
                                           h.div.attr('data-row', '').children(
                                               EditorState.UploadStatus.guards.Failed(item.status)
                                                   ? Button(h, { onPress: onRetry(item.id) })

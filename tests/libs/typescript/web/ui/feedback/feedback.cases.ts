@@ -23,6 +23,8 @@ const views = {
         h.div.style({ display: 'grid', gap: '16px', inlineSize: '320px' }).children(
             FeedbackProgress(h, { label: 'Upload', value: 0.42, status: '4 of 10 files', cancel: Message.Pressed({ id: 'cancel' }) }),
             FeedbackProgress(h, { label: 'Reading file', value: null }),
+            FeedbackProgress(h, { label: 'Second of two equal names', value: null }),
+            FeedbackProgress(h, { label: 'Second of two equal names', value: null }),
             FeedbackProgress(h, {
                 label: 'Disk',
                 role: 'meter',
