@@ -26,6 +26,18 @@ struct CanvasViewportTests {
         expectNoDifference(projection.displayed(live), live)
     }
 
+    @MainActor @Test func aSlowSurfaceNeverMovesContentBackBehindAFastOne() throws {
+        let early = CanvasViewport()
+        let late = try #require(CanvasViewport(offset: CGPoint(x: 40, y: 0), viewportSize: CGSize(width: 200, height: 150)))
+        let projection = CanvasProjection()
+        let (slow, fast) = (projection.frame(of: early), projection.frame(of: late))
+        slow.leads(true)
+        fast.leads(true)
+        fast.present()
+        slow.present()
+        expectNoDifference(projection.displayed(early), late)
+    }
+
     @Test func zoomControlsKeepSmallerContentCenteredAndPreserveUnboundedCanvases() throws {
         let content = CGRect(x: 0, y: 0, width: 300, height: 200)
         let viewport = try #require(CanvasViewport(offset: CGPoint(x: -75, y: -50), viewportSize: CGSize(width: 200, height: 150)))

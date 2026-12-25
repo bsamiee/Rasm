@@ -30,11 +30,6 @@ private struct PreparationKey: Equatable, Sendable {
     let pipelines: Set<EffectLibrary.Pipeline>
 }
 
-private struct SurfaceLead: Sendable {
-    let order: UInt64
-    let frame: SurfaceFrame
-}
-
 private struct SurfaceHostState: Sendable {
     var drawableSize: CGSize = .zero
     var drawnSize: CGSize = .zero
@@ -58,7 +53,7 @@ private struct SurfaceHostState: Sendable {
     }
 
     private enum PresentationEvent: Sendable {
-        case presented(layer: UInt64, timestamp: CFTimeInterval, drawableID: Int, state: State, attempt: SurfaceAttempt, lead: SurfaceLead?)
+        case presented(layer: UInt64, timestamp: CFTimeInterval, drawableID: Int, state: State, attempt: SurfaceAttempt, lead: SurfaceFrame?)
         case cleared(layer: UInt64)
         case statusChanged(runner: UUID)
     }
@@ -78,8 +73,7 @@ private struct SurfaceHostState: Sendable {
     private var progress: (clock: SurfaceRenderClock, pacing: FramePacing)
     private let requests: SurfacePresentationRequests
     private var pipelineError: RenderingError?
-    private var lead: SurfaceLead?
-    private var leadOrder: (newest: UInt64, shown: UInt64) = (0, 0)
+    private var lead: SurfaceFrame?
     private var presentationGeneration: UInt64 = 0
     private var retention = SurfaceRetention()
     private var hiddenWait: Task<Void, Never>?
@@ -658,23 +652,15 @@ private struct SurfaceHostState: Sendable {
     // --- [FRAMES]
 
     func follow(_ frame: SurfaceFrame?) {
-        switch (lead?.frame, frame) {
+        switch (lead, frame) {
         case (nil, let first?): first.leads(true)
         case (let last?, nil): last.leads(false)
         case (.some, .some), (nil, nil): ()
         }
-        leadOrder.newest &+= 1
-        lead = frame.map { frame in SurfaceLead(order: leadOrder.newest, frame: frame) }
+        lead = frame
     }
 
-    private func show(_ drawn: SurfaceLead?, isLatest: Bool) {
-        switch isLatest ? lead : drawn {
-        case let next? where lead != nil && next.order > leadOrder.shown:
-            leadOrder.shown = next.order
-            next.frame.present()
-        case .some, nil: ()
-        }
-    }
+    private func show(_ drawn: SurfaceFrame?, isLatest: Bool) { (isLatest ? lead : drawn)?.present() }
 
     private func replaceLostRing() { (frameRing?.needsReplacement == true ? rebuildFrameRingIfMounted : nil)?() }
 
