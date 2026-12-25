@@ -185,7 +185,7 @@ extension OverlayController {
             case (.automatic, _, _, _, _), (.persistent, _, _, _, _): nil
             }
         let shown = Overlay(overlay) { shown in
-            (shown.priority, shown.timeout, shown.maxWidth) = (notice.severity.traits.priority, timeout, shown.maxWidth ?? metrics.overlayMaxWidth)
+            (shown.priority, shown.timeout, shown.maxWidth) = (notice.severity.traits.priority, timeout, shown.maxWidth ?? .points(metrics.overlayMaxWidth))
             shown.swipe = shown.swipe ?? Overlay.Swipe(toward: edge == .top ? .top : .trailing)
             shown.transition = { AnyTransition(SlideTransition.slide(toward: edge, distance: metrics.slideOffset).combined(with: .opacity)) }
             shown.announcement = announces ? notice.announcement : nil

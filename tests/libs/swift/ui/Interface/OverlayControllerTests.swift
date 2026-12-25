@@ -246,6 +246,12 @@ internal import Testing
     expectNoDifference(arranged.size, CGSize(width: 100, height: height))
 }
 
+@Test(arguments: [(UnitPoint.bottom, CGFloat(380)), (.top, 600), (.bottomTrailing, 600)]) func cardsRestAboveTheBarsTheyWouldCover(_ placement: UnitPoint, floor: CGFloat) {
+    let bars = [CGRect(x: 100, y: 390, width: 200, height: 90), CGRect(x: 100, y: 500, width: 200, height: 80)].map { OverlayBar(frame: $0, edges: .bottom) }
+    let room = bars.room(for: CGSize(width: 100, height: 60), in: CGRect(x: 0, y: 0, width: 600, height: 600), at: placement, gap: 10)
+    expectNoDifference(room, CGRect(x: 0, y: 0, width: 600, height: floor))
+}
+
 @Test func shortScrollsDoNotAddUp() {
     let swipe = Overlay.Swipe(toward: .bottom, distance: 40)
     let samples = [

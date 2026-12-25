@@ -61,7 +61,7 @@ private struct WindowCommandPalette: ViewModifier {
         let installation = Installation(isAttached: isAttached, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, modal: overlays.modal)
         let (scale, commandPaletteSize) = (theme.motion.scaleFadeFactor, theme.panels.commandPaletteSize)
         let palette = Overlay(.palette) { palette in
-            palette.maxWidth = configuration.maxWidth ?? commandPaletteSize.width
+            palette.maxWidth = .points(configuration.maxWidth ?? commandPaletteSize.width)
             palette.transition = { AnyTransition(ScaleTransition(scale, anchor: .top).combined(with: .opacity)) }
         }
 

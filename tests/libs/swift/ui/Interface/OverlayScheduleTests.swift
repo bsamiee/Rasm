@@ -94,6 +94,15 @@ private func overlay(_ lane: Overlay.Lane, _ change: (inout Overlay) -> Void = {
     #expect(stage.phases(shown, update) == [.dismissing(.dismissed(.programmatic)), late])
 }
 
+@Test(arguments: [(Overlay.Handoff.crossfade, true), (.cut, false)]) func replacementStatesHowBothCardsChangeOver(_ handoff: Overlay.Handoff, isAnimated: Bool) {
+    let stage = Stage()
+    let shown = stage.show(.toast)
+    let next = stage.show(overlay(.toast) { $0.handoff = handoff }, replacing: shown)
+    let entries = [shown, next].map { stage.schedule.entries[id: $0] }
+    #expect(entries.map { $0?.handoff } == [handoff, handoff])
+    #expect(entries.map { $0?.isAnimated } == [isAnimated, isAnimated])
+}
+
 @Test func updateThatMayNotAnimateTakesItsTargetAwayAtOnce() {
     let stage = Stage()
     let shown = stage.show(.toast)
@@ -286,14 +295,14 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
 }
 
 @Test(arguments: [
-    (Overlay.Extent.frontmost, [Overlay.Phase.presented, .dismissing(.dismissed(.programmatic)), .presenting]),
+    (Overlay.Reach.frontmost, [Overlay.Phase.presented, .dismissing(.dismissed(.programmatic)), .presenting]),
     (.presented, [.dismissing(.dismissed(.programmatic)), .dismissing(.dismissed(.programmatic)), .presenting]),
     (.everything, [.dismissing(.dismissed(.programmatic)), .dismissing(.dismissed(.programmatic)), .finished(.dismissed(.programmatic))])
-]) func dismissalReachesItsExtentAlone(_ extent: Overlay.Extent, phases: [Overlay.Phase]) {
+]) func dismissalReachesWhatItNamesAlone(_ reach: Overlay.Reach, phases: [Overlay.Phase]) {
     let stage = Stage()
     let lane = Overlay.Lane(id: "pair", capacity: 2)
     let ids = (0..<3).map { _ in stage.show(overlay(lane)) }
-    stage.send(.dismissAll(extent, in: lane.id, animated: true))
+    stage.send(.dismissAll(reach, in: lane.id, animated: true))
     #expect(ids.map(stage.phase) == phases)
 }
 
@@ -326,6 +335,15 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     #expect([stranger, dialog, child, grandchild].map { stage.schedule.isBlocked($0, by: stage.schedule.modal?.id) } == [true, false, false, false])
     stage.send(.dismiss(stranger, .gesture, animated: true))
     #expect(stage.phase(stranger) == .presented)
+}
+
+@Test func cardThatDimsItsWindowLeavesItUsableAndGivesWayToAModal() {
+    let stage = Stage()
+    let mark = stage.show(overlay(.banner) { $0.interaction = .nonmodal(Overlay.Backdrop()) })
+    #expect(stage.schedule.backdropOwner?.id == mark)
+    #expect(stage.schedule.modal == nil)
+    let dialog = stage.show(.dialog)
+    #expect(stage.schedule.backdropOwner?.id == dialog)
 }
 
 @Test func backdropStaysUntilItsModalHasLeft() {
@@ -390,7 +408,7 @@ func strongerRequestTakesAFullLane(_ arrival: Overlay.Lane.Arrival, weak: Overla
     #expect(stage.phase(id) == .dismissing(.timedOut))
 }
 
-@Test(arguments: [(Overlay.Interaction.passive, Overlay.Phase.dismissing(.timedOut)), (.nonmodal, .presented)]) func windowBehindShowsWhatNeedsNoInput(
+@Test(arguments: [(Overlay.Interaction.passive, Overlay.Phase.dismissing(.timedOut)), (.nonmodal(), .presented)]) func windowBehindShowsWhatNeedsNoInput(
     _ interaction: Overlay.Interaction, phase: Overlay.Phase
 ) {
     let stage = Stage()

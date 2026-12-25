@@ -90,9 +90,8 @@ private struct HoverPopoverModifier<Card: View>: ViewModifier {
             isPresented = isPresented || isInside
             (isPresented ? settle : nil)?()
         }.popover(isPresented: $isPresented, arrowEdge: arrowEdge) {
-            FittedLayout(maxWidth: maxWidth, maxHeight: nil) { VStack(alignment: .leading) { card() }.padding(theme.spacing.md) }.background { ScreenAnchorProbe(anchor: pointer.card) }.onHover { _ in
-                settle()
-            }
+            FittedLayout(maxWidth: .points(maxWidth), maxHeight: nil) { VStack(alignment: .leading) { card() }.padding(theme.spacing.md) }.background { ScreenAnchorProbe(anchor: pointer.card) }
+                .onHover { _ in settle() }
         }.onChange(of: isPresented) { _, isOpen in
             switch isOpen {
             case true: pointer.follow(in: session, exitDelay: dwell.exitDelay) { isPresented = false }

@@ -11,15 +11,18 @@ struct OverlayBody: View {
 
     var body: some View {
         let overlay = presentation.overlay
+        let isDismissible = isInteractive && overlay.allowsInteractiveDismissal
+        let taps = overlay.dismissingTaps ?? 0
+        let tapped = TapGesture(count: max(1, taps)).onEnded { presentation.dismiss(.gesture) }
         FittedLayout(maxWidth: overlay.maxWidth, maxHeight: overlay.maxHeight) {
             presentation.content.view().overlay(alignment: .bottom) {
                 Text("Press Escape again to dismiss", bundle: .module).font(theme.typography.caption).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(
                     .panel, in: Capsule()
                 ).padding(.bottom, theme.spacing.sm).opacity(presentation.isEscapeArmed ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
             }
-        }.modifier(
-            SwipeModifier(swipe: overlay.swipe ?? Overlay.Swipe(toward: []), isEnabled: isInteractive && overlay.allowsInteractiveDismissal && overlay.swipe != nil) { presentation.dismiss(.gesture) }
-        ).environment(\.overlayPresentation, presentation)
+        }.modifier(SwipeModifier(swipe: overlay.swipe ?? Overlay.Swipe(toward: []), isEnabled: isDismissible && overlay.swipe != nil) { presentation.dismiss(.gesture) }).background {
+            Color.clear.contentShape(.rect).allowsHitTesting(taps > 0).accessibilityHidden(true)
+        }.gesture(tapped, isEnabled: isDismissible && taps == 1).simultaneousGesture(tapped, isEnabled: isDismissible && taps > 1).environment(\.overlayPresentation, presentation)
     }
 }
 

@@ -23,13 +23,16 @@ extension Overlay {
         public var backdropOpacity = 1.0
 
         let content = OverlayContent()
+        let origin: CGPoint?
         @ObservationIgnored private(set) weak var controller: OverlayController?
         @ObservationIgnored fileprivate var answer: (any Sendable)?
         @ObservationIgnored private var onEnd: (@MainActor (EndReason) -> Void)?
         @ObservationIgnored private let shown = Deferred<Bool, Never>()
         @ObservationIgnored private let end = Deferred<EndReason, Never>()
 
-        init(_ overlay: Overlay, controller: OverlayController, onEnd: (@MainActor (EndReason) -> Void)? = nil) { (self.overlay, self.controller, self.onEnd) = (overlay, controller, onEnd) }
+        init(_ overlay: Overlay, controller: OverlayController, onEnd: (@MainActor (EndReason) -> Void)? = nil) {
+            (self.overlay, self.controller, self.onEnd, origin) = (overlay, controller, onEnd, controller.pressOrigin)
+        }
 
         // --- [WAITING]
 

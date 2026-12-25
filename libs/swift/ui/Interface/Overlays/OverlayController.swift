@@ -39,12 +39,14 @@ extension Overlay {
         let lane: Overlay.Lane
         let placement: UnitPoint
         let isBlocked: Bool
+        let handoff: Overlay.Handoff?
+        let isLeaving: Bool
     }
 
     struct Backdrop: Equatable {
         let id: Overlay.Presentation.ID
         let style: Overlay.Backdrop
-        let isLive: Bool
+        let takesClicks: Bool
     }
 
     @Observable fileprivate final class LaneContents { var presentations: [Overlay.Presentation] = [] }
@@ -61,6 +63,7 @@ extension Overlay {
     // --- [HELD]
 
     @ObservationIgnored let scope = WindowScope()
+    @ObservationIgnored let canvas = ScreenAnchor()
     @ObservationIgnored private(set) weak var hostWindow: NSWindow?
     @ObservationIgnored private var root: UUID?
     @ObservationIgnored private var schedule = OverlaySchedule()
@@ -117,6 +120,8 @@ extension Overlay {
 
     public func events(bufferingNewest limit: Int = 256) -> AsyncStream<Overlay.Event> { schedule.isInvalidated ? .finished : broadcast.stream(bufferingPolicy: .bufferingNewest(limit)) }
 
+    var pressOrigin: CGPoint? { canvas.frame.flatMap { frame in NSApp.currentEvent.flatMap { event in event.press }.map { point in CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y) } } }
+
     func presentation(_ id: Overlay.Presentation.ID) -> Overlay.Presentation? { presentations[id] }
 
     func isBlocked(_ id: Overlay.Presentation.ID?) -> Bool { modal != nil && id.map { schedule.isBlocked($0, by: modal) } != false }
@@ -168,7 +173,7 @@ extension Overlay {
 
     // --- [DISMISSING]
 
-    public func dismiss(_ extent: Overlay.Extent = .everything, in lane: Overlay.Lane? = nil, animated: Bool = true) { send(.dismissAll(extent, in: lane?.id, animated: animated)) }
+    public func dismiss(_ reach: Overlay.Reach = .everything, in lane: Overlay.Lane? = nil, animated: Bool = true) { send(.dismissAll(reach, in: lane?.id, animated: animated)) }
 
     public func invalidate() { send(.invalidate) }
 
@@ -276,8 +281,13 @@ extension Overlay {
         let next = schedule.modal?.id
         let (away, present) = ordered.filter(\.request.isInWindow).partitioned(by: \.isLive)
         let shown = present.filter { _ in schedule.host.isAttached }
-        let live = shown.compactMap { entry in
-            entry.overlay.placement.point.map { Card(id: entry.id, slot: entry.slot, lane: schedule.lane(entry.overlay.lane), placement: $0, isBlocked: schedule.isBlocked(entry.id, by: next)) }
+        let drawn = Set((shown + away.filter { $0.handoff?.keepsLeavingCard == true }).map(\.id))
+        let following = ordered.filter { drawn.contains($0.id) }.compactMap { entry in
+            entry.overlay.placement.point.map { point in
+                Card(
+                    id: entry.id, slot: entry.slot, lane: schedule.lane(entry.overlay.lane), placement: point, isBlocked: schedule.isBlocked(entry.id, by: next), handoff: entry.handoff,
+                    isLeaving: !entry.isLive)
+            }
         }
         let leaving = away.filter { !departing.contains($0.id) }
         let arriving = shown.filter { $0.phase == .presenting && !standing.contains($0.id) }
@@ -287,8 +297,10 @@ extension Overlay {
         departing = departing.union(leaving.map(\.id)).filter { schedule.entries[id: $0] != nil }
         let animation = changed.contains(where: \.isAnimated) ? scope.animation(changed.lazy.compactMap(\.overlay.animation).first) : nil
         withAnimation(animation, completionCriteria: .removed) {
-            (cards, modal, host, heldBack) = (live, next, schedule.host, schedule.heldBack)
-            backdrop = schedule.backdropOwner.flatMap { owner in owner.overlay.interaction.backdrop.map { Backdrop(id: owner.id, style: $0, isLive: owner.isLive) } }
+            (cards, modal, host, heldBack) = (following, next, schedule.host, schedule.heldBack)
+            backdrop = schedule.backdropOwner.flatMap { owner in
+                owner.overlay.interaction.backdrop.map { Backdrop(id: owner.id, style: $0, takesClicks: owner.isLive && owner.overlay.interaction.isModal) }
+            }
             consumesEscape = next != nil || schedule.topInteractive?.overlay.allowsInteractiveDismissal == true
         } completion: { [weak self] in
             leaving.forEach { self?.send(.removed($0.id)) }
@@ -403,6 +415,16 @@ extension Sequence where Element == OverlayController {
 }
 
 extension NSWindow { fileprivate var owners: [NSWindow] { Array(sequence(first: self) { (window: NSWindow) -> NSWindow? in window.parent ?? window.sheetParent }) } }
+
+extension NSEvent {
+    @MainActor fileprivate var press: CGPoint? {
+        switch type {
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            ProcessInfo.processInfo.systemUptime - timestamp < 1 ? window?.convertPoint(toScreen: locationInWindow) : nil
+        default: nil
+        }
+    }
+}
 
 extension OverlaySchedule.Entry {
     fileprivate var dismissReason: DismissReason {

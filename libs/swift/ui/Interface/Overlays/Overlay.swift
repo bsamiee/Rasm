@@ -27,19 +27,21 @@ public enum DismissReason: Hashable, Sendable {
 public struct Overlay: Sendable {
     public var lane: Lane
     public var placement: Placement = .window(.center)
-    public var maxWidth: CGFloat?
-    public var maxHeight: CGFloat?
+    public var maxWidth: Extent?
+    public var maxHeight: Extent?
 
     public var priority: Int = 0
     public var delay: Duration = .zero
     public var debounce: Debounce?
     public var timeout: Duration?
     public var requiresReplaced: Bool = true
+    public var handoff: Handoff = .ownTransitions
 
-    public var interaction: Interaction = .nonmodal
+    public var interaction: Interaction = .nonmodal()
     public var allowsInteractiveDismissal: Bool = true
     public var requiresTwoStageEscape: Bool = false
     public var swipe: Swipe?
+    public var dismissingTaps: Int?
     public var shouldClose: (@MainActor @Sendable (DismissReason) async -> Bool)?
 
     public var transition: (@MainActor @Sendable () -> AnyTransition)? = { AnyTransition(OpacityTransition()) }
@@ -55,7 +57,7 @@ public struct Overlay: Sendable {
 
     // --- [PRESETS]
 
-    public static let dialog = Self(Self(lane: .dialog)) { $0.interaction = .modal(Backdrop(dismissesOnTap: false)) }
+    public static let dialog = Self(Self(lane: .dialog)) { ($0.interaction, $0.transition) = (.modal(Backdrop(dismissesOnTap: false)), { AnyTransition(GrowTransition.growing()) }) }
     public static let palette = Self(Self(lane: .palette)) { ($0.placement, $0.interaction) = (.window(.top), .modal()) }
     public static let drawer = Self(Self(lane: .drawer)) { ($0.placement, $0.interaction) = (.window(.bottom), .modal()) }
     public static let toast = Self(Self(lane: .toast)) { $0.placement = .window(.bottomTrailing) }
@@ -160,18 +162,24 @@ extension Overlay {
 
 extension Overlay {
     public enum Interaction: Equatable, Sendable {
-        case nonmodal
+        case nonmodal(Backdrop? = nil)
         case passive
         case modal(Backdrop = Backdrop())
 
-        public var isModal: Bool { backdrop != nil }
+        public var isModal: Bool {
+            switch self {
+            case .modal: true
+            case .nonmodal, .passive: false
+            }
+        }
 
         public var acceptsInput: Bool { self != .passive }
 
         public var backdrop: Backdrop? {
             switch self {
             case .modal(let backdrop): backdrop
-            case .nonmodal, .passive: nil
+            case .nonmodal(let backdrop): backdrop
+            case .passive: nil
             }
         }
     }
@@ -204,7 +212,7 @@ extension Overlay {
 // --- [LIFECYCLE]
 
 extension Overlay {
-    public enum Extent: Hashable, Sendable {
+    public enum Reach: Hashable, Sendable {
         case frontmost
         case presented
         case everything

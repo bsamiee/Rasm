@@ -134,8 +134,9 @@ extension OverlaySchedule {
         fileprivate struct Departure: Equatable {
             let reason: Overlay.EndReason?
             let animated: Bool
-            var holdsSlot = false
+            var handoff: Overlay.Handoff?
 
+            var holdsSlot: Bool { handoff != nil }
             var isRefilled: Bool { !holdsSlot && (reason == nil || reason == .replaced) }
         }
 
@@ -157,7 +158,15 @@ extension OverlaySchedule {
         var id: Overlay.Presentation.ID { request.id }
         var overlay: Overlay { request.overlay }
         var isLive: Bool { presence != nil }
-        var isAnimated: Bool { departure?.animated ?? request.animated }
+        var isAnimated: Bool { handoff != .cut && (departure?.animated ?? request.animated) }
+
+        var handoff: Overlay.Handoff? {
+            switch stage {
+            case .live: request.replaces.map { _ in overlay.handoff }
+            case .leaving(let departure): departure.handoff
+            }
+        }
+
         var isEscapeArmed: Bool { presence?.isEscapeArmed == true }
 
         var phase: Overlay.Phase {
@@ -219,7 +228,7 @@ extension OverlaySchedule {
         case dismissUnlessReplaced(Overlay.Presentation.ID)
         case answer(Overlay.Presentation.ID, DismissReason, closes: Bool)
         case withdraw(Overlay.Presentation.ID, animated: Bool)
-        case dismissAll(Overlay.Extent, in: Overlay.Lane.ID?, animated: Bool)
+        case dismissAll(Overlay.Reach, in: Overlay.Lane.ID?, animated: Bool)
         case configure(Overlay.Lane)
         case expand(Overlay.Lane.ID)
         case reserve(Overlay.Reservation)
@@ -243,7 +252,7 @@ extension OverlaySchedule {
 extension OverlaySchedule {
     var acceptsInput: Bool { host.exposure.acceptsInput }
     var modal: Entry? { frontmost { $0.isLive && $0.overlay.interaction.isModal } }
-    var backdropOwner: Entry? { modal ?? frontmost(where: \.overlay.interaction.isModal) }
+    var backdropOwner: Entry? { modal ?? frontmost { $0.isLive && $0.overlay.interaction.backdrop != nil } ?? frontmost { $0.overlay.interaction.backdrop != nil } }
     var topInteractive: Entry? {
         let modal = modal?.id
         return frontmost { $0.isLive && $0.overlay.interaction.acceptsInput && !isBlocked($0.id, by: modal) }
@@ -359,7 +368,7 @@ extension OverlaySchedule {
         case .dismissUnlessReplaced(let id): return waiting.contains { $0.replaces == id } ? [] : dismiss(id, reason: .programmatic)
         case .answer(let id, let reason, let closes): return entries[id: id]?.presence?.closing == reason ? answer(id, reason: reason, closes: closes) : []
         case .withdraw(let id, let animated): return withdraw(id, reason: .dismissed(.programmatic)) + depart(id, by: .init(reason: .dismissed(.programmatic), animated: animated))
-        case .dismissAll(let extent, let lane, let animated): return dismissAll(extent, in: lane, animated: animated)
+        case .dismissAll(let reach, let lane, let animated): return dismissAll(reach, in: lane, animated: animated)
         case .configure(let lane):
             lanes[lane.id] = lane
             return []
@@ -399,12 +408,12 @@ extension OverlaySchedule {
 
     // --- [DISMISSAL]
 
-    private mutating func dismissAll(_ extent: Overlay.Extent, in lane: Overlay.Lane.ID?, animated: Bool) -> [Effect] {
+    private mutating func dismissAll(_ reach: Overlay.Reach, in lane: Overlay.Lane.ID?, animated: Bool) -> [Effect] {
         let includes = { (request: Request) in lane.map { $0 == request.overlay.lane.id } ?? true }
-        switch extent {
+        switch reach {
         case .frontmost: return ordered.last { $0.isLive && includes($0.request) }.map { dismiss($0.id, reason: .programmatic, animated: animated) } ?? []
         case .presented, .everything:
-            let withdrawn = extent == .everything ? waiting.filter(includes).ids.flatMap { withdraw($0, reason: .dismissed(.programmatic)) } : []
+            let withdrawn = reach == .everything ? waiting.filter(includes).ids.flatMap { withdraw($0, reason: .dismissed(.programmatic)) } : []
             return withdrawn + entries.filter { includes($0.request) }.flatMap { depart($0.id, by: .init(reason: .dismissed(.programmatic), animated: animated)) }
         }
     }
@@ -575,7 +584,7 @@ extension OverlaySchedule {
         switch (request.replaces.map(replaceable), hasVacancy, isRefilling || hasVacancy ? nil : displaced(by: request, in: lane)) {
         case (.some(let target?), _, _):
             present(request, in: target.slot)
-            return depart(target.id, by: .init(reason: .replaced, animated: request.animated, holdsSlot: true))
+            return depart(target.id, by: .init(reason: .replaced, animated: request.animated, handoff: request.overlay.handoff))
         case (.some(nil), _, _): return withdraw(request.id, reason: .replacementUnavailable)
         case (nil, true, _) where !isRefilling:
             present(request, in: Tagged())
