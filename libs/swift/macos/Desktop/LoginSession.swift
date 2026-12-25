@@ -32,8 +32,8 @@ internal import MemberwiseInit
 
     public static func current() -> Self {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        let displays: [Display.Configuration] =
-            switch Result(catching: { () throws(DesktopError) in try Display.Configuration.list(.online) }) {
+        let displays: [Display.ID] =
+            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online) }) {
             case .success(let online): online
             case .failure: [.main]
             }
@@ -49,16 +49,10 @@ internal import MemberwiseInit
     }
 
     public static func systemEvents() throws(DesktopError) -> some AsyncSequence<Void, Never> & Sendable {
-        let displays = try Display.reconfigurations()
         let workspace = NSWorkspace.shared.notificationCenter
-        let activity = workspace.stream { center, changed in
-            [
-                center.addObserver(for: NSWorkspace.SessionDidBecomeActiveMessage.self) { _ in changed.yield() },
-                center.addObserver(for: NSWorkspace.SessionDidResignActiveMessage.self) { _ in changed.yield() }
-            ]
-        }
-        let screens = merge(workspace.messages(for: NSWorkspace.ScreensDidSleepMessage.self).map { _ in () }, workspace.messages(for: NSWorkspace.ScreensDidWakeMessage.self).map { _ in () }, activity)
+        let console = merge(workspace.signals(of: NSWorkspace.self, for: .sessionDidBecomeActive), workspace.signals(of: NSWorkspace.self, for: .sessionDidResignActive))
+        let screens = merge(workspace.signals(of: NSWorkspace.self, for: .screensDidSleep), workspace.signals(of: NSWorkspace.self, for: .screensDidWake))
         let locks = DistributedNotificationCenter.notifications(named: [.init("com.apple.screenIsLocked"), .init("com.apple.screenIsUnlocked")]) { _ in () }
-        return merge(screens, displays, locks)
+        return merge(console, screens, merge(try Display.reconfigurations(), locks))
     }
 }

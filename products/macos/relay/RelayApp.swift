@@ -44,7 +44,7 @@ internal import SwiftUI
         session.install(accessibilityLabel: "Relay")
         defer { session.tearDownSession() }
         await withDiscardingTaskGroup { group in
-            let clockChanges = NotificationCenter.default.stream { center, changed in [center.addObserver(of: Date.self, for: .systemClockDidChange) { _ in changed.yield() }] }
+            let clockChanges = NotificationCenter.default.signals(of: Date.self, for: .systemClockDidChange)
             group.addTask(name: "Clock changes") { await clockChanges.cancelOnGracefulShutdown().forEach { _ in await self.store.reschedule() } }
             let accounts = Task(name: "Accounts") { await store.run(clients: Self.clients, conditions: RefreshSchedule.Conditions.changes()) }
             await Observations { session.isPresented }.removeDuplicates().cancelOnGracefulShutdown().forEach { isPresented in

@@ -306,10 +306,9 @@ extension ServerTransport {
         windowAt: SkyLightRegistry.window(at:on:),
         windowSpaces: { connection, window, options in
             (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: options, backend: .preferred) as? [NSNumber])?.map(\.uint64Value)
-        }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.Configuration.main.uuid) },
-        spaceChanges: {
-            NSWorkspace.shared.notificationCenter.stream { center, changed in [center.addObserver(of: .shared, for: NSWorkspace.ActiveSpaceDidChangeMessage.self) { _ in changed.yield() }] }
-        }, setCurrentSpace: { connection, display, space in setSkyLightCurrentSpace(connection: connection, display: display.uuidString as CFString, space: space) },
+        }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.ID.main.uuid) },
+        spaceChanges: { NSWorkspace.shared.notificationCenter.signals(of: NSWorkspace.self, for: .activeSpaceDidChange) },
+        setCurrentSpace: { connection, display, space in setSkyLightCurrentSpace(connection: connection, display: display.uuidString as CFString, space: space) },
         setSpacesVisible: { connection, spaces, visible in setSkyLightSpacesVisibility(connection: connection, spaces: spaces.span, visible: visible) })
 }
 
@@ -635,7 +634,7 @@ enum SkyLightRegistry {
         let dock = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
         let windowManager = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").map(\.processIdentifier))
         let displays: [CGRect] =
-            switch Result(catching: { () throws(DesktopError) in try Display.Configuration.list(.online).map(\.bounds) }) {
+            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map(\.bounds) }) {
             case .success(let bounds): bounds
             case .failure: []
             }

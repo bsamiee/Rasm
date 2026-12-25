@@ -24,7 +24,7 @@ public enum FrameWriteMode: Sendable {
             max(0, bounds.minX - rect.minX) + max(0, rect.maxX - bounds.maxX) + max(0, bounds.minY - rect.minY) + max(0, rect.maxY - bounds.maxY)
         }
         let balance: CGFloat? = current.flatMap { (current: CGRect) -> CGFloat? in
-            Display.greatestOverlap(for: current, in: displays).flatMap { (area: Display) -> CGFloat? in
+            displays.display(holding: current).flatMap { (area: Display) -> CGFloat? in
                 area.bounds.contains(target) && area.usableBounds.insetBy(dx: -tolerance, dy: -tolerance).contains(current)
                     ? excess(CGRect(origin: target.origin, size: current.size), area.usableBounds) - excess(CGRect(origin: current.origin, size: target.size), area.usableBounds) : nil
             }

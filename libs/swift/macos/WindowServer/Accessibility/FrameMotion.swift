@@ -13,8 +13,8 @@ public enum FrameMotion: Hashable, Sendable {
     public func steps(clock: some Clock<Duration> = ContinuousClock()) -> some AsyncSequence<Double, Never> & Sendable {
         let (curve, duration, step): (UnitCurve, Duration, Duration) =
             switch self {
-            case .instant: (.linear, .zero, .nanoseconds(1))
-            case .eased(let curve, let duration, let step): (curve, duration, max(step, .nanoseconds(1)))
+            case .eased(let curve, let duration, let step) where step > .zero: (curve, duration, step)
+            case .instant, .eased: (.linear, .zero, .nanoseconds(1))
             }
         let started = clock.now
         return AsyncTimerSequence(interval: step, clock: clock).map { now in started.duration(to: now) / duration }.prefix { progress in progress < 1 }.map(curve.value(at:))

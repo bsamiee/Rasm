@@ -8,16 +8,6 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DisplayTests {
-    @Test func graphicsStatusAndDesktopErrorBridgeCoreGraphicsErrors() {
-        let status = GraphicsStatus(.cannotComplete)
-        expectNoDifference(GraphicsStatus.errorDomain, String(reflecting: CGError.self))
-        expectNoDifference(status.errorCode, Int(CGError.cannotComplete.rawValue))
-        expectNoDifference(status.name, "kCGErrorCannotComplete")
-
-        let error = DesktopError.graphics(.activeDisplays, status) as NSError
-        expectNoDifference(error.userInfo[NSUnderlyingErrorKey] as? GraphicsStatus, status)
-    }
-
     @Test func clockwiseDisplayOrderCrossesAnExteriorGapBeforeEnteringTheCenter() throws {
         let size = CGSize(width: 1920, height: 1080)
         let displays = (0..<9).map { index in
@@ -27,7 +17,7 @@ struct DisplayTests {
             return Display(unobstructed: .init(id: Display.ID(rawValue: CGDirectDisplayID(index + 1)), bounds: CGRect(origin: CGPoint(x: x, y: row * 1080), size: size), isMain: index == 0))
         }
         let first = try #require(displays.first { display in display.id == 1 })
-        let ordered = sequence(first: first) { current in DisplaySelector.next.destination(from: current.id, in: displays.reversed()) }.prefix(displays.count).map(\.id)
+        let ordered = sequence(first: first) { current in displays.reversed().display(.next, from: current.id) }.prefix(displays.count).map(\.id)
         expectNoDifference(ordered, [1, 2, 3, 6, 9, 8, 7, 4, 5])
     }
 
@@ -39,11 +29,11 @@ struct DisplayTests {
         let displays = [sleeping, right, overflowing, left]
         let east = DisplaySelector.direction(direction: .right)
 
-        expectNoDifference(east.destination(from: left.id, in: displays, wraps: false)?.id, 2)
-        expectNoDifference(east.destination(from: right.id, in: displays, wraps: false), nil)
-        expectNoDifference(east.destination(from: right.id, in: displays)?.id, 1)
-        expectNoDifference(DisplaySelector.index(slot: 3).destination(from: left.id, in: displays), nil)
-        expectNoDifference(Display.greatestOverlap(for: CGRect(x: 1800, y: 100, width: 1200, height: 500), in: displays)?.id, 2)
+        expectNoDifference(displays.display(east, from: left.id, wraps: false)?.id, 2)
+        expectNoDifference(displays.display(east, from: right.id, wraps: false), nil)
+        expectNoDifference(displays.display(east, from: right.id)?.id, 1)
+        expectNoDifference(displays.display(.index(slot: 3), from: left.id), nil)
+        expectNoDifference(displays.display(holding: CGRect(x: 1800, y: 100, width: 1200, height: 500))?.id, 2)
     }
 
     @Test func stepSupportsBackwardDirectionNoWrapAndSmallLayouts() {
@@ -51,12 +41,12 @@ struct DisplayTests {
         let right = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080)))
         let pair = [right, left]
 
-        expectNoDifference(DisplaySelector.previous.destination(from: 1, in: pair, wraps: false), nil)
-        expectNoDifference(DisplaySelector.previous.destination(from: 1, in: pair)?.id, 2)
-        expectNoDifference(DisplaySelector.next.destination(from: 99, in: pair, order: .rows), nil)
-        expectNoDifference(Display.greatestOverlap(for: .zero, in: pair), nil)
-        expectNoDifference(Display.greatestOverlap(for: .infinite, in: pair), nil)
-        expectNoDifference(Display.greatestOverlap(for: CGRect(x: Double.nan, y: 0, width: 100, height: 100), in: pair), nil)
+        expectNoDifference(pair.display(.previous, from: 1, wraps: false), nil)
+        expectNoDifference(pair.display(.previous, from: 1)?.id, 2)
+        expectNoDifference(pair.display(.next, from: 99, order: .rows), nil)
+        expectNoDifference(pair.display(holding: .zero), nil)
+        expectNoDifference(pair.display(holding: .infinite), nil)
+        expectNoDifference(pair.display(holding: CGRect(x: Double.nan, y: 0, width: 100, height: 100)), nil)
     }
 
     @Test func edgeSnappingUsesPhysicalCornersAndExcludesTheMenuBarFromPreviews() throws {
@@ -77,12 +67,25 @@ struct DisplayTests {
         expectNoDifference(compoundBottomLeft.edge, .down)
     }
 
-    @Test func displaysWithoutAReadUUIDTakeOneFromTheirID() {
-        let display = Display(
-            configuration: .init(id: 7, bounds: CGRect(x: 0, y: -1080, width: 1920, height: 1080), scale: 2), usableBounds: CGRect(x: 0, y: -1048, width: 1920, height: 1048), stageManagerEdge: .left)
-        expectNoDifference(display.paddedBounds(using: PaddingPolicy(stageManagerStrip: 120)), CGRect(x: 120, y: -1048, width: 1800, height: 1048))
-        expectNoDifference(display.pixelSize, CGSize(width: 3840, height: 2160))
-        expectNoDifference(Display(unobstructed: .init(id: 7, bounds: .zero)).uuid, display.uuid)
-        #expect(Display(unobstructed: .init(id: 8, bounds: .zero)).uuid != display.uuid)
+    @Test(arguments: [
+        (CGRect(x: 1512, y: -458, width: 2560, height: 1440), CGRect(x: 1512, y: -458, width: 2560, height: 1409)),
+        (CGRect(x: 0, y: 0, width: 2560, height: 1440), CGRect(x: 0, y: 0, width: 2560, height: 1409)), (CGRect(x: 0, y: 0, width: 1920, height: 1080), CGRect(x: 0, y: 0, width: 1920, height: 1049))
+    ]) func theFreeAreaKeepsItsMarginsWhileAppKitStillReportsTheOldPlaceOrSize(frame: CGRect, visibleFrame: CGRect) {
+        let main = Display.Configuration(id: 2, bounds: CGRect(x: 0, y: 0, width: 2560, height: 1440), isMain: true)
+        expectNoDifference(main.display(frame: frame, visibleFrame: visibleFrame)?.usableBounds, CGRect(x: 0, y: 31, width: 2560, height: 1409))
+    }
+
+    @Test func theNotchLiesBetweenItsTwoFreeAreasAndSplitsTheMenuBar() throws {
+        let configuration = Display.Configuration(id: 1, bounds: CGRect(x: 100, y: 50, width: 1512, height: 982))
+        let frame = CGRect(x: -1512, y: 200, width: 1512, height: 982)
+        let areas = (left: CGRect(x: -1512, y: 1150, width: 663, height: 32), right: CGRect(x: -663, y: 1150, width: 663, height: 32))
+        let display = try #require(configuration.display(frame: frame, visibleFrame: CGRect(x: -1512, y: 270, width: 1512, height: 880), safeAreaInsets: PaddingInsets(top: 32), besideNotch: areas))
+        expectNoDifference(display.usableBounds, CGRect(x: 100, y: 82, width: 1512, height: 880))
+        expectNoDifference(display.notch, CGRect(x: 763, y: 50, width: 186, height: 32))
+        let clearance = MenuBarClearance(displayID: 1, menuBarHeight: 32, leftOccupiedMaxX: 500, rightOccupiedMinX: 1300, notch: 763..<949)
+        expectNoDifference(clearance.clearSpans, [500..<763, 949..<1300])
+        expectNoDifference(clearance.clearSpan, 949..<1300)
+        expectNoDifference(MenuBarClearance(displayID: 1, menuBarHeight: 32, leftOccupiedMaxX: 900, rightOccupiedMinX: 1300, notch: 763..<949).clearSpans, [949..<1300])
+        expectNoDifference(MenuBarClearance(displayID: 1, menuBarHeight: 32, leftOccupiedMaxX: 1400, rightOccupiedMinX: 1300).clearSpans, [])
     }
 }

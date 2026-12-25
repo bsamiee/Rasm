@@ -178,7 +178,7 @@ extension AutomationError {
         self =
             switch error {
             case .graphics(_, let status): .windowServer(status)
-            case .size: .foundation(error as NSError)
+            case .size, .unsupported: .foundation(error as NSError)
             }
     }
 

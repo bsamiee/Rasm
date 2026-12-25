@@ -76,7 +76,7 @@ extension ApplicationSession {
         let (number, before, display): (CGWindowID, CGRect, Display) =
             switch (
                 element.process == instance.process.pid ? element.drawingWindow(using: connection.windows()) : nil, read, values.role, values[.enabled], values.frame,
-                values.frame.flatMap { frame in Display.greatestOverlap(for: frame, in: displays) }
+                values.frame.flatMap { frame in displays.display(holding: frame) }
             ) {
             case (nil, _, _, _, _, _): throw .notOpen(nearest: nil)
             case (.some, .failure(let failure), _, _, _, _): throw AutomationError(failure)

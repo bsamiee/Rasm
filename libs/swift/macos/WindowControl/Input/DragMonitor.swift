@@ -136,7 +136,7 @@ struct DragMonitor: Sendable {
             let spanning = policy.enableMultiZoneSpanning || sample.spansZones || !sample.flags.isDisjoint(with: policy.spanModifiers)
             let desktop = grip.kind == .move && phase != .cancelled ? surroundings : DragEnvironmentSnapshot()
             let displays = desktop.displays.filter(\.isUsable)
-            let display = Display.containing(cursor, in: displays, previous: targets?.snap?.displayID, velocity: velocity)
+            let display = displays.display(at: cursor, leaving: targets?.snap?.displayID, moving: velocity)
             let precedence = display.flatMap { desktop.dropZonesByDisplay[$0.id] } ?? desktop.dropZones
             let drop = precedence.flatMap { _ in
                 desktop.windows.first { window in window.id != grip.window.id && window.bounds.isFiniteNonEmpty && window.bounds.contains(cursor) }.map { window in

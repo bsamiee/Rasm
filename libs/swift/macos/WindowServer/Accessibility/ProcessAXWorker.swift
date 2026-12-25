@@ -301,6 +301,13 @@ package final class ProcessAXWorker: Sendable {
         return element
     }
 
+    package func visit<Value>(_ elements: [AXUIElement], _ read: (AXUIElement) throws(WindowServerError) -> Value) throws(WindowServerError) -> [Value] {
+        try elements.map { element throws(WindowServerError) in
+            try WindowServerError.checkCancellation()
+            return try read(timed(element))
+        }
+    }
+
     func bounded(_ element: AXUIElement, within allowance: Duration) -> AXError { AXUIElementSetMessagingTimeout(element, Float(min(allowance, policy.messagingTimeout) / .seconds(1))) }
 
     package func access<Value: Sendable>(
@@ -337,17 +344,16 @@ package final class ProcessAXWorker: Sendable {
     package func forget(_ elements: some Sequence<AXUIElement>) { state.withLock { held in elements.forEach { element in held.live?.facts[element] = nil } } }
 
     fileprivate func menuItem(_ selector: Selector) throws(WindowServerError) -> AXUIElement {
-        let identifier = NSStringFromSelector(selector)
         let bar = try application.elements(.menuBar)
-        let levels = sequence(state: (frontier: bar, seen: Set(bar))) { level -> AXUIElement?? in
-            let scanned = level.frontier.map { node in self.timed(node).attributes([.identifier, .children]) }
-            let matched = zip(level.frontier, scanned).first { _, read in read.values.text(.identifier) == identifier }?.0
-            let next = level.frontier.isEmpty ? nil : AXUIElement??.some(matched)
-            level.frontier = scanned.flatMap { read in read.elements(.children) }.filter { child in level.seen.insert(child).inserted }
-            return next
-        }
-        switch levels.prefix(max(0, policy.menuSearchDepth) + 1).lazy.compactMap(\.self).first {
-        case let item?: return item
+        return try menuItem(identified: NSStringFromSelector(selector), in: bar, seen: Set(bar), depth: policy.menuSearchDepth)
+    }
+
+    private func menuItem(identified identifier: String, in level: [AXUIElement], seen: Set<AXUIElement>, depth: Int) throws(WindowServerError) -> AXUIElement {
+        let scanned = try visit(level) { node in (node, read: node.attributes([.identifier, .children])) }
+        let below = OrderedSet(scanned.flatMap { _, read in read.elements(.children) }).subtracting(seen)
+        switch scanned.first(where: { _, read in read.values.text(.identifier) == identifier }) {
+        case (let item, _)?: return item
+        case nil where depth > 0 && !below.isEmpty: return try menuItem(identified: identifier, in: Array(below), seen: seen.union(below), depth: depth - 1)
         case nil: throw .absent
         }
     }

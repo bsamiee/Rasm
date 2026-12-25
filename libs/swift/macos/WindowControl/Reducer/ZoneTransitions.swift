@@ -161,7 +161,7 @@ extension DesktopState {
     }
 
     private mutating func reanchor(_ stashed: StashedWindow<WindowSnapshot.ID>, display source: Display) -> FrameWriteRequest? {
-        let display = Display.outerEdgeDisplay(for: stashed.edge, in: displays, from: source.id) ?? source
+        let display = displays.outermost(toward: stashed.edge, from: source.id) ?? source
         let restored = stashed.restoredFrame.clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
         stash[id: stashed.id]?.displayID = display.id
         stash[id: stashed.id]?.restoredFrame = restored

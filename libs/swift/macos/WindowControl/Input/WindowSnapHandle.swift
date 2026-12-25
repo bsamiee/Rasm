@@ -163,7 +163,7 @@ public struct ZonePreviewHandle: Sendable {
 
     private func snap(for sample: Drag.Sample, previous: EdgeSnap?) -> (EdgeSnap, CGRect)? {
         let displays = Desktop.Display.screens().filter(\.isUsable)
-        return Display.containing(sample.location, in: displays, previous: previous?.displayID, velocity: sample.velocity).flatMap { display in
+        return displays.display(at: sample.location, leaving: previous?.displayID, moving: sample.velocity).flatMap { display in
             EdgeSnap(at: sample.location, on: display, among: displays, velocity: sample.velocity, previous: previous, policy: policy).map { snap in
                 (snap, snap.frame.applying(.quartzToAppKit).pixelAligned(scale: display.scale))
             }

@@ -37,7 +37,7 @@ struct DragSession: Equatable, Sendable {
             case .resize: nil
             }
         let zone = event.zonePreview.flatMap { zone in
-            Display.greatestOverlap(for: zone.frame, in: state.displays).map { display in
+            state.displays.display(holding: zone.frame).map { display in
                 switch zone.frame.overlap(with: display.bounds) {
                 case .inside: Target.zone(zone, on: display)
                 case .contains, .partial, .disjoint:
@@ -94,7 +94,7 @@ struct DragSession: Equatable, Sendable {
             switch kind {
             case .move:
                 origins[windowID].map { origin in origin.offsetBy(dx: delta.dx, dy: delta.dy) }.flatMap { frame in
-                    (Display.greatestOverlap(for: frame, in: state.displays, preferring: home?.id) ?? home).map { display in ([windowID: frame], display, display.bounds.union(frame)) }
+                    (state.displays.display(holding: frame, preferring: home?.id) ?? home).map { display in ([windowID: frame], display, display.bounds.union(frame)) }
                 }
             case .resize(let edges):
                 (sourceDisplay.flatMap { source in state.display(id: source.id) } ?? home).map { display in

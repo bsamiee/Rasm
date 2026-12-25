@@ -31,6 +31,7 @@ internal import MemberwiseInit
 @CasePathable @DomainError public enum DesktopError: Hashable {
     case graphics(Call, GraphicsStatus)
     case size(Call, expected: Int, read: Int)
+    case unsupported(Display.Mode, on: Display.ID)
 
     public enum Call: String, Equatable, Sendable {
         case activeDisplays = "CGGetActiveDisplayList"
@@ -38,5 +39,10 @@ internal import MemberwiseInit
         case displaysAtPoint = "CGGetDisplaysWithPoint"
         case displaysInRect = "CGGetDisplaysWithRect"
         case reconfigurationCallback = "CGDisplayRegisterReconfigurationCallback"
+        case beginConfiguration = "CGBeginDisplayConfiguration"
+        case configureMode = "CGConfigureDisplayWithDisplayMode"
+        case configureOrigin = "CGConfigureDisplayOrigin"
+        case configureMirror = "CGConfigureDisplayMirrorOfDisplay"
+        case completeConfiguration = "CGCompleteDisplayConfiguration"
     }
 }

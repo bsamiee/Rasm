@@ -350,13 +350,13 @@ struct DesktopState: Equatable, Sendable {
 
     var activeSpaceID: Tagged<Space, UInt64>? { activeDisplay.flatMap { display in activeSpaceByDisplay[display.uuid] } }
 
-    func display(id: Display.ID) -> Display? { displays.first { display in display.id == id } }
+    func display(id: Display.ID) -> Display? { displays[id: id] }
 
-    func display(uuid: UUID) -> Display? { displays.first { display in display.uuid == uuid } }
+    func display(uuid: UUID) -> Display? { displays[uuid: uuid] }
 
-    func display(containing point: CGPoint) -> Display? { Display.containing(point, in: displays) ?? activeDisplay }
+    func display(containing point: CGPoint) -> Display? { displays.display(at: point) ?? activeDisplay }
 
-    func display(for window: WindowSnapshot) -> Display? { display(id: window.displayID) ?? Display.greatestOverlap(for: window.frame, in: displays) ?? activeDisplay }
+    func display(for window: WindowSnapshot) -> Display? { display(id: window.displayID) ?? displays.display(holding: window.frame) ?? activeDisplay }
 
     func surfaceKey(for display: Display) -> ZoneSurfaceKey { ZoneSurfaceKey(displayUUID: display.uuid, spaceID: activeSpaceByDisplay[display.uuid] ?? 0) }
 

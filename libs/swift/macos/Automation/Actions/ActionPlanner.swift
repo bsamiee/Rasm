@@ -581,7 +581,7 @@ extension ApplicationSession {
             case .rect(let actual)?: actual
             case .bool?, .number?, .text?, .date?, nil: nil
             }
-        switch (owned, initial, written, initial.flatMap { initial in Display.greatestOverlap(for: initial, in: displays) } ?? Display.stackTarget(for: frame, in: displays)) {
+        switch (owned, initial, written, initial.flatMap { initial in displays.display(holding: initial) } ?? displays.home(of: frame)) {
         case (let number?, let initial?, .success(let after), let display?) where initial != after:
             arrangement.adopt(element, at: number)
             arrangement.histories[number, default: WindowHistory(from: initial, in: display.usableBounds)].record(after, after: initial)

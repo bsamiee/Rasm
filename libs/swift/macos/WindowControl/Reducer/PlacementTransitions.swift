@@ -68,7 +68,7 @@ extension DesktopState {
         case .workspace(.moveWindow(let workspace)): cancelStripSwipe() + (resolveWindow(for: target).map { window in moveWorkspaceWindow(window, to: workspace) } ?? [])
         case .display(let selector):
             locate(target).flatMap { window, current in
-                selector.destination(from: current.id, in: displays, order: policy.displayOrder, wraps: policy.wrapDisplays).flatMap { display in
+                displays.display(selector, from: current.id, order: policy.displayOrder, wraps: policy.wrapDisplays).flatMap { display in
                     display.id == current.id
                         ? nil : placement(of: .proportional(from: current.paddedBounds(using: policy.padding)), for: window, on: display).map { moved in place(window.id, at: moved, on: display) }
                 }
@@ -167,7 +167,7 @@ extension DesktopState {
         placement: WindowPlacement? = nil, reasserting: Bool = false
     ) -> FrameWriteRequest? {
         (frame.isFiniteNonEmpty ? windows[id] : nil).flatMap { (window: WindowSnapshot) -> FrameWriteRequest? in
-            let target = display ?? (frame == window.frame ? nil : Display.greatestOverlap(for: frame, in: displays, preferring: window.displayID))
+            let target = display ?? (frame == window.frame ? nil : displays.display(holding: frame, preferring: window.displayID))
             switch history.origin(of: window) {
             case let origin?: saveFrameHistory(frame, after: origin.frame, for: window, on: origin.display)
             case nil: ()
@@ -180,7 +180,7 @@ extension DesktopState {
     mutating func saveFrameHistory(_ frame: CGRect, after origin: CGRect?, for window: WindowSnapshot, on source: Display? = nil) {
         switch origin {
         case let origin? where origin != frame:
-            let overlapped = origin == window.frame ? nil : Display.greatestOverlap(for: origin, in: displays, preferring: window.displayID)
+            let overlapped = origin == window.frame ? nil : displays.display(holding: origin, preferring: window.displayID)
             let history = histories[window.id] ?? (source ?? overlapped ?? display(for: window)).map { display in WindowHistory(from: origin, in: display.usableBounds, depth: policy.undoDepth) }
             histories[window.id] = history
             histories[window.id]?.record(frame, after: origin)
@@ -216,7 +216,7 @@ extension DesktopState {
             }
             switch (achieved, prior) {
             case (let frame?, _) where frame != current.frame:
-                let display = Display.greatestOverlap(for: frame, in: displays, preferring: current.displayID) ?? self.display(for: current)
+                let display = displays.display(holding: frame, preferring: current.displayID) ?? self.display(for: current)
                 let space = display?.id == current.displayID ? current.spaceID : nil
                 windows[id] = positioning(current, at: frame, on: display, in: space, from: prior ?? current)
             case (nil, let source?): windows[id] = positioning(current, at: source.frame, on: nil, in: nil, from: source)
@@ -248,7 +248,7 @@ extension DesktopState {
 
     private mutating func confirmTransfer(of target: WindowSnapshot, observed: WindowRecord?) -> WindowServerError? {
         let id = target.id
-        let match = observed.flatMap { record in Display.greatestOverlap(for: record.bounds, in: displays, preferring: windows[id]?.displayID) }
+        let match = observed.flatMap { record in displays.display(holding: record.bounds, preferring: windows[id]?.displayID) }
         switch (observed, match, observed?.spaceIDs.first) {
         case (let record?, let screen?, let first?) where record.ownerPID == target.pid && record.bounds.isFiniteNonEmpty:
             let reached = record.spaceIDs.contains(target.spaceID.rawValue)

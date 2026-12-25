@@ -16,10 +16,10 @@ public struct DisplayTopology: Equatable, Sendable {
     public static func changes(on connection: ServerConnection) throws(DesktopError) -> some AsyncSequence<Self, Never> & Sendable {
         let (quartz, session) = (try Display.reconfigurations(), try LoginSession.changes())
         let workspace = NSWorkspace.shared
-        let screens = NotificationCenter.default.stream { center, changed in [center.addObserver(for: NSApplication.DidChangeScreenParametersMessage.self) { _ in changed.yield() }] }
-        let focus = workspace.notificationCenter.stream { center, changed in [center.addObserver(of: workspace, for: NSWorkspace.DidActivateApplicationMessage.self) { _ in changed.yield() }] }
+        let screens = NotificationCenter.default.signals(of: NSApplication.self, for: .didChangeScreenParameters)
+        let focus = workspace.notificationCenter.signals(of: NSWorkspace.self, for: .didActivateApplication)
         return changes(on: merge(merge(quartz, screens, focus), merge(session.map { _ in () }, connection.transport.spaceChanges()))) {
-            let (areas, focus, layout) = await MainActor.run { (Display.screens(), (NSScreen.main?.cgDirectDisplayID).map(Display.ID.init(rawValue:)), connection.spaceLayout) }
+            let (areas, focus, layout) = await MainActor.run { (Display.screens(), NSScreen.main?.displayID, connection.spaceLayout) }
             let activeIDs = Set(areas.map(\.id))
             let selected = focus.flatMap { id in activeIDs.contains(id) ? id : nil } ?? CGEvent(source: nil).flatMap { event in areas.first { area in area.bounds.contains(event.location) }?.id }
             let observed = Dictionary(connection.managedDisplays().map { ($0.displayUUID, $0) }, uniquingKeysWith: { first, _ in first })

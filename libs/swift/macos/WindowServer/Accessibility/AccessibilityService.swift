@@ -167,7 +167,7 @@ public struct AccessibilityNotification: Sendable {
                 let worker = try worker(for: host)
                 return try await worker.perform(priority: priority) { () throws(WindowServerError) -> [AXElementHandle] in
                     let windows = try worker.application.windows().filter { window in window.drawingWindowID.map(bars.contains) == true }
-                    return try windows.map { window throws(WindowServerError) in try worker.timed(window).elements(.children) }.joined().map(AXElementHandle.init)
+                    return try worker.visit(windows) { window throws(WindowServerError) in try window.elements(.children) }.joined().map(AXElementHandle.init)
                 }
             }
             return (host, items)

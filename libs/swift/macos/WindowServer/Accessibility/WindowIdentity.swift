@@ -69,14 +69,13 @@ extension ServerConnection {
         let outcome: Result<[CGWindowID: WindowRead], WindowServerError> = await Result { () async throws(WindowServerError) -> [CGWindowID: WindowRead] in
             let worker = try accessibility.worker(for: pid)
             return try await worker.perform { () throws(WindowServerError) -> [CGWindowID: WindowRead] in
-                let opened: [AXUIElement] = try worker.application.windows().map(worker.timed)
-                let rows: [(CGWindowID, WindowRead)] = opened.compactMap { (window: AXUIElement) -> (CGWindowID, WindowRead)? in
+                let rows = try worker.visit(worker.application.windows()) { (window: AXUIElement) -> (CGWindowID, WindowRead)? in
                     switch window.drawingWindowID {
-                    case let id? where desired.contains(id): (id, WindowRead(attributes: window.attributes([.role, .subrole, .document, .title]), tabs: worker.tabMembership(of: window, id: id)))
+                    case let id? where desired.contains(id): (id, WindowRead(attributes: window.attributes([.role, .subrole, .document, .title]), tabs: try? worker.tabMembership(of: window, id: id)))
                     case .some, nil: nil
                     }
                 }
-                return Dictionary(rows) { first, _ in first }
+                return Dictionary(rows.compactMap(\.self)) { first, _ in first }
             }
         }
         let reads: [CGWindowID: WindowRead] = outcome[case: \.success] ?? [:]
@@ -106,26 +105,23 @@ extension ServerConnection {
 }
 
 extension ProcessAXWorker {
-    fileprivate func tabMembership(of window: AXUIElement, id: CGWindowID) -> TabMembership? {
-        let children = Result { () throws(WindowServerError) in try window.elements(.children).map(timed) }
-        let roled: [(element: AXUIElement, role: NSAccessibility.Role)] = (children[case: \.success] ?? []).compactMap { child in child.role.map { role in (child, role) } }
-        switch (children[case: \.success]?.count, roled.first { entry in entry.role == .tabGroup }?.element) {
-        case (_?, let group?):
-            let tabs: [AXUIElement] = ((try? group.elements(.tabs)) ?? []).map(timed)
-            let windows: Set<CGWindowID> = Set(
-                tabs.compactMap { (tab: AXUIElement) -> CGWindowID? in
-                    let linked: [AXUIElement] = (try? tab.elements(.linkedUIElements)) ?? []
-                    let window = linked.lazy.map { element in self.timed(element) }.first { child in child.role == .window }
-                    return window?.drawingWindowID ?? tab.drawingWindowID
-                })
+    fileprivate func tabMembership(of window: AXUIElement, id: CGWindowID) throws(WindowServerError) -> TabMembership? {
+        let children = try visit(window.elements(.children)) { child in (element: child, role: child.role) }
+        switch children.first(where: { child in child.role == .tabGroup })?.element {
+        case let group?:
+            let tabs: [CGWindowID?] = try visit((try? group.elements(.tabs)) ?? []) { (tab: AXUIElement) -> CGWindowID? in
+                let linked: [AXUIElement] = (try? tab.elements(.linkedUIElements)) ?? []
+                let window = linked.lazy.map { element in self.timed(element) }.first { child in child.role == .window }
+                return window?.drawingWindowID ?? tab.drawingWindowID
+            }
+            let windows: Set<CGWindowID> = Set(tabs.compactMap(\.self))
             let members: Set<CGWindowID> = windows.union([id])
             return switch (windows.count == tabs.count && windows.contains(id), members.count > 1) {
             case (true, _): .complete(windows)
             case (false, true): .linked(members)
             case (false, false): group.attributes([.identifier]).values.text(.identifier).map(TabMembership.identified)
             }
-        case (.some(roled.count), nil): return .separate
-        case (_, _): return nil
+        case nil: return children.allSatisfy { child in child.role != nil } ? .separate : nil
         }
     }
 }

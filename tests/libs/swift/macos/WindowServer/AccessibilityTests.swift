@@ -258,6 +258,21 @@ struct AccessibilityTests {
         #expect(settled.ended)
     }
 
+    @Test func aCancelledReadStopsBeforeTheNextElement() async {
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, stall: { nil })
+        let visited = Mutex(0)
+        let call = Task {
+            try await worker.perform { () throws(WindowServerError) in
+                try worker.visit(Array(repeating: worker.application, count: 20)) { _ in
+                    visited.withLock { count in count += 1 }
+                    withUnsafeCurrentTask { task in unsafe task?.cancel() }
+                }.count
+            }
+        }
+        await #expect(throws: WindowServerError.cancelled) { try await call.value }
+        expectNoDifference(visited.withLock { count in count }, 1)
+    }
+
     @Test func performBatchDeduplicatesPreservesOrderAndTripsCircuitOnBatchSlowFailures() async {
         let clock = HeldClock()
         let policy = AccessibilityService.Policy(messagingTimeout: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
@@ -361,9 +376,10 @@ struct AccessibilityTests {
         expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
     }
 
-    @Test(arguments: [(FrameMotion.instant, [Double]()), (.eased(.easeOut, over: .milliseconds(40), every: .milliseconds(16)), [0.571, 0.938])]) func motionStepsAlongThePublishedCurve(
-        motion: FrameMotion, expected: [Double]
-    ) async {
+    @Test(arguments: [
+        (FrameMotion.instant, [Double]()), (.eased(.easeOut, over: .milliseconds(40), every: .milliseconds(16)), [0.571, 0.938]), (.eased(over: .nanoseconds(5), every: .zero), []),
+        (.eased(over: .zero), [])
+    ]) func motionStepsAlongThePublishedCurve(motion: FrameMotion, expected: [Double]) async {
         let steps = await Array(motion.steps(clock: HeldClock()))
         expectNoDifference(steps.map { step in (step * 1_000).rounded() / 1_000 }, expected)
     }
