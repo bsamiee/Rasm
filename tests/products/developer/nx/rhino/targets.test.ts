@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import process from 'node:process';
 import plugin from '@rasm/nx-rhino';
-import { packYak } from '@rasm/nx-rhino/executors/pack/executor';
+import { packExecutor } from '@rasm/nx-rhino/executors/pack/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Formatter, Record, Schema } from 'effect';
@@ -35,7 +35,7 @@ describe('pack', () => {
 
         const graph = await workspace.write(files).graph(plugin, { outputPath: 'out/package' });
 
-        await expect(workspace.targetOptions(packYak.options, { graph, project: 'Arches', target: 'pack' })).resolves.toMatchObject({ platform });
+        await expect(workspace.targetOptions(packExecutor.options, { graph, project: 'Arches', target: 'pack' })).resolves.toMatchObject({ platform });
     });
 
     it.for([
@@ -44,9 +44,9 @@ describe('pack', () => {
     ])('registers pack, install, dev, and release publish for a plug-in supporting $supported alone, uncached and without inputs on every other system', async ({ supported, system }, { workspace }) => {
         const { nodes } = await workspace.write({ 'Arches/Arches.csproj': rhinoPlugIn({ Version: '0.1.0', Configurations: 'Debug;Release' }, `  <ItemGroup>\n    <SupportedPlatform Remove="@(SupportedPlatform)" />\n    <SupportedPlatform Include="${supported}" />\n  </ItemGroup>\n`) }).graph(plugin);
         const targets = nodes['Arches']?.data.targets ?? {};
-        const kept = process.platform !== system;
+        const isOtherPlatform = process.platform !== system;
 
-        expect(['pack', 'install', 'dev', 'nx-release-publish'].map((name) => [decodeSystems(targets[name]?.metadata).platforms, targets[name]?.cache === false && targets[name].inputs?.length === 0])).toStrictEqual(Array.replicate([[system], kept], 4));
+        expect(['pack', 'install', 'dev', 'nx-release-publish'].map((name) => [decodeSystems(targets[name]?.metadata).platforms, targets[name]?.cache === false && targets[name].inputs?.length === 0])).toStrictEqual(Array.replicate([[system], isOtherPlatform], 4));
     });
 
     it('declares MSBuild configurations on pack, states the Rhino hosts of install and dev, and selects pack when a build source changes', async ({ workspace }) => {
@@ -77,9 +77,9 @@ describe('pack', () => {
 
 describe('release', () => {
     it.for([
-        { stated: 'states its Version', properties: { Version: '0.1.0' }, released: ['nx-release-publish', 'attach'] },
-        { stated: 'states no Version', properties: {}, released: [] },
-    ])('publishes and attaches the archives of a plug-in that $stated', async ({ properties, released }, { workspace }) => {
+        { version: 'states its Version', properties: { Version: '0.1.0' }, released: ['nx-release-publish', 'attach'] },
+        { version: 'states no Version', properties: {}, released: [] },
+    ])('publishes and attaches the archives of a plug-in that $version', async ({ properties, released }, { workspace }) => {
         const { nodes } = await workspace.write({ 'Arches/Arches.csproj': rhinoPlugIn(properties) }).graph(plugin);
 
         const targets = Record.keys(nodes['Arches']?.data.targets ?? {});

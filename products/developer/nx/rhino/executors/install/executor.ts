@@ -6,15 +6,12 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Config, Console, DateTime, Effect, FileSystem, flow, Option, PathFilter, Schema, String } from 'effect';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const RHINO_PLUGINS = PathFilter.select('**/*.rhp');
+import { Config, Console, Effect, FileSystem, flow, Option, Schema, String } from 'effect';
+import { findPlugInFolder } from '#/find-plug-in-folder';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const installYak = executor(Schema.Struct({}).annotate({ description: 'Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager' }), function* ({ __unparsed__ }, { files, project, root }) {
+const installExecutor = executor(Schema.Struct({}).annotate({ description: 'Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager' }), function* ({ __unparsed__ }, { files, project, root }) {
     const fs = yield* FileSystem.FileSystem;
     const archive = yield* NxError.single(yield* files, 'built Yak archive', project.name);
     const absolute = resolve(root, archive);
@@ -47,8 +44,7 @@ if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder 
     const staged = join(stage, folder);
     const live = join(base, dirname(folder));
     const name = basename(folder);
-    const now = yield* DateTime.nowAsDate;
-    yield* Effect.forEach(yield* fs.glob(RHINO_PLUGINS, { root: staged }), (file) => fs.utimes(join(staged, file), now, now), { concurrency: 'unbounded', discard: true });
+    yield* findPlugInFolder.touchPlugIns(staged);
     const [destination = name, ...duplicates] = (yield* NxWorkspace.listOptional(live)).filter((entry) => entry.toLowerCase() === name.toLowerCase());
     yield* install([[staged, join(live, destination)], ...duplicates.map((entry) => [undefined, join(live, entry)] as const)]);
     yield* Console.log(`installed: ${archive}`);
@@ -56,4 +52,4 @@ if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { installYak };
+export { installExecutor };
