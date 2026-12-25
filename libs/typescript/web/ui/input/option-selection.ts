@@ -44,8 +44,6 @@ function toRows(options: readonly (Omit<OptionRow<unknown, unknown, unknown>, 'i
     return Predicate.isIterable(options) ? Array.map(options, (option) => ({ ...option, id: option.id ?? formatValue(option.value) })) : Record.toEntries(options).map(([value, label]) => ({ id: value, value, label }));
 }
 
-const joinSlots = <Msg, R>(h: Html.H<Msg>, ...slots: readonly View.Input<Msg, R>[]) => h.span.attr('part', 'slots').children(...slots);
-
 class OptionSelection<Value, Msg, R> {
     readonly #input: OptionInput<Value, Msg, R>;
     readonly rows: readonly OptionRow<Value, Msg, R>[];
@@ -131,4 +129,4 @@ class OptionSelection<Value, Msg, R> {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { joinSlots, OptionSelection, type OptionInput, type Options };
+export { OptionSelection, type OptionInput, type Options };

@@ -3,14 +3,14 @@ import { Locale } from '@rasm/intl/locale';
 import { LocaleKey } from '@rasm/intl/locale-key';
 import { translate } from '@rasm/intl/translate';
 import { Predicate, Schema } from 'effect';
-import type { View } from 'effect/ui';
+import type { Component, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { DirectionProvider } from 'effect/ui/kit';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Localized<Msg> extends Html.H<Msg> {
-    readonly reads: { readonly locale: Intl.Locale | undefined };
+    readonly reads: { readonly locale: Component.Props<typeof LocaleProvider>['locale'] | undefined };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

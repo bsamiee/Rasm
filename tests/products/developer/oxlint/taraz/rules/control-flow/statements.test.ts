@@ -71,6 +71,8 @@ testRule(
             { name: 'accepts statements of a function a compiler translates to a shader', code: `const noise = tgpu.fn([d.vec2f], d.f32)((p) => { 'use gpu'; let sum = d.f32(0); for (let i = 0; i < 4; i += 1) { sum += hash(p); if (sum > 1) { break; } } if (sum > p.x) { return p.x; } return sum; });` },
             { name: 'accepts statements of a function nested in a translated one', code: `const run = () => { 'use gpu'; const step = () => { let sum = 0; return sum; }; return step(); };` },
             { name: 'accepts statements under a directive the options name', code: `const kernel = (n) => { 'use wasm'; let sum = 0; return sum; };`, options: [{ directives: ['use wasm'] }] },
+            { name: 'accepts statements of a function a browser runs as text in a page', code: `const show = (text) => { let shown = document.title; if (shown === '') { return text; } return shown; }; browser.scripting.executeScript({ target, func: show, args: ['a'] });` },
+            { name: 'accepts statements of a function written where a page is given it', code: `chrome.scripting.executeScript({ target, func: () => { for (const node of document.links) { node.remove(); } } });` },
             { name: 'accepts one if at module level', code: `if (ready) { start(); }` },
             { name: 'allows a single host guard if inside an Oxlint rule visitor', code: `import { defineRule } from '@oxlint/plugins'; export const rule = defineRule({ create: (context) => ({ IfStatement: (node) => { if (node.alternate !== null) { context.report({ node }); } } }) });` },
             { name: 'allows a single host guard if inside a Symbol.dispose protocol method', code: `export class Scope extends Base { [Symbol.dispose]() { if (this.open) { this.close(); } } }` },

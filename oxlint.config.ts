@@ -359,6 +359,7 @@ export default defineConfig({
         { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off' } },
         { files: ['**/claude-mods/{hooks,host}/**/*.ts'], rules: { 'func-style': 'off' } },
         { files: ['tests/**/*.ts'], rules: { 'taraz/no-async-function': 'off' } },
+        { files: ['tests/**/*.ts'], excludeFiles: ['tests/support/**'], rules: { 'taraz/no-second-export': 'off' } },
         { files: ['**/*.{config.ts,js}', '**/developer/**', 'tests/**'], rules: { 'effecttsgo/process-env-in-effect': 'off' } },
         {
             files: ['**/*.{spec,media}.ts', 'tests/support/typescript/testing/playwright/**/*.ts'],

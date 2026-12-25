@@ -1,4 +1,4 @@
-import type { ESTree } from '@oxlint/plugins';
+import type { ESTree, Variable } from '@oxlint/plugins';
 import { Edits } from '#/ast/edits';
 import { Exports } from '#/ast/exports';
 import { Node } from '#/ast/node';
@@ -59,6 +59,17 @@ const inlined = (program: Program, node: ESTree.Node, key: string | undefined, v
     return declarator === undefined ? undefined : { declarator, isCallable: isCallable && isNamed, fits: isBeside && (isCallable ? isNamed : isNext) };
 };
 
+const isGathered = (program: Program, node: ESTree.Node): boolean => {
+    const { properties = [] } = Node.owner(node, 'ObjectExpression', 'properties') ?? {};
+    const isTaken = (property: ESTree.Node): boolean => {
+        const value = Node.as(property, 'Property')?.value;
+        const source = value && Node.unwrap(value);
+        const definition = source?.type === 'Identifier' ? program.definition(source) : undefined;
+        return definition?.type === 'ImportBinding' && definition.node.type !== 'ImportNamespaceSpecifier' && source?.type === 'Identifier' && source.name !== Node.key(property);
+    };
+    return properties.length > 1 && properties.every(isTaken);
+};
+
 const isPaired = (node: ESTree.Node, key: string | undefined): boolean => {
     const peers: readonly ESTree.Node[] = Node.owner(node, 'ClassBody', 'body')?.body ?? Node.owner(node, 'ObjectExpression', 'properties')?.properties ?? [];
     return peers.some((peer) => 'kind' in peer && peer.kind === 'set' && Node.key(peer) === key && (!('static' in peer) || !('static' in node) || peer.static === node.static));
@@ -70,6 +81,16 @@ const isOwnField = (program: Program, node: ESTree.Node, receiver: ESTree.Node, 
     const property = isAccessor && name !== undefined ? program.property(Node.owner(node, 'ObjectExpression', 'properties'), name) : undefined;
     return (field !== undefined && Node.isPublic(field)) || (property !== undefined && property !== null);
 };
+
+// --- [CONCEPTS]
+
+const partsOf = (program: Program, binding: Variable, parts: ReadonlySet<Variable> = new Set()): ReadonlySet<Variable> =>
+    parts.has(binding) || !Program.isModuleLevel(binding)
+        ? parts
+        : binding.defs
+              .flatMap(({ node }) => program.references(node))
+              .flatMap(({ resolved }) => resolved ?? [])
+              .reduce<ReadonlySet<Variable>>((found, variable) => partsOf(program, variable, found), new Set([...parts, binding]));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -126,12 +147,26 @@ const exports = defineRules(import.meta.url, {
                     const kinds = [
                         ['namespace', key === undefined || (source.type === 'Identifier' && isNamespace)],
                         ['forwarded', projected !== undefined && !isPaired(node, key) && ((isImported && (isNamespace || key === projected)) || isExported || isOwnField(program, node, receiver, isAccessor))],
-                        ['imported', source.type === 'Identifier' && isImported],
+                        ['imported', source.type === 'Identifier' && isImported && !isGathered(program, node)],
                         ['local', local?.fits === true || isField],
                     ] as const;
                     const [messageId] = kinds.find(([, isFound]) => isFound) ?? [];
                     return messageId !== undefined && { node, messageId, data: { key: key ?? '', value: program.text(value) }, to: local?.fits === true ? Edits.inline(program, local.declarator, value) : undefined };
                 }),
+        },
+    },
+    'no-second-export': {
+        type: 'suggestion',
+        description: 'Report a module that exports a second concept',
+        messages: { second: 'This module exports `{{main}}` already, and a reader should need one name. Make `{{name}}` part of it, or give its concept a module of its own' },
+        check: {
+            Program: (_, program) => {
+                const names = new Map(Exports.of(program).list.map((entry) => [entry.name, entry]));
+                const entries = names.has('default') ? [] : [...names.values()].flatMap(({ name, node, typeOnly, binding }) => (binding === undefined ? [] : [{ name, node, typeOnly, binding, parts: names.size > 1 ? partsOf(program, binding) : new Set() }]));
+                const values = entries.filter(({ typeOnly }) => !typeOnly);
+                const [main] = (values.length > 0 ? values : entries).toSorted((left, right) => right.parts.size - left.parts.size);
+                return entries.map(({ name, node, typeOnly, binding, parts }) => main !== undefined && name !== main.name && !(typeOnly && (main.parts.has(binding) || parts.has(main.binding))) && { node, messageId: 'second', data: { main: main.name, name } });
+            },
         },
     },
     'no-reexport': {

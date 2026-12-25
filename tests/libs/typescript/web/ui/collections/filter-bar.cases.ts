@@ -1,6 +1,7 @@
 import { RecordFields } from '@rasm/records/fields';
 import { FilterBar } from '@rasm/web-ui/collections/filter-bar';
-import { CollectionQuery, QueryKey } from '@rasm/web-ui/collections/query';
+import { CollectionQuery } from '@rasm/web-ui/collections/query';
+import { QueryKey } from '@rasm/web-ui/collections/query-key';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';

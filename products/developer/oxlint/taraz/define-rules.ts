@@ -35,9 +35,9 @@ type Definition<M extends string> = Pick<RuleMeta, 'defaultOptions' | 'schema'> 
 
 const listed = (findings: Findings<string>): readonly Finding<string>[] => (Array.isArray(findings) ? findings.flatMap(listed) : [findings].flatMap((finding) => (typeof finding === 'object' && 'node' in finding ? [finding] : [])));
 
-const isTranslated = ({ options: [option] }: Context, site: ESTree.Node): boolean => {
+const isTranslated = ({ options: [option], sourceCode }: Context, site: ESTree.Node): boolean => {
     const directives = typeof option === 'object' && option !== null && !Array.isArray(option) ? option['directives'] : undefined;
-    return Array.isArray(directives) && Node.isUnder(site, directives);
+    return Array.isArray(directives) && (Node.isUnder(site, directives) || Program.of(sourceCode).isInjected(site));
 };
 
 const defineRules = <const M extends Readonly<Record<string, string>>>(url: string, rules: { readonly [K in keyof M]: Definition<M[K]> }): Readonly<Record<string, CreateOnceRule>> =>

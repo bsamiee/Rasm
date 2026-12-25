@@ -4,7 +4,8 @@ import { Checkbox, CheckboxGroup, Input, RadioGroup } from 'effect/ui/kit';
 import { decorate } from '#/decorate';
 import { ListItem } from '#/display/list-item';
 import { InputField } from '#/input/field';
-import { joinSlots, type OptionInput, type Options, OptionSelection } from '#/input/option-selection';
+import { joinSlots } from '#/input/join-slots';
+import { type OptionInput, type Options, OptionSelection } from '#/input/option-selection';
 import type { Localized } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -5,7 +5,8 @@ import { Array, DateTime, Function, Match, Option, Predicate, Record, Schema, Sc
 import { UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, Popover } from 'effect/ui/kit';
-import { CollectionQuery, QueryKey } from '#/collections/query';
+import { CollectionQuery } from '#/collections/query';
+import { QueryKey } from '#/collections/query-key';
 import { decorate } from '#/decorate';
 import { type Localized, LocaleProvider } from '#/localization';
 

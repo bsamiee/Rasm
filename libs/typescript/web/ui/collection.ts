@@ -10,7 +10,8 @@ import { ListSelection } from '@rasm/web-interaction/selection/list';
 import { Array, DateTime, Equal, Function, HashSet, MutableRef, Number, type Optic, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, UndefinedOr } from 'effect';
 import { Mount, type Query, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
-import { CollectionQuery, QueryKey } from '#/collections/query';
+import { CollectionQuery } from '#/collections/query';
+import { QueryKey } from '#/collections/query-key';
 import { decorate, type StyleOptions } from '#/decorate';
 import { LocaleProvider, type Localized } from '#/localization';
 

@@ -1,6 +1,5 @@
 import { RecordQuery } from '@rasm/records/query';
 import { Array, Equal, Function, HashSet, Option, Record, Schema, Struct } from 'effect';
-import { Component, UiSchema } from 'effect/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -117,8 +116,6 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
     }
 }
 
-const QueryKey = Object.assign(Component.sharedKey({ name: 'Collection', schema: CollectionQuery, message: UiSchema.TaggedEnum({ Queried: { query: CollectionQuery } }), receives: ['Queried'] }), { Queried: UiSchema.TaggedEnum({ Queried: { query: CollectionQuery } }).Queried });
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CollectionQuery, QueryKey };
+export { CollectionQuery };

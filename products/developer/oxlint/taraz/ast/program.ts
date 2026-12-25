@@ -486,6 +486,12 @@ class Program {
         })(node);
     }
 
+    isInjected(node: ESTree.Node): boolean {
+        const callable = Node.closest(node, Node.isCallable);
+        const variable = this.variable(Node.as(callable, 'FunctionDeclaration')?.id) ?? (callable && this.bound(callable));
+        return callable !== undefined && ([callable, ...this.reads(variable)].some((site) => Node.key(site.parent) === 'func' && Node.key(Node.owner(Node.owner(site.parent, 'ObjectExpression', 'properties'), 'CallExpression', 'arguments')?.callee) === 'executeScript') || this.isInjected(callable));
+    }
+
     get runs(): readonly ESTree.Node[] {
         const held = this.members({ ManagedRuntime: ['make'] })
             .flatMap((member) => this.uses(Node.call(member) ?? member))

@@ -63,6 +63,7 @@
         "./input/combobox": "./input/combobox.ts",
         "./input/date": "./input/date.ts",
         "./collections/query": "./collections/query.ts",
+        "./collections/query-key": "./collections/query-key.ts",
         "./collections/table": "./collections/table.ts",
         "./input/field": "./input/field.ts",
         "./input/file": "./input/file.ts",
