@@ -1,7 +1,7 @@
 {
     "name": "@rasm/icu",
     "version": "0.1.0",
-    "description": "ICU4X compiled to WebAssembly as the icu module, with the Unicode properties, segmenters breaking lines by Unicode 17 rules, locale fallback, exemplar characters, and case mapping over data baked into the module, and the Burmese, Khmer, Lao, and Thai segmentation dictionaries in a blob the dictionaries module reads on first import",
+    "description": "ICU4X compiled to WebAssembly with Unicode properties, segmenters breaking lines by Unicode 17 rules, locale fallback, exemplar characters, and case mapping over data baked into the module, the Chinese and Japanese dictionary included, and the Burmese, Khmer, Lao, and Thai dictionaries as a data provider read on first import",
     "files": [
         "dist"
     ],
@@ -18,6 +18,10 @@
         "./dictionaries": {
             "types": "./dist/dictionaries.d.mts",
             "default": "./dist/dictionaries.mjs"
+        },
+        "./icu4x": {
+            "types": "./dist/lib/index.d.mts",
+            "default": "./dist/lib/index.mjs"
         },
         "./dist/*.wasm": "./dist/*.wasm",
         "./package.json": "./package.json"

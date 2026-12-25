@@ -93,7 +93,7 @@ stdenv.mkDerivation {
   };
 
   postPatch = ''
-    ast-grep scan --update-all --inline-rules "$(<${./rewrites.yml})" ffi/capi/src
+    ast-grep scan --update-all --inline-rules "$(<${./rewrites.yml})" ffi/capi/src components/segmenter/src/complex
   '';
 
   buildPhase = ''
