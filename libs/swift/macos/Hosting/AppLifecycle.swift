@@ -159,7 +159,9 @@ public import UnixSignals
         }
         var configuration = ServiceGroupConfiguration(services: held + background + managed, gracefulShutdownSignals: gracefulShutdownSignals, logger: logger)
         let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().standardizedFileURL
-        let ownTimeouts = declared.compactMap { service in service.declaration?.executable.url.resolvingSymlinksInPath().standardizedFileURL == executable ? service.declaration?.plist.exitTimeout : nil }
+        let ownTimeouts = declared.compactMap { service in
+            service.declaration?.executable.url.resolvingSymlinksInPath().standardizedFileURL == executable ? service.declaration?.plist.exitTimeout : nil
+        }
         configuration.maximumGracefulShutdownDuration = (ownTimeouts + [maximumShutdownDuration].compactMap(\.self)).min()
         let context: InstrumentationContext =
             InstrumentationContext.current

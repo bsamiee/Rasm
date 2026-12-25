@@ -32,19 +32,30 @@ struct TelemetryConfigurationTests {
         #expect(configuration.resourceAttributes["host.name"]?.isEmpty == false)
     }
 
-    @Test func configuresOTelSignalsAndPreferencesFallbacks() {
-        let disabled = Telemetry.makeOTelConfiguration(from: ["OTEL_SDK_DISABLED": "true", "OTEL_LOGS_EXPORTER": "otlp"], serviceName: "example.test", serviceVersion: "1.0")
-        expectNoDifference([disabled.logs.enabled, disabled.metrics.enabled, disabled.traces.enabled], [false, false, false])
+    @Test(arguments: [
+        (["OTEL_LOGS_EXPORTER": "otlp"], [true, false, false]), (["OTEL_LOGS_EXPORTER": "console"], [true, false, false]), (["OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost"], [true, true, true]),
+        (["OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost", "OTEL_METRICS_EXPORTER": "none"], [true, false, true]), (["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://localhost"], [false, false, true]),
+        (["OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost", "OTEL_SDK_DISABLED": "TRUE"], [false, false, false]), ([:], [false, false, false])
+    ]) func exportsTheSignalsAPersonAskedFor(stated: [String: String], signals: [Bool]) {
+        let configuration = Telemetry.makeOTelConfiguration(from: stated, serviceName: "example.test", serviceVersion: "1.0")
+        expectNoDifference([configuration.logs.enabled, configuration.metrics.enabled, configuration.traces.enabled], signals)
+    }
 
-        let enabled = Telemetry.makeOTelConfiguration(
-            from: ["OTEL_METRICS_EXPORTER": "none", "OTEL_RESOURCE_ATTRIBUTES": "host.name=studio,team=imaging", "OTEL_METRIC_EXPORT_INTERVAL": "15000"], serviceName: "example.test",
-            serviceVersion: "1.0", preferences: ["OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4319"])
-        expectNoDifference([enabled.logs.enabled, enabled.metrics.enabled, enabled.traces.enabled], [true, false, true])
-        expectNoDifference(enabled.serviceName, "example.test")
-        expectNoDifference(enabled.logs.otlpExporter.endpoint, "http://localhost:4319/v1/logs")
-        expectNoDifference(enabled.metrics.exportInterval, .milliseconds(15_000))
-        expectNoDifference(enabled.resourceAttributes["service.version"], "1.0")
-        expectNoDifference(enabled.resourceAttributes["host.name"], nil)
+    @Test func keepsTheResourceAPersonStated() {
+        let stated = ["OTEL_LOGS_EXPORTER": "otlp", "OTEL_RESOURCE_ATTRIBUTES": "host.name=studio, service.version=2", "OTEL_METRIC_EXPORT_INTERVAL": "15000"]
+        let configuration = Telemetry.makeOTelConfiguration(from: stated, serviceName: "example.test", serviceVersion: "1.0")
+        expectNoDifference([configuration.resourceAttributes["host.name"], configuration.resourceAttributes["service.version"]], [nil, nil])
+        expectNoDifference(configuration.resourceAttributes["os.type"], "darwin")
+        expectNoDifference(configuration.metrics.exportInterval, .seconds(15))
+    }
+
+    @Test func lendsEveryPreferenceToTheExportersUnderTheEnvironmentAndTakesItBack() {
+        let (preferred, both) = ("OTEL_EXPORTER_OTLP_HEADERS_\(UInt32.random(in: 0 ... .max))", "OTEL_EXPORTER_OTLP_TIMEOUT_\(UInt32.random(in: 0 ... .max))")
+        _ = unsafe setenv(both, "environment", 1)
+        defer { _ = unsafe unsetenv(both) }
+        let values: () -> [String?] = { [preferred, both].map { key in ProcessInfo.processInfo.environment[key] } }
+        let read = Telemetry.lending([preferred: "defaults", both: "defaults"], values)
+        expectNoDifference([read, values()], [["defaults", "environment"], [nil, "environment"]])
     }
 
     @Test func parsesLogFilterRulesAndReportsUnrecognizedLevels() {

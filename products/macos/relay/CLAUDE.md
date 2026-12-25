@@ -195,7 +195,7 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - Sign-in failures log as `account marked for sign-in` alone, once per change
 - Account operations run in a span and an Instruments signpost interval named by the operation
 - Main thread stalls over half a second log their stack when the limit passes and their whole length once the thread answers
-- MetricKit hang, CPU exception, disk write, and launch reports log pid, bundle id, and version
+- MetricKit crash, hang, CPU exception, disk write, and launch reports log their measures, pid, version, build of macOS, and the operations that ran
 - Daily MetricKit reports log those fields and the whole report under `report`
 - Crash reports of `app.rasm.relay` written since the last launch log one `FATAL` record each at launch
 - `codex app-server` standard error logs at `debug` under `Relay.CodexClient`, drained after the connection ends to keep a failing server's last lines
@@ -205,6 +205,5 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - `log.size`, `log.age`, and `log.backups` values take `-int`, and `log.filter` values take `-array`
 - `log.level` and `log.filter` apply while Relay runs
 - `OTEL_EXPORTER_OTLP_ENDPOINT` in the environment or defaults starts the OTLP export of each signal, and `OTEL_<SIGNAL>_EXPORTER` set to `none` leaves one out
-- Defaults also set `OTEL_SDK_DISABLED`, the per-signal endpoints, and `OTEL_METRIC_EXPORT_INTERVAL`
-- swift-otel's backend builders read every other `OTEL_*` key from the process environment alone, so launch warns for each one set in defaults alone
+- Defaults set every other `OTEL_*` key swift-otel reads too (headers, protocol, sampler, batch settings), and a variable of the environment wins over its default
 - Quitting cancels and awaits account tasks and shuts down Codex with a 5-second timeout, saves accounts, and gracefully shuts down telemetry services
