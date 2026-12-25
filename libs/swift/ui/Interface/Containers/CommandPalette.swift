@@ -33,8 +33,8 @@ public struct PanelSections<Primary: View, Results: View>: View {
     public var body: some View {
         let spacing = containerSpacing ?? theme.spacing.contentPadding
         VStack(alignment: .leading, spacing: sectionSpacing ?? theme.spacing.item) {
-            GlassEffectContainer(spacing: spacing) { primary }
-            results.map { results in GlassEffectContainer(spacing: spacing) { results } }
+            GlassEffectContainer(spacing: spacing) { primary }.environment(\.surfaceShadowEdges, results == nil ? .all : [.top, .horizontal])
+            results.map { results in GlassEffectContainer(spacing: spacing) { results }.environment(\.surfaceShadowEdges, [.bottom, .horizontal]) }
         }
     }
 }

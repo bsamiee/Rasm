@@ -88,6 +88,7 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isOnGlass) private var isOnGlass
+    @Environment(\.surfaceShadowEdges) private var shadowEdges
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.hairlineWidth) private var hairline
@@ -141,16 +142,22 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         let drawing = drawing
         let shadows = theme.elevation[elevation ?? drawing.elevation ?? theme.elevation.baseLevel].filter { $0.opacity > 0 && ($0.radius > 0 || $0.xOffset != 0 || $0.yOffset != 0) }
-        content.environment(\.isOnGlass, isOnGlass || drawing.glass != .identity).modifier(Grounded(fill: drawing.ground)).overlay {
+        content.environment(\.surfaceShadowEdges, .all).environment(\.isOnGlass, isOnGlass || drawing.glass != .identity).modifier(Grounded(fill: drawing.ground)).overlay {
             drawing.border.map { outline.stroke($0, lineWidth: drawing.borderWidth ?? hairline).allowsHitTesting(false).accessibilityHidden(true) }
         }.glassEffect(drawing.glass, in: outline).background { drawing.fill.map { outline.fill($0).allowsHitTesting(false).accessibilityHidden(true) } }.background {
-            shadows.isEmpty
-                ? nil
-                : ZStack {
-                    ForEach(Array(shadows.enumerated()), id: \.offset) { _, shadow in
-                        outline.fill(.black).shadow(color: theme.colors[shadow.role].swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, x: shadow.xOffset, y: shadow.yOffset)
-                    }
-                }.overlay { outline.fill(.white).blendMode(.destinationOut) }.compositingGroup().allowsHitTesting(false).accessibilityHidden(true)
+            let casting = ZStack {
+                ForEach(Array(shadows.enumerated()), id: \.offset) { _, shadow in
+                    outline.fill(.black).shadow(color: theme.colors[shadow.role].swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, x: shadow.xOffset, y: shadow.yOffset)
+                }
+            }.overlay { outline.fill(.white).blendMode(.destinationOut) }.compositingGroup().allowsHitTesting(false).accessibilityHidden(true)
+            switch (shadows.isEmpty, shadowEdges) {
+            case (true, _): EmptyView()
+            case (false, .all): casting
+            case (false, _):
+                let fade = shadows.map(\.radius).max() ?? 0
+                let reach = shadows.map { 3 * $0.radius + max(abs($0.xOffset), abs($0.yOffset)) }.max() ?? 0
+                casting.mask { Rectangle().padding(shadowEdges, -reach).padding(Edge.Set.all.subtracting(shadowEdges), fade).blur(radius: fade / 2) }
+            }
         }.contentShape([.interaction, .focusEffect], outline)
     }
 }
@@ -178,7 +185,10 @@ extension SurfaceStyle.Tier {
     public static var field: Self { .field() }
 }
 
-extension EnvironmentValues { @Entry public var isOnGlass = false }
+extension EnvironmentValues {
+    @Entry public var isOnGlass = false
+    @Entry public var surfaceShadowEdges: Edge.Set = .all
+}
 
 extension View {
     public func grounded(on fill: AdaptiveColor?) -> some View { modifier(Grounded(fill: fill)) }

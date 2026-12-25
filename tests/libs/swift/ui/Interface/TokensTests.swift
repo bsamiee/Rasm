@@ -3,6 +3,7 @@ internal import Color
 internal import CustomDump
 internal import Foundation
 internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
@@ -124,5 +125,12 @@ struct TokensTests {
         let (standard, increased) = (palette.resolved(for: scheme), palette.resolved(for: scheme, contrast: .increased))
         #expect(increased[.muted].meets(.body, against: [increased[.canvas]]))
         #expect(increased[.muted].margin(.body, against: [increased[.canvas]]) > standard[.muted].margin(.body, against: [standard[.canvas]]))
+    }
+
+    @MainActor @Test(arguments: [(Edge.Set.all, true), ([.top, .horizontal], false)]) func aSurfaceCastsNoShadowOverTheEdgeAnotherStandsAt(edges: Edge.Set, reachesBelow: Bool) throws {
+        let piece = Color.clear.frame(width: 80, height: 80).surface(.opaque(), in: Rectangle(), elevation: .overlay).environment(\.surfaceShadowEdges, edges)
+        let drawn = try Offscreen(scale: 1).raster(of: piece, size: CGSize(width: 160, height: 160))
+        #expect((drawn[80, 130].w > 4) == reachesBelow)
+        #expect(drawn[30, 80].w > 4)
     }
 }
