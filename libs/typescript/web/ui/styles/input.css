@@ -375,11 +375,9 @@
     [part~='inputGroup']:has([part~='InputRichText-editor']:focus-visible) { outline: var(--focus-ring) solid var(--tone-border); outline-offset: calc(-1 * var(--border-width)); }
 
     [part~='InputRichText-unsupported'] { padding-inline: var(--space-3xs); color: var(--color-secondary); background: var(--color-panel); border: 1px solid var(--color-separator); border-radius: calc(var(--radius-control) / 2); }
-}
 
-/* --- [HANDLES] ---------------------------------------------------------------------- */
+    /* --- [HANDLES] */
 
-@layer components {
     [part~='Field-group']:has(> :is([part~='InputSlider-control'], [part~='InputXyPad-control'], [part~='InputColor-editor'], [part~='InputGradient-editor'])) { display: grid; grid-template-columns: minmax(0, 1fr); inline-size: 100%; }
 
     :is([part~='InputSlider-control'], [part~='InputXyPad-control'], [part~='InputGradient-track']) {
