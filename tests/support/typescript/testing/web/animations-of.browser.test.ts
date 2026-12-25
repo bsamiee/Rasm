@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { Effect } from 'effect';
+import { Effect, Fiber } from 'effect';
 import { vi } from 'vitest';
 import { animationsOf } from '#/web/animations-of';
 import { attachElement } from '#/web/attach-element';
@@ -59,6 +59,24 @@ it.effect(
             ['running', 'finished', 'running'],
         );
         assert.strictEqual(getComputedStyle(element).translate, '0px');
+    }),
+);
+
+it.live(
+    'waits for the last of what moves, through a transition another one replaces',
+    Effect.fnUntraced(function* () {
+        const element = yield* attachElement('div');
+        element.setAttribute('style', 'opacity: 1; transition: opacity 200ms linear');
+        assert.strictEqual(getComputedStyle(element).opacity, '1');
+        element.style.setProperty('opacity', '0');
+        const [replaced] = element.getAnimations();
+        const endless = element.animate({ scale: [1, 2] }, { duration: 1000, iterations: Infinity });
+        const waiting = yield* Effect.forkChild(animationsOf(element).settle, { startImmediately: true });
+        yield* Effect.promise(() => vi.waitUntil(() => Number.parseFloat(getComputedStyle(element).opacity) < 0.8));
+        element.style.setProperty('opacity', '1');
+
+        yield* Fiber.join(waiting);
+        assert.deepStrictEqual([replaced?.playState, endless.playState, getComputedStyle(element).opacity], ['idle', 'running', '1']);
     }),
 );
 

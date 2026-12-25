@@ -1,6 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { expect, it } from '@effect/vitest';
+import { animationsOf } from '@rasm/testing/web/animations-of';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect, Struct } from 'effect';
@@ -14,7 +15,10 @@ const findTab = (number: number) => page.getByRole('option', { name: `Tab ${numb
 
 const measureTab = (number: number) => findTab(number).element().getBoundingClientRect();
 
-const waitForLayout = Effect.promise(() => vi.waitUntil(() => page.getByRole('option').elements().length !== 7, { timeout: 5000 })).pipe(Effect.andThen(Effect.suspend(() => Effect.forEach(document.getAnimations(), ({ finished }) => Effect.promise(() => finished), { concurrency: 'unbounded', discard: true }))));
+const waitForLayout = Effect.andThen(
+    Effect.promise(() => vi.waitUntil(() => page.getByRole('option').elements().length !== 7, { timeout: 5000 })),
+    animationsOf(document.documentElement).settle,
+);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

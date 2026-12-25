@@ -1,6 +1,7 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it, vi } from '@effect/vitest';
+import { animationsOf } from '@rasm/testing/web/animations-of';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { HeadingLevel } from '@rasm/web-ui/heading-level';
@@ -68,7 +69,7 @@ const openPopup = Effect.fnUntraced(function* ({ width = 900, ...props }: typeof
 const measure = Effect.fnUntraced(function* (locator: Locator) {
     const element = yield* Effect.promise(() => locator.findElement());
     yield* Effect.promise(() => vi.waitUntil(() => !element.matches('[data-starting-style]')));
-    yield* Effect.forEach(element.getAnimations({ subtree: true }), ({ finished }) => Effect.promise(() => finished), { concurrency: 'unbounded' });
+    yield* animationsOf(element).settle;
     return element.getBoundingClientRect();
 });
 
