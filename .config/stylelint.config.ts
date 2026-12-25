@@ -14,7 +14,7 @@ import type { Config } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
 import defensive from 'stylelint-plugin-defensive-css';
 import taraz from 'stylelint-taraz';
-import { themeReference } from 'stylelint-taraz/theme-loader';
+import { themeReference } from 'stylelint-taraz/theme-reference';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ const stylelintConfig: Config = {
     ignoreFiles: IGNORED.map((glob) => join(WORKSPACE_ROOT, glob)),
 
     extends: ['stylelint-config-standard', '@double-great/stylelint-a11y/strict', taraz],
-    plugins: [...rulePlugins, '@csstools/stylelint-no-invalid-at-import-rules-when-bundling', '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-gamut', 'stylelint-high-performance-animation', 'stylelint-order'],
+    plugins: [...rulePlugins, '@csstools/stylelint-no-invalid-at-import-rules-when-bundling', '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-high-performance-animation', 'stylelint-order'],
 
     rules: {
         // --- [PLUGIN_RULES]
@@ -96,38 +96,10 @@ const stylelintConfig: Config = {
         ...Object.fromEntries(rulePlugins.flatMap((plugin) => ('ruleName' in plugin && !/\/m(?:ax|in)-/v.test(plugin.ruleName) ? [[plugin.ruleName, true]] : []))),
         '@csstools/stylelint-no-invalid-at-import-rules-when-bundling': true,
         '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown': true,
-        'a11y/content-property-no-static-value': null,
-        'a11y/line-height-is-vertical-rhythmed': null,
-        'a11y/media-prefers-color-scheme': null,
-        'a11y/media-prefers-reduced-motion': null,
-        'a11y/no-display-none': null,
-        'a11y/selector-pseudo-class-focus': null,
-        'defensive-css/no-fixed-sizes': null,
-        'defensive-css/no-mixed-vendor-prefixes': null,
-        'defensive-css/no-user-select-none': null,
-        'defensive-css/require-at-layer': null,
-        'defensive-css/require-background-repeat': null,
-        'defensive-css/require-custom-property-fallback': null,
         'defensive-css/require-dynamic-viewport-height': [true, { properties: { 'min-block-size': true }, severity: 'error' }],
-        'defensive-css/require-flex-wrap': null,
-        'defensive-css/require-grid-minmax': null,
-        'defensive-css/require-named-grid-lines': null,
-        'defensive-css/require-prefers-reduced-motion': null,
-        'defensive-css/require-pure-selectors': null,
-        'defensive-css/require-scrollbar-gutter': null,
-        'gamut/color-no-out-gamut-range': true,
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,
         'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['display'] }],
-        'projectwallace/no-duplicate-anchor-names': null,
-        'projectwallace/no-duplicate-container-names': null,
-        'projectwallace/no-duplicate-custom-properties': null,
-        'projectwallace/no-duplicate-keyframes': null,
-        'projectwallace/no-duplicate-registered-properties': null,
-        'projectwallace/no-invalid-property-registration': null,
-        'projectwallace/no-invalid-z-index': null,
-        'projectwallace/no-property-shorthand': null,
-        'projectwallace/no-pseudo-elements-in-is-where': null,
 
         // --- [CORE_RULES]
 
@@ -144,16 +116,10 @@ const stylelintConfig: Config = {
         'import-notation': 'string',
         'keyframe-selector-notation': 'percentage',
         'media-feature-name-disallowed-list': [/^(?:max-|min-)?device-(?:aspect-ratio|height|width)$/iv, VENDOR_PREFIX],
-        'media-feature-name-no-vendor-prefix': null,
-        'no-descending-specificity': null,
         'no-unknown-animations': true,
-        'number-max-precision': null,
         'property-disallowed-list': [VENDOR_PREFIX],
         'property-layout-mappings': 'flow-relative',
-        'property-no-vendor-prefix': null,
         'relative-selector-nesting-notation': 'implicit',
-        'selector-class-pattern': null,
-        'selector-no-vendor-prefix': null,
         'selector-pseudo-class-disallowed-list': [VENDOR_PREFIX],
         'selector-pseudo-element-disallowed-list': [VENDOR_PREFIX],
         'unit-layout-mappings': 'flow-relative',
@@ -161,6 +127,54 @@ const stylelintConfig: Config = {
         'value-keyword-case': ['lower', { ignoreKeywords: [new RegExp(`^(?:${systemColors});?$`, 'iu')] }],
         'value-keyword-layout-mappings': 'flow-relative',
         'value-type-custom-property-required-list': [['color', 'easing-function'], { ignoreValues: ['transparent', 'currentcolor', new RegExp(`^(?:${systemColors}|${easings})$`, 'iu')] }],
+
+        // --- [HOLDS_CODE_TO_A_NUMBER]
+
+        'a11y/line-height-is-vertical-rhythmed': null,
+        'number-max-precision': null,
+
+        // --- [ANOTHER_ROW_OWNS_IT]
+
+        'defensive-css/no-mixed-vendor-prefixes': null,
+        'defensive-css/require-at-layer': null,
+        'defensive-css/require-custom-property-fallback': null,
+        'defensive-css/require-grid-minmax': null,
+        'media-feature-name-no-vendor-prefix': null,
+        'projectwallace/no-duplicate-keyframes': null,
+        'projectwallace/no-duplicate-registered-properties': null,
+        'projectwallace/no-invalid-property-registration': null,
+        'projectwallace/no-invalid-z-index': null,
+        'projectwallace/no-pseudo-elements-in-is-where': null,
+        'property-no-vendor-prefix': null,
+        'selector-no-vendor-prefix': null,
+
+        // --- [REFUSES_EXPRESSION_FORMS]
+
+        'defensive-css/require-pure-selectors': null,
+        'projectwallace/no-property-shorthand': null,
+
+        // --- [DEMANDS_TEXT_NO_READER_USES]
+
+        'defensive-css/require-background-repeat': null,
+        'defensive-css/require-named-grid-lines': null,
+
+        // --- [REPORTS_CORRECT_CODE]
+
+        'a11y/content-property-no-static-value': null,
+        'a11y/media-prefers-color-scheme': null,
+        'a11y/media-prefers-reduced-motion': null,
+        'a11y/no-display-none': null,
+        'a11y/selector-pseudo-class-focus': null,
+        'defensive-css/no-fixed-sizes': null,
+        'defensive-css/no-user-select-none': null,
+        'defensive-css/require-flex-wrap': null,
+        'defensive-css/require-prefers-reduced-motion': null,
+        'defensive-css/require-scrollbar-gutter': null,
+        'no-descending-specificity': null,
+        'projectwallace/no-duplicate-anchor-names': null,
+        'projectwallace/no-duplicate-container-names': null,
+        'projectwallace/no-duplicate-custom-properties': null,
+        'selector-class-pattern': null,
     },
 
     overrides,

@@ -22,6 +22,8 @@ Longhands report when a later shorthand of the same block resets them:
 
 Declarations inside `@starting-style` report when a later rule with the same selector sets the same property under no narrower condition. `@starting-style` adds no specificity, so the later value wins and the transition never starts.
 
+Definitions with a name report when a later one of the same name sits beside them, as the later one replaces the whole definition: `@counter-style`, `@custom-media`, `@font-palette-values`, `@keyframes`, `@position-try` and `@property`. A definition under `@media` or `@supports` stays unreported, as it replaces the other only while its condition holds.
+
 Declarations marked `!important` report only before another `!important` one.
 
 Reports carry no fix. Moving the declaration turns on an effect the page renders without today, and deleting it drops the effect its author asked for.

@@ -30,6 +30,7 @@ it.for([
 
 it.for([
     ['a viewport unit that ignores browser bars', '@layer a { .sheet { min-block-size: 100vb; } }', 'defensive-css/require-dynamic-viewport-height'],
+    ['a color no sRGB screen shows', '@layer tokens { :root { --accent: oklch(70% 0.25 150deg); } }\n\n@layer a { .panel { color: var(--accent); } }', 'taraz/no-out-of-gamut-colors'],
     ['an unused shorthand registration', '@property --unused <number>: 0;', 'projectwallace/no-unused-custom-properties'],
     ['one unused name in a registration list', "@property --used, --unused { initial-value: 0; syntax: '<number>'; }\n\n@layer a { .progress { opacity: var(--used); } }", 'projectwallace/no-unused-custom-properties'],
 ] as const)('reports %s', async ([, code, rule]) => {

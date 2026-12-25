@@ -1,47 +1,18 @@
 import syntaxPatches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import { Record, Schema } from 'effect';
 import type { Config } from 'stylelint';
-import { blinkCompositorTraps } from '#/rules/blink-compositor-traps';
-import { gridMinmax } from '#/rules/grid-minmax';
-import { noDuplicateRuleBodies } from '#/rules/no-duplicate-rule-bodies';
-import { noLogicalPhysicalTranslate } from '#/rules/no-logical-physical-translate';
-import { noNestedCalc } from '#/rules/no-nested-calc';
-import { noOverriddenDeclarations } from '#/rules/no-overridden-declarations';
-import { noRawTokenLiterals } from '#/rules/no-raw-token-literals';
-import { noRedundantReferences } from '#/rules/no-redundant-references';
-import { noRepeatedIfExpression } from '#/rules/no-repeated-if-expression';
-import { noUnknownReferences } from '#/rules/no-unknown-references';
-import { noVariantLadder } from '#/rules/no-variant-ladder';
-import { preferLightDark } from '#/rules/prefer-light-dark';
-import { preferShortFunctions } from '#/rules/prefer-short-functions';
-import { preferStatePseudoClass } from '#/rules/prefer-state-pseudo-class';
-import { requireEllipsisContract } from '#/rules/require-ellipsis-contract';
-import { requireLayer } from '#/rules/require-layer';
-import { requireTypedProperty } from '#/rules/require-typed-property';
-import { shadowDomUnits } from '#/rules/shadow-dom-units';
+import { animations } from '#/rules/animations';
+import { cascade } from '#/rules/cascade';
+import { conditions } from '#/rules/conditions';
+import { customProperties } from '#/rules/custom-properties';
+import { duplicates } from '#/rules/duplicates';
+import { functions } from '#/rules/functions';
+import { layout } from '#/rules/layout';
+import { painting } from '#/rules/painting';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugins = [
-    blinkCompositorTraps,
-    gridMinmax,
-    noDuplicateRuleBodies,
-    noLogicalPhysicalTranslate,
-    noNestedCalc,
-    noOverriddenDeclarations,
-    noRawTokenLiterals,
-    noRedundantReferences,
-    noRepeatedIfExpression,
-    noUnknownReferences,
-    noVariantLadder,
-    preferLightDark,
-    preferShortFunctions,
-    preferStatePseudoClass,
-    requireEllipsisContract,
-    requireLayer,
-    requireTypedProperty,
-    shadowDomUnits,
-];
+const plugins = [...animations, ...cascade, ...conditions, ...customProperties, ...duplicates, ...functions, ...layout, ...painting];
 
 const taraz = {
     plugins,

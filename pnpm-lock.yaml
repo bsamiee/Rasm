@@ -645,6 +645,9 @@ catalogs:
     color-space:
       specifier: 3.6.0
       version: 3.6.0
+    colorjs.io:
+      specifier: 0.7.1
+      version: 0.7.1
     core-js:
       specifier: 3.52.0
       version: 3.52.0
@@ -921,9 +924,6 @@ catalogs:
     stylelint-declaration-block-no-ignored-properties:
       specifier: 3.1.0
       version: 3.1.0
-    stylelint-gamut:
-      specifier: 2.0.2
-      version: 2.0.2
     stylelint-high-performance-animation:
       specifier: 2.1.0
       version: 2.1.0
@@ -1050,7 +1050,6 @@ overrides:
   '@pulumi/pulumi': 3.284.0-alpha.x86a5f47
   '@types/node': 26.6.12
   bun-ffi-structs@0.3.1>typescript:peer: ^5 || ^6
-  colorjs.io: 0.7.1
   rimraf@5: 6.1.6
   vitest@~5.1.2>@vitest/browser-playwright:peer: '-'
   vitest@~5.1.2>@vitest/ui:peer: '-'
@@ -1307,9 +1306,6 @@ importers:
       stylelint-declaration-block-no-ignored-properties:
         specifier: 'catalog:'
         version: 3.1.0(stylelint@18.3.0)
-      stylelint-gamut:
-        specifier: 'catalog:'
-        version: 2.0.2(stylelint@18.3.0)
       stylelint-high-performance-animation:
         specifier: 'catalog:'
         version: 2.1.0(stylelint@18.3.0)
@@ -1733,7 +1729,7 @@ importers:
         specifier: workspace:*
         version: link:../../../developer/vite
       colorjs.io:
-        specifier: 0.7.1
+        specifier: 'catalog:'
         version: 0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d)
       core-js:
         specifier: 'catalog:'
@@ -2175,7 +2171,7 @@ importers:
         specifier: 'catalog:'
         version: 3.6.0
       colorjs.io:
-        specifier: 0.7.1
+        specifier: 'catalog:'
         version: 0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d)
       culori:
         specifier: 'catalog:'
@@ -4414,7 +4410,7 @@ importers:
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       colorjs.io:
-        specifier: 0.7.1
+        specifier: 'catalog:'
         version: 0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d)
       effect:
         specifier: 'catalog:'
@@ -5470,7 +5466,7 @@ importers:
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       colorjs.io:
-        specifier: 0.7.1
+        specifier: 'catalog:'
         version: 0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d)
       effect:
         specifier: 'catalog:'
@@ -15552,12 +15548,6 @@ packages:
     peerDependencies:
       stylelint: ^17.0.0 || ^18.0.0
 
-  stylelint-gamut@2.0.2:
-    resolution: {integrity: sha512-vKWMK7rj0O7pkgsI+Qv2orzIAMpM0aBe8eKoK8qHvmcP5mx3tDUeKBlKVP/gDqVWBZ7bvzxe0K1BJs1RjHxqNA==}
-    engines: {node: '>=20.19.0'}
-    peerDependencies:
-      stylelint: ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0 || ^18.0.0
-
   stylelint-high-performance-animation@2.1.0:
     resolution: {integrity: sha512-VmWdi9ImcvwO45ub+rvrayYTnTdz582QTmFs+B0vG/JUtFwCnXQzhE/tQmdlnl9bL6r/ZNctSN/nytpHbncehA==}
     peerDependencies:
@@ -24542,11 +24532,6 @@ snapshots:
 
   stylelint-declaration-block-no-ignored-properties@3.1.0(stylelint@18.3.0):
     dependencies:
-      stylelint: 18.3.0
-
-  stylelint-gamut@2.0.2(stylelint@18.3.0):
-    dependencies:
-      colorjs.io: 0.7.1(patch_hash=52f7df22057c4e340fe1cae66ef4decf85ec909a55ad455461a5b0206486805d)
       stylelint: 18.3.0
 
   stylelint-high-performance-animation@2.1.0(stylelint@18.3.0):

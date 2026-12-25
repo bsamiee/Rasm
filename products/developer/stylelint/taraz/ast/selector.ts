@@ -1,26 +1,22 @@
-import { isTokenIdent, isTokenWhitespace, tokenize } from '@csstools/css-tokenizer';
+import { isTokenWhitespace, tokenize } from '@csstools/css-tokenizer';
 import { resolveNestedSelector } from '@csstools/selector-resolve-nested';
-import { Array, Option, pipe, Result, Schema } from 'effect';
-import type { AtRule, Declaration, Rule } from 'postcss';
+import { Array, Option, Result, Schema } from 'effect';
+import type { Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
-import { Source } from '#/ast/source';
+import { NodeText } from '#/ast/node-text';
+import { Nodes } from '#/ast/nodes';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SHADOW_PSEUDOS = new Set([':host', ':host-context', '::slotted']);
-const DIRECTION = new Set([':dir']);
-const DESCENT = new Set([' ', '>']);
-const MATCHES = new Set([':is', ':where']);
-const SAME_ELEMENT = new Set([...MATCHES, ':not']);
 const parser = selectorParser();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Selector extends Source<Rule> {
-    static readonly #read = (rule: Rule): string => Source.verbatim(rule.selector, rule.raws.selector);
-    static readonly of = Source.cached(Selector.#read, (fields): Selector => new Selector(fields));
+class Selector extends NodeText<Rule> {
+    static readonly #read = (rule: Rule): string => NodeText.verbatim(rule.selector, rule.raws.selector);
+    static readonly of = NodeText.cached(Selector.#read, (fields): Selector => new Selector(fields));
 
-    readonly ast = Result.getSuccess(Result.try(() => parser.astSync(this.source)));
+    readonly ast = Result.getSuccess(Result.try(() => parser.astSync(this.text)));
     readonly offset = 0;
     #resolution?: { readonly parent: Option.Option<selectorParser.Root> | undefined; readonly ast: Option.Option<selectorParser.Root> };
 
@@ -28,19 +24,16 @@ class Selector extends Source<Rule> {
         this.node.assign({ selector: text });
     }
 
-    static owner({ parent }: AtRule | Declaration | Rule): Option.Option<Rule> {
-        return parent?.type === 'atrule' ? Selector.owner(parent) : Option.liftPredicate(parent, (node) => node?.type === 'rule');
+    static #nest(own: Option.Option<selectorParser.Root>, parent: Option.Option<selectorParser.Root>): Option.Option<selectorParser.Root> {
+        return Option.flatMap(Option.all([own, parent]), ([inner, outer]) => Result.getSuccess(Result.try(() => resolveNestedSelector(inner, outer))));
     }
 
     get resolved(): Option.Option<selectorParser.Root> {
-        const parent = Option.map(Selector.owner(this.node), (ancestor) => Selector.of(ancestor).resolved).pipe(Option.getOrUndefined);
+        const parent = Option.map(Nodes.owner(this.node), (ancestor) => Selector.of(ancestor).resolved).pipe(Option.getOrUndefined);
         const held = this.#resolution;
-        return held !== undefined && held.parent === parent
-            ? held.ast
-            : pipe(parent === undefined ? this.ast : Option.flatMap(Option.all([this.ast, parent]), ([own, outer]) => Result.getSuccess(Result.try(() => resolveNestedSelector(own, outer)))), (ast) => {
-                  this.#resolution = { parent, ast };
-                  return ast;
-              });
+        const current = held !== undefined && held.parent === parent ? held : { parent, ast: parent === undefined ? this.ast : Selector.#nest(this.ast, parent) };
+        this.#resolution = current;
+        return current.ast;
     }
 
     // --- [NODES]
@@ -51,12 +44,11 @@ class Selector extends Source<Rule> {
 
     static pseudoName({ value }: selectorParser.Pseudo): string {
         const colons = value.startsWith('::') ? 2 : 1;
-        const [name] = value.includes('\\') ? tokenize({ css: value.slice(colons) }) : [];
-        return isTokenIdent(name) ? `${value.slice(0, colons)}${name[4].value.toLowerCase()}` : value.toLowerCase();
+        return `${value.slice(0, colons)}${Nodes.unescape(value.slice(colons)).toLowerCase()}`;
     }
 
-    static isPseudo(node: selectorParser.Container<string, selectorParser.Node> | selectorParser.Node | undefined, names: ReadonlySet<string>): node is selectorParser.Pseudo {
-        return selectorParser.isPseudo(node) && names.has(Selector.pseudoName(node));
+    static isPseudo(...names: readonly string[]) {
+        return (node: selectorParser.Container<string, selectorParser.Node> | selectorParser.Node | undefined): node is selectorParser.Pseudo => selectorParser.isPseudo(node) && names.includes(Selector.pseudoName(node));
     }
 
     static compound(node: selectorParser.Node): readonly selectorParser.Node[] {
@@ -64,8 +56,8 @@ class Selector extends Source<Rule> {
         return parts.filter((part) => part.includes(node)).flatMap((part) => part.filter((item) => !selectorParser.isCombinator(item)));
     }
 
-    has(names: ReadonlySet<string>): boolean {
-        return Option.exists(this.ast, (ast) => Selector.nodes(ast).some((node) => Selector.isPseudo(node, names)));
+    has(...pseudos: readonly string[]): boolean {
+        return Option.exists(this.ast, (ast) => Selector.nodes(ast).some(Selector.isPseudo(...pseudos)));
     }
 
     // --- [IDENTITY]
@@ -81,7 +73,7 @@ class Selector extends Source<Rule> {
                 nodes.some(
                     (part, index) =>
                         selectorParser.isCombinator(part) &&
-                        DESCENT.has(part.value) &&
+                        (part.value === ' ' || part.value === '>') &&
                         !nodes.slice(index).some((later) => selectorParser.isCombinator(later) && later.value === '||') &&
                         enclosing.some(({ text, size }) => {
                             const first = Math.max(0, nodes.slice(0, index).findLastIndex(selectorParser.isCombinator) + 2 - size);
@@ -110,7 +102,7 @@ class Selector extends Source<Rule> {
 
     static #types(node: selectorParser.Node, scope?: ReadonlySet<string>): ReadonlySet<string> | undefined {
         const outer = selectorParser.isNesting(node) ? scope : undefined;
-        const matched = Selector.isPseudo(node, MATCHES) ? Selector.#subjects(node.nodes, scope) : outer;
+        const matched = Selector.isPseudo(':is', ':where')(node) ? Selector.#subjects(node.nodes, scope) : outer;
         return selectorParser.isTag(node) ? new Set([node.value.toLowerCase()]) : matched;
     }
 
@@ -137,7 +129,7 @@ class Selector extends Source<Rule> {
         const compound = Selector.compound(node);
         const outer = node.parent?.parent;
         const isSubject = node.parent?.nodes.slice(-1).some((last) => compound.includes(last)) === true;
-        return common([...compound.map((part) => Selector.#types(part, scope)), isSubject && Selector.isPseudo(outer, SAME_ELEMENT) ? Selector.elements(outer, scope) : undefined]);
+        return common([...compound.map((part) => Selector.#types(part, scope)), isSubject && Selector.isPseudo(':is', ':not', ':where')(outer) ? Selector.elements(outer, scope) : undefined]);
     }
 
     // --- [CONTEXT]
@@ -147,12 +139,8 @@ class Selector extends Source<Rule> {
     }
 
     get direction() {
-        const directions = Array.fromOption(this.resolved).flatMap((ast) => ast.map(({ nodes }) => Array.findFirst(nodes.slice(-1).flatMap(Selector.compound), (node) => (Selector.isPseudo(node, DIRECTION) ? Option.liftPredicate(node.nodes.toString().trim().toLowerCase(), isDirection) : Option.none()))));
+        const directions = Array.fromOption(this.resolved).flatMap((ast) => ast.map(({ nodes }) => Array.findFirst(nodes.slice(-1).flatMap(Selector.compound), (node) => (Selector.isPseudo(':dir')(node) ? Option.liftPredicate(node.nodes.toString().trim().toLowerCase(), isDirection) : Option.none()))));
         return Option.flatMap(Option.all(directions), (found) => Option.filter(Array.head(found), (first) => found.every((direction) => direction === first)));
-    }
-
-    static isShadow(rule: Rule): boolean {
-        return rule.selector.includes(':') && Selector.of(rule).has(SHADOW_PSEUDOS);
     }
 }
 
