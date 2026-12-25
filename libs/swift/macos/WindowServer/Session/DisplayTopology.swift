@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 internal import AsyncAlgorithms
 internal import CoreGraphics
@@ -23,7 +24,7 @@ public struct DisplayTopology: Equatable, Sendable {
             let (areas, focus, layout) = await MainActor.run { (Display.screens(), NSScreen.main?.displayID, connection.spaceLayout) }
             let activeIDs = Set(areas.map(\.id))
             let selected = focus.flatMap { id in activeIDs.contains(id) ? id : nil } ?? CGEvent(source: nil).flatMap { event in areas.first { area in area.bounds.contains(event.location) }?.id }
-            let observed = Dictionary(connection.managedDisplays().map { ($0.displayUUID, $0) }, uniquingKeysWith: { first, _ in first })
+            let observed = connection.managedDisplays().keyed(by: \.displayUUID) { _, first, _ in first }
             let surfaces = Dictionary(
                 areas.compactMap { area -> (UUID, ManagedDisplayRecord)? in
                     let record =
