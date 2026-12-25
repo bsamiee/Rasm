@@ -35,6 +35,17 @@ module CDarwin {
         export *
     }
 
+    module PowerSources {
+
+        // --- [HEADERS]
+
+        header "power_sources.h"
+
+        // --- [EXPORTS]
+
+        export *
+    }
+
     module Quarantine {
 
         // --- [HEADERS]

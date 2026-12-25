@@ -22,8 +22,8 @@ private var ups: [String: Any] {
     ]
 }
 
-private func read(_ descriptions: [[String: Any]], providing provider: String, seconds: TimeInterval) throws(HostError) -> PowerSources {
-    try PowerSources(descriptions: descriptions, providing: provider, remainingSeconds: seconds, batteryWarningLevel: kIOPSLowBatteryWarningNone, adapterWatts: nil)
+private func read(_ descriptions: [[String: Any]], accessories: [[String: Any]] = [], providing provider: String, seconds: TimeInterval) throws(HostError) -> PowerSources {
+    try PowerSources(descriptions: descriptions, accessories: accessories, providing: provider, remainingSeconds: seconds, batteryWarningLevel: kIOPSLowBatteryWarningNone, adapterWatts: nil)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -56,5 +56,17 @@ struct PowerSourcesTests {
     @Test func namesTheFieldASourceLacks() {
         let failure = #expect(throws: HostError.self) { try read([battery.filter { field in field.key != kIOPSNameKey }], providing: kIOPMACPowerKey, seconds: kIOPSTimeRemainingUnlimited) }
         expectNoDifference(failure, .absent(.powerSourceField(kIOPSNameKey)))
+    }
+
+    @Test func keepsTheBatteryOfTheMacBesideAnAccessoryItCannotRead() throws {
+        let ear: [String: Any] = [
+            "Current Capacity": 40, "Is Charging": false, "Is Present": true, "Max Capacity": 100, "Name": "AirPods", "Power Source ID": 7, "Power Source State": "Battery Power",
+            "Type": "Accessory Source", "Accessory Category": "Headphone", "Group Identifier": "pair", "Part Identifier": "Left"
+        ]
+        let mouse = ear.merging(["Name": "Mouse", "Power Source ID": 5, "Accessory Category": "Mouse", "Part Identifier": "Unheard Of"]) { _, next in next }
+        let stateless = ear.filter { field in field.key != "Power Source State" }
+        let sources = try read([battery], accessories: [ear, stateless, mouse], providing: kIOPMACPowerKey, seconds: kIOPSTimeRemainingUnlimited)
+        expectNoDifference(sources.sources.map(\.name), ["InternalBattery-0"])
+        expectNoDifference(sources.accessories.map(\.type), [.accessory(.init(category: .mouse, group: "pair", part: nil)), .accessory(.init(category: .headphone, group: "pair", part: .left))])
     }
 }

@@ -1,3 +1,5 @@
+internal import CDarwin.PowerSources
+internal import CasePathsCore
 public import Foundation
 public import IOKit.ps
 
@@ -8,7 +10,38 @@ public struct PowerSources: Equatable, Sendable {
         public enum Kind: Equatable, Sendable {
             case internalBattery
             case ups
+            case accessory(Accessory)
             case other(String)
+        }
+
+        public struct Accessory: Equatable, Sendable {
+            public enum Category: String, Sendable {
+                case headphone = "Headphone"
+                case headset = "Headset"
+                case audioBatteryCase = "Audio Battery Case"
+                case batteryCase = "Battery Case"
+                case hearingAid = "HearingAid"
+                case speaker = "Speaker"
+                case watch = "Watch"
+                case gameController = "Game Controller"
+                case keyboard = "Keyboard"
+                case trackpad = "Trackpad"
+                case mouse = "Mouse"
+                case pencil = "Pencil"
+            }
+
+            public enum Part: String, Sendable {
+                case left = "Left"
+                case right = "Right"
+                case enclosure = "Case"
+                case single = "Single"
+                case combined = "Combined"
+                case other = "Other"
+            }
+
+            public let category: Category?
+            public let group: String?
+            public let part: Part?
         }
 
         public enum State: Equatable, Sendable {
@@ -48,6 +81,8 @@ public struct PowerSources: Equatable, Sendable {
         case provider
         case timeRemaining
         case lowBattery
+        case connectedAccessories
+        case accessoryDetails
 
         var notificationName: String {
             switch self {
@@ -56,11 +91,14 @@ public struct PowerSources: Equatable, Sendable {
             case .provider: kIOPSNotifyPowerSource
             case .timeRemaining: kIOPSNotifyTimeRemaining
             case .lowBattery: kIOPSNotifyLowBattery
+            case .connectedAccessories: "com.apple.system.accpowersources.attach"
+            case .accessoryDetails: "com.apple.system.accpowersources.timeremaining"
             }
         }
     }
 
     public let sources: [Source]
+    public let accessories: [Source]
     public let provider: Provider
     public let timeRemaining: TimeRemaining
     public let batteryWarningLevel: IOPSLowBatteryWarningLevel
@@ -79,6 +117,11 @@ extension PowerSources.Source {
             switch named {
             case kIOPSInternalBatteryType: .internalBattery
             case kIOPSUPSType: .ups
+            case "Accessory Source":
+                .accessory(
+                    Accessory(
+                        category: (description["Accessory Category"] as? String).flatMap(Accessory.Category.init(rawValue:)), group: description["Group Identifier"] as? String,
+                        part: (description["Part Identifier"] as? String).flatMap(Accessory.Part.init(rawValue:))))
             default: .other(named)
             }
         let reported: String = try field(kIOPSPowerSourceStateKey)
@@ -99,16 +142,24 @@ extension PowerSources.Source {
 extension PowerSources {
     public init() throws(HostError) {
         let info = try unsafe HostQuery.powerSources.require(IOPSCopyPowerSourcesInfo()?.takeRetainedValue())
-        let list: [AnyObject] = try unsafe HostQuery.powerSourceList.decode(HostQuery.powerSourceList.require(IOPSCopyPowerSourcesList(info)?.takeRetainedValue()))
+        let accessories: CFTypeRef? = if #_hasSymbol(IOPSCopyPowerSourcesByType) { IOPSCopyPowerSourcesByType(.accessories) } else { nil }
         let adapter = unsafe IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any]
         try self.init(
-            descriptions: list.map { source throws(HostError) in
-                try unsafe HostQuery.powerSourceDescription.decode(HostQuery.powerSourceDescription.require(IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue()))
-            }, providing: unsafe IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?, remainingSeconds: IOPSGetTimeRemainingEstimate(),
+            descriptions: Self.descriptions(in: info), accessories: accessories.flatMap { info in Result { () throws(HostError) in try Self.descriptions(in: info) }[case: \.success] } ?? [],
+            providing: unsafe IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?, remainingSeconds: IOPSGetTimeRemainingEstimate(),
             batteryWarningLevel: IOPSGetBatteryWarningLevel(), adapterWatts: adapter?[kIOPSPowerAdapterWattsKey] as? Int)
     }
 
-    init(descriptions: [[String: Any]], providing: String?, remainingSeconds: TimeInterval, batteryWarningLevel: IOPSLowBatteryWarningLevel, adapterWatts: Int?) throws(HostError) {
+    private static func descriptions(in info: CFTypeRef) throws(HostError) -> [[String: Any]] {
+        let list: [AnyObject] = try unsafe HostQuery.powerSourceList.decode(HostQuery.powerSourceList.require(IOPSCopyPowerSourcesList(info)?.takeRetainedValue()))
+        return try list.map { source throws(HostError) in
+            try unsafe HostQuery.powerSourceDescription.decode(HostQuery.powerSourceDescription.require(IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue()))
+        }
+    }
+
+    init(
+        descriptions: [[String: Any]], accessories: [[String: Any]], providing: String?, remainingSeconds: TimeInterval, batteryWarningLevel: IOPSLowBatteryWarningLevel, adapterWatts: Int?
+    ) throws(HostError) {
         let remaining: TimeRemaining =
             switch remainingSeconds {
             case kIOPSTimeRemainingUnlimited: .unlimited
@@ -123,12 +174,17 @@ extension PowerSources {
             case kIOPMUPSPowerKey: .upsPower
             case let other: throw .unrecognized(.providingSource, other)
             }
-        let sources = try descriptions.filter { description in description[kIOPSIsPresentKey] as? Bool == true }.map(Source.init(_:))
+        let isPresent = { (description: [String: Any]) in description[kIOPSIsPresentKey] as? Bool == true }
+        let sources = try descriptions.filter(isPresent).map(Source.init(_:))
+        let connected = accessories.filter(isPresent).compactMap { description in Result { () throws(HostError) in try Source(description) }[case: \.success] }
         self.init(
-            sources: sources.sorted { left, right in left.id < right.id }, provider: provider, timeRemaining: remaining, batteryWarningLevel: batteryWarningLevel,
-            powerAdapter: adapterWatts.map { watts in Measurement(value: Double(watts), unit: .watts) })
+            sources: sources.sorted { left, right in left.id < right.id }, accessories: connected.sorted { left, right in left.id < right.id }, provider: provider, timeRemaining: remaining,
+            batteryWarningLevel: batteryWarningLevel, powerAdapter: adapterWatts.map { watts in Measurement(value: Double(watts), unit: .watts) })
     }
 
-    public static func changes(triggeredBy triggers: Set<Trigger> = [.sourceDetails, .connectedSources, .lowBattery]) throws(HostError) -> some AsyncSequence<Result<Self, HostError>, Never> & Sendable
-    { try DarwinNotification.readings(after: Set(triggers.map(\.notificationName))) { Result { () throws(HostError) in try Self() } } }
+    public static func changes(
+        triggeredBy triggers: Set<Trigger> = [.sourceDetails, .connectedSources, .lowBattery, .connectedAccessories, .accessoryDetails]
+    ) throws(HostError) -> some AsyncSequence<Result<Self, HostError>, Never> & Sendable {
+        try DarwinNotification.readings(after: Set(triggers.map(\.notificationName))) { Result { () throws(HostError) in try Self() } }
+    }
 }
