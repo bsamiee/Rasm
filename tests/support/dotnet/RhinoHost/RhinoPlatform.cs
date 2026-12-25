@@ -214,8 +214,12 @@ internal static partial class RhinoProcess {
 
     internal static IO<Unit> Bound(PlugIn? plugIn = null)
         => IO.lift(static () => Session.Assembly.IsSucc)
-            .Bind(held => held ? unitIO : Scopes.Acquired(Session.Bind(plugIn is null ? new HostSkin() : plugIn,
-                typeof(RhinoProcess).Assembly, NullLogger.Instance), static _ => Session.Close));
+            .Bind(held => held ? unitIO : Scopes.Acquired((plugIn switch {
+                null when OperatingSystem.IsLinux() => IO.lift(static () => Conversions.Identified(typeof(RhinoProcess).Assembly))
+                    .Bind(static product => Session.Open(product, typeof(RhinoProcess).Assembly, NullLogger.Instance)),
+                null => Session.Open(new HostSkin(), typeof(RhinoProcess).Assembly, NullLogger.Instance),
+                _ => Session.Open(plugIn, typeof(RhinoProcess).Assembly, NullLogger.Instance),
+            }).Map(unit), static _ => Session.Close));
 
     internal static IO<Unit> Native => Grasshopper.Bind(Bound);
 
@@ -304,7 +308,7 @@ internal static partial class RhinoProcess {
         RhinoApp.CommandWindowCaptureEnabled = true;
         _ = (Build: RhinoApp.Version, Unattended: RhinoApp.IsRunningHeadless == (RhinoPlatform.Mode is RhinoMode.Headless) && RhinoApp.IsOnMainThread
         && RhinoApp.IsRunningUnattended) switch {
-            (Version build, _) when build.Major != RhinoPlatform.SdkBuild.Major || build < RhinoPlatform.SdkBuild =>
+            (Version build, _) when build.Major != RhinoPlatform.SdkBuild.Major || (build.Minor, build.Build).CompareTo((RhinoPlatform.SdkBuild.Minor, RhinoPlatform.SdkBuild.Build)) < 0 =>
                 throw new InvalidOperationException($"Rhino {build} must match the major version of RhinoCommon {RhinoPlatform.SdkBuild} and meet its minimum build."),
             (_, false) => throw new InvalidOperationException($"Rhino did not start in unattended {RhinoPlatform.Mode} mode on the main thread."),
             _ => unit,

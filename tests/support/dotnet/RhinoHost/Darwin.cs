@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using AppKit;
@@ -28,26 +27,18 @@ internal static partial class RhinoPlatform {
     internal static partial HostProfile Profile(DirectoryInfo home, string hostKind) {
         string alerts = Path.Join(home.FullName, "alerts.log");
         string temporary = home.CreateSubdirectory("tmp").FullName;
-        Seq<(string Name, string Value)> variables = [("HOME", home.FullName), ("CFFIXED_USER_HOME", home.FullName), ("TMPDIR", temporary)];
-        Seq<IO<Unit>> reset = variables.Bind(static item =>
-            Update(item.Name, Environment.GetEnvironmentVariable(item.Name), Marshal.PtrToStringUTF8(GetNative(item.Name)))).Strict();
+        (Seq<IO<Unit>> redirect, Seq<IO<Unit>> reset) = Redirected([("HOME", home.FullName), ("CFFIXED_USER_HOME", home.FullName), ("TMPDIR", temporary)]);
         IO<Unit> activate =
             from preferences in IO.lift(() => {
                 DirectoryInfo library = home.CreateSubdirectory("Library");
                 RhinoProfile.Seed(library.CreateSubdirectory("Application Support"), SdkBuild.Major);
                 return Path.Join(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName);
             })
-            from redirected in Calls.Each(variables.Bind(static item => Update(item.Name, item.Value, item.Value)))
+            from redirected in Calls.Each(redirect)
             from installed in IO.lift(() => Install(preferences, alerts) ? unit : throw new InvalidOperationException($"Could not install the Rhino {hostKind} host hooks."))
             from published in IO.lift(() => ignore(s_alertLog.Swap(_ => Some(alerts))))
             select unit;
         return new([], activate, Calls.Each(reset.Add(IO.lift(static () => ignore(s_alertLog.Swap(static _ => None))))).Map(unit));
-
-        static Seq<IO<Unit>> Update(string name, string? managed, string? native)
-            => Seq(IO.lift(() => Environment.SetEnvironmentVariable(name, managed)), IO.lift(() =>
-                (native is null ? Unset(name) : Set(name, native, overwrite: 1)) is 0
-                    ? unit
-                    : throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not set {name} for the Rhino host profile.")));
     }
 
     internal static partial void RequestWindowedLicense() {
@@ -62,8 +53,6 @@ internal static partial class RhinoPlatform {
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static partial void Pump(RhinoCore core, Task work, string hostKind)
         => MainRunLoop.Pump(work);
-
-    internal static partial void EndHostedProcess(int status) => Exit(status);
 
     internal static partial RhinoDoc? Untitled()
         => IO.lift(static () => NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError? error) as NSDocument
@@ -112,21 +101,9 @@ internal static partial class RhinoPlatform {
     [LibraryImport(Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]
     private static partial uint ReadDocumentSerial(nint document, nint selector);
 
-    [LibraryImport("libc", EntryPoint = "_exit")]
-    private static partial void Exit(int status);
-
     [LibraryImport("librasm-background.dylib", EntryPoint = "background_license_progress_set")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial void SetLicenseProgress(int active);
-
-    [LibraryImport("libc", EntryPoint = "getenv", StringMarshalling = StringMarshalling.Utf8)]
-    private static partial nint GetNative(string name);
-
-    [LibraryImport("libc", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-    private static partial int Set(string name, string value, int overwrite);
-
-    [LibraryImport("libc", EntryPoint = "unsetenv", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-    private static partial int Unset(string name);
 
     [LibraryImport("librasm-background.dylib", EntryPoint = "background_install", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
