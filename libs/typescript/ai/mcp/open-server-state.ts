@@ -33,7 +33,7 @@ const openServerState = Effect.fnUntraced(function* ({
 }) {
     const { targets = 256, boundaries = { min: '10 millis', max: '5 minutes' } } = metrics;
     const scheme = yield* Effect.mapError(decodeScheme(name), () => new Cause.IllegalArgumentError(`name: ${name} is no URI scheme, use letters, digits, "+", "-" and "." after a letter`));
-    const [server, scope, live, random, crypto, draining, persisted, shown, closing, keyValue] = yield* Effect.all([
+    const [server, scope, live, random, crypto, draining, persisted, visibility, closing, keyValue] = yield* Effect.all([
         McpServer.McpServer,
         Effect.scope,
         TxSubscriptionRef.make<Record.ReadonlyRecord<string, TxSubscriptionRef.TxSubscriptionRef<HandleState>>>({}),
@@ -55,11 +55,11 @@ const openServerState = Effect.fnUntraced(function* ({
     const secret = yield* Effect.flatMap(
         readable(secrets.get('secret'), 'secret'),
         Option.match({
-            onSome: (held) => Effect.succeed(Redacted.make(held)),
+            onSome: (jwk) => Effect.succeed(Redacted.make(jwk)),
             onNone: () =>
                 Jwk.generateSecret('dir').pipe(
                     Effect.orDie,
-                    Effect.tap((made) => Effect.catchTag(secrets.set('secret', Redacted.value(made)), 'SchemaError', Effect.die)),
+                    Effect.tap((jwk) => Effect.catchTag(secrets.set('secret', Redacted.value(jwk)), 'SchemaError', Effect.die)),
                 ),
         }),
     );
@@ -71,7 +71,7 @@ const openServerState = Effect.fnUntraced(function* ({
     const last = Record.values(stored)
         .flatMap(({ notices }) => notices.map(Struct.get('sequence')))
         .reduce(Number.max, 0);
-    const isNewest = (id: string, { used }: HandleState) => Effect.map(readable(records.get(id), id), (record) => !Option.exists(record, (kept) => kept.used > used));
+    const isNewest = (id: string, { used }: HandleState) => Effect.map(readable(records.get(id), id), (record) => !Option.exists(record, (latest) => latest.used > used));
     const write = Effect.fnUntraced(
         function* (id: string, state: HandleState) {
             const values = yield* Effect.all(Record.map(yield* Ref.get(persisted), Function.apply(state.values)));
@@ -90,7 +90,7 @@ const openServerState = Effect.fnUntraced(function* ({
     const handles = yield* RcMap.make({
         lookup: Effect.fnUntraced(function* (id: string) {
             const [state, fibers] = yield* Effect.all([TxSubscriptionRef.make(HandleState.empty), FiberSet.make()]);
-            const settle = Effect.flatMap(Effect.all([Ref.get(closing), TxSubscriptionRef.get(state)]), ([ends, held]) => (ends ? write(id, held) : records.remove(id).pipe(Effect.when(isNewest(id, held)), Effect.ignore({ log: 'Warn' }))));
+            const settle = Effect.flatMap(Effect.all([Ref.get(closing), TxSubscriptionRef.get(state)]), ([ends, current]) => (ends ? write(id, current) : records.remove(id).pipe(Effect.when(isNewest(id, current)), Effect.ignore({ log: 'Warn' }))));
             yield* Effect.acquireRelease(TxSubscriptionRef.update(live, Record.set(id, state)), () => Effect.andThen(TxSubscriptionRef.update(live, Record.remove(id)), settle));
             yield* TxSubscriptionRef.changesStream(state).pipe(
                 Stream.prepend([HandleState.empty]),
@@ -112,7 +112,7 @@ const openServerState = Effect.fnUntraced(function* ({
                 const { state } = yield* RcMap.get(handles, id);
                 yield* TxSubscriptionRef.set(
                     state,
-                    running.reduce<HandleState>((held, each, index) => held.finish(each, Exit.interrupt(), { sequence: last + index + 1, limit }), HandleState.empty.with({ ...counts, undecoded })),
+                    running.reduce<HandleState>((current, each, index) => current.finish(each, Exit.interrupt(), { sequence: last + index + 1, limit }), HandleState.empty.with({ ...counts, undecoded })),
                 );
                 yield* TxSubscriptionRef.get(state).pipe(
                     Effect.delay(counts.used + lasting - opened),
@@ -151,7 +151,7 @@ const openServerState = Effect.fnUntraced(function* ({
         key: yield* Effect.orDie(Jwk.importSecret(secret, 'dir')),
         draining,
         persisted,
-        shown,
+        visibility,
         argument,
         properties: Record.map(argument.fields, (field) => Schema.toJsonSchemaDocument(field).schema),
     };

@@ -15,9 +15,6 @@ const RETENTION = 10;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Call = Schema.Struct({ call: Schema.Int, tool: Schema.String });
-const Early = Schema.fromJsonString(Schema.Struct({ early: Schema.Struct({ ...Call.fields, reason: Schema.Json }), running: Schema.Array(Call).pipe(Schema.optionalKey) }));
-const Finished = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.Struct({ finished: Schema.Struct({ ...Call.fields, isError: Schema.optionalKey(Schema.Boolean), text: Schema.Array(Schema.String).pipe(Schema.optionalKey), interrupted: Schema.optionalKey(Schema.Boolean) }) })) }));
 const Count = Context.Reference<number>('test/mcp/count', { defaultValue: () => 0 });
 const Label = Context.Reference<string>(Count.key, { defaultValue: () => 'none' });
 const Step = Schema.TaggedUnion({ Call: { count: Schema.Int.check(Schema.isGreaterThan(0)) }, Wait: { seconds: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: RETENTION + 2 })) }, Restart: { stopped: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: RETENTION + 2 })), reboots: Schema.Boolean } });
@@ -45,7 +42,7 @@ const jobs = Effect.fnUntraced(function* () {
                     return yield* Effect.never.pipe(Effect.ensuring(Deferred.succeed(finalized, undefined)));
                 }),
                 set_count: ({ count }) => Handle.use(({ set }) => set(Count, count)).pipe(Effect.as(count)),
-                swap_count: ({ count }) => Handle.use(({ modify }) => modify(Count, (held) => [held, count])),
+                swap_count: ({ count }) => Handle.use(({ modify }) => modify(Count, (previous) => [previous, count])),
                 get_count: () => Handle.use(({ get }) => get(Count)),
                 get_id: () => Handle.useSync(({ id }) => id),
                 ask_input: () => Effect.flatMap(McpSchema.McpRequestContext, ({ requestState }) => (requestState === undefined ? Effect.fail(McpSchema.InputRequired.make({ requestState: 'draft approved' })) : Effect.succeed(requestState))),
@@ -71,8 +68,8 @@ describe('persistent handles', () => {
                     const count = yield* client.callTool({ name: 'set_count', arguments: { count: 17 } });
                     const [line, value] = SampleServer.lines(count);
                     const handle = yield* Effect.fromOption(SampleServer.readHandle(line));
-                    const asked = yield* Effect.flip(client.callTool({ name: 'ask_input', arguments: { handle } }));
-                    const sealed = yield* Option.liftPredicate(asked, Schema.is(McpSchema.InputRequired)).pipe(Option.flatMapNullishOr(Struct.get('requestState')), Effect.fromOption);
+                    const inputRequired = yield* Effect.flip(client.callTool({ name: 'ask_input', arguments: { handle } }));
+                    const sealed = yield* Option.liftPredicate(inputRequired, Schema.is(McpSchema.InputRequired)).pipe(Option.flatMapNullishOr(Struct.get('requestState')), Effect.fromOption);
                     assert.deepStrictEqual([count.isError, value], [false, '17']);
                     return { handle, sealed };
                 }),
@@ -96,14 +93,14 @@ describe('persistent handles', () => {
                     const detached = yield* Effect.forkChild(client.callTool({ name: 'work', arguments: { handle: started } }));
                     yield* job.started.pipe(Deferred.await, Effect.raceFirst(Fiber.join(detached)));
                     yield* Queue.offer(job.ended, 'shutdown pending');
-                    assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Early)(SampleServer.lines(yield* Fiber.join(detached))[0]), { early: { call: 2, tool: 'work', reason: 'shutdown pending' } });
+                    assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(SampleServer.Early)(SampleServer.lines(yield* Fiber.join(detached))[0]), { early: { call: 2, tool: 'work', reason: 'shutdown pending' } });
                     return started;
                 }),
             );
             assert.isTrue(yield* Deferred.isDone(job.finalized));
             const { client } = yield* SampleServer.connect((yield* jobs()).registrations, { store });
             const [line, count] = SampleServer.lines(yield* client.callTool({ name: 'get_count', arguments: { handle } }));
-            assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Finished)(line), count], [{ notices: [{ finished: { call: 2, tool: 'work', interrupted: true } }] }, '41']);
+            assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(SampleServer.Finished)(line), count], [{ notices: [{ finished: { call: 2, tool: 'work', interrupted: true } }] }, '41']);
             assert.deepStrictEqual(SampleServer.lines(yield* client.callTool({ name: 'get_count', arguments: { handle } })), ['41']);
         }, Effect.provide(layer)),
     );
@@ -122,18 +119,18 @@ describe('persistent handles', () => {
                 yield* Effect.reduce(
                     steps,
                     () => ({ session: first, count: 0, left: RETENTION }),
-                    Effect.fnUntraced(function* (held, step) {
+                    Effect.fnUntraced(function* (progress, step) {
                         const next = yield* Step.match(step, {
                             Call: ({ count }) =>
-                                Effect.map(held.session.client.callTool({ name: 'swap_count', arguments: { count, handle } }), (answer) => {
-                                    assert.strictEqual(SampleServer.lines(answer).at(-1), `${held.count}`);
-                                    return { ...held, count, left: RETENTION };
+                                Effect.map(progress.session.client.callTool({ name: 'swap_count', arguments: { count, handle } }), (answer) => {
+                                    assert.strictEqual(SampleServer.lines(answer).at(-1), `${progress.count}`);
+                                    return { ...progress, count, left: RETENTION };
                                 }),
-                            Wait: ({ seconds }) => Effect.as(TestClock.adjust(Duration.seconds(seconds)), { ...held, left: held.left - seconds }),
+                            Wait: ({ seconds }) => Effect.as(TestClock.adjust(Duration.seconds(seconds)), { ...progress, left: progress.left - seconds }),
                             Restart: Effect.fnUntraced(function* ({ stopped, reboots }) {
-                                yield* held.session.close;
+                                yield* progress.session.close;
                                 yield* TestClock.adjust(Duration.seconds(stopped));
-                                return { ...held, session: yield* open(reboots ? yield* DateTime.now : undefined), left: reboots ? 0 : held.left - stopped };
+                                return { ...progress, session: yield* open(reboots ? yield* DateTime.now : undefined), left: reboots ? 0 : progress.left - stopped };
                             }),
                         });
                         yield* settle;
@@ -156,7 +153,7 @@ describe('persistent handles', () => {
                 const open = Effect.fnUntraced(function* () {
                     const own = yield* Scope.fork(scope);
                     const { client, server } = yield* SampleServer.connect((yield* jobs()).registrations, { store: Layer.succeedContext(memory), retention: Duration.seconds(RETENTION) }).pipe(Scope.provide(own));
-                    return { counts: Stream.runHead(server.states(Count)), ask: (name: 'get_count' | 'set_count', given: Schema.JsonObject) => client.callTool({ name, arguments: given }).pipe(Effect.map(SampleServer.lines), Effect.tap(settle)), close: Scope.close(own, Exit.void) };
+                    return { counts: Stream.runHead(server.states(Count)), ask: (name: 'get_count' | 'set_count', args: Schema.JsonObject) => client.callTool({ name, arguments: args }).pipe(Effect.map(SampleServer.lines), Effect.tap(settle)), close: Scope.close(own, Exit.void) };
                 });
                 const first = yield* open();
                 const [line] = yield* first.ask('set_count', { count: 1 });

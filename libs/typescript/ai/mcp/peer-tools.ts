@@ -3,8 +3,8 @@ import { Array, Context, Effect, Option, Record, Ref, Schema, Struct } from 'eff
 import { McpSchema, McpServer, type Toolkit } from 'effect/ai';
 import { RpcGroup } from 'effect/rpc';
 import { Annotations } from '#/annotations';
+import { registerToolkit } from '#/register-toolkit';
 import { ToolCall } from '#/tool-call';
-import { registerToolkit } from '#/toolkit';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,10 +17,10 @@ class PeerTools extends RpcGroup.make(McpSchema.ListTools, McpSchema.CallTool.se
                 const rows = yield* Ref.get(registered);
                 return {
                     'tools/list': () => Effect.succeed(McpSchema.ListToolsResult.make({ tools: Record.collect(rows, (_, { tool, annotations }) => McpSchema.Tool.make({ ...tool, _meta: { ...Annotations.meta(annotations), ...tool._meta } })) })),
-                    'tools/call': Effect.fnUntraced(function* ({ name, arguments: given, context, _meta }) {
+                    'tools/call': Effect.fnUntraced(function* ({ name, arguments: args, context, _meta }) {
                         const registration = yield* Option.match(Record.get(rows, name), { onNone: () => McpSchema.InvalidParams.make({ message: SearchError.from({ _tag: 'Missing' }, 'tool', { query: name, candidates: Record.keys(rows) })().message }), onSome: Effect.succeed });
                         const blocks = yield* Ref.make(Array.empty<McpSchema.ContentBlock>());
-                        const outcome = yield* registration.handle(given).pipe(
+                        const outcome = yield* registration.handle(args).pipe(
                             Effect.updateContext((request: Context.Context<McpSchema.McpRequestContext>) => Context.merge(registration.services ?? Context.empty(), request)),
                             Effect.provideService(McpSchema.McpRequestContext, McpSchema.McpRequestContext.of({ ...context, requestMetadata: _meta })),
                             Effect.provideService(ToolCall, { ...ToolCall.defaultValue(), addContent: (block) => Ref.update(blocks, Array.append(block)) }),

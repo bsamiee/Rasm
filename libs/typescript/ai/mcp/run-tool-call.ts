@@ -3,17 +3,18 @@ import { McpSchema } from 'effect/ai';
 import { Jwt } from 'effect/jose';
 import { Handle } from '#/handle';
 import type { HandleState } from '#/handle-state';
-import type { openServerState } from '#/server-state';
+import type { openServerState } from '#/open-server-state';
 import { ToolCall } from '#/tool-call';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Outcome = McpSchema.CallToolResult | McpSchema.InputRequired;
+type CallExit = Parameters<HandleState['finish']>[1];
+type Outcome = Effect.Success<CallExit>;
 type State = Effect.Success<ReturnType<typeof openServerState>>;
 type HandleRef = TxSubscriptionRef.TxSubscriptionRef<HandleState>;
 type RunningCall = HandleState['running'][number];
 interface CallEnd {
-    readonly exit: Option.Option<Exit.Exit<Outcome, McpSchema.InternalError | Cause.NoSuchElementError>>;
+    readonly exit: Option.Option<CallExit>;
     readonly detached: Option.Option<RunningCall>;
 }
 
@@ -41,8 +42,8 @@ const handleOf = (id: string, ref: HandleRef): Handle['Service'] => ({
         }),
 });
 
-const openHandle = ({ handles, random }: State, wanted: Option.Option<string>) =>
-    Option.match(wanted, {
+const openHandle = ({ handles, random }: State, requestedId: Option.Option<string>) =>
+    Option.match(requestedId, {
         onNone: () => Effect.flatMap(random.uuidV7(), (id) => RcMap.get(handles, id)),
         onSome: (id) =>
             Effect.flatMap(
@@ -76,20 +77,20 @@ const endCall = Effect.fnUntraced(function* ({ limit, nextSequence }: State, { r
 const mergeResult = ({ content, ...result }: McpSchema.CallToolResult, serverFields: Record.ReadonlyRecord<string, Schema.Json>, blocks: readonly McpSchema.ContentBlock[]) =>
     Option.match(Option.liftPredicate(result.structuredContent, isJsonObject), {
         onNone: () => {
-            const [kept, failure] = Array.partition(content, (block) => (result.isError === true && block.type === 'text' ? Result.fail(block.text) : Result.succeed(block)));
+            const [otherBlocks, failure] = Array.partition(content, (block) => (result.isError === true && block.type === 'text' ? Result.fail(block.text) : Result.succeed(block)));
             const opening = textBlock(Formatter.formatJson({ ...(Array.isArrayNonEmpty(failure) && { failure: failure.join('\n') }), ...serverFields }));
-            return McpSchema.CallToolResult.make({ ...result, content: Record.isEmptyReadonlyRecord(serverFields) ? [...content, ...blocks] : [opening, ...kept, ...blocks] });
+            return McpSchema.CallToolResult.make({ ...result, content: Record.isEmptyReadonlyRecord(serverFields) ? [...content, ...blocks] : [opening, ...otherBlocks, ...blocks] });
         },
-        onSome: (stated) => {
-            const mirrored = Formatter.formatJson(stated);
-            const structuredContent = { ...serverFields, ...stated };
+        onSome: (structured) => {
+            const mirrored = Formatter.formatJson(structured);
+            const structuredContent = { ...serverFields, ...structured };
             return McpSchema.CallToolResult.make({ ...result, structuredContent, content: [textBlock(Formatter.formatJson(structuredContent)), ...content.filter((block) => block.type !== 'text' || block.text !== mirrored), ...blocks] });
         },
     });
 
-const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementError>(
+const runToolCall = <E extends Effect.Error<CallExit>>(
     server: State,
-    { tool, payload, invoke }: { readonly tool: string; readonly payload: Record.ReadonlyRecord<string, unknown>; readonly invoke: (given: Record.ReadonlyRecord<string, unknown>) => Effect.Effect<Outcome, E, McpSchema.McpRequestContext> },
+    { tool, payload, invoke }: { readonly tool: string; readonly payload: Record.ReadonlyRecord<string, unknown>; readonly invoke: (args: Record.ReadonlyRecord<string, unknown>) => Effect.Effect<Outcome, E, McpSchema.McpRequestContext> },
 ): Effect.Effect<Outcome, E, McpSchema.McpRequestContext> =>
     Effect.gen(function* () {
         const [argument, request] = yield* Effect.all([Effect.mapError(Schema.decodeEffect(server.argument)(payload), ({ issue }) => ToolCall.invalidParams(issue)), McpSchema.McpRequestContext]);
@@ -99,8 +100,8 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
             ),
             Effect.transposeOption,
         );
-        const wanted = Option.firstSomeOf([Option.map(resumed, Struct.get('handle')), Option.fromUndefinedOr(argument.handle)]);
-        const { id, state: ref, fibers } = yield* openHandle(server, wanted);
+        const requestedId = Option.firstSomeOf([Option.map(resumed, Struct.get('handle')), Option.fromUndefinedOr(argument.handle)]);
+        const { id, state: ref, fibers } = yield* openHandle(server, requestedId);
         const call = yield* Effect.acquireRelease(
             Effect.flatMap(Clock.currentTimeMillis, (used) => TxSubscriptionRef.modify(ref, (state): [number, HandleState] => [state.calls + 1, state.with({ calls: state.calls + 1, used, inProgress: state.inProgress + 1 })])),
             () => Effect.flatMap(Clock.currentTimeMillis, (used) => TxSubscriptionRef.update(ref, (state) => (state.inProgress > 1 ? state : state.settle()).with({ used, inProgress: state.inProgress - 1 }))),
@@ -159,16 +160,16 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
             Effect.interruptible,
         );
         yield* Option.isSome(earlyReason) ? detach : Effect.void;
-        const forget = Option.isNone(wanted) ? RcMap.invalidate(server.handles, id) : TxSubscriptionRef.update(ref, (state) => state.with({ calls: Number.max(state.calls - 1, 0) }));
+        const forget = Option.isNone(requestedId) ? RcMap.invalidate(server.handles, id) : TxSubscriptionRef.update(ref, (state) => state.with({ calls: Number.max(state.calls - 1, 0) }));
         const outcome = yield* Option.match(earlyReason, { onNone: () => Effect.tapError(Fiber.join(fiber), (error) => (Cause.isNoSuchElementError(error) ? forget : Effect.void)), onSome: () => Effect.succeed(McpSchema.CallToolResult.make({ content: [], structuredContent: {} })) });
         const seal = Effect.fnUntraced(function* ({ inputRequests, requestState }: McpSchema.InputRequired) {
             const sealed = yield* Jwt.encrypt(Resumed, { handle: id, issued: Option.isSome(issued), state: Option.fromUndefinedOr(requestState), aud: tool }, server.key).pipe(Effect.provideContext(server.crypto), Effect.orDie);
             return McpSchema.InputRequired.make({ inputRequests, requestState: Redacted.value(sealed) });
         });
-        const lead = Effect.fnUntraced(function* (result: McpSchema.CallToolResult) {
+        const answer = Effect.fnUntraced(function* (result: McpSchema.CallToolResult) {
             const delivered = yield* TxSubscriptionRef.modify(ref, (state): [HandleState, HandleState] => {
-                const settled = state.settle();
-                return [settled, settled.with({ dropped: 0, notices: [], blocks: [] })];
+                const current = state.settle();
+                return [current, current.with({ dropped: 0, notices: [], blocks: [] })];
             });
             const serverFields = Record.getSomes<string, Schema.Json>({
                 handle: issued,
@@ -179,7 +180,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
             });
             return mergeResult(result, serverFields, delivered.blocks);
         });
-        return yield* isInputRequired(outcome) ? seal(outcome) : lead(outcome);
+        return yield* isInputRequired(outcome) ? seal(outcome) : answer(outcome);
     }).pipe(
         Effect.catchIf(isInvalidParams, ({ message }) => Effect.succeed(McpSchema.CallToolResult.make({ isError: true, content: [textBlock(message)] }))),
         Effect.uninterruptible,

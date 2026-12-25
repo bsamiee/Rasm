@@ -56,9 +56,9 @@ const registrations = Layer.mergeAll(
             ['extra-note', 'unused note'],
             ['note', 'upstream note'],
         ] as const,
-        ([name, text]) => Layer.effectDiscard(McpServer.registerResource({ uri: `upstream://${name}`, name, mimeType: 'text/plain', content: Effect.succeed(text) })),
+        ([name, text]) => McpServer.resource({ uri: `upstream://${name}`, name, mimeType: 'text/plain', content: Effect.succeed(text) }),
     ),
-    Layer.effectDiscard(McpServer.registerResource`upstream://items/${McpSchema.param('id', Schema.String)}`({ name: 'item', mimeType: 'text/plain', completion: { id: () => Effect.succeed(['apple', 'apricot', 'banana']) }, content: (_, id) => Effect.succeed(`item ${id}`) })),
+    McpServer.resource`upstream://items/${McpSchema.param('id', Schema.String)}`({ name: 'item', mimeType: 'text/plain', completion: { id: () => Effect.succeed(['apple', 'apricot', 'banana']) }, content: (_, id) => Effect.succeed(`item ${id}`) }),
     Layer.effectDiscard(
         McpServer.McpServer.use((server) =>
             server.addResourceTemplate({
@@ -70,8 +70,8 @@ const registrations = Layer.mergeAll(
             }),
         ),
     ),
-    Layer.effectDiscard(McpServer.registerPrompt({ name: 'farewell', parameters: { who: Schema.String }, content: ({ who }) => Effect.succeed(`goodbye ${who}`) })),
-    Layer.effectDiscard(McpServer.registerPrompt({ name: 'greet', parameters: { who: Schema.String }, completion: { who: () => Effect.succeed(['world', 'wide']) }, content: ({ who }) => Effect.succeed(`hello ${who}`) })),
+    McpServer.prompt({ name: 'farewell', parameters: { who: Schema.String }, content: ({ who }) => Effect.succeed(`goodbye ${who}`) }),
+    McpServer.prompt({ name: 'greet', parameters: { who: Schema.String }, completion: { who: () => Effect.succeed(['world', 'wide']) }, content: ({ who }) => Effect.succeed(`hello ${who}`) }),
 );
 
 const connectProxy = Effect.fnUntraced(function* (
@@ -90,9 +90,9 @@ const connectProxy = Effect.fnUntraced(function* (
     const path = '/mcp';
     const upstream = new URL(path, 'http://upstream.test');
     const host = MutableRef.make(HOST);
-    const seen = MutableRef.make(UNSEEN);
+    const counts = MutableRef.make(UNSEEN);
     const count = (kind: keyof typeof UNSEEN) => {
-        MutableRef.update(seen, (held) => ({ ...held, [kind]: held[kind] + 1 }));
+        MutableRef.update(counts, (current) => ({ ...current, [kind]: current[kind] + 1 }));
     };
     const guarded = HttpRouter.middleware((next) => Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ headers }) => (headers['authorization'] === `Bearer ${MutableRef.get(host).token}` ? next : Effect.sync(() => count('rejected')).pipe(Effect.as(HttpServerResponse.empty({ status: rejectStatus }))))), {
         global: true,
@@ -103,11 +103,11 @@ const connectProxy = Effect.fnUntraced(function* (
         list: Effect.map(available, (show) => (show ? [McpSchema.Tool.make({ name: 'ephemeral', inputSchema: { type: 'object', properties: {} } })] : [])),
         call: () => Effect.flatMap(available, (show) => (show ? Effect.succeed(McpSchema.CallToolResult.make({ content: [McpSchema.TextContent.make({ text: 'available' })] })) : McpSchema.InvalidParams.make({ message: 'entry no longer available' }))),
     });
-    const built = Effect.acquireRelease(
+    const makeHandler = Effect.acquireRelease(
         Effect.sync(() => HttpRouter.toWebHandler(Layer.merge(McpServer.layerHttp({ name: 'upstream', version: '1.0.0', path, protocols: [protocol], registrations: Layer.merge(registrations, ephemeral) }).pipe(Layer.provideMerge(McpServer.McpServer.layer)), guarded), { disableLogger: true })),
         ({ dispose }) => Effect.promise(dispose),
     ).pipe(Effect.map(Struct.get('handler')));
-    const handler = MutableRef.make(yield* built);
+    const handler = MutableRef.make(yield* makeHandler);
     const answer = Match.type<typeof HOST & { readonly request: Request; readonly body: unknown; readonly paginateTemplates: boolean }>().pipe(
         Match.when({ hang: Match.defined, body: isToolListCall }, ({ hang }) => {
             hang();
@@ -133,7 +133,7 @@ const connectProxy = Effect.fnUntraced(function* (
                 const request = new Request(input, init);
                 const body: unknown = request.method === 'POST' ? await request.clone().json() : undefined;
                 const response = await answer({ ...MutableRef.get(host), paginateTemplates, request, body });
-                MutableRef.update(seen, (held) => ({ ...held, stale: held.stale + (response.status === 404 ? 1 : 0) }));
+                MutableRef.update(counts, (current) => ({ ...current, stale: current.stale + (response.status === 404 ? 1 : 0) }));
                 return response;
             }),
             layerSecureRandom,
@@ -141,7 +141,7 @@ const connectProxy = Effect.fnUntraced(function* (
     );
     const { client } = yield* SampleServer.connect(proxy);
     yield* SampleServer.awaitListing(client, Effect.all([client.listResources(), client.listPrompts()]), ([{ resources }, { prompts }]) => resources.some(({ uri }) => uri === 'upstream://note') && prompts.some(({ name }) => name === `${prefix}greet`));
-    return { client, change: (next: Partial<typeof HOST>) => Effect.sync(() => MutableRef.update(host, (held) => ({ ...held, ...next }))), seen: Effect.sync(() => MutableRef.get(seen)), restart: Effect.map(built, (next) => MutableRef.set(handler, next)) };
+    return { client, change: (next: Partial<typeof HOST>) => Effect.sync(() => MutableRef.update(host, (current) => ({ ...current, ...next }))), counts: Effect.sync(() => MutableRef.get(counts)), restart: Effect.map(makeHandler, (next) => MutableRef.set(handler, next)) };
 });
 
 const ping = (identity: string) =>
@@ -240,10 +240,10 @@ describe('upstream session', () => {
         'retains exactly the matching upstream tools under $label and refuses the denied tool',
         Effect.fnUntraced(function* ({ filter, expected }) {
             const { client } = yield* connectProxy(McpProtocol.v2025_11_25, { filters: { tools: filter } });
-            const shown = yield* SampleServer.names(client);
+            const names = yield* SampleServer.names(client);
             const refused = yield* Effect.flip(client.callTool({ name: 'secret', arguments: {} }));
             assertInstanceOf(refused, McpSchema.McpErrorBase);
-            assert.deepStrictEqual([Array.filter(shown, (name) => name === 'echo' || name === 'secret' || name === 'ephemeral').toSorted(), refused.code], [expected, -32_602]);
+            assert.deepStrictEqual([Array.filter(names, (name) => name === 'echo' || name === 'secret' || name === 'ephemeral').toSorted(), refused.code], [expected, -32_602]);
         }),
     );
 
@@ -302,10 +302,10 @@ describe('upstream session', () => {
             Effect.fnUntraced(function* () {
                 const own = yield* Effect.flatMap(Effect.scope, (scope) => Scope.fork(scope));
                 const { change } = yield* connectProxy(McpProtocol.v2025_11_25, { refreshInterval: Duration.seconds(1) }).pipe(Scope.provide(own));
-                const asked = Promise.withResolvers<void>();
-                yield* change({ hang: asked.resolve });
+                const listingStarted = Promise.withResolvers<void>();
+                yield* change({ hang: listingStarted.resolve });
                 yield* TestClock.adjust(Duration.seconds(1));
-                yield* Effect.promise(() => asked.promise);
+                yield* Effect.promise(() => listingStarted.promise);
                 yield* Scope.close(own, Exit.void);
                 assert.deepStrictEqual(yield* TestConsole.logLines, []);
             }),
@@ -315,31 +315,31 @@ describe('upstream session', () => {
     it.live.each([401, 403] as const)(
         'reconnects with the current header and answers the call when the upstream refuses the old token with %d',
         Effect.fnUntraced(function* (rejectStatus) {
-            const { client, change, seen } = yield* connectProxy(McpProtocol.v2025_11_25, { rejectStatus });
+            const { client, change, counts } = yield* connectProxy(McpProtocol.v2025_11_25, { rejectStatus });
             yield* change({ token: 'second' });
             const called = yield* client.callTool({ name: 'echo', arguments: { value: 'again' } });
-            assert.deepStrictEqual([echoed(called), (yield* seen).rejected > 0], [Option.some({ echoed: 'again' }), true]);
+            assert.deepStrictEqual([echoed(called), (yield* counts).rejected > 0], [Option.some({ echoed: 'again' }), true]);
         }),
     );
 
     it.live(
         'opens a new session and answers the call when the upstream restarted and no longer holds its session',
         Effect.fnUntraced(function* () {
-            const { client, restart, seen } = yield* connectProxy(McpProtocol.v2025_11_25);
+            const { client, restart, counts } = yield* connectProxy(McpProtocol.v2025_11_25);
             yield* restart;
-            assert.deepStrictEqual([echoed(yield* client.callTool({ name: 'echo', arguments: { value: 'after' } })), (yield* seen).stale > 0], [Option.some({ echoed: 'after' }), true]);
+            assert.deepStrictEqual([echoed(yield* client.callTool({ name: 'echo', arguments: { value: 'after' } })), (yield* counts).stale > 0], [Option.some({ echoed: 'after' }), true]);
         }),
     );
 
     it.effect('preserves the prior upstream listing when a scheduled refresh fails', () =>
         SampleServer.withSupervisor(
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
-                const { client, change, seen } = yield* connectProxy(McpProtocol.v2025_11_25, { refreshInterval: Duration.seconds(1) });
+                const { client, change, counts } = yield* connectProxy(McpProtocol.v2025_11_25, { refreshInterval: Duration.seconds(1) });
                 yield* settle;
                 yield* change({ outage: true });
                 yield* TestClock.adjust(Duration.seconds(2));
                 yield* settle;
-                assert.isAbove((yield* seen).refused, 0);
+                assert.isAbove((yield* counts).refused, 0);
                 assert.include(yield* SampleServer.names(client), 'echo');
                 yield* change({ outage: false });
                 assert.deepStrictEqual(echoed(yield* client.callTool({ name: 'echo', arguments: { value: 'kept' } })), Option.some({ echoed: 'kept' }));
@@ -350,14 +350,14 @@ describe('upstream session', () => {
     it.live(
         'refreshes a stale upstream tool listing after an invalid-parameters response',
         Effect.fnUntraced(function* () {
-            const { client, change, seen } = yield* connectProxy(McpProtocol.v2026_07_28);
+            const { client, change, counts } = yield* connectProxy(McpProtocol.v2026_07_28);
             const initial = yield* client.callTool({ name: 'ephemeral', arguments: {} });
             const [line, value] = SampleServer.lines(initial);
             const handle = yield* Effect.fromOption(SampleServer.readHandle(line));
             assert.deepStrictEqual([initial.isError === true, value], [false, 'available']);
             yield* change({ available: false });
             const refused = yield* client.callTool({ name: 'ephemeral', arguments: { handle } });
-            assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), (yield* seen).invalid], [true, ['entry no longer available'], 1]);
+            assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), (yield* counts).invalid], [true, ['entry no longer available'], 1]);
             const updated = yield* SampleServer.awaitListing(client, SampleServer.names(client), (names) => !names.includes('ephemeral'));
             assert.include(updated, 'echo');
             const absent = yield* Effect.flip(client.callTool({ name: 'ephemeral', arguments: { handle } }));

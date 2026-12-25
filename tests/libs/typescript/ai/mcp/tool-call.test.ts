@@ -171,16 +171,16 @@ describe('tool calls through the server', () => {
     it.live(
         'lists a tool of a schema known at run time with its own fields beside the handle, and hands it every argument but the handle',
         Effect.fnUntraced(function* () {
-            const given = yield* Ref.make<unknown>(undefined);
-            const { client } = yield* SampleServer.connect(Server.toolkit(Raw).pipe(Layer.provide(Raw.toLayer({ raw: (query) => Effect.as(Ref.set(given, query), 'answered') }))));
+            const received = yield* Ref.make<unknown>(undefined);
+            const { client } = yield* SampleServer.connect(Server.toolkit(Raw).pipe(Layer.provide(Raw.toLayer({ raw: (query) => Effect.as(Ref.set(received, query), 'answered') }))));
             const { tools } = yield* client.listTools();
             const listed = yield* Effect.fromOption(Array.findFirst(tools, ({ name }) => name === 'raw'));
             assert.deepStrictEqual([Record.keys(listed.inputSchema.properties ?? {}).toSorted(), listed.inputSchema.required], [['handle', 'query'], ['query']]);
             const answered = yield* client.callTool({ name: 'raw', arguments: { query: 'lines', depth: 2 } });
             const [line, text] = SampleServer.lines(answered);
-            assert.deepStrictEqual([answered.isError, text, yield* Ref.get(given)], [false, 'answered', { query: 'lines', depth: 2 }]);
+            assert.deepStrictEqual([answered.isError, text, yield* Ref.get(received)], [false, 'answered', { query: 'lines', depth: 2 }]);
             yield* client.callTool({ name: 'raw', arguments: { query: 'kept', handle: yield* Effect.fromOption(SampleServer.readHandle(line)) } });
-            assert.deepStrictEqual(yield* Ref.get(given), { query: 'kept' });
+            assert.deepStrictEqual(yield* Ref.get(received), { query: 'kept' });
         }),
     );
 
@@ -200,12 +200,12 @@ describe('client input of a stateless client', () => {
         'seals the state of an input request so the client cannot read it, opens it on the retry of the same tool, and names on the retry the handle the first call started',
         Effect.fnUntraced(function* () {
             const { tool, callTool } = yield* SampleServer.open(McpProtocol.v2026_07_28);
-            const asked = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
-            const answered = yield* callTool('test_input', {}, { requestState: asked.result.requestState });
+            const inputRequired = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
+            const answered = yield* callTool('test_input', {}, { requestState: inputRequired.result.requestState });
             const [line, body] = SampleServer.lines(answered);
             const resumed = yield* callTool('test_value', { value: 'kept', handle: yield* Effect.fromOption(SampleServer.readHandle(line)) });
             assert.deepStrictEqual(
-                [asked.result.requestState.split('.').some((part) => new TextDecoder().decode(Uint8Array.fromBase64(part, { alphabet: 'base64url' })).includes(SampleServer.STATE)), answered.isError, body, resumed.isError, SampleServer.lines(resumed)],
+                [inputRequired.result.requestState.split('.').some((part) => new TextDecoder().decode(Uint8Array.fromBase64(part, { alphabet: 'base64url' })).includes(SampleServer.STATE)), answered.isError, body, resumed.isError, SampleServer.lines(resumed)],
                 [false, false, SampleServer.STATE, false, ['kept']],
             );
         }),
@@ -215,8 +215,8 @@ describe('client input of a stateless client', () => {
         'answers a request state sealed for another tool with an error result naming the refusal, without running the tool',
         Effect.fnUntraced(function* () {
             const { probe, tool, callTool } = yield* SampleServer.open(McpProtocol.v2026_07_28);
-            const asked = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
-            const refused = yield* callTool('test_value', { value: 'replayed' }, { requestState: asked.result.requestState });
+            const inputRequired = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
+            const refused = yield* callTool('test_value', { value: 'replayed' }, { requestState: inputRequired.result.requestState });
             assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(probe.calls)], [true, ['requestState: not issued for this tool here, call again without it'], ['test_input']]);
         }),
     );

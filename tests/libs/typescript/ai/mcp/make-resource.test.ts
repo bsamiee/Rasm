@@ -97,7 +97,7 @@ describe('resource and prompt contracts', () => {
             const registrations = Server.resource`group/${McpSchema.param('group', Schema.Int)}/item/${McpSchema.param('name', Schema.String)}`({
                 name: 'group item',
                 schema: Schema.String,
-                completion: { name: (_, given) => Effect.succeed(Siblings.get(given.group) ?? []) },
+                completion: { name: (_, args) => Effect.succeed(Siblings.get(args.group) ?? []) },
                 content: (_, group, name) => Effect.succeed(`${group}:${name}`),
             });
             const { client } = yield* SampleServer.connect(registrations);
@@ -151,12 +151,12 @@ describe('resource and prompt contracts', () => {
                 yield* settle;
                 yield* SubscriptionRef.set(present, false);
                 assert.deepStrictEqual(yield* updated(client, uri), [uri]);
-                const gone = yield* Ref.get(reads);
+                const readCount = yield* Ref.get(reads);
                 yield* SubscriptionRef.set(present, true);
                 yield* settle;
-                assert.strictEqual(yield* Ref.get(reads), gone);
+                assert.strictEqual(yield* Ref.get(reads), readCount);
                 assert.deepStrictEqual((yield* client.readResource({ uri })).contents, [{ uri, text: 'one' }]);
-                assert.strictEqual(yield* Ref.get(reads), gone + 1);
+                assert.strictEqual(yield* Ref.get(reads), readCount + 1);
             }),
         ),
     );

@@ -20,7 +20,7 @@ const Notice = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schem
 const connectPeer = Effect.fnUntraced(function* ({
     silent = [],
     route,
-}: { readonly silent?: readonly Stream.Stream<readonly Upstream<string>[]>[]; readonly route?: (offers: Array.NonEmptyReadonlyArray<Upstream<string>>, given: Readonly<Record<string, unknown>>) => Effect.Effect<Upstream<string>, McpSchema.InvalidParams> } = {}) {
+}: { readonly silent?: readonly Stream.Stream<readonly Upstream<string>[]>[]; readonly route?: (offers: Array.NonEmptyReadonlyArray<Upstream<string>>, args: Readonly<Record<string, unknown>>) => Effect.Effect<Upstream<string>, McpSchema.InvalidParams> } = {}) {
     const [calls, events] = yield* Effect.all([Ref.make(Array.empty<string>()), Queue.unbounded<typeof Upstream.Event.Type>()]);
     const requests = new Set(PeerTools.requests.keys());
     const connect = Effect.fnUntraced(function* (answer: string, identity: string = 'Host') {
@@ -126,14 +126,14 @@ describe('linked plugin', () => {
             Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const options = yield* Ref.make<readonly string[]>([]);
                 const { client, handle, peers, connect, calls } = yield* connectPeer({
-                    route: (offers, given) =>
+                    route: (offers, args) =>
                         Ref.set(
                             options,
                             offers.map(({ peer }) => peer),
                         ).pipe(
                             Effect.andThen(
                                 Effect.fromOption(
-                                    Array.findFirst(offers, ({ peer }) => peer === given['destination']),
+                                    Array.findFirst(offers, ({ peer }) => peer === args['destination']),
                                     () => McpSchema.InvalidParams.make({ message: `unique: no peer named so, serving in ${offers.map(({ peer }) => peer).join(', ')}` }),
                                 ),
                             ),

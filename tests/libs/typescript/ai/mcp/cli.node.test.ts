@@ -47,8 +47,8 @@ const folders = Effect.gen(function* () {
     return { output: path.join(root, 'output'), state: path.join(root, 'state') };
 });
 const program = ({ output, state }: Effect.Success<typeof folders>, args: readonly string[] = [], env: Readonly<Record<string, string>> = {}) => ChildProcess.make(process.execPath, [PROGRAM, '--output-dir', output, '--state-dir', state, ...args], { env: { SAMPLE_LOG_TARGET: 'stderr', ...env }, extendEnv: true });
-const running = Effect.fnUntraced(function* (held: Effect.Success<typeof folders>, env?: Readonly<Record<string, string>>) {
-    const child = yield* program(held, ['--listen', '127.0.0.1:0'], env);
+const running = Effect.fnUntraced(function* (directories: Effect.Success<typeof folders>, env?: Readonly<Record<string, string>>) {
+    const child = yield* program(directories, ['--listen', '127.0.0.1:0'], env);
     const lines = child.stderr.pipe(Stream.decodeText, Stream.splitLines);
     const { host } = yield* lines.pipe(Stream.filterMap(listeningAt), Stream.runHead, Effect.flatMap(Effect.fromOption), (url) => SampleServer.withDeadline(url, 'the program states no address'));
     return { child, host };
@@ -117,10 +117,10 @@ describe('program in a process of its own', () => {
         methods.effect(
             'keeps a handle across a restart, ends with code 0 at a signal, and reports the call that signal interrupted',
             Effect.fnUntraced(function* () {
-                const held = yield* folders;
+                const directories = yield* folders;
                 const handle = yield* Effect.scoped(
                     Effect.gen(function* () {
-                        const { child, host } = yield* running(held);
+                        const { child, host } = yield* running(directories);
                         const [opening, count] = yield* printed(['call', 'set_count', '{"count":17}', '--listen', host]);
                         const issued = yield* Effect.fromOption(SampleServer.readHandle(opening));
                         assert.deepStrictEqual([count, yield* printed(['call', 'work', '--handle', issued, '--listen', host])], ['17', ['{"early":{"call":2,"tool":"work","reason":"started"}}']]);
@@ -129,7 +129,7 @@ describe('program in a process of its own', () => {
                         return issued;
                     }),
                 );
-                const { host } = yield* running(held);
+                const { host } = yield* running(directories);
                 const [notice, count] = yield* printed(['call', 'get_count', '--handle', handle, '--listen', host]);
                 assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Interrupted)(notice), count], [{ notices: [{ finished: { call: 2, tool: 'work', interrupted: true } }] }, '17']);
             }),
@@ -151,10 +151,10 @@ describe('program in a process of its own', () => {
         methods.effect(
             'hands its folders to the processes it starts, serves the routes of its application, and exits once its ending completes',
             Effect.fnUntraced(function* () {
-                const held = yield* folders;
-                const { child, host } = yield* running(held);
-                const [, stated] = yield* printed(['call', 'child_folders', '--listen', host]);
-                assert.strictEqual(stated, `${held.output} ${held.state}`);
+                const directories = yield* folders;
+                const { child, host } = yield* running(directories);
+                const [, output] = yield* printed(['call', 'child_folders', '--listen', host]);
+                assert.strictEqual(output, `${directories.output} ${directories.state}`);
                 const health = yield* HttpClient.get(`http://${host}/health`).pipe(Effect.flatMap(Struct.get('text')), Effect.provide(FetchHttpClient.layer));
                 assert.strictEqual(health, 'up');
                 yield* Effect.ignore(printed(['call', 'quit', '--listen', host]));
@@ -185,9 +185,9 @@ describe('program in a process of its own', () => {
         methods.effect(
             'exits once its client closes stdin, and reports the call that end interrupted',
             Effect.fnUntraced(function* () {
-                const [held, input] = yield* Effect.all([folders, Queue.unbounded<string, Cause.Done>()]);
-                const call = (id: number, name: string, given: Schema.JsonObject) => Queue.offer(input, `${Formatter.formatJson({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: given, _meta: { ...META, progressToken: id } } })}\n`);
-                const child = yield* ChildProcess.make(process.execPath, [PROGRAM, '--output-dir', held.output, '--state-dir', held.state], { stdin: Stream.fromQueue(input).pipe(Stream.encodeText), env: { SAMPLE_LOG_TARGET: 'stderr' }, extendEnv: true });
+                const [directories, input] = yield* Effect.all([folders, Queue.unbounded<string, Cause.Done>()]);
+                const call = (id: number, name: string, args: Schema.JsonObject) => Queue.offer(input, `${Formatter.formatJson({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args, _meta: { ...META, progressToken: id } } })}\n`);
+                const child = yield* ChildProcess.make(process.execPath, [PROGRAM, '--output-dir', directories.output, '--state-dir', directories.state], { stdin: Stream.fromQueue(input).pipe(Stream.encodeText), env: { SAMPLE_LOG_TARGET: 'stderr' }, extendEnv: true });
                 const answers = yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.toQueue({ capacity: 'unbounded' }));
                 yield* call(1, 'set_count', { count: 17 });
                 const { result } = yield* Queue.take(answers).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Answer)));
@@ -196,7 +196,7 @@ describe('program in a process of its own', () => {
                 yield* Queue.take(answers).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Progress)));
                 yield* Queue.end(input);
                 assert.strictEqual(yield* SampleServer.withDeadline(child.exitCode, 'the held call keeps the program running'), 0);
-                const { host } = yield* running(held);
+                const { host } = yield* running(directories);
                 const [notice, count] = yield* printed(['call', 'get_count', '--handle', handle, '--listen', host]);
                 assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Interrupted)(notice), count], [{ notices: [{ finished: { call: 2, tool: 'hold', interrupted: true } }] }, '17']);
             }),

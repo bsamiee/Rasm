@@ -42,7 +42,7 @@ class HandleState extends Data.Class<
         return Option.match(routed, {
             onNone: () => this,
             onSome: ({ notice, state = this.values }) => {
-                const notices = notice === undefined ? this.notices : Array.sortWith([...this.notices.filter(({ key }) => !Option.exists(key, (held) => held === notice.key)), Notice.make({ sequence, event: notice.event, key: Option.fromUndefinedOr(notice.key) })], Struct.get('sequence'), Number.Order);
+                const notices = notice === undefined ? this.notices : Array.sortWith([...this.notices.filter(({ key }) => !Option.exists(key, (noticeKey) => noticeKey === notice.key)), Notice.make({ sequence, event: notice.event, key: Option.fromUndefinedOr(notice.key) })], Struct.get('sequence'), Number.Order);
                 const droppedCount = Number.max(notices.length - limit, 0);
                 return state === this.values && notices === this.notices ? this : this.with({ values: state, dropped: this.dropped + droppedCount, notices: Array.drop(notices, droppedCount) });
             },
@@ -57,7 +57,7 @@ class HandleState extends Data.Class<
         return this.with({ running: this.running.filter(({ call }) => call !== ended) });
     }
 
-    finish({ call, tool }: typeof Running.Type, exit: Exit.Exit<Outcome, Failure>, at: { readonly sequence: number; readonly limit: number }): HandleState {
+    finish({ call, tool }: typeof Running.Type, exit: Exit.Exit<Outcome, Failure>, delivery: { readonly sequence: number; readonly limit: number }): HandleState {
         const { fields, blocks } = Exit.match(exit, {
             onSuccess: (outcome) =>
                 Match.value(outcome).pipe(
@@ -71,7 +71,7 @@ class HandleState extends Data.Class<
         });
         return this.without(call)
             .with({ blocks: [...this.blocks, ...blocks] })
-            .deliver(Option.some({ notice: { event: { finished: { call, tool, ...fields } } } }), at);
+            .deliver(Option.some({ notice: { event: { finished: { call, tool, ...fields } } } }), delivery);
     }
 }
 

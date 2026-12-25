@@ -11,7 +11,9 @@ const registerToolkit = <Tools extends Record.ReadonlyRecord<string, Tool.Any & 
 ): Effect.Effect<void, never, McpServer.McpServer | McpServer.ToolkitRequirements<Tools>> => {
     const decoders = Record.map(toolkit.tools, (tool) => Schema.decodeUnknownEffect(Schema.toCodecJson(tool.parametersSchema)));
     const strict = toolkit.pipe(
-        Struct.lambda<<Held extends Record.ReadonlyRecord<string, Tool.Any>>(held: Toolkit.Toolkit<Held>) => Toolkit.Toolkit<Held>>((held) => Toolkit.make(...Record.collect(held.tools, (_, tool) => (Tool.isDynamic(tool) || Tool.getStrictMode(tool) !== undefined ? tool : tool.annotate(Tool.Strict, true))))),
+        Struct.lambda<<Definitions extends Record.ReadonlyRecord<string, Tool.Any>>(source: Toolkit.Toolkit<Definitions>) => Toolkit.Toolkit<Definitions>>((source) =>
+            Toolkit.make(...Record.collect(source.tools, (_, tool) => (Tool.isDynamic(tool) || Tool.getStrictMode(tool) !== undefined ? tool : tool.annotate(Tool.Strict, true)))),
+        ),
     );
     return McpServer.registerToolkit(strict).pipe(
         Effect.updateService(McpServer.McpServer, (server) =>
