@@ -33,16 +33,18 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - `layerKeyValueStore` serves a storage area as Effect's `KeyValueStore`
 - `ExtensionError` wraps browser extension API failures as Effect tagged errors
 - `import { path } from './ruler?script'` builds a classic script for `files` of `executeScript`, and `?function` each export of a module for `func`
+- `UnpackedExtension` of `unpacked.node` loads a built folder into Chromium through Playwright, and starts, reads and stops it
 - `WebStoreClient` calls the Chrome Web Store API: upload, publish, staged rollout, rollback, ratings, reviews, and metrics
 - `WebStoreDashboard` sets what that API cannot: a new item, its listing, privacy answers, and images
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
-- `ChromeExtension.test` (`@rasm/testing/playwright/chrome-extension`) loads one Chromium per worker and uninstalls the build per test
-- Tests fail on any uncaught page error, `console.error`, or service worker error
-- `extension.act`, `command`, and `popup` trigger the extension, `toolbar` reads its badge and title, `evaluate` runs in its isolated world
-- `extension.stop` and `extension.liveWorker` stop and start the service worker, and `evaluate` on `extension.worker` waits for a start
-- `storeMedia(brand, scenes)` in `@rasm/testing/playwright/store-media` captures 1 to 5 scenes as 1280x800 `screenshot-<n>-<scene>.png`
-- Promo tiles `small-promo-tile.png` and `marquee-promo-tile.png` draw `icons/mark.svg` and the built manifest's name on `config.brand`
+- `ChromeExtension.test(folder)` of `@rasm/testing/playwright/chrome-extension` runs one Chromium per worker and loads the built folder per test
+- Tests fail on console warnings and errors, uncaught errors, failed requests, answers of 400 and above, and service worker errors
+- `problems.expect(/<pattern>/v)` states a problem its test causes, which fails when that problem never comes
+- `extension.triggerAction`, `dispatchCommand` and `openPopup` start the extension, and `readAction` reads its badge and title
+- `extension.stopWorker` stops the service worker, `startWorker` starts and returns it, and `evaluate` runs in the isolated world of a page
+- `storeMedia({ folder, mark, color, font }, scenes)` captures 1 to 5 scenes as 1280x800 `screenshot-<n>-<scene>.png`
+- Promo tiles `small-promo-tile.png` and `marquee-promo-tile.png` draw `mark` and the built manifest's name on `color`
 - Each scene's `after` drives the page and extension, and capture waits for fonts and images in every frame, then disables animations
 
 ## [02]-[TARGETS]

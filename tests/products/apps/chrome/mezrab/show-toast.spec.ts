@@ -149,7 +149,7 @@ it('keeps one toast and restarts its timeout when a second action finds it partw
         Object.assign(animation ?? {}, { currentTime: 1000 });
     });
 
-    await extension.act(page);
+    await extension.triggerAction(page);
 
     await expect.poll(() => toast.timeout((animations) => animations.map(({ currentTime }) => currentTime))).toStrictEqual([0]);
     await expect(toast.host).toHaveCount(1);
@@ -216,7 +216,7 @@ it('keeps keyboard focus on the share button through a second action', async ({ 
     await expect(shareable.share).toBeFocused();
     await shareable.timeout(([animation]) => Object.assign(animation ?? {}, { currentTime: 1000 }));
 
-    await extension.act(page);
+    await extension.triggerAction(page);
 
     await expect.poll(() => shareable.timeout(([animation]) => animation?.currentTime)).toBe(0);
     await expect(shareable.share).toBeFocused();
@@ -225,16 +225,16 @@ it('keeps keyboard focus on the share button through a second action', async ({ 
 it('announces its text to screen readers on each action', async ({ page, extension, toast }) => {
     await toast.open({ body: '<ul></ul>' });
     await toast.show();
-    const text = await extension.worker.evaluate(() => browser.i18n.getMessage('copied'));
+    const text = await extension.startWorker().then((worker) => worker.evaluate(() => browser.i18n.getMessage('copied')));
     await toast.evaluate(() => {
         [Document.prototype, Element.prototype].forEach((prototype) => {
             Object.assign(prototype, { ariaNotify: (announcement: string) => document.querySelector('ul')?.append(Object.assign(document.createElement('li'), { textContent: announcement })) });
         });
     });
 
-    await extension.act(page);
+    await extension.triggerAction(page);
     await expect(page.getByRole('listitem')).toHaveText([text]);
-    await extension.act(page);
+    await extension.triggerAction(page);
 
     await expect(page.getByRole('listitem')).toHaveText([text, text]);
 });

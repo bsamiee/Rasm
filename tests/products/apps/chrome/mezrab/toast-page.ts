@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 
@@ -8,7 +9,7 @@ declare global {
 }
 
 class ToastPage {
-    static readonly test = ChromeExtension.test.extend<{ readonly toast: ToastPage }>({ toast: ({ page, extension }, use) => use(new ToastPage(page, extension)) });
+    static readonly test = ChromeExtension.test(join(import.meta.dirname, '../../../../../.artifacts/vite/@rasm/mezrab')).extend<{ readonly toast: ToastPage }>({ toast: ({ page, extension }, use) => use(new ToastPage(page, extension)) });
 
     readonly #page: Page;
     readonly #extension: ChromeExtension;
@@ -30,7 +31,7 @@ class ToastPage {
         const { origin } = new URL(url);
         await this.#page.context().route(
             (requested) => requested.origin === origin,
-            (route) => route.fulfill({ contentType: 'text/html', headers: { 'permissions-policy': 'web-share=()' }, body: `<!doctype html><html lang="en"><title>${title}</title>${body}</html>` }),
+            (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><title>${title}</title>${body}</html>` }),
         );
         await this.#page.goto(url);
     }
@@ -42,7 +43,7 @@ class ToastPage {
     // --- [TOAST]
 
     async show() {
-        await this.#extension.act(this.#page);
+        await this.#extension.triggerAction(this.#page);
         await expect(this.popover).toBeVisible();
     }
 

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import mezrab from '@rasm/mezrab/package.json' with { type: 'json' };
 import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
@@ -22,7 +23,7 @@ const shared = async (page: Page, extension: ChromeExtension) => {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-storeMedia({ color: mezrab.config.brand, font: FONT }, [
+storeMedia({ folder: join(import.meta.dirname, '../../../../../.artifacts/vite/@rasm/mezrab'), mark: join(import.meta.dirname, '../../../../../products/apps/chrome/mezrab/icons/mark.svg'), color: mezrab.config.brand, font: FONT }, [
     { name: 'copy', after: shared, url: JOURNAL.url, body: `${JOURNAL.head}<article>${JOURNAL.lede}<p>The Persian mezrab still names that small striking tool, held between thumb and finger and drawn across the course in one motion.</p></article>` },
     {
         name: 'copy-dark',

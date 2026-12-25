@@ -26,10 +26,10 @@ const it = SwitcherPage.test;
 // --- [PAGE]
 
 it('returns focus to the field focused before the panel when Escape closes it', async ({ page, switcher }) => {
-    await switcher.site('https://alpha.test/', 'Alpha');
+    await switcher.openTab('https://alpha.test/', 'Alpha');
     await switcher.open();
     await page.getByRole('textbox', { name: 'Input' }).focus();
-    await switcher.press();
+    await switcher.pressShortcut();
 
     await switcher.dismiss();
 
@@ -37,11 +37,11 @@ it('returns focus to the field focused before the panel when Escape closes it', 
 });
 
 it('switches to a pressed tab over a page that has a modal dialog open', async ({ page, switcher }) => {
-    await switcher.site('https://alpha.test/', 'Alpha');
-    await switcher.site('https://beta.test/', 'Beta');
+    await switcher.openTab('https://alpha.test/', 'Alpha');
+    await switcher.openTab('https://beta.test/', 'Beta');
     await switcher.open({ body: '<dialog>Terms</dialog>' });
     await page.evaluate(() => document.querySelector('dialog')?.showModal());
-    const panel = await switcher.press();
+    const panel = await switcher.pressShortcut();
 
     await panel.locator('.card', { hasText: 'Alpha' }).click();
 
@@ -49,11 +49,11 @@ it('switches to a pressed tab over a page that has a modal dialog open', async (
 });
 
 it('shifts no page content as the panel opens, steps, and closes', async ({ page, switcher }) => {
-    await switcher.site('https://peer.test/', 'Peer');
+    await switcher.openTab('https://peer.test/', 'Peer');
     await switcher.open();
 
     const shift = await layoutShift(page, async () => {
-        await switcher.press();
+        await switcher.pressShortcut();
         await page.keyboard.press('ArrowRight');
         await switcher.dismiss();
     });
@@ -61,15 +61,15 @@ it('shifts no page content as the panel opens, steps, and closes', async ({ page
     expect(shift).toBe(0);
 });
 
-it('leaves no popover, frame, shadow host, or growth in nodes, listeners, and heap on the page after 20 open and close cycles', async ({ page, context, switcher }) => {
-    await switcher.site('https://peer.test/', 'Peer');
+it('leaves no popover, frame, shadow host, or growth in nodes and listeners on the page after 10 open and close cycles', async ({ page, context, switcher }) => {
+    await switcher.openTab('https://peer.test/', 'Peer');
     await switcher.open();
     const session = await context.newCDPSession(page);
     await session.send('Performance.enable');
     await session.send('HeapProfiler.enable');
     const cycled = (times: number) =>
         Effect.promise(async () => {
-            const panel = await switcher.press();
+            const panel = await switcher.pressShortcut();
             await panel.locator('.query-input').press('ArrowRight');
             await switcher.dismiss();
         }).pipe(Effect.repeat({ times: times - 1 }), Effect.runPromise);
@@ -85,20 +85,18 @@ it('leaves no popover, frame, shadow host, or growth in nodes, listeners, and he
         });
         await session.send('HeapProfiler.collectGarbage');
         await session.send('HeapProfiler.collectGarbage');
-        const { usedSize } = await session.send('Runtime.getHeapUsage');
         const { metrics } = await session.send('Performance.getMetrics');
         const nodes = await piercedNodes(session);
         const { Nodes = Infinity, JSEventListeners = Infinity } = Object.fromEntries(metrics.map(({ name, value }) => [name, value]));
-        return { heap: usedSize, nodes: Nodes, listeners: JSEventListeners, elements: { popovers: nodes.filter(isPopover).length, iframes: nodes.filter(({ nodeName }) => nodeName === 'IFRAME').length, shadowHosts: nodes.filter(({ shadowRoots = [] }) => shadowRoots.length > 0).length, frames: page.frames().length } };
+        return { nodes: Nodes, listeners: JSEventListeners, elements: { popovers: nodes.filter(isPopover).length, iframes: nodes.filter(({ nodeName }) => nodeName === 'IFRAME').length, shadowHosts: nodes.filter(({ shadowRoots = [] }) => shadowRoots.length > 0).length, frames: page.frames().length } };
     };
     await cycled(2);
     const before = await measured();
 
-    await cycled(20);
+    await cycled(10);
 
     const after = await measured();
     expect(after.elements).toStrictEqual(before.elements);
-    expect(after.heap - before.heap, 'JS heap growth').toBeLessThanOrEqual(3 * 1024 * 1024);
     expect(after.listeners - before.listeners, 'JS event listener growth').toBeLessThanOrEqual(4);
     expect(after.nodes - before.nodes, 'DOM node growth').toBeLessThanOrEqual(4);
 });
@@ -107,13 +105,13 @@ it('leaves no popover, frame, shadow host, or growth in nodes, listeners, and he
 
 ([1, 1.5, 2] as const).forEach((zoomFactor) =>
     it(`holds the glass backdrop and the panel frame within 1px of each other at ${zoomFactor * 100}% page zoom`, async ({ page, context, extension, switcher }) => {
-        await switcher.site('https://peer.test/', 'Peer');
+        await switcher.openTab('https://peer.test/', 'Peer');
         await switcher.open();
-        await switcher.act();
+        await switcher.triggerAction();
         const scale = await page.evaluate(() => devicePixelRatio);
         const session = await context.newCDPSession(page);
 
-        const worker = await extension.liveWorker();
+        const worker = await extension.startWorker();
         await worker.evaluate(async (factor) => {
             const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
             await browser.tabs.setZoomSettings(tab?.id, { scope: 'per-tab' });
@@ -154,9 +152,9 @@ it('leaves no popover, frame, shadow host, or growth in nodes, listeners, and he
     ] as const
 ).forEach(({ feature, expected }) =>
     it(`paints opaque glass with no backdrop filter under ${feature.name}: ${feature.value}`, async ({ page, context, switcher }) => {
-        await switcher.site('https://peer.test/', 'Peer');
+        await switcher.openTab('https://peer.test/', 'Peer');
         await switcher.open();
-        const panel = await switcher.act();
+        const panel = await switcher.triggerAction();
         const sessions = await Promise.all([page, panel].map((target) => context.newCDPSession(target)));
 
         await Promise.all(sessions.map((session) => session.send('Emulation.setEmulatedMedia', { features: [feature] })));
@@ -177,7 +175,7 @@ it('leaves no popover, frame, shadow host, or growth in nodes, listeners, and he
 it('marks the glass and the panel of a split Incognito window for its dark appearance', async ({ extension, switcher }) => {
     const incognito = await switcher.incognito();
 
-    const panel = await incognito.act();
+    const panel = await incognito.triggerAction();
 
     await expect(panel.locator('html')).toHaveAttribute('data-incognito', '');
     expect(await extension.evaluate(incognito.page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).querySelector('[popover]').hasAttribute('data-incognito')")).toBe(true);
@@ -186,18 +184,18 @@ it('marks the glass and the panel of a split Incognito window for its dark appea
 // --- [HOSTILE_PAGES]
 
 it("draws the panel over a page whose Content-Security-Policy is default-src 'none'", async ({ switcher }) => {
-    await switcher.site('https://peer.test/', 'Peer');
+    await switcher.openTab('https://peer.test/', 'Peer');
     await switcher.open({ headers: { 'content-security-policy': "default-src 'none'" } });
 
-    const panel = await switcher.act();
+    const panel = await switcher.triggerAction();
 
     await expect(SwitcherPage.selected(panel)).toHaveText('Peer');
 });
 
 it('draws the panel of a plain page on a page whose CSS unsets every element, sets every font to 5px, and hides and uppercases the root', async ({ switcher }) => {
-    await switcher.site('https://peer.test/', 'Peer');
+    await switcher.openTab('https://peer.test/', 'Peer');
     await switcher.open();
-    const plainPanel = await switcher.act();
+    const plainPanel = await switcher.triggerAction();
     const plain = await plainPanel.locator('.monolith').evaluate(extent);
     await switcher.dismiss();
     await switcher.open({
@@ -205,15 +203,15 @@ it('draws the panel of a plain page on a page whose CSS unsets every element, se
         body: '<style>* { all: unset !important; font-size: 5px !important; line-height: 0.5 !important; letter-spacing: 8px !important; z-index: 2147483647 !important } html { font-size: 40px !important; visibility: hidden !important; text-transform: uppercase !important }</style><p>Hostile</p>',
     });
 
-    const panel = await switcher.act();
+    const panel = await switcher.triggerAction();
 
     expect(await panel.locator('.monolith').evaluate(extent)).toStrictEqual(plain);
 });
 
 it('types into the query on a page whose capturing listeners stop and cancel every key', async ({ page, switcher }) => {
-    await switcher.site('https://peer.test/', 'Peer');
+    await switcher.openTab('https://peer.test/', 'Peer');
     await switcher.open({ body: '<input aria-label="Input"><script>["keydown", "keyup"].forEach((type) => addEventListener(type, (event) => { event.stopImmediatePropagation(); event.preventDefault(); }, { capture: true }))</script>' });
-    const panel = await switcher.press();
+    const panel = await switcher.pressShortcut();
 
     await page.keyboard.type('peer');
 

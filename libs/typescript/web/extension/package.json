@@ -28,6 +28,7 @@
         "./open-port": "./open-port.ts",
         "./open-storage": "./open-storage.ts",
         "./overlay": "./overlay.ts",
+        "./unpacked.node": "./unpacked.node.ts",
         "./vite.node": "./vite.node.ts",
         "./web-store/client": "./web-store/client.ts",
         "./web-store/dashboard.node": "./web-store/dashboard.node.ts",
@@ -45,6 +46,7 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "resvg-napi": "catalog:",
+        "playwright-core": "catalog:",
         "sharp": "catalog:",
         "vite": "catalog:"
     },
@@ -56,6 +58,7 @@
         "@types/chrome": "catalog:peers",
         "effect": "catalog:peers",
         "resvg-napi": "catalog:peers",
+        "playwright-core": "catalog:peers",
         "sharp": "catalog:peers",
         "vite": "catalog:peers"
     },
@@ -79,6 +82,9 @@
             "optional": true
         },
         "resvg-napi": {
+            "optional": true
+        },
+        "playwright-core": {
             "optional": true
         },
         "vite": {

@@ -38,12 +38,15 @@ it('keeps its on-screen size when page zoom is 200% as the action runs and when 
     await toast.open();
     const scale = await page.evaluate(() => devicePixelRatio);
     const zoom = (factor: number) =>
-        extension.worker
-            .evaluate(async (zoomFactor) => {
-                const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
-                await browser.tabs.setZoomSettings(tab?.id, { scope: 'per-tab' });
-                await browser.tabs.setZoom(tab?.id, zoomFactor);
-            }, factor)
+        extension
+            .startWorker()
+            .then((worker) =>
+                worker.evaluate(async (zoomFactor) => {
+                    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+                    await browser.tabs.setZoomSettings(tab?.id, { scope: 'per-tab' });
+                    await browser.tabs.setZoom(tab?.id, zoomFactor);
+                }, factor),
+            )
             .then(() => expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo(scale * factor));
     await zoom(2);
     await toast.show();
