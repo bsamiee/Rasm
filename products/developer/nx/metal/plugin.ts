@@ -119,7 +119,7 @@ const plugin = Plugin({
             );
             return {
                 projects,
-                warnings: [...warnings, ...empty],
+                warnings: [...reader.warnings, ...empty],
                 sources: [escapeGlob(configFile), ...manifests.flatMap(SwiftPackage.manifestGlobs)],
                 listings: [...options.manifests, ...options.checks, ...packages.flatMap(Struct.get('listings'))],
                 installed: reader.installed,

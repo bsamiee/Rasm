@@ -183,9 +183,11 @@ static inline auto channel_times(const shader_transition_frame& frame) -> float3
 template <typename Transition, typename Pictures>
 [[gnu::always_inline]] static inline auto transitioned(const shader_transition_frame& frame, const Transition& transition, const Transition_location at, const Pictures pictures) -> float4 {
     constexpr uint most_taps = shader_transition_limit_taps;
+    constexpr uint most_reads = uint(shader_transition_limit_visits) / uint(Transition::visits);
+    constexpr uint most_samples = most_reads < 3U ? 3U : most_reads < 3U * most_taps ? most_reads : 3U * most_taps;
     const float3 times = channel_times(frame);
     const uint channels = metal::any(times != times.x) ? 3U : 1U;
-    const uint affordable = metal::max(uint(shader_transition_limit_visits) / (channels * uint(Transition::visits)), 1U);
+    const uint affordable = metal::max(most_reads / channels, 1U);
     const uint taps = metal::min(metal::clamp(frame.taps, uint(Transition::least_taps), most_taps), affordable);
     const float share = metal::rsqrt(float(taps));
     const float reach = frame.shutter.reach();
@@ -193,7 +195,7 @@ template <typename Transition, typename Pictures>
     constexpr bool swept = Transition::slabs > 0U;
     const uint slabs = swept ? uint(Transition::slabs) : taps;
     const float phase = !swept && taps > 1U ? draws(0U, 1U).square.x - 0.5F : 0.0F;
-    const auto gathered = fold(Steps<3U * most_taps>(channels * taps), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
+    const auto gathered = fold(Steps<most_samples>(channels * taps), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
         const uint tap = index / channels;
         const uint place = swept ? tap / slabs : tap;
         const uint channel = index % channels;

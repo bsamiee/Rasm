@@ -94,7 +94,7 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
     const metal_voronoi_parameters voronoi = parameters.cells.voronoi;
     const Mosaic_frame frame{parameters.pitch / pixels};
     const int2 cell = frame.origin(texture_extent(output)) + int2(position);
-    const Cells<> cells{{voronoi.exponent}, voronoi.randomness, 0.0F};
+    const Cells<Minkowski_norm> cells{{voronoi.exponent}, voronoi.randomness, 0.0F};
     const auto found = [&, field = seeded(parameters.seed)](const float2 at) { return cells(placed(at).branched(field)); };
     const float2 middle = float2(cell) + 0.5F;
     const float2 site = middle + found(middle).site(int2(0)).from;
@@ -157,7 +157,7 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
             const auto stray = gradient_noise(branch(field, 0U)).vector(cells.distortion);
             const auto strayed = cells.distortion != 0.0F ? place.moved(place.at + stray(place)) : place;
             const auto at = strayed.branched(field);
-            const auto found = Cells<>{{euclidean ? 2.0F : voronoi.exponent}, voronoi.randomness, 0.0F}(at);
+            const auto found = Cells<Minkowski_norm>{{euclidean ? 2.0F : voronoi.exponent}, voronoi.randomness, 0.0F}(at);
             const auto border = [&] {
                 const auto wall = found.lifted(found.nearest_wall().gap);
                 const float2 gradient = float2(wall.slope[0], wall.slope[1]) * pixel;

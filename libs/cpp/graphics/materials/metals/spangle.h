@@ -9,9 +9,9 @@ typedef struct ROLE(finish, 0.1F) material_spangle {
     material_crystal_phase habit MEANING("Size, spread and arms of a crystal");
     material_crystals growth;
     material_dendrite dendrite;
-    packed_float3 conductor COLOR("Reflectance of the metal at normal incidence, linear Rec.709");
+    packed_float3 conductor REFLECTANCE("Reflectance of the metal at normal incidence, linear Rec.709");
     float toning PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of the logarithm of that reflectance between crystals") USUAL(0.0F, 0.2F);
-    packed_float3 edge COLOR("Reflectance at 82 degrees over what Schlick's curve gives, linear Rec.709");
+    packed_float3 edge REFLECTANCE("Reflectance at 82 degrees over what Schlick's curve gives, linear Rec.709");
     float dulled PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a crystal standing steepest that a film dulls");
     packed_float3 oxide COLOR("Color of that film, linear Rec.709");
     float flat_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a crystal lying flat") USUAL(0.1F, 0.4F);
@@ -39,18 +39,25 @@ inline auto material_spangle::operator()(const Surface_state held) const -> Surf
         uint key;
     };
 
-    const Spangle coated = grown<2, 1U>(growth, [&](const uint) { return habit; }, at, fabric_setting(growth), Spangle{0.0F, float2(0.0F), 1.0F, 0.0F, 0.0F, 0U}, [&](const Spangle before, const Crystallite crystal, const Dual<2> share) {
-        const Dendrite_ridge ridge = ridged(dendrite, habit, crystal, at);
-        const float spread = metal::powr(metal::mix(flat_roughness, upright_roughness, ridge.upright), 4.0F);
-        const Spangle next{ridge.relief, spread * ridge.grain, exponential_draw(toning * metal::rsqrt(crystal.population), crystal.draw.z), spread, dulled * ridge.upright, crystal.key};
-        const auto shared = [&](const auto old, const auto fresh) { return metal::mix(old, fresh, share.value); };
-        return share.value < 1.0F ? Spangle{mix(before.relief, next.relief, share), shared(before.grain, next.grain), shared(before.tone, next.tone), shared(before.spread, next.spread), shared(before.dulled, next.dulled), share.value > 0.5F ? next.key : before.key} : next;
-    });
+    const Spangle coated = grown<2, 1U>(
+        growth,
+        [&](const uint) { return habit; },
+        at,
+        fabric_setting(growth),
+        Spangle{0.0F, float2(0.0F), 1.0F, 0.0F, 0.0F, 0U},
+        [&](const Spangle before, const Crystallite crystal, const Dual<2> share) {
+            const Dendrite_ridge ridge = ridged(dendrite, habit, crystal, at);
+            const float spread = metal::powr(metal::mix(flat_roughness, upright_roughness, ridge.upright), 4.0F);
+            const Spangle next{ridge.relief, spread * ridge.grain, exponential_draw(toning * metal::rsqrt(crystal.population), crystal.draw.z), spread, dulled * ridge.upright, crystal.key};
+            const auto shared = [&](const auto old, const auto fresh) { return metal::mix(old, fresh, share.value); };
+            return share.value < 1.0F ? Spangle{mix(before.relief, next.relief, share), shared(before.grain, next.grain), shared(before.tone, next.tone), shared(before.spread, next.spread), shared(before.dulled, next.dulled), share.value > 0.5F ? next.key : before.key} : next;
+        });
     const auto film = with<&metal_surface_properties::opacity>(dielectric_surface(oxide, metal::sqrt(metal::sqrt(coated.spread))), held.surface.opacity);
     const auto zinc = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::anisotropy>(
         film, float4(metal::saturate(float3(conductor) * coated.tone), 1.0F), edge, slope_moment(anisotropy, 0.0F).x * safe_div(coated.grain, float2(coated.spread)));
     const Dual<2> drained = along(gradient_noise(branch(growth.seed, ripple_stream)).scaled(1.0F / ripple_pitch)(at) * ripple, at);
-    return held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element>(phase_mixed(zinc, film, coated.dulled), 0U, held.element ^ coated.key).raised(coated.relief + drained);
+    return held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element>(phase_mixed(zinc, film, coated.dulled), 0U, held.element ^ coated.key)
+        .raised(coated.relief + drained);
 }
 
 #endif

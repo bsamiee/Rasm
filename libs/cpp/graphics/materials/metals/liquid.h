@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../stage.h"
 #include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -10,8 +10,8 @@ enum { material_molten_waves = 12 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 0.3F) material_molten {
-    packed_float3 conductor COLOR("Reflectance at normal incidence, linear Rec.709");
-    packed_float3 edge COLOR("Reflectance at 82 degrees over what Schlick's curve gives, linear Rec.709");
+    packed_float3 conductor REFLECTANCE("Reflectance at normal incidence, linear Rec.709");
+    packed_float3 edge REFLECTANCE("Reflectance at 82 degrees over what Schlick's curve gives, linear Rec.709");
     packed_float2 center PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of the pool");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Width and height of the pool, 0 for metal without a rim");
     float corner PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Radius of the pool's corners");
@@ -72,7 +72,7 @@ inline auto material_molten::operator()(const Surface_state held) const -> Surfa
         const float2 heading = bearing(direction + turning * (2.0F * draw.x - 1.0F));
         const float number = math_tau / (wavelength * metal::powr(shortening, -(float(index) + draw.y)));
         const float bound = number * capillary;
-        const float rate = metal::sqrt(standard_gravity * number * (1.0F + bound * bound) * metal::tanh(number * depth));
+        const float rate = metal::sqrt(standard_gravity * number * (1.0F + bound * bound) * metal::precise::tanh(number * depth));
         const Dual<2> phase = (x * heading.x + y * heading.y) * (number * M_1_PI_F) - (metal::fract(rate * time / math_tau) + draw.z) * 2.0F;
         const float step = metal::length(phase.slope);
         const float seen = noise_visibility(step);
@@ -81,7 +81,8 @@ inline auto material_molten::operator()(const Surface_state held) const -> Surfa
         const Dual<2> wave = cospi(phase) * (seen * height);
         return sum + Dual<2>(wave.value, wave.slope, wave.curvature, 0.5F * height * height * (1.0F - seen * seen), lost * lost * (1.0F - seen * seen));
     });
-    const auto metal_skin = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(dielectric_surface(), float4(float3(conductor), 1.0F), edge, roughness);
+    const auto metal_skin =
+        with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(dielectric_surface(), float4(float3(conductor), 1.0F), edge, roughness);
     const Dual<2> covered = coverage(shore);
     const Surface_state poured = held.replaced(metal_skin, covered, held.constituent + 1U);
     return poured.raised(bead * depth + squared(bead) * running - held.height * covered).with<&Surface_state::edge>(rimmed ? max(-abs(shore), held.edge) : held.edge);

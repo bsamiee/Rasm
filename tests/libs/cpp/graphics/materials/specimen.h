@@ -1,7 +1,9 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#ifdef __METAL_VERSION__
 #include "graphics/shading/hash.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

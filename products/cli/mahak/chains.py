@@ -7,7 +7,7 @@ whole or without the name of its record.
 
 from collections.abc import Iterator, Mapping
 from functools import cached_property
-from itertools import accumulate
+from itertools import accumulate, pairwise
 from pathlib import Path
 import re
 from typing import Final
@@ -56,8 +56,7 @@ class Headers(msgspec.Struct, frozen=True, dict=True):
         """Type of each member by record."""
         member = re.compile(r"\s*(?:const )?(?:enum |struct )?(\w+) (\w+)(?:\[[^\]]*\])*(?:\s|;)")
         return {
-            found[2]: {held[2]: held[1] for line in found[1].splitlines() if (held := member.match(line))}
-            for found in re.finditer(r"typedef struct[^{;]*\{\n(.*?)\n\} (\w+);", self.text, re.DOTALL)
+            found[2]: {held[2]: held[1] for line in found[1].splitlines() if (held := member.match(line))} for found in re.finditer(r"typedef struct[^{;]*\{\n(.*?)\n\} (\w+);", self.text, re.DOTALL)
         }
 
     @cached_property
@@ -89,7 +88,7 @@ def split(text: str, mark: str, /) -> tuple[str, ...]:
     """Splits text at a mark outside every bracket."""
     depth = tuple(accumulate((letter in "{[(") - (letter in "}])") for letter in text))
     cuts = (-1, *(at for at, letter in enumerate(text) if letter == mark and depth[at] == 0), len(text))
-    return tuple(part for start, end in zip(cuts, cuts[1:], strict=False) if (part := text[start + 1 : end].strip()))
+    return tuple(part for start, end in pairwise(cuts) if (part := text[start + 1 : end].strip()))
 
 
 def changes(headers: Headers, stage: str, path: str, value: object, /) -> Iterator[str]:
@@ -125,7 +124,11 @@ def resolved(name: str, chain: str | tuple[Mapping[str, object] | str, ...], val
     def parted(step: Mapping[str, object] | str, /) -> tuple[str, str | None, object]:
         match step:
             case Mapping():
-                return f"material_{str(step['stage']).removeprefix('material_')}", (None if step.get("base") is None else str(step["base"])), {key: value for key, value in step.items() if key not in {"stage", "base"}}
+                return (
+                    f"material_{str(step['stage']).removeprefix('material_')}",
+                    (None if step.get("base") is None else str(step["base"])),
+                    {key: value for key, value in step.items() if key not in {"stage", "base"}},
+                )
             case _:
                 plain, brace, inner = step.partition("{")
                 stage, _, preset = plain.strip().partition("/")
@@ -158,7 +161,14 @@ def resolved(name: str, chain: str | tuple[Mapping[str, object] | str, ...], val
         if changed or not whole
     )
     folders = headers.within(frozenset(stage for stage, _, _ in made))
-    head = ("#undef MATERIAL_STAGE", "#undef MATERIAL_JOIN", "#define MATERIAL_STAGE(stage)", "#define MATERIAL_JOIN(stage)", *(f'#include "graphics/materials/{folder}/stages.metal"' for folder in folders), PUT)
+    head = (
+        "#undef MATERIAL_STAGE",
+        "#undef MATERIAL_JOIN",
+        "#define MATERIAL_STAGE(stage)",
+        "#define MATERIAL_JOIN(stage)",
+        *(f'#include "graphics/materials/{folder}/stages.metal"' for folder in folders),
+        PUT,
+    )
     return tuple(Step(stage, record) for (stage, _, _), record in zip(made, records, strict=True)), "\n".join((*head, *units)) if units else None
 
 

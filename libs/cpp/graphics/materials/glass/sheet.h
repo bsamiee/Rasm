@@ -8,7 +8,12 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum material_glass_constituent : uint32_t { material_glass_constituent_wire = material_solid_constituents, material_glass_constituent_coating, material_glass_constituent_backing, material_glass_constituents } material_glass_constituent;
+typedef enum material_glass_constituent : uint32_t {
+    material_glass_constituent_wire = material_solid_constituents,
+    material_glass_constituent_coating,
+    material_glass_constituent_backing,
+    material_glass_constituents
+} material_glass_constituent;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,7 +49,7 @@ typedef struct material_ribs {
 } material_ribs;
 
 typedef struct ROLE(finish, 0.2F) material_wires {
-    packed_float3 color COLOR("Reflectance of the metal head-on, linear Rec.709");
+    packed_float3 color REFLECTANCE("Reflectance of the metal head-on, linear Rec.709");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the metal");
     packed_float2 spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between wires across and down, 0 for none") USUAL(0.0F, 0.025F);
     float diameter PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Diameter of a wire") USUAL(0.0004F, 0.001F);

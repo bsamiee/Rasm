@@ -1,8 +1,8 @@
 #pragma once
 
-#include "relief.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
+#include "relief.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -31,8 +31,8 @@ typedef struct material_attitude {
 
 typedef struct material_fracture_filling {
     material_constituent body MEANING("Mineral that filled the opening");
-    material_constituent core MEANING("Mineral that filled what was left");
-    material_constituent margin MEANING("Residue along the walls");
+    material_constituent core MEANING("Mineral that filled what was left, the first one where it states none");
+    material_constituent margin MEANING("Residue along the walls, of the mineral itself where it states none");
     packed_float3 alteration COLOR("Color the walls keep after alteration");
     float alteration_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wall it reaches at the filling");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the host color a filling hides, 0 leaving a healed line the polish alone shows");
@@ -46,7 +46,9 @@ typedef struct material_fracture_filling {
     float clarity PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth below the surface at which a filling still shows through its host");
     float batter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the opening its sloping walls take");
     float feathering PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Share of the opening over which the filling splits into laminae that leave slivers of the host");
-    float asymmetry PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Difference between the walls, at 1 one of them crisp with all the residue and the other bare and fading, the crisp one facing the way the set is turned") USUAL(0.5F, 1.0F);
+    float asymmetry PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Difference between the walls, at 1 one of them crisp with all the residue and the other bare and fading, the crisp one facing the way the set is turned")
+        USUAL(0.5F, 1.0F);
     float fade PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance over which the filling fades into the rock beyond its bare wall, 0 for none") USUAL(0.003F, 0.025F);
     float bead PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Usual length of a bead along the fracture, or of a grain across a wide one, 0 for an even filling") USUAL(0.003F, 0.03F);
     float beading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of opening, residue and core lost between beads, hairlines breaking up at 1") USUAL(0.3F, 1.0F);
@@ -78,7 +80,8 @@ typedef struct ROLE(finish, 1.0F) material_fractures {
     float curl PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Lift of fragment edges");
     float curl_reach PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance from the edge over which a fragment lifts, 0 for none") USUAL(0.001F, 0.05F);
     uint32_t sheets PARAMETER(parameter_unit_one, 0, material_fracture_sheets, "Generations of fractures that end inside the body and cross each other");
-    float ratio PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Size of each generation of sheets over the one before, their lengths filling the span between, 0 for sheets of one length") USUAL(0.4F, 0.7F);
+    float ratio PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Size of each generation of sheets over the one before, their lengths filling the span between, 0 for sheets of one length")
+        USUAL(0.4F, 0.7F);
     float taper PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Exponent of closing toward an end or a fracture that stayed shut, 0.5 for an elastic crack, 0 for a blunt end") USUAL(0.3F, 1.0F);
     float step PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Sideways offset between segments of a sheet");
     float segment PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of a segment, 0 for an unbroken sheet") USUAL(0.02F, 0.5F);
@@ -163,6 +166,8 @@ struct Fractured {
 
 struct Filled {
     material_constituent body;
+    material_constituent residue;
+    float opacity;
     Dual<2> share;
     Dual<2> margin;
     Dual<2> rise;
@@ -217,6 +222,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
 
 static inline auto framed(const material_fractures& set, const Surface_location stock) -> Fracture_frame {
     enum Stream : uint { walls = 1U, zones = 2U, textures = 3U, beads = 6U };
+
     constexpr float swing = 0.53F;
     constexpr float mean_gap = 0.31F;
     constexpr float widest_standard = 3.0F;
@@ -234,7 +240,8 @@ static inline auto framed(const material_fractures& set, const Surface_location 
         return ((1.0F - swell * swell * (3.0F - 2.0F * swell)) * seen + mean_gap * (1.0F - seen)) * filling.beading;
     };
     const float faded = metal::max3(filling.alteration_reach, filling.clarity, set.curl_reach * float(set.curl > 0.0F));
-    return {.at = across * (stock.point + set.walls.amplitude * strayed.shift.xyz),
+    return {
+        .at = across * (stock.point + set.walls.amplitude * strayed.shift.xyz),
         .rate = across * metal::float3x3(bent(0U), bent(1U), bent(2U)),
         .axes = axes,
         .stock = stock,
@@ -246,7 +253,8 @@ static inline auto framed(const material_fractures& set, const Surface_location 
         .widest = metal::exp(widest_standard * set.aperture_spread) * (1.0F + filling.feathering),
         .blur = blur,
         .influence = -metal::log(least_share) * faded + widest_margin(filling) + filling.asymmetry * filling.fade + blur,
-        .gap = filling.beading * filling.bead > 0.0F ? strung() : 0.0F};
+        .gap = filling.beading * filling.bead > 0.0F ? strung() : 0.0F
+    };
 }
 
 // --- [OPENING]
@@ -274,8 +282,14 @@ static inline auto opened(const material_fractures& set, const Fracture_frame fr
         const Dual<2> merged(between(held.edge.value, edge.value) - blend * share * (1.0F - share), between(held.edge.slope, edge.slope));
         const float altered = presence * metal::exp(-safe_div(metal::max(edge.value, 0.0F), set.filling.alteration_reach, INFINITY));
         const bool nearer = share > 0.5F;
-        return with<&Fractured::edge, &Fractured::opening, &Fractured::presence, &Fractured::altered, &Fractured::normal, &Fractured::name, &Fractured::side>(
-            held, merged, between(held.opening, opening.value), between(held.presence, presence), metal::max(held.altered, altered), metal::select(held.normal, safe_normalize(found.gradient * frame.rate), bool3(nearer)), metal::select(held.name, found.name, nearer), between(held.side, found.side));
+        return with<&Fractured::edge, &Fractured::opening, &Fractured::presence, &Fractured::altered, &Fractured::normal, &Fractured::name, &Fractured::side>(held,
+            merged,
+            between(held.opening, opening.value),
+            between(held.presence, presence),
+            metal::max(held.altered, altered),
+            metal::select(held.normal, safe_normalize(found.gradient * frame.rate), bool3(nearer)),
+            metal::select(held.name, found.name, nearer),
+            between(held.side, found.side));
     };
     const auto parted = [&] {
         const float3 away = safe_normalize(found.gradient);
@@ -294,6 +308,7 @@ static inline auto opened(const material_fractures& set, const Fracture_frame fr
 template <typename State, typename Step>
 static inline auto sheets(const material_fractures& set, const Fracture_frame frame, const uint generation, const State state, const Step step) -> State {
     enum Draw : int { shift, pose_of_patch, offset_of_segment = 3, first_fork };
+
     constexpr uint first_sheet = 8U;
     constexpr float crossing = 0.125F;
     constexpr float widest = 0.125F;
@@ -338,12 +353,14 @@ static inline auto sheets(const material_fractures& set, const Fracture_frame fr
                 const float jog = metal::saturate((section - whole - 1.0F) / crossing + 1.0F);
                 return float2(metal::mix(ends.x, ends.y, jog), (ends.y - ends.x) * float(jog > 0.0F && jog < 1.0F) / (crossing * segment));
             };
-            const float2 path = float2((float(layer) + 0.5F + set.spread * (draw.y - 0.5F)) * size.x + metal::dot(slope, place) + 0.5F * bow * place.x * place.x, slope.x + bow * place.x) + (shifting * set.segment > 0.0F ? stepped() : float2(0.0F));
+            const float2 path = float2((float(layer) + 0.5F + set.spread * (draw.y - 0.5F)) * size.x + metal::dot(slope, place) + 0.5F * bow * place.x * place.x, slope.x + bow * place.x)
+                                + (shifting * set.segment > 0.0F ? stepped() : float2(0.0F));
             const auto traced = [&](const float2 center, const float closing, const State before) {
                 const float offside = frame.at.x - center.x;
                 const float side = metal::copysign(1.0F, offside);
                 const auto opening = [&] {
-                    return Fracture{.distance = metal::abs(offside),
+                    return Fracture{
+                        .distance = metal::abs(offside),
                         .gradient = side * float3(1.0F, -center.y, -slope.y),
                         .length = 2.0F * half_length,
                         .opening = mean * metal::powr(2.0F * reach, set.scaling) * metal::powr(closing, set.taper),
@@ -351,7 +368,8 @@ static inline auto sheets(const material_fractures& set, const Fracture_frame fr
                         .pinch = 0.0F,
                         .side = side,
                         .end = closing,
-                        .name = name};
+                        .name = name
+                    };
                 };
                 return closing > 0.0F ? step(opening(), before) : before;
             };
@@ -375,12 +393,23 @@ static inline auto sheets(const material_fractures& set, const Fracture_frame fr
 
 static inline auto parting(const material_fractures& set, const float distance, const float3 gradient, const float extent, const float side, const bool abutting, const uint name) -> Fracture {
     const float length = extent * metal::min(set.across, set.along);
-    return {.distance = distance, .gradient = gradient, .length = length, .opening = set.aperture * metal::powr(extent, set.scaling), .limit = 0.25F * length, .pinch = 0.5F * length * float(abutting), .side = side, .end = 1.0F, .name = name};
+    return {
+        .distance = distance,
+        .gradient = gradient,
+        .length = length,
+        .opening = set.aperture * metal::powr(extent, set.scaling),
+        .limit = 0.25F * length,
+        .pinch = 0.5F * length * float(abutting),
+        .side = side,
+        .end = 1.0F,
+        .name = name
+    };
 }
 
 template <typename State, typename Step>
 static inline auto network(const material_fractures& set, const Fracture_frame frame, const State state, const Step step) -> Divided<State> {
     enum Draw : int { row_offset = 1, level_offset, first_face };
+
     constexpr uint cuts = 6U;
     constexpr float disorder = 0.1F;
     constexpr float3 precedence(4.0F, 2.0F, 1.0F);
@@ -420,7 +449,9 @@ static inline auto network(const material_fractures& set, const Fracture_frame f
         const State faced = fold(Steps<3U>(), state, [&](const uint axis, const State before) {
             const int3 lanes = int3(0, 1, 2) - int(axis);
             const int3 cell = metal::select(metal::select(int3(0), home.cell, lanes < 0), home.cell + int3(side > 0.0F), lanes == 0);
-            const auto faced_by = [&] { return parting(set, 0.5F - metal::abs(local[axis]), -side * float3(lanes == 0) * frame.density, 1.0F, -side[axis], true, keyed(int4(cell, first_face + int(axis)), set.seed).x); };
+            const auto faced_by = [&] {
+                return parting(set, 0.5F - metal::abs(local[axis]), -side * float3(lanes == 0) * frame.density, 1.0F, -side[axis], true, keyed(int4(cell, first_face + int(axis)), set.seed).x);
+            };
             return held[axis] > 0.0F ? step(faced_by(), before) : before;
         });
         return Divided<State>{whole_piece(home), faced};
@@ -443,36 +474,42 @@ static inline auto network(const material_fractures& set, const Fracture_frame f
         return Divided<State>{whole_piece(home), walled};
     };
     const auto divided = [&] {
-        return fold(Steps<material_fracture_divisions>(set.divisions), set.healing > 0.0F ? relaxed() : stacked(), [&](const uint generation, const Divided<State> parent) {
-            const uint4 words = pcg(uint4(parent.piece.identity, generation, set.seed, cuts));
-            const float4 draw = unit_draws(words);
-            const float4 pose = signed_draws(words << 16U);
-            const metal::float3x3 spread = parent.piece.spread;
-            const float3 preference = parent.piece.variances() * (0.5F + draw.xyz);
-            const float3 longest = float3(preference == metal::max3(preference.x, preference.y, preference.z));
-            const float3 normal = metal::normalize((longest + lean * pose.xyz) * held);
-            const float3 reached = spread * normal;
-            const float narrowness = metal::rsqrt(metal::dot(normal, reached));
-            const float3 along = safe_normalize(metal::cross(normal, metal::select(float3(0.0F, 0.0F, 1.0F), pose.zxy, bool3(held.z > 0.0F))));
-            const float variance = metal::max(metal::dot(along, spread * along), FLT_MIN);
-            const float shortness = metal::rsqrt(variance);
-            const float breadth = variance * shortness;
-            const float3 offset = place - parent.piece.center;
-            const float run = metal::dot(along, offset) * shortness;
-            const float bow = set.bend * pose.w / uniform_half_width;
-            const float cut = set.spread * (draw.w - 0.5F);
-            const float value = metal::dot(normal, offset) - uniform_half_width * cut * metal::dot(normal, reached) * narrowness + 0.5F * bow * breadth * (run * run - 1.0F);
-            const float beside = metal::copysign(1.0F, value);
-            const float narrowed = 0.5F * (1.0F - beside * cut);
-            const metal::float3x3 taken = Dual<3>::outer(reached, reached * ((1.0F - narrowed * narrowed) * narrowness * narrowness));
-            const Piece child{.center = parent.piece.center + reached * (0.5F * uniform_half_width * (cut + beside) * narrowness),
-                .spread = spread - taken,
-                .identity = words.x + uint(value > 0.0F),
-                .whole = float(mixed_word(words.y)) * 0x1p-32F > set.division,
-                .divided = generation + 1U};
-            const float3 gradient = beside * (normal + bow * run * along);
-            return Divided<State>{child, step(parting(set, metal::abs(value), gradient * frame.density, 2.0F * uniform_half_width * breadth, beside, true, mixed_word(words.z)), parent.state)};
-        }, [&](const Divided<State> parent) { return !parent.piece.whole && metal::all(parent.piece.variances() >= pixel * pixel * held); });
+        return fold(
+            Steps<material_fracture_divisions>(set.divisions),
+            set.healing > 0.0F ? relaxed() : stacked(),
+            [&](const uint generation, const Divided<State> parent) {
+                const uint4 words = pcg(uint4(parent.piece.identity, generation, set.seed, cuts));
+                const float4 draw = unit_draws(words);
+                const float4 pose = signed_draws(words << 16U);
+                const metal::float3x3 spread = parent.piece.spread;
+                const float3 preference = parent.piece.variances() * (0.5F + draw.xyz);
+                const float3 longest = float3(preference == metal::max3(preference.x, preference.y, preference.z));
+                const float3 normal = metal::normalize((longest + lean * pose.xyz) * held);
+                const float3 reached = spread * normal;
+                const float narrowness = metal::rsqrt(metal::dot(normal, reached));
+                const float3 along = safe_normalize(metal::cross(normal, metal::select(float3(0.0F, 0.0F, 1.0F), pose.zxy, bool3(held.z > 0.0F))));
+                const float variance = metal::max(metal::dot(along, spread * along), FLT_MIN);
+                const float shortness = metal::rsqrt(variance);
+                const float breadth = variance * shortness;
+                const float3 offset = place - parent.piece.center;
+                const float run = metal::dot(along, offset) * shortness;
+                const float bow = set.bend * pose.w / uniform_half_width;
+                const float cut = set.spread * (draw.w - 0.5F);
+                const float value = metal::dot(normal, offset) - uniform_half_width * cut * metal::dot(normal, reached) * narrowness + 0.5F * bow * breadth * (run * run - 1.0F);
+                const float beside = metal::copysign(1.0F, value);
+                const float narrowed = 0.5F * (1.0F - beside * cut);
+                const metal::float3x3 taken = Dual<3>::outer(reached, reached * ((1.0F - narrowed * narrowed) * narrowness * narrowness));
+                const Piece child{
+                    .center = parent.piece.center + reached * (0.5F * uniform_half_width * (cut + beside) * narrowness),
+                    .spread = spread - taken,
+                    .identity = words.x + uint(value > 0.0F),
+                    .whole = float(mixed_word(words.y)) * 0x1p-32F > set.division,
+                    .divided = generation + 1U
+                };
+                const float3 gradient = beside * (normal + bow * run * along);
+                return Divided<State>{child, step(parting(set, metal::abs(value), gradient * frame.density, 2.0F * uniform_half_width * breadth, beside, true, mixed_word(words.z)), parent.state)};
+            },
+            [&](const Divided<State> parent) { return !parent.piece.whole && metal::all(parent.piece.variances() >= pixel * pixel * held); });
     };
     return set.divides() ? divided() : Divided<State>{Piece{}, state};
 }
@@ -506,17 +543,28 @@ static inline auto fractures(const material_fractures& set, const Surface_locati
 static inline auto mingled(const material_constituent first, const material_constituent second, const float share) -> material_constituent {
     const auto mixed = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
     const auto absorbed = [](const float3 color) { return metal::log(metal::max(color, FLT_MIN)); };
-    return {.color = metal::exp(mixed(absorbed(first.color), absorbed(second.color))),
+    return {
+        .color = metal::exp(mixed(absorbed(first.color), absorbed(second.color))),
         .free_path = mixed(float3(first.free_path), float3(second.free_path)),
         .scattering = mixed(first.scattering, second.scattering),
         .roughness = mixed(first.roughness, second.roughness),
         .ior = mixed(first.ior, second.ior),
         .metalness = mixed(first.metalness, second.metalness),
-        .relief = mixed(first.relief, second.relief)};
+        .relief = mixed(first.relief, second.relief)
+    };
 }
 
+static inline auto stated(const material_constituent part) -> bool { return part.ior > 0.0F; }
+
+static inline auto stated(const material_constituent part, const material_constituent otherwise) -> material_constituent { return stated(part) ? part : otherwise; }
+
 static inline auto surfaced(const material_constituent made, const metal_surface_properties surface = dielectric_surface()) -> metal_surface_properties {
-    return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::roughness, &metal_surface_properties::ior>(
+    return with<&metal_surface_properties::base,
+        &metal_surface_properties::conductor,
+        &metal_surface_properties::subsurface,
+        &metal_surface_properties::subsurface_radius,
+        &metal_surface_properties::roughness,
+        &metal_surface_properties::ior>(
         surface, float4(made.color, 1.0F), float4(made.color, made.metalness), float4(made.color, made.scattering), float4(made.free_path, 0.0F), made.roughness, made.ior);
 }
 
@@ -525,6 +573,8 @@ static inline auto filled(const material_fractures& set, const Fractured& found)
     constexpr float thinning = 1.0F / 24.0F;
     constexpr float grouping = 4.0F;
     const material_fracture_filling& filling = set.filling;
+    const material_constituent mineral = stated(filling.body, stated(filling.core, filling.margin));
+    const material_constituent residual = stated(filling.margin, mineral);
     const float blur = found.stock.footprint();
     const float split = filling.feathering * found.opening;
     const Dual<2> bare = found.presence > 0.0F ? coverage((found.edge + found.opening) * found.side) * filling.asymmetry : 0.0F;
@@ -532,13 +582,16 @@ static inline auto filled(const material_fractures& set, const Fractured& found)
     const float residue = 0.5F * (1.0F - bare.value) * (1.0F - found.gap) * metal::min(found.presence * filling.margin_width * found.gathering(filling.margin_spread), widest_margin(filling));
     const bool near = found.presence > 0.0F && found.edge.value < residue + split + blur;
     const float facing = metal::dot(found.normal, safe_normalize(metal::cross(found.stock.dx, found.stock.dy)));
-    const float shown = facing < 0.0F && found.edge.value > 0.0F ? 0.5F * found.presence * metal::saturate(found.opening / blur) * metal::exp(safe_div(found.edge.value, filling.clarity * facing, -INFINITY)) : 0.0F;
+    const float shown =
+        facing < 0.0F && found.edge.value > 0.0F ? 0.5F * found.presence * metal::saturate(found.opening / blur) * metal::exp(safe_div(found.edge.value, filling.clarity * facing, -INFINITY)) : 0.0F;
     const auto fading = [&] {
         const Dual<2> left = saturate(1.0F - max(found.edge, 0.0F) / filling.fade);
         return left * left * bare * (found.presence * (1.0F - found.gap));
     };
     const Dual<2> beyond = max(bare.value > 0.0F && filling.fade > 0.0F && found.edge.value < filling.fade ? fading() : 0.0F, shown);
-    const auto laminated = [&] { return wander<5U>(float3(found.edge.value, thinning * found.stock.point.xy) / filling.band, grouping, brownian, 1.0F, blur / filling.band, branch(set.seed ^ found.name, laminae)).shift; };
+    const auto laminated = [&] {
+        return wander<5U>(float3(found.edge.value, thinning * found.stock.point.xy) / filling.band, grouping, brownian, 1.0F, blur / filling.band, branch(set.seed ^ found.name, laminae)).shift;
+    };
     const float4 layered = filling.band > 0.0F && (near || beyond.value > least_share) ? laminated() : float4(0.0F);
     const Fractured torn = with<&Fractured::edge>(found, found.edge + split * metal::clamp(layered.y, -1.0F, 1.0F));
     const float depth = metal::saturate(-safe_div(torn.edge.value, found.opening));
@@ -547,12 +600,20 @@ static inline auto filled(const material_fractures& set, const Fractured& found)
     const auto seam = [&] { return max(torn.within(found.opening + residue) - torn.within(metal::max(found.opening - residue, 0.0F)), 0.0F); };
     const Dual<2> drawn_share = max(near ? torn.within((1.0F - 0.5F * batter) * found.opening, batter * found.opening) : 0.0F, beyond);
     const Dual<2> share = drawn_share + (1.0F - drawn_share) * found.unseen;
-    const Dual<2> margin = near && residue > 0.0F ? seam() : 0.0F;
+    const Dual<2> margin = near && residue > 0.0F && stated(residual) ? seam() : 0.0F;
     const float steep = safe_div(1.0F, set.curl_reach);
     const Dual<2> lift = (exp(min(max(found.edge, 0.0F), -metal::log(least_share) * set.curl_reach) * -steep) - least_share) * (set.curl * set.curl_reach * steep);
-    const material_constituent body = share.value > 0.0F ? mingled(mingled(filling.body, filling.margin, metal::saturate(filling.banding * layered.w)), filling.core, core) : filling.body;
-    const Dual<2> rise = share * body.relief + margin * filling.margin.relief + lift;
-    return {body, share, margin, rise, metal::mix(float3(1.0F), float3(filling.alteration), metal::saturate(filling.alteration_strength * found.altered * found.gathering(filling.alteration_spread)))};
+    const material_constituent body = share.value > 0.0F ? mingled(mingled(mineral, residual, metal::saturate(filling.banding * layered.w)), stated(filling.core, mineral), core) : mineral;
+    const Dual<2> rise = share * body.relief + margin * residual.relief + lift;
+    return {
+        body,
+        residual,
+        filling.opacity * float(stated(mineral)),
+        share,
+        margin,
+        rise,
+        metal::mix(float3(1.0F), float3(filling.alteration), metal::saturate(filling.alteration_strength * found.altered * found.gathering(filling.alteration_spread)))
+    };
 }
 
 template <typename Older>
@@ -562,8 +623,8 @@ static inline auto fractured(const material_fractures& set, const Surface_state 
     const Filled vein = filled(set, found);
     const auto kept = [&](const float4 color) { return float4(color.rgb * vein.kept, color.a); };
     const auto walls = with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(host.surface, kept(host.surface.base), kept(host.surface.subsurface));
-    const auto body = with<&metal_surface_properties::roughness>(phase_mixed(walls, surfaced(vein.body), set.filling.opacity), vein.body.roughness);
-    return host.with<&Surface_state::surface, &Surface_state::stock>(walls, held.stock).replaced(body, vein.share, 1U).replaced(surfaced(set.filling.margin), vein.margin, 2U).raised(vein.rise);
+    const auto body = with<&metal_surface_properties::roughness>(phase_mixed(walls, surfaced(vein.body), vein.opacity), vein.body.roughness);
+    return host.with<&Surface_state::surface, &Surface_state::stock>(walls, held.stock).replaced(body, vein.share, 1U).replaced(surfaced(vein.residue), vein.margin, 2U).raised(vein.rise);
 }
 
 inline auto material_fractures::operator()(const Surface_state held) const -> Surface_state {

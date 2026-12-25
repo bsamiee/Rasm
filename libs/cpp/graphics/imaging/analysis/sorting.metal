@@ -129,18 +129,20 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
     const uint width = keys.get_width();
     const uint first = row * width;
     const auto key_at = [&](const uint x) { return row_key(keys.read(uint2(x, row)), channel); };
-    static_cast<void>(simd_scan<row_most_texels>(width, [&](const uint x) { return uint(x == 0U || key_at(x).opens); }, [&](const uint x, const uint through) {
-        const Row_key key = key_at(x);
-        pairs[first + x] = uint2(key.rank, first + x);
-        runs[first + x] = ((first + through - 1U) << 2U) | key.place;
-    }));
+    static_cast<void>(simd_scan<row_most_texels / least_lanes>(
+        width,
+        [&](const uint x) { return uint(x == 0U || key_at(x).opens); },
+        [&](const uint x, const uint through) {
+            const Row_key key = key_at(x);
+            pairs[first + x] = uint2(key.rank, first + x);
+            runs[first + x] = ((first + through - 1U) << 2U) | key.place;
+        }));
 }
 
 [[kernel]] void row_runs(device uint2* const pairs [[buffer(0)]], const device uint* const runs [[buffer(1)]], const uint index [[thread_position_in_grid]]) { pairs[index].x = runs[pairs[index].y]; }
 
-[[kernel]] void row_texels(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    const device uint2* const pairs [[buffer(0)]]) {
+[[kernel]] void row_texels(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uint2* const pairs [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint width = input.get_width();
     const uint place = pairs[position.y * width + position.x].y;
@@ -175,7 +177,8 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
 [[kernel]] void radix_offsets(device uint* offsets [[buffer(1)]], constant Radix_pass& settings [[buffer(2)]], const uint digit [[threadgroup_position_in_grid]]) {
     const uint blocks = radix_blocks(settings);
     device uint* const row = offsets + digit * blocks;
-    const uint total = simd_scan<radix_most_blocks>(blocks, [&](const uint block) { return row[block]; }, [&](const uint block, const uint through) { row[block] = through - row[block]; });
+    const uint total =
+        simd_scan<radix_most_blocks / least_lanes>(blocks, [&](const uint block) { return row[block]; }, [&](const uint block, const uint through) { row[block] = through - row[block]; });
     static_cast<void>(metal::simd_is_first() ? (offsets[radix_digits * blocks + digit] = total) : total);
 }
 

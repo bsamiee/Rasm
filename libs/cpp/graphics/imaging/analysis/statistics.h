@@ -43,6 +43,8 @@ typedef struct Chromatic_band {
     float offset MEANING("Weight added to every covered sample. A sum below 0 counts as 0");
 } Chromatic_band;
 
+enum { tile_tone_threads = 1 << 10, tile_tone_pixels = 1 << 27 };
+
 typedef struct Tile_tones_parameters {
     packed_float3 luminance;
     uint32_t columns;

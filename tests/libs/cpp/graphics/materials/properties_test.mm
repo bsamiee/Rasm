@@ -2,13 +2,13 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <poll.h>
-#include <signal.h>
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <concepts>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -23,7 +23,6 @@
 #include <optional>
 #include <print>
 #include <ranges>
-#include <regex>
 #include <set>
 #include <span>
 #include <string>
@@ -93,9 +92,9 @@ auto chained(const material_stage& stage, Formed formed) -> std::vector<Formed> 
 }
 
 auto cases_of(const material_stage& stage) -> std::vector<Case> {
-    return viewed(stage.presets, stage.preset_count)
-           | std::views::transform([&](const material_preset& preset) { return Case{std::format("{}/{}", stage.name, preset.name), chained(stage, test::material::formed(stage, preset))}; })
-           | std::ranges::to<std::vector>();
+    return viewed(stage.presets, stage.preset_count) | std::views::transform([&](const material_preset& preset) {
+        return Case{.name = std::format("{}/{}", stage.name, preset.name), .chain = chained(stage, test::material::formed(stage, preset))};
+    }) | std::ranges::to<std::vector>();
 }
 
 auto cases() -> std::vector<Case> { return bakery().stages() | std::views::transform(cases_of) | std::views::join | std::ranges::to<std::vector>(); }
@@ -198,7 +197,7 @@ auto rewritten(std::vector<Formed> chain, const material_parameter& control, std
                                                          : std::bit_cast<Word>(static_cast<std::uint32_t>(number));
     };
     const auto turned = [&](Word held) {
-        const float level = std::bit_cast<float>(held);
+        const auto level = std::bit_cast<float>(held);
         return real ? std::bit_cast<Word>(level > 0.5F ? level - 0.4F : level + 0.4F) : std::bit_cast<Word>(std::bit_cast<std::uint32_t>(held) ^ 1U);
     };
     std::ranges::for_each(std::views::indices(std::size_t{control.lanes}), [&](std::size_t lane) {
@@ -212,11 +211,19 @@ auto rewritten(std::vector<Formed> chain, const material_parameter& control, std
 
 // --- [PICTURES]
 
+auto unindexed(const char* path) -> std::string {
+    NSString* const whole = @(path);
+    NSString* const named = [whole stringByReplacingOccurrencesOfString:@R"(\[\d+\])" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0U, whole.length)];
+    const auto bytes = [named dataUsingEncoding:NSUTF8StringEncoding];
+    return {static_cast<const char*>(bytes.bytes), bytes.length};
+}
+
 auto differs(const Baked& first, const Baked& second) -> bool {
     constexpr double step = 1.0e-5;
     return std::ranges::any_of(std::views::zip(first.values, second.values), [](const auto& pair) static {
-        const auto [a, b] = pair;
-        return std::bit_cast<std::uint32_t>(a) != std::bit_cast<std::uint32_t>(b) && !(std::abs(double(a) - double(b)) <= step * std::max({1.0e-2, std::abs(double(a)), std::abs(double(b))}));
+        const auto [one, other] = pair;
+        return std::bit_cast<std::uint32_t>(one) != std::bit_cast<std::uint32_t>(other)
+               && !(std::abs(double(one) - double(other)) <= step * std::max({1.0e-2, std::abs(double(one)), std::abs(double(other))}));
     });
 }
 
@@ -226,7 +233,7 @@ auto violation(const Baked& picture) -> std::string {
         const std::size_t width = picture.region.width;
         const auto value = [&](std::size_t at) { return picture.at(channel.property + at % channel.lanes, at / channel.lanes % width, at / channel.lanes / width); };
         const auto spots = std::views::indices(width * picture.region.height * channel.lanes);
-        const auto found = std::ranges::find_if(spots, [&](std::size_t at) { return !(value(at) >= channel.least - rounding && value(at) <= channel.most + rounding) || !std::isfinite(value(at)); });
+        const auto found = std::ranges::find_if(spots, [&](std::size_t at) { return value(at) < channel.least - rounding || value(at) > channel.most + rounding || !std::isfinite(value(at)); });
         return found == spots.end() ? std::string{} : std::format("{} is {} beyond {} to {}; ", channel.name, value(*found), channel.least, channel.most);
     };
     return bakery().channels()
@@ -247,7 +254,7 @@ auto coarsened(const Baked& picture, std::uint32_t block, auto read) -> std::vec
 }
 
 auto moments(const std::vector<double>& values) -> Moments {
-    const double count = double(values.size());
+    const auto count = double(values.size());
     const double mean = std::ranges::fold_left(values, 0.0, std::plus{}) / count;
     return {.mean = mean, .deviation = std::sqrt(std::ranges::fold_left(values, 0.0, [mean](double sum, double value) { return sum + (value - mean) * (value - mean); }) / count)};
 }
@@ -513,7 +520,7 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
             });
             std::map<std::string, bool> changed;
             std::ranges::for_each(viewed(stage.parameters, stage.parameter_count), [&](const material_parameter& control) {
-                bool& known = changed[std::regex_replace(control.path, std::regex{R"(\[\d+\])"}, "")];
+                bool& known = changed[unindexed(control.path)];
                 const auto changes = [&](std::size_t view) {
                     const Case& preset = tried[view % tried.size()];
                     return std::ranges::fold_left(limits_of(control), false, [&](bool held, std::optional<double> value) {
@@ -551,7 +558,7 @@ TEST_CASE("no two units share an identity", "[gpu][materials]") {
             }
             return at;
         };
-        const auto join = [&](std::size_t a, std::size_t b) { unit(a) == unit(b) ? void(parent[root(a)] = root(b)) : void(); };
+        const auto join = [&](std::size_t one, std::size_t other) { unit(one) == unit(other) ? void(parent[root(one)] = root(other)) : void(); };
         std::ranges::for_each(std::views::indices(parent.size()), [&](std::size_t at) {
             at % side + 1U < side ? join(at, at + 1U) : void();
             at + side < parent.size() ? join(at, at + side) : void();

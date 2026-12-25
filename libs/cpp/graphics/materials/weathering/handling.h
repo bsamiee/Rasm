@@ -83,8 +83,8 @@ typedef struct ROLE(wear, 0.3F) material_dust {
 
 #ifdef __METAL_VERSION__
 
-#include "../structure/relief.h"
 #include "../../shading/strewing.h"
+#include "../structure/relief.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -93,12 +93,18 @@ typedef struct ROLE(wear, 0.3F) material_dust {
 static inline auto matte(const metal_surface_properties surface, const float roughness) -> metal_surface_properties { return with<&metal_surface_properties::roughness>(surface, roughness); }
 
 static inline auto beneath(const metal_surface_properties host, const float3 color) -> metal_surface_properties {
-    return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::transmission, &metal_surface_properties::subsurface>(host, float4(color, 1.0F), float4(host.conductor.rgb, 0.0F), float4(host.transmission.rgb, 0.0F), float4(host.subsurface.rgb, 0.0F));
+    return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::transmission, &metal_surface_properties::subsurface>(
+        host, float4(color, 1.0F), float4(host.conductor.rgb, 0.0F), float4(host.transmission.rgb, 0.0F), float4(host.subsurface.rgb, 0.0F));
 }
 
 static inline auto overlaid(const metal_surface_properties bed, const float3 passed, const float index, const float roughness, const float depth) -> metal_surface_properties {
     const float4 seen(passed * metal::mix(float3(1.0F), bed.coat.rgb, bed.coat.a), 1.0F);
-    return with<&metal_surface_properties::coat, &metal_surface_properties::coat_ior, &metal_surface_properties::coat_roughness, &metal_surface_properties::coat_anisotropy, &metal_surface_properties::coat_darkening, &metal_surface_properties::coat_thickness>(bed, seen, index, roughness, float2(0.0F), 1.0F, depth);
+    return with<&metal_surface_properties::coat,
+        &metal_surface_properties::coat_ior,
+        &metal_surface_properties::coat_roughness,
+        &metal_surface_properties::coat_anisotropy,
+        &metal_surface_properties::coat_darkening,
+        &metal_surface_properties::coat_thickness>(bed, seen, index, roughness, float2(0.0F), 1.0F, depth);
 }
 
 static inline auto grown_over(const Surface_state held, const Dual<2> rise) -> Surface_state {
@@ -109,7 +115,7 @@ static inline auto grown_over(const Surface_state held, const Dual<2> rise) -> S
 // --- [STAGES]
 
 inline auto material_scratches::operator()(const Surface_state held) const -> Surface_state {
-    const Strand_sample cut = strokes(sweep > 0.0F ? swept_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
+    const Strand_sample cut = strokes.drawn<material_strand_wiped>(sweep > 0.0F ? swept_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
     const auto worn = held.with<&Surface_state::surface>(roughened(held.surface, cut.spread, held.site)).raised(cut.height);
     return worn.replaced(beneath(worn.surface, float3(splinters)), filling * cut.coverage(), held.constituent);
 }
@@ -132,9 +138,12 @@ inline auto material_fingerprints::operator()(const Surface_state held) const ->
         const float pressure = metal::saturate(1.0F - unevenness * (2.0F * place.draw.w - skin.w)) * smootherstep(0.0F, margin, 1.0F - metal::length(spot));
         return metal::max(over, pressure * metal::saturate(0.5F + shown * (metal::cos(math_tau * phase) + unevenness * skin.z)));
     };
-    const auto pressed = strewn<2>(Strewing{.size = extent.y + 2.0F * farthest_deviation * strain, .spacing = spacing * metal::rsqrt(metal::max(share, FLT_EPSILON))}, held.site, seed, 0.0F, touched, [&](const float over, const float drawn, const Strewn_level sieve) {
-        return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value);
-    });
+    const auto pressed = strewn<2>(Strewing{.size = extent.y + 2.0F * farthest_deviation * strain, .spacing = spacing * metal::rsqrt(metal::max(share, FLT_EPSILON))},
+        held.site,
+        seed,
+        0.0F,
+        touched,
+        [&](const float over, const float drawn, const Strewn_level sieve) { return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value); });
     const auto grease = matte(held.surface, metal::max(roughness, held.surface.roughness));
     return held.replaced(grease, pressed, held.constituent).replaced(beneath(grease, float3(color)), hiding * pressed, held.constituent);
 }
@@ -180,20 +189,28 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
     const float2 strayed = unevenness * wander(at.point, largest, brownian, 1.0F, pixel, branch(seed, 1U)).standard().xy;
     const float steepness = -metal::log(metal::cos(contact)) * cap.y * cap.y - 0.5F;
     const float crowd = -metal::log(metal::max(1.0F - coverage, FLT_EPSILON)) * stretch * stretch * float(grades);
-    const auto grown = [&](const Drops over, const Strewn<2> place) { return over.over(resting(length(place.local[0] * stretch + strayed.x, place.local[1] * stretch + strayed.y), place.radius / stretch)); };
-    const Drops still = strewn<2>(Strewing{.share = crowd, .size = largest, .least = 0.5F, .levels = grades}, at, branch(seed, 3U), Drops{}, grown, [&](const Drops over, const Drops drawn_drops, const Strewn_level sieve) {
-        const float lost = coverage * (1.0F - sieve.seen);
-        return over.over(Drops{drawn_drops.rise * sieve.seen, 1.0F - (1.0F - drawn_drops.taken * sieve.seen) * (1.0F - lost), coverage * sieve.hidden() * steepness});
-    });
+    const auto grown = [&](const Drops over, const Strewn<2> place) {
+        return over.over(resting(length(place.local[0] * stretch + strayed.x, place.local[1] * stretch + strayed.y), place.radius / stretch));
+    };
+    const Drops still = strewn<2>(
+        Strewing{.share = crowd, .size = largest, .least = 0.5F, .levels = grades}, at, branch(seed, 3U), Drops{}, grown, [&](const Drops over, const Drops drawn_drops, const Strewn_level sieve) {
+            const float lost = coverage * (1.0F - sieve.seen);
+            return over.over(Drops{drawn_drops.rise * sieve.seen, 1.0F - (1.0F - drawn_drops.taken * sieve.seen) * (1.0F - lost), coverage * sieve.hidden() * steepness});
+        });
     const Drops wet = (runs > 0.0F && run_length > 0.0F ? trailed() : Drops{}).over(still);
     const auto misted = roughened(held.surface, wet.hidden * float3(metal::length_squared(at.dx), metal::length_squared(at.dy), 0.0F), at);
     const float left = 1.0F - dried;
     const float covered = left * float(wet.rise.value > 0.0F) * ::coverage(-wet.rise).value;
-    const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::moisture>(phase_mixed(phase_mixed(held.surface, misted, left), overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), covered), held.coat + wet.rise * left, metal::max(held.moisture, wet.taken * left));
+    const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::moisture>(
+        phase_mixed(phase_mixed(held.surface, misted, left), overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), covered),
+        held.coat + wet.rise * left,
+        metal::max(held.moisture, wet.taken * left));
     const auto spotted = [&] {
         const float foot = metal::min(4.0F * tide * cap.x / largest, 1.0F);
         const Dual<2> ring = mix(Dual<2>(foot), exp(max(wet.rise, 0.0F) * (-1.0F / tide)), noise_visibility(pixel / largest)) * (dried * wet.taken);
-        return damp.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(lime), 1.0F), 1.0F), ring, held.constituent).raised(ring * crust).with<&Surface_state::deposit>(metal::max(held.deposit, ring.value));
+        return damp.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(lime), 1.0F), 1.0F), ring, held.constituent)
+            .raised(ring * crust)
+            .with<&Surface_state::deposit>(metal::max(held.deposit, ring.value));
     };
     return dried * tide > 0.0F ? spotted() : damp;
 }
@@ -204,14 +221,16 @@ inline auto material_dust::operator()(const Surface_state held) const -> Surface
     const float facing = metal::saturate(metal::dot(metal::normalize(float3(-slope, 1.0F)), float3(up)));
     const float fallen = metal::mix(1.0F, facing * held.surroundings.sky.w, settling);
     const float kept = gathering * metal::saturate(metal::max(-convexity.y, 0.0F) * reach + metal::exp(safe_div(held.edge.value, reach, -INFINITY)));
-    const float load = -metal::log(metal::max(1.0F - hiding, FLT_EPSILON)) * fallen * metal::exp(kept) * uneven(held.site.point, cloud, brownian, clouding, pixel, branch(seed, 1U)) + safe_div(held.surroundings.loose.value, grain);
+    const float load = -metal::log(metal::max(1.0F - hiding, FLT_EPSILON)) * fallen * metal::exp(kept) * uneven(held.site.point, cloud, brownian, clouding, pixel, branch(seed, 1U))
+                       + safe_div(held.surroundings.loose.value, grain);
     const auto speck = [&](const float clear, const Strewn<2> place) {
         const auto lying = rotation(math_tau * place.draw.z) * place.local;
         return clear * (1.0F - coverage(length(lying[0], lying[1] * (1.0F + place.draw.y)) - 1.0F).value);
     };
-    const float bare = strewn<2>(Strewing{.share = specks * load / M_LN2_F, .size = grain, .least = 0.0F}, held.site, branch(seed, 2U), 1.0F, speck, [](const float clear, const float drawn_clear, const Strewn_level sieve) {
-        return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen);
-    });
+    const float bare = strewn<2>(
+        Strewing{.share = specks * load / M_LN2_F, .size = grain, .least = 0.0F}, held.site, branch(seed, 2U), 1.0F, speck, [](const float clear, const float drawn_clear, const Strewn_level sieve) {
+            return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen);
+        });
     const Strand_sample hairs = lint.density > 0.0F ? lint(straight_guide(held.site, 0.0F)) : empty_strands();
     const float open = metal::exp(-load * (1.0F - specks)) * bare * hairs.clear;
     return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent)

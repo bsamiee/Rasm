@@ -114,35 +114,43 @@ auto scaled(float by) {
 }
 
 auto spoiled() -> std::vector<Worse> {
-    const auto each = [](auto change) static { return [change](Window window) { return recolored(std::move(window), [change](std::array<float, 4> c, std::size_t) { return change(c); }); }; };
+    const auto each = [](auto change) static { return [change](Window window) { return recolored(std::move(window), [change](std::array<float, 4> color, std::size_t) { return change(color); }); }; };
     return {
-        {"browner", Measure::color, each([](std::array<float, 4> c) static { return std::array{1.12F * c[0], 0.95F * c[1], 0.72F * c[2], c[3]}; })},
-        {"glossier", Measure::gloss, each([](std::array<float, 4> c) static { return std::array{c[0], c[1], c[2], 0.7F * c[3]}; })},
-        {"more contrast", Measure::contrast, each([](std::array<float, 4> c) static {
+        {.name = "browner", .measure = Measure::color, .spoil = each([](std::array<float, 4> color) static { return std::array{1.12F * color[0], 0.95F * color[1], 0.72F * color[2], color[3]}; })},
+        {.name = "glossier", .measure = Measure::gloss, .spoil = each([](std::array<float, 4> color) static { return std::array{color[0], color[1], color[2], 0.7F * color[3]}; })},
+        {.name = "more contrast", .measure = Measure::contrast, .spoil = each([](std::array<float, 4> color) static {
              const auto stretched = [](float value, float mean) static { return std::max(0.0F, mean + 1.8F * (value - mean)); };
-             return std::array{stretched(c[0], 0.34F), stretched(c[1], 0.2F), stretched(c[2], 0.15F), c[3]};
+             return std::array{stretched(color[0], 0.34F), stretched(color[1], 0.2F), stretched(color[2], 0.15F), color[3]};
          })},
-        {"one gloss everywhere", Measure::sheen, each([](std::array<float, 4> c) static { return std::array{c[0], c[1], c[2], 0.73F}; })},
-        {"tinted noise",
-            Measure::edges,
-            [](Window window) static {
-                return recolored(std::move(window), [](std::array<float, 4> c, std::size_t at) static {
-                    const float tone = 1.0F + 0.9F * (clouds(at % side, at / side, 64U, 7U) + 0.6F * clouds(at % side, at / side, 24U, 8U) + 0.4F * clouds(at % side, at / side, 8U, 9U));
-                    return std::array{0.34F * tone, 0.18F * tone, 0.14F * tone, c[3]};
-                });
-            }},
-        {"turned", Measure::direction, [](const Window& window) static { return rearranged(window, [](std::size_t at) static { return at % side * side + at / side; }); }},
-        {"three times the relief", Measure::relief, [](Window window) static { return reshaped(std::move(window), scaled(3.0F)); }},
-        {"melted relief", Measure::relief, [](Window window) static { return reshaped(std::move(window), [](const std::vector<float>& levels) static { return softened(softened(levels)); }); }},
-        {"relief upside down", Measure::form, [](Window window) static { return reshaped(std::move(window), scaled(-1.0F)); }},
-        {"relief beside its color",
-            Measure::agreement,
-            [](Window window) static {
-                return reshaped(std::move(window),
-                    [](const std::vector<float>& levels) static { return moved(levels, [](std::size_t at) static { return (at + side * side / 2U + side / 3U) % (side * side); }); });
-            }},
-        {"one patch repeated", Measure::repetition, [](const Window& window) static { return rearranged(window, [](std::size_t at) static { return at / side % 128U * side + at % side % 128U; }); }},
-        {"gloss drawn from color", Measure::independence, each([](std::array<float, 4> c) static { return std::array{c[0], c[1], c[2], std::clamp(1.0F - 0.9F * luminance(c), 0.0F, 1.0F)}; })}
+        {.name = "one gloss everywhere", .measure = Measure::sheen, .spoil = each([](std::array<float, 4> color) static { return std::array{color[0], color[1], color[2], 0.73F}; })},
+        {.name = "tinted noise",
+            .measure = Measure::edges,
+            .spoil =
+                [](Window window) static {
+                    return recolored(std::move(window), [](std::array<float, 4> color, std::size_t at) static {
+                        const float tone = 1.0F + 0.9F * (clouds(at % side, at / side, 64U, 7U) + 0.6F * clouds(at % side, at / side, 24U, 8U) + 0.4F * clouds(at % side, at / side, 8U, 9U));
+                        return std::array{0.34F * tone, 0.18F * tone, 0.14F * tone, color[3]};
+                    });
+                }},
+        {.name = "turned", .measure = Measure::direction, .spoil = [](const Window& window) static { return rearranged(window, [](std::size_t at) static { return at % side * side + at / side; }); }},
+        {.name = "three times the relief", .measure = Measure::relief, .spoil = [](Window window) static { return reshaped(std::move(window), scaled(3.0F)); }},
+        {.name = "melted relief",
+            .measure = Measure::relief,
+            .spoil = [](Window window) static { return reshaped(std::move(window), [](const std::vector<float>& levels) static { return softened(softened(levels)); }); }},
+        {.name = "relief upside down", .measure = Measure::form, .spoil = [](Window window) static { return reshaped(std::move(window), scaled(-1.0F)); }},
+        {.name = "relief beside its color",
+            .measure = Measure::agreement,
+            .spoil =
+                [](Window window) static {
+                    return reshaped(std::move(window),
+                        [](const std::vector<float>& levels) static { return moved(levels, [](std::size_t at) static { return (at + side * side / 2U + side / 3U) % (side * side); }); });
+                }},
+        {.name = "one patch repeated",
+            .measure = Measure::repetition,
+            .spoil = [](const Window& window) static { return rearranged(window, [](std::size_t at) static { return at / side % 128U * side + at % side % 128U; }); }},
+        {.name = "gloss drawn from color", .measure = Measure::independence, .spoil = each([](std::array<float, 4> color) static {
+             return std::array{color[0], color[1], color[2], std::clamp(1.0F - 0.9F * luminance(color), 0.0F, 1.0F)};
+         })}
     };
 }
 

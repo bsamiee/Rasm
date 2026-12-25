@@ -2,11 +2,10 @@
 
 #include <CoreGraphics/CGDirectDisplay.h>
 #include <CoreGraphics/CGError.h>
-#include <stdbool.h>
-#include <stdint.h>
 #ifdef __OBJC__
 #import <Foundation/NSArray.h>
 #import <Foundation/NSValue.h>
+#include <stdint.h>
 #endif
 
 #include "weak_symbol.h"

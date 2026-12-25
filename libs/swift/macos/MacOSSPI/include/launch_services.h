@@ -1,6 +1,7 @@
 #pragma once
 
 #include <CoreFoundation/CFBase.h>
+#include <MacTypes.h>
 #include <stdint.h>
 
 #include "weak_symbol.h"

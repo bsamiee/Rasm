@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../../shading/fields.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "../../shading/fields.h"
 #include "../../shading/gradient_noise.h"
 #include "../../shading/random/sequences.h"
 #endif
@@ -46,7 +46,8 @@ typedef struct Screen_mark {
 } Screen_mark;
 
 typedef struct Screen_lattice {
-    uint32_t columns PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Marks along a side of the threshold tile, after which the screen repeats. For grain the tile's side over the distance between grains") USUAL(4.0F, 32.0F);
+    uint32_t columns PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Marks along a side of the threshold tile, after which the screen repeats. For grain the tile's side over the distance between grains")
+        USUAL(4.0F, 32.0F);
     float aspect PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Distance between rows in pitches, 0.866 with half a pitch of stagger for a hexagonal screen");
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in pitches");
 } Screen_lattice;
@@ -72,13 +73,13 @@ typedef enum Screen_layout : uint32_t { screen_layout_rows, screen_layout_rings,
 
 typedef struct Screen_wave {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the waves the rows run in");
-    float length PARAMETER(parameter_unit_meter, 1.0E-5F, 1.0F, "Distance from crest to crest");
+    float length PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance from crest to crest");
     float sharpness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 for round waves, 1 for a zigzag");
 } Screen_wave;
 
 typedef struct Screen_wander {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a row from its place");
-    float size PARAMETER(parameter_unit_meter, 1.0E-5F, 1.0F, "Distance between bends");
+    float size PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance between bends");
 } Screen_wander;
 
 typedef struct Print_screen {
@@ -162,10 +163,12 @@ PRESET Screen_grain screen_grain_fibers = {.dot = 2.0F, .spacing = 1.8F, .elonga
 
 // --- [RASTERS]
 
-PRESET Print_raster print_raster_risograph = {.resolution = {300.0F, 300.0F}, .dot = 1.0E-4F, .roundness = 1.0F, .coalescence = 2.0E-5F, .texel_size = 5.0E-5F, .seed = 3U};
-PRESET Print_raster print_raster_thermal = {.resolution = {203.0F, 203.0F}, .dot = 1.25E-4F, .roundness = 0.35F, .coalescence = 1.0E-5F, .dropout = 0.004F, .texel_size = 5.0E-5F, .seed = 4U};
-PRESET Print_raster print_raster_facsimile = {.resolution = {204.0F, 98.0F}, .dot = 2.4E-4F, .roundness = 0.2F, .dropout = 0.002F, .texel_size = 5.0E-5F, .seed = 5U};
-PRESET Print_raster print_raster_dot_matrix = {.resolution = {120.0F, 72.0F}, .dot = 3.2E-4F, .roundness = 1.0F, .coalescence = 2.0E-5F, .wander = 1.2E-5F, .band = 8U, .banding = 5.0E-5F, .texel_size = 5.0E-5F, .seed = 6U};
+PRESET Print_raster print_raster_risograph = {.resolution = {300.0F, 300.0F}, .dot = 1.0e-4F, .roundness = 1.0F, .coalescence = 2.0e-5F, .texel_size = 5.0e-5F, .seed = 3U};
+PRESET Print_raster print_raster_thermal = {.resolution = {203.0F, 203.0F}, .dot = 1.25e-4F, .roundness = 0.35F, .coalescence = 1.0e-5F, .dropout = 0.004F, .texel_size = 5.0e-5F, .seed = 4U};
+PRESET Print_raster print_raster_facsimile = {.resolution = {204.0F, 98.0F}, .dot = 2.4e-4F, .roundness = 0.2F, .dropout = 0.002F, .texel_size = 5.0e-5F, .seed = 5U};
+PRESET Print_raster print_raster_dot_matrix = {
+    .resolution = {120.0F, 72.0F}, .dot = 3.2e-4F, .roundness = 1.0F, .coalescence = 2.0e-5F, .wander = 1.2e-5F, .band = 8U, .banding = 5.0e-5F, .texel_size = 5.0e-5F, .seed = 6U
+};
 
 #ifdef __METAL_VERSION__
 
@@ -348,7 +351,8 @@ static inline auto mark_edge(const Print_screen screen, const float order, const
 }
 
 template <typename Threshold>
-static inline auto screened_edge(const Print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend) -> float {
+static inline auto screened_edge(const Print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend)
+    -> float {
     const float mean = 0.5F - tone.level;
     const auto screened = [&] {
         const Screen_place place = screen_place(screen, point, tone, field, bend);

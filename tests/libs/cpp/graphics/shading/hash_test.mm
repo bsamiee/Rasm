@@ -42,7 +42,8 @@ TEST_CASE_METHOD(shading::Probes, "Every hash draws lanes that fill the square i
             CAPTURE(Hash, seed, first, second);
             const auto product = [&](std::size_t from, std::size_t to) { return (double(draws[from][first]) - 0.5) * (double(draws[to][second]) - 0.5); };
             const auto related = [&](std::size_t step) {
-                return std::ranges::fold_left(std::views::indices(cells) | std::views::transform([&](std::size_t cell) { return product(cell, (cell + step) % cells); }), 0.0, std::plus{}) * 12 / double(cells);
+                return std::ranges::fold_left(std::views::indices(cells) | std::views::transform([&](std::size_t cell) { return product(cell, (cell + step) % cells); }), 0.0, std::plus{}) * 12
+                       / double(cells);
             };
             const double six_deviations = 6 / std::sqrt(double(cells));
             CHECK_THAT(related(1), WithinAbs(0, six_deviations));
@@ -54,7 +55,8 @@ TEST_CASE_METHOD(shading::Probes, "Every hash draws lanes that fill the square i
             CHECK((first == second || spread < double(counts.size()) + 6 * std::sqrt(2 * double(counts.size()))));
         });
     };
-    [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<magic_enum::enum_value<shading_hash_case>(At)>(), ...); }(std::make_index_sequence<magic_enum::enum_count<shading_hash_case>()>{});
+    [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<magic_enum::enum_value<shading_hash_case>(At)>(), ...); }(
+        std::make_index_sequence<magic_enum::enum_count<shading_hash_case>()>{});
 }
 
 TEST_CASE_METHOD(shading::Probes, "Stepping a seed moves no pattern by a cell, and no cell draws one word four times", "[gpu][shading][hash]") {
@@ -81,7 +83,8 @@ TEST_CASE_METHOD(shading::Probes, "Stepping a seed moves no pattern by a cell, a
 
 TEST_CASE_METHOD(shading::Probes, "Uniform draws keep the share of their word and never reach either end", "[gpu][shading][hash]") {
     constexpr auto count = 1U << 14U;
-    const auto words = std::views::indices(count) | std::views::transform([](unsigned sample) static { return std::uint32_t((std::uint64_t{sample} * UINT32_MAX) / (count - 1U)); }) | std::ranges::to<std::vector>();
+    const auto words =
+        std::views::indices(count) | std::views::transform([](unsigned sample) static { return std::uint32_t((std::uint64_t{sample} * UINT32_MAX) / (count - 1U)); }) | std::ranges::to<std::vector>();
     const auto draws = probe<float>("unit_draws_probe", words.size(), words);
     CHECK_THAT(draws, Catch::Matchers::RangeEquals(words | std::views::transform([](unsigned word) static { return double(word) * 0x1p-32; }), test::Tolerance{0x1p-23}));
     CHECK(std::ranges::all_of(draws, [](float draw) static { return draw > 0 && draw < 1; }));
@@ -93,12 +96,12 @@ TEST_CASE_METHOD(shading::Probes, "Normal and error quantiles return to their pr
     std::ranges::for_each(std::views::zip(probabilities, result), [](const auto& entry) static {
         const auto& [probability, quantiles] = entry;
         CAPTURE(probability);
-        const auto p = double(probability);
-        const double side = p <= 0.5 ? -1 : 1;
+        const auto chance = double(probability);
+        const double side = chance <= 0.5 ? -1 : 1;
         const auto tail = [side](float quantile) { return 0.5 * std::erfc(side * double(quantile) / std::numbers::sqrt2); };
-        CHECK_THAT(tail(quantiles[0]), WithinRel(std::min(p, 1 - p), 1e-3));
-        CHECK_THAT(tail(quantiles[1]), WithinRel(std::min(p, 1 - p), 1e-3));
-        CHECK_THAT(std::erf(double(quantiles[2])), WithinAbs(2 * p - 1, 2e-6));
+        CHECK_THAT(tail(quantiles[0]), WithinRel(std::min(chance, 1 - chance), 1e-3));
+        CHECK_THAT(tail(quantiles[1]), WithinRel(std::min(chance, 1 - chance), 1e-3));
+        CHECK_THAT(std::erf(double(quantiles[2])), WithinAbs(2 * chance - 1, 2e-6));
     });
 }
 

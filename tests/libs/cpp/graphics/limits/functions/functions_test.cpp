@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
@@ -6,13 +7,12 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <numeric>
 #include <random>
 #include <ranges>
-#include <span>
 
 #include "functions.hpp"
 
@@ -44,7 +44,7 @@ auto surface(const std::uint32_t seed) -> functions::Surface {
 
 auto farthest(const functions::Surface& left, const functions::Surface& right) -> float {
     return std::ranges::max(std::views::zip_transform(
-        [](const float a, const float b) { return std::isfinite(a) && std::isfinite(b) ? std::abs(a - b) / std::max(1.0F, std::abs(b)) : infinity; }, left.lanes, right.lanes));
+        [](const float one, const float other) { return std::isfinite(one) && std::isfinite(other) ? std::abs(one - other) / std::max(1.0F, std::abs(other)) : infinity; }, left.lanes, right.lanes));
 }
 
 }

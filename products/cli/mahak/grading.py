@@ -247,7 +247,12 @@ def tables() -> str:
     def lit(light: Light, /) -> str:
         rig = light.rig
         lamps = (f"lamp {math.degrees(lamp.width):g}° wide, {math.degrees(lamp.elevation):g}° above the plane, {lamp.kelvin:g} K, {lamp.share:.0%}" for lamp in rig.lamps)
-        return ". ".join((f"{rig.illuminance:,.0f} lx", *(f"even sky {rig.sky:.0%}, {rig.kelvin:g} K" for _ in range(rig.sky > 0.0)), *lamps, *("one black flag, dark room" for _ in range(rig.flag is not None))))
+        return ". ".join((
+            f"{rig.illuminance:,.0f} lx",
+            *(f"even sky {rig.sky:.0%}, {rig.kelvin:g} K" for _ in range(rig.sky > 0.0)),
+            *lamps,
+            *("one black flag, dark room" for _ in range(rig.flag is not None)),
+        ))
 
     def shown(view: View, /) -> tuple[object, ...]:
         shot = view.shot

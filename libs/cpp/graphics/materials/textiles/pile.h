@@ -28,7 +28,7 @@ typedef struct material_tufts {
 
 typedef struct material_wales {
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between ridges of pile, 0 for pile all over") USUAL(0.001F, 0.008F);
-    float valley PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that distance left bare") USUAL(0.1F, 0.3F);
+    float valley PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of that distance left bare") USUAL(0.1F, 0.3F);
     float crown PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How round a ridge is, level at 0") USUAL(0.4F, 1.0F);
 } material_wales;
 
@@ -113,8 +113,8 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
                 const uint4 clumped = grid.key(members * clump, seed, 2U);
                 const float4 form = unit_draws(pcg(key));
                 const Pile_band band = pile_band(wales, root.x, 0.0F);
-                const float length =
-                    nap.length * metal::mix(tufts.trodden, 1.0F, float(form.w < nap.cover)) * metal::max(1.0F + tufts.height_spread * triangular * triangular_quantile(draw.z), 0.0F) * band.level * sheared(root);
+                const float length = nap.length * metal::mix(tufts.trodden, 1.0F, float(form.w < nap.cover)) * metal::max(1.0F + tufts.height_spread * triangular * triangular_quantile(draw.z), 0.0F)
+                                     * band.level * sheared(root);
                 const float2 tilt = lie.lean + together.x * spread(unit_draws(clumped).xy) + together.y * spread(form.xy);
                 const float stand = metal::rsqrt(1.0F + metal::length_squared(tilt)) * length;
                 const float2 way = bearing(math_tau * form.z);

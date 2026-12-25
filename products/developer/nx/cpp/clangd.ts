@@ -3,9 +3,10 @@ import { join, posix, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
+import { ProcessInheritance } from '@rasm/process/inheritance';
 import { runProcess } from '@rasm/process/run';
-import { spawn } from '@rasm/process/child/spawn';
 import { Array, Clock, Effect, FileSystem, Option, Schema, Stream, Struct } from 'effect';
+import { ChildProcess } from 'effect/process';
 import { ContentStore } from '#/content-store';
 import { Includes } from '#/includes';
 
@@ -45,7 +46,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, configured: string = r
     const { seat, remember } = yield* ContentStore(root);
     const { stdout } = yield* runProcess(['clangd', '--version'], { cwd: root });
     const { stdout: listed } = yield* runProcess(['git', 'ls-files', '-co', '--exclude-standard', '--', ...Struct.keys(LANGUAGES).map((extension) => `*.${extension}`)], { cwd: root });
-    const text = Option.getOrElse(yield* NxWorkspace.read(join(configured, DATABASE)), () => '[]').replaceAll(new RegExp(`${RegExp.escape(configured)}/(?!\\.cache/)`, 'gv'), `${root}/`);
+    const text = Option.getOrElse(yield* NxWorkspace.readOptional(join(configured, DATABASE)), () => '[]').replaceAll(new RegExp(`${RegExp.escape(configured)}/(?!\\.cache/)`, 'gv'), `${root}/`);
     yield* configured === root ? Effect.void : Effect.andThen(fs.makeDirectory(join(root, DATABASE, '..'), { recursive: true }), fs.writeFileString(join(root, DATABASE), text));
     const commands = new Map((yield* NxWorkspace.decode(Commands, DATABASE)(text)).map(({ file, command }) => [relative(root, file), command.replaceAll(`${root}/`, '').replaceAll(`${configured}/`, '')] as const));
     const flags = Array.dedupe(
@@ -66,7 +67,9 @@ const Clangd = Effect.fnUntraced(function* (root: string, configured: string = r
             framed('initialized', {}),
             framed('textDocument/didOpen', { textDocument: { uri, languageId, version: 1, text: source } }),
         ].join('');
-        const handle = yield* spawn(['nice', 'clangd', '--query-driver=/usr/bin/clang', '-j=1', '--background-index=false', '--log=error'], { cwd: root, stdin: Stream.concat(Stream.encodeText(Stream.make(opening)), Stream.never), stderr: 'ignore', forceKillAfter: '100 millis' });
+        const handle = yield* ChildProcess.make('nice', ['clangd', '--query-driver=/usr/bin/clang', '-j=1', '--background-index=false', '--log=error'], { cwd: root, stdin: Stream.concat(Stream.encodeText(Stream.make(opening)), Stream.never), stderr: 'ignore', extendEnv: true, forceKillAfter: '100 millis' }).pipe(
+            Effect.provide(ProcessInheritance.layer()),
+        );
         const { params } = yield* handle.stdout.pipe(
             Stream.decodeText,
             Stream.scan(

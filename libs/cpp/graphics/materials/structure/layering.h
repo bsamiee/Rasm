@@ -70,7 +70,9 @@ struct Gradings {
     float4 contrast;
     float4 coherence;
 
-    static auto of(const material_variation first = {0.0F, 0.0F}, const material_variation second = {0.0F, 0.0F}, const material_variation third = {0.0F, 0.0F}, const material_variation fourth = {0.0F, 0.0F}) -> Gradings {
+    static auto of(
+        const material_variation first = {0.0F, 0.0F}, const material_variation second = {0.0F, 0.0F}, const material_variation third = {0.0F, 0.0F}, const material_variation fourth = {0.0F, 0.0F})
+        -> Gradings {
         return {float4(first.contrast, second.contrast, third.contrast, fourth.contrast), float4(first.coherence, second.coherence, third.coherence, fourth.coherence)};
     }
 };
@@ -187,9 +189,8 @@ static inline auto undeformed(const material_layering layers, const Surface_loca
 static inline auto restored(const material_layering layers, const Surface_location at) -> Strata_point {
     const Strata_point block = undeformed(layers, at);
     const Strata_point sheared{block.along - block.depth * layers.shear, block.depth, block.strike, block.bulge, block.pixel};
-    const Strata_point flat = fold(Steps<material_fold_generations>(), sheared, [&](const uint generation, const Strata_point held) {
-        return unfolded(layers.folds[generation], held, branch(layers.seed, generation));
-    });
+    const Strata_point flat =
+        fold(Steps<material_fold_generations>(), sheared, [&](const uint generation, const Strata_point held) { return unfolded(layers.folds[generation], held, branch(layers.seed, generation)); });
     const auto ringed = [&] {
         const Dual<3> radius = length(flat.along * layers.curvature, flat.depth * layers.curvature + 1.0F);
         const Dual<3> spoke = max(radius, FLT_EPSILON);
@@ -223,7 +224,8 @@ static inline auto grouped(const material_rhythm sequence, const Gradings gradin
     const float nearest = metal::rint(depth / size);
     const float first = nearest - float(depth < boundary(nearest));
     const float whole = shown(2.0F * size);
-    const Layer_group group{.base = boundary(first),
+    const Layer_group group{
+        .base = boundary(first),
         .roof = boundary(first + 1.0F),
         .grade = 1.0F + whole * metal::clamp(deviation(rich) * standard(unit_draws(int2(int(first), 1), field)), -1.0F, 1.0F),
         .unseen = enrichment - rich * (whole * whole),
@@ -231,7 +233,8 @@ static inline auto grouped(const material_rhythm sequence, const Gradings gradin
         .unevenness = unevenness - loose,
         .resolved = whole,
         .index = int(first),
-        .key = branch(field, as_type<uint>(int(first)))};
+        .key = branch(field, as_type<uint>(int(first)))
+    };
 
     const float wedge = sequence.pinching * noise_deviation;
     const float gain = metal::rsqrt(1.0F + wedge * wedge);
@@ -251,7 +254,8 @@ static inline auto grouped(const material_rhythm sequence, const Gradings gradin
         const float mean = share.value + sequence.fading * graded;
         const float4 enriched = metal::clamp(swing, -1.0F / (1.0F - mean + FLT_EPSILON), 1.0F / (mean + FLT_EPSILON));
         const float resolved = shown(body.value);
-        return Layer_group{.base = select(held.base, contact, upper),
+        return Layer_group{
+            .base = select(held.base, contact, upper),
             .roof = select(contact, held.roof, upper),
             .grade = metal::max(held.grade * (1.0F + resolved * enriched * (lower - mean)), 0.0F),
             .unseen = held.unseen - mineral * (resolved * resolved * (1.0F - gain * gain * change.variance)),
@@ -259,7 +263,8 @@ static inline auto grouped(const material_rhythm sequence, const Gradings gradin
             .unevenness = held.unevenness - spread,
             .resolved = resolved,
             .index = 2 * held.index + int(upper),
-            .key = branch(held.key, uint(upper))};
+            .key = branch(held.key, uint(upper))
+        };
     };
     return fold(steps, group, halved, [](const Layer_group held) { return held.resolved > 0.0F; });
 }
@@ -274,17 +279,19 @@ static inline auto layer(const material_rhythm sequence, const Gradings gradings
     const float unit = safe_div(1.0F, metal::length(margin.slope), 1.0F);
     const float inside = metal::saturate(0.5F + margin.value / at.blur(margin));
     const auto beyond = [&] { return grouped(sequence, gradings, at, at.depth.value + (upper ? 2.0F : -2.0F) * margin.value, field).grade; };
-    return {.height = above,
+    return {
+        .height = above,
         .place = above / max(thickness, FLT_EPSILON),
         .contact = margin * unit,
         .normal = (upper ? -unit : unit) * margin.slope,
-        .thickness = thickness.value * unit,
+        .thickness = own.resolved > 0.0F ? thickness.value * unit : sequence.thickness,
         .resolved = own.resolved,
         .grade = inside < 1.0F ? metal::mix(beyond(), own.grade, inside) : own.grade,
         .unseen = own.unseen,
         .nearest = own.index + int(upper),
         .index = own.index,
-        .key = own.key};
+        .key = own.key
+    };
 }
 
 static inline auto dipping(const material_layering layers, const Strata_point at, const Layer bed) -> Strata_point {

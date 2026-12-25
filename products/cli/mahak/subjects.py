@@ -11,12 +11,12 @@ from expression.extra.result import catch
 import msgspec
 import OpenImageIO
 
+from rasm.mahak.sets import Map
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 PICTURES: Final = frozenset(f".{suffix}" for held in OpenImageIO.get_string_attribute("extension_list").split(";") for suffix in held.partition(":")[2].split(","))
-BASE_COLOR: Final = ("basecolor", "albedo", "diffuse", "color")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -57,6 +57,9 @@ def subjects(token: str, /) -> Outcome[tuple[Subject, ...]]:
     color map is a set of maps. A JSON file is a list of rows, all of them or the one named after
     `#`, or one design document. A family or a row this product holds names its rows, and any
     other word is a chain of stages.
+
+    Returns:
+        Subjects, or the fault of a file that cannot be read or a row no list holds.
     """
     place, _, chosen = token.partition("#")
     path = Path(place)
@@ -66,7 +69,7 @@ def subjects(token: str, /) -> Outcome[tuple[Subject, ...]]:
 
     def listed(found: tuple[Material, ...] | Mapping[str, object], /) -> Outcome[tuple[Subject, ...]]:
         match found:
-            case tuple() as rows:
+            case tuple(rows):
                 held = tuple(msgspec.structs.replace(row, name=f"{path.stem}/{row.name}", token=f"{place}#{row.name}") for row in rows if chosen in {"", row.name} and row.chain)
                 return Ok(held) if held else Error(Fault.of(Reason.ABSENT, path, member=chosen or "row with a chain"))
             case _:
@@ -75,7 +78,7 @@ def subjects(token: str, /) -> Outcome[tuple[Subject, ...]]:
     match path:
         case folder if folder.is_dir():
             files = sorted(file for file in folder.iterdir() if file.suffix.lower() in PICTURES)
-            mapped = any(word in file.stem.casefold() for file in files for word in BASE_COLOR)
+            mapped = any(word in file.stem.casefold().replace(" ", "") for file in files for word in Map.BASE.words)
             return Ok((Material(name=f"{folder.parent.name}/{folder.name}", token=token, maps=folder),) if mapped else tuple(map(pictured, files)))
         case file if file.is_file() and file.suffix.lower() in PICTURES:
             return Ok((pictured(file),))

@@ -21,8 +21,7 @@ public class PassGraphBenchmarks {
     private int _expectedNodes;
     private ulong _expectedDigest;
 
-    [Params(24)]
-    public int Stages { get; init; }
+    private const int Stages = 24;
 
     [Params(false, true)]
     public bool RetainsIntermediates { get; init; }

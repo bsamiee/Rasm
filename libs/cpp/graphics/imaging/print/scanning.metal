@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/grid.h"
+#include "graphics/imaging/print/paper.h"
 #include "graphics/imaging/print/scanning.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"

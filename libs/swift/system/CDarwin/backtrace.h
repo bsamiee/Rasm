@@ -1,6 +1,12 @@
 #pragma once
 
-#include <mach/mach.h>
+#include <mach/arm/thread_status.h>
+#include <mach/kern_return.h>
+#include <mach/mach_types.h>
+#include <mach/message.h>
+#include <mach/port.h>
+#include <mach/thread_act.h>
+#include <mach/thread_status.h>
 #include <stddef.h>
 #include <stdint.h>
 

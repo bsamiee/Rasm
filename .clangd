@@ -1,7 +1,7 @@
 # --- [DEFAULTS] -------------------------------------------------------------------------
 
 Diagnostics:
-    Suppress: [warn_func_effect_calls_func_without_effect, warn_unused_const_variable, warn_unused_member_function]
+    Suppress: [warn_func_effect_calls_func_without_effect, warn_unneeded_internal_decl, warn_unneeded_member_function, warn_unused_const_variable, warn_unused_member_function]
     MissingIncludes: Strict
     Includes:
         AnalyzeAngledIncludes: true
@@ -10,6 +10,7 @@ Diagnostics:
             - '/(sys/_types/)?_[^/]+\.h'
             - '/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
             - rhino-sdk-cpp-[^/]+/.+\.h
+            - '/catch2/string_makers\.hpp'
 Index: { StandardLibrary: false }
 
 # --- [COMPILATION_DATABASES] ------------------------------------------------------------
@@ -63,11 +64,17 @@ CompileFlags:
 
 ---
 If:
-    PathMatch: [.*\.metal, .*/Metal/.*\.h]
+    PathMatch: [.*\.metal, .*/Metal/.*\.h, 'tests/support/cpp/(msl/.*\.h|plates/.*)', 'tests/libs/cpp/graphics/limits/(functions/functions|stages/stages)\.cpp']
     PathExclude: tests/libs/cpp/graphics/shading/math\.metal
 Diagnostics: { Suppress: '*' }
 ---
-If: { PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/package/consumer/.*'] }
+If: { PathMatch: '.*\.(h|hpp)' }
+Diagnostics: { Suppress: [pp_macro_not_used] }
+---
+If: { PathMatch: 'libs/swift/system/CDarwin/.*\.h' }
+Diagnostics: { ClangTidy: { Remove: [performance-no-int-to-ptr] } }
+---
+If: { PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/package/consumer/.*', 'libs/cpp/graphics/materials/listing\.c'] }
 Diagnostics: { Suppress: '*' }
 Index: { Background: Skip }
 ---

@@ -19,7 +19,7 @@
 
 #ifdef BACKGROUND_EMBEDDED
 #include "background.h"
-#import "background_spi.h"
+#import "background_spi.hpp"
 #endif
 
 NS_ASSUME_NONNULL_BEGIN

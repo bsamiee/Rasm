@@ -1,6 +1,8 @@
 #pragma once
 
-#include <DiskArbitration/DiskArbitration.h>
+#include <CoreFoundation/CFBase.h>
+#include <DiskArbitration/DADissenter.h>
+#include <DiskArbitration/DASession.h>
 
 CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN

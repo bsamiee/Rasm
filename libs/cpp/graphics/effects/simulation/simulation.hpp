@@ -1,7 +1,12 @@
 #pragma once
 
 #import <Foundation/Foundation.h>
+#include <MacTypes.h>
+#include <Metal/MTLPixelFormat.h>
+#include <Metal/MTLTexture.h>
+#include <Metal/MTLTypes.h>
 #import <Metal/Metal.h>
+#include <objc/objc.h>
 
 #include <algorithm>
 #include <array>
@@ -20,19 +25,14 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/effects/simulation/simulation.h"
-#include "graphics/scheduling/schedule.hpp"
-#include "graphics/scheduling/transients.hpp"
 #include "graphics/effects/environment/fire.h"
 #include "graphics/effects/simulation/domain.h"
 #include "graphics/effects/simulation/fluids.h"
+#include "graphics/effects/simulation/simulation.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
-#include <MacTypes.h>
-#include <Metal/MTLPixelFormat.h>
-#include <Metal/MTLTexture.h>
-#include <Metal/MTLTypes.h>
-#include <objc/objc.h>
+#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/transients.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -46,7 +46,7 @@ struct simulation_error {
 namespace graphics::simulation {
 
 struct Spectrum {
-    fire_medium medium;
+    fire_medium medium{};
     id<MTLTexture> _Nullable table;
 };
 
@@ -99,13 +99,15 @@ inline auto valid(std::initializer_list<Rule> rules) -> scheduling::Outcome<> {
 
 template <std::invocable Operation>
 auto reported(const simulation_error* _Nullable* _Nullable error, Operation operation) noexcept -> simulation_status {
-    constexpr std::array statuses{simulation_status_done,
+    constexpr std::array statuses{
+        simulation_status_done,
         simulation_status_failed,
         simulation_status_invalid,
         simulation_status_missing,
         simulation_status_unsupported,
         simulation_status_out_of_memory,
-        simulation_status_endless};
+        simulation_status_endless
+    };
     return scheduling::answered(error, scheduling::contain(std::move(operation)), statuses);
 }
 
@@ -115,7 +117,7 @@ constexpr auto along(MTLSize cells, std::size_t axis) -> std::size_t { return st
 
 constexpr auto each_axis(MTLSize cells, auto change) -> MTLSize { return {change(cells.width), change(cells.height), change(cells.depth)}; }
 
-inline auto extent(id<MTLTexture> _Nullable texture) -> MTLSize { return {texture.width, texture.height, texture.depth}; }
+inline auto extent(id<MTLTexture> _Nullable texture) -> MTLSize { return {.width = texture.width, .height = texture.height, .depth = texture.depth}; }
 
 constexpr auto dimensions(const simulation_domain& domain) -> std::array<float, 3> { return {domain.size.x, domain.size.y, domain.size.z}; }
 
@@ -124,9 +126,11 @@ inline auto bounded(const simulation_domain& domain) -> Rule {
         const auto& [lower, upper] = ends;
         return std::max(lower, upper) <= simulation_side_periodic && (lower == simulation_side_periodic) == (upper == simulation_side_periodic);
     };
-    return {.holds = std::ranges::all_of(dimensions(domain), [](float length) static { return length > 0.0F && std::isfinite(length); })
-                     && std::ranges::all_of(std::views::zip(std::span{domain.lower}, std::span{domain.upper}), paired),
-        .reason = "a domain is longer than zero on every axis, and an axis is periodic at both ends or at none"};
+    return {
+        .holds = std::ranges::all_of(dimensions(domain), [](float length) static { return length > 0.0F && std::isfinite(length); })
+                 && std::ranges::all_of(std::views::zip(std::span{domain.lower}, std::span{domain.upper}), paired),
+        .reason = "a domain is longer than zero on every axis, and an axis is periodic at both ends or at none"
+    };
 }
 
 inline auto resolved(const simulation_domain& domain, float cell) -> MTLSize {
@@ -141,7 +145,7 @@ inline auto resolved(const simulation_domain& domain, float cell) -> MTLSize {
         return *std::ranges::find_if(std::views::iota(count, 2U * count + 1U), halving);
     };
     const auto [x, y, z] = dimensions(domain);
-    return {wanted(x), wanted(y), wanted(z)};
+    return {.width = wanted(x), .height = wanted(y), .depth = wanted(z)};
 }
 
 constexpr auto count_of(MTLSize cells) -> std::size_t { return cells.width * cells.height * cells.depth; }
@@ -155,8 +159,9 @@ constexpr auto within(std::uint32_t count, std::uint32_t most) -> bool { return 
 constexpr auto volume(MTLPixelFormat format, MTLSize cells) -> scheduling::Shape { return {.format = format, .extent = cells, .type = MTLTextureType3D}; }
 
 inline auto held_by(std::span<const scheduling::Shape> shapes) -> scheduling::Outcome<> {
-    const auto longest = std::ranges::max(shapes | std::views::transform([](const scheduling::Shape& shape) static { return std::max({shape.extent.width, shape.extent.height, shape.extent.depth}); }));
-    return valid({{longest <= simulation_most_side, std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}});
+    const auto longest =
+        std::ranges::max(shapes | std::views::transform([](const scheduling::Shape& shape) static { return std::max({shape.extent.width, shape.extent.height, shape.extent.depth}); }));
+    return valid({{.holds = longest <= simulation_most_side, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}});
 }
 
 template <std::size_t Count>
@@ -172,7 +177,7 @@ template <typename Record>
 auto shapes(const Record* _Nullable first, std::size_t count) -> scheduling::Outcome<Shapes> {
     constexpr std::size_t most = std::same_as<Record, fluid_source> ? fluid_most_sources : fluid_most_obstacles;
     const auto records = viewed(first, std::min(count, most));
-    const auto field = [](const simulation_shape& shape) static -> id<MTLTexture> _Nullable {
+    const auto field = [](const simulation_shape& shape) static->id<MTLTexture> _Nullable {
         return shape.kind != simulation_shape_kind_solid ? borrowed<id<MTLTexture>>(std::bit_cast<void*>(shape.field.handle)) : nil;
     };
     const auto stated = [&](const Record& record) {
@@ -185,12 +190,14 @@ auto shapes(const Record* _Nullable first, std::size_t count) -> scheduling::Out
     return valid({
                      {count <= most, std::format("a call takes at most {} sources and {} obstacles", +fluid_most_sources, +fluid_most_obstacles)},
                      {std::ranges::all_of(records, stated), "a shape of a stored field holds a volume texture"},
-                 }).transform([&] {
-        const auto encoded = records | std::views::transform(placed) | std::ranges::to<std::vector>();
-        auto fields = records | std::views::transform([&](const Record& record) { return field(record.shape); })
-                      | std::views::filter([](id<MTLTexture> _Nullable held) static { return held != nil; }) | std::ranges::to<std::vector<id<MTLAllocation>>>();
-        return Shapes{.records = std::as_bytes(std::span{encoded}) | std::ranges::to<std::vector>(), .fields = std::move(fields), .count = static_cast<std::uint32_t>(records.size())};
-    });
+                 })
+        .transform([&] {
+            const auto encoded = records | std::views::transform(placed) | std::ranges::to<std::vector>();
+            auto fields = records | std::views::transform([&](const Record& record) { return field(record.shape); }) | std::views::filter([](id<MTLTexture> _Nullable held) static {
+                return held != nil;
+            }) | std::ranges::to<std::vector<id<MTLAllocation>>>();
+            return Shapes{.records = std::as_bytes(std::span{encoded}) | std::ranges::to<std::vector>(), .fields = std::move(fields), .count = static_cast<std::uint32_t>(records.size())};
+        });
 }
 
 // --- [PASSES]

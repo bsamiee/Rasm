@@ -1,10 +1,10 @@
 #pragma once
 
 #include "../../shading/parameter.h"
-#include "../layouts/joints.h"
-#include "../layouts/units.h"
 #include "../../shading/primitives.h"
 #include "../aggregates/packing.h"
+#include "../layouts/joints.h"
+#include "../layouts/units.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
 
@@ -21,7 +21,7 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
     float mottling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of the binder's tone") USUAL(0.0F, 0.2F);
     float mottle PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between darker and lighter binder");
     float wear PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth the binder is worn below the chips") USUAL(0.0F, 0.0001F);
-    material_constituent strip MEANING("Divider between panels");
+    material_constituent strip MEANING("Divider between panels, the binder where it states none");
     material_joint joint MEANING("How that divider, or the mix between slabs, meets the faces beside it");
     float grit PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the last abrasive leaves") USUAL(0.05F, 0.6F);
     uint32_t inlaid PARAMETER(parameter_unit_one, 0, 1, "The mix lies between slabs of the coarsest kinds at 1, or fills the panels at 0");
@@ -56,7 +56,7 @@ inline auto material_terrazzo::operator()(const Surface_state held) const -> Sur
         return chips(cast, at, exposure, level_recess(exposure.recess + wear), wall, polished);
     };
     const auto beside = [&] {
-        const metal_surface_properties set = between ? chips.surface({.share = 1.0F, .stock = other.stock, .element = other.element}) : surfaced(strip);
+        const metal_surface_properties set = between ? chips.surface({.share = 1.0F, .stock = other.stock, .element = other.element}) : surfaced(stated(strip, binder));
         return other.with<&Surface_state::surface, &Surface_state::constituent>(polished(set), 2U + uint(material_packing_grades));
     };
     const Dual<2> area = coverage(ground.edge);

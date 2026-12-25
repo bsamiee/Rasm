@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -14,15 +15,16 @@
 
 #include "catch2/deadline.hpp"
 #include "limits.hpp"
+#include "subject.hpp"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
 constexpr std::array sites{
-    limits::Site{"the origin", {0.0F, 0.0F, 0.0F}, 1e-4F},
-    limits::Site{"a place inside", {0.137F, 0.731F, 0.0F}, 1e-3F},
-    limits::Site{"a texel of a meter", {-41.7F, 28.3F, 0.0F}, 1.0F},
+    limits::Site{.name = "the origin", .at = {0.0F, 0.0F, 0.0F}, .texel = 1e-4F},
+    limits::Site{.name = "a place inside", .at = {0.137F, 0.731F, 0.0F}, .texel = 1e-3F},
+    limits::Site{.name = "a texel of a meter", .at = {-41.7F, 28.3F, 0.0F}, .texel = 1.0F},
 };
 
 auto formed(const limits::Subject& subject, const std::vector<std::byte>& record, const limits::Site& site) -> std::vector<float> {
@@ -60,6 +62,11 @@ auto expect_bounded_at_limits(const limits::Subject& subject) -> void {
     std::ranges::for_each(records(subject) | std::views::enumerate, [&](const auto& row) {
         const auto& [at, held] = row;
         const auto& [preset, record] = held;
+        const auto standing = limits::standing(subject, record);
+        std::ranges::for_each(standing.broken, [&](const std::string_view path) {
+            INFO(std::format("{} {} holds {} outside its limits, which the library refuses", subject.name, preset, path));
+            CHECK(false);
+        });
         std::set<std::string> own;
         std::ranges::for_each(sites, [&](const limits::Site& site) {
             std::ranges::for_each(judged(preset, "nothing changed", record, site), [&](const limits::Outlier& found) {
@@ -69,7 +76,9 @@ auto expect_bounded_at_limits(const limits::Subject& subject) -> void {
         });
         std::ranges::for_each(subject.controls | std::views::enumerate, [&](const auto& listed) {
             const auto& [index, control] = listed;
-            std::ranges::for_each(limits::within(control) | std::views::enumerate, [&](const auto& limit) {
+            const bool offered = limits::listed(subject, record, control);
+            const auto accepted = [&](const auto& limit) { return offered && !standing.refuses(control, std::get<1>(limit)); };
+            std::ranges::for_each(limits::within(control) | std::views::enumerate | std::views::filter(accepted), [&](const auto& limit) {
                 const auto& [end, value] = limit;
                 const auto change = std::format("{} = {}", control.path, static_cast<float>(value));
                 const auto& site = sites[static_cast<std::size_t>(at + index + end) % sites.size()];
@@ -116,9 +125,5 @@ auto subject(const std::string_view name) -> const limits::Subject& { return *st
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-#define STAGE(name) \
-    TEST_CASE(name " keeps every property in its range at each limit of its controls", "[limits]") { expect_bounded_at_limits(subject(name)); } \
-    TEST_CASE(name " returns whatever its record holds", "[limits]") { expect_return_past_limits(subject(name)); }
 
 #include CASES

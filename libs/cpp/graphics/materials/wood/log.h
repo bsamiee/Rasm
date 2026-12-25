@@ -122,13 +122,13 @@ typedef struct material_stem {
 } material_stem;
 
 typedef struct material_buds {
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between buds over the bark") USUAL(0.004F, 0.03F);
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between buds over the bark, 0 for none") USUAL(0.004F, 0.03F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the places that hold one");
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the dimple a bud leaves in every year") USUAL(0.001F, 0.01F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of that dimple") USUAL(0.0005F, 0.01F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Halvings and doublings their sizes reach either side of that width") USUAL(0.0F, 1.0F);
     float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of the dark pin at its middle over its size");
-    float cluster PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the clusters buds gather in");
+    float cluster PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the clusters buds gather in, 0 spreading them evenly");
     float clustering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Contrast between those clusters and clear wood");
     float swelling PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height the years rise where buds crowd, which curls the grain around a cluster") USUAL(0.0F, 0.02F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of a pin's outline from round, over its size");
@@ -341,13 +341,14 @@ static inline auto budded(const material_buds buds, const Stem_point stem, const
     const Dual<3> along = stem.along / buds.spacing;
     const float2 first = metal::floor(float2(along.value, around.value) - 0.5F);
     const float3 spot(stem.along.value, safe_normalize(float2(stem.across.value, stem.through.value)) * radius);
-    const auto crowded = gradient_noise(field).scaled(1.0F / buds.cluster)(spot);
+    const float clustering = buds.cluster > 0.0F ? buds.clustering : 0.0F;
+    const auto crowded = gradient_noise(field).scaled(safe_div(1.0F, buds.cluster))(spot);
     const float2 tangent = float2(spot.z, -spot.y) / radius;
-    const float likely = buds.share * metal::exp(buds.clustering * (crowded.value / noise_deviation - 0.5F * buds.clustering));
+    const float likely = buds.share * metal::exp(clustering * (crowded.value / noise_deviation - 0.5F * clustering));
     const float lobed = buds.raggedness > 0.0F ? buds.raggedness * gradient_noise(branch(field, 1U)).scaled(2.0F / buds.size)(spot).value / noise_deviation : 0.0F;
     const auto swollen = [&] {
         const float stretch = radius / metal::max(metal::length(float2(stem.across.value, stem.through.value)), FLT_EPSILON);
-        const float3 grade = crowded.slope * float3(1.0F, stretch, stretch) * (buds.clustering / noise_deviation);
+        const float3 grade = crowded.slope * float3(1.0F, stretch, stretch) * (clustering / noise_deviation);
         const Dual<3> near = (stem.along - stem.along.value) * grade.x + (stem.across - stem.across.value) * grade.y + (stem.through - stem.through.value) * grade.z;
         return with<&Stem_point::growth>(stem, stem.growth + buds.swelling * (1.0F - 1.0F / (1.0F + likely * exp(near))));
     };
@@ -407,7 +408,7 @@ static inline auto branched(const material_branches set, const Stem_point stem, 
                 const Dual<3> scar = max(run - shed, 0.0F) / reach.value;
                 const Dual<3> healed = exp(-squared(scar));
                 const Dual<3> beyond = radius - reach;
-                const Dual<3> lift = flow * exp(-max(beyond, 0.0F) / flow) * healed * 0.5F;
+                const Dual<3> lift = flow.value > 0.0F ? flow * exp(-max(beyond, 0.0F) / flow) * healed * 0.5F : Dual<3>(0.0F);
                 const Dual<2> rim = along(length(radius, max(run - (shed - reach.value), 0.0F)) - reach, stock);
                 const bool within = run.value < shed && rim.value < 0.0F;
                 const float knot = run.value < shed ? coverage(rim).value : 0.0F;
@@ -444,7 +445,8 @@ static inline auto standing(const material_log tree, const Surface_location at, 
     const Dual<3> radius = max(length(y, z), FLT_EPSILON);
     const Dual<3> ring = radius + y * stem.eccentricity + risen(stem.swells, 3U) * min(radius / stem.swells.wavelength, 1.0F);
     const Stem_point clear{ring, x, y, z};
-    const Stem_point dimpled = tree.grain.buds.share > 0.0F ? budded(tree.grain.buds, clear, stem.radius, at.footprint(), branch(field, 4U)) : clear;
+    const Stem_point dimpled =
+        metal::min3(tree.grain.buds.share, tree.grain.buds.spacing, tree.grain.buds.size) > 0.0F ? budded(tree.grain.buds, clear, stem.radius, at.footprint(), branch(field, 4U)) : clear;
     const Dual<3> scale = dimpled.growth / radius;
     const Dual<3> wave = risen(tree.grain.waves, 5U) / radius;
     const float2 way = bearing(tree.grain.direction);
@@ -534,26 +536,28 @@ static inline auto rays_cut(const material_rays set, const Grain_point at, const
         const float2 births = bands - shift + 0.5F;
         const float2 counts = metal::rint(math_tau * metal::exp2(births));
         const float2 kept = metal::abs(2.0F * (doublings - births));
-        const auto near = [&] { return fold(Steps<8U>(), Opening{}, [&](const uint index, const Opening held) {
-            const uint lane = index & 1U;
-            const float count = counts[lane];
-            const Dual<2> column = around * count;
-            const float arc = math_tau * radius / count;
-            const float width = metal::max(metal::length(column.slope) * arc, FLT_EPSILON * pitch);
-            const float place = metal::floor(column.value - 0.5F) + float((index >> 1U) & 1U);
-            const float wrapped = place - count * metal::floor(place / count);
-            const float level = at.along.value / (tallest * set.height) + golden * wrapped;
-            const float row = metal::floor(level - 0.5F) + float(index >> 2U);
-            const float4 draw = unit_draws(int4(int(wrapped), int(2.0F * bands[lane]) + int(lane), int(row), 0), field);
-            const float size = metal::exp2(set.spread * triangular_quantile(draw.z));
-            const float rise = (level - row - 0.25F - 0.5F * draw.y) * 2.0F * tallest / size;
-            const float reach = 0.5F * set.width * size * metal::max(1.0F - rise * rise, 0.0F);
-            const float2 edges = (column.value - place - 0.25F - 0.5F * draw.x) * arc + float2(-0.5F, 0.5F) * width;
-            const float2 ends = metal::clamp(edges, -reach, reach);
-            const float share = (ends.y - ends.x) / width;
-            const float2 walls = metal::max(reach - metal::abs(edges), 0.0F);
-            return share > 0.0F && draw.w > kept[lane] ? held + Opening{share, Dual<2>(0.5F * share * reach, column.slope * (arc * (walls.y - walls.x) / width))} : held;
-        }); };
+        const auto near = [&] {
+            return fold(Steps<8U>(), Opening{}, [&](const uint index, const Opening held) {
+                const uint lane = index & 1U;
+                const float count = counts[lane];
+                const Dual<2> column = around * count;
+                const float arc = math_tau * radius / count;
+                const float width = metal::max(metal::length(column.slope) * arc, FLT_EPSILON * pitch);
+                const float place = metal::floor(column.value - 0.5F) + float((index >> 1U) & 1U);
+                const float wrapped = place - count * metal::floor(place / count);
+                const float level = at.along.value / (tallest * set.height) + golden * wrapped;
+                const float row = metal::floor(level - 0.5F) + float(index >> 2U);
+                const float4 draw = unit_draws(int4(int(wrapped), int(2.0F * bands[lane]) + int(lane), int(row), 0), field);
+                const float size = metal::exp2(set.spread * triangular_quantile(draw.z));
+                const float rise = (level - row - 0.25F - 0.5F * draw.y) * 2.0F * tallest / size;
+                const float reach = 0.5F * set.width * size * metal::max(1.0F - rise * rise, 0.0F);
+                const float2 edges = (column.value - place - 0.25F - 0.5F * draw.x) * arc + float2(-0.5F, 0.5F) * width;
+                const float2 ends = metal::clamp(edges, -reach, reach);
+                const float share = (ends.y - ends.x) / width;
+                const float2 walls = metal::max(reach - metal::abs(edges), 0.0F);
+                return share > 0.0F && draw.w > kept[lane] ? held + Opening{share, Dual<2>(0.5F * share * reach, column.slope * (arc * (walls.y - walls.x) / width))} : held;
+            });
+        };
         return seen > 0.0F ? near() * seen + mean * (1.0F - seen) : mean;
     };
     return set.pitch * set.height * set.width > 0.0F ? cut() : Opening{};

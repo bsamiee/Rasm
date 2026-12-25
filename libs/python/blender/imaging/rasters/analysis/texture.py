@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from enum import StrEnum
-from itertools import accumulate, pairwise
+from itertools import accumulate, pairwise, starmap
 import math
 from typing import Final, Self
 
@@ -69,7 +69,7 @@ class Channel(Frozen, frozen=True, kw_only=True, eq=False):
         """Measures a map against the Oklab color and the lightness octaves of its patch, `borrowed` the share of its variance color explains."""
         octaves = bands(plane)
         deviation, sparsity, lean = numpy.transpose([_shape(band) for band in octaves])
-        follows = numpy.array([_correlation(light, band) for light, band in zip(lightness, octaves, strict=True)])
+        follows = numpy.array(list(starmap(_correlation, zip(lightness, octaves, strict=True))))
         return cls(levels=numpy.quantile(plane, LEVELS), contrast=deviation, sparsity=sparsity, lean=lean, follows=follows, borrowed=_explained(lab, plane))
 
     @property
@@ -115,7 +115,7 @@ class Texture(Frozen, frozen=True, kw_only=True, eq=False):
             contrast=numpy.array([deviation, *([_shape(band)[0] for band in lane] for lane in (green, blue))]),
             sparsity=sparsity,
             lean=lean,
-            persistence=numpy.array([*(_persistence(fine, coarse) for fine, coarse in pairwise(light)), math.nan]),
+            persistence=numpy.array([*starmap(_persistence, pairwise(light)), math.nan]),
             direction=numpy.array([_moments(band) for band in light]),
             echo=numpy.array([_echo(band) for band in light]),
             fine=_sharpness(lab[..., 0]),
@@ -132,16 +132,24 @@ class Texture(Frozen, frozen=True, kw_only=True, eq=False):
         measure one side lacks is absent, never 0.
         """
         weight = numpy.sqrt(_visible(self.contrast[0]) * _visible(reference.contrast[0]))
-        gloss = {
-            Measure.GLOSS_LEVEL: float(numpy.sqrt(numpy.mean((mine.levels - theirs.levels) ** 2))),
-            Measure.GLOSS_VARIATION: float(numpy.mean(_spread(mine.contrast, theirs.contrast, SEEN_GLOSS))),
-            Measure.GLOSS_FOLLOWS_COLOR: _weighted(numpy.abs(mine.follows - theirs.follows), weight),
-        } if (mine := self.gloss) is not None and (theirs := reference.gloss) is not None and theirs.own else {}
-        relief = {
-            Measure.RELIEF_SCALE: float(numpy.mean(numpy.abs(ratio - numpy.median(ratio)))),
-            Measure.RELIEF_SHAPE: float(numpy.mean([20.0 * numpy.abs(high.sparsity - low.sparsity), 2.0 * numpy.abs(high.lean - low.lean)])),
-            Measure.RELIEF_FOLLOWS_COLOR: _weighted(numpy.abs(high.follows - low.follows), weight),
-        } if (high := self.relief) is not None and (low := reference.relief) is not None and low.own and numpy.isfinite(ratio := numpy.log2(high.contrast / low.contrast)).all() else {}
+        gloss = (
+            {
+                Measure.GLOSS_LEVEL: float(numpy.sqrt(numpy.mean((mine.levels - theirs.levels) ** 2))),
+                Measure.GLOSS_VARIATION: float(numpy.mean(_spread(mine.contrast, theirs.contrast, SEEN_GLOSS))),
+                Measure.GLOSS_FOLLOWS_COLOR: _weighted(numpy.abs(mine.follows - theirs.follows), weight),
+            }
+            if (mine := self.gloss) is not None and (theirs := reference.gloss) is not None and theirs.own
+            else {}
+        )
+        relief = (
+            {
+                Measure.RELIEF_SCALE: float(numpy.mean(numpy.abs(ratio - numpy.median(ratio)))),
+                Measure.RELIEF_SHAPE: float(numpy.mean([20.0 * numpy.abs(high.sparsity - low.sparsity), 2.0 * numpy.abs(high.lean - low.lean)])),
+                Measure.RELIEF_FOLLOWS_COLOR: _weighted(numpy.abs(high.follows - low.follows), weight),
+            }
+            if (high := self.relief) is not None and (low := reference.relief) is not None and low.own and numpy.isfinite(ratio := numpy.log2(high.contrast / low.contrast)).all()
+            else {}
+        )
         found = {
             Measure.PALETTE: float(numpy.sqrt(numpy.sum((self.levels - reference.levels) ** 2) / LEVELS.size)),
             Measure.TONE_RANGE: float(abs(numpy.ptp(self.levels[0]) - numpy.ptp(reference.levels[0]))),

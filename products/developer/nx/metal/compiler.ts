@@ -31,16 +31,16 @@ const dependencies = (root: string, rule: string) =>
 const MetalCompiler = Effect.fnUntraced(function* (root: string, stated?: string) {
     const fs = yield* FileSystem.FileSystem;
     const { seat, remember } = yield* ContentStore(root);
-    const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof runProcess>[1]) => runProcess(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, accepts: ({ reason }) => reason._tag === 'Exited', ...options });
+    const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof runProcess<never, never>>[1]) => runProcess(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, accepts: ({ status }) => status._tag === 'Exited', ...options });
     const queried = Effect.map(
         Effect.forEach([['--show-sdk-build-version'], ['metal', '--version']] as const, (words) => xcrun(words)),
         (ended) => ended.map(({ stdout }) => stdout.split('\n', 1).join('')).join(' '),
     );
     const toolchain = stated ?? (yield* queried);
     const invoke = Effect.fnUntraced(function* (words: readonly string[], output: string) {
-        const [started, { reason, stderr }] = yield* seat(Effect.all([Clock.currentTimeMillis, xcrun(['metal', ...words, '-MMD', '-MF', `${output}.d`, '-o', output])]));
-        const rule = yield* NxWorkspace.read(`${output}.d`);
-        return { started, text: stderr, failed: reason._tag !== 'Exited' || reason.code !== 0, files: Option.map(rule, (listed) => dependencies(root, listed)) };
+        const [started, ended] = yield* seat(Effect.all([Clock.currentTimeMillis, xcrun(['metal', ...words, '-MMD', '-MF', `${output}.d`, '-o', output])]));
+        const rule = yield* NxWorkspace.readOptional(`${output}.d`);
+        return { started, text: ended.stderr, failed: !ended.hasExitCode(0), files: Option.map(rule, (listed) => dependencies(root, listed)) };
     });
     const headers = Array.map(['module.modulemap', 'textures.h'], (name) => hashFile(join(TEXTURES, name)));
     const textures = Effect.fnUntraced(function* (options: readonly string[]) {

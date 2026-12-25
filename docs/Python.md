@@ -345,6 +345,7 @@ Add a library:
 Add a command-line product:
 1. Create `products/cli/<name>/` with the library packaging layout and point `[project.scripts]` at the module that composes the command
 2. Link the import package, declare its workspace source, and update the lock so Nx can infer `install`
+3. For a product on Blender's minor (`products/cli/mahak`), name its folder in the root `exclude`, the root `[tool.ty.src] exclude` and Ruff `per-file-target-version`, and in the Blender root's `members` and sources
 
 Add a Blender extension:
 1. Create `products/apps/blender/<name>/` holding `blender_manifest.toml` and a virtual `pyproject.toml` with `version = "0.0.0"`
@@ -388,7 +389,7 @@ Upgrade:
 
 Cases that cost sessions time:
 - `--preview-features` or `UV_PREVIEW_FEATURES` on one command -> list features in `[tool.uv] preview-features`, as either replaces that list
-- `uv lock` fails on an empty `requires-python` intersection -> move the member pinned to Blender's minor below a `blender*` folder
+- `uv lock` fails on an empty `requires-python` intersection -> move the member pinned to Blender's minor below a `blender*` folder, or name it in the root `exclude` and the Blender `members`
 - Lower bound of a shared distribution moved -> relock both roots in one change, as the other root's lock breaks
 - Preview `resolution-inputs` or `build-lazy-imports` -> keep both out, as one rewrites the Blender lock format and the other breaks native sdists
 - Setting reading `$CACHE_DIR` or another shell variable -> name a path relative to the config folder, as outside the shell a literal folder appears

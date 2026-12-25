@@ -10,7 +10,7 @@ namespace graphics::simulation {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Level {
-    MTLSize cells;
+    MTLSize cells{};
     id<MTLTexture> pressure;
     id<MTLTexture> source;
     id<MTLTexture> _Nullable faces;
@@ -33,9 +33,7 @@ private:
 
 auto hierarchy(MTLSize finest) -> std::vector<MTLSize>;
 
-auto joined(std::ranges::input_range auto&& parts) -> std::vector<scheduling::Pass> {
-    return std::forward<decltype(parts)>(parts) | std::views::join | std::ranges::to<std::vector>();
-}
+auto joined(std::ranges::input_range auto&& parts) -> std::vector<scheduling::Pass> { return std::forward<decltype(parts)>(parts) | std::views::join | std::ranges::to<std::vector>(); }
 
 }
 

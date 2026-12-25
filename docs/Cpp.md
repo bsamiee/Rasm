@@ -248,10 +248,12 @@ Clang tooling:
 - `nx check <project>` runs `custom-*` on the translation units of the lint preset, and `clangd` reads the standard checks
 - `nx check--cpp-clangd rasm -- <path>` prints what an editor shows in C, C++ and Objective-C files below a path, or in all of them
 - `.clangd` reads `.cache/.build/cmake/lint` for libraries, suites, test support, and benchmarks on every host
+- Lint trees write a database entry for each `.hpp` of a file set through `database_headers`, so editors read it with its target's flags
 - `.clangd` uses `/usr/bin/clang` for standalone Apple sources and headers. `QueryDriver` and `-nobuiltininc` select its built-in headers once
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
 - `.clangd` selects C++2d for fixtures and C2y with ARC for Objective-C templates. It skips background indexing of `.hpp` files
 - It reads the shared declarations in `tests/libs/cpp/graphics/shading/math.metal` as C2y
+- It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `tests/support/cpp/{msl,plates}` and `limits`
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
 - `.clangd` reads every `.h` of C++ trees as C2y with no forced include, so a header no database holds yet reads as its package builds it
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments
@@ -440,7 +442,8 @@ Cases that cost sessions time:
 - Instrumented and plain ports sharing one install -> give the sanitizer preset its own triplet and installed folder
 - `clang-tidy` parsing the SDK's libc++ -> use the lint tree’s `compile_commands.json` and the compiler named in each command
 - Custom check missing from the editor -> run `nx check <project>`, since clangd loads no custom check
-- Editor errors on a file no database holds -> add its folder to a `.clangd` route and configure that preset
+- Editor errors on a file no database holds -> add its folder to a `.clangd` route and configure that preset, or list a `.hpp` in a file set
+- Editor misses `interface_digest.h`, a `.metallib` or generated cases -> run `nx check <project>` once, as a build in the lint tree writes them
 - Metal source errors -> use metal-analyzer for shader bodies and clangd for the C2y view of the shared `math.metal` fixture
 - `unreal` absent from `cmake --list-presets` -> set `UNREAL_ENGINE_ROOT`, which `@rasm/nx-unreal` sets for its runs
 - Moved native outputs or ports -> update `NativeOutputRoot` or `NativeTreeRoot` in `Directory.Build.props` and the affected `NativeAsset` rows

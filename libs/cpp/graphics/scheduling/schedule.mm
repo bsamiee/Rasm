@@ -436,7 +436,7 @@ auto Schedule::settle(std::size_t remaining) -> Outcome<> {
             cost->measured = std::max(cost->measured, work);
         };
         frame.error == nil ? void(std::ranges::for_each(frame.shares, learn)) : void(*frame.fate = failure(frame.error, "the GPU stopped"));
-        machine_.refused_ = machine_.refused_ || std::ranges::contains(faults_of(frame.error), Fault::submissions_refused);
+        machine_.refused_ = machine_.refused_ || std::ranges::contains(faults_of(frame.error), std::to_underlying(Fault::submissions_refused));
         const std::chrono::duration<double> rest{std::min(took * (1.0 / static_cast<double>(pace_.share) - 1.0), patience)};
         machine_.rested_ = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(rest);
         ++machine_.landed_;

@@ -1,11 +1,13 @@
 #pragma once
 
 #import <Foundation/Foundation.h>
+#include <MacTypes.h>
 #import <Metal/Metal.h>
 
 #include <algorithm>
 #include <array>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <expected>
@@ -19,8 +21,6 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-#include <MacTypes.h>
-#include <cstddef>
 
 #pragma clang assume_nonnull begin
 
@@ -30,7 +30,7 @@ namespace graphics::scheduling {
 
 enum class Cause : std::uint8_t { failed, invalid, missing, unsupported, out_of_memory, endless };
 
-enum class Fault : std::int64_t { timeout = 2, hang = 3, submissions_refused = 4, out_of_memory = 8, display_delayed = 14 };
+enum class Fault : std::uint8_t { timeout = 2, hang = 3, submissions_refused = 4, out_of_memory = 8, display_delayed = 14 };
 
 struct Failure {
     Cause cause;
@@ -62,20 +62,19 @@ inline auto text(NSString* _Nullable held) -> std::string_view {
 
 inline auto failure(Cause cause, std::string message) -> std::unexpected<Failure> { return std::unexpected{Failure{.cause = cause, .message = std::move(message)}}; }
 
-inline auto faults_of(NSError* _Nullable error) -> std::vector<Fault> {
-    std::vector<Fault> found{};
+inline auto faults_of(NSError* _Nullable error) -> std::vector<NSInteger> {
+    std::vector<NSInteger> found{};
     [error.underlyingErrors enumerateObjectsUsingBlock:[&](NSError* inner, NSUInteger, BOOL*) { found.append_range(faults_of(inner)); }];
     const bool leaf = found.empty() && [error.domain isEqualToString:@"IOGPUCommandQueueErrorDomain"];
-    leaf ? found.push_back(static_cast<Fault>(error.code)) : void();
+    leaf ? found.push_back(error.code) : void();
     return found;
 }
 
 inline auto failure(NSError* _Nullable error, std::string_view subject, Cause cause = Cause::failed) -> std::unexpected<Failure> {
     const auto faults = faults_of(error);
-    const auto met = [&](auto... kinds) { return (... || std::ranges::contains(faults, kinds)); };
+    const auto met = [&](auto... kinds) { return (... || std::ranges::contains(faults, std::to_underlying(kinds))); };
     const auto found = met(Fault::timeout, Fault::hang, Fault::display_delayed, Fault::submissions_refused) ? Cause::endless : met(Fault::out_of_memory) ? Cause::out_of_memory : cause;
-    const auto codes = faults | std::views::transform([](Fault fault) static { return std::to_underlying(fault); });
-    const auto listed = faults.empty() ? std::string{} : std::format(" (GPU faults {})", codes);
+    const auto listed = faults.empty() ? std::string{} : std::format(" (GPU faults {})", faults);
     return failure(found, error != nil ? std::format("{}: {}{}", subject, text(error.localizedDescription), listed) : std::string{subject});
 }
 

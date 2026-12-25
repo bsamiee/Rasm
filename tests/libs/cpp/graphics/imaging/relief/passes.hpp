@@ -22,15 +22,15 @@ namespace imaging {
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Relief_passes {
-    const Image& image;
+    std::reference_wrapper<const Image> image;
 
-    auto target(MTLPixelFormat format = MTLPixelFormatRGBA32Float) const -> id<MTLTexture> { return target(image.extent, format); }
+    auto target(MTLPixelFormat format = MTLPixelFormatRGBA32Float) const -> id<MTLTexture> { return target(image.get().extent, format); }
 
     auto target(MTLSize extent, MTLPixelFormat format = MTLPixelFormatRGBA32Float) const -> id<MTLTexture> {
-        return checked(image.gpu.texture(extent, format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
+        return checked(image.get().gpu.texture(extent, format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
     }
 
-    auto storage(std::size_t bytes) const -> id<MTLBuffer> { return checked(image.gpu.buffer(bytes)); }
+    auto storage(std::size_t bytes) const -> id<MTLBuffer> { return checked(image.get().gpu.buffer(bytes)); }
 };
 
 inline auto step(std::string entry, MTLSize grid, std::vector<test::metal::Texture_binding> textures, std::vector<test::metal::Buffer_binding> buffers = {}) -> Step {

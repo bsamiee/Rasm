@@ -14,7 +14,6 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
-#include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -178,13 +177,13 @@ auto write_references(const std::filesystem::path& file, const Reference_library
         references.pairings
         | std::views::transform([](const auto& held) static {
               return std::format(
-                  "    \"{}\": [\"{}\"{}]", held.first, held.second.look, held.second.shine.transform([](const std::string& shine) static { return std::format(", \"{}\"", shine); }).value_or(""));
+                  R"(    "{}": ["{}"{}])", held.first, held.second.look, held.second.shine.transform([](const std::string& shine) static { return std::format(", \"{}\"", shine); }).value_or(""));
           })
         | std::views::join_with(std::string_view{",\n"})
         | std::ranges::to<std::string>();
-    std::ofstream output{file};
-    output << std::format("{{\n  \"pairings\": {{\n{}\n  }},\n  \"surfaces\": {{\n{}\n  }}\n}}\n", pairings, surfaces) << std::flush;
-    return output ? std::expected<void, std::string>{} : std::unexpected{std::format("{} could not be written", file.string())};
+    const auto text = std::format("{{\n  \"pairings\": {{\n{}\n  }},\n  \"surfaces\": {{\n{}\n  }}\n}}\n", pairings, surfaces);
+    const bool written = [metal::ns_string(text) writeToFile:metal::ns_string(file.native()) atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    return written ? std::expected<void, std::string>{} : std::unexpected{std::format("{} could not be written", file.string())};
 }
 
 }

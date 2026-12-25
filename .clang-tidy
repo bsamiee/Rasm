@@ -96,6 +96,8 @@ Checks:
     # Single-use literals stay with their readers
     - -cppcoreguidelines-avoid-magic-numbers
     - -readability-magic-numbers
+    # Tests and synthetic pictures state their seed, so each run draws the same values
+    - -bugprone-random-generator-seed
     # Overload sets for a variant's `visit` member inherit each lambda of a pack, and a host callback implements a project interface beside its SDK base
     - -misc-multiple-inheritance
     # Recursion holds a depth bound
@@ -155,6 +157,8 @@ CheckOptions:
     readability-inconsistent-declaration-parameter-name.Strict: true
     readability-operators-representation.BinaryOperators: '&&;&=;&;|;~;!;!=;||;|=;^;^='
     readability-operators-representation.OverloadedOperators: '&&;&=;&;|;~;!;!=;||;|=;^;^='
+    # `!(value >= least && value <= most)` holds for NaN, as its rewritten form does not
+    readability-simplify-boolean-expr.SimplifyDeMorgan: false
     # Iterator aliases name a pointer under libc++ and a class under Microsoft's STL
     readability-qualified-auto.IgnoreAliasing: false
 

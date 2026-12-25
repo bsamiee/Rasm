@@ -84,7 +84,7 @@ TEST_CASE("Channel routes select from the input or a second image, and each late
         const auto source = attached ? std::optional{image.plane(second, second.size())} : std::nullopt;
         const struct {
             Instruction<Channels_parameters> routed;
-            metal_step_header opaque;
+            metal_step_header opaque{};
             Instruction<Channels_parameters> reversed;
         } program{
             .routed = route(routes, source ? std::bit_cast<metal_table_texture>((*source).gpuResourceID) : metal_table_texture{}),

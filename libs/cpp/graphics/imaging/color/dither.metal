@@ -5,7 +5,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel, max_total_threads_per_threadgroup(256)]] void palette_centroids(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, max_total_threads_per_threadgroup(palette_limit_cluster_threads)]] void palette_centroids(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> samples [[texture(1)]],
     const metal::texture2d<float, metal::access::read> seeds [[texture(2)]],
     constant uint& passes [[buffer(0)]],
@@ -27,7 +27,7 @@
     each(Steps<palette_limit_cluster_passes>(passes), [&](const uint) {
         each_share<entries * 4U>(count * 4U, worker, [&](const uint index) { metal::atomic_store_explicit(&bins[index / 4U][index % 4U], 0.0F, metal::memory_order_relaxed); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each_share<entries * palette_limit_cluster_samples>(size, worker, [&](const uint index) {
+        each_share<palette_limit_cluster_turns>(size, worker, [&](const uint index) {
             const float4 pixel = samples.read(uint2(index % extent.x, index / extent.x));
             const float3 seen = rgb_to_oklab(pixel.rgb);
             const uint slot = nearest_entry<entries>(count, [&](const uint at) { return metal::distance_squared(seen, perceived[at]); });
@@ -85,7 +85,8 @@
         const uint wanted = metal::min(uint((held.dither(position).x + 0.5F) * float(count)), count - 1U);
         const uint chosen = fold(Steps<most>(count), parts[0].entry, [&](const uint part, const uint found) {
             const Part own = parts[part];
-            const uint darker = fold(Steps<most>(count), 0U, [&](const uint other, const uint sum) { return sum + uint(parts[other].luma < own.luma || (parts[other].luma == own.luma && other < part)); });
+            const uint darker =
+                fold(Steps<most>(count), 0U, [&](const uint other, const uint sum) { return sum + uint(parts[other].luma < own.luma || (parts[other].luma == own.luma && other < part)); });
             return darker == wanted ? own.entry : found;
         });
         return table_entry(entries, chosen).rgb;
@@ -109,14 +110,13 @@
     const Code_curve curve = held.curve;
     const bool open = metal::is_null_texture(entries);
     const uint colors = open ? 0U : table_size(entries);
-    const auto perceived = [&](const uint at) { return at < palette_limit_cached ? cached[at].rgb : rgb_to_oklab(curve(table_entry(entries, at).rgb)); };
     each_share<palette_limit_cached>(metal::min(colors, uint(palette_limit_cached)), worker, [&](const uint at) { cached[at] = float4(rgb_to_oklab(curve(table_entry(entries, at).rgb)), 0.0F); });
     const auto weight = cached_table(weights, dither.weights, worker);
 
     const metal::float2x3 limits(curve(float3(0.0F)), curve(float3(1.0F)));
     const auto matched = [&](const float3 light) {
         const float3 seen = rgb_to_oklab(light);
-        return table_entry(entries, nearest_entry(colors, [&](const uint at) { return metal::distance_squared(seen, perceived(at)); })).rgb;
+        return table_entry(entries, nearest_entry<palette_limit_cached>(colors, [&](const uint at) { return metal::distance_squared(seen, cached[at].rgb); })).rgb;
     };
     const uint2 extent = texture_extent(output);
     const uint2 reach = texture_extent(dither.weights);
@@ -125,7 +125,7 @@
     const uint2 end = metal::min(start + uint2(dither_tile_width, dither_tile_height), extent);
     const uint2 origin = metal::subsat(start, uint2(dither_tile_apron));
     const uint2 size = metal::min(uint2(end.x + dither_tile_apron, end.y), extent) - origin;
-    const uint lag = metal::clamp(reach.x, 1U, size.x);
+    const uint lag = metal::clamp(reach.x, 1U, metal::min(size.x, uint(dither_tile_reach)));
     const uint rows = metal::clamp(reach.y, 1U, size.y);
     const auto slot = [&](const uint2 at) { return at.y % rows * size.x + at.x; };
     each_share<dither_tile_span>(rows * size.x, worker, [&](const uint index) { carry[index] = metal::packed_float3(0.0F); });
@@ -143,16 +143,17 @@
         const float3 error = held.amount * coded[1];
         carry[slot(local)] = metal::packed_float3(0.0F);
         metal::all(at >= start && at < end) ? output.write(float4(coded[0], source.a), at) : void();
-        each(Steps<dither_tile_rows>(metal::any(error != 0.0F) ? metal::min(rows, size.y - local.y) : 0U), [&](const uint row) {
-            const uint first = row == 0U ? before + 1U : metal::subsat(before, local.x);
-            each(Steps<dither_tile_span>(metal::subsat(metal::min(reach.x, size.x + before - local.x), first)), [&](const uint tap) {
-                const uint column = first + tap;
-                threadgroup metal::packed_float3& target = carry[slot(local + uint2(column, row) - uint2(before, 0U))];
-                target = metal::packed_float3(float3(target) + error * weight(row * reach.x + column).x);
-            });
+        each(Steps<palette_limit_weights>(metal::any(error != 0.0F) ? reach.x * metal::min(rows, size.y - local.y) : 0U), [&](const uint tap) {
+            const uint2 step(tap % reach.x, tap / reach.x);
+            const uint first = step.y == 0U ? before + 1U : metal::subsat(before, local.x);
+            const auto spread = [&] {
+                threadgroup metal::packed_float3& target = carry[slot(local + step - uint2(before, 0U))];
+                target = metal::packed_float3(float3(target) + error * weight(tap).x);
+            };
+            step.x >= first&& step.x < size.x + before - local.x ? spread() : void();
         });
     };
-    each(Steps<dither_tile_span * dither_tile_rows>(size.x + lag * (size.y - 1U)), [&](const uint step) {
+    each(Steps<dither_tile_span + dither_tile_reach*(dither_tile_rows - 1U)>(size.x + lag * (size.y - 1U)), [&](const uint step) {
         const uint first = metal::subsat(step + lag, size.x) / lag;
         each_share<1U>(metal::subsat(metal::min(size.y, step / lag + 1U), first), worker, [&](const uint row) { placed(uint2(step - lag * (first + row), first + row)); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);

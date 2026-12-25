@@ -279,7 +279,7 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
         const Extent extent = extent_of(state);
         const auto count = static_cast<std::uint32_t>(state.range(2));
         const vector_view view{
-            .transform = {.c0 = {1, 0, 0}, .c1 = {0, 1, 0}, .c2 = {0, 0, 1}},
+            .transform = {.c0 = {.x = 1, .y = 0, .z = 0}, .c1 = {.x = 0, .y = 1, .z = 0}, .c2 = {.x = 0, .y = 0, .z = 1}},
             .background = background,
             .width = extent.width,
             .height = extent.height,
@@ -306,13 +306,7 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
             return shared.and_then([&](const Shared_buffers& held) {
                 return test::metal::collected(scenes | std::views::transform([&](const Drawing& scene) {
                     return prepared(harness, held, view, scene, path);
-                })).transform([&](std::vector<std::vector<Step>> commands) {
-                    return Gpu_workload{
-                        .frames = std::move(commands),
-                        .output = held.output,
-                        .mode = mode
-                    };
-                });
+                })).transform([&](std::vector<std::vector<Step>> commands) { return Gpu_workload{.frames = std::move(commands), .output = held.output, .mode = mode}; });
             });
         });
     }

@@ -34,7 +34,7 @@
 #include <vector>
 
 #include "background.h"
-#import "background_spi.h"
+#import "background_spi.hpp"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

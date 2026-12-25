@@ -12,6 +12,7 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <numbers>
 #include <ranges>
 #include <span>
 #include <string>
@@ -367,7 +368,7 @@ auto particle_layer_workload(const Compute_harness& harness, const benchmark::St
                     .gain = uniform_varying(0.7F),
                     .attractor = {},
                     .size_spread = {.table = {}, .law = metal_distribution_code_power, .location = 0.0F, .spread = 2.0F, .least = 1.0F, .most = 2.0F, .reserved = 0U},
-                    .gain_spread = {.table = {}, .law = metal_distribution_code_power, .location = 0.0F, .spread = 4.0F, .least = 1.0F, .most = 1.41421F, .reserved = 0U},
+                    .gain_spread = {.table = {}, .law = metal_distribution_code_power, .location = 0.0F, .spread = 4.0F, .least = 1.0F, .most = std::numbers::sqrt2_v<float>, .reserved = 0U},
                     .sites = {},
                     .stream = {},
                     .attitude = {},

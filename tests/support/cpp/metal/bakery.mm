@@ -7,7 +7,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <format>
-#include <fstream>
 #include <iterator>
 #include <print>
 #include <ranges>
@@ -37,7 +36,7 @@ auto accepted(const Answer& given) -> std::expected<void, Compute_error> {
         std::format("material status {}: {}", std::to_underlying(given.status), given.message));
 }
 
-auto named(auto listed, std::string_view name) -> const typename decltype(listed)::element_type* {
+auto named(auto listed, std::string_view name) -> const decltype(listed)::element_type* {
     const auto found = std::ranges::find(listed, name, [](const auto& held) static { return std::string_view{held.name}; });
     return found != listed.end() ? std::to_address(found) : nullptr;
 }
@@ -161,7 +160,8 @@ auto Bakery::sample(std::span<const Formed> chain, std::size_t count) const -> s
             constexpr std::size_t side = 512U;
             constexpr float step = 0x1p-9F;
             const auto points = std::views::indices(count) | std::views::transform([](std::size_t at) static {
-                return packed_float3{.x = static_cast<float>(at % side) * step, .y = static_cast<float>(at / side) * step, .z = 0.0F};
+                const auto row = at / side;
+                return packed_float3{.x = static_cast<float>(at % side) * step, .y = static_cast<float>(row) * step, .z = 0.0F};
             }) | std::ranges::to<std::vector>();
             std::vector<packed_float4> values(count);
             return accepted(answer([&](const material_error** error) {
@@ -194,7 +194,7 @@ auto Bakery::appearance(std::span<const Formed> chain) const -> std::expected<ap
 
 auto stall(std::string_view message) -> void {
     std::println(stderr, "{}", message);
-    std::ofstream{std::filesystem::path{stalled}} << message << '\n';
+    [metal::ns_string(std::format("{}\n", message)) writeToFile:metal::ns_string(stalled) atomically:NO encoding:NSUTF8StringEncoding error:nil];
 }
 
 auto formed(const material_stage& stage, const material_preset& preset) -> Formed {

@@ -60,14 +60,21 @@ inline auto material_pelage::color(const float run, const uint element) const ->
 
 inline auto material_pelage::over(const Surface_state held, const Strand_guide lie) const -> Surface_state {
     const auto grown = [&] {
-        const Strand_sample found = hairs(lie);
+        const Strand_sample found = hairs.drawn<material_strand_furred>(lie);
         const float2 way = safe_normalize(found.tangent);
         const float2 leaned = metric_slope(held.stock, found.height).xy;
         const float3 normal = metal::normalize(float3(-leaned, 1.0F));
         const float lit = 1.0F - hollow * (1.0F - found.coverage() * found.order);
-        const Cloth_sample hair = Cloth_sample::lying(fiber, color(found.place.x, found.element) * lit, metal::normalize(float3(way, -metal::dot(way, normal.xy) / normal.z)), normal, 0.0F, 0.5F * fiber.roundness * fiber.roundness, found.element);
+        const Cloth_sample hair = Cloth_sample::lying(fiber,
+            color(found.place.x, found.element) * lit,
+            metal::normalize(float3(way, -metal::dot(way, normal.xy) / normal.z)),
+            normal,
+            0.0F,
+            0.5F * fiber.roundness * fiber.roundness,
+            found.element);
         const Surface_state coated = (hair * metal::saturate(found.coverage())).bedded(held);
-        return coated.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(roughened(coated.surface, found.spread, held.stock), held.height + found.height, held.coat + found.height);
+        return coated.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(
+            roughened(coated.surface, found.spread, held.stock), held.height + found.height, held.coat + found.height);
     };
     return hairs.density > 0.0F ? grown() : held;
 }
@@ -83,7 +90,9 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         const Dual<2> beside = phase.mapped(metal::sin(turn), math_tau * metal::cos(turn));
         const Dual<2> crown = phase.mapped(0.5F - 0.5F * metal::cos(turn), 0.5F * math_tau * metal::sin(turn));
         const Dual<2> rise = crown * (loft * seen) + hidden(phase, 0.125F * math_tau * math_tau * loft * loft, seen);
-        return fold(Steps<material_fur_layers>(), held.raised(rise), [&](const uint index, const Surface_state before) { return layers[index].over(before, swayed.steered(beside * (clinging * lock * seen / math_tau))); });
+        return fold(Steps<material_fur_layers>(), held.raised(rise), [&](const uint index, const Surface_state before) {
+            return layers[index].over(before, swayed.steered(beside * (clinging * lock * seen / math_tau)));
+        });
     };
     return lock > 0.0F ? locked() : fold(Steps<material_fur_layers>(), held, [&](const uint index, const Surface_state before) { return layers[index].over(before, swayed); });
 }

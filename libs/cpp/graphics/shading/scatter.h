@@ -157,7 +157,8 @@ static inline float metal_population_present(const metal_scatter_parameters elem
 static inline float metal_population_spread(const metal_scatter_parameters elements, const metal_population_reach reach, const uint32_t stratum) {
     const uint32_t flown = elements.flying != 0U ? 1U : 0U;
     const uint32_t step = stratum % (elements.levels + flown);
-    const float scale = __builtin_powf(elements.recession, -(float)(stratum / (elements.levels + flown)));
+    const uint32_t recessions = stratum / (elements.levels + flown);
+    const float scale = __builtin_powf(elements.recession, -(float)recessions);
     const float cell = elements.spacing * scale * __builtin_exp2f((float)step - (float)flown);
     const float shown = metal_population_shown(elements, reach, step > flown ? step - flown : 0U, scale);
     const float places = 2.0F + (metal_population_present(elements) < reach.crowd * cell * cell ? metal_scatter_places(elements, shown / cell) : 0.0F);
@@ -204,7 +205,8 @@ static inline metal_population_visits metal_population_clustered(const metal_pop
     const float rim = kinds > 1U ? 1.0F + population.cluster.knot_radius : 1.0F;
     const uint32_t stratum = strata > 0U ? strata - 1U : 0U;
     const uint32_t levels = clusters.levels > 0U ? clusters.levels : 1U;
-    const float scale = __builtin_powf(clusters.recession, -(float)(stratum / levels));
+    const uint32_t recessions = stratum / levels;
+    const float scale = __builtin_powf(clusters.recession, -(float)recessions);
     const float shown = scale * (metal_scatter_stray(clusters) + rim * metal_scatter_end(clusters.size, clusters.size_spread, clusters.variation.x, 1.0F))
                         + metal_population_margin(population.elements, reach, population.elements.levels - 1U);
     const float places = strata > 0U ? metal_scatter_places(clusters, shown / (clusters.spacing * scale * __builtin_exp2f((float)(stratum % levels)))) : 0.0F;

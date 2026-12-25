@@ -1,8 +1,13 @@
 #pragma once
 
+#include <Metal/MTLPixelFormat.h>
 #import <Metal/MTLTexture.h>
+#include <Metal/MTLTypes.h>
 #import <MetalFX/MetalFX.h>
+#include <objc/objc.h>
 #include <simd/simd.h>
+#include <simd/types.h>
+#include <simd/vector_types.h>
 
 #include <algorithm>
 #include <array>
@@ -10,11 +15,6 @@
 #include <ranges>
 #include <tuple>
 #include <utility>
-#include <Metal/MTLPixelFormat.h>
-#include <Metal/MTLTypes.h>
-#include <objc/objc.h>
-#include <simd/types.h>
-#include <simd/vector_types.h>
 
 #pragma clang assume_nonnull begin
 
@@ -30,8 +30,8 @@ using Per_guide = std::array<Value, std::to_underlying(Guide::reactive) + 1UZ>;
 struct Temporal_frame {
     Per_guide<id<MTLTexture> _Nullable> textures{};
     id<MTLTexture> _Nullable exposure{};
-    simd_float4x4 world_to_view;
-    simd_float4x4 view_to_clip;
+    simd_float4x4 world_to_view{};
+    simd_float4x4 view_to_clip{};
     simd_float2 unshift_pixels{};
     simd_float2 motion_to_previous_pixels{1.0F, 1.0F};
     float pre_exposure{1.0F};
@@ -51,17 +51,55 @@ struct Guide_slot {
 // --- [VALUES] --------------------------------------------------------------------------
 
 inline constexpr Per_guide<Guide_slot> guide_slots{{
-    {[](auto made, auto format) static { made.colorTextureFormat = format; }, [](auto held) static { return held.colorTextureUsage; }, [](auto held, auto texture) static { held.colorTexture = texture; }},
-    {[](auto made, auto format) static { made.normalTextureFormat = format; }, [](auto held) static { return held.normalTextureUsage; }, [](auto held, auto texture) static { held.normalTexture = texture; }},
-    {[](auto made, auto format) static { made.diffuseAlbedoTextureFormat = format; }, [](auto held) static { return held.diffuseAlbedoTextureUsage; }, [](auto held, auto texture) static { held.diffuseAlbedoTexture = texture; }},
-    {[](auto made, auto format) static { made.specularAlbedoTextureFormat = format; }, [](auto held) static { return held.specularAlbedoTextureUsage; }, [](auto held, auto texture) static { held.specularAlbedoTexture = texture; }},
-    {[](auto made, auto format) static { made.depthTextureFormat = format; }, [](auto held) static { return held.depthTextureUsage; }, [](auto held, auto texture) static { held.depthTexture = texture; }},
-    {[](auto made, auto format) static { made.motionTextureFormat = format; }, [](auto held) static { return held.motionTextureUsage; }, [](auto held, auto texture) static { held.motionTexture = texture; }},
-    {[](auto made, auto format) static { made.roughnessTextureFormat = format; }, [](auto held) static { return held.roughnessTextureUsage; }, [](auto held, auto texture) static { held.roughnessTexture = texture; }},
-    {[](auto made, auto format) static { made.specularHitDistanceTextureFormat = format; made.specularHitDistanceTextureEnabled = format != MTLPixelFormatInvalid; }, [](auto held) static { return held.specularHitDistanceTextureUsage; }, [](auto held, auto texture) static { held.specularHitDistanceTexture = texture; }},
-    {[](auto made, auto format) static { made.denoiseStrengthMaskTextureFormat = format; made.denoiseStrengthMaskTextureEnabled = format != MTLPixelFormatInvalid; }, [](auto held) static { return held.denoiseStrengthMaskTextureUsage; }, [](auto held, auto texture) static { held.denoiseStrengthMaskTexture = texture; }},
-    {[](auto made, auto format) static { made.transparencyOverlayTextureFormat = format; made.transparencyOverlayTextureEnabled = format != MTLPixelFormatInvalid; }, [](auto held) static { return held.transparencyOverlayTextureUsage; }, [](auto held, auto texture) static { held.transparencyOverlayTexture = texture; }},
-    {[](auto made, auto format) static { made.reactiveMaskTextureFormat = format; made.reactiveMaskTextureEnabled = format != MTLPixelFormatInvalid; }, [](auto held) static { return held.reactiveMaskTextureUsage; }, [](auto held, auto texture) static { held.reactiveMaskTexture = texture; }},
+    {.describe = [](auto made, auto format) static { made.colorTextureFormat = format; },
+        .usage = [](auto held) static { return held.colorTextureUsage; },
+        .bind = [](auto held, auto texture) static { held.colorTexture = texture; }},
+    {.describe = [](auto made, auto format) static { made.normalTextureFormat = format; },
+        .usage = [](auto held) static { return held.normalTextureUsage; },
+        .bind = [](auto held, auto texture) static { held.normalTexture = texture; }},
+    {.describe = [](auto made, auto format) static { made.diffuseAlbedoTextureFormat = format; },
+        .usage = [](auto held) static { return held.diffuseAlbedoTextureUsage; },
+        .bind = [](auto held, auto texture) static { held.diffuseAlbedoTexture = texture; }},
+    {.describe = [](auto made, auto format) static { made.specularAlbedoTextureFormat = format; },
+        .usage = [](auto held) static { return held.specularAlbedoTextureUsage; },
+        .bind = [](auto held, auto texture) static { held.specularAlbedoTexture = texture; }},
+    {.describe = [](auto made, auto format) static { made.depthTextureFormat = format; },
+        .usage = [](auto held) static { return held.depthTextureUsage; },
+        .bind = [](auto held, auto texture) static { held.depthTexture = texture; }},
+    {.describe = [](auto made, auto format) static { made.motionTextureFormat = format; },
+        .usage = [](auto held) static { return held.motionTextureUsage; },
+        .bind = [](auto held, auto texture) static { held.motionTexture = texture; }},
+    {.describe = [](auto made, auto format) static { made.roughnessTextureFormat = format; },
+        .usage = [](auto held) static { return held.roughnessTextureUsage; },
+        .bind = [](auto held, auto texture) static { held.roughnessTexture = texture; }},
+    {.describe =
+            [](auto made, auto format) static {
+                made.specularHitDistanceTextureFormat = format;
+                made.specularHitDistanceTextureEnabled = format != MTLPixelFormatInvalid;
+            },
+        .usage = [](auto held) static { return held.specularHitDistanceTextureUsage; },
+        .bind = [](auto held, auto texture) static { held.specularHitDistanceTexture = texture; }},
+    {.describe =
+            [](auto made, auto format) static {
+                made.denoiseStrengthMaskTextureFormat = format;
+                made.denoiseStrengthMaskTextureEnabled = format != MTLPixelFormatInvalid;
+            },
+        .usage = [](auto held) static { return held.denoiseStrengthMaskTextureUsage; },
+        .bind = [](auto held, auto texture) static { held.denoiseStrengthMaskTexture = texture; }},
+    {.describe =
+            [](auto made, auto format) static {
+                made.transparencyOverlayTextureFormat = format;
+                made.transparencyOverlayTextureEnabled = format != MTLPixelFormatInvalid;
+            },
+        .usage = [](auto held) static { return held.transparencyOverlayTextureUsage; },
+        .bind = [](auto held, auto texture) static { held.transparencyOverlayTexture = texture; }},
+    {.describe =
+            [](auto made, auto format) static {
+                made.reactiveMaskTextureFormat = format;
+                made.reactiveMaskTextureEnabled = format != MTLPixelFormatInvalid;
+            },
+        .usage = [](auto held) static { return held.reactiveMaskTextureUsage; },
+        .bind = [](auto held, auto texture) static { held.reactiveMaskTexture = texture; }},
 }};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -1,15 +1,15 @@
 #pragma once
 
-#include "../structure/layering.h"
-#include "alloys.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
+#include "../structure/layering.h"
+#include "alloys.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.08F) material_pattern_weld {
     material_layering billet MEANING("Layers of 2 steels forged together, its beds alternating between them, folded by the hammer and cut by the ground face");
-    simd_float4 darkened TINT("Share of its light the steel an acid darkens keeps, linear Rec.709");
+    simd_float4 darkened COLOR("Share of its light the steel an acid darkens keeps, linear Rec.709");
     float etch PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Depth the acid takes from that steel") USUAL(0.000002F, 0.00005F);
     float undercut PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Width over which the step between the steels rounds off") USUAL(0.000005F, 0.0001F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the acid leaves") USUAL(0.25F, 0.6F);

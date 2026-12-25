@@ -1,12 +1,11 @@
 #pragma once
 
-#include "primitives.h"
-
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { grid_origin_slot = 30, grid_longest_side = 16384 };
 
 #ifdef __METAL_VERSION__
+#include "primitives.h"
 
 uint3 grid_thread [[thread_position_in_grid]];
 constant metal::packed_uint3* constant grid_origin [[buffer(grid_origin_slot)]];

@@ -107,7 +107,9 @@ struct Flooding {
         const bool periodic = domain.across == metal_wrap_mode_code_periodic;
         const auto wrapped = [](int at, int size) static { return ((at % size) + size) % size; };
         const auto inside = [&](std::size_t at) { return field.values[at] >= rule.low && field.values[at] <= rule.high; };
-        const auto joined = [&](std::size_t a, std::size_t b) { return inside(a) && inside(b) && std::abs(field.values[a] - field.values[b]) <= rule.step && field.elements[a] == field.elements[b]; };
+        const auto joined = [&](std::size_t one, std::size_t other) {
+            return inside(one) && inside(other) && std::abs(field.values[one] - field.values[other]) <= rule.step && field.elements[one] == field.elements[other];
+        };
         const auto steps = std::views::indices(9) | std::views::transform([](int at) static { return std::array{(at % 3) - 1, (at / 3) - 1}; }) | std::views::filter([&](const auto& step) {
             return std::abs(step[0]) + std::abs(step[1]) <= (rule.diagonal != 0U ? 2 : 1);
         }) | std::ranges::to<std::vector>();
@@ -124,7 +126,8 @@ struct Flooding {
                 for (const auto [dx, dy] : steps) {
                     const std::array there{places[from][0] + dx, places[from][1] + dy};
                     const std::array on{wrapped(there[0], field.width), wrapped(there[1], field.height)};
-                    const auto to = static_cast<std::size_t>((on[1] * field.width) + on[0]);
+                    const auto place = (on[1] * field.width) + on[0];
+                    const auto to = static_cast<std::size_t>(place);
                     if ((!periodic && on != there) || !joined(from, to)) {
                         continue;
                     }

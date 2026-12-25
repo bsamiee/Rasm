@@ -63,8 +63,8 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         const float2 heading = bearing(stem * math_tau / stems + turn);
         const float2 lean = bearing(angle);
         const auto ridged = [&](const Dual<2> across, const float spacing, const float left) {
-            const Dual<2> fall = across * (1.0F / metal::max(0.5F * breadth * spacing * metal::saturate(left), FLT_MIN));
-            return max(1.0F - squared(fall), 0.0F) * noise_visibility(pixel / spacing);
+            const float width = 0.5F * breadth * spacing * metal::saturate(left);
+            return metal::abs(across.value) < width ? (1.0F - squared(across * (1.0F / width))) * noise_visibility(pixel / spacing) : Dual<2>(0.0F);
         };
         const auto hidden = [&](const float spacing, const float gap, const float level) {
             const float seen = noise_visibility(pixel / spacing);
@@ -73,7 +73,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         };
         const Dual<2> along = plane_axis(at, heading);
         const Dual<2> across = plane_axis(at, float2(-heading.y, heading.x));
-        const float extent = metal::max(front.depth.value + distance, FLT_MIN);
+        const float extent = metal::max(front.depth.value + distance, pixel);
         const Branch trunk{along, across, ridged(across, pitch, 1.0F - along.value / extent), hidden(pitch, pitch, 1.0F), extent, pitch, pcg(uint3(front.parent, as_type<uint>(int(stem)), 0U)).x};
         const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch parent) {
             const float2 lesser = metal::powr(float2(slimming, lowering), float(step + 1U));
@@ -96,7 +96,11 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         const float stopped = turned * thin.value;
         const material_medium host = medium_in(held.surface);
         const float body = held.surface.thickness * held.surface.transmission.a;
-        const auto seen_through = [&] { return filled(matte(held.surface, roughness), turning(float3(color), stopped, held.surface.thickness, {host.absorption, host.scattering, host.asymmetry, ior, host.dispersion}), held.surface.thickness); };
+        const auto seen_through = [&] {
+            return filled(matte(held.surface, roughness),
+                turning(float3(color), stopped, held.surface.thickness, {host.absorption, host.scattering, host.asymmetry, ior, host.dispersion}),
+                held.surface.thickness);
+        };
         const auto crystal = body > 0.0F ? seen_through() : phase_mixed(held.surface, with<&metal_surface_properties::ior>(dielectric_surface(float3(color), roughness), ior), stopped);
         return held.replaced(crystal, inside * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent)
             .raised((grown.ridge + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, grown.hidden)) * thin * (height * inside));

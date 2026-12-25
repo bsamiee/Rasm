@@ -5,10 +5,8 @@
 
 namespace {
 
-using graphics::scheduling::Argument;
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
-using graphics::scheduling::each;
 using graphics::scheduling::Outcome;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
@@ -21,7 +19,6 @@ using graphics::simulation::each_axis;
 using graphics::simulation::extent;
 using graphics::simulation::longest_of;
 using graphics::simulation::reported;
-using graphics::simulation::Spectrum;
 using graphics::simulation::valid;
 using graphics::simulation::volume;
 using graphics::simulation::volumes;
@@ -50,7 +47,7 @@ struct Smoke {
 auto image(void* _Nullable held) -> id<MTLTexture> _Nullable { return borrowed<id<MTLTexture>>(held); }
 
 auto tabulated(const simulation_library& library, Schedule& schedule, const fire_medium& medium) -> Outcome<id<MTLTexture>> {
-    const MTLSize cells{fire_spectrum_temperatures, fire_rows, 1U};
+    const MTLSize cells{.width = fire_spectrum_temperatures, .height = fire_rows, .depth = 1U};
     const auto made = [&] {
         return texture(library.device(), Shape{.format = MTLPixelFormatRGBA32Float, .extent = cells}).and_then([&](id<MTLTexture> rows) {
             return schedule.run(Pass{.kernel = {.name = "fire_spectrum"}, .grid = cells, .textures = {rows}, .arguments = {{.slot = 0U, .value = bytes(medium)}}}).transform([&] {
@@ -72,12 +69,14 @@ auto smoked(Schedule& schedule, const simulation_fluid& fluid, const fire_layer&
         const auto hot = fluid.scene->fuel ? fluid.reaction : nil;
         const auto quantity = fluid.quantity;
         const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::size_t taps, std::optional<MTLSize> group = std::nullopt) {
-            return Pass{.kernel = {.name = kernel}, .grid = grid, .textures = std::move(textures), .arguments = {{.slot = 0U, .value = bytes(layer)}}, .group = group, .weight = static_cast<double>(taps)};
+            return Pass{
+                .kernel = {.name = kernel}, .grid = grid, .textures = std::move(textures), .arguments = {{.slot = 0U, .value = bytes(layer)}}, .group = group, .weight = static_cast<double>(taps)
+            };
         };
         const auto shadows = std::min<std::size_t>(count_of(coarse), fire_most_emitters) * std::clamp<std::size_t>(layer.shadow_samples, 1U, fire_most_block_samples);
         std::vector passes{
             pass("fire_radiance", coarse, {blocks, quantity, hot, rows}, count_of(fine) / count_of(coarse)),
-            pass("fire_illumination", coarse, {fluence, depths, blocks, quantity, hot, rows}, shadows, MTLSize{4U, 4U, 2U}),
+            pass("fire_illumination", coarse, {fluence, depths, blocks, quantity, hot, rows}, shadows, MTLSize{.width = 4U, .height = 4U, .depth = 2U}),
             pass("fire_volume", extent(images.radiance), {images.radiance, images.transmission, images.depth, quantity, hot, rows, fluence, depths}, layer.march.samples)
         };
         images.deflection != nil ? passes.push_back(pass("fire_haze", extent(images.deflection), {images.deflection, nil, images.depth, quantity}, layer.march.samples)) : void();
@@ -89,7 +88,7 @@ auto drawn(const simulation_library& library, const simulation_drawing& drawing,
     const auto* const fluid = drawing.fluid;
     const auto* const particles = drawing.particles;
     const auto& lens = drawing.layer.view.camera.lens;
-    const MTLSize picture{lens.width, lens.height, 1U};
+    const MTLSize picture{.width = lens.width, .height = lens.height, .depth = 1U};
     const auto grains = particles != nullptr ? simulation_particles_count_read(particles) : 0U;
     const auto device = library.device();
     auto layer = drawing.layer;
@@ -103,15 +102,27 @@ auto drawn(const simulation_library& library, const simulation_drawing& drawing,
             const auto& [store, alive, count] = particles->buffers;
             const auto cost = static_cast<double>(picture_widest_grain + drawing.grains.samples);
             return schedule.fill(Range{.buffer = marks}).and_then([&] {
-                return schedule.run(Pass{.kernel = {.name = "picture_grain_splat"},
-                    .grid = {grains, 1U, 1U},
+                return schedule.run(Pass{
+                    .kernel = {.name = "picture_grain_splat"},
+                    .grid = {.width = grains, .height = 1U, .depth = 1U},
                     .textures = {images.depth, smoke.quantity, rows, smoke.fluence, smoke.depths},
-                    .arguments = {{.slot = 0U, .value = Range{.buffer = marks}}, {.slot = 1U, .value = Range{.buffer = store}}, {.slot = 2U, .value = Range{.buffer = alive}}, {.slot = 3U, .value = bytes(layer)}, {.slot = 4U, .value = bytes(drawing.grains)}},
-                    .weight = cost});
+                    .arguments =
+                        {{.slot = 0U, .value = Range{.buffer = marks}},
+                            {.slot = 1U, .value = Range{.buffer = store}},
+                            {.slot = 2U, .value = Range{.buffer = alive}},
+                            {.slot = 3U, .value = bytes(layer)},
+                            {.slot = 4U, .value = bytes(drawing.grains)}},
+                    .weight = cost
+                });
             });
         };
         const picture_layers layers{.view = layer.view, .grains = grains > 0U ? 1U : 0U};
-        const Pass compose{.kernel = {.name = "picture_compose"}, .grid = picture, .textures = {images.target, images.background, held.radiance, held.transmission, held.deflection}, .arguments = {{.slot = 0U, .value = Range{.buffer = marks}}, {.slot = 1U, .value = bytes(layers)}}};
+        const Pass compose{
+            .kernel = {.name = "picture_compose"},
+            .grid = picture,
+            .textures = {images.target, images.background, held.radiance, held.transmission, held.deflection},
+            .arguments = {{.slot = 0U, .value = Range{.buffer = marks}}, {.slot = 1U, .value = bytes(layers)}}
+        };
         return (grains > 0U ? splat() : Outcome<>{}).and_then([&] { return images.target != nil ? schedule.run(compose) : Outcome<>{}; });
     };
     return scratch(held.radiance, fluid != nullptr, MTLPixelFormatRGBA32Float)
@@ -120,9 +131,13 @@ auto drawn(const simulation_library& library, const simulation_drawing& drawing,
         .and_then([&] { return buffer(device, grains > 0U ? count_of(picture) * sizeof(simd_float4) : sizeof(simd_float4)); })
         .and_then([&](id<MTLBuffer> marks) {
             auto schedule = library.schedule();
-            return tabulated(library, schedule, layer.medium).and_then([&](id<MTLTexture> rows) {
-                return (fluid != nullptr ? smoked(schedule, *fluid, layer, drawing.light_cells, held, rows) : Outcome<Smoke>{Smoke{}}).and_then([&](const Smoke& smoke) { return shown(schedule, smoke, rows, marks); });
-            }).and_then([&] { return schedule.finish(); });
+            return tabulated(library, schedule, layer.medium)
+                .and_then([&](id<MTLTexture> rows) {
+                    return (fluid != nullptr ? smoked(schedule, *fluid, layer, drawing.light_cells, held, rows) : Outcome<Smoke>{Smoke{}}).and_then([&](const Smoke& smoke) {
+                        return shown(schedule, smoke, rows, marks);
+                    });
+                })
+                .and_then([&] { return schedule.finish(); });
         });
 }
 
@@ -136,22 +151,31 @@ auto simulation_draw(simulation_library* library, const simulation_drawing* draw
         const auto& lens = layer.view.camera.lens;
         const auto* const fluid = drawing->fluid;
         const Images images{
-            .target = image(drawing->target), .background = image(drawing->background), .depth = image(drawing->depth), .radiance = image(drawing->radiance), .transmission = image(drawing->transmission), .deflection = image(drawing->deflection)
+            .target = image(drawing->target),
+            .background = image(drawing->background),
+            .depth = image(drawing->depth),
+            .radiance = image(drawing->radiance),
+            .transmission = image(drawing->transmission),
+            .deflection = image(drawing->deflection)
         };
         const auto fits = [&](id<MTLTexture> _Nullable held) { return held == nil || (held.width == lens.width && held.height == lens.height && held.textureType == MTLTextureType2D); };
         const bool lit = fluid == nullptr || longest_of(extent(fluid->quantity)) <= std::size_t{fire_most_light_block} * drawing->light_cells;
         const bool wanted = images.target != nil || (fluid != nullptr && images.radiance != nil && images.transmission != nil);
-        return valid({
-                         {within(lens.width, picture_most_side) && within(lens.height, picture_most_side), std::format("a picture has 1 to {} pixels a side, as its lens states", +picture_most_side)},
-                         {std::ranges::all_of(std::array{images.target, images.background, images.depth, images.radiance, images.transmission, images.deflection}, fits), "every image has the pixels the lens states"},
-                         {wanted, "a drawing goes to a target, or for a fluid to radiance and transmission"},
-                         {fluid == nullptr || fluid->scene != nullptr, "a fluid is drawn after it advanced"},
-                         {within(drawing->light_cells, simulation_most_light_cells), std::format("light crosses 1 to {} cells along the longest side", +simulation_most_light_cells)},
-                         {lit, std::format("one light cell averages at most {} cells of the fluid along an axis", +fire_most_light_block)},
-                         {layer.shadow_samples <= fire_most_shadow_samples, std::format("a shadow takes at most {} samples", +fire_most_shadow_samples)},
-                         {within(layer.march.samples, metal_march_most_samples) && drawing->grains.samples <= metal_march_most_samples, std::format("a ray takes 1 to {} samples", +metal_march_most_samples)},
-                         {layer.march.octaves <= metal_march_most_octaves, std::format("scattered light spreads over at most {} octaves", +metal_march_most_octaves)},
-                     })
+        return valid(
+            {
+                {.holds = within(lens.width, picture_most_side) && within(lens.height, picture_most_side),
+                    .reason = std::format("a picture has 1 to {} pixels a side, as its lens states", +picture_most_side)},
+                {.holds = std::ranges::all_of(std::array{images.target, images.background, images.depth, images.radiance, images.transmission, images.deflection}, fits),
+                    .reason = "every image has the pixels the lens states"},
+                {.holds = wanted, .reason = "a drawing goes to a target, or for a fluid to radiance and transmission"},
+                {.holds = fluid == nullptr || fluid->scene != nullptr, .reason = "a fluid is drawn after it advanced"},
+                {.holds = within(drawing->light_cells, simulation_most_light_cells), .reason = std::format("light crosses 1 to {} cells along the longest side", +simulation_most_light_cells)},
+                {.holds = lit, .reason = std::format("one light cell averages at most {} cells of the fluid along an axis", +fire_most_light_block)},
+                {.holds = layer.shadow_samples <= fire_most_shadow_samples, .reason = std::format("a shadow takes at most {} samples", +fire_most_shadow_samples)},
+                {.holds = within(layer.march.samples, metal_march_most_samples) && drawing->grains.samples <= metal_march_most_samples,
+                    .reason = std::format("a ray takes 1 to {} samples", +metal_march_most_samples)},
+                {.holds = layer.march.octaves <= metal_march_most_octaves, .reason = std::format("scattered light spreads over at most {} octaves", +metal_march_most_octaves)},
+            })
             .and_then([&] { return drawn(*library, *drawing, images); });
     });
 }

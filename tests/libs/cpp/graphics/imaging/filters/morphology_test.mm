@@ -28,17 +28,20 @@ TEST_CASE("An extremum along any axis equals a search of every pixel in reach", 
         const auto source = image.plane(width, height, [&](NSUInteger x, NSUInteger y) { return std::array{level(static_cast<NSInteger>(x), static_cast<NSInteger>(y)), 0.0F, 0.0F, 1.0F}; });
         const auto runs = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, {}, {.slices = 2}));
         const auto settings = image.uniform(Extremum{.radius = static_cast<float>(radius), .across = across, .down = down});
-        const test::metal::Dispatch sweep{.entry = "extremum_runs",
+        const test::metal::Dispatch sweep{
+            .entry = "extremum_runs",
             .grid = MTLSizeMake(down == 0 ? 1 : width, down == 0 ? height : 1, 2),
             .buffers = {{.buffer = settings}},
-            .textures = {{.texture = runs}, {.index = 1, .texture = source}}};
+            .textures = {{.texture = runs}, {.index = 1, .texture = source}}
+        };
         const auto actual = image.pass({.entry = "extremum", .buffers = {{.buffer = settings}}, .textures = {{.index = 1, .texture = source}, {.index = 2, .texture = runs}}}, {sweep});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
             CAPTURE(x, y, across, down, radius);
-            const auto reached = std::views::iota(-std::abs(radius), std::abs(radius) + 1) | std::views::transform([&](int step) {
-                return std::pair{static_cast<NSInteger>(x) + (step * across), static_cast<NSInteger>(y) + (step * down)};
-            }) | std::views::filter([](auto at) static { return at.first >= 0 && at.first < width && at.second >= 0 && at.second < height; })
-                | std::views::transform([&](auto at) { return level(at.first, at.second); }) | std::ranges::to<std::vector>();
+            const auto reached = std::views::iota(-std::abs(radius), std::abs(radius) + 1)
+                                 | std::views::transform([&](NSInteger step) { return std::pair{static_cast<NSInteger>(x) + (step * across), static_cast<NSInteger>(y) + (step * down)}; })
+                                 | std::views::filter([](auto at) static { return at.first >= 0 && at.first < width && at.second >= 0 && at.second < height; })
+                                 | std::views::transform([&](auto at) { return level(at.first, at.second); })
+                                 | std::ranges::to<std::vector>();
             CHECK_THAT(pixel[0], Catch::Matchers::WithinULP(radius > 0 ? std::ranges::max(reached) : std::ranges::min(reached), 0));
         });
     });

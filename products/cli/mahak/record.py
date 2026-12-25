@@ -17,8 +17,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-TOLD: Final = 12 / 16
-WANTED: Final = 12 / 16
+SHARE: Final = 12 / 16
 APART: Final = 0.5
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -107,7 +106,7 @@ def decided(kit: Kit, token: str, judges: tuple[Judged, ...], measures: Mapping[
         provisional=provisional,
         values={} if kit.faults else values,
         overall=None if kit.faults else score,
-        passed=not kit.faults and not provisional and score is not None and score >= PASS and min(values.values()) >= FLOOR and known < TOLD * pairs and wanted >= WANTED * pairs,
+        passed=not kit.faults and not provisional and score is not None and score >= PASS and min(values.values()) >= FLOOR and known < SHARE * pairs and wanted >= SHARE * pairs,
         told=(known, wanted, pairs),
         measures=measures,
         statistics=held,
@@ -146,7 +145,7 @@ def appended(record: Path, grade: Grade, /) -> Outcome[Grade]:
 
 def standing(record: Path, /) -> tuple[Grade, ...]:
     """Reads the newest grade of every subject, the worst first and void ones before all."""
-    grades = _GRADE.decode_lines(record.read_bytes()) if record.exists() else ()
+    grades = catch(Path.read_bytes, exception=OSError)(record).map(_GRADE.decode_lines).default_value(())
     newest = {grade.subject: grade for grade in sorted((grade for grade in grades), key=lambda grade: grade.at)}
     return tuple(sorted(newest.values(), key=lambda grade: -1.0 if grade.overall is None else grade.overall))
 

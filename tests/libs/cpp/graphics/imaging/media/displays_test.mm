@@ -26,14 +26,18 @@ namespace {
 auto mean_light(const Image& image, const Display_tube& tube, const Display_view& view, id<MTLTexture> picture) -> std::array<float, 3> {
     const Relief_passes passes{image};
     const test::metal::Buffer_binding record{.index = 0U, .buffer = image.uniform(tube)};
-    const auto beams = passes.target(MTLSizeMake(image.extent.width, 2U * tube.lines, 1U), MTLPixelFormatRGBA16Float);
+    const auto beams = passes.target(MTLSizeMake(image.extent.width, 2UZ * tube.lines, 1U), MTLPixelFormatRGBA16Float);
     const auto halo = passes.target(MTLSizeMake(1U, 1U, 1U), MTLPixelFormatRGBA16Float);
     const auto output = passes.target();
     const auto pixels = image.read(output,
-        std::array{step("tube_beam", MTLSizeMake(image.extent.width, 2U * tube.lines, 1U), {{.index = 0U, .texture = beams}, {.index = 1U, .texture = picture}}, {record}),
+        std::array{
+            step("tube_beam", MTLSizeMake(image.extent.width, 2UZ * tube.lines, 1U), {{.index = 0U, .texture = beams}, {.index = 1U, .texture = picture}}, {record}),
             step("display_halo_across", MTLSizeMake(1U, 1U, 1U), {{.index = 0U, .texture = halo}, {.index = 1U, .texture = picture}}, {{.index = 0U, .buffer = image.uniform(tube.screen.face)}}),
-            step("tube_face", image.extent, {{.index = 0U, .texture = output}, {.index = 1U, .texture = beams}, {.index = 2U, .texture = halo}}, {record, {.index = 1U, .buffer = image.uniform(view)}})});
-    const auto summed = std::ranges::fold_left(pixels, std::array<double, 3>{}, [](std::array<double, 3> held, const auto& pixel) static { return std::array{held[0] + double(pixel[0]), held[1] + double(pixel[1]), held[2] + double(pixel[2])}; });
+            step("tube_face", image.extent, {{.index = 0U, .texture = output}, {.index = 1U, .texture = beams}, {.index = 2U, .texture = halo}}, {record, {.index = 1U, .buffer = image.uniform(view)}})
+        });
+    const auto summed = std::ranges::fold_left(pixels, std::array<double, 3>{}, [](std::array<double, 3> held, const auto& pixel) static {
+        return std::array{held[0] + double(pixel[0]), held[1] + double(pixel[1]), held[2] + double(pixel[2])};
+    });
     const auto count = static_cast<double>(pixels.size());
     return {static_cast<float>(summed[0] / count), static_cast<float>(summed[1] / count), static_cast<float>(summed[2] / count)};
 }

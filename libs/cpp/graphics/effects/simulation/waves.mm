@@ -35,12 +35,14 @@ struct simulation_waves {
 
 auto simulation_waves_create(simulation_library* library, const simulation_domain* domain, float cell, simulation_waves** waves, const simulation_error** error) noexcept -> simulation_status {
     return reported(error, [&] {
-        return valid({bounded(*domain), {cell > 0.0F, "a cell is above zero"}}).and_then([&] {
+        return valid({bounded(*domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] {
             const auto cells = resolved(*domain, cell);
             const auto state = volume(MTLPixelFormatRG32Float, cells);
             const auto carried = volume(MTLPixelFormatRGBA16Float, cells);
             return volumes(library->device(), std::array{state, state, state, carried, carried}).transform([&](const auto& made) {
-                *waves = new simulation_waves{.library = *library, .domain = *domain, .state = made[0], .drafts = {made[1], made[2]}, .surface = made[3], .faces = made[4]};
+                *waves =
+                    std::make_unique<simulation_waves>(simulation_waves{.library = *library, .domain = *domain, .state = made[0], .drafts = {made[1], made[2]}, .surface = made[3], .faces = made[4]})
+                        .release();
             });
         });
     });
@@ -77,9 +79,8 @@ auto simulation_waves_advance(simulation_waves* waves,
             return (blank ? schedule.run(cleared(state)) : Outcome<>{})
                 .and_then([&] { return standing.count > 0U ? schedule.run(walled(domain, standing, faces, nil)) : Outcome<>{}; })
                 .and_then([&] {
-                    return each(std::views::indices(steps), [&](std::size_t taken) {
-                        return run("wave_equation", {after(taken + 1U), after(taken), open, borrowed<id<MTLTexture>>(forcing), borrowed<id<MTLTexture>>(depth)});
-                    });
+                    return each(std::views::indices(steps),
+                        [&](std::size_t taken) { return run("wave_equation", {after(taken + 1U), after(taken), open, borrowed<id<MTLTexture>>(forcing), borrowed<id<MTLTexture>>(depth)}); });
                 })
                 .and_then([&] { return run("wave_slopes", {surface, after(steps), open}); })
                 .and_then([&] { return schedule.finish(); })
@@ -89,7 +90,7 @@ auto simulation_waves_advance(simulation_waves* waves,
                 });
         };
         const bool divisible = step->interval >= 0.0F && crossed >= 0.0 && crossed <= static_cast<double>(most_steps);
-        return valid({{divisible, std::format("waves run forward in time, in at most {} steps of {} cells an interval", most_steps, stable)}})
+        return valid({{.holds = divisible, .reason = std::format("waves run forward in time, in at most {} steps of {} cells an interval", most_steps, stable)}})
             .and_then([&] { return shapes(obstacles, obstacle_count); })
             .and_then(advanced);
     });
@@ -99,4 +100,4 @@ auto simulation_waves_surface_read(const simulation_waves* waves) noexcept -> vo
 
 auto simulation_waves_state_read(const simulation_waves* waves) noexcept -> void* { return (__bridge void*)waves->state; }
 
-auto simulation_waves_destroy(simulation_waves* _Nullable waves) noexcept -> void { delete waves; }
+auto simulation_waves_destroy(simulation_waves* _Nullable waves) noexcept -> void { std::default_delete<simulation_waves>{}(waves); }
