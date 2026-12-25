@@ -17,6 +17,21 @@ interface Step<State, Out> {
     readonly act?: () => void;
 }
 
+interface Tracking<Args, State, Out> {
+    readonly initial: State;
+    readonly listeners: readonly (readonly [
+        target: { readonly addEventListener: <K extends keyof HTMLElementEventMap>(type: K, listener: (event: HTMLElementEventMap[K]) => void, options: AddEventListenerOptions) => void },
+        steps: { readonly [K in keyof HTMLElementEventMap]?: (state: State, event: HTMLElementEventMap[K], args: Args) => Step<State, Out> | undefined },
+        options?: AddEventListenerOptions,
+    ])[];
+    readonly onElapsed?: (state: State, args: Args) => Step<State, Out> | undefined;
+    readonly onFlush?: (state: State, args: Args) => Step<State, Out> | undefined;
+    readonly onTaken?: (state: State, out: Out) => State;
+    readonly onAnswer?: (state: State, args: Args) => Step<State, Out> | undefined;
+    readonly draw?: (state: State, before: State, args: Args) => void;
+    readonly clear?: () => void;
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const microtask = Effect.promise(() => Promise.resolve());
@@ -31,20 +46,7 @@ const reports = <Args, State, Out>(
         onAnswer,
         draw,
         clear,
-    }: {
-        readonly initial: State;
-        readonly listeners: readonly (readonly [
-            target: { readonly addEventListener: <K extends keyof HTMLElementEventMap>(type: K, listener: (event: HTMLElementEventMap[K]) => void, options: AddEventListenerOptions) => void },
-            steps: { readonly [K in keyof HTMLElementEventMap]?: (state: State, event: HTMLElementEventMap[K], args: Args) => Step<State, Out> | undefined },
-            options?: AddEventListenerOptions,
-        ])[];
-        readonly onElapsed?: (state: State, args: Args) => Step<State, Out> | undefined;
-        readonly onFlush?: (state: State, args: Args) => Step<State, Out> | undefined;
-        readonly onTaken?: (state: State, out: Out) => State;
-        readonly onAnswer?: (state: State, args: Args) => Step<State, Out> | undefined;
-        readonly draw?: (state: State, before: State, args: Args) => void;
-        readonly clear?: () => void;
-    },
+    }: Tracking<Args, State, Out>,
     args: Args,
     changes: Stream.Stream<Args> = Stream.succeed(args),
 ): Stream.Stream<() => Out> =>
@@ -121,7 +123,7 @@ const reports = <Args, State, Out>(
         }),
     );
 
-const track = Object.assign(<Args, State, Out>(...given: Parameters<typeof reports<Args, State, Out>>): Stream.Stream<Out> => Stream.map(reports(...given), (report) => report()), { reports });
+const track = Object.assign(<Args, State, Out>(tracking: Tracking<Args, State, Out>, args: Args, changes?: Stream.Stream<Args>): Stream.Stream<Out> => Stream.map(reports(tracking, args, changes), (report) => report()), { reports });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
