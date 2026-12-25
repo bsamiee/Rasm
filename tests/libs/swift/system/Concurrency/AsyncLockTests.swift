@@ -59,4 +59,24 @@ internal import Testing
         let next = try await lock.withLock { () async throws(Refusal) in 1 }
         #expect(next == 1)
     }
+
+    @Test func admitsAsManyHoldersAsItsWidth() async throws {
+        let lock = AsyncLock(width: 2)
+        let releases = (0..<3).map { _ in Deferred<Void, Never>() }
+        let entered = Mutex<[Int]>([])
+        let holders = releases.indices.map { turn in
+            Task.immediate {
+                try await lock.withLock { () async throws(CancellationError) in
+                    entered.withLock { turns in turns.append(turn) }
+                    try await releases[turn].value()
+                }
+            }
+        }
+        #expect(entered.withLock(\.self) == [0, 1])
+        releases[1].resolve()
+        try await holders[1].value
+        [0, 2].forEach { turn in releases[turn].resolve() }
+        try await holders[2].value
+        #expect(entered.withLock(\.self) == [0, 1, 2])
+    }
 }

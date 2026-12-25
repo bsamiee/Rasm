@@ -4,8 +4,12 @@ private import Synchronization
 
 public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
     private let queues = Mutex<[Key?: [Deferred<Void, Never>]]>([:])
+    private let width: Int
 
-    public init(keyedBy _: Key.Type = Never.self) {}
+    public init(keyedBy _: Key.Type = Never.self, width: Int = 1) {
+        precondition(width > 0, "A lock admits at least one holder")
+        self.width = width
+    }
 
     public func withLock<Value, Failure: CancellableError>(for key: Key, _ body: () async throws(Failure) -> Value) async throws(Failure) -> Value { try await inTurn(on: key, body) }
 
@@ -21,11 +25,11 @@ public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
     }
 
     private func advance(_ key: Key?, _ change: ([Deferred<Void, Never>]) -> [Deferred<Void, Never>]) {
-        let holder = queues.withLock { held in
+        let holders = queues.withLock { held in
             let queue = change(held[key] ?? [])
             held[key] = queue.isEmpty ? nil : queue
-            return queue.first
+            return queue.prefix(width)
         }
-        holder?.resolve()
+        holders.forEach { holder in holder.resolve() }
     }
 }
